@@ -65,7 +65,8 @@ fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
             self.panels.insert(doc, doc.create_panel(&desc)?); // скрыта; показать: panel.set_visible(true)
             Ok(())
         }
-        Event::Scroll(doc) => self.show_text(doc.text_range(doc.visible_range()?)?),
+        // Правка видимого текста не всегда меняет диапазон, поэтому нужны оба события.
+        Event::Scroll(doc) | Event::TextChanged { doc, .. } => self.show_text(doc.text_range(doc.visible_range()?)?),
         _ => Ok(()),
     }
 }
