@@ -59,6 +59,19 @@ final class MarkdownE2ETests: XCTestCase {
         }
     }
 
+    // FR-C5: a closed tab comes back by ⌘⇧T with its mode, the width of its panel and the plugin enabled by hand.
+    func testReopenedTabKeepsItsMode() throws {
+        try launch([open(try file("other.md", "o")), open(try file("a.txt", "# a")), ["op": "attachPlugin", "name": id],
+                    command("mode-split"), ["op": "panel-drag", "size": 310], pause(100), ui("before"),
+                    ["op": "action", "name": "closeTab:"], pause(200), ui("closed"),
+                    ["op": "action", "name": "reopenClosedTab:"], pause(300), ui("after"), md("after")])
+        XCTAssertEqual(try toolbar("closed"), ["source", "split"], "the other tab")
+        XCTAssertEqual(try panel("closed")["visible"] as? Bool, false)
+        XCTAssertEqual(try json("after.md")["mode"] as? String, "split")
+        XCTAssertEqual(try XCTUnwrap(panel("after")["width"] as? Double), try XCTUnwrap(panel("before")["width"] as? Double), accuracy: 1)
+        XCTAssertEqual(try pressed("after"), ["split"])
+    }
+
     // AC-C4: a round of modes changes no byte of any file and does not mark it as changed.
     func testModesDoNotChangeFiles() throws {
         let table = "| a | b\n|--|:-:|\n|  ragged| x | y |\n|broken\n"
