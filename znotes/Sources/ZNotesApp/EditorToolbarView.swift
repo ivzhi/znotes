@@ -15,6 +15,10 @@ struct ToolbarCommand: Equatable {
     let scope: String?
 
     static let all: [ToolbarCommand] = [
+        ToolbarCommand(id: "monospaced", action: Selector(("toggleMonospacedFont:")),
+                       symbol: "chevron.left.forwardslash.chevron.right",
+                       title: L("Моноширинный шрифт", "Monospaced Font"), group: 0, isToggle: true,
+                       scope: L("в этой вкладке", "this tab")),
         ToolbarCommand(id: "wrap", action: Selector(("toggleWrapLines:")), symbol: "arrow.turn.down.left",
                        title: L("Перенос строк", "Wrap Lines"), group: 0, isToggle: true,
                        scope: L("во всех вкладках", "all tabs")),

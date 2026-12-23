@@ -9,6 +9,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     let lineIndex = LineIndex()
     private let ruler: LineNumberRuler
     private var suppressChanges = false
+    /// Font choice the text is currently laid out with (`Document.monospaced`).
+    private var typographyMonospaced = true
     private(set) var settings: AppSettings
     private var highlighter: SyntaxHighlighter?
     /// Find-bar matches to highlight (set by the find bar; nil when it is closed).
@@ -90,10 +92,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
-    static func font(_ settings: AppSettings) -> NSFont {
+    /// The chosen font of the settings, or the system one when none is chosen or the chosen one is not installed.
+    static func font(_ settings: AppSettings, monospaced: Bool = true) -> NSFont {
         let size = CGFloat(settings.fontSize)
-        if let name = settings.fontName, let f = NSFont(name: name, size: size) { return f }
-        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let name = monospaced ? settings.fontName : settings.textFontName
+        if let usable = FontSettings.usableName(name, isInstalled: { NSFont(name: $0, size: size) != nil }),
+           let f = NSFont(name: usable, size: size) { return f }
+        return monospaced ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
     }
 
     // MARK: Settings
@@ -109,7 +114,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let recolored = old.colors != s.colors
         if recolored { applyColors() }
         if initial || recolored || old.showInvisibles != s.showInvisibles
-            || old.fontName != s.fontName || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth {
+            || old.fontName != s.fontName || old.textFontName != s.textFontName || old.fontSize != s.fontSize
+            || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced {
             applyTypography()
         }
         let previousMargin = textView.lineEndingMargin
@@ -144,6 +150,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// Re-reads the indent of the tab (after a menu choice or a reload) and tells the text view.
     func refreshIndent() { apply(settings: settings) }
 
+    /// The tab switched between the two fonts.
+    func fontChoiceChanged() { apply(settings: settings) }
+
     func setFontSize(_ size: CGFloat) {
         var s = settings
         s.fontSize = Double(size)
@@ -165,7 +174,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     private func applyTypography() {
         textView.viewportWidth = 0
-        let font = Self.font(settings)
+        typographyMonospaced = document.monospaced
+        let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()
         let space = (" " as NSString).size(withAttributes: [.font: font]).width
         // Keep the wrap position stable when switching between LF, CR and CRLF.

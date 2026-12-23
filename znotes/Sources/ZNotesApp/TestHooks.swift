@@ -374,9 +374,11 @@ enum TestHooks {
                     "encoding": doc.encoding.rawValue,
                     "lineEnding": doc.lineEnding.rawValue,
                     "selection": [doc.selection.location, doc.selection.length],
+                    "monospaced": doc.monospaced,
                     "indent": doc.effectiveIndent(settings: app.effectiveSettings, text: doc.text as NSString).token,
                 ]
                 if let p = doc.fileURL?.path { t["path"] = p }
+                if let font = doc.editor?.textView.font { t["font"] = font.fontName }
                 tabs.append(t)
             }
             wc.rootView.layoutSubtreeIfNeeded()

@@ -1,0 +1,213 @@
+import AppKit
+import ZNotesCore
+
+/// A font offered by the settings window.
+struct FontChoice: Equatable {
+    /// Value written to settings.json; nil is the system font.
+    let name: String?
+    let title: String
+}
+
+enum FontCatalog {
+    /// One entry per installed family (its regular face), sorted by title.
+    static func installed(monospacedOnly: Bool) -> [FontChoice] {
+        let manager = NSFontManager.shared
+        return manager.availableFontFamilies.compactMap { family -> FontChoice? in
+            guard !family.hasPrefix("."), let members = manager.availableMembers(ofFontFamily: family) else { return nil }
+            // A member is [PostScript name, face, weight, traits].
+            func traits(_ m: [Any]) -> NSFontTraitMask { NSFontTraitMask(rawValue: (m[3] as? UInt) ?? 0) }
+            let regular = members.first { ($0[2] as? Int) == 5 && !traits($0).contains(.italicFontMask) } ?? members.first
+            guard let member = regular, let name = member[0] as? String else { return nil }
+            if monospacedOnly, !traits(member).contains(.fixedPitchFontMask),
+               NSFont(name: name, size: 13)?.isFixedPitch != true { return nil }
+            return FontChoice(name: name, title: manager.localizedName(forFamily: family, face: nil))
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+}
+
+/// A panel does not become the main window, so menu commands keep reaching the document window behind it.
+final class SettingsPanel: NSPanel {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers == "w" {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) { performClose(sender) }
+}
+
+/// "Settings…" (⌘,): the two fonts and their size. Every change is written to settings.json first and applied only
+/// when the write succeeded; the rest of the settings is edited in the file.
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+    private unowned let app: AppController
+    let textFontPopUp = NSPopUpButton()
+    let monoFontPopUp = NSPopUpButton()
+    let sizeField = NSTextField()
+    let sizeStepper = NSStepper()
+    let textFontWarning = NSTextField(wrappingLabelWithString: "")
+    let monoFontWarning = NSTextField(wrappingLabelWithString: "")
+    let openFileButton = NSButton()
+    /// Read once, when the window is created.
+    private let textFonts = FontCatalog.installed(monospacedOnly: false)
+    private let monoFonts = FontCatalog.installed(monospacedOnly: true)
+
+    init(app: AppController) {
+        self.app = app
+        let panel = SettingsPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 220),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        panel.title = L("Настройки", "Settings")
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.isRestorable = false
+        super.init(window: panel)
+        panel.delegate = self
+        build()
+        panel.center()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func build() {
+        func label(_ s: String) -> NSTextField {
+            let l = NSTextField(labelWithString: s)
+            l.alignment = .right
+            return l
+        }
+        let textTitle = L("Основной шрифт", "Main font")
+        let monoTitle = L("Моноширинный шрифт", "Monospaced font")
+        let sizeTitle = L("Размер", "Size")
+        textFontPopUp.setAccessibilityLabel(textTitle)
+        monoFontPopUp.setAccessibilityLabel(monoTitle)
+        sizeField.setAccessibilityLabel(sizeTitle)
+        sizeStepper.setAccessibilityLabel(sizeTitle)
+        for popUp in [textFontPopUp, monoFontPopUp] {
+            popUp.target = self
+            popUp.action = #selector(fontChosen(_:))
+            popUp.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        }
+        sizeField.alignment = .right
+        sizeField.widthAnchor.constraint(equalToConstant: 50).isActive = true
+        sizeField.target = self
+        sizeField.action = #selector(sizeTyped(_:))
+        sizeField.cell?.sendsActionOnEndEditing = true
+        sizeStepper.minValue = FontSettings.sizeRange.lowerBound
+        sizeStepper.maxValue = FontSettings.sizeRange.upperBound
+        sizeStepper.increment = 1
+        sizeStepper.valueWraps = false
+        sizeStepper.target = self
+        sizeStepper.action = #selector(sizeStepped(_:))
+        for warning in [textFontWarning, monoFontWarning] {
+            warning.textColor = .systemRed
+            warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            warning.preferredMaxLayoutWidth = 250
+        }
+        openFileButton.title = L("Открыть settings.json", "Open settings.json")
+        openFileButton.bezelStyle = .rounded
+        openFileButton.target = self
+        openFileButton.action = #selector(openFile(_:))
+
+        let size = NSStackView(views: [sizeField, sizeStepper])
+        size.spacing = 4
+        let grid = NSGridView(views: [
+            [label(textTitle), textFontPopUp],
+            [NSGridCell.emptyContentView, textFontWarning],
+            [label(monoTitle), monoFontPopUp],
+            [NSGridCell.emptyContentView, monoFontWarning],
+            [label(sizeTitle), size],
+            [NSGridCell.emptyContentView, openFileButton],
+        ])
+        grid.rowSpacing = 8
+        grid.columnSpacing = 10
+        grid.column(at: 0).xPlacement = .trailing
+        grid.row(at: 4).yPlacement = .center
+        grid.row(at: 5).topPadding = 12
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSView()
+        content.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+            grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+        ])
+        window?.contentView = content
+    }
+
+    /// Brings the controls to the settings in effect (also after the file was edited or a write failed).
+    func sync() {
+        let s = app.settings
+        fill(textFontPopUp, textFonts, current: s.textFontName, system: L("Системный", "System"), warning: textFontWarning)
+        fill(monoFontPopUp, monoFonts, current: s.fontName, system: L("Системный моноширинный", "System Monospaced"),
+             warning: monoFontWarning)
+        sizeField.stringValue = Self.format(s.fontSize)
+        sizeStepper.doubleValue = s.fontSize
+        window?.contentView?.layoutSubtreeIfNeeded()
+        if let size = window?.contentView?.fittingSize { window?.setContentSize(size) }
+    }
+
+    private func fill(_ popUp: NSPopUpButton, _ fonts: [FontChoice], current: String?, system: String, warning: NSTextField) {
+        var choices = [FontChoice(name: nil, title: system)] + fonts
+        var selected = 0
+        var missing: String?
+        if let current, !current.isEmpty {
+            let font = NSFont(name: current, size: 13)
+            // "Menlo" and "Menlo-Regular" are the same font; the value in the file is left as the user wrote it.
+            if let i = choices.firstIndex(where: { $0.name == current })
+                ?? font.flatMap({ f in choices.firstIndex { $0.name == f.fontName } }) {
+                selected = i
+                choices[i] = FontChoice(name: current, title: choices[i].title)
+            } else {
+                if font == nil { missing = current }
+                let title = font?.displayName ?? current + L(" (не найден)", " (not found)")
+                selected = choices.count
+                choices.append(FontChoice(name: current, title: title))
+            }
+        }
+        popUp.removeAllItems()
+        for choice in choices {
+            // Not `addItem(withTitle:)`: it drops an earlier item with the same title.
+            let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
+            item.representedObject = choice.name
+            popUp.menu?.addItem(item)
+        }
+        popUp.selectItem(at: selected)
+        warning.stringValue = missing.map {
+            L("Шрифт «\($0)» не найден, используется системный.", "Font “\($0)” was not found; the system font is used.")
+        } ?? ""
+        warning.isHidden = missing == nil
+        // Hiding the view alone would leave an empty row.
+        (warning.superview as? NSGridView)?.cell(for: warning)?.row?.isHidden = missing == nil
+    }
+
+    private static func format(_ size: Double) -> String {
+        size == size.rounded() ? String(Int(size)) : String(size)
+    }
+
+    @objc private func fontChosen(_ sender: NSPopUpButton) {
+        let name = sender.selectedItem?.representedObject as? String
+        let monospaced = sender === monoFontPopUp
+        guard name != (monospaced ? app.settings.fontName : app.settings.textFontName) else { return }
+        app.setFontName(name, monospaced: monospaced)
+    }
+
+    @objc private func sizeTyped(_ sender: NSTextField) {
+        let text = sender.stringValue.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        // Unchanged text is not a choice: a size out of range in a hand-edited file stays as written.
+        guard text != Self.format(app.settings.fontSize), let size = Double(text), size.isFinite else { sync(); return }
+        app.setBaseFontSize(size)
+        sync()
+    }
+
+    @objc private func sizeStepped(_ sender: NSStepper) { app.setBaseFontSize(sender.doubleValue) }
+
+    @objc private func openFile(_ sender: Any?) { app.openSettingsFile() }
+
+    /// A size still being typed counts when the window is closed.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.makeFirstResponder(nil)
+        return true
+    }
+}
