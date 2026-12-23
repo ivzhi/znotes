@@ -1,0 +1,41 @@
+name: leak-check
+
+# No `paths` filter: secrets and personal data can appear in any file, commit or pull request text.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # `edited`: the title and the description can change without a new commit.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: leak-check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The script reads the range and the pull request text from the event file: untrusted text never reaches the shell.
+      - name: Secrets and personal data
+        env:
+          PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+        run: python3 scripts/leak_check.py --github-event
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tests of the check itself
+        run: python3 -m unittest discover -s scripts -v
