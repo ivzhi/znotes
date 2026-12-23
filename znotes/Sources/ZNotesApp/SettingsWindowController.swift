@@ -28,9 +28,10 @@ enum FontCatalog {
 /// A panel does not become the main window, so menu commands keep reaching the document window behind it.
 final class SettingsPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // Not `charactersIgnoringModifiers`: in a Russian layout it is "ц", while with ⌘ held `characters` is Latin.
+        // The layout's own answer for ⌘ and this key: the event's characters are "ц" in a Russian layout, and
+        // "Ц" in "Russian – PC" with Caps Lock.
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
-           event.characters?.lowercased() == "w" {
+           event.characters(byApplyingModifiers: .command) == "w" {
             performClose(nil)
             return true
         }
