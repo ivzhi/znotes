@@ -367,6 +367,31 @@ final class PluginHostTests: PluginTestCase {
         XCTAssertEqual(n, Int64(-9.2e18))
     }
 
+    /// The capability "host.settings": what znotes knows, under keys a manifest cannot declare.
+    func testHostSettings() throws {
+        let (inst, _) = try enableFixture()
+        XCTAssertTrue(znstr("host.settings") { host.has_capability!($0) })
+        var size = 0.0
+        ui.fontSize = 17.5
+        XCTAssertEqual(znstr("host.editor_font_size") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_OK))
+        XCTAssertEqual(size, 17.5)
+        func string(_ key: String) -> String? {
+            var b = ZnBuf()
+            guard znstr(key, { host.setting_string!(inst.handle, $0, &b) }) == ZnStatus(ZN_OK) else { return nil }
+            defer { host.buf_free!(b.ptr) }
+            return String(decoding: UnsafeBufferPointer(start: b.ptr, count: b.len), as: UTF8.self)
+        }
+        XCTAssertTrue(["ru", "en"].contains(string("host.language")))
+        let dir = root.appendingPathComponent("support/plugin-data/\(inst.id)").path
+        XCTAssertEqual(string("host.data_dir"), dir)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir), "znotes makes the folder")
+        // Another type, an unknown key.
+        var flag = false
+        XCTAssertEqual(znstr("host.editor_font_size") { host.setting_bool!(inst.handle, $0, &flag) }, ZnStatus(ZN_ERR_INVALID_ARG))
+        XCTAssertEqual(znstr("host.nope") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_ERR_NOT_FOUND))
+        XCTAssertNil(string("host.nope"))
+    }
+
     // MARK: Activation
 
     func testExtensionActivationAndManualAttach() throws {

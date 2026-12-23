@@ -99,6 +99,9 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         }
     }
 
+    /// Settings with this prefix are answered by znotes itself (docs/plugins/api.md); a manifest may not declare them.
+    public static let hostSettingPrefix = "host."
+
     /// Known permissions; they are informational (there is no isolation) and shown at install time.
     public static let knownPermissions: [String: LocalizedText] = [
         "editor.read": LocalizedText(ru: "читать текст документов", en: "read document text"),
@@ -118,6 +121,7 @@ public enum PluginError: Error, Equatable, Sendable {
     case invalidID(String)
     case invalidVersion(String)
     case invalidLibraryName(String)
+    case reservedSettingKey(String)
     case libraryMissing(String)
     case symlinkInPlugin(String)
     case libraryOutsideInstall
@@ -144,6 +148,9 @@ public enum PluginError: Error, Equatable, Sendable {
         case .invalidVersion(let v): return t("Версия «\(v)» — не semver (например 1.2.3).", "Version “\(v)” is not semver (e.g. 1.2.3).")
         case .invalidLibraryName(let l):
             return t("library «\(l)» должно быть именем файла .dylib без пути.", "library “\(l)” must be a .dylib file name without a path.")
+        case .reservedSettingKey(let k):
+            return t("Настройка «\(k)»: ключи с «\(PluginManifest.hostSettingPrefix)» зарезервированы для znotes.",
+                     "Setting “\(k)”: keys starting with “\(PluginManifest.hostSettingPrefix)” are reserved for znotes.")
         case .libraryMissing(let l): return t("Библиотеки \(l) нет в папке плагина.", "The plugin folder has no \(l).")
         case .symlinkInPlugin(let p):
             return t("В папке плагина есть символическая ссылка (\(p)); такие плагины не устанавливаются.",
@@ -184,6 +191,7 @@ public enum ManifestValidator {
         guard m.library.count <= 255, matches(m.library, "^[A-Za-z0-9._-]+\\.dylib$"), !m.library.hasPrefix(".") else {
             throw PluginError.invalidLibraryName(m.library)
         }
+        if let s = m.settings.first(where: { $0.key.hasPrefix(PluginManifest.hostSettingPrefix) }) { throw PluginError.reservedSettingKey(s.key) }
     }
 
     /// Reads and validates `plugin.json` of a folder.

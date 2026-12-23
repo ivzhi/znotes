@@ -22,6 +22,8 @@ public enum ZNotes {
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private(set) var settings = AppSettings()
     private var fontSizeOverride: Double?
+    /// Font size the plugins know about.
+    private lazy var lastFontSize = effectiveSettings.fontSize
     private var recent = RecentFiles()
     private(set) var windowControllers: [MainWindowController] = []
     private var closedTabs: [Document] = []
@@ -61,6 +63,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         settings = AppSettings.load()
         Theme.apply(settings.theme)
         recent = RecentFiles.load(limit: settings.recentFilesLimit)
+        _ = lastFontSize
         plugins = PluginHost(app: self) // before the session: tabs carry plugin state
     }
 
@@ -626,6 +629,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func applyFontToAllEditors() {
         Theme.apply(settings.theme)
         for doc in allDocuments { doc.editor?.apply(settings: effectiveSettings) }
+        let size = effectiveSettings.fontSize
+        if size != lastFontSize {
+            lastFontSize = size
+            plugins?.runtime.hostSettingChanged("host.editor_font_size")
+        }
     }
 
     /// Changes one setting: writes only that key to settings.json (other keys stay; a file that cannot be parsed is left

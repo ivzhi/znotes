@@ -41,7 +41,7 @@ public struct PluginCandidate: Sendable {
 /// (a loaded image stays mapped until the process exits).
 public final class PluginStore {
     public let root: URL
-    /// Read-only plugins shipped in `znotes.app/Contents/PlugIns`.
+    /// Read-only plugins shipped in `znotes.app/Contents/Resources/Plugins`.
     public let builtinRoot: URL?
     private struct State: Codable {
         var nextSeq = 1
@@ -60,7 +60,8 @@ public final class PluginStore {
 
     public static var defaultBuiltinRoot: URL? {
         if let o = ProcessInfo.processInfo.environment["ZNOTES_BUILTIN_PLUGINS_DIR"], !o.isEmpty { return URL(fileURLWithPath: o) }
-        let u = Bundle.main.bundleURL.appendingPathComponent("Contents/PlugIns", isDirectory: true)
+        // Not Contents/PlugIns: codesign takes a folder there for a nested bundle and refuses to sign the app.
+        let u = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Plugins", isDirectory: true)
         return Bundle.main.bundleURL.pathExtension == "app" ? u : nil
     }
 
@@ -82,8 +83,9 @@ public final class PluginStore {
 
     /// Installed and built-in plugins, sorted by id (the load order).
     public var records: [PluginRecord] {
-        var all = state.plugins
-        for b in builtinRecords() where all[b.id] == nil || all[b.id]?.builtin == true {
+        // A built-in plugin this build does not have: its record stays in the state, but there is nothing to load.
+        var all = state.plugins.filter { $0.value.builtin != true }
+        for b in builtinRecords() where all[b.id] == nil {
             var r = b
             if let saved = state.plugins[b.id] { r.enabled = saved.enabled; r.disabledReason = saved.disabledReason }
             all[b.id] = r
@@ -163,10 +165,24 @@ public final class PluginStore {
 
     /// Forgets the plugin and removes all its installed directories.
     public func uninstall(_ id: String) {
-        guard state.plugins[id]?.builtin != true else { return }
+        guard record(id)?.builtin != true else { return }
         state.plugins[id] = nil
         save()
         try? fm.removeItem(at: root.appendingPathComponent(id, isDirectory: true))
+        try? fm.removeItem(at: dataDirectory(id))
+    }
+
+    // MARK: Plugin data
+
+    /// Files a plugin keeps for itself (`host.data_dir`). Outside `plugins/`: that folder is cleaned at every launch.
+    public func dataDirectory(_ id: String) -> URL {
+        root.deletingLastPathComponent().appendingPathComponent("plugin-data", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+    }
+
+    func makeDataDirectory(_ id: String) -> URL? {
+        let dir = dataDirectory(id)
+        do { try fm.createDirectory(at: dir, withIntermediateDirectories: true) } catch { return nil }
+        return dir
     }
 
     /// At launch: removes directories of older installations, unfinished copies and plugins no longer in the state.

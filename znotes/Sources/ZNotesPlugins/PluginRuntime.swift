@@ -56,6 +56,8 @@ public protocol PluginHostUI: AnyObject {
     func pluginWasDisabled(id: String, name: String, reason: String)
     /// User value of a plugin setting from settings.json (nil: use the manifest default).
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue?
+    /// Font size of the text in points, zoom included (`host.editor_font_size`).
+    func pluginEditorFontSize() -> Double
     /// The previous run crashed in this plugin (`hostTwice`: the last two runs crashed in the host inside its calls);
     /// it was disabled before loading. Offer "Enable Again".
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool)
@@ -496,6 +498,11 @@ public final class PluginRuntime {
     public func settingsChanged(pluginID: String, key: String = "") {
         guard let inst = instances[pluginID], inst.alive else { return }
         send(ZN_EV_SETTINGS_CHANGED, doc: nil, to: [inst], key: key)
+    }
+
+    /// A `host.*` value changed: every plugin gets SETTINGS_CHANGED with its key.
+    public func hostSettingChanged(_ key: String) {
+        for id in instances.keys.sorted() { settingsChanged(pluginID: id, key: key) }
     }
 
     public func appWillTerminate() {
