@@ -33,9 +33,13 @@ final class ZTextView: NSTextView {
 
     var viewportWidth: CGFloat = 0
 
+    /// The visible text was laid out: its lines may have moved although the scroll position is the same.
+    var onLayout: (() -> Void)?
+
     override func layout() {
         super.layout()
         updateViewportWidth()
+        onLayout?()
     }
 
     func updateViewportWidth() {

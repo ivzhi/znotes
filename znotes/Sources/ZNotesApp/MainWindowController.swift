@@ -390,6 +390,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             self?.app.markSessionChanged()
             if let doc { PluginHost.shared?.runtime.scrolled(doc) }
         }
+        editor.textView.onLayout = { [weak doc] in
+            if let doc { PluginHost.shared?.runtime.textLaidOut(doc) }
+        }
         let clip = editor.scrollView.contentView, center = NotificationCenter.default
         center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(visibleAreaResized), name: NSView.frameDidChangeNotification, object: clip)
