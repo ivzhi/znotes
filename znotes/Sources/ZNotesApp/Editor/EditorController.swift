@@ -2,7 +2,7 @@ import AppKit
 import ZNotesCore
 
 /// One tab's editor: TextKit 2 text view, line-number gutter, invisibles, syntax/bracket/match highlighting.
-final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate {
+final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate, NSTextStorageDelegate {
     unowned let document: Document
     let scrollView: NSScrollView
     let textView: ZTextView
@@ -70,6 +70,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.drawsBackground = true
         textView.lineIndex = lineIndex
         textView.delegate = self
+        textView.textStorage?.delegate = self
 
         NotificationCenter.default.addObserver(self, selector: #selector(storageEdited(_:)),
                                                name: NSTextStorage.didProcessEditingNotification, object: textView.textStorage)
@@ -290,6 +291,15 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             onTextEdited(old, storage.mutableString.substring(with: r))
         }
         ruler.textDidChange()
+    }
+
+    /// Undo and redo bring characters back together with the font, color and paragraph style they had when they
+    /// were removed. Those may be out of date, so the restored range gets the current ones.
+    func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        guard editedMask.contains(.editedCharacters), editedRange.length > 0,
+              document.undoManager.isUndoing || document.undoManager.isRedoing else { return }
+        textStorage.addAttributes(textView.typingAttributes, range: editedRange)
     }
 
     // MARK: NSTextViewDelegate

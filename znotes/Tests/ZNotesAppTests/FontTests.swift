@@ -293,4 +293,47 @@ final class FontTests: XCTestCase {
         XCTAssertNotNil(wc.window?.attachedSheet, "changed on disk, reload?")
         XCTAssertFalse(tab.text.contains("Monaco"), "the edits are still there")
     }
+
+    // MARK: undo and redo keep the current look
+
+    private func edit(_ change: () -> Void) {
+        doc.undoManager.beginUndoGrouping()
+        change()
+        doc.undoManager.endUndoGrouping()
+    }
+
+    private func assertCurrentLook(_ d: Document, _ message: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let storage = try XCTUnwrap(d.editor?.textView.textStorage)
+        let current = d.editor!.textView.typingAttributes
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { a, range, _ in
+            XCTAssertEqual(a[.font] as? NSFont, current[.font] as? NSFont, "\(message): font at \(range)", file: file, line: line)
+            XCTAssertEqual(a[.foregroundColor] as? NSColor, current[.foregroundColor] as? NSColor,
+                           "\(message): color at \(range)", file: file, line: line)
+            XCTAssertEqual(a[.paragraphStyle] as? NSParagraphStyle, current[.paragraphStyle] as? NSParagraphStyle,
+                           "\(message): paragraph at \(range)", file: file, line: line)
+        }
+    }
+
+    func testUndoAndRedoUseTheCurrentFontSizeAndColor() throws {
+        edit { tv.insertText(" world", replacementRange: NSRange(location: 5, length: 0)) }
+        edit { tv.insertText("", replacementRange: NSRange(location: 0, length: 11)) }
+        // Everything about the look changes while the text is away.
+        doc.monospaced = false
+        try writeSettings(##"{"textFontName":"Helvetica","fontSize":19,"tabWidth":8,"colors":{"light":{"editorText":"#FF0000"},"dark":{"editorText":"#00FF00"}}}"##)
+        doc.undoManager.undo()
+        XCTAssertEqual(tv.string, "hello world")
+        XCTAssertEqual(try font(of: doc).fontName, "Helvetica")
+        XCTAssertEqual(try font(of: doc).pointSize, 19)
+        try assertCurrentLook(doc, "undo of a deletion")
+
+        doc.undoManager.undo()
+        XCTAssertEqual(tv.string, "hello")
+        app.changeFontSize(by: 4)
+        doc.monospaced = true
+        doc.undoManager.redo()
+        XCTAssertEqual(tv.string, "hello world")
+        XCTAssertEqual(try font(of: doc).fontName, systemMono)
+        XCTAssertEqual(try font(of: doc).pointSize, 23)
+        try assertCurrentLook(doc, "redo of typing")
+    }
 }
