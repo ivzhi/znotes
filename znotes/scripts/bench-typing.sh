@@ -1,8 +1,8 @@
 #!/bin/sh
 # Typing latency in a large file: generates a ~50 MB source file, opens it in the release app and types
 # keystrokes in the middle, at the end and into a 20-line block selection; then, in a second tab, in the middle of a
-# 10 000-character line with the find bar open and 2 500 visible matches highlighted (regex editor PR, IVZH-30). For every keystroke it measures key → text view → window redrawn,
-# plus how late a 4 ms main-thread heartbeat fires (stalls). Usage: scripts/bench-typing.sh [size_mb] (default 50).
+# 10 000-character line with the find bar open and 2 500 visible matches highlighted. For every keystroke it measures
+# key → text view → window redrawn, plus how late a 4 ms main-thread heartbeat fires (stalls). Usage: scripts/bench-typing.sh [size_mb] (default 50).
 set -eu
 cd "$(dirname "$0")/.."
 SIZE_MB="${1:-50}"

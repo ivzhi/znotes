@@ -271,7 +271,7 @@ extension PluginRuntime {
                 return ZnStatus(ZN_OK)
             }
         }
-        // Decorations: PR C2.
+        // Decorations: not implemented yet.
         h.set_decorations = { self_, _, _, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
         h.clear_decorations = { self_, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
 

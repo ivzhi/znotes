@@ -1,0 +1,339 @@
+import AppKit
+import XCTest
+@testable import ZNotesApp
+@testable import ZNotesCore
+
+/// Two fonts: the per-tab choice, the settings window and settings.json, next to the real app and window controllers.
+final class FontTests: XCTestCase {
+    var support: URL!
+    var app: AppController!
+    var wc: MainWindowController!
+    var doc: Document { wc.activeDocument! }
+    var tv: ZTextView { doc.editor!.textView }
+    var settingsWindow: SettingsWindowController { app.settingsWindow! }
+
+    override func setUpWithError() throws {
+        _ = NSApplication.shared
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-font-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "first", 1)
+        AppSettings().save()
+        app = AppController()
+        EditorToolbarTests.keepAlive.append(app!)
+        wc = app.makeWindow(frame: NSRect(x: 100, y: 100, width: 800, height: 500))
+        EditorToolbarTests.keepAlive.append(wc!)
+        add(text: "hello")
+        wc.showWindow(nil)
+    }
+
+    override func tearDown() {
+        app.settingsWindow?.window?.close()
+        for w in app.windowControllers {
+            if let sheet = w.window?.attachedSheet { w.window?.endSheet(sheet) }
+            w.window?.close()
+        }
+        unsetenv("ZNOTES_TEST_ALERT_ANSWER")
+        unsetenv("ZNOTES_SUPPORT_DIR")
+        try? FileManager.default.removeItem(at: support)
+        super.tearDown()
+    }
+
+    @discardableResult
+    private func add(text: String) -> Document {
+        let d = app.makeUntitledDocument(text: text)
+        EditorToolbarTests.keepAlive.append(d)
+        wc.addDocument(d)
+        d.undoManager.groupsByEvent = false
+        return d
+    }
+
+    private func spin(_ seconds: TimeInterval = 0.05) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    }
+
+    private func writeSettings(_ json: String) throws {
+        try Data(json.utf8).write(to: AppPaths.settingsFile)
+        app.reloadSettings()
+    }
+
+    private func file() throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: AppPaths.settingsFile)) as? [String: Any])
+    }
+
+    /// The font of every character of the tab, which must be one and the same.
+    private func font(of d: Document, file: StaticString = #filePath, line: UInt = #line) throws -> NSFont {
+        let storage = try XCTUnwrap(d.editor?.textView.textStorage, file: file, line: line)
+        var range = NSRange()
+        let f = try XCTUnwrap(storage.attribute(.font, at: 0, longestEffectiveRange: &range,
+                                                in: NSRange(location: 0, length: storage.length)) as? NSFont, file: file, line: line)
+        XCTAssertEqual(range.length, storage.length, "one font for the whole text", file: file, line: line)
+        return f
+    }
+
+    private var systemMono: String { NSFont.monospacedSystemFont(ofSize: 13, weight: .regular).fontName }
+    private var systemMain: String { NSFont.systemFont(ofSize: 13).fontName }
+
+    private func choose(_ popUp: NSPopUpButton, _ name: String?, file: StaticString = #filePath, line: UInt = #line) throws {
+        let i = try XCTUnwrap(popUp.itemArray.firstIndex { $0.representedObject as? String == name }, "\(name ?? "system") offered",
+                              file: file, line: line)
+        popUp.selectItem(at: i)
+        popUp.sendAction(popUp.action, to: popUp.target)
+    }
+
+    private func type(_ size: String) {
+        settingsWindow.sizeField.stringValue = size
+        settingsWindow.sizeField.sendAction(settingsWindow.sizeField.action, to: settingsWindow.sizeField.target)
+    }
+
+    private var monoButton: (enabled: Bool, on: Bool) {
+        wc.editorToolbar.refreshNow()
+        return wc.editorToolbar.state(of: "monospaced")!
+    }
+
+    private func menuCheck() -> NSControl.StateValue {
+        let item = NSMenuItem(title: "", action: #selector(MainWindowController.toggleMonospacedFont(_:)), keyEquivalent: "")
+        XCTAssertTrue(wc.validateMenuItem(item))
+        return item.state
+    }
+
+    // MARK: FR-9, FR-10, FR-11, NFR-4
+
+    func testButtonAndMenuFollowTheTabAndSwitchingDoesNotTouchTheText() throws {
+        let first = doc
+        XCTAssertTrue(first.monospaced, "a new tab is monospaced")
+        XCTAssertTrue(monoButton.on)
+        XCTAssertEqual(menuCheck(), .on)
+        XCTAssertEqual(try font(of: first).fontName, systemMono)
+        XCTAssertNotNil(MenuBuilder.viewMenu().items.first { $0.action == #selector(MainWindowController.toggleMonospacedFont(_:)) })
+
+        let version = first.contentVersion
+        wc.editorToolbar.perform("monospaced")
+        XCTAssertFalse(first.monospaced)
+        XCTAssertFalse(monoButton.on)
+        XCTAssertEqual(menuCheck(), .off)
+        XCTAssertEqual(try font(of: first).fontName, systemMain)
+        XCTAssertEqual(try font(of: first).pointSize, 13, "one size for both fonts")
+        XCTAssertEqual(first.text, "hello")
+        XCTAssertEqual(first.contentVersion, version)
+        XCTAssertFalse(first.isDirty)
+        XCTAssertFalse(first.undoManager.canUndo, "not an edit")
+
+        let second = add(text: "world")
+        XCTAssertTrue(monoButton.on, "the new tab")
+        XCTAssertEqual(try font(of: second).fontName, systemMono)
+        wc.activate(0)
+        XCTAssertFalse(monoButton.on, "back to the first")
+        XCTAssertEqual(menuCheck(), .off)
+    }
+
+    // MARK: FR-12
+
+    func testReopenedClosedTabKeepsTheChoiceAndAFileOpenedAgainDoesNot() throws {
+        let url = support.appendingPathComponent("note.txt")
+        try Data("x".utf8).write(to: url)
+        app.open([url], in: wc)
+        doc.monospaced = false
+        wc.removeTab(at: wc.activeIndex)
+        app.reopenClosedTab(in: wc)
+        XCTAssertEqual(doc.fileURL?.lastPathComponent, "note.txt")
+        XCTAssertFalse(doc.monospaced, "reopened tab")
+        XCTAssertFalse(monoButton.on)
+        XCTAssertEqual(try font(of: doc).fontName, systemMain)
+
+        wc.removeTab(at: wc.activeIndex)
+        app.open([url], in: wc)
+        XCTAssertTrue(doc.monospaced, "opened anew")
+        XCTAssertEqual(wc.sessionState().tabs.map(\.monospaced), [true, true])
+    }
+
+    // MARK: AC-10, FR-15
+
+    func testNewMainFontChangesOnlyMainTabsAndKeepsOtherKeys() throws {
+        try writeSettings(#"{"fontName":"Menlo","fontSize":14,"myOwnKey":{"a":1},"wrapLines":false}"#)
+        let main = doc
+        main.monospaced = false
+        let mono = add(text: "code")
+        app.showSettings(nil)
+        try choose(settingsWindow.textFontPopUp, "Helvetica")
+
+        XCTAssertEqual(try font(of: main).fontName, "Helvetica")
+        XCTAssertEqual(try font(of: mono).fontName, "Menlo-Regular")
+        XCTAssertEqual(try font(of: mono).pointSize, 14)
+        let json = try file()
+        XCTAssertEqual(json["textFontName"] as? String, "Helvetica")
+        XCTAssertEqual(json["fontName"] as? String, "Menlo", "written by the user, not respelled")
+        XCTAssertEqual(json["fontSize"] as? Int, 14)
+        XCTAssertEqual(json["wrapLines"] as? Bool, false)
+        XCTAssertEqual((json["myOwnKey"] as? [String: Int])?["a"], 1)
+
+        try choose(settingsWindow.monoFontPopUp, "Monaco")
+        XCTAssertEqual(try font(of: mono).fontName, "Monaco")
+        XCTAssertEqual(try font(of: main).fontName, "Helvetica")
+        try choose(settingsWindow.textFontPopUp, nil)
+        XCTAssertEqual(try font(of: main).fontName, systemMain)
+        XCTAssertNil(app.settings.textFontName)
+    }
+
+    // MARK: AC-11, FR-18
+
+    func testTerminalTakesTheMonospacedFontInAMainFontTab() throws {
+        try writeSettings(#"{"fontName":"Menlo","textFontName":"Helvetica"}"#)
+        doc.monospaced = false
+        XCTAssertEqual(try font(of: doc).fontName, "Helvetica")
+        XCTAssertEqual(wc.makeConsoleContext(restored: nil).editorFontName, "Menlo")
+    }
+
+    // MARK: AC-12, FR-16
+
+    func testBrokenSettingsFileIsNotOverwritten() throws {
+        app.showSettings(nil)
+        let broken = Data("{ \"fontName\": ".utf8)
+        try broken.write(to: AppPaths.settingsFile)
+        let before = Alerts.shown.filter { $0 == "settingsParseError" }.count
+
+        try choose(settingsWindow.textFontPopUp, "Helvetica")
+        XCTAssertEqual(try Data(contentsOf: AppPaths.settingsFile), broken)
+        XCTAssertEqual(Alerts.shown.filter { $0 == "settingsParseError" }.count, before + 1)
+        XCTAssertNil(app.settings.textFontName, "not applied")
+        XCTAssertNil(settingsWindow.textFontPopUp.selectedItem?.representedObject, "the control shows what is in effect")
+
+        type("20")
+        XCTAssertEqual(try Data(contentsOf: AppPaths.settingsFile), broken)
+        XCTAssertEqual(try font(of: doc).pointSize, 13)
+        XCTAssertEqual(settingsWindow.sizeField.stringValue, "13")
+    }
+
+    // MARK: FR-14
+
+    func testSettingsWindowListsSizeLimitsAndSingleInstance() throws {
+        try writeSettings(#"{"fontName":"Helvetica"}"#) // a proportional font chosen by hand as the monospaced one
+        app.showSettings(nil)
+        let window = try XCTUnwrap(settingsWindow.window)
+        let mono = settingsWindow.monoFontPopUp.itemArray.compactMap { $0.representedObject as? String }
+        XCTAssertTrue(mono.contains("Menlo-Regular") && mono.contains("Monaco"), "\(mono)")
+        for name in mono where name != "Helvetica" {
+            let f = try XCTUnwrap(NSFont(name: name, size: 13), name)
+            let traits = NSFontManager.shared.traits(of: f)
+            XCTAssertTrue(f.isFixedPitch || traits.contains(.fixedPitchFontMask), "\(name) is monospaced")
+        }
+        XCTAssertEqual(settingsWindow.monoFontPopUp.selectedItem?.representedObject as? String, "Helvetica", "the current one")
+        XCTAssertEqual(settingsWindow.textFontPopUp.numberOfItems, FontCatalog.installed(monospacedOnly: false).count + 1,
+                       "every installed family and the system font")
+
+        type("100")
+        XCTAssertEqual(app.settings.fontSize, 72)
+        XCTAssertEqual(settingsWindow.sizeField.stringValue, "72")
+        type("2")
+        XCTAssertEqual(app.settings.fontSize, 6)
+        type("abc")
+        XCTAssertEqual(settingsWindow.sizeField.stringValue, "6")
+        XCTAssertEqual(try file()["fontSize"] as? Int, 6)
+        XCTAssertEqual(settingsWindow.sizeStepper.minValue, 6)
+        XCTAssertEqual(settingsWindow.sizeStepper.maxValue, 72)
+
+        app.showSettings(nil) // ⌘, again
+        XCTAssertTrue(settingsWindow.window === window)
+        XCTAssertTrue(MenuBuilder.systemMainMenu().items[0].submenu!.items.contains {
+            $0.action == #selector(AppController.showSettings(_:)) && $0.keyEquivalent == ","
+        })
+    }
+
+    func testSizeFromTheWindowReplacesTheTemporaryZoom() throws {
+        app.showSettings(nil)
+        app.changeFontSize(by: 3)
+        XCTAssertEqual(try font(of: doc).pointSize, 16)
+        XCTAssertEqual(settingsWindow.sizeField.stringValue, "13", "the window shows the saved size")
+        try choose(settingsWindow.monoFontPopUp, "Monaco")
+        XCTAssertEqual(try font(of: doc).pointSize, 16, "a font choice keeps the zoom")
+        type("20")
+        XCTAssertEqual(try font(of: doc).pointSize, 20)
+        XCTAssertEqual(app.effectiveSettings.fontSize, 20)
+    }
+
+    // MARK: FR-17
+
+    func testMissingFontIsReportedAndItsNameKept() throws {
+        try writeSettings(#"{"textFontName":"NoSuchFont-42"}"#)
+        doc.monospaced = false
+        XCTAssertEqual(try font(of: doc).fontName, systemMain)
+        app.showSettings(nil)
+        XCTAssertFalse(settingsWindow.textFontWarning.isHidden)
+        XCTAssertTrue(settingsWindow.textFontWarning.stringValue.contains("NoSuchFont-42"))
+        XCTAssertTrue(settingsWindow.monoFontWarning.isHidden)
+        XCTAssertEqual(settingsWindow.textFontPopUp.selectedItem?.representedObject as? String, "NoSuchFont-42")
+        type("15")
+        XCTAssertEqual(try file()["textFontName"] as? String, "NoSuchFont-42")
+    }
+
+    // MARK: settings.json open in a tab
+
+    private func openSettingsTab() -> Document {
+        app.showSettings(nil)
+        settingsWindow.openFileButton.performClick(nil)
+        XCTAssertEqual(doc.fileURL?.lastPathComponent, "settings.json")
+        return doc
+    }
+
+    func testCleanSettingsTabIsRereadSilently() throws {
+        let tab = openSettingsTab()
+        try choose(settingsWindow.monoFontPopUp, "Monaco")
+        spin(0.8) // the file watcher fires after 0.25 s
+        XCTAssertNil(wc.window?.attachedSheet, "no question")
+        XCTAssertTrue(tab.text.contains("Monaco"), tab.text)
+        XCTAssertFalse(tab.isDirty)
+    }
+
+    func testEditedSettingsTabStillAsks() throws {
+        let tab = openSettingsTab()
+        tab.undoManager.groupsByEvent = true
+        tv.insertText(" ", replacementRange: NSRange(location: 0, length: 0))
+        try choose(settingsWindow.monoFontPopUp, "Monaco")
+        spin(0.8)
+        XCTAssertNotNil(wc.window?.attachedSheet, "changed on disk, reload?")
+        XCTAssertFalse(tab.text.contains("Monaco"), "the edits are still there")
+    }
+
+    // MARK: undo and redo keep the current look
+
+    private func edit(_ change: () -> Void) {
+        doc.undoManager.beginUndoGrouping()
+        change()
+        doc.undoManager.endUndoGrouping()
+    }
+
+    private func assertCurrentLook(_ d: Document, _ message: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let storage = try XCTUnwrap(d.editor?.textView.textStorage)
+        let current = d.editor!.textView.typingAttributes
+        storage.enumerateAttributes(in: NSRange(location: 0, length: storage.length)) { a, range, _ in
+            XCTAssertEqual(a[.font] as? NSFont, current[.font] as? NSFont, "\(message): font at \(range)", file: file, line: line)
+            XCTAssertEqual(a[.foregroundColor] as? NSColor, current[.foregroundColor] as? NSColor,
+                           "\(message): color at \(range)", file: file, line: line)
+            XCTAssertEqual(a[.paragraphStyle] as? NSParagraphStyle, current[.paragraphStyle] as? NSParagraphStyle,
+                           "\(message): paragraph at \(range)", file: file, line: line)
+        }
+    }
+
+    func testUndoAndRedoUseTheCurrentFontSizeAndColor() throws {
+        edit { tv.insertText(" world", replacementRange: NSRange(location: 5, length: 0)) }
+        edit { tv.insertText("", replacementRange: NSRange(location: 0, length: 11)) }
+        // Everything about the look changes while the text is away.
+        doc.monospaced = false
+        try writeSettings(##"{"textFontName":"Helvetica","fontSize":19,"tabWidth":8,"colors":{"light":{"editorText":"#FF0000"},"dark":{"editorText":"#00FF00"}}}"##)
+        doc.undoManager.undo()
+        XCTAssertEqual(tv.string, "hello world")
+        XCTAssertEqual(try font(of: doc).fontName, "Helvetica")
+        XCTAssertEqual(try font(of: doc).pointSize, 19)
+        try assertCurrentLook(doc, "undo of a deletion")
+
+        doc.undoManager.undo()
+        XCTAssertEqual(tv.string, "hello")
+        app.changeFontSize(by: 4)
+        doc.monospaced = true
+        doc.undoManager.redo()
+        XCTAssertEqual(tv.string, "hello world")
+        XCTAssertEqual(try font(of: doc).fontName, systemMono)
+        XCTAssertEqual(try font(of: doc).pointSize, 23)
+        try assertCurrentLook(doc, "redo of typing")
+    }
+}

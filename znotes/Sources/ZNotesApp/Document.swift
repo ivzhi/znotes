@@ -37,6 +37,15 @@ final class Document {
     private var initialLoad = false
     let undoManager = UndoManager()
 
+    /// Which of the two fonts the tab is shown in ("Monospaced Font"); kept in the session, never changes the text.
+    var monospaced = true {
+        didSet {
+            guard oldValue != monospaced else { return }
+            editor?.fontChoiceChanged()
+            notifyChange()
+        }
+    }
+
     /// Indent the user chose for this tab (status bar, menu, session); nil follows the file and the default.
     var indentOverride: IndentStyle? { didSet { if oldValue != indentOverride { notifyChange() } } }
     /// Style found in the file when it was opened; nil when it showed none.

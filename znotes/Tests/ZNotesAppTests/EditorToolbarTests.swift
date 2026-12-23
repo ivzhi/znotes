@@ -125,7 +125,7 @@ final class EditorToolbarTests: XCTestCase {
             } }
             return nil
         }
-        XCTAssertEqual(ToolbarCommand.all.count, 9)
+        XCTAssertEqual(ToolbarCommand.all.count, 10)
         for c in ToolbarCommand.all {
             XCTAssertNotNil(find(c.action, menus), "\(c.id) has a menu command")
             let b = try XCTUnwrap(bar.button(c.id))

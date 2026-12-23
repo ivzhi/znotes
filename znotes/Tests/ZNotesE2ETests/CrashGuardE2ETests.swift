@@ -1,11 +1,11 @@
 import Foundation
 import XCTest
 
-/// End-to-end for CrashGuard (IVZH-5, PR B): the real app crashes inside a plugin in different ways; the next launch
-/// disables exactly that plugin, tells the user and restores the tabs. A crash of the host itself, a normal quit and
+/// End-to-end for CrashGuard: the real app crashes inside a plugin in different ways; the next launch disables
+/// exactly that plugin, tells the user and restores the tabs. A crash of the host itself, a normal quit and
 /// a quit while a plugin thread runs disable nobody.
 ///
-/// IVZH-55: a bad pointer the plugin hands to the host is the plugin's crash (the host reads and writes the plugin's
+/// A bad pointer the plugin hands to the host is the plugin's crash (the host reads and writes the plugin's
 /// memory under the plugin's mark); two host crashes in a row inside calls from one plugin disable that plugin.
 ///
 /// Crashes write system crash reports; CI turns the CrashReporter dialog off (`scripts/ci.sh`).
@@ -187,7 +187,7 @@ final class CrashGuardE2ETests: XCTestCase {
         XCTAssertFalse((second["alerts"] as? [String])?.contains("pluginCrashed") == true)
     }
 
-    // IVZH-55, criterion 1: log() with ptr = 0x10 in init used to crash every launch under HOST and disable nobody.
+    // log() with ptr = 0x10 in init used to crash every launch under HOST and disable nobody.
     func testBadPointerToLogInInitDisablesThePluginAtTheFirstCrash() throws {
         XCTAssertEqual(try launch(install([b])), .exit)
         let bad = try fixture(a, defines: ["-DFIX_BAD_INIT_LOG"])
@@ -203,32 +203,32 @@ final class CrashGuardE2ETests: XCTestCase {
         XCTAssertFalse(alerts(third).contains("pluginCrashed"))
     }
 
-    // IVZH-55, criterion 2: a bad pointer inside the edits array (ZnEdit.text).
+    // A bad pointer inside the edits array (ZnEdit.text).
     func testBadPointerInsideEditsDisablesOnlyThatPlugin() throws {
         try crashB(with: "crash-edits")
     }
 
-    // IVZH-55, criterion 2: a bad out-pointer (active_doc writes it).
+    // A bad out-pointer (active_doc writes it).
     func testBadOutPointerDisablesOnlyThatPlugin() throws {
         try crashB(with: "crash-out")
     }
 
-    // IVZH-55, criterion 2: a bad out-struct (doc_info reads its struct_size).
+    // A bad out-struct (doc_info reads its struct_size).
     func testBadOutStructDisablesOnlyThatPlugin() throws {
         try crashB(with: "crash-docinfo")
     }
 
-    // IVZH-63, criterion 7: a bad string inside the panel description (ZnPanelDesc.id).
+    // A bad string inside the panel description (ZnPanelDesc.id).
     func testBadPointerInPanelDescDisablesOnlyThatPlugin() throws {
         try crashB(with: "crash-panel")
     }
 
-    // IVZH-55, criterion 3: log() with a bad pointer from the plugin's timer (no mark outside the host call).
+    // log() with a bad pointer from the plugin's timer (no mark outside the host call).
     func testBadPointerToLogFromPluginTimerDisablesOnlyThatPlugin() throws {
         try crashB(with: "crash-timer-log")
     }
 
-    // IVZH-55, criterion 5: the host crashes inside calls from the same plugin in two launches in a row.
+    // The host crashes inside calls from the same plugin in two launches in a row.
     func testHostCrashInCallsFromOnePluginTwiceInARowDisablesIt() throws {
         try hostCrash(from: a, install: [a, b])
         try hostCrash(from: a)
@@ -239,7 +239,7 @@ final class CrashGuardE2ETests: XCTestCase {
         XCTAssertTrue(alerts(after).contains("pluginCrashed"), "\(alerts(after))")
     }
 
-    // IVZH-55, criterion 6: a clean run between two host crashes resets the count.
+    // A clean run between two host crashes resets the count.
     func testHostCrashesWithACleanRunBetweenDisableNobody() throws {
         try hostCrash(from: a, install: [a, b])
         let clean = try relaunch("clean.json")
@@ -251,7 +251,7 @@ final class CrashGuardE2ETests: XCTestCase {
         XCTAssertFalse(alerts(after).contains("pluginCrashed"))
     }
 
-    // IVZH-55, criterion 6: host crashes in calls from different plugins disable nobody.
+    // Host crashes in calls from different plugins disable nobody.
     func testHostCrashesInCallsFromDifferentPluginsDisableNobody() throws {
         try hostCrash(from: a, install: [a, b])
         try hostCrash(from: b)
@@ -261,7 +261,7 @@ final class CrashGuardE2ETests: XCTestCase {
         XCTAssertFalse(alerts(after).contains("pluginCrashed"))
     }
 
-    // IVZH-55, criterion 8: a directory in place of `inflight` — a normal launch. The launch cleanup of the plugins
+    // A directory in place of `inflight` — a normal launch. The launch cleanup of the plugins
     // folder removes it before CrashGuard opens the file, so crashes are tracked again in the same run.
     func testDirectoryInPlaceOfInflightLaunchesNormally() throws {
         XCTAssertEqual(try launch(install([a, b])), .exit)
@@ -279,8 +279,8 @@ final class CrashGuardE2ETests: XCTestCase {
         assertRunning(plugins(after)[a])
     }
 
-    // IVZH-55, criterion 8 (PR #13 review): `inflight` cannot be opened — a normal launch and one line in the log, even
-    // when a plugin is enabled again in the same run.
+    // `inflight` cannot be opened — a normal launch and one line in the log, even when
+    // a plugin is enabled again in the same run.
     func testUnopenableInflightLaunchesNormallyAndLogsOnce() throws {
         XCTAssertEqual(try launch(install([a, b])), .exit)
         let inflight = root.appendingPathComponent("support/plugins/inflight")

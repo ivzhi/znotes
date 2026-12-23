@@ -159,8 +159,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     // MARK: Windows
 
     var keyWindowController: MainWindowController? {
-        if let w = NSApp.keyWindow ?? NSApp.mainWindow, let wc = windowControllers.first(where: { $0.window === w }) {
-            return wc
+        // The settings panel can be key without being a document window: then the main window decides.
+        for w in [NSApp.keyWindow, NSApp.mainWindow] {
+            if let wc = windowControllers.first(where: { $0.window === w && w != nil }) { return wc }
         }
         return windowControllers.last
     }
@@ -592,6 +593,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func applyViewState(_ ts: TabState, to doc: Document) {
         if ts.selection.count == 2 { doc.restoredSelection = NSRange(location: ts.selection[0], length: ts.selection[1]) }
         doc.restoredScrollY = ts.scrollY
+        doc.monospaced = ts.monospaced ?? true
         plugins?.runtime.restoreTabState(doc.id, ts.plugins)
     }
 
@@ -618,10 +620,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         applyFontToAllEditors()
         windowControllers.forEach { $0.settingsDidChange() }
         windowControllers.forEach { $0.applyConsoleSettings() }
+        settingsWindow?.sync()
     }
 
     func changeFontSize(by delta: Double) {
-        fontSizeOverride = delta == 0 ? nil : max(6, min(72, effectiveSettings.fontSize + delta))
+        fontSizeOverride = delta == 0 ? nil : FontSettings.clampedSize(effectiveSettings.fontSize + delta)
         applyFontToAllEditors()
         windowControllers.forEach { $0.settingsDidChange() }
     }
@@ -637,17 +640,77 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     /// Changes one setting: writes only that key to settings.json (other keys stay; a file that cannot be parsed is left
-    /// untouched and an alert is shown), then applies it to every editor and window.
-    private func updateSettings(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) {
+    /// untouched and an alert is shown), then applies it to every editor and window. Returns false when nothing was written.
+    @discardableResult
+    private func updateSettings(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) -> Bool {
         do {
             try SettingsFile.update([key], to: JSONValue(any: value))
         } catch {
             reportSettingsWriteError(error)
-            return
+            return false
         }
         change(&settings)
         applyFontToAllEditors()
         windowControllers.forEach { $0.settingsDidChange() }
+        settingsWindow?.sync()
+        return true
+    }
+
+    // MARK: Fonts (settings window)
+
+    private(set) var settingsWindow: SettingsWindowController?
+
+    /// "Settings…": one window for the app, created when first asked for.
+    @objc func showSettings(_ sender: Any?) {
+        let controller = settingsWindow ?? SettingsWindowController(app: self)
+        settingsWindow = controller
+        controller.sync()
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// settings.json as a tab, for everything the settings window does not show.
+    func openSettingsFile() {
+        AppSettings.ensureFile()
+        open([AppPaths.settingsFile], in: keyWindowController)
+        keyWindowController?.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// `name` nil: the system font.
+    func setFontName(_ name: String?, monospaced: Bool) {
+        updateFontSetting(monospaced ? "fontName" : "textFontName", name ?? NSNull()) {
+            if monospaced { $0.fontName = name } else { $0.textFontName = name }
+        }
+    }
+
+    /// A size chosen in the settings replaces the temporary one of the zoom buttons.
+    func setBaseFontSize(_ size: Double) {
+        let size = FontSettings.clampedSize(size)
+        updateFontSetting("fontSize", size) {
+            $0.fontSize = size
+            fontSizeOverride = nil
+        }
+    }
+
+    private func updateFontSetting(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) {
+        guard updateSettings(key, value, change) else {
+            settingsWindow?.sync() // the controls go back to what is in effect
+            return
+        }
+        windowControllers.forEach { $0.applyConsoleSettings() }
+        reloadCleanSettingsTabs()
+    }
+
+    /// A tab showing settings.json without edits follows the file silently: our own write must not ask
+    /// "changed on disk, reload?". A tab with edits keeps the usual question.
+    private func reloadCleanSettingsTabs() {
+        let path = AppPaths.settingsFile.standardizedFileURL.resolvingSymlinksInPath().path
+        for wc in windowControllers {
+            for doc in wc.documents where !doc.isDirty && !doc.needsLoadFromDisk
+                && doc.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == path {
+                reload(doc, in: wc, encoding: doc.encoding, confirm: false)
+            }
+        }
     }
 
     private func toggle(_ key: String, _ path: WritableKeyPath<AppSettings, Bool>) {
@@ -672,11 +735,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         guard let tag = (sender as? NSMenuItem)?.tag, AppSettings.Theme.allCases.indices.contains(tag) else { return }
         let t = AppSettings.Theme.allCases[tag]
         updateSettings("theme", t.rawValue) { $0.theme = t }
-    }
-
-    @objc func showSettings(_ sender: Any?) {
-        AppSettings.ensureFile()
-        open([AppPaths.settingsFile], in: keyWindowController)
     }
 
     @objc func showKeyboardShortcuts(_ sender: Any?) {
