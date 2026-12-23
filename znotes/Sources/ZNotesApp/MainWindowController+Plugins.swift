@@ -72,7 +72,9 @@ extension MainWindowController {
     /// Plugins load after the window: at launch the scroll position saved with the panel open was applied to the
     /// wider text. If the user has not scrolled since, apply it again now that the panel is back.
     private func reapplyRestoredScroll(_ doc: Document) -> Bool {
-        guard let r = restoredScroll, r.document == doc.id, let editor = doc.editor,
+        // At the top there is nothing to restore, and laying out the whole text would make every later key slow: TextKit
+        // moves all paragraphs it has laid out after an edit.
+        guard doc.restoredScrollY > 0, let r = restoredScroll, r.document == doc.id, let editor = doc.editor,
               abs(editor.scrollView.contentView.bounds.minY - r.y) < 0.5 else { return false }
         let tv = editor.textView, clip = editor.scrollView.contentView
         if let tlm = tv.textLayoutManager, tv.text.length < 2_000_000 { tlm.ensureLayout(for: tlm.documentRange) }
