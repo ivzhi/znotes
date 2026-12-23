@@ -336,21 +336,61 @@ final class PluginPanelTests: XCTestCase {
 
     /// Not a scroll, but other lines are visible: a synchronized panel must hear of it.
     func testScrollEventWhenTheTextAreaChangesItsHeight() throws {
-        typealias Str = @convention(c) () -> UnsafePointer<CChar>
-        typealias Clear = @convention(c) () -> Void
-        let lib = runtime.instances[id]!.directory.appendingPathComponent("libfixture.dylib").path
-        let h = try XCTUnwrap(dlopen(lib, RTLD_NOW | RTLD_NOLOAD))
-        let log = unsafeBitCast(dlsym(h, "fixture_log"), to: Str.self), clear = unsafeBitCast(dlsym(h, "fixture_clear_log"), to: Clear.self)
+        let (log, clear) = try fixtureLog()
         show(prose)
-        func settle() { layout(); RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
         settle()
         clear()
         wc.window!.setFrame(NSRect(x: 100, y: 100, width: 900, height: 420), display: true)
         settle()
-        XCTAssertTrue(String(cString: log()).contains("ev7 "), String(cString: log()))
+        XCTAssertTrue(log().contains("ev7 "), log())
         clear()
         settle()
-        XCTAssertFalse(String(cString: log()).contains("ev7 "), "nothing changed")
+        XCTAssertFalse(log().contains("ev7 "), "nothing changed")
+    }
+
+    /// TextKit replaces an estimated line height with the real one: other lines are visible at the same scroll position.
+    /// A synchronized panel must hear of it (after a restart it kept showing the lines before the correction).
+    func testScrollEventWhenLinesMoveUnderTheSameScrollPosition() throws {
+        let (log, clear) = try fixtureLog()
+        show((0..<300).map { "line \($0)" }.joined(separator: "\n"))
+        scroll(to: 1000)
+        settle()
+        let y = clip.bounds.minY, before = visibleRange()
+        clear()
+        // Taller visible lines: the text and its revision stay the same, the layout does not.
+        tv.textStorage!.addAttribute(.font, value: NSFont.systemFont(ofSize: 40), range: NSRange(location: before.location, length: 40))
+        settle()
+        XCTAssertEqual(clip.bounds.minY, y, "not scrolled")
+        XCTAssertNotEqual(visibleRange(), before)
+        XCTAssertTrue(log().contains("ev7 "), log())
+        clear()
+        tv.needsLayout = true
+        settle()
+        XCTAssertFalse(log().contains("ev7 "), "nothing moved: \(log())")
+    }
+
+    /// Typing changes the visible range too, but it is reported as TEXT_CHANGED, not as a scroll.
+    func testTypingIsNotAScroll() throws {
+        let (log, clear) = try fixtureLog()
+        show("one\ntwo\nthree")
+        settle()
+        clear()
+        tv.insertText("x", replacementRange: NSRange(location: 1, length: 0))
+        settle()
+        XCTAssertTrue(log().contains("ev3 "), log())
+        XCTAssertFalse(log().contains("ev7 "), log())
+    }
+
+    private func settle() { layout(); RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+
+    /// Events the fixture plugin got, and a way to forget them.
+    private func fixtureLog() throws -> (read: () -> String, clear: () -> Void) {
+        typealias Str = @convention(c) () -> UnsafePointer<CChar>
+        typealias Clear = @convention(c) () -> Void
+        let lib = runtime.instances[id]!.directory.appendingPathComponent("libfixture.dylib").path
+        let h = try XCTUnwrap(dlopen(lib, RTLD_NOW | RTLD_NOLOAD))
+        let read = unsafeBitCast(dlsym(h, "fixture_log"), to: Str.self), clear = unsafeBitCast(dlsym(h, "fixture_clear_log"), to: Clear.self)
+        return ({ String(cString: read()) }, { clear() })
     }
 
     func testTextStaysInPlaceWhenAPanelOpensAndCloses() {
