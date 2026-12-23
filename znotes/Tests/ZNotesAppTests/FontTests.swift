@@ -395,11 +395,13 @@ final class FontTests: XCTestCase {
         for row in [0, 2] {
             let label = try XCTUnwrap(grid.cell(atColumnIndex: 0, rowIndex: row).contentView)
             let popUp = try XCTUnwrap(grid.cell(atColumnIndex: 1, rowIndex: row).contentView)
-            func baseline(_ v: NSView) -> CGFloat {
-                let r = v.convert(v.bounds, to: content)
+            // Auto Layout aligns alignment rects, and the baseline offset counts from their bottom. The frame of a
+            // pop-up button reaches below that on macOS 15, so measuring from the frame is 4 points off there.
+            func baseline(_ v: NSView) throws -> CGFloat {
+                let r = try XCTUnwrap(v.superview).convert(v.alignmentRect(forFrame: v.frame), to: content)
                 return content.isFlipped ? r.maxY - v.lastBaselineOffsetFromBottom : r.minY + v.lastBaselineOffsetFromBottom
             }
-            XCTAssertEqual(baseline(label), baseline(popUp), accuracy: 0.5, "row \(row)")
+            XCTAssertEqual(try baseline(label), try baseline(popUp), accuracy: 0.5, "row \(row)")
         }
     }
 
