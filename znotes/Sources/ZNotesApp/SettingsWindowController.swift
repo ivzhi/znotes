@@ -28,8 +28,9 @@ enum FontCatalog {
 /// A panel does not become the main window, so menu commands keep reaching the document window behind it.
 final class SettingsPanel: NSPanel {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers == "w" {
+        // Not `charactersIgnoringModifiers`: in a Russian layout it is "ц", while with ⌘ held `characters` is Latin.
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+           event.characters?.lowercased() == "w" {
             performClose(nil)
             return true
         }
@@ -122,6 +123,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         grid.rowSpacing = 8
         grid.columnSpacing = 10
         grid.column(at: 0).xPlacement = .trailing
+        for row in [0, 2] { grid.row(at: row).rowAlignment = .firstBaseline }
         grid.row(at: 4).yPlacement = .center
         grid.row(at: 5).topPadding = 12
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -183,7 +185,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private static func format(_ size: Double) -> String {
-        size == size.rounded() ? String(Int(size)) : String(size)
+        // The file may hold any number: `Int(size)` would trap on a huge one.
+        Int(exactly: size).map(String.init) ?? String(size)
     }
 
     @objc private func fontChosen(_ sender: NSPopUpButton) {

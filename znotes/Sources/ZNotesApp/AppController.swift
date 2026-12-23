@@ -700,7 +700,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         for wc in windowControllers {
             for doc in wc.documents where !doc.isDirty && !doc.needsLoadFromDisk
                 && doc.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == path {
+                // The reread replaces the whole text, which would move the cursor to the end.
+                let selection = doc.editor?.textView.selectedRange()
                 reload(doc, in: wc, encoding: doc.encoding, confirm: false)
+                if let selection, let textView = doc.editor?.textView {
+                    let location = min(selection.location, textView.text.length)
+                    textView.setSelectedRange(NSRange(location: location,
+                                                      length: min(selection.length, textView.text.length - location)))
+                }
             }
         }
     }

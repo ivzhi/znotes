@@ -294,6 +294,85 @@ final class FontTests: XCTestCase {
         XCTAssertFalse(tab.text.contains("Monaco"), "the edits are still there")
     }
 
+    func testRereadOfTheSettingsTabKeepsTheCursorAndSelection() throws {
+        let tab = openSettingsTab()
+        for selection in [NSRange(location: 10, length: 0), NSRange(location: 5, length: 12)] {
+            tv.setSelectedRange(selection)
+            type(selection.length == 0 ? "15" : "16")
+            XCTAssertEqual(tv.selectedRange(), selection)
+            try choose(settingsWindow.monoFontPopUp, selection.length == 0 ? "Monaco" : nil)
+            XCTAssertEqual(tv.selectedRange(), selection)
+        }
+        XCTAssertFalse(tab.isDirty)
+    }
+
+    func testSelectionStaysInsideAShorterRereadText() throws {
+        try writeSettings(#"{"fontName":"Menlo","myOwnKey":"\#(String(repeating: "x", count: 2000))"}"#)
+        let tab = openSettingsTab()
+        let long = (tab.text as NSString).length
+        tv.setSelectedRange(NSRange(location: 3, length: long - 3))
+        try Data(#"{"fontName":"Menlo"}"#.utf8).write(to: AppPaths.settingsFile)
+        type("15")
+        let short = (tab.text as NSString).length
+        XCTAssertLessThan(short, long)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 3, length: short - 3))
+
+        tv.setSelectedRange(NSRange(location: short, length: 0))
+        try Data("{}".utf8).write(to: AppPaths.settingsFile)
+        type("16")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: (tab.text as NSString).length, length: 0))
+    }
+
+    // MARK: the settings window with unusual input
+
+    /// `characters` is what ⌘ gives: Latin in a Russian layout, a capital with Caps Lock.
+    private func press(_ characters: String, ignoringModifiers: String, _ flags: NSEvent.ModifierFlags) throws -> Bool {
+        let window = try XCTUnwrap(settingsWindow.window)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                                   windowNumber: window.windowNumber, context: nil, characters: characters,
+                                                   charactersIgnoringModifiers: ignoringModifiers, isARepeat: false, keyCode: 13))
+        return window.performKeyEquivalent(with: event)
+    }
+
+    func testCommandWClosesTheSettingsWindowInAnyLayoutAndWithCapsLock() throws {
+        for (characters, ignoring, flags) in [("w", "w", NSEvent.ModifierFlags.command),
+                                              ("w", "ц", .command),
+                                              ("W", "W", [.command, .capsLock]),
+                                              ("W", "Ц", [.command, .capsLock])] {
+            app.showSettings(nil)
+            XCTAssertTrue(settingsWindow.window!.isVisible)
+            XCTAssertTrue(try press(characters, ignoringModifiers: ignoring, flags), "\(ignoring) \(flags.rawValue)")
+            XCTAssertFalse(settingsWindow.window!.isVisible, "\(ignoring) \(flags.rawValue)")
+        }
+        app.showSettings(nil)
+        _ = try press("w", ignoringModifiers: "w", [.command, .option])
+        XCTAssertTrue(settingsWindow.window!.isVisible, "⌥⌘W is another command")
+    }
+
+    func testHugeSizeInTheFileOpensTheSettingsWindow() throws {
+        try writeSettings(#"{"fontSize":1e20}"#)
+        app.showSettings(nil)
+        XCTAssertEqual(settingsWindow.sizeField.stringValue, "1e+20")
+        type("1e+20") // unchanged text is not a choice
+        XCTAssertEqual(app.settings.fontSize, 1e20)
+    }
+
+    func testFontLabelsShareTheBaselineOfTheirPopUps() throws {
+        app.showSettings(nil)
+        let content = try XCTUnwrap(settingsWindow.window?.contentView)
+        content.layoutSubtreeIfNeeded()
+        let grid = try XCTUnwrap(content.subviews.first as? NSGridView)
+        for row in [0, 2] {
+            let label = try XCTUnwrap(grid.cell(atColumnIndex: 0, rowIndex: row).contentView)
+            let popUp = try XCTUnwrap(grid.cell(atColumnIndex: 1, rowIndex: row).contentView)
+            func baseline(_ v: NSView) -> CGFloat {
+                let r = v.convert(v.bounds, to: content)
+                return content.isFlipped ? r.maxY - v.lastBaselineOffsetFromBottom : r.minY + v.lastBaselineOffsetFromBottom
+            }
+            XCTAssertEqual(baseline(label), baseline(popUp), accuracy: 0.5, "row \(row)")
+        }
+    }
+
     // MARK: undo and redo keep the current look
 
     private func edit(_ change: () -> Void) {
