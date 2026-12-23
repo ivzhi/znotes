@@ -22,6 +22,9 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         app.worker.panic_next();
         return Ok(());
     }
+    if name == "test-panic" {
+        panic!("test");
+    }
     let next = app.id();
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
     let view = tab.view.as_ref().ok_or(Error::PLUGIN)?;

@@ -446,6 +446,36 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(try panel("s")["visible"] as? Bool, false)
     }
 
+    // 17, NFR-6: the plugin goes away while the page and the worker still owe it answers, which then come to nobody.
+    func testDisableDuringAnUpdate() throws {
+        let big = String(repeating: "- item of a list\n", count: 225_000) // 3.8M
+        try launch([open(try file("big.md", big)), command("mode-split"), pause(500), command("test-press", "refresh"),
+                    state("\"busy\":true"), pause(900), md("busy"), ["op": "disablePlugin", "name": id], pause(11_000), ui("s")])
+        XCTAssertEqual(try json("busy.md")["busy"] as? Bool, true, "disabled in the middle of the update")
+        try checkGone(text: big)
+    }
+
+    func testDisableRightAfterTheSplit() throws {
+        try launch([open(try file("a.md", "text")), command("mode-split"), ["op": "disablePlugin", "name": id], pause(11_000), ui("s")])
+        try checkGone(text: "text")
+    }
+
+    func testPanicInACommandDuringAnUpdate() throws {
+        let big = String(repeating: "- item of a list\n", count: 225_000)
+        try launch([open(try file("big.md", big)), command("mode-split"), pause(500), command("test-press", "refresh"),
+                    state("\"busy\":true"), pause(900), command("test-panic"), pause(11_000), ui("s")])
+        try checkGone(text: big)
+        XCTAssertFalse(try XCTUnwrap(json("s.ui")["notifications"] as? [String]).isEmpty)
+    }
+
+    private func checkGone(text: String, line: UInt = #line) throws {
+        let s = try json("s.ui")
+        let plugin = try XCTUnwrap((s["plugins"] as? [[String: Any]])?.first { $0["id"] as? String == id }, line: line)
+        XCTAssertEqual(plugin["loaded"] as? Bool, false, line: line)
+        XCTAssertTrue(s["text"] as? String == text, "the text is intact", line: line)
+        XCTAssertEqual(try panel("s")["visible"] as? Bool, false, line: line)
+    }
+
     // 18: extreme nesting, also at the next launch.
     func testDeepNesting() throws {
         let deep = try file("deep.md", String(repeating: ">", count: 50_000) + " bottom\n\nafter")
