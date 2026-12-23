@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-{% if sdk_path != "" %}znotes-plugin = { path = "{{sdk_path}}" }{% else %}znotes-plugin = { git = "https://github.com/ivzhi/exp" }{% endif %}
+{% if sdk_path != "" %}znotes-plugin = { path = "{{sdk_path}}" }{% else %}znotes-plugin = { git = "https://github.com/ivzhi/znotes" }{% endif %}
 
 # A standalone project, not a member of an outer workspace.
 [workspace]

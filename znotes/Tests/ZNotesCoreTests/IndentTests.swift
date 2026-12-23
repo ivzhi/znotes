@@ -2,7 +2,7 @@ import XCTest
 
 @testable import ZNotesCore
 
-/// Indent style detection, Enter/Backspace rules, conversion, settings migration and session fields (IVZH-26, PR A).
+/// Indent style detection, Enter/Backspace rules, conversion, settings migration and session fields.
 final class IndentTests: XCTestCase {
     private func ns(_ s: String) -> NSString { s as NSString }
 

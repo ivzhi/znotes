@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-/// End-to-end tests of plugin panels (IVZH-63): the real app, the C fixture that keeps two panels in every tab
+/// End-to-end tests of plugin panels: the real app, the C fixture that keeps two panels in every tab
 /// (FIX_PANELS) and the Rust example.
 final class PanelE2ETests: XCTestCase {
     private var root: URL!

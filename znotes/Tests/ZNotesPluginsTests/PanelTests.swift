@@ -4,7 +4,7 @@ import ZNotesCore
 import ZNotesPluginABI
 @testable import ZNotesPlugins
 
-/// IVZH-63: attachments (DOC_ATTACHED / DOC_DETACHED exactly once), panels, SCROLL, explicit loading of files.
+/// Plugin panels: attachments (DOC_ATTACHED / DOC_DETACHED exactly once), panels, SCROLL, explicit loading of files.
 final class PanelTests: PluginTestCase {
     private let id = "dev.znotes.fixture"
     private let ok = ZnStatus(ZN_OK), stale = ZnStatus(ZN_ERR_STALE), invalid = ZnStatus(ZN_ERR_INVALID_ARG)

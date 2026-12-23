@@ -200,7 +200,7 @@ final class SessionStoreTests: XCTestCase {
     }
 }
 
-/// IVZH-63: plugin panels in the session.
+/// Plugin panels in the session.
 final class PanelSessionTests: XCTestCase {
     func testOldAndDamagedRecordsKeepTheSession() throws {
         let tab = { (plugins: String) in Data("""

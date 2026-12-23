@@ -82,7 +82,7 @@ final class PluginDocumentTests: XCTestCase {
         }
     }
 
-    /// Review IVZH-5: the editor created for a background tab was not connected, so `rev` stopped growing.
+    /// Regression: the editor created for a background tab was not connected, so `rev` stopped growing.
     func testEditInBackgroundTabThenUserEditAdvancesRevision() throws {
         let doc = Document(text: "hello")
         ui.docs = [doc]
@@ -150,7 +150,7 @@ final class PluginDocumentTests: XCTestCase {
         XCTAssertEqual(changes.last.map { [$0.0.location, $0.0.length] }, [0, 1])
     }
 
-    /// Review IVZH-5: a restored tab whose file is not read yet lost the plugin's edit when it was loaded on show.
+    /// Regression: a restored tab whose file is not read yet lost the plugin's edit when it was loaded on show.
     func testEditInTabNotLoadedFromDiskKeepsTheEdit() throws {
         let url = root.appendingPathComponent("note.txt")
         try "disk text".write(to: url, atomically: true, encoding: .utf8)
