@@ -44,6 +44,47 @@ struct State {
     stop: bool,
 }
 
+/// The time rules. They get the moment from outside, so tests do not depend on the speed of the machine.
+impl State {
+    fn touch(&mut self, key: Key, now: Instant) {
+        self.touched.entry(key).or_insert((now, now)).1 = now;
+    }
+
+    fn forget(&mut self, key: Key) {
+        self.touched.remove(&key);
+        self.later.retain(|l| l.1 != key);
+        self.jobs.retain(|j| j.0 != key);
+    }
+
+    fn due((first, last): (Instant, Instant)) -> Instant {
+        (last + PAUSE).min(first + LONGEST_WAIT)
+    }
+
+    /// Takes out what has to be reported by now.
+    fn ready(&mut self, now: Instant) -> Vec<Out> {
+        let mut work = Vec::new();
+        self.touched.retain(|key, t| {
+            let wait = Self::due(*t) > now;
+            if !wait {
+                work.push(Out::Due(*key));
+            }
+            wait
+        });
+        self.later.retain(|l| {
+            if l.0 <= now {
+                work.push(Out::Later { key: l.1, tag: l.2 });
+            }
+            l.0 > now
+        });
+        work
+    }
+
+    /// When `ready` will have something next.
+    fn next(&self) -> Option<Instant> {
+        self.touched.values().map(|t| Self::due(*t)).chain(self.later.iter().map(|l| l.0)).min()
+    }
+}
+
 struct Shared {
     state: Mutex<State>,
     wake: Condvar,
@@ -72,8 +113,7 @@ impl Worker {
 
     /// The text of a tab changed.
     pub fn touch(&mut self, key: Key) {
-        let now = Instant::now();
-        self.add(|s| s.touched.entry(key).or_insert((now, now)).1 = now);
+        self.add(|s| s.touch(key, Instant::now()));
     }
 
     /// Replaces an older job of this tab that has not started yet.
@@ -90,10 +130,7 @@ impl Worker {
     }
 
     pub fn forget(&mut self, key: Key) {
-        let mut s = self.shared.lock();
-        s.touched.remove(&key);
-        s.later.retain(|l| l.1 != key);
-        s.jobs.retain(|j| j.0 != key);
+        self.shared.lock().forget(key);
     }
 
     pub fn panic_next(&self) {
@@ -136,24 +173,10 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
             break;
         }
         let now = Instant::now();
-        let due = |t: &(Instant, Instant)| (t.1 + PAUSE).min(t.0 + LONGEST_WAIT);
-        let mut work = Vec::new();
-        s.touched.retain(|key, t| {
-            let wait = due(t) > now;
-            if !wait {
-                work.push(Out::Due(*key));
-            }
-            wait
-        });
-        s.later.retain(|l| {
-            if l.0 <= now {
-                work.push(Out::Later { key: l.1, tag: l.2 });
-            }
-            l.0 > now
-        });
+        let mut work = s.ready(now);
         let job = s.jobs.pop_front();
         if work.is_empty() && job.is_none() {
-            let next = s.touched.values().map(due).chain(s.later.iter().map(|l| l.0)).min();
+            let next = s.next();
             if next.is_none() && now >= last_work + idle {
                 break;
             }
@@ -193,18 +216,39 @@ mod tests {
 
     const LONG: Duration = Duration::from_secs(5);
 
+    /// Goes through 2 s in steps of 1 ms, with a change at each of `touches`, and returns when updates were due.
+    fn updates(touches: impl Fn(u64) -> bool) -> Vec<u64> {
+        let (mut s, start) = (State::default(), Instant::now());
+        let mut out = Vec::new();
+        for ms in 0..2000 {
+            let now = start + Duration::from_millis(ms);
+            if touches(ms) {
+                s.touch(1, now);
+            }
+            let expected = s.next().is_some_and(|t| t <= now);
+            let work = s.ready(now);
+            assert_eq!(expected, !work.is_empty(), "the thread would sleep until another moment, {ms} ms");
+            out.extend(work.iter().map(|w| {
+                assert!(matches!(w, Out::Due(1)));
+                ms
+            }));
+        }
+        out
+    }
+
     #[test]
     fn waits_for_a_pause_but_not_forever() {
+        assert_eq!(updates(|ms| ms == 0), [80]);
+        assert_eq!(updates(|ms| ms == 0 || ms == 79), [159], "not a pause yet");
+        assert_eq!(updates(|ms| ms == 0 || ms == 81), [80, 161], "a pause");
+        assert_eq!(updates(|ms| ms <= 1200 && ms % 20 == 0), [500, 1020, 1280], "typing goes on, then stops");
+    }
+
+    #[test]
+    fn a_change_wakes_the_thread() {
         let (mut w, rx) = worker();
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(1200) {
-            w.touch(1);
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let while_typing = rx.try_iter().count();
-        assert!((1..=3).contains(&while_typing), "{while_typing}");
+        w.touch(1);
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Due(1))));
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "one update after the pause");
     }
 
     #[test]
@@ -231,7 +275,7 @@ mod tests {
         let (mut w, rx) = worker();
         w.idle = Duration::from_millis(50);
         w.touch(1);
-        assert!(running(&w) && ended(&w));
+        assert!(ended(&w));
         assert!(rx.try_recv().is_ok());
         w.call_later(2, 7, Duration::from_millis(1));
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Later { key: 2, tag: 7 })));
@@ -248,11 +292,15 @@ mod tests {
 
     #[test]
     fn forgotten_tabs_are_silent() {
-        let (mut w, rx) = worker();
-        w.touch(1);
-        w.call_later(1, 1, Duration::from_millis(10));
-        w.forget(1);
-        w.call_later(2, 2, Duration::from_millis(200));
-        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Later { key: 2, .. })));
+        let (mut s, now) = (State::default(), Instant::now());
+        for key in [1, 2] {
+            s.touch(key, now);
+            s.later.push((now, key, 7));
+            s.jobs.push_back((key, 1, String::new()));
+        }
+        s.forget(1);
+        let work = s.ready(now + LONGEST_WAIT);
+        assert!(matches!(work[..], [Out::Due(2), Out::Later { key: 2, tag: 7 }]), "{work:?}");
+        assert!(s.jobs.iter().map(|j| j.0).eq([2]));
     }
 }
