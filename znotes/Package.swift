@@ -17,7 +17,9 @@ let package = Package(
     ],
     targets: [
         // Platform-independent core: encodings, line endings, atomic files, session journal.
-        .target(name: "ZNotesCore"),
+        // System ICU (libicucore, shipped with macOS, not copied into the app): regex error reasons and positions.
+        .systemLibrary(name: "CICU", path: "Sources/CICU"),
+        .target(name: "ZNotesCore", dependencies: ["CICU"]),
         // Plugin ABI: znotes_plugin.h is the single source of truth for host, Rust SDK and Swift kit.
         .target(name: "ZNotesPluginABI"),
         // Which plugin was running when znotes crashed: crash-surviving mark + signal handler (C: async-signal-safe).

@@ -25,11 +25,16 @@ final class FindBar: NSView, NSTextFieldDelegate {
     var onLayoutChange: (() -> Void)?
     weak var editor: EditorController? {
         didSet {
-            if oldValue !== editor { oldValue?.searchHighlight = nil; scope = nil; selectionBox.state = .off }
+            if oldValue !== editor {
+                oldValue?.searchHighlight = nil
+                scope = nil
+                selectionBox.state = .off
+                slowExpression = nil
+                cancelAll()
+            }
             refresh()
         }
     }
-    private var countGeneration = 0
     private var refreshScheduled = false
 
     var height: CGFloat { isHidden ? 0 : (replaceMode ? 2 * Self.rowHeight : Self.rowHeight) }
@@ -108,7 +113,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         right(caseBox, 40, row: 0)
         right(nextButton, 30, row: 0)
         right(prevButton, 30, row: 0)
-        right(countLabel, 90, row: 0)
+        right(countLabel, 150, row: 0)
         let fieldW = max(80, x - pad)
         findField.frame = NSRect(x: pad, y: (h - 22) / 2, width: fieldW, height: 22)
         replaceField.isHidden = !replaceMode
@@ -147,6 +152,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     @objc func close(_ sender: Any?) {
         guard !isHidden else { return }
         isHidden = true
+        cancelAll()
         editor?.searchHighlight = nil
         onLayoutChange?()
         if let tv = editor?.textView { window?.makeFirstResponder(tv) }
@@ -158,6 +164,17 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     // MARK: Search
+
+    /// A regex count, jump or replacement stops after this long without a new match, so `(a+)+$` ends while a long
+    /// search that keeps finding goes on. Plain text cannot backtrack like that and has no time limit.
+    static func timeLimit(textLength: Int) -> TimeInterval { max(2, Double(textLength) / 4_000_000) }
+    /// Tests: a small limit instead of `timeLimit(textLength:)`.
+    var timeLimitOverride: TimeInterval?
+    /// Highlighting regex matches in the visible text runs on the main thread: after one scan this slow it is off
+    /// until the pattern or options change.
+    static let highlightLimit: TimeInterval = 0.1
+    /// A search first runs in place with this much time; only a slower one copies the text and goes to the background.
+    static let inPlaceLimit: TimeInterval = 0.03
 
     var options: SearchOptions {
         SearchOptions(caseSensitive: caseBox.state == .on, wholeWord: wordBox.state == .on, regex: regexBox.state == .on)
@@ -175,13 +192,132 @@ final class FindBar: NSView, NSTextFieldDelegate {
         }
     }
 
+    private struct Expression: Equatable {
+        let pattern: String
+        let options: SearchOptions
+    }
+
+    private var expression: Expression { Expression(pattern: findField.stringValue, options: options) }
+    private enum Trouble: Equatable {
+        case slowHighlight
+        case slowSearch(seconds: Int)
+        case tooComplex
+    }
+    /// The pattern and options that hit a limit: no highlighting or counting until they change.
+    private var slowExpression: Expression?
+    private var trouble = Trouble.slowHighlight
+    var isTooSlow: Bool { slowExpression == expression }
+
+    /// Everything the user asked for. A background result is applied only if the bar still says the same.
+    private struct Request: Equatable {
+        let expression: Expression
+        /// nil for counting and navigation: they do not depend on the replacement.
+        let replacement: String?
+        let scope: NSRange?
+    }
+
+    private func request(for job: Job) -> Request {
+        Request(expression: expression, replacement: job == .replace ? replaceField.stringValue : nil, scope: scope)
+    }
+
+    private enum Job { case count, navigate, replace }
+    private enum Outcome<T> {
+        case done(T)
+        case failed(Trouble)
+        case textChanged
+        case requestChanged
+    }
+    private struct Running {
+        let task: Task<Void, Never>
+        let budget: SearchBudget
+        let request: Request
+        let version: Int
+    }
+    private var jobs: [Job: Running] = [:]
+    /// A replacement is searching in the background: the counter shows that instead of the count.
+    var isReplacing: Bool { jobs[.replace] != nil }
+    /// The latest background search (tests await it).
+    private(set) var pendingSearch: Task<Void, Never>?
+    /// The last problem shown to the user (too slow, text or request changed).
+    private(set) var lastMessage: String?
+
     private var range: NSRange? {
         guard let scope, let tv = editor?.textView else { return nil }
         return NSIntersectionRange(scope, NSRange(location: 0, length: tv.text.length))
     }
 
+    private func cancel(_ job: Job) {
+        jobs[job]?.task.cancel()
+        jobs[job] = nil
+    }
+
+    /// Ends searches whose request or text is no longer current; each still reports its outcome.
+    private func stopOutdatedJobs() {
+        for (job, running) in jobs
+        where running.request != request(for: job) || running.version != editor?.document.contentVersion {
+            running.budget.cancel()
+        }
+    }
+
+    private func cancelAll() {
+        for job in [Job.count, .navigate, .replace] { cancel(job) }
+    }
+
+    /// Runs `work` in place with a short budget; if that is not enough, on a snapshot in the background with the
+    /// full limit. A background result is dropped if the text or the request changed meanwhile.
+    @discardableResult
+    private func run<T>(_ job: Job, _ search: TextSearch, delay: TimeInterval = 0,
+                        _ work: @escaping @Sendable (TextSearch, NSString) -> T,
+                        done: @escaping @MainActor (Outcome<T>) -> Void) -> Task<Void, Never>? {
+        cancel(job)
+        guard let editor else { return nil }
+        if delay == 0 {
+            var quick = search
+            let budget = SearchBudget(seconds: Self.inPlaceLimit)
+            quick.budget = budget
+            let result = work(quick, editor.textView.text)
+            if !budget.isExhausted { done(.done(result)); return nil }
+        }
+        let document = editor.document
+        let asked = request(for: job)
+        let version = document.contentVersion
+        // The text the user asked about: taken now, unless the job waits for a pause in typing.
+        let now = delay == 0 ? (editor.textView.text.copy() as! NSString) : nil
+        let limit = search.options.regex 
+            ? timeLimitOverride ?? Self.timeLimit(textLength: editor.textView.text.length) : nil
+        let budget = SearchBudget(seconds: limit, clock: .sinceMatch)
+        let task = Task { @MainActor [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled, let self, let editor = self.editor, editor.document === document else { return }
+            let snapshot = now ?? (editor.textView.text.copy() as! NSString)
+            var slow = search
+            slow.budget = budget
+            let result = await withTaskCancellationHandler {
+                await Task.detached(priority: .userInitiated) { work(slow, snapshot) }.value
+            } onCancel: { budget.cancel() }
+            guard !Task.isCancelled, self.editor?.document === document else { return }
+            self.jobs[job] = nil
+            if self.request(for: job) != asked { done(.requestChanged); return }
+            if document.contentVersion != version { done(.textChanged); return }
+            switch budget.stopReason {
+            case nil: done(.done(result))
+            case .timeLimit: done(.failed(.slowSearch(seconds: Int((limit ?? 0).rounded()))))
+            case .tooComplex: done(.failed(.tooComplex))
+            case .cancelled: done(.requestChanged) // changed and changed back
+            }
+        }
+        jobs[job] = Running(task: task, budget: budget, request: asked, version: version)
+        pendingSearch = task
+        if job == .replace {
+            cancel(.count)
+            showLabel(L("замена…", "replacing…"))
+        }
+        return task
+    }
+
     /// Re-highlights and re-counts (debounced to one pass per runloop turn).
     func refresh() {
+        stopOutdatedJobs()
         guard !refreshScheduled else { return }
         refreshScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -191,60 +327,158 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     private func refreshNow() {
+        cancel(.count)
         guard !isHidden, let editor else { countLabel.stringValue = ""; return }
-        let search = makeSearch()
-        editor.searchHighlight = search
-        countGeneration += 1
-        guard let search else {
-            countLabel.stringValue = findField.stringValue.isEmpty ? "" : L("ошибка", "invalid")
+        guard let search = makeSearch() else {
+            editor.searchHighlight = nil
+            showLabel(findField.stringValue.isEmpty ? "" : L("ошибка", "invalid"), problem: !findField.stringValue.isEmpty)
             return
         }
-        let text = editor.textView.text
-        let r = range
-        if text.length < 2_000_000 {
-            showCount(search.count(in: text, range: r))
-        } else {
-            // Large text: count on a snapshot off the main thread.
-            countLabel.stringValue = "…"
-            let gen = countGeneration
-            let snapshot = text.copy() as! NSString
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let n = search.count(in: snapshot, range: r)
-                DispatchQueue.main.async {
-                    guard let self, self.countGeneration == gen else { return }
-                    self.showCount(n)
-                }
+        let expr = expression
+        guard slowExpression != expr else {
+            editor.searchHighlight = nil
+            showTrouble()
+            return
+        }
+        var highlight = search
+        if search.options.regex {
+            highlight.budget = SearchBudget(seconds: Self.highlightLimit, clock: .perScan) { [weak self] reason in
+                Task { @MainActor in self?.markFailed(expr, reason == .tooComplex ? .tooComplex : .slowHighlight) }
+            }
+        }
+        editor.searchHighlight = highlight
+        if isReplacing { return } // counted again when it ends
+
+        let tv = editor.textView
+        let selection = tv.selectedRange()
+        let scope = range
+        // While typing in a large text, count only after a pause: the snapshot copy costs milliseconds.
+        let large = tv.text.length > 1_000_000
+        if large { showLabel("…") }
+        run(.count, search, delay: large ? 0.3 : 0, { s, text in s.tally(in: text, range: scope, selection: selection) }) {
+            [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .done(let tally): self.showCount(tally.count, current: tally.current)
+            case .failed(let trouble): self.markFailed(expr, trouble)
+            case .textChanged, .requestChanged: self.refresh()
             }
         }
     }
 
-    private func showCount(_ n: Int) {
-        guard let tv = editor?.textView else { return }
-        countLabel.stringValue = n == 0 ? L("нет совпадений", "no matches") : "\(currentIndexText(tv))\(n)"
-        countLabel.textColor = n == 0 && !findField.stringValue.isEmpty ? .systemRed : .secondaryLabelColor
+    /// A search with these pattern and options hit a limit: stop highlighting and counting it.
+    private func markFailed(_ expr: Expression, _ trouble: Trouble) {
+        guard expression == expr else { return }
+        if trouble == .slowHighlight, slowExpression == expr { return }
+        slowExpression = expr
+        self.trouble = trouble
+        cancel(.count)
+        editor?.searchHighlight = nil
+        showTrouble()
     }
 
-    private func currentIndexText(_ tv: ZTextView) -> String {
-        guard let search = makeSearch(), tv.text.length < 2_000_000 else { return "" }
-        let sel = tv.selectedRange()
-        guard sel.length > 0, search.replacement(forMatchAt: sel, in: tv.text) != nil else { return "" }
-        let before = search.count(in: tv.text, range: NSRange(location: range?.location ?? 0,
-                                                              length: sel.location - (range?.location ?? 0)))
-        return "\(before + 1) / "
+    private func showTrouble() {
+        if isReplacing { return }
+        switch trouble {
+        case .slowHighlight:
+            showLabel(Self.tooSlowLabel, problem: true, tip: L(
+                "Подсветка совпадений заняла больше 0,1 с. Подсветка и счётчик выключены, пока вы не измените выражение или флажки.",
+                "Highlighting matches took longer than 0.1 s. Highlighting and the counter are off until you change the pattern or options."))
+        case .slowSearch:
+            showLabel(Self.tooSlowLabel, problem: true, tip: Self.message(trouble) + " " + L("Упростите выражение.", "Simplify the pattern."))
+        case .tooComplex:
+            showLabel(L("⚠︎ сложное выражение", "⚠︎ pattern too complex"), problem: true, tip: Self.message(trouble))
+        }
+    }
+
+    private static let tooSlowLabel = L("⚠︎ поиск слишком долгий", "⚠︎ search too slow")
+    private static let nothingReplaced = L("Ничего не заменено.", "Nothing was replaced.")
+
+    private static func message(_ trouble: Trouble) -> String {
+        switch trouble {
+        case .slowHighlight: return tooSlowLabel
+        case .slowSearch(let seconds):
+            return L("Поиск прерван: за \(seconds) с не нашлось новых совпадений.", "The search was stopped: no new matches in \(seconds) s.")
+        case .tooComplex:
+            return L("Выражение слишком сложное для этого текста.", "The pattern is too complex for this text.")
+        }
+    }
+
+    /// Why a replacement did not happen.
+    private func reportNothingReplaced(_ reason: String) {
+        report(reason + " " + Self.nothingReplaced)
+        refresh()
+    }
+
+    /// What the counter shows (match count, "too slow", "invalid").
+    var statusText: String { countLabel.stringValue }
+    var statusTip: String? { countLabel.toolTip }
+
+    private func showLabel(_ text: String, problem: Bool = false, tip: String? = nil) {
+        countLabel.stringValue = text
+        countLabel.textColor = problem ? .systemRed : .secondaryLabelColor
+        countLabel.toolTip = tip ?? (text.isEmpty ? nil : text)
+    }
+
+    private func showCount(_ n: Int, current: Int?) {
+        if n == 0 {
+            showLabel(L("нет совпадений", "no matches"), problem: !findField.stringValue.isEmpty)
+        } else {
+            showLabel(current.map { "\($0) / \(n)" } ?? "\(n)")
+        }
+    }
+
+    /// Reports a search that did not change the text, in the bar and (in a window) as a sheet.
+    private func report(_ message: String) {
+        lastMessage = message
+        NSSound.beep()
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.beginSheetModal(for: window)
     }
 
     @objc func findNext(_ sender: Any?) { find(forward: true) }
     @objc func findPrevious(_ sender: Any?) { find(forward: false) }
 
-    func find(forward: Bool) {
-        guard let tv = editor?.textView else { return }
-        if isHidden && findField.stringValue.isEmpty { show(replace: false); return }
-        guard let search = makeSearch() else { NSSound.beep(); return }
+    @discardableResult
+    func find(forward: Bool) -> Task<Void, Never>? {
+        guard let tv = editor?.textView else { return nil }
+        if isHidden && findField.stringValue.isEmpty { show(replace: false); return nil }
+        guard let search = makeSearch() else { NSSound.beep(); return nil }
         let sel = tv.selectedRange()
-        let m = forward ? search.next(in: tv.text, from: NSMaxRange(sel), range: range)
-                        : search.previous(in: tv.text, before: sel.location, range: range)
-        guard let m else { NSSound.beep(); refresh(); return }
-        select(m, in: tv)
+        return navigate(search, from: forward ? NSMaxRange(sel) : sel.location, forward: forward, incremental: false)
+    }
+
+    @discardableResult
+    private func navigate(_ search: TextSearch, from location: Int, forward: Bool, incremental: Bool) -> Task<Void, Never>? {
+        let scope = range
+        let expr = expression
+        let origin = editor?.textView.selectedRange()
+        return run(.navigate, search, { s, text in
+            forward ? s.next(in: text, from: location, range: scope) : s.previous(in: text, before: location, range: scope)
+        }) { [weak self] outcome in
+            guard let self, let tv = self.editor?.textView else { return }
+            switch outcome {
+            case .done where tv.selectedRange() != origin:
+                break // the caret was moved during the search: leave it there
+            case .done(let m?):
+                if incremental {
+                    tv.collapseMultiSelection()
+                    tv.setSelectedRange(m)
+                    tv.scrollRangeToVisible(m)
+                } else {
+                    self.select(m, in: tv)
+                }
+            case .done(nil):
+                if !incremental { NSSound.beep(); self.refresh() }
+            case .failed(let trouble):
+                if !incremental { NSSound.beep() }
+                self.markFailed(expr, trouble)
+            case .textChanged, .requestChanged:
+                break
+            }
+        }
     }
 
     private func select(_ m: NSRange, in tv: ZTextView) {
@@ -256,30 +490,79 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     /// Replaces the selected match (if the selection is one) and moves to the next match.
-    @objc func replaceOne(_ sender: Any?) {
-        guard let tv = editor?.textView, let search = makeSearch() else { NSSound.beep(); return }
+    @objc func replaceOne(_ sender: Any?) { replaceCurrent() }
+
+    @discardableResult
+    func replaceCurrent() -> Task<Void, Never>? {
+        guard let tv = editor?.textView, let search = makeSearch() else { NSSound.beep(); return nil }
         let sel = tv.selectedRange()
-        if let rep = search.replacement(forMatchAt: sel, in: tv.text) {
-            let n = (rep as NSString).length
-            tv.apply([TextEdit(sel, rep)], selection: [NSRange(location: sel.location + n, length: 0)],
-                     actionName: L("Замена", "Replace"))
-            if let s = scope { scope = NSRange(location: s.location, length: max(0, s.length + n - sel.length)) }
+        let expr = expression
+        return run(.replace, search, { s, text in s.replacement(forMatchAt: sel, in: text) }) { [weak self] outcome in
+            guard let self, let tv = self.editor?.textView else { return }
+            switch outcome {
+            case .done(let rep):
+                self.refresh()
+                guard tv.selectedRange() == sel else { return } // moved during the search: leave it there
+                if let rep {
+                    let n = (rep as NSString).length
+                    tv.apply([TextEdit(sel, rep)], selection: [NSRange(location: sel.location + n, length: 0)],
+                             actionName: L("Замена", "Replace"))
+                    if let s = self.scope { self.scope = NSRange(location: s.location, length: max(0, s.length + n - sel.length)) }
+                }
+                self.find(forward: true)
+            case .failed(let trouble):
+                self.markFailed(expr, trouble)
+                self.reportNothingReplaced(Self.message(trouble))
+            case .textChanged:
+                self.reportNothingReplaced(L("Текст изменился во время поиска.", "The text changed during the search."))
+            case .requestChanged:
+                self.reportNothingReplaced(L("Запрос изменился во время поиска.", "The search settings changed during the search."))
+            }
         }
-        find(forward: true)
     }
 
-    /// Replaces every match (in the selection scope, if set) as one undo step.
-    @objc func replaceAll(_ sender: Any?) {
-        guard let tv = editor?.textView, let search = makeSearch() else { NSSound.beep(); return }
-        let result = search.replaceAll(in: tv.text, range: range)
-        guard let edit = result.edit else { NSSound.beep(); refresh(); return }
-        tv.collapseMultiSelection()
-        let keep = tv.selectedRange()
-        tv.apply([edit], selection: [NSRange(location: min(keep.location, tv.text.length + edit.delta), length: 0)],
-                 actionName: L("Заменить все", "Replace All"))
-        if let s = scope { scope = NSRange(location: s.location, length: max(0, s.length + edit.delta)) }
+    /// Replaces every match (in the selection scope, if set) as one undo step: all of them or, if the search hits
+    /// a limit or the text or request changes meanwhile, none.
+    @objc func replaceAll(_ sender: Any?) { startReplaceAll() }
+
+    @discardableResult
+    func startReplaceAll() -> Task<Void, Never>? {
+        guard editor != nil, let search = makeSearch() else { NSSound.beep(); return nil }
+        let scope = range
+        let expr = expression
+        return run(.replace, search, { s, text in s.replaceAll(in: text, range: scope) }) { [weak self] outcome in
+            guard let self, let tv = self.editor?.textView else { return }
+            switch outcome {
+            case .done(let result):
+                guard let edit = result.edit else { NSSound.beep(); self.refresh(); return }
+                tv.collapseMultiSelection()
+                let keep = tv.selectedRange()
+                tv.apply([edit], selection: [NSRange(location: min(keep.location, tv.text.length + edit.delta), length: 0)],
+                         actionName: L("Заменить все", "Replace All"))
+                if let s = self.scope { self.scope = NSRange(location: s.location, length: max(0, s.length + edit.delta)) }
+                self.refresh()
+                self.showLabel(L("заменено: \(result.count)", "replaced: \(result.count)"))
+            case .failed(let trouble):
+                self.markFailed(expr, trouble)
+                self.reportNothingReplaced(Self.message(trouble))
+            case .textChanged:
+                self.reportNothingReplaced(L("Текст изменился во время поиска.", "The text changed during the search."))
+            case .requestChanged:
+                self.reportNothingReplaced(L("Запрос изменился во время поиска.", "The search settings changed during the search."))
+            }
+        }
+    }
+
+    /// Opens the bar with a search moved over from the regex editor (FR-32).
+    func load(pattern: String, replacement: String, caseSensitive: Bool) {
+        show(replace: true)
+        findField.stringValue = pattern
+        replaceField.stringValue = replacement
+        regexBox.state = .on
+        wordBox.state = .off
+        caseBox.state = caseSensitive ? .on : .off
+        setScope(nil)
         refresh()
-        countLabel.stringValue = L("заменено: \(result.count)", "replaced: \(result.count)")
     }
 
     func useSelectionForFind() {
@@ -308,11 +591,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
         refresh()
         // Incremental search: jump to the first match from the caret while typing the pattern.
         if (obj.object as? NSTextField) === findField, let tv = editor?.textView, let search = makeSearch(),
-           tv.text.length < 20_000_000,
-           let m = search.next(in: tv.text, from: tv.selectedRange().location, range: range) {
-            tv.collapseMultiSelection()
-            tv.setSelectedRange(m)
-            tv.scrollRangeToVisible(m)
+           tv.text.length < 20_000_000, !isTooSlow {
+            navigate(search, from: tv.selectedRange().location, forward: true, incremental: true)
         }
     }
 

@@ -3,7 +3,8 @@ import ZNotesCore
 import ZNotesPlugins
 
 /// Hooks for end-to-end tests and measurements, enabled only by environment variables:
-/// - `ZNOTES_TEST_SCRIPT=<json>`: run steps after launch (`new`, `open`, `type`, `wait`, `mark`, `snapshot`, `quit`).
+/// - `ZNOTES_TEST_SCRIPT=<json>`: run steps after launch (`new`, `open`, `type`, `wait`, `mark`, `snapshot`, `quit`;
+///   `regex` opens the regex editor and sets its fields, `regex-dump` writes its state).
 /// Console steps: `console-toggle`, `console-new`, `console-select` (index), `console-send` (text; `\n` and `\e` expand),
 ///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
 ///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
@@ -39,6 +40,10 @@ enum TestHooks {
         var timeout: Double?
         /// `panel-size`: height in points.
         var size: Double?
+        /// `regex`: fields of the regex editor (`text` is the test text); flags: ignoreCase, multiline, dotAll, extended.
+        var pattern: String?
+        var replacement: String?
+        var flags: [String]?
         var window: Int?
     }
 
@@ -108,8 +113,21 @@ enum TestHooks {
             wc.findBar.show(replace: step.text != nil)
             wc.findBar.findField.stringValue = step.path ?? ""
             if let rep = step.text { wc.findBar.replaceField.stringValue = rep }
+            wc.findBar.regexBox.state = step.flags?.contains("regex") == true ? .on : .off
             wc.findBar.refresh()
             next(0.1)
+        case "find-dump":
+            if let p = step.path {
+                let bar = wc.findBar
+                var json: [String: Any] = ["status": bar.statusText, "replacing": bar.isReplacing,
+                                           "length": wc.activeDocument?.editor?.textView.text.length ?? 0]
+                if let m = bar.lastMessage { json["message"] = m }
+                if let m = MainLatency.maxMs { json["mainLatencyMaxMs"] = m }
+                if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+                    FileManager.default.createFile(atPath: p, contents: data)
+                }
+            }
+            next(0)
         case "save":
             wc.saveDocument(nil)
             next(0.05)
@@ -240,6 +258,40 @@ enum TestHooks {
             next(0)
         case "dump":
             if let p = step.path { writeDump(app, to: p) }
+            next(0)
+        case "regex":
+            // Opens the regex editor (as Search › Regular Expression Editor) and sets the given fields.
+            let rw = RegexWindowController.show(from: wc)
+            var state = rw.state
+            if let p = step.pattern { state.pattern = p }
+            if let r = step.replacement { state.replacement = r }
+            if let t = step.text { state.testText = t }
+            if let f = step.flags {
+                state.ignoreCase = f.contains("ignoreCase")
+                state.multiline = f.contains("multiline")
+                state.dotAll = f.contains("dotAll")
+                state.extended = f.contains("extended")
+            }
+            if step.pattern != nil || step.replacement != nil || step.text != nil || step.flags != nil {
+                rw.apply(state)
+                rw.saveNow()
+            }
+            next(0.05)
+        case "regex-dump":
+            if let p = step.path, let rw = RegexWindowController.current {
+                let s = rw.state
+                var json: [String: Any] = [
+                    "pattern": s.pattern, "replacement": s.replacement, "testText": s.testText,
+                    "flags": ["ignoreCase": s.ignoreCase, "multiline": s.multiline, "dotAll": s.dotAll, "extended": s.extended],
+                    "status": rw.statusLabel.stringValue, "rows": rw.table.numberOfRows, "visible": rw.window?.isVisible == true,
+                ]
+                if case .interrupted = rw.evaluation { json["interrupted"] = true }
+                if case .tooComplex = rw.evaluation { json["tooComplex"] = true }
+                if let m = MainLatency.maxMs { json["mainLatencyMaxMs"] = m }
+                if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+                    FileManager.default.createFile(atPath: p, contents: data)
+                }
+            }
             next(0)
         default:
             next(0)
