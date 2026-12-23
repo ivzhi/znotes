@@ -18,7 +18,7 @@ p="$tmp/package"
     sed 's/;export{\([a-zA-Z]*\) as default};*$/;return \1;/' "$p/es/core.min.js"
     echo "})();"
     for l in xml javascript typescript rust go python sql json; do cat "$p/languages/$l.min.js"; echo; done
-} | sed -E '/\(c\)/s/ <[^<>@ ]+@[^<>@ ]+>//' > "$OUT/highlight.min.js" # no email addresses in the repository (leak check); the notice stays
+} | sed -E '/\(c\)/s/ <[^<>@ ]+@[^<>@ ]+>//' > "$OUT/highlight.min.js" # the copyright notice stays
 if grep -q "export{" "$OUT/highlight.min.js"; then echo "vendor-highlight: the core module looks different now" >&2; exit 1; fi
 cp "$p/LICENSE" "$OUT/highlight.LICENSE"
 (cd "$OUT" && shasum -a 256 highlight.min.js > highlight.sha256)
