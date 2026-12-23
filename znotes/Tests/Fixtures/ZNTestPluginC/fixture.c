@@ -68,6 +68,9 @@ static void logf_(const char *s) {
 /* Read by the tests via dlsym. */
 const char *fixture_log(void) { return event_log; }
 void fixture_clear_log(void) { event_log[0] = 0; }
+/* Asks visible_range in TEXT_CHANGED and SCROLL while on; the answers are logged as "<type>:<start>+<length>". */
+static bool record_ranges;
+void fixture_record_ranges(bool on) { record_ranges = on; }
 int fixture_posts_run(void) { return posts_run; }
 int fixture_posts_dropped(void) { return posts_dropped; }
 int fixture_inits(void) { return inits; }
@@ -178,6 +181,13 @@ static ZnStatus fx_event(void *ctx, const ZnEvent *e) {
     char buf[64];
     snprintf(buf, sizeof buf, "ev%u", e->type);
     logf_(buf);
+    if (record_ranges && (e->type == ZN_EV_TEXT_CHANGED || e->type == ZN_EV_SCROLL)) {
+        ZnRange r = { 0, 0 };
+        ZnStatus rc = host->visible_range(self_handle, e->doc, &r);
+        if (rc != ZN_OK) return rc;
+        snprintf(buf, sizeof buf, "%u:%u+%u", e->type, r.start, r.len);
+        logf_(buf);
+    }
     const char *path = getenv("FIXTURE_EVENT_LOG");
     FILE *f = path ? fopen(path, "a") : NULL;
     if (f) {

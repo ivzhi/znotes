@@ -378,4 +378,37 @@ final class PanelTests: PluginTestCase {
         spin(0.05)
         XCTAssertEqual(events(), [])
     }
+
+    /// The same limit for edits that change the visible range (all of the fake document's text).
+    func testScrollAfterEditsComesAtMostOncePerFrame() throws {
+        try enable()
+        let d = doc("x")
+        d.runtime = runtime
+        runtime.textLaidOut(d)
+        spin()
+        _ = events()
+        let start = Date()
+        var edits = 0
+        while Date().timeIntervalSince(start) < 0.3 {
+            d.pluginApply([(NSRange(location: 0, length: 0), "y")], undoName: "")
+            runtime.textLaidOut(d)
+            edits += 1
+            RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+        }
+        spin(0.05)
+        let frames = Int((Date().timeIntervalSince(start) * 60).rounded(.up)) + 1
+        let scrolls = events().filter { $0 == scrollEvent }.count
+        XCTAssertGreaterThan(edits, scrolls)
+        XCTAssertLessThanOrEqual(scrolls, frames)
+        XCTAssertGreaterThan(scrolls, 1)
+        // The first edit of a tab whose visible range nobody has checked yet is reported too.
+        let e = doc("x")
+        e.runtime = runtime
+        spin()
+        _ = events()
+        e.pluginApply([(NSRange(location: 0, length: 0), "y")], undoName: "")
+        runtime.textLaidOut(e)
+        spin(0.05)
+        XCTAssertEqual(events(), [Int(ZN_EV_TEXT_CHANGED.rawValue), scrollEvent])
+    }
 }

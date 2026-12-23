@@ -151,8 +151,10 @@ public final class PluginRuntime {
     private var selectionChangeScheduled: Set<UInt64> = []
     private var scrollScheduled: Set<UInt64> = []
     private var lastScrollSent: [UInt64: TimeInterval] = [:]
-    /// What was visible at the last SCROLL, and in which revision of the text.
-    private var lastVisible: [UInt64: (revision: UInt64, range: NSRange?)] = [:]
+    /// The visible range plugins are expected to know: at the last SCROLL, or when it was first checked or asked for.
+    private var lastVisible: [UInt64: NSRange?] = [:]
+    /// Plugins may know another range than `lastVisible`: they need a SCROLL after the next layout even if it is equal.
+    private var visibleOutdated: Set<UInt64> = []
     private var visibleCheckScheduled: Set<UInt64> = []
     /// SCROLL is sent at most once per this interval and document.
     static let frameInterval: TimeInterval = 1.0 / 60
@@ -433,6 +435,9 @@ public final class PluginRuntime {
     public func textChanged(_ doc: PluginDocument, range: NSRange, replacement: String) {
         let targets = attachedPlugins(doc)
         guard !targets.isEmpty else { return }
+        // Nothing to compare the range after this edit with: report it.
+        let h = handle(for: doc)
+        if lastVisible[h] == nil { visibleOutdated.insert(h) }
         let rev = doc.pluginRevision
         send(ZN_EV_TEXT_CHANGED, doc: doc, to: targets, { e in
             e.rev = rev
@@ -464,15 +469,16 @@ public final class PluginRuntime {
             self.scrollScheduled.remove(h)
             guard let doc, self.document(h) === doc else { return }
             self.lastScrollSent[h] = ProcessInfo.processInfo.systemUptime
-            self.lastVisible[h] = (doc.pluginRevision, doc.pluginVisibleRange())
+            self.lastVisible.updateValue(doc.pluginVisibleRange(), forKey: h)
+            self.visibleOutdated.remove(h)
             self.send(ZN_EV_SCROLL, doc: doc, to: self.attachedPlugins(doc))
         }
         if wait > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: deliver) } else { DispatchQueue.main.async(execute: deliver) }
     }
 
-    /// The editor laid its text out. TextKit replaces estimated line heights with real ones when it likes: other lines
-    /// get visible at the same scroll position, and nothing else tells the plugins. An edit is not a movement: they
-    /// have TEXT_CHANGED for it.
+    /// The editor laid its text out: other lines may be visible at the same scroll position, and nothing else tells the
+    /// plugins. TextKit replaces estimated line heights with real ones when it likes, and an edit moves the lines below
+    /// it. TEXT_CHANGED is not enough for an edit: it is sent before the layout, when `visible_range` is still the old one.
     public func textLaidOut(_ doc: PluginDocument) {
         guard !attachedPlugins(doc).isEmpty else { return }
         let h = handle(for: doc)
@@ -483,10 +489,19 @@ public final class PluginRuntime {
             self.visibleCheckScheduled.remove(h)
             // A SCROLL on its way reports the current lines anyway.
             guard let doc, self.document(h) === doc, !self.scrollScheduled.contains(h) else { return }
-            let now = (revision: doc.pluginRevision, range: doc.pluginVisibleRange())
-            guard let last = self.lastVisible[h], last.revision == now.revision else { self.lastVisible[h] = now; return }
-            if last.range != now.range { self.scrolled(doc) }
+            let now = doc.pluginVisibleRange()
+            let last = self.lastVisible[h] ?? now
+            if self.lastVisible[h] == nil { self.lastVisible.updateValue(now, forKey: h) }
+            if last != now || self.visibleOutdated.contains(h) { self.scrolled(doc) }
         }
+    }
+
+    /// A plugin asked for the visible range. Between an edit and the layout the answer may be neither the old nor the
+    /// new one (several edits in a row), so the plugin has to hear of the final range.
+    func visibleRangeRead(_ doc: PluginDocument, _ range: NSRange?) {
+        let h = handle(for: doc)
+        guard let last = lastVisible[h] else { lastVisible.updateValue(range, forKey: h); return }
+        if last != range { visibleOutdated.insert(h) }
     }
 
     public func activeDocumentChanged(_ doc: PluginDocument?) {
@@ -513,6 +528,7 @@ public final class PluginRuntime {
             docsByHandle[h] = nil
             lastScrollSent[h] = nil
             lastVisible[h] = nil
+            visibleOutdated.remove(h)
             for i in instances.values { i.toolbars[h] = nil }
         }
     }

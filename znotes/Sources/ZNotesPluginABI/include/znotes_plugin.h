@@ -215,7 +215,8 @@ typedef enum ZnEventType {
     ZN_EV_SELECTION_CHANGED = 4, /* doc; coalesced to one per runloop turn */
     ZN_EV_DID_SAVE = 5,          /* doc */
     ZN_EV_ACTIVE_DOC_CHANGED = 6,/* doc (0 when no tab is active) */
-    ZN_EV_SCROLL = 7,            /* doc; the visible part moved or changed size; at most once per frame */
+    ZN_EV_SCROLL = 7,            /* doc; a scroll, a resize of the visible part, or other lines visible without a
+                                  * scroll (after an edit); at most once per frame */
     ZN_EV_SETTINGS_CHANGED = 8,  /* key (empty = several) */
     ZN_EV_PANEL_RESIZED = 9,     /* doc, panel, value */
     ZN_EV_PANEL_VISIBILITY = 10, /* doc, panel, value (0/1) */
@@ -275,7 +276,8 @@ typedef struct ZnHostApiV1 {
     ZnStatus (*set_toolbar)(ZnPlugin self, ZnDoc doc, ZnArray items);
     ZnStatus (*set_toolbar_item_state)(ZnPlugin self, ZnDoc doc, ZnStr item_id, uint32_t state);
 
-    /* Scrolling. */
+    /* Scrolling. During ZN_EV_TEXT_CHANGED the new text is not laid out yet: visible_range is still the range before
+     * the edit, or one in between after several edits. If the edit changed the range, ZN_EV_SCROLL follows. */
     ZnStatus (*visible_range)(ZnPlugin self, ZnDoc doc, ZnRange *out);
     ZnStatus (*scroll_to)(ZnPlugin self, ZnDoc doc, uint32_t offset, uint32_t align /* 0 top, 1 center */);
 

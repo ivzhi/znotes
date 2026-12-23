@@ -231,9 +231,10 @@ extension PluginRuntime {
             }
         }
         h.visible_range = { self_, d, out in
-            withDoc(self_, d) { _, _, doc in
+            withDoc(self_, d) { _, rt, doc in
                 guard let out else { return ZnStatus(ZN_ERR_INVALID_ARG) }
-                let r = doc.pluginVisibleRange() ?? NSRange(location: 0, length: 0)
+                let visible = doc.pluginVisibleRange(), r = visible ?? NSRange(location: 0, length: 0)
+                rt.visibleRangeRead(doc, visible)
                 writeOut(ZnRange(start: UInt32(r.location), len: UInt32(r.length)), to: out)
                 return ZnStatus(ZN_OK)
             }
