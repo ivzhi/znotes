@@ -3,7 +3,7 @@ import XCTest
 @testable import ZNotesApp
 @testable import ZNotesCore
 
-/// Tab, ⇧Tab, Enter and Backspace in the real editor (IVZH-26, PR A): AC-1…6 and FR-3, 6, 8, 9.
+/// Tab, ⇧Tab, Enter and Backspace in the real editor: AC-1…6 and FR-3, 6, 8, 9.
 final class IndentEditorTests: XCTestCase {
     var doc: Document!
     var editor: EditorController!

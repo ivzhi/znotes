@@ -635,7 +635,7 @@ pub enum Event<'a> {
         key: &'a str,
     },
     AppWillTerminate,
-    /// Event types this SDK version does not know (widgets until PR C2). Ignore them.
+    /// Event types this SDK version does not know (for now also widget events). Ignore them.
     Other(&'a sys::ZnEvent),
 }
 

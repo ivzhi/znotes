@@ -59,7 +59,7 @@ final class CrashGuardTests: PluginTestCase {
         XCTAssertEqual(zcg_current(), before)
     }
 
-    // IVZH-55, criterion 7: host → plugin → host restores the caller; plugin memory is under the innermost caller.
+    // Host → plugin → host restores the caller; plugin memory is under the innermost caller.
     func testCallerNestsAndPluginMemoryUsesIt() {
         let a = CrashGuard.slot("dev.znotes.caller-a"), b = CrashGuard.slot("dev.znotes.caller-b")
         let (mark, caller) = (zcg_current(), zcg_caller())
@@ -90,7 +90,7 @@ final class CrashGuardTests: PluginTestCase {
         XCTAssertEqual(zcg_caller(), caller)
     }
 
-    // MARK: The state file across runs (IVZH-55, criterion 7)
+    // MARK: The state file across runs
     //
     // A "run" opens the file, reads the previous culprit and starts its record; `zcg_close` then ends it as a crash
     // would: the marks stay in the file as they are.

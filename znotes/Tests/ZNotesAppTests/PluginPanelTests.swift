@@ -5,7 +5,7 @@ import ZNotesPluginABI
 @testable import ZNotesCore
 @testable import ZNotesPlugins
 
-/// IVZH-63 in a real window: exact scroll_to / visible_range, plugin panels next to the editor, the divider.
+/// Plugin panels and scrolling in a real window: exact scroll_to / visible_range, panels next to the editor, the divider.
 final class PluginPanelTests: XCTestCase {
     private static var keepAlive: [Any] = []
     private static let library: URL = {

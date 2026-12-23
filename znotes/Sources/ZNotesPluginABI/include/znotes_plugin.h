@@ -14,7 +14,7 @@
  *   and buf_free.
  * - Documents, panels and the plugin itself are opaque uint64 handles; a stale handle gives ZN_ERR_STALE.
  *
- * ABI v1 is a DRAFT until IVZH-7 (Markdown WYSIWYG) is merged: incompatible changes bump
+ * ABI v1 is a DRAFT until Markdown WYSIWYG editing is merged: incompatible changes bump
  * ZN_ABI_DRAFT_REVISION, and the host loads only plugins built for exactly its draft revision.
  */
 #ifndef ZNOTES_PLUGIN_H
@@ -162,7 +162,7 @@ typedef struct ZnPanelDesc {
     ZnStr title;
 } ZnPanelDesc;
 
-/* ---- Decorations (implemented from PR C2; until then ZN_ERR_UNSUPPORTED) ---------------------------------- */
+/* ---- Decorations (not implemented yet: ZN_ERR_UNSUPPORTED) ------------------------------------------------ */
 
 typedef enum ZnDecorationKind {
     ZN_DECO_STYLE = 0, ZN_DECO_HIDE = 1, ZN_DECO_BLOCK = 2, ZN_DECO_WIDGET = 3
@@ -177,8 +177,8 @@ enum {
 
 typedef enum ZnWidgetKind {
     ZN_WIDGET_CHECKBOX = 0, ZN_WIDGET_HRULE = 1, ZN_WIDGET_CUSTOM = 2,
-    ZN_WIDGET_IMAGE = 3,  /* reserved: capability "decorations.widget.image" (IVZH-7) */
-    ZN_WIDGET_TABLE = 4   /* reserved: capability "decorations.widget.table" (IVZH-7) */
+    ZN_WIDGET_IMAGE = 3,  /* reserved: capability "decorations.widget.image" */
+    ZN_WIDGET_TABLE = 4   /* reserved: capability "decorations.widget.table" */
 } ZnWidgetKind;
 
 enum { ZN_WIDGET_CHECKED = 1u << 0 };
