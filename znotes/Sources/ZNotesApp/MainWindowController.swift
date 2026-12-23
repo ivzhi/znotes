@@ -602,7 +602,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             hasContent: d.isUntitled || d.isDirty, encoding: d.encoding, hasBOM: d.hasBOM,
                             lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
                             fingerprint: d.fingerprint, indent: d.indentOverride,
-                            plugins: PluginHost.shared?.runtime.tabStateForSession(d.id))
+                            plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
+                            monospaced: d.monospaced)
         }
         return WindowState(frame: [f.origin.x, f.origin.y, f.width, f.height].map(Double.init), tabs: tabs,
                            activeTabIndex: activeIndex, bottomPanel: bottomSplit.state, sidePanel: sidePanelDefaults,
@@ -690,6 +691,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         guard let n = (sender as? NSMenuItem)?.tag, !documents.isEmpty else { return }
         activate(n == 9 ? documents.count - 1 : min(n - 1, documents.count - 1))
     }
+
+    /// The font of the current tab only; the text and the tab's saved state stay as they are.
+    @objc func toggleMonospacedFont(_ sender: Any?) { activeDocument?.monospaced.toggle() }
 
     @objc func zoomIn(_ sender: Any?) { app.changeFontSize(by: 1) }
     @objc func zoomOut(_ sender: Any?) { app.changeFontSize(by: -1) }
@@ -783,6 +787,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let doc = activeDocument
         switch item.action {
+        case #selector(ZNotesActions.toggleMonospacedFont(_:)):
+            item.state = doc?.monospaced == true ? .on : .off
+            return doc != nil
         case #selector(ZNotesActions.setLineEnding(_:)):
             item.state = (doc.map { LineEnding.allCases.indices.contains(item.tag) && LineEnding.allCases[item.tag] == $0.lineEnding } ?? false) ? .on : .off
             return doc != nil

@@ -24,7 +24,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var askToSaveOnQuit = false
     public var defaultEncoding: TextEncoding = .utf8
     public var defaultLineEnding: LineEnding = .lf
+    /// Monospaced font of the editor (and of a terminal without its own); nil: the system monospaced font.
     public var fontName: String? = nil
+    /// Main (proportional) font of tabs with "Monospaced Font" off; nil or empty: the system font.
+    public var textFontName: String? = nil
     public var fontSize: Double = 13
     public var recentFilesLimit = 15
     /// "system", "light" or "dark".
@@ -65,6 +68,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         defaultEncoding = (try? c.decodeIfPresent(TextEncoding.self, forKey: .defaultEncoding)) ?? d.defaultEncoding
         defaultLineEnding = (try? c.decodeIfPresent(LineEnding.self, forKey: .defaultLineEnding)) ?? d.defaultLineEnding
         fontName = (try? c.decodeIfPresent(String.self, forKey: .fontName)) ?? nil
+        textFontName = (try? c.decodeIfPresent(String.self, forKey: .textFontName)) ?? nil
         fontSize = (try? c.decodeIfPresent(Double.self, forKey: .fontSize)) ?? d.fontSize
         recentFilesLimit = max(0, (try? c.decodeIfPresent(Int.self, forKey: .recentFilesLimit)) ?? d.recentFilesLimit)
         theme = (try? c.decodeIfPresent(Theme.self, forKey: .theme)) ?? d.theme
