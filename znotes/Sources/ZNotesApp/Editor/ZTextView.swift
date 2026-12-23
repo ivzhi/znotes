@@ -1,4 +1,5 @@
 import AppKit
+import CSoftText
 import ZNotesCore
 
 /// Editing options the text view needs; kept in sync with `AppSettings` by the editor controller.
@@ -80,11 +81,13 @@ final class ZTextView: NSTextView {
     /// Additional carets/selections added with ⌘+click (the native selection is the primary one).
     private(set) var extraRanges: [NSRange] = []
     private var changingSelectionInternally = false
+    /// A triple click is being tracked.
+    private var selectingLines = false
 
     var hasMultiSelection: Bool { block != nil || !extraRanges.isEmpty }
 
-    /// The live backing string. `string` would bridge (and copy) the whole text on every call.
-    var text: NSMutableString { textStorage!.mutableString }
+    /// The live text, for reading only. `string` would bridge (and copy) the whole text on every call.
+    var text: NSString { (textStorage as! ZSoftTextStorage).rawText as! NSString }
 
     private var columns: Columns { Columns(tabWidth: options.tabWidth) }
     private var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns) }
@@ -156,7 +159,7 @@ final class ZTextView: NSTextView {
             extraRanges = []
             multiSelectionChanged()
         }
-        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        super.setSelectedRanges(selectingLines ? wholeLongLines(ranges) : ranges, affinity: affinity, stillSelecting: stillSelecting)
     }
 
     private func multiSelectionChanged() {
@@ -254,7 +257,9 @@ final class ZTextView: NSTextView {
             addCaret(at: characterIndexForInsertion(at: point))
             return
         }
-        super.mouseDown(with: event)
+        selectingLines = event.clickCount >= 3
+        defer { selectingLines = false }
+        super.mouseDown(with: event) // returns when the button is released
     }
 
     private func trackBlockSelection(from event: NSEvent, start: NSPoint, extend: Bool) {
@@ -527,6 +532,98 @@ final class ZTextView: NSTextView {
         guard let r else { NSSound.beep(); return }
         collapseMultiSelection()
         apply([r.edit], selection: [r.selection], actionName: name)
+    }
+
+    // MARK: Whole lines
+    //
+    // The system finds the ends of a line by paragraphs, and a very long line is several of them. These commands
+    // (⌃A, ⌃E, ⌃K, ⌥↑, ⌥↓ and a triple click) work on the real line then; other lines keep the system behavior.
+
+    /// The very long line at `location`, without its line break; nil for other lines.
+    private func longLine(at location: Int) -> NSRange? {
+        let r = lineIndex.contentRange(ofLine: lineIndex.line(at: min(max(0, location), text.length)))
+        return r.length > ZSoftLongLine ? r : nil
+    }
+
+    /// Moves the caret, or with `extend` the end of the selection that is not anchored.
+    private func moveCaret(to location: Int, extend: Bool) {
+        let sel = selectedRange()
+        guard extend else {
+            setSelectedRange(NSRange(location: location, length: 0))
+            scrollRangeToVisible(selectedRange())
+            return
+        }
+        let anchor = location <= sel.location ? NSMaxRange(sel) : sel.location
+        setSelectedRange(NSRange(location: min(anchor, location), length: abs(anchor - location)),
+                         affinity: location < anchor ? .upstream : .downstream, stillSelecting: false)
+        scrollRangeToVisible(NSRange(location: location, length: 0))
+    }
+
+    private func moveToLineStart(extend: Bool) -> Bool {
+        guard let line = longLine(at: selectedRange().location) else { return false }
+        moveCaret(to: line.location, extend: extend)
+        return true
+    }
+
+    private func moveToLineEnd(extend: Bool) -> Bool {
+        guard let line = longLine(at: NSMaxRange(selectedRange())) else { return false }
+        moveCaret(to: NSMaxRange(line), extend: extend)
+        return true
+    }
+
+    override func moveToBeginningOfParagraph(_ sender: Any?) {
+        if !moveToLineStart(extend: false) { super.moveToBeginningOfParagraph(sender) }
+    }
+
+    override func moveToEndOfParagraph(_ sender: Any?) {
+        if !moveToLineEnd(extend: false) { super.moveToEndOfParagraph(sender) }
+    }
+
+    override func moveToBeginningOfParagraphAndModifySelection(_ sender: Any?) {
+        if !moveToLineStart(extend: true) { super.moveToBeginningOfParagraphAndModifySelection(sender) }
+    }
+
+    override func moveToEndOfParagraphAndModifySelection(_ sender: Any?) {
+        if !moveToLineEnd(extend: true) { super.moveToEndOfParagraphAndModifySelection(sender) }
+    }
+
+    override func moveParagraphBackwardAndModifySelection(_ sender: Any?) {
+        if !moveToLineStart(extend: true) { super.moveParagraphBackwardAndModifySelection(sender) }
+    }
+
+    override func moveParagraphForwardAndModifySelection(_ sender: Any?) {
+        if !moveToLineEnd(extend: true) { super.moveParagraphForwardAndModifySelection(sender) }
+    }
+
+    override func deleteToEndOfParagraph(_ sender: Any?) {
+        let sel = selectedRange()
+        guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = longLine(at: sel.location),
+              sel.location < NSMaxRange(line) else { super.deleteToEndOfParagraph(sender); return }
+        apply([TextEdit(NSRange(location: sel.location, length: NSMaxRange(line) - sel.location), "")], selection: [sel],
+              actionName: L("Удаление", "Delete"))
+    }
+
+    override func deleteToBeginningOfParagraph(_ sender: Any?) {
+        let sel = selectedRange()
+        guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = longLine(at: sel.location),
+              sel.location > line.location else { super.deleteToBeginningOfParagraph(sender); return }
+        apply([TextEdit(NSRange(location: line.location, length: sel.location - line.location), "")],
+              selection: [NSRange(location: line.location, length: 0)], actionName: L("Удаление", "Delete"))
+    }
+
+    /// The ranges of a triple click (and of dragging after it) with the very long lines in them taken as a whole.
+    private func wholeLongLines(_ ranges: [NSValue]) -> [NSValue] {
+        ranges.map { value in
+            var r = value.rangeValue
+            guard r.length > 0 else { return value }
+            for loc in [r.location, NSMaxRange(r) - 1] where longLine(at: loc) != nil {
+                // With the line break, as the system does.
+                let line = lineIndex.line(at: loc), start = lineIndex.start(ofLine: line)
+                let end = line + 1 < lineIndex.lineCount ? lineIndex.start(ofLine: line + 1) : text.length
+                r = NSUnionRange(r, NSRange(location: start, length: end - start))
+            }
+            return NSValue(range: r)
+        }
     }
 
     @objc func duplicateLine(_ sender: Any?) {
