@@ -1,0 +1,100 @@
+//! Commands for the end-to-end tests. They exist only when the app runs a test script (`ZNOTES_TEST_SCRIPT`).
+//!
+//! A command that answers gets the file for the answer in its id: `test-state:<file>`, `test-eval:<file>\n<JavaScript>`.
+
+use crate::app::App;
+use crate::modes::Mode;
+use crate::tab::{quote, Fail};
+use crate::view::{PANIC_NEXT, TEST_IMAGE};
+use std::fmt::Write;
+use std::sync::atomic::Ordering;
+use znotes_plugin::*;
+
+const EVAL: &str = "try { return JSON.stringify((() => (%))()) ?? 'null' } catch (e) { return 'error: ' + e }";
+
+pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
+    let (name, arg) = id.split_once(':').unwrap_or((id, ""));
+    let key = doc.map_or(0, |d| d.handle());
+    if name == "test-state" {
+        return write(arg, &state(app, key));
+    }
+    if name == "test-panic-parse" {
+        app.worker.panic_next();
+        return Ok(());
+    }
+    let next = app.id();
+    let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
+    let view = tab.view.as_ref().ok_or(Error::PLUGIN)?;
+    match name {
+        "test-eval" => {
+            let (file, js) = arg.split_once('\n').ok_or(Error::INVALID_ARG)?;
+            app.evals.insert(next, file.to_string());
+            view.call(next, &EVAL.replace('%', js));
+        }
+        "test-kill" => view.kill_page(),
+        // As a portion that never ends.
+        "test-hang" => app.send(key, Some("while (true) {}".into())),
+        "test-panic-handler" => {
+            PANIC_NEXT.store(true, Ordering::Relaxed);
+            view.call(next, "return ''");
+        }
+        "test-image" => {
+            *TEST_IMAGE.lock().map_err(|_| Error::PLUGIN)? = Some(arg.to_string());
+            view.call(
+                next,
+                "document.body.prepend(Object.assign(new Image(), { id: 'test', src: 'znotes-md://page/image' }))",
+            );
+        }
+        "test-picture" => view.picture(arg.to_string()),
+        "test-press" => view.press(arg == "stop"),
+        _ => return Err(Error::NOT_FOUND),
+    }
+    Ok(())
+}
+
+pub fn write(file: &str, text: &str) -> Result<()> {
+    // Written whole or not at all: the test waits for the file.
+    let tmp = format!("{file}.tmp");
+    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file)).map_err(|_| Error::PLUGIN)
+}
+
+fn state(app: &App, key: u64) -> String {
+    let mut out = String::from("{");
+    let mode = |m: Option<Mode>| match m {
+        None => "undecided",
+        Some(Mode::Source) => "source",
+        Some(Mode::Split) => "split",
+    };
+    let pages = app.tabs.values().filter(|t| t.view.as_ref().is_some_and(|v| v.has_web())).count();
+    let _ = write!(out, "\"tabs\":{},\"pages\":{pages},\"reads\":{},", app.tabs.len(), app.reads);
+    let _ = write!(out, "\"last\":\"{}\",\"opened\":[", mode(Some(app.last.mode)));
+    for (i, url) in app.opened.iter().enumerate() {
+        out.push_str(if i > 0 { "," } else { "" });
+        quote(url, &mut out);
+    }
+    out.push(']');
+    if let Some(t) = app.tabs.get(&key) {
+        let fail = match t.fail {
+            None => "",
+            Some(Fail::Crashed) => "crashed",
+            Some(Fail::Hung) => "hung",
+            Some(Fail::Parser) => "parser",
+        };
+        let _ = write!(
+            out,
+            ",\"mode\":\"{}\",\"big\":{},\"busy\":{},\"fresh\":{},\"sections\":{},\"fail\":\"{fail}\",\"line\":{}",
+            mode(t.mode),
+            t.big,
+            t.busy(),
+            !t.stale && !t.busy() && t.loaded,
+            t.sections(),
+            t.place.line,
+        );
+        if let Some(s) = t.view.as_ref().map(|v| v.strip()) {
+            let _ = write!(out, ",\"refresh\":{},\"stop\":{},\"strip\":", s.refresh, s.stop);
+            quote(&s.text, &mut out);
+        }
+    }
+    out.push('}');
+    out
+}

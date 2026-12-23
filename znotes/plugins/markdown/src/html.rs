@@ -1,0 +1,448 @@
+//! The document as a list of page sections with their HTML.
+//!
+//! A section is a top-level block, or several of them when a raw HTML tag opened in one block is closed in another
+//! (`<details>` with blank lines inside). Line numbers in a section (`data-l`) count from its first line, so a new line
+//! at the top of the document does not change the sections below. The HTML may contain anything the author wrote:
+//! `page.js` lets only known tags and attributes through.
+
+use crate::parse::options;
+use comrak::nodes::{ListType, Node, NodeValue, TableAlignment};
+use comrak::{parse_document, Arena};
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::hash::{Hash, Hasher};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub html: String,
+    pub hash: u64,
+    /// First source line, from 0.
+    pub line: u32,
+}
+
+pub fn render(text: &str) -> Vec<Section> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, text, &options());
+    let blocks: Vec<Node> = root.children().collect();
+    let mut out = Vec::with_capacity(blocks.len());
+    let mut i = 0;
+    for end in section_ends(&blocks) {
+        let line = line_of(blocks[i]);
+        let mut html = String::new();
+        for b in &blocks[i..end] {
+            block(b, line, &mut html);
+        }
+        let mut h = std::hash::DefaultHasher::new();
+        html.hash(&mut h);
+        out.push(Section { hash: h.finish(), html, line: line as u32 });
+        i = end;
+    }
+    out
+}
+
+fn line_of(n: Node) -> usize {
+    n.data.borrow().sourcepos.start.line.saturating_sub(1)
+}
+
+// ---- Sections ----------------------------------------------------------------------------------------------
+
+/// Tags without a closing one, and tags whose content is dropped anyway.
+const NOT_PAIRED: [&str; 22] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+    "script", "style", "iframe", "svg", "math", "object", "template", "title",
+];
+
+/// For every section the index after its last block.
+fn section_ends(blocks: &[Node]) -> Vec<usize> {
+    // Last block each block must stay together with.
+    let mut joined: Vec<usize> = (0..blocks.len()).collect();
+    let mut open: Vec<(String, usize)> = Vec::new();
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let data = b.data.borrow();
+        let NodeValue::HtmlBlock(h) = &data.value else { continue };
+        for (name, closing) in tags(&h.literal) {
+            if NOT_PAIRED.contains(&name.as_str()) {
+                continue;
+            }
+            if !closing {
+                *count.entry(name.clone()).or_default() += 1;
+                open.push((name, i));
+            } else if count.get(&name).is_some_and(|c| *c > 0) {
+                // Tags left open inside are closed together with this one, as a browser does.
+                while let Some((n, start)) = open.pop() {
+                    *count.get_mut(&n).expect("counted when opened") -= 1;
+                    if n == name {
+                        joined[start] = joined[start].max(i);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let mut ends = Vec::new();
+    let mut end = 0;
+    for (i, j) in joined.iter().enumerate() {
+        end = end.max(*j);
+        if end == i {
+            ends.push(i + 1);
+        }
+    }
+    ends
+}
+
+/// Tag names of an HTML block in lower case; `true` for closing ones. Comments and attribute values are skipped.
+fn tags(html: &str) -> Vec<(String, bool)> {
+    let b = html.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(p) = html[i..].find('<') {
+        i += p + 1;
+        if html[i..].starts_with("!--") {
+            match html[i..].find("-->") {
+                Some(e) => i += e + 3,
+                None => break,
+            }
+            continue;
+        }
+        let closing = b.get(i) == Some(&b'/');
+        let start = i + closing as usize;
+        let mut e = start;
+        while b.get(e).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-') {
+            e += 1;
+        }
+        if e == start || !b[start].is_ascii_alphabetic() {
+            continue;
+        }
+        let name = html[start..e].to_ascii_lowercase();
+        let mut quote = 0;
+        while let Some(&c) = b.get(e) {
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'"' || c == b'\'' {
+                quote = c;
+            } else if c == b'>' {
+                break;
+            }
+            e += 1;
+        }
+        i = e.min(html.len());
+        out.push((name, closing));
+    }
+    out
+}
+
+// ---- HTML --------------------------------------------------------------------------------------------------
+
+pub fn escape(s: &str, out: &mut String) {
+    let mut from = 0;
+    for (i, c) in s.bytes().enumerate() {
+        let e = match c {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            _ => continue,
+        };
+        out.push_str(&s[from..i]);
+        out.push_str(e);
+        from = i + 1;
+    }
+    out.push_str(&s[from..]);
+}
+
+/// WebKit lays out a list in quadratic time: 125 000 items would take minutes. A long one goes out in pieces.
+const LIST_PIECE: usize = 500;
+
+/// One block. The tree is walked without recursion: its depth is up to the author of the document.
+fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
+    use comrak::arena_tree::NodeEdge;
+    // Inside an image only text counts: it becomes `alt`.
+    let mut images = 0;
+    let mut column = 0;
+    // Items so far in every open list.
+    let mut items: Vec<usize> = Vec::new();
+    for edge in root.traverse() {
+        let (node, enter) = match edge {
+            NodeEdge::Start(n) => (n, true),
+            NodeEdge::End(n) => (n, false),
+        };
+        let data = node.data.borrow();
+        if images > 0 {
+            match &data.value {
+                NodeValue::Image(link) => {
+                    images = if enter { images + 1 } else { images - 1 };
+                    if images == 0 {
+                        out.push('"');
+                        attr("title", &link.title, out);
+                        out.push('>');
+                    }
+                }
+                NodeValue::Text(t) if enter => escape(t, out),
+                NodeValue::Code(c) if enter => escape(&c.literal, out),
+                NodeValue::SoftBreak | NodeValue::LineBreak if enter => out.push(' '),
+                _ => {}
+            }
+            continue;
+        }
+        let l = data.sourcepos.start.line.saturating_sub(1).saturating_sub(first_line);
+        match &data.value {
+            NodeValue::Paragraph if is_tight(node) => {
+                // The next thing in a tight item starts on its own line.
+                if !enter && node.next_sibling().is_some() {
+                    out.push('\n');
+                }
+            }
+            NodeValue::Paragraph => tag("p", l, enter, out),
+            NodeValue::Heading(h) => {
+                tag(["h1", "h2", "h3", "h4", "h5", "h6"][h.level.clamp(1, 6) as usize - 1], l, enter, out)
+            }
+            NodeValue::BlockQuote => tag("blockquote", l, enter, out),
+            NodeValue::List(list) => {
+                let ordered = list.list_type == ListType::Ordered;
+                if enter {
+                    items.push(0);
+                } else {
+                    items.pop();
+                }
+                if !enter {
+                    out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
+                } else if !ordered {
+                    out.push_str("<ul>\n");
+                } else if list.start == 1 {
+                    out.push_str("<ol>\n");
+                } else {
+                    let _ = writeln!(out, "<ol start=\"{}\">", list.start);
+                }
+            }
+            NodeValue::Item(_) => {
+                next_piece(node, enter, &mut items, out);
+                tag("li", l, enter, out);
+            }
+            NodeValue::TaskItem(t) => {
+                next_piece(node, enter, &mut items, out);
+                tag("li", l, enter, out);
+                if enter {
+                    out.push_str(if t.symbol.is_some() {
+                        "<zn-check done></zn-check> "
+                    } else {
+                        "<zn-check></zn-check> "
+                    });
+                }
+            }
+            NodeValue::CodeBlock(c) if enter => {
+                code(c.info.split_whitespace().next().unwrap_or(""), &c.literal, l, out);
+            }
+            NodeValue::FrontMatter(s) if enter => code("yaml", s.trim_end(), l, out),
+            NodeValue::HtmlBlock(h) if enter => out.push_str(&h.literal),
+            NodeValue::ThematicBreak(_) if enter => {
+                let _ = writeln!(out, "<hr data-l=\"{l}\">");
+            }
+            NodeValue::Table(_) => out.push_str(if enter { "<table>\n" } else { "</tbody></table>\n" }),
+            NodeValue::TableRow(r) => {
+                column = 0;
+                if enter && r.header {
+                    out.push_str("<thead>");
+                }
+                tag("tr", l, enter, out);
+                if !enter && r.header {
+                    out.push_str("</thead><tbody>\n");
+                }
+            }
+            NodeValue::TableCell => {
+                cell(node, column, enter, out);
+                column += !enter as usize;
+            }
+            NodeValue::Text(t) if enter => escape(t, out),
+            NodeValue::Code(c) if enter => {
+                out.push_str("<code>");
+                escape(&c.literal, out);
+                out.push_str("</code>");
+            }
+            NodeValue::HtmlInline(s) | NodeValue::Raw(s) if enter => out.push_str(s),
+            NodeValue::SoftBreak if enter => out.push('\n'),
+            NodeValue::LineBreak if enter => out.push_str("<br>\n"),
+            NodeValue::Emph(_) => out.push_str(if enter { "<em>" } else { "</em>" }),
+            NodeValue::Strong(_) => out.push_str(if enter { "<strong>" } else { "</strong>" }),
+            NodeValue::Strikethrough(_) => out.push_str(if enter { "<del>" } else { "</del>" }),
+            NodeValue::Link(link) => {
+                if enter {
+                    out.push_str("<a href=\"");
+                    escape(&link.url, out);
+                    out.push('"');
+                    attr("title", &link.title, out);
+                    out.push('>');
+                } else {
+                    out.push_str("</a>");
+                }
+            }
+            NodeValue::Image(link) if enter => {
+                images = 1;
+                out.push_str("<img src=\"");
+                escape(&link.url, out);
+                out.push_str("\" alt=\"");
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Before an item: ends the piece of the list if it is full, and starts the next one.
+fn next_piece(item: Node, enter: bool, items: &mut [usize], out: &mut String) {
+    let (true, Some(n), Some(list)) = (enter, items.last_mut(), item.parent()) else { return };
+    *n += 1;
+    let NodeValue::List(list) = &list.data.borrow().value else { return };
+    if *n > 1 && (*n - 1) % LIST_PIECE == 0 {
+        let _ = match list.list_type {
+            ListType::Bullet => writeln!(out, "</ul>\n<ul data-more>"),
+            ListType::Ordered => writeln!(out, "</ol>\n<ol data-more start=\"{}\">", list.start + *n - 1),
+        };
+    }
+}
+
+fn tag(name: &str, line: usize, enter: bool, out: &mut String) {
+    let _ = if enter { write!(out, "<{name} data-l=\"{line}\">") } else { writeln!(out, "</{name}>") };
+}
+
+fn attr(name: &str, value: &str, out: &mut String) {
+    if !value.is_empty() {
+        let _ = write!(out, " {name}=\"");
+        escape(value, out);
+        out.push('"');
+    }
+}
+
+fn code(language: &str, text: &str, line: usize, out: &mut String) {
+    let _ = write!(out, "<pre data-l=\"{line}\"><code");
+    if !language.is_empty() {
+        out.push_str(" class=\"language-");
+        escape(language, out);
+        out.push('"');
+    }
+    out.push('>');
+    escape(text, out);
+    out.push_str("</code></pre>\n");
+}
+
+/// A paragraph of a tight list has no `<p>`.
+fn is_tight(paragraph: Node) -> bool {
+    let list = paragraph.parent().and_then(|item| {
+        matches!(item.data.borrow().value, NodeValue::Item(_) | NodeValue::TaskItem(_)).then(|| item.parent()).flatten()
+    });
+    list.is_some_and(|l| matches!(&l.data.borrow().value, NodeValue::List(l) if l.tight))
+}
+
+fn cell(node: Node, column: usize, enter: bool, out: &mut String) {
+    let Some(row) = node.parent() else { return };
+    let name = if matches!(&row.data.borrow().value, NodeValue::TableRow(r) if r.header) { "th" } else { "td" };
+    if !enter {
+        let _ = write!(out, "</{name}>");
+        return;
+    }
+    let _ = write!(out, "<{name}");
+    if let Some(table) = row.parent() {
+        if let NodeValue::Table(t) = &table.data.borrow().value {
+            match t.alignments.get(column) {
+                Some(TableAlignment::Left) => out.push_str(" align=\"left\""),
+                Some(TableAlignment::Center) => out.push_str(" align=\"center\""),
+                Some(TableAlignment::Right) => out.push_str(" align=\"right\""),
+                _ => {}
+            }
+        }
+    }
+    out.push('>');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(text: &str) -> String {
+        render(text).into_iter().map(|s| s.html).collect()
+    }
+
+    /// AC-S1: every construct of CommonMark and GFM against the expected structure.
+    #[test]
+    fn reference_document() {
+        let expected = include_str!("../tests/reference.html");
+        let got = page(include_str!("../tests/reference.md"));
+        if std::env::var_os("UPDATE_REFERENCE").is_some() {
+            std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference.html"), &got).unwrap();
+        } else {
+            assert_eq!(got, expected);
+        }
+    }
+
+    #[test]
+    fn lines_count_from_the_section() {
+        let below = |text| render(text).pop().unwrap();
+        let (a, b) = (below("one\n\n- x\n- y\n"), below("new\n\none\n\n- x\n- y\n"));
+        assert_eq!(a.html, "<ul>\n<li data-l=\"0\">x</li>\n<li data-l=\"1\">y</li>\n</ul>\n");
+        assert_eq!((a.hash, a.line, b.line), (b.hash, 2, 4));
+    }
+
+    #[test]
+    fn a_changed_definition_changes_only_its_links() {
+        let hashes =
+            |url| render(&format!("[a][x]\n\nplain\n\n[x]: {url}\n")).iter().map(|s| s.hash).collect::<Vec<_>>();
+        let (old, new) = (hashes("/1"), hashes("/2"));
+        assert_ne!(old[0], new[0]);
+        assert_eq!(old[1..], new[1..]);
+    }
+
+    #[test]
+    fn paired_tags_join_their_blocks() {
+        let s = render("a\n\n<details><summary>s</summary>\n\nin *side*\n\n- x\n\n</details>\n\nb\n");
+        assert_eq!(s.len(), 3);
+        assert!(s[1].html.contains("<em>side</em>") && s[1].html.contains("</details>"));
+        // Nested ones, and names in another case.
+        assert_eq!(render("<div>\n\n<DETAILS>\n\nx\n\n</details>\n\ny\n\n</div>\n\nz\n").len(), 2);
+    }
+
+    #[test]
+    fn unclosed_tags_stay_in_their_block() {
+        assert_eq!(render("<div>\n\na\n\nb\n").len(), 3);
+        assert_eq!(render("<div>\n\na\n\n</span>\n\nb\n").len(), 4);
+        assert_eq!(render("<img alt=\"</div>\">\n\n<!-- <div> -->\n\n</div>\n\na\n").len(), 4);
+    }
+
+    /// The number of nested quotes a file of 50 KB can have. A thread's stack must not depend on it.
+    #[test]
+    fn deep_nesting_does_not_use_the_stack() {
+        std::thread::Builder::new()
+            .stack_size(crate::worker::STACK)
+            .spawn(|| {
+                let html = page(&(">".repeat(50_000) + " x"));
+                assert_eq!(html.matches("<blockquote").count(), html.matches("</blockquote").count());
+                assert!(html.matches("<blockquote").count() >= 50_000);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn many_open_and_close_tags_are_linear() {
+        let text = "<div>\n\n</p>\n\n".repeat(20_000);
+        let t = std::time::Instant::now();
+        assert_eq!(render(&text).len(), 40_000);
+        assert!(t.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn long_lists_go_in_pieces() {
+        let html = page(&"7. a\n   - b\n".repeat(1200));
+        assert_eq!(html.matches("<ol").count(), 3);
+        assert!(html.contains("<ol data-more start=\"507\">\n<li data-l=\"1000\">a"), "{}", &html[..200]);
+        assert_eq!(html.matches("<ul>").count(), 1200);
+        assert_eq!(page(&"- a\n".repeat(500)).matches("<ul").count(), 1);
+    }
+
+    #[test]
+    fn empty_document() {
+        assert!(render("").is_empty());
+        assert!(render("\n\n").is_empty());
+    }
+}
