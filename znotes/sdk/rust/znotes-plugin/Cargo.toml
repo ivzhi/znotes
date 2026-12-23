@@ -1,0 +1,16 @@
+[package]
+name = "znotes-plugin"
+version = "0.1.0"
+description = "SDK for native znotes plugins (C ABI znotes_plugin_api_v1)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# No required dependencies.
+[features]
+# Panel::view(): the panel's container as a typed NSView.
+appkit = ["dep:objc2", "dep:objc2-app-kit"]
+
+[dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSResponder", "NSView"] }

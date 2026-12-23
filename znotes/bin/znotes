@@ -1,0 +1,19 @@
+#!/bin/sh
+# znotes <file>... — open files in znotes (as tabs of the front window).
+# Finds the app by bundle id; ZNOTES_APP=/path/to/znotes.app overrides.
+set -e
+BUNDLE_ID=com.ivzhi.znotes
+
+usage() { echo "usage: znotes [file ...]" >&2; exit 2; }
+case "${1:-}" in -h|--help) usage ;; esac
+
+for f in "$@"; do
+  if [ ! -e "$f" ]; then echo "znotes: $f: no such file" >&2; exit 1; fi
+  if [ -d "$f" ]; then echo "znotes: $f: is a directory" >&2; exit 1; fi
+done
+
+if [ -n "${ZNOTES_APP:-}" ]; then
+  exec open -a "$ZNOTES_APP" "$@"
+fi
+if [ $# -eq 0 ]; then exec open -b "$BUNDLE_ID"; fi
+exec open -b "$BUNDLE_ID" "$@"

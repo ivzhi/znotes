@@ -1,0 +1,29 @@
+// The ABI is header-only; SwiftPM needs one source file for a C target.
+// Layout facts as seen by the C compiler, compared with Swift's view in the layout tests.
+#include "znotes_plugin.h"
+
+#define ROW(T, F) { #T "." #F, offsetof(T, F) }
+typedef struct { const char *name; size_t value; } ZnLayoutRow;
+
+static const ZnLayoutRow rows[] = {
+    { "ZnStr", sizeof(ZnStr) }, { "ZnBuf", sizeof(ZnBuf) }, { "ZnArray", sizeof(ZnArray) }, { "ZnRange", sizeof(ZnRange) },
+    { "ZnDocInfo", sizeof(ZnDocInfo) }, ROW(ZnDocInfo, rev), ROW(ZnDocInfo, path),
+    { "ZnEdit", sizeof(ZnEdit) }, ROW(ZnEdit, text),
+    { "ZnSelection", sizeof(ZnSelection) }, ROW(ZnSelection, ranges), ROW(ZnSelection, block),
+    { "ZnCommandDesc", sizeof(ZnCommandDesc) }, ROW(ZnCommandDesc, id), ROW(ZnCommandDesc, shortcut),
+    { "ZnToolbarItem", sizeof(ZnToolbarItem) }, ROW(ZnToolbarItem, command_id), ROW(ZnToolbarItem, options),
+    { "ZnPanelDesc", sizeof(ZnPanelDesc) }, ROW(ZnPanelDesc, size), ROW(ZnPanelDesc, title),
+    { "ZnDecoration", sizeof(ZnDecoration) }, ROW(ZnDecoration, range), ROW(ZnDecoration, kind), ROW(ZnDecoration, font_scale),
+    ROW(ZnDecoration, bar_token), ROW(ZnDecoration, widget_width), ROW(ZnDecoration, widget_data),
+    { "ZnEvent", sizeof(ZnEvent) }, ROW(ZnEvent, doc), ROW(ZnEvent, range), ROW(ZnEvent, text), ROW(ZnEvent, deco_id), ROW(ZnEvent, key),
+    { "ZnHostApiV1", sizeof(ZnHostApiV1) }, ROW(ZnHostApiV1, log), ROW(ZnHostApiV1, apply_edits), ROW(ZnHostApiV1, register_command),
+    ROW(ZnHostApiV1, panel_create), ROW(ZnHostApiV1, set_decorations), ROW(ZnHostApiV1, setting_string),
+    { "ZnPluginApiV1", sizeof(ZnPluginApiV1) }, ROW(ZnPluginApiV1, ctx), ROW(ZnPluginApiV1, on_command),
+    ROW(ZnPluginApiV1, will_release_widget_view),
+    { "ZN_PLUGIN_API_V1_MIN_SIZE", ZN_PLUGIN_API_V1_MIN_SIZE }, { "ZN_TOOLBAR_ITEM_MIN_SIZE", ZN_TOOLBAR_ITEM_MIN_SIZE },
+    { "ZN_DECORATION_MIN_SIZE", ZN_DECORATION_MIN_SIZE },
+};
+
+size_t zn_abi_layout_count(void) { return sizeof(rows) / sizeof(rows[0]); }
+const char *zn_abi_layout_name(size_t i) { return rows[i].name; }
+size_t zn_abi_layout_value(size_t i) { return rows[i].value; }

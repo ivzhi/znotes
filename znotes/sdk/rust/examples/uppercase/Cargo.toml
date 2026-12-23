@@ -1,0 +1,19 @@
+[package]
+name = "uppercase"
+version = "0.1.0"
+description = "Example znotes plugin: uppercase every selection range"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+znotes-plugin = { path = "../../znotes-plugin", features = ["appkit"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "NSControl", "NSLayoutConstraint", "NSResponder", "NSTextField", "NSView",
+] }

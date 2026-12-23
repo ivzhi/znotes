@@ -1,0 +1,3 @@
+import ZNotesApp
+
+ZNotes.run()

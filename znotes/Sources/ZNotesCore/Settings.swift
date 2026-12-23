@@ -1,0 +1,157 @@
+import Foundation
+
+/// Locations of znotes' own files. `ZNOTES_SUPPORT_DIR` overrides the root (used by tests).
+public enum AppPaths {
+    public static var supportDirectory: URL {
+        if let override = ProcessInfo.processInfo.environment["ZNOTES_SUPPORT_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("znotes", isDirectory: true)
+    }
+
+    public static var sessionDirectory: URL { supportDirectory.appendingPathComponent("session", isDirectory: true) }
+    public static var settingsFile: URL { supportDirectory.appendingPathComponent("settings.json") }
+    public static var recentFile: URL { supportDirectory.appendingPathComponent("recent.json") }
+}
+
+/// User settings stored as hand-editable JSON. Unknown or missing keys fall back to defaults.
+public struct AppSettings: Codable, Equatable, Sendable {
+    /// Version of the settings format. A file without it comes from a build before indent migration (see `migrate`).
+    public static let currentVersion = 1
+    public var settingsVersion = AppSettings.currentVersion
+    /// Ask "save changes?" on ⌘Q. Off by default: the session restores everything anyway.
+    public var askToSaveOnQuit = false
+    public var defaultEncoding: TextEncoding = .utf8
+    public var defaultLineEnding: LineEnding = .lf
+    public var fontName: String? = nil
+    public var fontSize: Double = 13
+    public var recentFilesLimit = 15
+    /// "system", "light" or "dark".
+    public var theme: Theme = .system
+    /// Default indent of a tab: spaces (`tabWidth` of them) instead of a tab character.
+    public var indentWithSpaces = true
+    public var tabWidth = 4
+    public var showInvisibles = false
+    /// Button bar between the menu and the tabs (View › Button Bar).
+    public var showToolbar = true
+    public var wrapLines = true
+    public var showLineNumbers = true
+    public var highlightCurrentLine = true
+    public var highlightBrackets = true
+    public var syntaxHighlighting = true
+    /// Editor and terminal colors of both themes (the `colors` section).
+    public var colors = ColorSettings()
+    /// Embedded terminal (the `terminal` section).
+    public var terminal = TerminalSettings()
+    /// Per-plugin settings (`"plugins": {"<id>": {...}}`). Kept as raw JSON: unknown plugins and keys survive.
+    public var plugins: [String: JSONValue]? = nil
+
+    public enum Theme: String, Codable, Sendable, CaseIterable { case system, light, dark }
+
+    public init() {}
+
+    /// Text inserted by one indent step.
+    public var indentUnit: String { defaultIndent.unit }
+
+    /// Indent of tabs where the file does not show one.
+    public var defaultIndent: IndentStyle { indentWithSpaces ? .spaces(max(1, tabWidth)) : .tabs }
+
+    public init(from decoder: Decoder) throws {
+        let d = AppSettings()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        settingsVersion = (try? c.decodeIfPresent(Int.self, forKey: .settingsVersion)) ?? 0
+        askToSaveOnQuit = (try? c.decodeIfPresent(Bool.self, forKey: .askToSaveOnQuit)) ?? d.askToSaveOnQuit
+        defaultEncoding = (try? c.decodeIfPresent(TextEncoding.self, forKey: .defaultEncoding)) ?? d.defaultEncoding
+        defaultLineEnding = (try? c.decodeIfPresent(LineEnding.self, forKey: .defaultLineEnding)) ?? d.defaultLineEnding
+        fontName = (try? c.decodeIfPresent(String.self, forKey: .fontName)) ?? nil
+        fontSize = (try? c.decodeIfPresent(Double.self, forKey: .fontSize)) ?? d.fontSize
+        recentFilesLimit = max(0, (try? c.decodeIfPresent(Int.self, forKey: .recentFilesLimit)) ?? d.recentFilesLimit)
+        theme = (try? c.decodeIfPresent(Theme.self, forKey: .theme)) ?? d.theme
+        indentWithSpaces = (try? c.decodeIfPresent(Bool.self, forKey: .indentWithSpaces)) ?? d.indentWithSpaces
+        tabWidth = min(16, max(1, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
+        showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
+        showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar
+        wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? d.wrapLines
+        showLineNumbers = (try? c.decodeIfPresent(Bool.self, forKey: .showLineNumbers)) ?? d.showLineNumbers
+        highlightCurrentLine = (try? c.decodeIfPresent(Bool.self, forKey: .highlightCurrentLine)) ?? d.highlightCurrentLine
+        highlightBrackets = (try? c.decodeIfPresent(Bool.self, forKey: .highlightBrackets)) ?? d.highlightBrackets
+        syntaxHighlighting = (try? c.decodeIfPresent(Bool.self, forKey: .syntaxHighlighting)) ?? d.syntaxHighlighting
+        colors = (try? c.decodeIfPresent(ColorSettings.self, forKey: .colors)) ?? d.colors
+        terminal = (try? c.decodeIfPresent(TerminalSettings.self, forKey: .terminal)) ?? d.terminal
+        plugins = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .plugins)) ?? nil
+    }
+
+    public static func load(from url: URL = AppPaths.settingsFile) -> AppSettings {
+        guard let data = try? Data(contentsOf: url) else { return AppSettings() }
+        return (try? JSONDecoder().decode(AppSettings.self, from: data)) ?? AppSettings()
+    }
+
+    /// One-time upgrade of a file written by an older build (which stored a tab as the default indent):
+    /// sets `indentWithSpaces` to true and records `settingsVersion`. Other keys stay as they are; a file that
+    /// cannot be read is left alone. Returns true when the file was rewritten.
+    @discardableResult
+    public static func migrate(at url: URL = AppPaths.settingsFile) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        let version = (object["settingsVersion"] as? Int) ?? 0
+        guard version < currentVersion else { return false }
+        object["indentWithSpaces"] = true
+        object["settingsVersion"] = currentVersion
+        guard let out = try? JSONSerialization.data(withJSONObject: object,
+                                                    options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return false }
+        return (try? AtomicFile.write(out, to: url, fullSync: false)) != nil
+    }
+
+    /// Creates the settings file with defaults if it does not exist yet.
+    public static func ensureFile(at url: URL = AppPaths.settingsFile) {
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        AppSettings().save(to: url)
+    }
+
+    /// Adds the `colors` section with the default colors to a file written by an older build, so the keys are there to edit.
+    /// An existing section (even a partial or wrong one), the other keys and a file that cannot be parsed stay as they are.
+    public static func addColorsSection(at url: URL = AppPaths.settingsFile) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try? SettingsFile.addSection("colors", ColorSettings().json, at: url)
+    }
+
+    /// Writes all settings (pretty-printed, sorted keys) so the file stays easy to edit by hand.
+    public func save(to url: URL = AppPaths.settingsFile) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        if let data = try? encoder.encode(self) {
+            try? AtomicFile.write(data, to: url, fullSync: false)
+        }
+    }
+}
+
+/// Recently opened files, most recent first.
+public struct RecentFiles: Sendable {
+    public private(set) var paths: [String]
+    public var limit: Int
+
+    public init(paths: [String] = [], limit: Int = 15) {
+        self.paths = paths
+        self.limit = limit
+    }
+
+    public mutating func add(_ path: String) {
+        paths.removeAll { $0 == path }
+        paths.insert(path, at: 0)
+        if paths.count > limit { paths.removeLast(paths.count - limit) }
+    }
+
+    public mutating func clear() { paths.removeAll() }
+
+    public static func load(from url: URL = AppPaths.recentFile, limit: Int = 15) -> RecentFiles {
+        let paths = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        return RecentFiles(paths: Array(paths.prefix(limit)), limit: limit)
+    }
+
+    public func save(to url: URL = AppPaths.recentFile) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(paths) { try? AtomicFile.write(data, to: url, fullSync: false) }
+    }
+}

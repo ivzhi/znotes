@@ -1,0 +1,210 @@
+import Foundation
+import XCTest
+
+/// End-to-end: run the real app, type into tabs, `kill -9` it, start it again and inspect what it restored.
+///
+/// Requires the `znotes` binary (built by `swift build` / `make test`). Set `ZNOTES_BINARY` to test another build.
+/// The test fails rather than skips when `ZNOTES_E2E_REQUIRED=1` (CI).
+final class SessionRestoreE2ETests: XCTestCase {
+    var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-e2e-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func binary() throws -> URL {
+        let env = ProcessInfo.processInfo.environment
+        if let p = env["ZNOTES_BINARY"] { return URL(fileURLWithPath: p) }
+        // .build/<config>/znotesPackageTests.xctest → .build/<config>/znotes
+        let candidate = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("znotes")
+        if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
+        if env["ZNOTES_E2E_REQUIRED"] == "1" { XCTFail("znotes binary not found at \(candidate.path)") }
+        throw XCTSkip("znotes binary not built")
+    }
+
+    private func launch(_ extraEnv: [String: String]) throws -> Process {
+        let p = Process()
+        p.executableURL = try binary()
+        var env = ProcessInfo.processInfo.environment
+        env["ZNOTES_SUPPORT_DIR"] = root.appendingPathComponent("support").path
+        env["ZNOTES_LANG"] = "ru"
+        extraEnv.forEach { env[$0.key] = $0.value }
+        p.environment = env
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        return p
+    }
+
+    private func writeScript(_ steps: [[String: Any]]) throws -> String {
+        let url = root.appendingPathComponent("script-\(UUID().uuidString).json")
+        try JSONSerialization.data(withJSONObject: steps).write(to: url)
+        return url.path
+    }
+
+    private func waitFor(_ path: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: path) { return true }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        return false
+    }
+
+    private func killHard(_ p: Process) {
+        kill(p.processIdentifier, SIGKILL)
+        p.waitUntilExit()
+        XCTAssertEqual(p.terminationReason, .uncaughtSignal)
+    }
+
+    /// Starts the app again, lets it restore the session and returns its dump.
+    private func restoredTabs() throws -> [[String: Any]] {
+        let dump = root.appendingPathComponent("dump-\(UUID().uuidString).json")
+        let p = try launch(["ZNOTES_TEST_DUMP": dump.path])
+        let deadline = Date().addingTimeInterval(30)
+        while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if p.isRunning { p.terminate(); XCTFail("restore run did not finish") }
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dump)) as? [String: Any]
+        let windows = json?["windows"] as? [[String: Any]] ?? []
+        return windows.flatMap { $0["tabs"] as? [[String: Any]] ?? [] }
+    }
+
+    private func cp1251(_ s: String) -> Data {
+        s.replacingOccurrences(of: "\n", with: "\r\n").data(using: .windowsCP1251)!
+    }
+
+    func testSaveLineEndingRoundTrip() throws {
+        let file = root.appendingPathComponent("endings.txt")
+        try Data("a\nb\n".utf8).write(to: file)
+        let choices = [(2, "\r"), (1, "\r\n"), (0, "\n"), (1, "\r\n"), (2, "\r"), (0, "\n")]
+        for (index, separator) in choices {
+            let script = try writeScript([
+                ["op": "open", "path": file.path],
+                ["op": "lineEnding", "index": index],
+                ["op": "save"],
+                ["op": "quit"]
+            ])
+            let app = try launch(["ZNOTES_TEST_SCRIPT": script])
+            let deadline = Date().addingTimeInterval(15)
+            while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+            if app.isRunning { killHard(app); return XCTFail("Save did not finish") }
+            XCTAssertEqual(app.terminationStatus, 0)
+            XCTAssertEqual(try Data(contentsOf: file), Data("a\(separator)b\(separator)".utf8))
+        }
+    }
+
+    /// FR-38: a clean tab saved with ⌘S does not rewrite the file, so mixed line endings stay as they were.
+    func testSaveWithoutEditsLeavesFileUntouched() throws {
+        let file = root.appendingPathComponent("mixed.txt")
+        let original = "первая\r\nвторая\nтретья\r".data(using: .windowsCP1251)!
+        try original.write(to: file)
+        let script = try writeScript([["op": "open", "path": file.path], ["op": "save"], ["op": "quit"]])
+        let app = try launch(["ZNOTES_TEST_SCRIPT": script])
+        let deadline = Date().addingTimeInterval(15)
+        while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if app.isRunning { killHard(app); return XCTFail("Save did not finish") }
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testKill9KeepsUntitledAndUnsavedTabs() throws {
+        let file = root.appendingPathComponent("заметка.txt")
+        let original = cp1251("первая строка\nвторая строка\n")
+        try original.write(to: file)
+        let typed = root.appendingPathComponent("typed").path
+        let script = try writeScript([
+            ["op": "type", "text": "Безымянная вкладка 1", "intervalMs": 5],
+            ["op": "new"],
+            ["op": "type", "text": "Вторая безымянная\nс двумя строками", "intervalMs": 5],
+            ["op": "open", "path": file.path],
+            ["op": "type", "text": "ПРАВКА ", "intervalMs": 5],
+            ["op": "mark", "path": typed],
+        ])
+        let app = try launch(["ZNOTES_TEST_SCRIPT": script])
+        XCTAssertTrue(waitFor(typed, timeout: 30), "script did not finish")
+        Thread.sleep(forTimeInterval: 1.6) // > session write delay (1 s)
+        killHard(app)
+
+        XCTAssertEqual(try Data(contentsOf: file), original, "the file on disk is not overwritten without the user's command")
+
+        let tabs = try restoredTabs()
+        let texts = tabs.compactMap { $0["text"] as? String }
+        XCTAssertEqual(tabs.count, 3, "all tabs restored: \(texts)")
+        XCTAssertTrue(texts.contains("Безымянная вкладка 1"), "\(texts)")
+        XCTAssertTrue(texts.contains("Вторая безымянная\nс двумя строками"), "\(texts)")
+        let fileTab = try XCTUnwrap(tabs.first { ($0["path"] as? String) == file.path })
+        XCTAssertEqual(fileTab["text"] as? String, "ПРАВКА первая строка\nвторая строка\n")
+        XCTAssertEqual(fileTab["dirty"] as? Bool, true, "restored edits stay unsaved")
+        XCTAssertEqual(fileTab["encoding"] as? String, "windows1251")
+        XCTAssertEqual(fileTab["lineEnding"] as? String, "crlf")
+        XCTAssertEqual((fileTab["selection"] as? [Int])?.first, 7, "caret restored after the typed text")
+    }
+
+    /// Typing never stops; the crash may cost at most ~1 s of input.
+    func testKill9DuringContinuousTypingLosesAtMostOneSecond() throws {
+        let chunks = (0..<12).map { i in String(repeating: Character(UnicodeScalar(UInt8(97 + i))), count: 40) }
+        var steps: [[String: Any]] = []
+        for (i, c) in chunks.enumerated() {
+            steps.append(["op": "type", "text": c, "intervalMs": 10])
+            steps.append(["op": "mark", "path": root.appendingPathComponent("chunk-\(i)").path])
+        }
+        let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript(steps)])
+        XCTAssertTrue(waitFor(root.appendingPathComponent("chunk-2").path, timeout: 30))
+        Thread.sleep(forTimeInterval: 1.5)
+        let killedAt = Date().timeIntervalSince1970
+        killHard(app)
+
+        var mustSurvive = 0 // chunks finished more than 1.2 s before the kill
+        for i in chunks.indices {
+            let mark = root.appendingPathComponent("chunk-\(i)")
+            guard let s = try? String(contentsOf: mark, encoding: .utf8), let t = Double(s) else { break }
+            if t <= killedAt - 1.2 { mustSurvive = i + 1 }
+        }
+        XCTAssertGreaterThan(mustSurvive, 0)
+        let full = chunks.joined()
+        let restored = try restoredTabs().first?["text"] as? String ?? ""
+        XCTAssertTrue(full.hasPrefix(restored), "restored text is an exact prefix of what was typed")
+        XCTAssertGreaterThanOrEqual(restored.count, mustSurvive * 40,
+                                    "everything typed more than ~1 s before the crash is restored")
+    }
+
+    func testNormalQuitRestoresWithoutAsking() throws {
+        let done = root.appendingPathComponent("done").path
+        let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript([
+            ["op": "type", "text": "до выхода"],
+            ["op": "mark", "path": done],
+        ])])
+        XCTAssertTrue(waitFor(done, timeout: 30))
+        app.terminate() // SIGTERM right away, before the 1 s timer: AppKit flushes on terminate
+        let deadline = Date().addingTimeInterval(10)
+        while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if app.isRunning { kill(app.processIdentifier, SIGKILL) }
+        let texts = try restoredTabs().compactMap { $0["text"] as? String }
+        XCTAssertEqual(texts, ["до выхода"])
+    }
+
+    /// ⌘Q goes through applicationShouldTerminate: no "save?" question, everything is restored next time.
+    func testQuitCommandRestoresWithoutAsking() throws {
+        let file = root.appendingPathComponent("файл.txt")
+        try Data("на диске\n".utf8).write(to: file)
+        let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript([
+            ["op": "type", "text": "безымянная"],
+            ["op": "open", "path": file.path],
+            ["op": "type", "text": "правка "],
+            ["op": "quit"], // NSApp.terminate, same as ⌘Q; right away, before the 1 s timer
+        ])])
+        let deadline = Date().addingTimeInterval(30)
+        while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertFalse(app.isRunning, "quit must not stop at a question")
+        if app.isRunning { kill(app.processIdentifier, SIGKILL) }
+        XCTAssertEqual(app.terminationReason, .exit)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "на диске\n", "quit does not save files")
+        let tabs = try restoredTabs()
+        XCTAssertEqual(tabs.compactMap { $0["text"] as? String }.sorted(), ["безымянная", "правка на диске\n"])
+        XCTAssertEqual(tabs.first { ($0["path"] as? String) == file.path }?["dirty"] as? Bool, true)
+    }
+}

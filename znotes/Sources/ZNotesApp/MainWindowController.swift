@@ -1,0 +1,831 @@
+import AppKit
+import ZNotesCore
+import ZNotesPlugins
+
+/// Vertical layout of the window: in-window menu / tabs / plugin toolbar / editor + panels / status bar.
+final class RootView: NSView {
+    var menuBar: NSView?
+    var editorToolbar: NSView?
+    /// Height of the button bar; 0 hides it (View › Button Bar).
+    var editorToolbarHeight: CGFloat = 0 { didSet { needsLayout = true } }
+    var tabBar: NSView?
+    var pluginToolbar: NSView?
+    var content: NSView?
+    var statusBar: NSView?
+    /// Height of the plugin toolbar; 0 hides it (plugins arrive in a later stage).
+    var pluginToolbarHeight: CGFloat = 0 { didSet { needsLayout = true } }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        var y: CGFloat = 0
+        let w = bounds.width
+        func place(_ v: NSView?, _ h: CGFloat) {
+            guard let v else { return }
+            v.isHidden = h == 0
+            v.frame = NSRect(x: 0, y: y, width: w, height: h)
+            y += h
+        }
+        place(menuBar, InWindowMenuBar.height)
+        place(editorToolbar, editorToolbarHeight)
+        place(tabBar, TabBarView.height)
+        place(pluginToolbar, pluginToolbarHeight)
+        let statusH = StatusBarView.height
+        content?.frame = NSRect(x: 0, y: y, width: w, height: max(0, bounds.height - y - statusH))
+        statusBar?.frame = NSRect(x: 0, y: bounds.height - statusH, width: w, height: statusH)
+    }
+}
+
+/// Split container with a collapsible secondary pane (bottom console, side plugin panel). A vertical one may have the
+/// panel on the left (`panelFirst`); size 0 means half of the width.
+final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
+    let primary = NSView()
+    let panel = NSView()
+    var state: PanelState {
+        didSet {
+            // Another panel was shown (or this one hidden) in the middle of a drag: that is its width before the drag.
+            if sizeBeforeDrag != nil, !recording { sizeBeforeDrag = state.size }
+            applyState()
+        }
+    }
+    var onChange: (() -> Void)?
+    /// Vertical split only: the panel is on the left.
+    var panelFirst = false {
+        didSet { if oldValue != panelFirst { insertArrangedSubview(panel, at: panelFirst ? 0 : 1) } }
+    }
+    /// The user may not drag the panel narrower than this; dragged further, it collapses.
+    var minPanelSize: CGFloat = 0
+    /// The user chose a width: the divider moved, or a drag ended with the panel open.
+    var onSizeChosen: ((Double) -> Void)?
+    /// The user collapsed the panel with the divider.
+    var onCollapse: (() -> Void)?
+    /// The visible panel was laid out; its size.
+    var onPanelLayout: ((CGFloat) -> Void)?
+    /// The stored size is applied once the view has a real size; before that no layout may overwrite it.
+    private var sizeApplied = false
+    private var applying = false
+    /// The view itself is changing its size; NSSplitView then reports divider moves nobody made.
+    private var resizing = false
+    /// Panel width set by the last layout: any other width is the user's.
+    private var laidOutWidth: CGFloat = 0
+    /// Vertical split, while the user drags the divider: the size to go back to if the drag closes the panel.
+    private var sizeBeforeDrag: Double?
+    /// `state` is changing because of the divider.
+    private var recording = false
+
+    init(vertical: Bool, state: PanelState) {
+        self.state = state
+        super.init(frame: .zero)
+        isVertical = vertical
+        dividerStyle = .thin
+        delegate = self
+        addArrangedSubview(primary)
+        addArrangedSubview(panel)
+        applyState()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var extent: CGFloat { isVertical ? bounds.width : bounds.height }
+
+    func applyState() {
+        applying = true
+        defer { applying = false }
+        if state.collapsed {
+            panel.isHidden = true
+            adjustSubviews()
+            if isVertical { primary.frame = bounds } // adjustSubviews leaves room for the divider
+            return
+        }
+        // NSSplitView keeps its own "collapsed" bookkeeping and re-hides a panel it had collapsed when the divider is
+        // moved with setPosition, so the two panes are laid out explicitly. The panel's size is its own frame; the
+        // divider takes `dividerThickness` of the space.
+        panel.isHidden = false
+        guard extent > 0 else { return }
+        sizeApplied = true
+        let wanted = state.size > 0 ? CGFloat(state.size) : ((extent - dividerThickness) / 2).rounded()
+        let size = min(wanted, max(0, extent - Self.minPrimarySize - dividerThickness))
+        let primaryExtent = extent - size - dividerThickness
+        let w = bounds.width, h = bounds.height
+        if isVertical {
+            primary.frame = NSRect(x: panelFirst ? size + dividerThickness : 0, y: 0, width: primaryExtent, height: h)
+            panel.frame = NSRect(x: panelFirst ? 0 : primaryExtent + dividerThickness, y: 0, width: size, height: h)
+            laidOutWidth = size
+            needsDisplay = true
+            onPanelLayout?(size)
+        } else {
+            primary.frame = NSRect(x: 0, y: 0, width: w, height: primaryExtent)
+            panel.frame = NSRect(x: 0, y: primaryExtent + dividerThickness, width: w, height: size)
+        }
+    }
+
+    private static let minPrimarySize: CGFloat = 100
+
+    /// Side panel: the wanted width (or half) is applied again at every size of the window, so it comes back after the
+    /// window was too narrow for it. The console keeps NSSplitView's own resizing.
+    func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
+        if isVertical { applyState() } else { adjustSubviews() }
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        guard minPanelSize > 0 else { return proposed }
+        return panelFirst ? minPanelSize : Self.minPrimarySize
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        guard minPanelSize > 0 else { return proposed }
+        return extent - dividerThickness - (panelFirst ? Self.minPrimarySize : minPanelSize)
+    }
+
+    /// While the window grows or shrinks, the editor area takes the change; the panel keeps its size.
+    func splitView(_ splitView: NSSplitView, shouldAdjustSizeOfSubview view: NSView) -> Bool { view !== panel }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        resizing = isVertical
+        super.setFrameSize(newSize)
+        resizing = false
+    }
+
+    /// NSSplitView tracks the whole drag inside `mouseDown`. Whether the panel is closed is decided at its end: until
+    /// then the user may drag the divider back.
+    override func mouseDown(with event: NSEvent) {
+        guard isVertical, !state.collapsed else { return super.mouseDown(with: event) }
+        sizeBeforeDrag = state.size
+        super.mouseDown(with: event)
+        let before = sizeBeforeDrag ?? state.size
+        sizeBeforeDrag = nil
+        guard !state.collapsed else { return }
+        guard isPanelClosed else {
+            if state.size != before { onSizeChosen?(state.size) }
+            return
+        }
+        // The widths on the way to the edge were not a choice.
+        if state.size != before { record(before) }
+        onCollapse?()
+    }
+
+    private var isPanelClosed: Bool { panel.isHidden || isSubviewCollapsed(panel) }
+
+    private func record(_ size: Double) {
+        recording = true
+        state.size = size
+        recording = false
+        onChange?()
+    }
+
+    override func layout() {
+        super.layout()
+        if !sizeApplied, !state.collapsed, extent > 0 { applyState() }
+    }
+
+    func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { subview === panel }
+
+    func splitViewDidResizeSubviews(_ notification: Notification) {
+        // A side panel's width is the user's choice: only the divider changes it, not the window.
+        if resizing { return }
+        if let onCollapse, !applying, !state.collapsed, isPanelClosed {
+            if sizeBeforeDrag == nil { onCollapse() }
+            return
+        }
+        guard !panel.isHidden, extent > 0, sizeApplied, !applying else { return }
+        if isVertical, abs(panel.frame.width - laidOutWidth) <= 0.5 { return }
+        let size = Double(isVertical ? panel.frame.width : panel.frame.height)
+        if size > 20, abs(size - state.size) > 0.5 {
+            record(size)
+            if sizeBeforeDrag == nil { onSizeChosen?(size) }
+            if isVertical { onPanelLayout?(CGFloat(size)) }
+        }
+    }
+}
+
+final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDelegate, NSMenuItemValidation {
+    unowned let app: AppController
+    private(set) var documents: [Document] = []
+    private(set) var activeIndex = 0
+    let menuBar: InWindowMenuBar
+    let tabBar = TabBarView()
+    let editorToolbar: EditorToolbarView
+    /// Empty undo history handed to the window while the terminal has the focus: ⌘Z must not edit the document then.
+    private let consoleUndoManager = UndoManager()
+    private var focusObservation: NSKeyValueObservation?
+    private var undoObservers: [NSObjectProtocol] = []
+    let statusBar = StatusBarView()
+    let pluginToolbar = PluginToolbarView()
+    let rootView = RootView()
+    let findBar = FindBar(frame: NSRect(x: 0, y: 0, width: 600, height: FindBar.rowHeight))
+    /// Editor area | side plugin panel.
+    let sideSplit: PanelSplitView
+    /// (Editor area + side panel) over the bottom panel (console in a later stage).
+    let bottomSplit: PanelSplitView
+    private(set) var shownEditor: EditorController?
+    /// Plugin panel on screen (see +Plugins).
+    var shownPanel: PluginPanel?
+    /// Default width of new side panels: the last one the user chose in this window.
+    var sidePanelDefaults: PanelState
+    /// Scroll position right after it was restored from the session (nil once another tab was restored).
+    var restoredScroll: (document: UUID, y: CGFloat)?
+    /// Bottom console; created on first expand (see +Console).
+    var console: ConsolePanel?
+    /// Restored console tabs, kept until the panel exists so they are written back to the session unchanged.
+    var pendingConsoleState: ConsoleState?
+    private var statusUpdateScheduled = false
+    private var isClosingWindow = false
+
+    init(app: AppController, frame: NSRect?, bottomPanel: PanelState = PanelState(), sidePanel: PanelState = PanelState(),
+         console restoredConsole: ConsoleState? = nil) {
+        self.app = app
+        pendingConsoleState = restoredConsole
+        menuBar = InWindowMenuBar(menus: MenuBuilder.inWindowMenus(recentMenuDelegate: app))
+        editorToolbar = EditorToolbarView(menus: menuBar.menus)
+        // The panel itself belongs to a tab and appears when its plugin has loaded.
+        sidePanelDefaults = PanelState(collapsed: true, size: sidePanel.size > 0 ? sidePanel.size : PanelState().size)
+        sideSplit = PanelSplitView(vertical: true, state: sidePanelDefaults)
+        bottomSplit = PanelSplitView(vertical: false, state: bottomPanel)
+        let rect = frame ?? NSRect(x: 0, y: 0, width: 900, height: 640)
+        let window = MainWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                backing: .buffered, defer: true)
+        window.minSize = NSSize(width: 420, height: 260)
+        window.isRestorable = false
+        window.tabbingMode = .disallowed
+        window.isReleasedWhenClosed = false
+        window.menuBar = menuBar
+        super.init(window: window)
+        window.delegate = self
+
+        rootView.menuBar = menuBar
+        rootView.editorToolbar = editorToolbar
+        rootView.editorToolbarHeight = app.settings.showToolbar ? EditorToolbarView.height : 0
+        tabBar.activeTabColor = Theme.editorBackground(app.settings.colors)
+        editorToolbar.fallbackTargets = [self, app]
+        rootView.tabBar = tabBar
+        rootView.pluginToolbar = pluginToolbar
+        rootView.content = bottomSplit
+        rootView.statusBar = statusBar
+        [menuBar, editorToolbar, tabBar, pluginToolbar, bottomSplit, statusBar].forEach(rootView.addSubview)
+        bottomSplit.primary.addSubview(sideSplit)
+        sideSplit.frame = bottomSplit.primary.bounds
+        sideSplit.autoresizingMask = [.width, .height]
+        editorHost.addSubview(findBar)
+        findBar.onLayoutChange = { [weak self] in self?.layoutEditorArea() }
+        window.contentView = rootView
+        tabBar.delegate = self
+        bottomSplit.onChange = { [weak app] in app?.markSessionChanged() }
+        setUpPluginPanel()
+        pluginToolbar.onRun = { [weak self] item, option in
+            guard let self, let doc = self.activeDocument else { return }
+            PluginHost.shared?.runToolbarItem(item, option: option, doc: doc)
+        }
+        if let host = PluginHost.shared { host.rebuildPluginsMenu(in: self) }
+        if frame == nil { window.center() }
+        focusObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
+            self?.editorToolbar.setNeedsRefresh()
+        }
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange, .NSUndoManagerDidCloseUndoGroup] {
+            undoObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+                guard let self, let um = n.object as? UndoManager else { return }
+                // The document's history, or the one of the text field that has the focus (find bar).
+                if um === self.activeDocument?.undoManager || um === (self.window?.firstResponder as? NSTextView)?.undoManager {
+                    self.editorToolbar.setNeedsRefresh()
+                }
+            })
+        }
+        // Typing or selecting in the find/replace field changes Undo and Copy without touching the document.
+        for name in [NSText.didChangeNotification, NSTextView.didChangeSelectionNotification] {
+            undoObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in
+                guard let self, let v = n.object as? NSView, v.window === self.window else { return }
+                self.editorToolbar.setNeedsRefresh()
+            })
+        }
+    }
+
+    deinit { undoObservers.forEach(NotificationCenter.default.removeObserver) }
+
+    /// A setting changed (menu, bar, settings.json): show or hide the bar and bring the buttons up to date.
+    func settingsDidChange() {
+        rootView.editorToolbarHeight = app.settings.showToolbar ? EditorToolbarView.height : 0
+        tabBar.activeTabColor = Theme.editorBackground(app.settings.colors)
+        editorToolbar.setNeedsRefresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    var mainWindow: MainWindow { window as! MainWindow }
+    var activeDocument: Document? { documents.indices.contains(activeIndex) ? documents[activeIndex] : nil }
+    var editorHost: NSView { sideSplit.primary }
+
+    /// Find bar on top of the editor area, the editor below it.
+    func layoutEditorArea() {
+        let b = editorHost.bounds
+        let h = findBar.height
+        findBar.frame = NSRect(x: 0, y: b.height - h, width: b.width, height: h)
+        findBar.autoresizingMask = [.width, .minYMargin]
+        findBar.needsLayout = true
+        shownEditor?.scrollView.frame = NSRect(x: 0, y: 0, width: b.width, height: b.height - h)
+    }
+
+    // MARK: Tabs
+
+    func addDocument(_ doc: Document, activate: Bool = true, at index: Int? = nil) {
+        doc.onChange = { [weak self] d in self?.documentChanged(d) }
+        let i = index.map { min(max(0, $0), documents.count) } ?? documents.count
+        documents.insert(doc, at: i)
+        if activate { activeIndex = i } else if i <= activeIndex, documents.count > 1 { activeIndex += 1 }
+        PluginHost.shared?.runtime.documentOpened(doc)
+        if activate { self.activate(i) } else { refreshTabs() }
+        app.markSessionChanged()
+    }
+
+    func activate(_ index: Int) {
+        guard documents.indices.contains(index) else { return }
+        activeIndex = index
+        refreshPluginPanel() // first: the editor appears and restores its scroll position at its final width
+        showActiveEditor()
+        refreshTabs()
+        refreshTitle()
+        if let host = PluginHost.shared {
+            host.runtime.activeDocumentChanged(activeDocument)
+            host.rebuildPluginsMenu(in: self)
+            refreshPluginToolbar()
+        }
+        app.markSessionChanged()
+    }
+
+    /// The window, the terminal, a toolbar or a panel changed the size of the text area: other lines are visible now.
+    @objc private func visibleAreaResized() {
+        if let doc = activeDocument { PluginHost.shared?.runtime.scrolled(doc) }
+    }
+
+    /// Shows the active tab's plugin toolbar items; the strip is hidden when there are none.
+    func refreshPluginToolbar() {
+        let items = activeDocument.flatMap { PluginHost.shared?.toolbarItems(for: $0) } ?? []
+        pluginToolbar.update(items)
+        let h = items.isEmpty ? 0 : PluginToolbarView.height
+        if rootView.pluginToolbarHeight != h { rootView.pluginToolbarHeight = h }
+    }
+
+    func index(of doc: Document) -> Int? { documents.firstIndex { $0 === doc } }
+
+    private func showActiveEditor() {
+        guard let doc = activeDocument else { return }
+        if doc.needsLoadFromDisk { app.loadFromDisk(doc, in: self) }
+        // Not `doc.editor == nil`: a plugin edit in a background tab may have created the editor already.
+        let firstTime = !doc.wasShown
+        doc.wasShown = true
+        let editor = doc.makeEditorIfNeeded(settings: app.effectiveSettings)
+        if shownEditor !== editor {
+            shownEditor?.scrollView.removeFromSuperview()
+            editor.scrollView.autoresizingMask = [.width, .height]
+            editorHost.addSubview(editor.scrollView, positioned: .below, relativeTo: findBar)
+            shownEditor = editor
+            layoutEditorArea()
+            findBar.editor = editor
+        }
+        editor.onSelectionChange = { [weak self, weak doc] in
+            self?.scheduleStatusUpdate()
+            self?.app.markSessionChanged()
+            if let doc { PluginHost.shared?.runtime.selectionChanged(doc) }
+        }
+        editor.onScroll = { [weak self, weak doc] in
+            self?.app.markSessionChanged()
+            if let doc { PluginHost.shared?.runtime.scrolled(doc) }
+        }
+        let clip = editor.scrollView.contentView, center = NotificationCenter.default
+        center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(visibleAreaResized), name: NSView.frameDidChangeNotification, object: clip)
+        editor.textView.onDropFiles = { [weak self] urls in self?.app.open(urls, in: self) }
+        if firstTime {
+            editor.restoreViewState()
+            restoredScroll = (doc.id, editor.scrollView.contentView.bounds.minY)
+        }
+        window?.makeFirstResponder(editor.textView)
+        scheduleStatusUpdate()
+        if doc.needsDiskCheckOnShow {
+            doc.needsDiskCheckOnShow = false
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.app.checkDisk(doc, in: self, restoredSession: true)
+            }
+        }
+    }
+
+    func refreshTabs() {
+        tabBar.update(items: documents.map {
+            TabItem(title: $0.displayName, tooltip: $0.fileURL?.path, isDirty: $0.isDirty)
+        }, selected: activeIndex)
+    }
+
+    func refreshTitle() {
+        guard let window, let doc = activeDocument else { return }
+        window.title = doc.displayName
+        window.representedURL = doc.fileURL
+        window.isDocumentEdited = doc.isDirty
+    }
+
+    private func documentChanged(_ doc: Document) {
+        refreshTabs()
+        if doc === activeDocument {
+            refreshTitle()
+            scheduleStatusUpdate()
+            if !findBar.isHidden { findBar.refresh() }
+        }
+        app.markSessionChanged()
+    }
+
+    func scheduleStatusUpdate() {
+        guard !statusUpdateScheduled else { return }
+        statusUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.statusUpdateScheduled = false
+            self.editorToolbar.refreshNow()
+            guard let doc = self.activeDocument, let editor = doc.editor else { return }
+            let pos = editor.caretPosition()
+            self.statusBar.update(line: pos.line, column: pos.column, selected: pos.selected, document: doc)
+        }
+    }
+
+    /// Replaces the active tab (used when an empty untitled tab is replaced by an opened file).
+    func replaceActive(with doc: Document) {
+        guard let old = activeDocument else { addDocument(doc); return }
+        if shownEditor === old.editor { shownEditor?.scrollView.removeFromSuperview(); shownEditor = nil }
+        old.onChange = nil
+        doc.onChange = { [weak self] d in self?.documentChanged(d) }
+        documents[activeIndex] = doc
+        if let runtime = PluginHost.shared?.runtime {
+            runtime.documentClosed(old)
+            runtime.restoreTabState(old.id, nil) // this tab cannot be reopened
+            runtime.documentOpened(doc)
+        }
+        activate(activeIndex)
+    }
+
+    /// Removes a tab without asking. The document goes to the "reopen closed tab" stack.
+    func removeTab(at index: Int) {
+        guard documents.indices.contains(index) else { return }
+        let doc = documents.remove(at: index)
+        if shownEditor === doc.editor {
+            shownEditor?.scrollView.removeFromSuperview()
+            shownEditor = nil
+        }
+        doc.onChange = nil
+        app.documentClosed(doc)
+        if documents.isEmpty {
+            if isClosingWindow { return }
+            addDocument(app.makeUntitledDocument())
+            return
+        }
+        if index < activeIndex || activeIndex >= documents.count { activeIndex = max(0, activeIndex - 1) }
+        activate(min(activeIndex, documents.count - 1))
+    }
+
+    func requestCloseTab(at index: Int) {
+        guard documents.indices.contains(index) else { return }
+        let doc = documents[index]
+        // ⌘W on the only, empty tab closes the window.
+        if documents.count == 1, doc.isEmptyUntitled { window?.performClose(nil); return }
+        guard doc.isDirty else { removeTab(at: index); return }
+        activate(index)
+        let alert = NSAlert()
+        alert.messageText = L("Сохранить изменения в «\(doc.displayName)»?", "Save changes to “\(doc.displayName)”?")
+        alert.informativeText = L("Если не сохранить, изменения будут потеряны. Вкладку можно вернуть по ⌘⇧T до выхода из программы.",
+                                  "Unsaved changes will be lost. You can reopen the tab with ⌘⇧T until you quit.")
+        alert.addButton(withTitle: L("Сохранить", "Save"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
+        alert.addButton(withTitle: L("Не сохранять", "Don't Save"))
+        alert.beginSheetModal(for: window!) { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                self.app.save(doc, in: self) { ok in
+                    if ok, let i = self.index(of: doc) { self.removeTab(at: i) }
+                }
+            case .alertThirdButtonReturn:
+                if let i = self.index(of: doc) { self.removeTab(at: i) }
+            default: break
+            }
+        }
+    }
+
+    // MARK: TabBarDelegate
+
+    func tabBar(_ bar: TabBarView, didSelect index: Int) { if index != activeIndex { activate(index) } }
+    func tabBar(_ bar: TabBarView, didClose index: Int) { requestCloseTab(at: index) }
+
+    func tabBar(_ bar: TabBarView, moveFrom from: Int, to: Int) {
+        guard documents.indices.contains(from), documents.indices.contains(to) else { return }
+        let active = activeDocument
+        let d = documents.remove(at: from)
+        documents.insert(d, at: to)
+        if let active, let i = index(of: active) { activeIndex = i }
+        refreshTabs()
+        app.markSessionChanged()
+    }
+
+    func tabBarDidDoubleClickEmptyArea(_ bar: TabBarView) { newDocument(nil) }
+    func tabBar(_ bar: TabBarView, didDropFiles urls: [URL]) { app.open(urls, in: self) }
+
+    func tabBar(_ bar: TabBarView, menuFor index: Int) -> NSMenu? {
+        let m = NSMenu()
+        func add(_ title: String, _ enabled: Bool = true, _ block: @escaping () -> Void) {
+            let i = ClosureMenuItem(title: title, block: block)
+            i.isEnabled = enabled
+            m.addItem(i)
+        }
+        m.autoenablesItems = false
+        add(L("Закрыть", "Close")) { [weak self] in self?.requestCloseTab(at: index) }
+        add(L("Закрыть другие", "Close Others"), documents.count > 1) { [weak self] in self?.closeOthers(keeping: index) }
+        add(L("Закрыть справа", "Close Tabs to the Right"), index < documents.count - 1) { [weak self] in
+            self?.closeToTheRight(of: index)
+        }
+        m.addItem(.separator())
+        let url = documents.indices.contains(index) ? documents[index].fileURL : nil
+        add(L("Показать в Finder", "Reveal in Finder"), url != nil) {
+            if let url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+        add(L("Скопировать путь", "Copy Path"), url != nil) {
+            if let url { Self.copyToPasteboard(url.path) }
+        }
+        add(L("Открыть во внешнем терминале", "Open in External Terminal")) { [weak self] in
+            guard let self else { return }
+            let dir = url?.deletingLastPathComponent() ?? URL(fileURLWithPath: ConsoleState.homeDirectory, isDirectory: true)
+            self.app.openInExternalTerminal(folder: dir, in: self)
+        }
+        return m
+    }
+
+    private func closeOthers(keeping index: Int) {
+        guard documents.indices.contains(index) else { return }
+        let keep = documents[index]
+        closeSequentially(documents.filter { $0 !== keep })
+    }
+
+    private func closeToTheRight(of index: Int) {
+        guard index + 1 < documents.count else { return }
+        closeSequentially(Array(documents[(index + 1)...]))
+    }
+
+    /// Closes tabs one by one; dirty ones ask (via sheet) before the next is processed.
+    private func closeSequentially(_ docs: [Document]) {
+        guard let first = docs.first else { return }
+        guard let i = index(of: first) else { closeSequentially(Array(docs.dropFirst())); return }
+        if first.isDirty {
+            requestCloseTab(at: i)
+            // Continue after the sheet is dismissed.
+            DispatchQueue.main.async { [weak self] in self?.continueWhenNoSheet(Array(docs.dropFirst())) }
+        } else {
+            removeTab(at: i)
+            closeSequentially(Array(docs.dropFirst()))
+        }
+    }
+
+    private func continueWhenNoSheet(_ docs: [Document]) {
+        if window?.attachedSheet != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.continueWhenNoSheet(docs) }
+        } else {
+            closeSequentially(docs)
+        }
+    }
+
+    static func copyToPasteboard(_ s: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
+    }
+
+    // MARK: Session
+
+    func sessionState() -> WindowState {
+        let f = window?.frame ?? .zero
+        let tabs = documents.map { d -> TabState in
+            let sel = d.selection
+            return TabState(id: d.id, filePath: d.fileURL?.path, untitledNumber: d.untitledNumber, isDirty: d.isDirty,
+                            hasContent: d.isUntitled || d.isDirty, encoding: d.encoding, hasBOM: d.hasBOM,
+                            lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
+                            fingerprint: d.fingerprint, indent: d.indentOverride,
+                            plugins: PluginHost.shared?.runtime.tabStateForSession(d.id))
+        }
+        return WindowState(frame: [f.origin.x, f.origin.y, f.width, f.height].map(Double.init), tabs: tabs,
+                           activeTabIndex: activeIndex, bottomPanel: bottomSplit.state, sidePanel: sidePanelDefaults,
+                           console: consoleSessionState())
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let dirty = documents.filter { $0.isDirty }
+        guard !dirty.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = L("Закрыть окно с несохранёнными документами (\(dirty.count))?",
+                              "Close the window with \(dirty.count) unsaved document(s)?")
+        alert.informativeText = L("Несохранённые изменения будут потеряны. Вкладки можно вернуть по ⌘⇧T до выхода из программы.",
+                                  "Unsaved changes will be lost. Tabs can be reopened with ⌘⇧T until you quit.")
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
+        alert.addButton(withTitle: L("Закрыть", "Close"))
+        alert.beginSheetModal(for: sender) { [weak self] response in
+            guard response == .alertSecondButtonReturn, let self else { return }
+            self.forceClose()
+        }
+        return false
+    }
+
+    func forceClose() {
+        isClosingWindow = true
+        window?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        isClosingWindow = true
+        console?.terminateAll()
+        console = nil
+        for doc in documents.reversed() { app.documentClosed(doc) }
+        documents.removeAll()
+        app.windowClosed(self)
+    }
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
+        focusInConsole ? consoleUndoManager : activeDocument?.undoManager
+    }
+    func windowDidResignKey(_ notification: Notification) { app.flushSession() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        app.markSessionChanged()
+        editorToolbar.setNeedsRefresh()
+    }
+    func windowDidMove(_ notification: Notification) { app.markSessionChanged() }
+    func windowDidEndLiveResize(_ notification: Notification) { app.markSessionChanged() }
+
+    // MARK: Actions
+
+    @objc func newDocument(_ sender: Any?) { addDocument(app.makeUntitledDocument()) }
+    @objc func saveDocument(_ sender: Any?) { if let d = activeDocument { app.save(d, in: self) } }
+    @objc func saveDocumentAs(_ sender: Any?) { if let d = activeDocument { app.save(d, in: self, saveAs: true) } }
+    @objc func saveAllDocuments(_ sender: Any?) { app.saveAll(in: self) }
+    @objc func closeTab(_ sender: Any?) { requestCloseTab(at: activeIndex) }
+    @objc func closeWindow(_ sender: Any?) { window?.performClose(sender) }
+    @objc func reopenClosedTab(_ sender: Any?) { app.reopenClosedTab(in: self) }
+
+    @objc func revertDocumentToSaved(_ sender: Any?) {
+        guard let doc = activeDocument, doc.fileURL != nil else { return }
+        app.reload(doc, in: self, encoding: nil, confirm: doc.isDirty)
+    }
+
+    @objc func showInFinder(_ sender: Any?) {
+        if let url = activeDocument?.fileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    @objc func copyPath(_ sender: Any?) {
+        if let url = activeDocument?.fileURL { Self.copyToPasteboard(url.path) }
+    }
+
+    @objc func selectNextTab(_ sender: Any?) {
+        guard documents.count > 1 else { return }
+        activate((activeIndex + 1) % documents.count)
+    }
+
+    @objc func selectPreviousTab(_ sender: Any?) {
+        guard documents.count > 1 else { return }
+        activate((activeIndex - 1 + documents.count) % documents.count)
+    }
+
+    @objc func selectTabByNumber(_ sender: Any?) {
+        guard let n = (sender as? NSMenuItem)?.tag, !documents.isEmpty else { return }
+        activate(n == 9 ? documents.count - 1 : min(n - 1, documents.count - 1))
+    }
+
+    @objc func zoomIn(_ sender: Any?) { app.changeFontSize(by: 1) }
+    @objc func zoomOut(_ sender: Any?) { app.changeFontSize(by: -1) }
+    @objc func resetZoom(_ sender: Any?) { app.changeFontSize(by: 0) }
+
+    @objc func setLineEnding(_ sender: Any?) {
+        guard let doc = activeDocument, let tag = (sender as? NSMenuItem)?.tag,
+              LineEnding.allCases.indices.contains(tag) else { return }
+        let e = LineEnding.allCases[tag]
+        guard e != doc.lineEnding || doc.mixedLineEndings else { return }
+        doc.lineEnding = e
+        doc.mixedLineEndings = false
+        doc.isDirty = true
+        scheduleStatusUpdate()
+        app.markSessionChanged() // isDirty may already be true, so its observer does not fire
+    }
+
+    @objc func convertEncoding(_ sender: Any?) {
+        guard let doc = activeDocument, let tag = (sender as? NSMenuItem)?.tag,
+              TextEncoding.allCases.indices.contains(tag) else { return }
+        let e = TextEncoding.allCases[tag]
+        guard e != doc.encoding else { return }
+        if !TextCodec.canEncode(doc.text, as: e) {
+            if let bad = TextCodec.firstUnencodable(in: doc.text, as: e) {
+                app.showError(bad.message(for: e), in: self)
+                if let view = doc.editor?.textView {
+                    view.setSelectedRange(NSRange(location: bad.utf16Offset, length: bad.scalar.utf16.count))
+                    view.scrollRangeToVisible(view.selectedRange())
+                }
+            } else {
+                app.showError(L("Текст содержит символы, которых нет в \(e.displayName).",
+                                "The text contains characters that \(e.displayName) cannot represent."), in: self)
+            }
+            return
+        }
+        doc.encoding = e
+        if e.bom == nil { doc.hasBOM = false } else if e == .utf16LE || e == .utf16BE { doc.hasBOM = true }
+        doc.isDirty = true
+        scheduleStatusUpdate()
+        app.markSessionChanged() // isDirty may already be true, so its observer does not fire
+    }
+
+    @objc func reinterpretEncoding(_ sender: Any?) {
+        guard let doc = activeDocument, doc.fileURL != nil, let tag = (sender as? NSMenuItem)?.tag,
+              TextEncoding.allCases.indices.contains(tag) else { return }
+        app.reload(doc, in: self, encoding: TextEncoding.allCases[tag], confirm: doc.isDirty)
+    }
+
+    @objc func toggleBOM(_ sender: Any?) {
+        guard let doc = activeDocument, doc.encoding.bom != nil else { return }
+        doc.hasBOM.toggle()
+        doc.isDirty = true
+        scheduleStatusUpdate()
+        app.markSessionChanged() // isDirty may already be true, so its observer does not fire
+    }
+
+    @objc func goToLine(_ sender: Any?) {
+        guard let doc = activeDocument, let editor = doc.editor, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Перейти к строке", "Go to Line")
+        alert.informativeText = L("Строка 1–\(editor.lineIndex.lineCount). Можно указать колонку: 120:5",
+                                  "Line 1–\(editor.lineIndex.lineCount). A column may follow: 120:5")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        field.placeholderString = L("Номер строки", "Line number")
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Перейти", "Go"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let parts = field.stringValue.trimmingCharacters(in: .whitespaces).split(separator: ":").map {
+                Int($0.trimmingCharacters(in: .whitespaces))
+            }
+            guard let line = parts.first ?? nil, line > 0 else { return }
+            editor.goTo(line: line, column: (parts.count > 1 ? parts[1] : nil) ?? 1)
+        }
+    }
+
+    // MARK: Find
+
+    @objc func showFindBar(_ sender: Any?) { findBar.show(replace: false) }
+    @objc func showReplaceBar(_ sender: Any?) { findBar.show(replace: true) }
+    @objc func findNextMatch(_ sender: Any?) { findBar.find(forward: true) }
+    @objc func findPreviousMatch(_ sender: Any?) { findBar.find(forward: false) }
+    @objc func replaceAllMatches(_ sender: Any?) {
+        if findBar.isHidden || findBar.findField.stringValue.isEmpty { findBar.show(replace: true) } else { findBar.replaceAll(sender) }
+    }
+    @objc func useSelectionForFind(_ sender: Any?) { findBar.useSelectionForFind() }
+    @objc func closeFindBar(_ sender: Any?) { findBar.close(sender) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let doc = activeDocument
+        switch item.action {
+        case #selector(ZNotesActions.setLineEnding(_:)):
+            item.state = (doc.map { LineEnding.allCases.indices.contains(item.tag) && LineEnding.allCases[item.tag] == $0.lineEnding } ?? false) ? .on : .off
+            return doc != nil
+        case #selector(ZNotesActions.convertEncoding(_:)):
+            item.state = (doc.map { TextEncoding.allCases.indices.contains(item.tag) && TextEncoding.allCases[item.tag] == $0.encoding } ?? false) ? .on : .off
+            return doc != nil
+        case #selector(ZNotesActions.reinterpretEncoding(_:)), #selector(ZNotesActions.revertDocumentToSaved(_:)),
+             #selector(ZNotesActions.showInFinder(_:)), #selector(ZNotesActions.copyPath(_:)):
+            return doc?.fileURL != nil
+        case #selector(ZNotesActions.toggleBOM(_:)):
+            item.state = doc?.hasBOM == true ? .on : .off
+            return doc?.encoding.bom != nil
+        case #selector(ZNotesActions.selectNextTab(_:)), #selector(ZNotesActions.selectPreviousTab(_:)):
+            return documents.count > 1
+        case #selector(ZNotesActions.selectTabByNumber(_:)):
+            return item.tag == 9 ? !documents.isEmpty : item.tag <= documents.count
+        case #selector(ZNotesActions.reopenClosedTab(_:)):
+            return app.hasClosedTabs
+        case #selector(ZNotesActions.newConsoleTab(_:)), #selector(ZNotesActions.toggleConsole(_:)):
+            return Console.backend != nil
+        case #selector(ZNotesActions.zoomIn(_:)):
+            return app.effectiveSettings.fontSize < 72
+        case #selector(ZNotesActions.zoomOut(_:)):
+            return app.effectiveSettings.fontSize > 6
+        case #selector(ZNotesActions.closeConsoleTab(_:)):
+            return console != nil && !isConsoleCollapsed
+        default:
+            return true
+        }
+    }
+}
+
+/// Menu item that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let block: () -> Void
+
+    init(title: String, block: @escaping () -> Void) {
+        self.block = block
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func run() { block() }
+}

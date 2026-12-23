@@ -1,0 +1,126 @@
+import Foundation
+import XCTest
+@testable import ZNotesCore
+
+final class ColorSettingsTests: XCTestCase {
+    private var url: URL!
+
+    override func setUp() {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-colors-\(UUID().uuidString).json")
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: url) }
+
+    private func write(_ json: String) throws { try Data(json.utf8).write(to: url) }
+    private func root() throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    func testDefaultsAreTheAgreedColors() {
+        let c = AppSettings().colors
+        XCTAssertEqual([c.light.editorBackground, c.light.editorText, c.light.terminalBackground, c.light.terminalText].map(\.string),
+                       ["#FFFFFF", "#000000", "#FDF6E3", "#383A42"])
+        XCTAssertEqual([c.dark.editorBackground, c.dark.editorText, c.dark.terminalBackground, c.dark.terminalText].map(\.string),
+                       ["#2E3440", "#D8DEE9", "#21252B", "#ABB2BF"])
+        XCTAssertEqual(c.dark.terminalAnsi[1...6].map(\.string), ["#E06C75", "#98C379", "#E5C07B", "#61AFEF", "#C678DD", "#56B6C2"])
+        XCTAssertEqual([1, 2, 4, 5].map { c.light.terminalAnsi[$0].string }, ["#CD3131", "#107C10", "#0451A5", "#BC05BC"])
+    }
+
+    func testDefaultTerminalColorsAreReadable() {
+        XCTAssertEqual(HexColor(rgb: 0).contrast(with: HexColor(rgb: 0xFFFFFF)), 21, accuracy: 0.01)
+        XCTAssertEqual(HexColor(rgb: 0x0300B2).contrast(with: HexColor(rgb: 0x21252B)), 1.2, accuracy: 0.05)
+        for (name, t) in [("light", ThemeColors.light), ("dark", ThemeColors.dark)] {
+            XCTAssertEqual(t.terminalAnsi.count, 16)
+            XCTAssertGreaterThanOrEqual(t.terminalText.contrast(with: t.terminalBackground), 4.5, name)
+            // Bold text uses the bright colors, so they have to read as well.
+            for i in Array(1...6) + Array(9...14) {
+                XCTAssertGreaterThanOrEqual(t.terminalAnsi[i].contrast(with: t.terminalBackground), 4.5, "\(name) ANSI \(i)")
+            }
+            for i in [7, 8, 15] {
+                XCTAssertGreaterThanOrEqual(t.terminalAnsi[i].contrast(with: t.terminalBackground), 3, "\(name) ANSI \(i)")
+            }
+        }
+    }
+
+    func testHexParsing() {
+        XCTAssertEqual(HexColor("#0a1B2c")?.string, "#0A1B2C")
+        for bad in ["", "#", "0A1B2C", "#FFF", "#0A1B2", "#0A1B2C3", "#+A1B2C", "#GG0000", "#０A1B2", "red"] {
+            XCTAssertNil(HexColor(bad), bad)
+        }
+    }
+
+    // MARK: Reading
+
+    func testNoSectionGivesDefaults() throws {
+        try write(#"{"fontSize": 15}"#)
+        XCTAssertEqual(AppSettings.load(from: url).colors, ColorSettings())
+        for wrong in ["null", "5", "[]", #"{"light": 1, "dark": []}"#] {
+            try write(#"{"fontSize": 15, "colors": \#(wrong)}"#)
+            XCTAssertEqual(AppSettings.load(from: url).colors, ColorSettings(), wrong)
+            XCTAssertEqual(AppSettings.load(from: url).fontSize, 15, "other settings still work")
+        }
+    }
+
+    func testMissingAndWrongKeysFallBackOneByOne() throws {
+        try write(##"""
+        {"colors": {"dark": {"editorBackground": "#101112", "editorText": "white", "terminalBackground": 7, "note": "mine"},
+                    "light": {"terminalText": "#010203"}}}
+        """##)
+        var expected = ColorSettings()
+        expected.dark.editorBackground = HexColor(rgb: 0x101112)
+        expected.light.terminalText = HexColor(rgb: 0x010203)
+        XCTAssertEqual(AppSettings.load(from: url).colors, expected)
+    }
+
+    func testAnsiListFallsBackEntryByEntryAndNeedsSixteenColors() throws {
+        var list = (0..<16).map { String(format: "\"#0000%02X\"", $0) }
+        list[3] = "\"yellow\""
+        list[4] = "null"
+        try write(#"{"colors": {"dark": {"terminalAnsi": [\#(list.joined(separator: ","))]}}}"#)
+        let got = AppSettings.load(from: url).colors
+        XCTAssertEqual(got.dark.terminalAnsi[15].string, "#00000F")
+        XCTAssertEqual(got.dark.terminalAnsi[3], ThemeColors.dark.terminalAnsi[3])
+        XCTAssertEqual(got.dark.terminalAnsi[4], ThemeColors.dark.terminalAnsi[4])
+        XCTAssertEqual(got.light, .light)
+
+        try write(#"{"colors": {"dark": {"terminalAnsi": [\#(list.dropLast().joined(separator: ","))]}}}"#)
+        XCTAssertEqual(AppSettings.load(from: url).colors, ColorSettings(), "positions are unclear in a short list")
+    }
+
+    func testRoundTrip() throws {
+        var s = AppSettings()
+        s.colors.light.terminalAnsi[7] = HexColor(rgb: 0xABCDEF)
+        s.save(to: url)
+        XCTAssertEqual(AppSettings.load(from: url), s)
+    }
+
+    // MARK: Adding the section to an existing file
+
+    func testSectionIsAddedAndOtherKeysStay() throws {
+        try write(#"{"fontSize": 13.5, "custom": [1, {"a": null}], "terminal": {"shell": "/bin/bash", "x": true}}"#)
+        let before = try root()
+        AppSettings.addColorsSection(at: url)
+        var after = try root()
+        let colors = try XCTUnwrap(after.removeValue(forKey: "colors") as? [String: [String: Any]])
+        XCTAssertEqual(after as NSDictionary, before as NSDictionary)
+        XCTAssertEqual(colors["dark"]?["terminalBackground"] as? String, "#21252B")
+        XCTAssertEqual((colors["light"]?["terminalAnsi"] as? [String])?.count, 16)
+        XCTAssertEqual(AppSettings.load(from: url).colors, ColorSettings())
+    }
+
+    func testExistingSectionBrokenAndMissingFilesAreLeftAlone() throws {
+        for text in [##"{"colors": {"dark": {"editorText": "#111111", "x": 1}}}"##, #"{"colors": null}"#, #"{"colors": "#, "[1]"] {
+            try write(text)
+            AppSettings.addColorsSection(at: url)
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+        }
+        try FileManager.default.removeItem(at: url)
+        AppSettings.addColorsSection(at: url)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testNewFileHasTheSection() throws {
+        AppSettings.ensureFile(at: url)
+        XCTAssertNotNil(try root()["colors"])
+    }
+}

@@ -1,0 +1,535 @@
+import AppKit
+import XCTest
+@testable import ZNotesApp
+@testable import ZNotesCore
+
+/// Drives the real editor (ZTextView on TextKit 2 + EditorController) the way key events and menu commands do.
+final class EditorTests: XCTestCase {
+    var doc: Document!
+    var editor: EditorController!
+    var tv: ZTextView { editor.textView }
+    var pasteboard: NSPasteboard!
+    var window: NSWindow!
+
+    private func make(_ text: String, settings: AppSettings = AppSettings()) {
+        _ = NSApplication.shared
+        doc = Document(text: text)
+        doc.undoManager.groupsByEvent = false
+        editor = doc.makeEditorIfNeeded(settings: settings)
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("znotes-test-\(UUID().uuidString)"))
+        tv.pasteboard = pasteboard
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = editor.scrollView
+        window.layoutIfNeeded()
+    }
+
+    override func tearDown() {
+        pasteboard?.releaseGlobally()
+        window?.close()
+        super.tearDown()
+    }
+
+    private var text: String { tv.string }
+
+    /// Keyboard typing goes through insertText(_:replacementRange:) with NSNotFound, like interpretKeyEvents.
+    private func type(_ s: String) {
+        doc.undoManager.beginUndoGrouping()
+        for ch in s { tv.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        doc.undoManager.endUndoGrouping()
+    }
+
+    private func undo() { doc.undoManager.undo() }
+
+    // MARK: TextKit 2
+
+    func testStaysOnTextKit2() {
+        make("hello\nworld")
+        XCTAssertNotNil(tv.textLayoutManager, "the line-number ruler or other code must not downgrade the view to TextKit 1")
+    }
+
+    // MARK: Block selection
+
+    func testTypingIntoBlockTypesOnEveryLine() {
+        make("alpha\nbeta\ngamma\ndelta")
+        tv.setBlock(BlockSelection(lines: 0...2, column: 1))
+        type("XY")
+        XCTAssertEqual(text, "aXYlpha\nbXYeta\ngXYamma\ndelta")
+        XCTAssertEqual(tv.block, BlockSelection(lines: 0...2, column: 3), "carets stay on every row")
+        type("!")
+        XCTAssertEqual(text, "aXY!lpha\nbXY!eta\ngXY!amma\ndelta")
+    }
+
+    func testTypingOverBlockReplacesIt() {
+        make("0123456789\n0123456789\n0123456789")
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 2, headLine: 1, headColumn: 7))
+        type("-")
+        XCTAssertEqual(text, "01-789\n01-789\n0123456789")
+    }
+
+    func testBlockVirtualSpacesWhenTyping() {
+        make("long line\nab\nlong line")
+        tv.setBlock(BlockSelection(lines: 0...2, column: 6))
+        type("#")
+        XCTAssertEqual(text, "long l#ine\nab    #\nlong l#ine")
+    }
+
+    func testCopyBlock() {
+        make("0123456789\n01\n0123456789")
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 3, headLine: 2, headColumn: 6))
+        tv.copy(nil)
+        XCTAssertEqual(pasteboard.string(forType: .string), "345\n\n345")
+        XCTAssertEqual(text, "0123456789\n01\n0123456789", "copy does not change the text")
+    }
+
+    func testCutBlock() {
+        make("abcdef\nabcdef")
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 1, headLine: 1, headColumn: 3))
+        tv.cut(nil)
+        XCTAssertEqual(pasteboard.string(forType: .string), "bc\nbc")
+        XCTAssertEqual(text, "adef\nadef")
+    }
+
+    func testPasteNLinesIntoNLineBlock() {
+        make("a = ;\nbb = ;\nccc = ;")
+        pasteboard.clearContents()
+        pasteboard.setString("1\n2\n3", forType: .string)
+        tv.setBlock(BlockSelection(lines: 0...2, column: 8))
+        tv.paste(nil)
+        XCTAssertEqual(text, "a = ;   1\nbb = ;  2\nccc = ; 3")
+        undo()
+        XCTAssertEqual(text, "a = ;\nbb = ;\nccc = ;", "the block paste is one undo step")
+    }
+
+    func testPasteNLinesReplacingBlockContents() {
+        make("x[aa]x\nx[bb]x\nx[cc]x")
+        pasteboard.clearContents()
+        pasteboard.setString("10\n20\n30\n", forType: .string)
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 2, headLine: 2, headColumn: 4))
+        tv.paste(nil)
+        XCTAssertEqual(text, "x[10]x\nx[20]x\nx[30]x")
+    }
+
+    func testCopiedBlockPastesBackAsBlock() {
+        make("ab\ncd\n\nxy\nzw")
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 0, headLine: 1, headColumn: 2))
+        tv.copy(nil)
+        tv.setSelectedRange(NSRange(location: 8, length: 0)) // line 3 ("xy"), column 1
+        XCTAssertNil(tv.block, "moving the caret ends the block")
+        tv.paste(nil)
+        XCTAssertEqual(text, "ab\ncd\n\nxaby\nzcdw")
+    }
+
+    func testDeleteBackwardInBlock() {
+        make("abc\nabc\nabc")
+        tv.setBlock(BlockSelection(lines: 0...2, column: 2))
+        tv.deleteBackward(nil)
+        XCTAssertEqual(text, "ac\nac\nac")
+        undo()
+        XCTAssertEqual(text, "abc\nabc\nabc")
+    }
+
+    func testOptionShiftArrowsBuildBlock() throws {
+        make("abcd\nabcd\nabcd")
+        tv.setSelectedRange(NSRange(location: 1, length: 0))
+        for code: UInt16 in [125, 125, 124, 124] { // down, down, right, right
+            tv.keyDown(with: try XCTUnwrap(Self.arrow(code, [.option, .shift])))
+        }
+        XCTAssertEqual(tv.block, BlockSelection(anchorLine: 0, anchorColumn: 1, headLine: 2, headColumn: 3))
+        type("_")
+        XCTAssertEqual(text, "a_d\na_d\na_d")
+    }
+
+    func testEscapeAndArrowsEndBlock() {
+        make("ab\ncd")
+        tv.setBlock(BlockSelection(lines: 0...1, column: 1))
+        tv.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertNil(tv.block)
+    }
+
+    static func arrow(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> NSEvent? {
+        let chars: [UInt16: Int] = [123: NSLeftArrowFunctionKey, 124: NSRightArrowFunctionKey,
+                                    125: NSDownArrowFunctionKey, 126: NSUpArrowFunctionKey]
+        let s = String(Character(UnicodeScalar(chars[keyCode]!)!))
+        return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags.union(.numericPad).union(.function),
+                                timestamp: 0, windowNumber: 0, context: nil, characters: s,
+                                charactersIgnoringModifiers: s, isARepeat: false, keyCode: keyCode)
+    }
+
+    // MARK: Multiple carets
+
+    func testMultipleCaretsTyping() {
+        make("one\ntwo\nthree")
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        tv.addCaret(at: 4)
+        tv.addCaret(at: 8)
+        type("> ")
+        XCTAssertEqual(text, "> one\n> two\n> three")
+        tv.deleteBackward(nil)
+        XCTAssertEqual(text, ">one\n>two\n>three")
+    }
+
+    // MARK: Typing over a selection
+
+    func testTypingOverSelectionReplacesIt() {
+        make("hello world")
+        tv.setSelectedRange(NSRange(location: 0, length: 5))
+        type("bye")
+        XCTAssertEqual(text, "bye world")
+    }
+
+    // MARK: Find and replace
+
+    func testRegexReplaceAllIsOneUndoStep() throws {
+        make("date 2024-01-31\nand 1999-12-01\nend")
+        let bar = FindBar(frame: .zero)
+        bar.editor = editor
+        bar.regexBox.state = .on
+        bar.findField.stringValue = "(\\d{4})-(\\d{2})-(\\d{2})"
+        bar.replaceField.stringValue = "$3.$2.$1"
+        bar.replaceAll(nil)
+        XCTAssertEqual(text, "date 31.01.2024\nand 01.12.1999\nend")
+        XCTAssertTrue(doc.isDirty)
+        undo()
+        XCTAssertEqual(text, "date 2024-01-31\nand 1999-12-01\nend", "one undo restores everything")
+        XCTAssertFalse(doc.undoManager.canUndo)
+    }
+
+    func testReplaceAllInSelection() {
+        make("a a a\na a a\na a a")
+        tv.setSelectedRange(NSRange(location: 6, length: 5))
+        let bar = FindBar(frame: .zero)
+        bar.editor = editor
+        bar.selectionBox.state = .on
+        bar.selectionBox.performClick(nil) // off
+        bar.selectionBox.performClick(nil) // on → captures the selection
+        bar.findField.stringValue = "a"
+        bar.replaceField.stringValue = "b"
+        bar.replaceAll(nil)
+        XCTAssertEqual(text, "a a a\nb b b\na a a")
+    }
+
+    func testFindNextAndReplaceOne() {
+        make("cat dog cat dog")
+        let bar = FindBar(frame: .zero)
+        bar.editor = editor
+        bar.findField.stringValue = "dog"
+        bar.replaceField.stringValue = "fox"
+        bar.find(forward: true)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 4, length: 3))
+        bar.replaceOne(nil)
+        XCTAssertEqual(text, "cat fox cat dog")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 12, length: 3), "moves on to the next match")
+    }
+
+    // MARK: Line commands
+
+    func testLineCommandsAreUndoable() {
+        make("one\ntwo\nthree")
+        tv.setSelectedRange(NSRange(location: 5, length: 0))
+        tv.duplicateLine(nil)
+        XCTAssertEqual(text, "one\ntwo\ntwo\nthree")
+        tv.moveLineUp(nil)
+        XCTAssertEqual(text, "one\ntwo\ntwo\nthree")
+        tv.deleteLine(nil)
+        XCTAssertEqual(text, "one\ntwo\nthree")
+        tv.makeUpperCase(nil)
+        XCTAssertEqual(text, "one\nTWO\nthree")
+        undo(); undo(); undo(); undo()
+        XCTAssertEqual(text, "one\ntwo\nthree")
+    }
+
+    func testTabIndentsSelectedLines() {
+        make("a\nb\nc")
+        tv.setSelectedRange(NSRange(location: 0, length: 3))
+        tv.insertTab(nil)
+        XCTAssertEqual(text, "    a\n    b\nc", "the default indent is 4 spaces")
+        tv.insertBacktab(nil)
+        XCTAssertEqual(text, "a\nb\nc")
+    }
+
+    func testTabInsertsSpacesWhenConfigured() {
+        var s = AppSettings()
+        s.indentWithSpaces = true
+        s.tabWidth = 4
+        make("ab", settings: s)
+        tv.setSelectedRange(NSRange(location: 1, length: 0))
+        doc.undoManager.beginUndoGrouping()
+        tv.insertTab(nil)
+        doc.undoManager.endUndoGrouping()
+        XCTAssertEqual(text, "a   b", "spaces up to the next tab stop")
+    }
+
+    // MARK: Invisibles, line index
+
+    func testInvisibleColors() throws {
+        _ = NSApplication.shared
+        func luminance(_ color: NSColor) -> CGFloat {
+            func linear(_ v: CGFloat) -> CGFloat {
+                v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent)
+                + 0.0722 * linear(color.blueComponent)
+        }
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            appearance.performAsCurrentDrawingAppearance {
+                guard let ink = Theme.invisible.usingColorSpace(.sRGB) else { return XCTFail("Missing ink") }
+                let tokens: [TokenKind] = [.keyword, .string, .comment, .number]
+                for color in tokens.map({ Theme.color(for: $0) }) + [Theme.bracket, Theme.searchMatch, .systemOrange] {
+                    XCTAssertNotEqual(ink, color.withAlphaComponent(1).usingColorSpace(.sRGB))
+                }
+                var backgrounds = [NSColor.textBackgroundColor]
+                if name == .darkAqua {
+                    backgrounds.append(NSColor(srgbRed: 46 / 255, green: 52 / 255, blue: 64 / 255, alpha: 1))
+                }
+                for background in backgrounds {
+                    let a = luminance(ink)
+                    guard let rgb = background.usingColorSpace(.sRGB) else { return XCTFail("Missing background") }
+                    let b = luminance(rgb)
+                    XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5)
+                }
+            }
+        }
+    }
+
+    func testEnableInvisiblesInOpenUnwrappedDocument() throws {
+        var settings = AppSettings()
+        settings.wrapLines = false
+        settings.showInvisibles = false
+        settings.fontSize = 20
+        make(String(repeating: "x", count: 200) + "\nlast", settings: settings)
+        doc.lineEnding = .crlf
+        window.display()
+        let manager = try XCTUnwrap(tv.textLayoutManager)
+        let right = tv.textContainerOrigin.x + manager.usageBoundsForTextContainer.maxX
+        XCTAssertGreaterThan(right, editor.scrollView.contentSize.width)
+        let original = tv.frame.width
+
+        for _ in 0..<2 {
+            settings.showInvisibles = true
+            editor.apply(settings: settings)
+            // Measure before the test can trigger another layout or resize.
+            let width = tv.frame.width
+            XCTAssertGreaterThan(tv.lineEndingMargin, 0)
+            XCTAssertGreaterThanOrEqual(width, right + tv.lineEndingMargin)
+            settings.showInvisibles = false
+            editor.apply(settings: settings)
+            XCTAssertEqual(tv.frame.width, original)
+        }
+    }
+
+    func testUnwrappedLineReservesSpaceForEnding() throws {
+        var settings = AppSettings()
+        settings.wrapLines = false
+        settings.showInvisibles = true
+        settings.fontSize = 20
+        make(String(repeating: "x", count: 200) + "\nlast", settings: settings)
+        doc.lineEnding = .crlf
+        let manager = try XCTUnwrap(tv.textLayoutManager)
+
+        func checkWidth() throws -> CGFloat {
+            window.layoutIfNeeded()
+            manager.ensureLayout(for: manager.documentRange)
+            tv.sizeToFit()
+            let fragment = try XCTUnwrap(manager.textLayoutFragment(for: manager.documentRange.location)
+                as? InvisiblesLayoutFragment)
+            let labelWidth = try XCTUnwrap(fragment.flag).labelWidth
+            let right = tv.textContainerOrigin.x + fragment.layoutFragmentFrame.maxX
+            XCTAssertGreaterThanOrEqual(tv.frame.width, right + labelWidth)
+            let width = tv.frame.width
+            tv.setFrameSize(tv.frame.size)
+            XCTAssertEqual(tv.frame.width, width)
+            return width
+        }
+
+        let original = try checkWidth()
+        settings.fontSize = 32
+        editor.apply(settings: settings)
+        let enlarged = try checkWidth()
+        XCTAssertGreaterThan(enlarged, original)
+        settings.showInvisibles = false
+        editor.apply(settings: settings)
+        XCTAssertLessThan(tv.frame.width, enlarged)
+        settings.showInvisibles = true
+        settings.wrapLines = true
+        editor.apply(settings: settings)
+        XCTAssertLessThan(tv.frame.width, enlarged)
+        settings.wrapLines = false
+        settings.fontSize = 20
+        editor.apply(settings: settings)
+        XCTAssertEqual(try checkWidth(), original)
+    }
+
+    func testLineEndingSnapshotsChangeAndRoundTrip() throws {
+        var settings = AppSettings()
+        settings.showInvisibles = true
+        make("first\n\nlast", settings: settings)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        func snapshot() throws -> Data {
+            window.displayIfNeeded()
+            TestHooks.snapshot(editor.scrollView, to: file.path)
+            return try Data(contentsOf: file)
+        }
+        let lf = try snapshot()
+        doc.lineEnding = .crlf
+        XCTAssertNotEqual(try snapshot(), lf)
+        doc.lineEnding = .lf
+        XCTAssertEqual(try snapshot(), lf)
+    }
+
+    func testInvisibleLabelsFollowDocumentAndReload() throws {
+        var settings = AppSettings()
+        settings.showInvisibles = true
+        settings.fontSize = 32
+        let first = Document(text: "a\n\nlast", lineEnding: .cr)
+        let second = Document(text: "b\n", lineEnding: .lf)
+        func flag(_ document: Document) throws -> InvisiblesFlag {
+            let editor = document.makeEditorIfNeeded(settings: settings)
+            let manager = try XCTUnwrap(editor.textView.textLayoutManager)
+            manager.ensureLayout(for: manager.documentRange)
+            let fragment = manager.textLayoutFragment(for: manager.documentRange.location)
+            return try XCTUnwrap((fragment as? InvisiblesLayoutFragment)?.flag)
+        }
+        let state = try flag(first)
+        XCTAssertEqual(state.lineEnding, .cr)
+        XCTAssertLessThan(state.labelFont.pointSize, 32)
+        XCTAssertGreaterThan(state.labelWidth, 12)
+        first.lineEnding = .crlf
+        XCTAssertEqual(state.lineEnding, .crlf)
+        XCTAssertEqual(try flag(second).lineEnding, .lf)
+        first.apply(try TextCodec.decode(Data("a\nb".utf8)))
+        XCTAssertEqual(try flag(first).lineEnding, .lf)
+    }
+
+    func testInvisiblesFollowSettingsAndViewMenu() {
+        make("a b")
+        let menu = MenuBuilder.viewMenu()
+        let item = menu.items.first { $0.action == Selector(("toggleInvisibles:")) }
+        XCTAssertNotNil(item, "View menu has the Show Invisibles command")
+        XCTAssertFalse(item?.keyEquivalent.isEmpty ?? true)
+        var s = AppSettings()
+        s.showInvisibles = true
+        editor.apply(settings: s)
+        XCTAssertTrue(editor.invisiblesShown)
+        s.showInvisibles = false
+        editor.apply(settings: s)
+        XCTAssertFalse(editor.invisiblesShown)
+    }
+
+    func testLineIndexFollowsEdits() {
+        make("a\nb\nc")
+        tv.setSelectedRange(NSRange(location: 1, length: 0))
+        type("\n\n")
+        XCTAssertEqual(editor.lineIndex.lineCount, 5)
+        XCTAssertEqual(editor.caretPosition().line, 3)
+        editor.goTo(line: 5)
+        XCTAssertEqual(tv.selectedRange().location, (text as NSString).length - 1)
+    }
+}
+
+extension EditorTests {
+    func testScrollToUnwrappedLineOutsideInitialViewport() throws {
+        var settings = AppSettings()
+        settings.wrapLines = false
+        let rows = String(repeating: "row\n", count: 500)
+        make(rows + String(repeating: "x", count: 300) + "\n" + rows, settings: settings)
+        window.display()
+        let manager = try XCTUnwrap(tv.textLayoutManager)
+        for show in [false, true, false] {
+            editor.goTo(line: 1)
+            window.display()
+            settings.showInvisibles = show
+            settings.fontSize += 2
+            editor.apply(settings: settings)
+            window.display()
+            if show {
+                let bar = FindBar(frame: .zero)
+                bar.editor = editor
+                bar.findField.stringValue = "xxx"
+                bar.find(forward: true)
+                XCTAssertEqual(tv.selectedRange().location, rows.count)
+            } else {
+                editor.goTo(line: 501)
+            }
+            window.display()
+            let width = tv.frame.width
+            let start = try XCTUnwrap(manager.location(manager.documentRange.location, offsetBy: rows.count))
+            let fragment = try XCTUnwrap(manager.textLayoutFragment(for: start))
+            let right = tv.textContainerOrigin.x + fragment.layoutFragmentFrame.maxX
+            XCTAssertGreaterThan(right, editor.scrollView.contentSize.width)
+            XCTAssertGreaterThanOrEqual(width, right + tv.lineEndingMargin)
+            let y = tv.visibleRect.minY
+            tv.scroll(NSPoint(x: width, y: y))
+            window.display()
+            XCTAssertGreaterThanOrEqual(tv.visibleRect.maxX, right + tv.lineEndingMargin)
+            XCTAssertEqual(tv.visibleRect.minY, y, accuracy: 1)
+            XCTAssertEqual(tv.frame.width, width)
+        }
+    }
+
+    func testScrollAndRestoreLastUnwrappedLine() throws {
+        var settings = AppSettings()
+        settings.wrapLines = false
+        settings.showInvisibles = true
+        let rows = String(repeating: "row\n", count: 500)
+        make(rows + String(repeating: "x", count: 300) + "\n", settings: settings)
+        doc.lineEnding = .crlf
+        window.display()
+        let manager = try XCTUnwrap(tv.textLayoutManager)
+        let start = try XCTUnwrap(manager.location(manager.documentRange.location, offsetBy: rows.count))
+        tv.scroll(NSPoint(x: 0, y: tv.frame.height))
+        window.display()
+        let width = tv.frame.width
+        let fragment = try XCTUnwrap(manager.textLayoutFragment(for: start))
+        let right = tv.textContainerOrigin.x + fragment.layoutFragmentFrame.maxX + tv.lineEndingMargin
+        XCTAssertGreaterThan(right, editor.scrollView.contentSize.width)
+        XCTAssertGreaterThanOrEqual(width, right)
+        doc.restoredScrollY = tv.visibleRect.minY
+        for _ in 0..<2 {
+            tv.scroll(.zero)
+            window.display()
+            tv.scroll(NSPoint(x: 0, y: doc.restoredScrollY))
+            window.display()
+            XCTAssertEqual(tv.frame.width, width)
+            XCTAssertEqual(tv.visibleRect.minY, doc.restoredScrollY, accuracy: 1)
+        }
+        for _ in 0..<2 {
+            tv.scroll(.zero)
+            window.display()
+            window.contentView = NSView(frame: editor.scrollView.frame)
+            window.contentView = editor.scrollView
+            editor.restoreViewState()
+            window.display()
+            XCTAssertEqual(tv.visibleRect.minY, doc.restoredScrollY, accuracy: 1)
+            XCTAssertEqual(tv.frame.width, width)
+            XCTAssertGreaterThanOrEqual(tv.frame.width, right)
+        }
+    }
+
+    func testWrappingResetsHorizontalScroll() {
+        var settings = AppSettings()
+        settings.wrapLines = false
+        settings.showInvisibles = true
+        make(String(repeating: "x", count: 300) + String(repeating: "\nlast", count: 500), settings: settings)
+        window.display()
+        let clip = editor.scrollView.contentView
+        tv.scroll(NSPoint(x: 500, y: 0))
+        XCTAssertGreaterThan(clip.bounds.minX, 0)
+
+        // AppKit sometimes clamps the offset as a side effect of shrinking the frame.
+        // Check that the editor returns to the leading edge before reflow starts.
+        var resetBeforeReflow = false
+        editor.onScroll = { [weak tv] in
+            if tv?.enclosingScrollView?.hasHorizontalScroller == true && clip.bounds.minX == -clip.contentInsets.left {
+                resetBeforeReflow = true
+            }
+        }
+        settings.wrapLines = true
+        editor.apply(settings: settings)
+        window.display()
+        editor.onScroll = nil
+        XCTAssertTrue(resetBeforeReflow)
+        XCTAssertEqual(clip.bounds.minX, -clip.contentInsets.left)
+    }
+}

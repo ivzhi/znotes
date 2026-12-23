@@ -1,0 +1,147 @@
+import AppKit
+import ZNotesCore
+
+/// One tab's document. Text lives in the editor once it is created; before that in `pendingText`.
+final class Document {
+    let id: UUID
+    var fileURL: URL? {
+        didSet {
+            notifyChange()
+            if oldValue?.path != fileURL?.path { Self.onPathChange?(self) }
+        }
+    }
+    var untitledNumber: Int?
+    var encoding: TextEncoding
+    var hasBOM: Bool
+    var lineEnding: LineEnding {
+        didSet {
+            if oldValue != lineEnding { editor?.lineEndingChanged() }
+        }
+    }
+    var mixedLineEndings = false
+    var isDirty: Bool { didSet { if oldValue != isDirty { notifyChange() } } }
+    /// Version on disk this document is based on.
+    var fingerprint: FileFingerprint?
+    /// Bumped on every text change; the session writer compares it with what it already persisted.
+    private(set) var contentVersion = 0
+    /// Text revision as plugins see it (`rev` in the ABI): +1 on every text change, with or without an editor.
+    private(set) var revision: UInt64 = 1
+    /// Receives every text change for plugins (TEXT_CHANGED); set by the plugin host.
+    nonisolated(unsafe) static var onPluginTextChange: ((Document, NSRange, String) -> Void)?
+    /// The tab got another file ("Save As"); set by the plugin host.
+    nonisolated(unsafe) static var onPathChange: ((Document) -> Void)?
+    /// Reads a tab's file that has not been loaded yet (`needsLoadFromDisk`); set by the plugin host.
+    nonisolated(unsafe) static var diskLoader: ((Document) -> Void)?
+    /// The editor has been put on screen once (restored selection and scroll are applied then).
+    var wasShown = false
+    private var initialLoad = false
+    let undoManager = UndoManager()
+
+    /// Indent the user chose for this tab (status bar, menu, session); nil follows the file and the default.
+    var indentOverride: IndentStyle? { didSet { if oldValue != indentOverride { notifyChange() } } }
+    /// Style found in the file when it was opened; nil when it showed none.
+    private var detectedIndent: IndentStyle?
+    private var needsIndentDetection = true
+
+    /// Selection and scroll to apply when the editor is first created (restored session).
+    var restoredSelection = NSRange(location: 0, length: 0)
+    var restoredScrollY: Double = 0
+    /// The file on disk has not been read yet (clean tab restored from the session).
+    var needsLoadFromDisk = false
+    /// Dirty file tab restored from the session: compare with disk when first shown.
+    var needsDiskCheckOnShow = false
+
+    private var pendingText: String
+    private(set) var editor: EditorController?
+    var onChange: ((Document) -> Void)?
+
+    init(id: UUID = UUID(), text: String = "", fileURL: URL? = nil, untitledNumber: Int? = nil,
+         encoding: TextEncoding = .utf8, hasBOM: Bool = false, lineEnding: LineEnding = .lf, isDirty: Bool = false) {
+        self.id = id
+        self.pendingText = text
+        self.fileURL = fileURL
+        self.untitledNumber = untitledNumber
+        self.encoding = encoding
+        self.hasBOM = hasBOM
+        self.lineEnding = lineEnding
+        self.isDirty = isDirty
+    }
+
+    var isUntitled: Bool { fileURL == nil }
+
+    var displayName: String {
+        if let url = fileURL { return url.lastPathComponent }
+        return L("Без имени", "Untitled") + " \(untitledNumber ?? 1)"
+    }
+
+    var text: String {
+        get { editor?.textView.string ?? pendingText }
+        set {
+            if let editor {
+                editor.replaceAllText(newValue) // the editor reports the change (textEdited)
+            } else {
+                let old = NSRange(location: 0, length: (pendingText as NSString).length)
+                pendingText = newValue
+                // The first read of the file is not a change: nobody has seen the text before it.
+                if !initialLoad { textEdited(old, newValue) }
+            }
+            contentVersion += 1
+        }
+    }
+
+    var isEmptyUntitled: Bool { isUntitled && !isDirty && text.isEmpty }
+
+    func makeEditorIfNeeded(settings: AppSettings) -> EditorController {
+        if let editor { return editor }
+        let e = EditorController(document: self, text: pendingText, settings: settings)
+        pendingText = ""
+        editor = e
+        // Wherever the editor is created (shown tab or a plugin edit in a background tab), changes reach plugins.
+        e.onTextEdited = { [weak self] range, text in self?.textEdited(range, text) }
+        return e
+    }
+
+    /// Every change of the characters: range before the edit and the inserted text.
+    private func textEdited(_ range: NSRange, _ text: String) {
+        revision += 1
+        Self.onPluginTextChange?(self, range, text)
+    }
+
+    /// Called by the editor on every user edit.
+    func textDidChange() {
+        contentVersion += 1
+        isDirty = true
+        notifyChange()
+    }
+
+    func notifyChange() { onChange?(self) }
+
+    /// The editor's view state once it is on screen; before that, the restored one (also when a plugin edit
+    /// created the editor in a background tab).
+    var selection: NSRange { wasShown ? editor?.textView.selectedRange() ?? restoredSelection : restoredSelection }
+    var scrollY: Double {
+        wasShown ? editor.map { Double($0.scrollView.contentView.bounds.origin.y) } ?? restoredScrollY : restoredScrollY
+    }
+
+    /// Indent in effect: the user's choice, else what the file shows, else the default from the settings.
+    func effectiveIndent(settings: AppSettings, text: NSString) -> IndentStyle {
+        if needsIndentDetection {
+            needsIndentDetection = false
+            detectedIndent = IndentStyle.detect(in: text, defaultStyle: settings.defaultIndent)
+        }
+        return indentOverride ?? detectedIndent ?? settings.defaultIndent
+    }
+
+    /// `initialLoad`: the first read of the tab's file (`needsLoadFromDisk`), not a change for plugins.
+    func apply(_ decoded: DecodedText, initialLoad: Bool = false) {
+        self.initialLoad = initialLoad
+        defer { self.initialLoad = false }
+        needsIndentDetection = true
+        encoding = decoded.encoding
+        hasBOM = decoded.hasBOM
+        lineEnding = decoded.lineEnding
+        mixedLineEndings = decoded.mixedLineEndings
+        text = decoded.text
+        editor?.refreshIndent()
+    }
+}

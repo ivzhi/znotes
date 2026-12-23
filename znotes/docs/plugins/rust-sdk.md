@@ -1,0 +1,98 @@
+# Rust SDK `znotes-plugin`
+
+Код: `sdk/rust/` (cargo workspace): `znotes-plugin` (SDK), `examples/uppercase` (пример), `template/` (шаблон `cargo generate`). Обязательных зависимостей нет; `objc2` подключает только необязательный `appkit`.
+
+## Новый плагин
+
+```sh
+cargo install cargo-generate
+cargo generate --path znotes/sdk/rust/template --name hello
+cd hello && ./build.sh          # → dist/hello/ (plugin.json + libhello.dylib)
+```
+
+Шаблон спрашивает `id` плагина и путь к `znotes/sdk/rust/znotes-plugin`. С пустым путём зависимость берётся из git-репозитория. Готовую папку `dist/hello/` ставят через «Плагины › Управление плагинами… › Установить из папки…».
+
+Пример из репозитория: `make example-plugin` → `sdk/rust/examples/uppercase/dist/uppercase/`.
+
+## Плагин
+
+```rust
+use znotes_plugin::*;
+
+struct Upper;
+
+impl Plugin for Upper {
+    fn init(host: Host) -> Result<Self> {
+        host.register_command(&Command::new("upper", "В верхний регистр", "Uppercase").shortcut("ctrl+option+cmd+u"))?;
+        host.set_toolbar(None, &[ToolbarItem::button("upper-button", "В верхний регистр", "upper").symbol("textformat.size.larger")])?;
+        Ok(Upper)
+    }
+
+    fn on_command(&mut self, _host: Host, id: &str, doc: Option<Doc>) -> Result<()> {
+        let (Some(doc), "upper") = (doc, id) else { return Err(Error::PLUGIN) };
+        let rev = doc.info()?.rev;
+        let mut edits = Vec::new();
+        for r in doc.selection()?.ranges {
+            edits.push(Edit::new(r, doc.text_range(r)?.to_uppercase()));
+        }
+        doc.apply_edits(rev, &edits, "В верхний регистр") // один шаг Undo
+    }
+}
+
+znotes_plugin!(Upper);
+```
+
+- Пример `uppercase` по умолчанию без шортката: кнопка в тулбаре и пункт меню. Шорткат задаётся в менеджере плагинов настройкой `shortcut` (например `ctrl+option+cmd+u`) и применяется сразу: плагин перерегистрирует команду на `Event::SettingsChanged`.
+- `znotes_plugin!(T)` экспортирует `znotes_plugin_abi_version`, `znotes_plugin_abi_draft_revision` и `znotes_plugin_entry_v1`. Используйте его один раз на библиотеку.
+- `Plugin::init` вызывается при каждом включении и создаёт **новый** объект. `Drop` выполняется при выключении (после `deinit`). При выходе из znotes приходит `Event::AppWillTerminate`, `deinit` не вызывается.
+- `on_event` получает `Event`: `DocAttached`, `TextChanged { doc, rev, range, text }`, `SelectionChanged`, `ActiveDocChanged`, `DidSave`, `Scroll(doc)`, `PanelResized`, `PanelVisibility`, `PanelDestroyed`, `SettingsChanged { key }`, `AppWillTerminate`, а неизвестные типы — как `Other`.
+- `Err(Error::PLUGIN)` — «нечего делать», плагин остаётся включённым. Ошибки хоста (`Error::STALE_REV` и т. п.) тоже можно вернуть через `?`.
+- `host.report_error("…")` выключает плагин и показывает сообщение.
+
+## Панели и прокрутка
+
+Правила — в [api.md](api.md#панели). Содержимое панели — обычные `NSView`; для них включите `appkit`:
+
+```toml
+znotes-plugin = { path = "…", features = ["appkit"] }
+```
+
+```rust
+fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
+    match event {
+        Event::DocAttached(doc) => {
+            let desc = PanelDesc::split("preview", "Просмотр").edge(Edge::Right);
+            self.panels.insert(doc, doc.create_panel(&desc)?); // скрыта; показать: panel.set_visible(true)
+            Ok(())
+        }
+        Event::Scroll(doc) => self.show_text(doc.text_range(doc.visible_range()?)?),
+        _ => Ok(()),
+    }
+}
+```
+
+- `panel.view()` (с `appkit`) возвращает `Retained<NSView>` из `objc2-app-kit`; крейты `objc2` и `objc2_app_kit` той же версии доступны как `znotes_plugin::appkit`. Без `appkit` у SDK по-прежнему нет зависимостей, а `panel.native_view()` даёт указатель.
+- `doc.scroll_to(offset, center)` прокручивает текст и тоже вызывает `Event::Scroll`.
+- Полный пример — `examples/uppercase/src/panels.rs`: счётчик слов в боковой панели и сплит, который следует за прокруткой, справа и слева.
+
+## Паника
+
+Каждый экспортируемый вход обёрнут в `catch_unwind`. Паника превращается в `report_error("panic: <текст>")` и `ZN_ERR_PANIC`: хост выключает плагин без `deinit` и показывает ошибку. Объект плагина после паники не трогается, даже `Drop` не выполняется.
+
+Сборка с `panic = "abort"` запрещена: SDK не скомпилируется (`compile_error!`), потому что паника тогда убила бы znotes. Паника в потоке, который создал сам плагин, через границу ABI не проходит. Если поток не перехватит её сам, поток умрёт, а znotes продолжит работу. `abort()` в любом потоке завершает весь процесс.
+
+## Текст и смещения
+
+ABI считает смещения в UTF-16 (`Range16`). Если парсер (`pulldown-cmark`, `comrak`) отдаёт байтовые смещения, постройте `TextIndex::new(&text)` один раз на снимок текста и переводите через `to_utf16(byte)`, `range16(bytes)` и обратно через `to_utf8(u16)`. Чистый ASCII ничего не стоит, остальное — двоичный поиск по не-ASCII символам.
+
+## Потоки
+
+`Host` и `Doc` можно копировать. Функции хоста вызывайте только на главном потоке (там же выполняются все колбэки). С любого потока можно вызывать `log`, `report_error`, `has_capability`, `post_to_main`. `host.post_to_main(|host| …)` переносит работу на главный поток. Если плагин выключится раньше, замыкание просто освобождается.
+
+## Биндинги
+
+`src/sys.rs` генерирует `scripts/gen-abi.sh` (`make gen-abi`) из `znotes_plugin.h` с помощью `bindgen-cli` фиксированной версии. Вручную его не правят. CI проверяет, что повторная генерация не даёт diff (`scripts/gen-abi.sh --check`). Нужной версии нет — скрипт подскажет команду установки.
+
+## Проверка
+
+`make sdk-test` (`scripts/sdk.sh`) выполняет: проверку биндингов, `cargo fmt --check`, `clippy -D warnings` (SDK отдельно без `appkit` и с ним), тесты (раскладка структур против C-компилятора, SDK против поддельной таблицы хоста, `TextIndex`), сборку примера, генерацию проекта из шаблона и его сборку.

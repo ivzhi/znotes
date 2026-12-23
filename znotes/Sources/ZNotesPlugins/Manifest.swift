@@ -1,0 +1,210 @@
+import Foundation
+import ZNotesCore
+
+/// A string shown to the user: either plain or `{"ru": "...", "en": "..."}`.
+public struct LocalizedText: Codable, Equatable, Sendable {
+    public var ru: String
+    public var en: String
+
+    public init(ru: String, en: String? = nil) {
+        self.ru = ru
+        self.en = en ?? ru
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { self.init(ru: s); return }
+        let d = try c.decode([String: String].self)
+        self.init(ru: d["ru"] ?? d["en"] ?? "", en: d["en"] ?? d["ru"])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(["ru": ru, "en": en])
+    }
+
+    public func value(russian: Bool) -> String { russian ? ru : en }
+}
+
+/// `plugin.json`. See docs/plugins/manifest.md.
+public struct PluginManifest: Codable, Equatable, Sendable {
+    public enum Activation: Equatable, Sendable {
+        case global
+        case manual
+        case extensions([String])
+    }
+
+    public struct Setting: Codable, Equatable, Sendable {
+        public enum Kind: String, Codable, Sendable { case bool, int, double, string }
+        public var key: String
+        public var type: Kind
+        public var `default`: JSONValue?
+        public var title: LocalizedText?
+    }
+
+    public var id: String
+    public var name: LocalizedText
+    public var version: String
+    public var apiVersion: Int
+    public var library: String
+    public var description: LocalizedText?
+    public var authors: [String]?
+    public var permissions: [String]
+    public var activation: Activation
+    public var settings: [Setting]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, version, apiVersion = "api_version", library, description, authors, permissions, activation, settings
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(LocalizedText.self, forKey: .name)
+        version = try c.decode(String.self, forKey: .version)
+        apiVersion = try c.decode(Int.self, forKey: .apiVersion)
+        library = try c.decode(String.self, forKey: .library)
+        description = try c.decodeIfPresent(LocalizedText.self, forKey: .description)
+        authors = try c.decodeIfPresent([String].self, forKey: .authors)
+        permissions = try c.decodeIfPresent([String].self, forKey: .permissions) ?? []
+        settings = try c.decodeIfPresent([Setting].self, forKey: .settings) ?? []
+        if let s = try? c.decode(String.self, forKey: .activation) {
+            switch s {
+            case "global": activation = .global
+            case "manual": activation = .manual
+            default: throw DecodingError.dataCorruptedError(forKey: .activation, in: c, debugDescription: "unknown activation \(s)")
+            }
+        } else if let o = try? c.decode([String: [String]].self, forKey: .activation), let ext = o["extensions"] {
+            activation = .extensions(ext.map { $0.lowercased() })
+        } else {
+            activation = .manual
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(version, forKey: .version)
+        try c.encode(apiVersion, forKey: .apiVersion)
+        try c.encode(library, forKey: .library)
+        try c.encodeIfPresent(description, forKey: .description)
+        try c.encodeIfPresent(authors, forKey: .authors)
+        try c.encode(permissions, forKey: .permissions)
+        try c.encode(settings, forKey: .settings)
+        switch activation {
+        case .global: try c.encode("global", forKey: .activation)
+        case .manual: try c.encode("manual", forKey: .activation)
+        case .extensions(let e): try c.encode(["extensions": e], forKey: .activation)
+        }
+    }
+
+    /// Known permissions; they are informational (there is no isolation) and shown at install time.
+    public static let knownPermissions: [String: LocalizedText] = [
+        "editor.read": LocalizedText(ru: "читать текст документов", en: "read document text"),
+        "editor.write": LocalizedText(ru: "изменять текст документов", en: "change document text"),
+        "ui": LocalizedText(ru: "добавлять команды, кнопки и панели", en: "add commands, buttons and panels"),
+        "files.read": LocalizedText(ru: "читать файлы", en: "read files"),
+        "files.write": LocalizedText(ru: "изменять файлы", en: "write files"),
+        "network": LocalizedText(ru: "выходить в сеть", en: "access the network"),
+        "process": LocalizedText(ru: "запускать программы", en: "run programs"),
+    ]
+}
+
+/// Why a plugin cannot be installed or loaded. Every case has a message for the user.
+public enum PluginError: Error, Equatable, Sendable {
+    case manifestMissing
+    case manifestInvalid(String)
+    case invalidID(String)
+    case invalidVersion(String)
+    case invalidLibraryName(String)
+    case libraryMissing(String)
+    case symlinkInPlugin(String)
+    case libraryOutsideInstall
+    case builtinConflict(String)
+    case incompatibleAPI(plugin: Int, host: Int)
+    case abiVersionMismatch(symbol: UInt32, manifest: Int)
+    case draftRevisionMismatch(plugin: UInt32, host: UInt32)
+    case missingSymbol(String)
+    case dlopenFailed(String)
+    case entryFailed(Int32)
+    case pluginTableTooSmall(UInt32)
+    case initFailed(Int32)
+    case copyFailed(String)
+    case notInstalled(String)
+
+    public func message(russian: Bool) -> String {
+        func t(_ ru: String, _ en: String) -> String { russian ? ru : en }
+        switch self {
+        case .manifestMissing: return t("В папке нет plugin.json.", "The folder has no plugin.json.")
+        case .manifestInvalid(let e): return t("plugin.json не читается: \(e)", "plugin.json is invalid: \(e)")
+        case .invalidID(let id):
+            return t("Недопустимый id «\(id)»: нужны строчные латинские буквы и цифры через точку, например dev.znotes.uppercase.",
+                     "Invalid id “\(id)”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.")
+        case .invalidVersion(let v): return t("Версия «\(v)» — не semver (например 1.2.3).", "Version “\(v)” is not semver (e.g. 1.2.3).")
+        case .invalidLibraryName(let l):
+            return t("library «\(l)» должно быть именем файла .dylib без пути.", "library “\(l)” must be a .dylib file name without a path.")
+        case .libraryMissing(let l): return t("Библиотеки \(l) нет в папке плагина.", "The plugin folder has no \(l).")
+        case .symlinkInPlugin(let p):
+            return t("В папке плагина есть символическая ссылка (\(p)); такие плагины не устанавливаются.",
+                     "The plugin folder contains a symbolic link (\(p)); such plugins are not installed.")
+        case .libraryOutsideInstall: return t("Библиотека плагина указывает за пределы его папки.", "The plugin library points outside its folder.")
+        case .builtinConflict(let id): return t("Встроенный плагин с id \(id) уже есть.", "A built-in plugin with id \(id) already exists.")
+        case .incompatibleAPI(let p, let h):
+            return t("Плагин требует API v\(p), znotes поддерживает v\(h). Обновите znotes или плагин.",
+                     "The plugin requires API v\(p), znotes supports v\(h). Update znotes or the plugin.")
+        case .abiVersionMismatch(let s, let m):
+            return t("Библиотека собрана под API v\(s), а в plugin.json указана v\(m).",
+                     "The library is built for API v\(s), but plugin.json says v\(m).")
+        case .draftRevisionMismatch(let p, let h):
+            return t("Плагин собран под черновую ревизию API \(p), нужна \(h) — пересоберите плагин.",
+                     "The plugin is built for draft API revision \(p), revision \(h) is required — rebuild the plugin.")
+        case .missingSymbol(let s): return t("В библиотеке нет символа \(s).", "The library does not export \(s).")
+        case .dlopenFailed(let e): return t("Библиотека не загрузилась: \(e)", "The library failed to load: \(e)")
+        case .entryFailed(let c): return t("Плагин отказался запускаться (код \(c)).", "The plugin refused to start (code \(c)).")
+        case .pluginTableTooSmall(let n): return t("Таблица функций плагина слишком мала (\(n) байт).", "The plugin function table is too small (\(n) bytes).")
+        case .initFailed(let c): return t("Инициализация плагина не удалась (код \(c)).", "The plugin failed to initialize (code \(c)).")
+        case .copyFailed(let e): return t("Не удалось скопировать плагин: \(e)", "Cannot copy the plugin: \(e)")
+        case .notInstalled(let id): return t("Плагин \(id) не установлен.", "Plugin \(id) is not installed.")
+        }
+    }
+}
+
+public enum ManifestValidator {
+    public static let hostAPIVersion = 1
+
+    static func matches(_ s: String, _ pattern: String) -> Bool {
+        s.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    public static func validate(_ m: PluginManifest) throws {
+        guard m.id.count <= 128, matches(m.id, "^[a-z0-9]+(\\.[a-z0-9-]+)+$") else { throw PluginError.invalidID(m.id) }
+        let semver = "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+        guard m.version.count <= 64, matches(m.version, semver) else { throw PluginError.invalidVersion(m.version) }
+        guard m.library.count <= 255, matches(m.library, "^[A-Za-z0-9._-]+\\.dylib$"), !m.library.hasPrefix(".") else {
+            throw PluginError.invalidLibraryName(m.library)
+        }
+    }
+
+    /// Reads and validates `plugin.json` of a folder.
+    public static func read(folder: URL) throws -> PluginManifest {
+        let url = folder.appendingPathComponent("plugin.json")
+        guard let data = try? Data(contentsOf: url) else { throw PluginError.manifestMissing }
+        let m: PluginManifest
+        do { m = try JSONDecoder().decode(PluginManifest.self, from: data) } catch {
+            throw PluginError.manifestInvalid(Self.describe(error))
+        }
+        try validate(m)
+        return m
+    }
+
+    static func describe(_ e: Error) -> String {
+        switch e {
+        case DecodingError.keyNotFound(let k, _): return "no key \(k.stringValue)"
+        case DecodingError.typeMismatch(_, let c), DecodingError.valueNotFound(_, let c), DecodingError.dataCorrupted(let c):
+            let path = c.codingPath.map(\.stringValue).joined(separator: ".")
+            return path.isEmpty ? c.debugDescription : "\(path): \(c.debugDescription)"
+        default: return e.localizedDescription
+        }
+    }
+}

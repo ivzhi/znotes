@@ -1,0 +1,10 @@
+{
+  "id": "{{plugin_id}}",
+  "name": "{{project-name}}",
+  "version": "0.1.0",
+  "api_version": 1,
+  "library": "lib{{crate_name}}.dylib",
+  "description": "",
+  "permissions": ["editor.read", "editor.write", "ui"],
+  "activation": "global"
+}

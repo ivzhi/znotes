@@ -1,0 +1,642 @@
+import Darwin
+import Foundation
+import ZNotesCore
+import ZNotesPluginABI
+
+// MARK: - What the runtime needs from the app
+
+/// Selection as the editor sees it.
+public struct PluginSelection: Equatable, Sendable {
+    public enum Kind: UInt32, Sendable { case linear = 0, multi = 1, block = 2 }
+    public var kind: Kind
+    public var ranges: [NSRange]
+    /// Block rectangle: anchor line/visual column, head line/visual column.
+    public var block: (anchorLine: Int, anchorColumn: Int, headLine: Int, headColumn: Int)?
+
+    public init(kind: Kind, ranges: [NSRange], block: (anchorLine: Int, anchorColumn: Int, headLine: Int, headColumn: Int)? = nil) {
+        self.kind = kind
+        self.ranges = ranges
+        self.block = block
+    }
+
+    public static func == (a: PluginSelection, b: PluginSelection) -> Bool {
+        a.kind == b.kind && a.ranges == b.ranges && a.block.map { [$0.0, $0.1, $0.2, $0.3] } == b.block.map { [$0.0, $0.1, $0.2, $0.3] }
+    }
+}
+
+/// A tab's document as plugins see it. Implemented by the app (and by fakes in tests).
+public protocol PluginDocument: AnyObject {
+    var pluginDocumentID: UUID { get }
+    /// Reads the file of a tab that was not loaded yet. Host functions call it before anything below; the getters
+    /// themselves never touch the disk.
+    func pluginLoadIfNeeded()
+    /// Current text (UTF-16 indexing).
+    var pluginText: NSString { get }
+    /// Bumped on every change of the text.
+    var pluginRevision: UInt64 { get }
+    var pluginFilePath: String? { get }
+    var pluginIsDirty: Bool { get }
+    /// Applies validated, sorted, non-overlapping edits (offsets relative to the current text) as one undo step.
+    func pluginApply(_ edits: [(range: NSRange, text: String)], undoName: String)
+    func pluginSelection() -> PluginSelection
+    func pluginSetSelection(_ ranges: [NSRange])
+    /// From the first visible screen line to the end of the last one.
+    func pluginVisibleRange() -> NSRange?
+    /// Puts the screen line of `offset` at the top (or the center) of the visible area.
+    func pluginScroll(to offset: Int, center: Bool)
+}
+
+/// The app side: documents, UI refresh and user-visible messages.
+public protocol PluginHostUI: AnyObject {
+    func pluginDocuments() -> [PluginDocument]
+    func pluginActiveDocument() -> PluginDocument?
+    /// Commands or toolbars changed: rebuild the Plugins menu and the toolbar.
+    func pluginUIChanged()
+    /// znotes disabled a plugin because of an error; tell the user.
+    func pluginWasDisabled(id: String, name: String, reason: String)
+    /// User value of a plugin setting from settings.json (nil: use the manifest default).
+    func pluginSettingValue(pluginID: String, key: String) -> JSONValue?
+    /// The previous run crashed in this plugin (`hostTwice`: the last two runs crashed in the host inside its calls);
+    /// it was disabled before loading. Offer "Enable Again".
+    func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool)
+    /// The visible panel of a document changed (`PluginRuntime.visiblePanel`).
+    func pluginPanelsChanged(_ doc: PluginDocument)
+    /// A new empty container view for a panel.
+    func pluginMakePanelView(title: String) -> AnyObject
+    /// The panel is gone: remove what the plugin left in its container.
+    func pluginRemovePanelSubviews(_ view: AnyObject)
+}
+
+// MARK: - Runtime
+
+/// A toolbar item a plugin set.
+public struct PluginToolbarItem: Equatable, Sendable {
+    public enum Kind: UInt32, Sendable { case button = 0, toggle = 1, dropdown = 2, separator = 3 }
+    public var pluginID: String
+    public var kind: Kind
+    public var state: UInt32
+    public var id: String
+    public var title: String
+    public var symbol: String
+    public var commandID: String
+    public var options: [String]
+
+    public var isOn: Bool { state & UInt32(ZN_TB_STATE_ON) != 0 }
+    public var isEnabled: Bool { state & UInt32(ZN_TB_STATE_DISABLED) == 0 }
+}
+
+/// A loaded, enabled plugin.
+public final class PluginInstance {
+    public let handle: UInt64
+    public let manifest: PluginManifest
+    public let directory: URL
+    /// CrashGuard slot: calls into this plugin are marked with it.
+    let slot: UInt32
+    weak var runtime: PluginRuntime?
+    var api = ZnPluginApiV1()
+    var apiSize = 0
+    public internal(set) var alive = true
+    /// Set by report_error / a panic during a call; applied when the outermost call returns.
+    var pendingError: String?
+    var pendingPanic = false
+    var pendingPosts: [UInt64: (fn: @convention(c) (UnsafeMutableRawPointer?) -> Void, data: UnsafeMutableRawPointer?,
+                                drop: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?)] = [:]
+    var nextPost: UInt64 = 1
+    /// Toolbar items per document handle (0 = every attached tab).
+    var toolbars: [UInt64: [PluginToolbarItem]] = [:]
+    var callDepth = 0
+    /// Documents (handles) this plugin got DOC_ATTACHED for and not yet DOC_DETACHED.
+    var attached: Set<UInt64> = []
+    /// `deinit` is running.
+    var stopping = false
+
+    init(handle: UInt64, manifest: PluginManifest, directory: URL, slot: UInt32 = 0) {
+        self.handle = handle
+        self.slot = slot
+        self.manifest = manifest
+        self.directory = directory
+    }
+
+    public var id: String { manifest.id }
+}
+
+/// Runs plugins: loads them, implements the host function table, routes events and commands.
+///
+/// Everything here runs on the main thread, except the few host functions documented as thread-safe.
+public final class PluginRuntime {
+    public let store: PluginStore
+    public let commands = CommandRegistry()
+    public weak var ui: PluginHostUI?
+    public private(set) var instances: [String: PluginInstance] = [:]
+    /// Errors of plugins that are enabled but failed to load, by id.
+    public private(set) var loadErrors: [String: String] = [:]
+    /// Per-tab plugin state (doc_state bytes and manual attachment), by document id and plugin id.
+    public internal(set) var tabStates: [UUID: [String: TabPluginState]] = [:]
+    public var russian = true
+    /// Called when per-tab plugin state changes (the session must be written).
+    public var onTabStateChange: (() -> Void)?
+    /// Plugin disabled at this launch because the previous run crashed in it.
+    public private(set) var crashedLastTime: String?
+
+    // Global handle tables: C callbacks only get a handle.
+    nonisolated(unsafe) static var liveInstances: [UInt64: PluginInstance] = [:]
+    nonisolated(unsafe) static var nextHandle: UInt64 = 0x1000
+    private var docHandles: [ObjectIdentifier: UInt64] = [:]
+    private var docsByHandle: [UInt64: WeakDoc] = [:]
+    private struct WeakDoc { weak var doc: PluginDocument? }
+
+    // Event delivery: no nested delivery while a plugin is in a call.
+    private var deliveringDepth = 0
+    private var queuedEvents: [() -> Void] = []
+    private var selectionChangeScheduled: Set<UInt64> = []
+    private var scrollScheduled: Set<UInt64> = []
+    private var lastScrollSent: [UInt64: TimeInterval] = [:]
+    /// SCROLL is sent at most once per this interval and document.
+    static let frameInterval: TimeInterval = 1.0 / 60
+    /// Live panels by handle (see Panels.swift).
+    var panels: [UInt64: PluginPanel] = [:]
+
+    public init(store: PluginStore) {
+        self.store = store
+    }
+
+    static func newHandle() -> UInt64 {
+        nextHandle += 1
+        return nextHandle
+    }
+
+    // MARK: Documents
+
+    /// The stable handle of a document (created on first use).
+    public func handle(for doc: PluginDocument) -> UInt64 {
+        let key = ObjectIdentifier(doc)
+        if let h = docHandles[key], docsByHandle[h]?.doc === doc { return h }
+        let h = Self.newHandle()
+        docHandles[key] = h
+        docsByHandle[h] = WeakDoc(doc: doc)
+        return h
+    }
+
+    func document(_ h: UInt64) -> PluginDocument? { docsByHandle[h]?.doc }
+
+    /// What the manifest and the user say. Who actually is attached: `attachedPlugins`.
+    private func shouldAttach(_ inst: PluginInstance, _ doc: PluginDocument) -> Bool {
+        switch inst.manifest.activation {
+        case .global: return true
+        case .extensions(let exts):
+            let ext = ((doc.pluginFilePath ?? "") as NSString).pathExtension.lowercased()
+            return exts.contains(ext) || tabStates[doc.pluginDocumentID]?[inst.id]?.attached == true
+        case .manual: return tabStates[doc.pluginDocumentID]?[inst.id]?.attached == true
+        }
+    }
+
+    /// Did the plugin get DOC_ATTACHED for this document?
+    func isTold(_ inst: PluginInstance, _ doc: PluginDocument) -> Bool {
+        docHandles[ObjectIdentifier(doc)].map { docsByHandle[$0]?.doc === doc && inst.attached.contains($0) } ?? false
+    }
+
+    /// Plugins attached to the document: they got DOC_ATTACHED and receive its events.
+    public func attachedPlugins(_ doc: PluginDocument) -> [PluginInstance] {
+        guard !instances.isEmpty else { return [] }
+        return instances.values.filter { $0.alive && isTold($0, doc) }.sorted { $0.id < $1.id }
+    }
+
+    /// Brings the attachments of an open document in line with the rules and tells the plugins whose state changed,
+    /// so DOC_ATTACHED and DOC_DETACHED come exactly once however often this runs.
+    private func updateAttachments(_ doc: PluginDocument, only: PluginInstance? = nil) {
+        guard !instances.isEmpty, ui?.pluginDocuments().contains(where: { $0 === doc }) == true else { return }
+        for inst in (only.map { [$0] } ?? instances.values.sorted { $0.id < $1.id }) where inst.alive {
+            let want = shouldAttach(inst, doc)
+            guard want != isTold(inst, doc) else { continue }
+            if want {
+                inst.attached.insert(handle(for: doc))
+                send(ZN_EV_DOC_ATTACHED, doc: doc, to: [inst])
+            } else {
+                detach(inst, doc)
+            }
+        }
+    }
+
+    /// Panels go first (PANEL_DESTROYED), then DOC_DETACHED.
+    private func detach(_ inst: PluginInstance, _ doc: PluginDocument) {
+        inst.attached.remove(handle(for: doc))
+        removePanels(of: inst, in: doc)
+        send(ZN_EV_DOC_DETACHED, doc: doc, to: [inst])
+    }
+
+    /// "Plugins › X › Enable for This Tab" (manual activation).
+    public func setManuallyAttached(_ pluginID: String, _ doc: PluginDocument, _ on: Bool) {
+        var s = tabStates[doc.pluginDocumentID]?[pluginID] ?? TabPluginState()
+        s.attached = on ? true : nil
+        setTabState(doc.pluginDocumentID, pluginID, s)
+        guard let inst = instances[pluginID], inst.alive else { return }
+        updateAttachments(doc, only: inst)
+        ui?.pluginUIChanged()
+    }
+
+    func setTabState(_ doc: UUID, _ plugin: String, _ s: TabPluginState) {
+        var m = tabStates[doc] ?? [:]
+        m[plugin] = s.isEmpty ? nil : s
+        tabStates[doc] = m.isEmpty ? nil : m
+    }
+
+    /// Session restore.
+    public func restoreTabState(_ doc: UUID, _ states: [String: TabPluginState]?) { tabStates[doc] = states }
+
+    /// What the session stores for a tab. State of uninstalled plugins is dropped here.
+    public func tabStateForSession(_ doc: UUID) -> [String: TabPluginState]? {
+        guard let m = tabStates[doc] else { return nil }
+        let installed = Set(store.records.map(\.id))
+        let kept = m.filter { installed.contains($0.key) }
+        return kept.isEmpty ? nil : kept
+    }
+
+    // MARK: Enable / disable
+
+    /// Loads every enabled plugin, in id order (that order decides shortcut conflicts). A plugin the previous run
+    /// crashed in is disabled first and not loaded.
+    public func loadEnabledPlugins() {
+        guard store.records.contains(where: \.enabled) else { return } // nothing enabled: inflight is not even read
+        startCrashGuard()
+        for r in store.records where r.enabled { _ = try? enable(r.id, persist: false) }
+    }
+
+    /// Opens CrashGuard once (on the first load) and disables the previous run's culprit.
+    private func startCrashGuard() {
+        guard !CrashGuard.isLive else { return }
+        guard let culprit = CrashGuard.start(pluginsDirectory: store.root), let r = store.record(culprit.id), r.enabled else { return }
+        let id = culprit.id
+        let reason = switch culprit.kind {
+        case .plugin: L("в прошлый раз znotes аварийно завершился во время работы плагина",
+                        "znotes crashed while this plugin was running last time")
+        case .hostTwice: L("znotes дважды подряд аварийно завершился, когда выполнял запрос этого плагина. Возможно, ошибка не в плагине",
+                           "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin")
+        }
+        store.setEnabled(id, false, reason: reason)
+        let name = (try? ManifestValidator.read(folder: store.directory(of: r)))?.name.value(russian: russian) ?? id
+        crashedLastTime = id
+        ui?.pluginWasDisabledAfterCrash(id: id, name: name, hostTwice: culprit.kind == .hostTwice)
+    }
+
+    /// Loads and initializes a plugin, then attaches it to open documents. Throws a user-readable PluginError.
+    @discardableResult
+    public func enable(_ id: String, persist: Bool = true) throws -> PluginInstance {
+        if let i = instances[id], i.alive { return i }
+        guard let record = store.record(id) else { throw PluginError.notInstalled(id) }
+        let dir = store.directory(of: record)
+        do {
+            let manifest = try ManifestValidator.read(folder: dir)
+            startCrashGuard()
+            let slot = CrashGuard.slot(id)
+            let lib = try PluginLoader.load(folder: dir, manifest: manifest, slot: slot)
+            let inst = PluginInstance(handle: Self.newHandle(), manifest: manifest, directory: dir, slot: slot)
+            inst.runtime = self
+            // The host offers a zeroed table of its size; the plugin writes up to that and reports its own size.
+            let cap = MemoryLayout<ZnPluginApiV1>.size
+            let table = UnsafeMutableRawPointer.allocate(byteCount: cap, alignment: 16)
+            defer { table.deallocate() }
+            memset(table, 0, cap)
+            table.storeBytes(of: UInt32(cap), as: UInt32.self)
+            Self.setInstance(inst.handle, inst)
+            let rc = callPlugin(inst) { lib.entry(Self.hostTable, table.assumingMemoryBound(to: ZnPluginApiV1.self)) }
+            guard rc == ZN_OK else { Self.setInstance(inst.handle, nil); throw PluginError.entryFailed(rc) }
+            let size = Int(table.load(as: UInt32.self))
+            guard size >= Self.minPluginTableSize else {
+                Self.setInstance(inst.handle, nil)
+                throw PluginError.pluginTableTooSmall(UInt32(size))
+            }
+            // Read only what both sides know; the rest stays zero (= absent optional functions).
+            var api = ZnPluginApiV1()
+            withUnsafeMutableBytes(of: &api) { $0.copyMemory(from: UnsafeRawBufferPointer(start: table, count: min(size, cap))) }
+            api.struct_size = UInt32(size)
+            inst.api = api
+            inst.apiSize = size
+            instances[id] = inst
+            loadErrors[id] = nil
+            let initRC = callPlugin(inst) { api.`init`!(api.ctx, inst.handle) }
+            if initRC != ZN_OK || !inst.alive {
+                if inst.alive { finishDisable(inst, reason: PluginError.initFailed(initRC).message(russian: russian), callDeinit: false) }
+                throw PluginError.initFailed(initRC)
+            }
+            if persist { store.setEnabled(id, true) }
+            for doc in ui?.pluginDocuments() ?? [] { updateAttachments(doc, only: inst) }
+            if let active = ui?.pluginActiveDocument() { send(ZN_EV_ACTIVE_DOC_CHANGED, doc: active, to: [inst]) }
+            ui?.pluginUIChanged()
+            return inst
+        } catch let e as PluginError {
+            loadErrors[id] = e.message(russian: russian)
+            if persist { store.setEnabled(id, false, reason: loadErrors[id]) }
+            ui?.pluginUIChanged()
+            throw e
+        }
+    }
+
+    static var minPluginTableSize: Int { MemoryLayout<ZnPluginApiV1>.offset(of: \ZnPluginApiV1.on_command)! + MemoryLayout<UnsafeRawPointer>.size }
+
+    /// Turned off by the user: deinit, then everything the plugin added is removed.
+    public func disable(_ id: String) {
+        store.setEnabled(id, false)
+        loadErrors[id] = nil
+        guard let inst = instances[id], inst.alive else { ui?.pluginUIChanged(); return }
+        finishDisable(inst, reason: nil, callDeinit: true)
+    }
+
+    /// Removes the plugin and its settings subtree (the caller removes settings.json part).
+    public func uninstall(_ id: String) {
+        if let inst = instances[id], inst.alive { finishDisable(inst, reason: nil, callDeinit: true) }
+        instances[id] = nil
+        loadErrors[id] = nil
+        store.uninstall(id)
+        ui?.pluginUIChanged()
+    }
+
+    private func finishDisable(_ inst: PluginInstance, reason: String?, callDeinit: Bool) {
+        guard inst.alive else { return }
+        if callDeinit, let deinitFn = inst.api.deinit {
+            inst.stopping = true
+            _ = callPlugin(inst, checkResult: false) {
+                deinitFn(inst.api.ctx)
+                inst.alive = false // events queued by calls from deinit must not reach the freed plugin
+                return ZnStatus(ZN_OK)
+            }
+        }
+        inst.alive = false
+        Self.setInstance(inst.handle, nil)
+        commands.removeAll(pluginID: inst.id)
+        inst.toolbars = [:]
+        inst.attached = []
+        removePanels(of: inst)
+        // Queued main-thread callbacks never run; their data is released by drop_fn.
+        let posts = inst.pendingPosts
+        inst.pendingPosts = [:]
+        for p in posts.values { CrashGuard.plugin(inst.slot) { p.drop?(p.data) } }
+        if let reason {
+            store.setEnabled(inst.id, false, reason: reason)
+            ui?.pluginWasDisabled(id: inst.id, name: inst.manifest.name.value(russian: russian), reason: reason)
+        }
+        ui?.pluginUIChanged()
+    }
+
+    /// Any call into plugin code. Decides what a return code means and applies a pending disable when the
+    /// outermost call returns.
+    @discardableResult
+    func callPlugin(_ inst: PluginInstance, checkResult: Bool = true, _ body: () -> ZnStatus) -> ZnStatus {
+        inst.callDepth += 1
+        deliveringDepth += 1
+        let rc = CrashGuard.plugin(inst.slot, body)
+        deliveringDepth -= 1
+        inst.callDepth -= 1
+        if checkResult, inst.alive {
+            if rc == ZN_ERR_PANIC {
+                inst.pendingError = inst.pendingError ?? L("паника без сообщения", "panic without a message")
+                inst.pendingPanic = true
+            } else if !Self.isSafe(rc) {
+                inst.pendingError = inst.pendingError ?? L("неожиданный код возврата \(rc)", "unexpected return code \(rc)")
+            }
+        }
+        if inst.callDepth == 0, inst.alive, let err = inst.pendingError {
+            inst.pendingError = nil
+            let panic = inst.pendingPanic
+            inst.pendingPanic = false
+            finishDisable(inst, reason: err, callDeinit: !panic)
+        }
+        if deliveringDepth == 0 { drainEvents() }
+        return rc
+    }
+
+    /// Codes that do not disable a plugin: OK, "nothing to do" and host errors passed back.
+    static func isSafe(_ rc: ZnStatus) -> Bool { rc == ZN_OK || rc == ZN_ERR_PLUGIN || (rc < 0 && rc >= -99) }
+
+    func L(_ ru: String, _ en: String) -> String { russian ? ru : en }
+
+    // MARK: Commands
+
+    /// Runs a plugin command for a document (nil: the active one).
+    @discardableResult
+    public func runCommand(pluginID: String, commandID: String, doc: PluginDocument? = nil) -> ZnStatus {
+        guard let inst = instances[pluginID], inst.alive, let onCommand = inst.api.on_command else { return ZnStatus(ZN_ERR_STALE) }
+        let target = doc ?? ui?.pluginActiveDocument()
+        let h = target.map { handle(for: $0) } ?? 0
+        return withZnStr(commandID) { s in callPlugin(inst) { onCommand(inst.api.ctx, s, h) } }
+    }
+
+    public func toolbarItems(for doc: PluginDocument) -> [PluginToolbarItem] {
+        let h = handle(for: doc)
+        return attachedPlugins(doc).flatMap { $0.toolbars[h] ?? $0.toolbars[0] ?? [] }
+    }
+
+    // MARK: Events from the app
+
+    public func textChanged(_ doc: PluginDocument, range: NSRange, replacement: String) {
+        let targets = attachedPlugins(doc)
+        guard !targets.isEmpty else { return }
+        let rev = doc.pluginRevision
+        send(ZN_EV_TEXT_CHANGED, doc: doc, to: targets, { e in
+            e.rev = rev
+            e.range = ZnRange(start: UInt32(range.location), len: UInt32(range.length))
+        }, text: replacement)
+    }
+
+    /// Coalesced to one event per runloop turn.
+    public func selectionChanged(_ doc: PluginDocument) {
+        let h = handle(for: doc)
+        guard !selectionChangeScheduled.contains(h), !attachedPlugins(doc).isEmpty else { return }
+        selectionChangeScheduled.insert(h)
+        DispatchQueue.main.async { [weak self, weak doc] in
+            self?.selectionChangeScheduled.remove(h)
+            guard let self, let doc else { return }
+            self.send(ZN_EV_SELECTION_CHANGED, doc: doc, to: self.attachedPlugins(doc))
+        }
+    }
+
+    /// The visible part of the document moved or changed its size. At most one SCROLL per frame; it carries no position (the plugin asks
+    /// `visible_range`), and one always follows the last movement.
+    public func scrolled(_ doc: PluginDocument) {
+        guard !attachedPlugins(doc).isEmpty else { return }
+        let h = handle(for: doc)
+        guard scrollScheduled.insert(h).inserted else { return }
+        let wait = (lastScrollSent[h] ?? 0) + Self.frameInterval - ProcessInfo.processInfo.systemUptime
+        let deliver = { [weak self, weak doc] in
+            guard let self else { return }
+            self.scrollScheduled.remove(h)
+            guard let doc, self.document(h) === doc else { return }
+            self.lastScrollSent[h] = ProcessInfo.processInfo.systemUptime
+            self.send(ZN_EV_SCROLL, doc: doc, to: self.attachedPlugins(doc))
+        }
+        if wait > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: deliver) } else { DispatchQueue.main.async(execute: deliver) }
+    }
+
+    public func activeDocumentChanged(_ doc: PluginDocument?) {
+        let targets = instances.values.filter(\.alive).sorted { $0.id < $1.id }
+        send(ZN_EV_ACTIVE_DOC_CHANGED, doc: doc, to: targets)
+    }
+
+    public func didSave(_ doc: PluginDocument) { send(ZN_EV_DID_SAVE, doc: doc, to: attachedPlugins(doc)) }
+
+    /// A tab appeared: a new or opened document, or a closed tab the user reopened.
+    public func documentOpened(_ doc: PluginDocument) { updateAttachments(doc) }
+
+    /// "Save As" or another file name: extension rules may attach or detach plugins.
+    public func documentPathChanged(_ doc: PluginDocument) {
+        updateAttachments(doc)
+        if !instances.isEmpty { ui?.pluginUIChanged() }
+    }
+
+    /// A tab was closed: DOC_DETACHED, then its handle becomes stale.
+    public func documentClosed(_ doc: PluginDocument) {
+        for inst in attachedPlugins(doc) { detach(inst, doc) }
+        let key = ObjectIdentifier(doc)
+        if let h = docHandles.removeValue(forKey: key) {
+            docsByHandle[h] = nil
+            lastScrollSent[h] = nil
+            for i in instances.values { i.toolbars[h] = nil }
+        }
+    }
+
+    public func settingsChanged(pluginID: String, key: String = "") {
+        guard let inst = instances[pluginID], inst.alive else { return }
+        send(ZN_EV_SETTINGS_CHANGED, doc: nil, to: [inst], key: key)
+    }
+
+    public func appWillTerminate() {
+        for inst in instances.values.filter(\.alive).sorted(by: { $0.id < $1.id }) {
+            send(ZN_EV_APP_WILL_TERMINATE, doc: nil, to: [inst])
+            let posts = inst.pendingPosts
+            inst.pendingPosts = [:]
+            for p in posts.values { CrashGuard.plugin(inst.slot) { p.drop?(p.data) } }
+        }
+    }
+
+    func enqueue(_ e: @escaping () -> Void) {
+        if deliveringDepth > 0 { queuedEvents.append(e) } else { e() }
+    }
+
+    private func drainEvents() {
+        while deliveringDepth == 0, !queuedEvents.isEmpty {
+            let e = queuedEvents.removeFirst()
+            e()
+        }
+    }
+
+    func send(_ type: ZnEventType, doc: PluginDocument?, to targets: [PluginInstance],
+              _ fill: @escaping (inout ZnEvent) -> Void = { _ in }, text: String = "", key: String = "") {
+        // Now, not at delivery: the document may be closed by then, and a closed one must not get a new handle.
+        send(type, docHandle: doc.map { handle(for: $0) } ?? 0, to: targets, fill, text: text, key: key)
+    }
+
+    func send(_ type: ZnEventType, docHandle h: UInt64, to targets: [PluginInstance],
+              _ fill: @escaping (inout ZnEvent) -> Void = { _ in }, text: String = "", key: String = "") {
+        let run = { [weak self] in
+            guard let self else { return }
+            for inst in targets where inst.alive {
+                guard let onEvent = inst.api.on_event else { continue }
+                var e = ZnEvent()
+                e.struct_size = UInt32(MemoryLayout<ZnEvent>.size)
+                e.type = type.rawValue
+                e.doc = h
+                fill(&e)
+                withZnStr(text) { t in
+                    withZnStr(key) { k in
+                        e.text = t
+                        e.key = k
+                        _ = self.callPlugin(inst) { withUnsafePointer(to: &e) { onEvent(inst.api.ctx, $0) } }
+                    }
+                }
+            }
+        }
+        if deliveringDepth > 0 { queuedEvents.append(run) } else { run() }
+    }
+}
+
+// MARK: - Plugin memory
+//
+// Every read of a plugin's argument and every write to its out-pointer goes through these helpers: inside a host
+// function they run under the calling plugin's CrashGuard mark (`CrashGuard.pluginMemory`), so a bad pointer from the
+// plugin is the plugin's crash. Compute the value first, then write it: no other host code inside.
+
+func withZnStr<R>(_ s: String, _ body: (ZnStr) -> R) -> R {
+    var s = s
+    return s.withUTF8 { b in body(ZnStr(ptr: UnsafeRawPointer(b.baseAddress)?.assumingMemoryBound(to: CChar.self), len: b.count)) }
+}
+
+/// Decodes a borrowed string; nil for invalid UTF-8 or NULL with a length.
+func string(_ s: ZnStr) -> String? {
+    if s.len == 0 { return "" }
+    guard let p = s.ptr else { return nil }
+    return CrashGuard.pluginMemory {
+        let bytes = UnsafeRawBufferPointer(start: p, count: s.len).bindMemory(to: UInt8.self)
+        var it = bytes.makeIterator()
+        var utf8 = UTF8()
+        var out = String.UnicodeScalarView()
+        while true {
+            switch utf8.decode(&it) {
+            case .scalarValue(let v): out.append(v)
+            case .emptyInput: return String(out)
+            case .error: return nil
+            }
+        }
+    }
+}
+
+/// Copies `len` bytes the plugin lent (`ptr` checked for NULL by the caller when `len` > 0).
+func readBytes(_ b: ZnStr) -> Data {
+    guard b.len > 0, let p = b.ptr else { return Data() }
+    return CrashGuard.pluginMemory { Data(bytes: UnsafeRawPointer(p), count: b.len) }
+}
+
+/// Copies bytes into a buffer the plugin frees with buf_free.
+func makeBuf(_ bytes: some Collection<UInt8>) -> ZnBuf {
+    let n = bytes.count
+    let p = malloc(max(n, 1))!.assumingMemoryBound(to: UInt8.self)
+    _ = UnsafeMutableBufferPointer(start: p, count: n).initialize(from: bytes)
+    return ZnBuf(ptr: p, len: n)
+}
+
+/// Writes a computed value to a plugin's out-pointer.
+func writeOut<T>(_ value: T, to out: UnsafeMutablePointer<T>) {
+    CrashGuard.pluginMemory { out.pointee = value }
+}
+
+/// `struct_size` (the first field) of a plugin's out-struct.
+func structSize(_ out: UnsafeRawPointer) -> UInt32 {
+    CrashGuard.pluginMemory { out.load(as: UInt32.self) }
+}
+
+/// Reads a plugin-provided struct whose first field is `struct_size`: at least `minSize`, at most our size; the
+/// rest is zero.
+func readSized<T>(_ p: UnsafeRawPointer?, minSize: Int, as: T.Type) -> T? {
+    guard let p else { return nil }
+    return CrashGuard.pluginMemory {
+        let size = Int(p.load(as: UInt32.self))
+        guard size >= minSize else { return nil }
+        return readPrefix(p, count: min(size, MemoryLayout<T>.size), as: T.self)
+    }
+}
+
+func readPrefix<T>(_ p: UnsafeRawPointer, count: Int, as: T.Type) -> T {
+    let tmp = UnsafeMutableRawPointer.allocate(byteCount: MemoryLayout<T>.size, alignment: MemoryLayout<T>.alignment)
+    defer { tmp.deallocate() }
+    memset(tmp, 0, MemoryLayout<T>.size)
+    CrashGuard.pluginMemory { tmp.copyMemory(from: p, byteCount: count) }
+    return tmp.load(as: T.self)
+}
+
+/// Elements of a ZnArray, walked with its elem_size.
+func readArray<T>(_ a: ZnArray, minElem: Int, as: T.Type) -> [T]? {
+    if a.n == 0 { return [] }
+    guard let base = a.ptr, a.elem_size >= minElem, a.n < 10_000_000 else { return nil }
+    let count = min(a.elem_size, MemoryLayout<T>.size)
+    return CrashGuard.pluginMemory { (0..<a.n).map { readPrefix(base + $0 * a.elem_size, count: count, as: T.self) } }
+}
+
+/// Writes `value` into a caller-provided out-struct, no further than the caller's `struct_size`.
+func writeSized<T>(_ value: T, to out: UnsafeMutableRawPointer) {
+    var v = value
+    withUnsafeBytes(of: &v) { b in
+        CrashGuard.pluginMemory {
+            let cap = Int(out.load(as: UInt32.self))
+            out.copyMemory(from: b.baseAddress!, byteCount: min(cap, b.count))
+            out.storeBytes(of: UInt32(min(cap, MemoryLayout<T>.size)), as: UInt32.self)
+        }
+    }
+}

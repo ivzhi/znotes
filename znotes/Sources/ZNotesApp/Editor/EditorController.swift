@@ -1,0 +1,465 @@
+import AppKit
+import ZNotesCore
+
+/// One tab's editor: TextKit 2 text view, line-number gutter, invisibles, syntax/bracket/match highlighting.
+final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate {
+    unowned let document: Document
+    let scrollView: NSScrollView
+    let textView: ZTextView
+    let lineIndex = LineIndex()
+    private let ruler: LineNumberRuler
+    private var suppressChanges = false
+    private(set) var settings: AppSettings
+    private var highlighter: SyntaxHighlighter?
+    /// Find-bar matches to highlight (set by the find bar; nil when it is closed).
+    var searchHighlight: TextSearch? { didSet { invalidateHighlights() } }
+    private var bracketPair: (Int, Int)?
+    /// Shared with this editor's layout fragments: they draw invisibles only while it is on.
+    private let invisiblesFlag = InvisiblesFlag()
+    var invisiblesShown: Bool { invisiblesFlag.on }
+    /// Indent in effect for this tab (see `Document.effectiveIndent`).
+    private(set) var indent: IndentStyle = .spaces(4)
+    var onSelectionChange: (() -> Void)?
+    var onScroll: (() -> Void)?
+    /// Every change of the characters: range before the edit and the inserted text (plugins' TEXT_CHANGED).
+    var onTextEdited: ((NSRange, String) -> Void)?
+
+    init(document: Document, text: String, settings: AppSettings) {
+        self.document = document
+        self.settings = settings
+        scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+
+        // TextKit 2 stack.
+        let contentStorage = NSTextContentStorage()
+        let layoutManager = NSTextLayoutManager()
+        contentStorage.addTextLayoutManager(layoutManager)
+        let container = NSTextContainer(size: NSSize(width: 800, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layoutManager.textContainer = container
+        textView = ZTextView(frame: scrollView.contentView.bounds, textContainer: container)
+        ruler = LineNumberRuler(scrollView: scrollView, orientation: .verticalRuler)
+        super.init()
+        layoutManager.delegate = self
+
+        textView.autoresizingMask = [.width]
+        textView.isVerticallyResizable = true
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.usesRuler = false
+        textView.allowsUndo = true
+        textView.usesFindBar = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticTextCompletionEnabled = false
+        textView.smartInsertDeleteEnabled = false
+        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.drawsBackground = true
+        textView.lineIndex = lineIndex
+        textView.delegate = self
+
+        NotificationCenter.default.addObserver(self, selector: #selector(storageEdited(_:)),
+                                               name: NSTextStorage.didProcessEditingNotification, object: textView.textStorage)
+        applyColors()
+        applyTypography()
+        textView.string = text
+        lineIndex.rebuild(textView.text)
+
+        scrollView.documentView = textView
+        ruler.clientView = textView
+        ruler.lineIndex = lineIndex
+        scrollView.verticalRulerView = ruler
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged),
+                                               name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        textView.onMultiSelectionChange = { [weak self] in self?.onSelectionChange?() }
+        apply(settings: settings, initial: true)
+        invalidateHighlights()
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    static func font(_ settings: AppSettings) -> NSFont {
+        let size = CGFloat(settings.fontSize)
+        if let name = settings.fontName, let f = NSFont(name: name, size: size) { return f }
+        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    // MARK: Settings
+
+    func apply(settings s: AppSettings, initial: Bool = false) {
+        let old = settings
+        settings = s
+        indent = document.effectiveIndent(settings: s, text: textView.text)
+        textView.options = EditorOptions(tabWidth: s.tabWidth, indent: indent, language: indentLanguage(),
+                                         highlightCurrentLine: s.highlightCurrentLine)
+        invisiblesFlag.on = s.showInvisibles
+        invisiblesFlag.lineEnding = document.lineEnding
+        let recolored = old.colors != s.colors
+        if recolored { applyColors() }
+        if initial || recolored || old.showInvisibles != s.showInvisibles
+            || old.fontName != s.fontName || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth {
+            applyTypography()
+        }
+        let previousMargin = textView.lineEndingMargin
+        textView.lineEndingMargin = s.showInvisibles && !s.wrapLines ? invisiblesFlag.labelWidth : 0
+        if initial || old.wrapLines != s.wrapLines { applyWrap(s.wrapLines) }
+        if !s.wrapLines, previousMargin != textView.lineEndingMargin {
+            if !initial, !old.showInvisibles, s.showInvisibles, let manager = textView.textLayoutManager,
+               let viewport = manager.textViewportLayoutController.viewportRange {
+                // Typography invalidates usage bounds. Restore the visible lines before
+                // measuring, even when AppKit considers the existing frame large enough.
+                manager.ensureLayout(for: viewport)
+                textView.setFrameSize(textView.frame.size)
+            } else {
+                textView.sizeToFit()
+            }
+        }
+        if initial || old.showLineNumbers != s.showLineNumbers {
+            scrollView.hasVerticalRuler = s.showLineNumbers
+            scrollView.rulersVisible = s.showLineNumbers
+        }
+        updateLanguage()
+        if !initial, old.showInvisibles != s.showInvisibles { redrawFragments() }
+        if !initial { invalidateHighlights() }
+        textView.needsDisplay = true
+    }
+
+    /// Language by file extension; tells the indent rules whether brackets open a block.
+    private func indentLanguage() -> SyntaxLanguage? {
+        SyntaxLanguage.forExtension(document.fileURL?.pathExtension ?? "")
+    }
+
+    /// Re-reads the indent of the tab (after a menu choice or a reload) and tells the text view.
+    func refreshIndent() { apply(settings: settings) }
+
+    func setFontSize(_ size: CGFloat) {
+        var s = settings
+        s.fontSize = Double(size)
+        apply(settings: s)
+    }
+
+    /// Text color of the current settings; follows the light/dark appearance by itself.
+    private var textColor = NSColor.textColor
+
+    /// The text itself is recolored by `applyTypography`.
+    private func applyColors() {
+        let background = Theme.editorBackground(settings.colors)
+        textColor = Theme.editorText(settings.colors)
+        textView.textColor = textColor
+        textView.backgroundColor = background
+        scrollView.backgroundColor = background
+        ruler.background = background
+    }
+
+    private func applyTypography() {
+        textView.viewportWidth = 0
+        let font = Self.font(settings)
+        let para = NSMutableParagraphStyle()
+        let space = (" " as NSString).size(withAttributes: [.font: font]).width
+        // Keep the wrap position stable when switching between LF, CR and CRLF.
+        if invisiblesFlag.on {
+            invisiblesFlag.configure(for: font)
+            para.tailIndent = -invisiblesFlag.labelWidth
+        }
+        para.tabStops = []
+        para.defaultTabInterval = CGFloat(max(1, settings.tabWidth)) * space
+        textView.font = font
+        textView.defaultParagraphStyle = para
+        textView.typingAttributes = [.font: font, .paragraphStyle: para, .foregroundColor: textColor]
+        if let storage = textView.textStorage, storage.length > 0 {
+            suppressChanges = true
+            storage.beginEditing()
+            storage.addAttributes([.font: font, .paragraphStyle: para, .foregroundColor: textColor], range: NSRange(location: 0, length: storage.length))
+            storage.endEditing()
+            suppressChanges = false
+        }
+        ruler.font = NSFont.monospacedDigitSystemFont(ofSize: max(9, font.pointSize - 2), weight: .regular)
+        ruler.invalidateThickness()
+    }
+
+    private func applyWrap(_ wrap: Bool) {
+        guard let container = textView.textContainer else { return }
+        textView.viewportWidth = 0
+        if wrap {
+            let clip = scrollView.contentView
+            clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: clip.bounds.minY))
+            scrollView.hasHorizontalScroller = false
+            textView.isHorizontallyResizable = false
+            textView.autoresizingMask = [.width]
+            container.widthTracksTextView = true
+            textView.frame.size.width = scrollView.contentSize.width
+            container.size = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
+        } else {
+            scrollView.hasHorizontalScroller = true
+            container.widthTracksTextView = false
+            container.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+            textView.isHorizontallyResizable = true
+            textView.autoresizingMask = []
+        }
+        relayout()
+    }
+
+    func lineEndingChanged() {
+        invisiblesFlag.lineEnding = document.lineEnding
+        if invisiblesFlag.on { redrawFragments() }
+    }
+
+    /// Fragments draw into cached layers; invalidating their layout makes the visible ones draw again.
+    private func redrawFragments() {
+        guard let tlm = textView.textLayoutManager else { return }
+        if let r = visibleCharacterRange(margin: 0), let tr = textRange(r) { tlm.invalidateLayout(for: tr) }
+        else { tlm.invalidateLayout(for: tlm.documentRange) }
+        tlm.textViewportLayoutController.layoutViewport()
+        textView.updateViewportWidth()
+        textView.needsDisplay = true
+    }
+
+    private func relayout() {
+        guard let tlm = textView.textLayoutManager else { return }
+        tlm.invalidateLayout(for: tlm.documentRange)
+        textView.needsLayout = true
+        textView.needsDisplay = true
+    }
+
+    func updateLanguage() {
+        let ext = document.fileURL?.pathExtension ?? ""
+        highlighter = settings.syntaxHighlighting ? SyntaxLanguage.forExtension(ext).map(SyntaxHighlighter.init) : nil
+    }
+
+    /// Replaces the whole text without marking the document dirty (reload from disk).
+    func replaceAllText(_ text: String) {
+        suppressChanges = true
+        textView.collapseMultiSelection()
+        textView.string = text
+        document.undoManager.removeAllActions()
+        suppressChanges = false
+    }
+
+    /// Restores selection and scroll position from the session once the view is in a window.
+    func restoreViewState() {
+        let len = textView.text.length
+        let sel = document.restoredSelection
+        let loc = min(max(0, sel.location), len)
+        let selLen = min(max(0, sel.length), len - loc)
+        textView.setSelectedRange(NSRange(location: loc, length: selLen))
+        let y = document.restoredScrollY
+        guard y > 0 else { textView.scrollRangeToVisible(textView.selectedRange()); return }
+        if let tlm = textView.textLayoutManager {
+            if len < 2_000_000 {
+                tlm.ensureLayout(for: tlm.documentRange)
+            } else if let end = tlm.location(tlm.documentRange.location, offsetBy: min(len, 400_000)),
+                      let range = NSTextRange(location: tlm.documentRange.location, end: end) {
+                tlm.ensureLayout(for: range)
+            }
+        }
+        textView.sizeToFit()
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    // MARK: Text changes
+
+    @objc private func storageEdited(_ n: Notification) {
+        guard let storage = n.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
+        lineIndex.update(storage.mutableString, editedRange: storage.editedRange, changeInLength: storage.changeInLength)
+        if let onTextEdited {
+            let r = storage.editedRange
+            let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
+            onTextEdited(old, storage.mutableString.substring(with: r))
+        }
+        ruler.textDidChange()
+    }
+
+    // MARK: NSTextViewDelegate
+
+    func undoManager(for view: NSTextView) -> UndoManager? { document.undoManager }
+
+    func textDidChange(_ notification: Notification) {
+        invalidateHighlights()
+        guard !suppressChanges else { return }
+        document.textDidChange()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        updateBracketHighlight()
+        ruler.needsDisplay = true
+        onSelectionChange?()
+    }
+
+    @objc private func boundsChanged() {
+        ruler.needsDisplay = true
+        invalidateHighlights()
+        onScroll?()
+    }
+
+    // MARK: Highlighting
+    //
+    // Syntax colors, find matches and the bracket pair are TextKit 2 rendering attributes (they do not touch the
+    // text storage or undo). Only the visible part of the text (plus a margin) is processed, once per runloop
+    // turn after a scroll, edit or selection change, so the cost does not depend on the file size.
+
+    private var highlightScheduled = false
+    /// Range that currently carries our rendering attributes.
+    private var highlightedRange: NSRange?
+
+    func invalidateHighlights() {
+        guard !highlightScheduled else { return }
+        highlightScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.highlightScheduled = false
+            self?.highlightVisibleText()
+        }
+    }
+
+    /// Characters currently on screen, extended by a margin.
+    func visibleCharacterRange(margin: Int = 3000) -> NSRange? {
+        guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager else { return nil }
+        let rect = textView.visibleRect
+        let origin = textView.textContainerOrigin
+        let top = tlm.textLayoutFragment(for: NSPoint(x: 0, y: max(0, rect.minY - origin.y)))
+        let bottom = tlm.textLayoutFragment(for: NSPoint(x: 0, y: rect.maxY - origin.y))
+        let vp = tlm.textViewportLayoutController.viewportRange
+        guard let startLoc = top?.rangeInElement.location ?? vp?.location else { return nil }
+        let endLoc = bottom?.rangeInElement.endLocation ?? vp?.endLocation ?? tcm.documentRange.endLocation
+        let length = textView.text.length
+        let a = max(0, tcm.offset(from: tcm.documentRange.location, to: startLoc) - margin)
+        let b = min(length, tcm.offset(from: tcm.documentRange.location, to: endLoc) + margin)
+        return b >= a ? NSRange(location: a, length: b - a) : nil
+    }
+
+    private func textRange(_ r: NSRange) -> NSTextRange? {
+        guard let tcm = textView.textLayoutManager?.textContentManager,
+              let s = tcm.location(tcm.documentRange.location, offsetBy: r.location),
+              let e = tcm.location(s, offsetBy: r.length) else { return nil }
+        return NSTextRange(location: s, end: e)
+    }
+
+    private func highlightVisibleText() {
+        guard let tlm = textView.textLayoutManager else { return }
+        let ns = textView.text
+        if let old = highlightedRange, let tr = textRange(NSIntersectionRange(old, NSRange(location: 0, length: ns.length))) {
+            tlm.removeRenderingAttribute(.foregroundColor, for: tr)
+            tlm.removeRenderingAttribute(.backgroundColor, for: tr)
+        }
+        highlightedRange = nil
+        guard let r = visibleCharacterRange(), r.length > 0 else { return }
+        highlightedRange = r
+        if let highlighter {
+            for t in highlighter.tokens(in: ns, range: r) {
+                if let tr = textRange(t.range) { tlm.addRenderingAttribute(.foregroundColor, value: Theme.color(for: t.kind), for: tr) }
+            }
+        }
+        if let search = searchHighlight {
+            for m in search.matches(in: ns, range: r, limit: 5000) {
+                if let tr = textRange(m) { tlm.addRenderingAttribute(.backgroundColor, value: Theme.searchMatch, for: tr) }
+            }
+        }
+        if let (a, b) = bracketPair {
+            for p in [a, b] where NSLocationInRange(p, r) {
+                if let tr = textRange(NSRange(location: p, length: 1)) {
+                    tlm.addRenderingAttribute(.backgroundColor, value: Theme.bracket, for: tr)
+                }
+            }
+        }
+    }
+
+    private func updateBracketHighlight() {
+        let old = bracketPair
+        bracketPair = nil
+        let sel = textView.selectedRange()
+        if settings.highlightBrackets, sel.length == 0, !textView.hasMultiSelection {
+            bracketPair = BracketMatcher.match(in: textView.text, caret: sel.location)
+        }
+        if old.map({ [$0.0, $0.1] }) != bracketPair.map({ [$0.0, $0.1] }) { invalidateHighlights() }
+    }
+
+    // MARK: NSTextLayoutManagerDelegate
+
+    func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: NSTextLocation,
+                           in textElement: NSTextElement) -> NSTextLayoutFragment {
+        let f = InvisiblesLayoutFragment(textElement: textElement, range: textElement.elementRange)
+        f.flag = invisiblesFlag
+        return f
+    }
+
+    // MARK: Caret position
+
+    /// 1-based line and column (UTF-16 units) of the caret, and the selection length.
+    func caretPosition() -> (line: Int, column: Int, selected: Int) {
+        let sel = textView.selectedRange()
+        let loc = min(sel.location, textView.text.length)
+        let line = lineIndex.line(at: loc)
+        let selected = textView.block != nil ? textView.blockCharacterCount : sel.length
+        return (line + 1, loc - lineIndex.start(ofLine: line) + 1, selected)
+    }
+
+    /// Moves the caret to a 1-based line (and optional column) and scrolls there.
+    func goTo(line: Int, column: Int = 1) {
+        let l = min(max(1, line), lineIndex.lineCount) - 1
+        let r = lineIndex.contentRange(ofLine: l)
+        let loc = r.location + min(max(0, column - 1), r.length)
+        textView.setSelectedRange(NSRange(location: loc, length: 0))
+        textView.scrollRangeToVisible(NSRange(location: loc, length: 0))
+        textView.window?.makeFirstResponder(textView)
+    }
+}
+
+/// Colors of the editor; dynamic system colors follow the light/dark appearance.
+enum Theme {
+    static func color(for kind: TokenKind) -> NSColor {
+        switch kind {
+        case .keyword: return keyword
+        case .string: return string
+        case .comment: return comment
+        case .number: return number
+        }
+    }
+
+    // Dark variants are lighter than the system colors, which are too dim on the gray-blue background (3.4:1).
+    private static let keyword = dynamic(light: .systemPink, dark: color(0xFF8FB5))
+    private static let string = dynamic(light: .systemRed, dark: color(0xFF9A85))
+    private static let comment = dynamic(light: .systemGray, dark: color(0x9AA5BA))
+    private static let number = dynamic(light: .systemBlue, dark: color(0x8EC2FF))
+    static let searchMatch = dynamic(light: .systemYellow.withAlphaComponent(0.35), dark: .systemYellow.withAlphaComponent(0.25))
+    static let bracket = NSColor.systemTeal.withAlphaComponent(0.35)
+    static let invisible = dynamic(light: color(0x9A00E6), dark: color(0xD58CFF))
+    static let suspiciousInvisible = NSColor.systemOrange
+
+    static func editorBackground(_ c: ColorSettings) -> NSColor {
+        dynamic(light: color(c.light.editorBackground), dark: color(c.dark.editorBackground))
+    }
+
+    static func editorText(_ c: ColorSettings) -> NSColor {
+        dynamic(light: color(c.light.editorText), dark: color(c.dark.editorText))
+    }
+
+    private static func color(_ rgb: UInt32) -> NSColor { color(HexColor(rgb: rgb)) }
+
+    private static func color(_ c: HexColor) -> NSColor {
+        NSColor(srgbRed: CGFloat(c.red) / 255, green: CGFloat(c.green) / 255, blue: CGFloat(c.blue) / 255, alpha: 1)
+    }
+
+    private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
+    }
+
+    static func apply(_ theme: AppSettings.Theme) {
+        switch theme {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+}

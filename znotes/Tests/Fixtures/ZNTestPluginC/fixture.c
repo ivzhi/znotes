@@ -1,0 +1,346 @@
+/*
+ * Test plugin in plain C. Tests compile it with clang into a real dylib (one per variant) and load it with dlopen.
+ *
+ * Variants (-D):
+ *   FIX_ABI_VERSION=n      value of znotes_plugin_abi_version (default ZN_ABI_VERSION)
+ *   FIX_DRAFT=n            value of znotes_plugin_abi_draft_revision (default ZN_ABI_DRAFT_REVISION)
+ *   FIX_NO_ENTRY           do not export znotes_plugin_entry_v1
+ *   FIX_TABLE=short|long   plugin table shorter (only the v1 minimum) or longer (extra fields) than the host's
+ *   FIX_TABLE_TINY         plugin table below the v1 minimum
+ *   FIX_MARKER="..."       build marker written to doc_state by the "marker" command (reinstall test)
+ *   FIX_SHORTCUT="..."     shortcut of the "upper" command (default ctrl+cmd+u)
+ *   FIX_PANELS             every attached tab gets two hidden panels, "side" and "split" (right edge); deinit
+ *                          destroys them
+ *   FIX_BAD_INIT_LOG       init calls log() with a bad string pointer (0x10): crashes at every launch (CrashGuard E2E)
+ *
+ * Commands: upper (uppercase every selection range, one undo step), panic, fail (ZN_ERR_PLUGIN), weird (unknown
+ * code), marker, post (post_to_main), nested (apply_edits inside a command, records event order), report.
+ * Crash commands (CrashGuard E2E): crash-abort (abort() in the command, main thread), crash-thread (segfault on a
+ * thread the plugin created), crash-post (abort() in a post_to_main callback), crash-timer (segfault in a
+ * CFRunLoopTimer the run loop fires, no host call around it), crash-host (asks the host to crash inside log()),
+ * spin (a plugin thread that keeps running until the process exits). Bad pointers handed to the host (the host
+ * crashes reading or writing the plugin's memory): crash-edits (ZnEdit.text), crash-out (active_doc out-pointer),
+ * crash-docinfo (doc_info out-struct), crash-timer-log (log() from a CFRunLoopTimer), crash-panel (ZnPanelDesc.id).
+ * Panel commands: panel-side-right, panel-side-left, panel-split-right, panel-split-left (show the panel at that edge,
+ * recreating it when it exists), panel-show-side, panel-show-split (as created), panel-hide.
+ *
+ * With $FIXTURE_EVENT_LOG set, every event is appended to that file as "<type> doc=<handle> value=<value>".
+ */
+#include <ctype.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "znotes_plugin.h"
+
+#ifndef FIX_ABI_VERSION
+#define FIX_ABI_VERSION ZN_ABI_VERSION
+#endif
+#ifndef FIX_DRAFT
+#define FIX_DRAFT ZN_ABI_DRAFT_REVISION
+#endif
+#ifndef FIX_MARKER
+#define FIX_MARKER "build-1"
+#endif
+#ifndef FIX_SHORTCUT
+#define FIX_SHORTCUT "ctrl+cmd+u"
+#endif
+
+static const ZnHostApiV1 *host;
+static ZnPlugin self_handle;
+static char event_log[8192];
+static int posts_run, posts_dropped, inits, deinits;
+
+/* Panels per document. */
+static struct { ZnDoc doc; ZnPanel panel[2]; } slots[64];
+static const char *const panel_ids[2] = { "side", "split" };
+
+static ZnStr S(const char *s) { ZnStr r = { s, strlen(s) }; return r; }
+
+static void logf_(const char *s) {
+    size_t n = strlen(event_log);
+    if (n + strlen(s) + 2 < sizeof(event_log)) { strcat(event_log, s); strcat(event_log, " "); }
+}
+
+/* Read by the tests via dlsym. */
+const char *fixture_log(void) { return event_log; }
+void fixture_clear_log(void) { event_log[0] = 0; }
+int fixture_posts_run(void) { return posts_run; }
+int fixture_posts_dropped(void) { return posts_dropped; }
+int fixture_inits(void) { return inits; }
+int fixture_deinits(void) { return deinits; }
+const ZnHostApiV1 *fixture_host(void) { return host; }
+
+static void on_post(void *data) { (void)data; posts_run++; }
+
+/* Not a constant: the compiler cannot prove the store is to NULL and turn it into a trap elsewhere. */
+uintptr_t fixture_crash_address = 0x10;
+__attribute__((noinline)) static void crash_segv(void) {
+    volatile int *p = (volatile int *)fixture_crash_address;
+    *p = 42;
+}
+static void *crash_thread(void *arg) { (void)arg; usleep(100 * 1000); crash_segv(); return NULL; }
+static void *spin_thread(void *arg) { (void)arg; for (;;) usleep(10 * 1000); return NULL; }
+static void on_post_abort(void *data) { (void)data; abort(); }
+
+/* CoreFoundation is already in the process; looked up at run time so the fixture links without frameworks. */
+typedef void *(*TimerCreateFn)(void *, double, double, unsigned long, long, void (*)(void *, void *), void *);
+static ZnStr bad_str(void) { ZnStr r = { (const char *)fixture_crash_address, 5 }; return r; }
+static void on_timer(void *timer, void *info) { (void)timer; (void)info; crash_segv(); }
+static void on_timer_log(void *timer, void *info) { (void)timer; (void)info; host->log(self_handle, 1, bad_str()); }
+static ZnStatus start_crash_timer(void (*fire)(void *, void *)) {
+    TimerCreateFn create = (TimerCreateFn)dlsym(RTLD_DEFAULT, "CFRunLoopTimerCreate");
+    double (*now)(void) = (double (*)(void))dlsym(RTLD_DEFAULT, "CFAbsoluteTimeGetCurrent");
+    void *(*main_loop)(void) = (void *(*)(void))dlsym(RTLD_DEFAULT, "CFRunLoopGetMain");
+    void (*add)(void *, void *, void *) = (void (*)(void *, void *, void *))dlsym(RTLD_DEFAULT, "CFRunLoopAddTimer");
+    void **common = (void **)dlsym(RTLD_DEFAULT, "kCFRunLoopCommonModes");
+    if (!create || !now || !main_loop || !add || !common) return ZN_ERR_UNSUPPORTED;
+    void *t = create(NULL, now() + 0.1, 0, 0, 0, fire, NULL);
+    add(main_loop(), t, *common);
+    return ZN_OK;
+}
+static ZnPanel *panel_slot(ZnDoc doc, int kind) {
+    int empty = -1;
+    for (int i = 0; i < 64; i++) {
+        if (slots[i].doc == doc) return &slots[i].panel[kind];
+        if (slots[i].doc == 0 && empty < 0) empty = i;
+    }
+    if (empty < 0) empty = 0;
+    memset(&slots[empty], 0, sizeof slots[empty]);
+    slots[empty].doc = doc;
+    return &slots[empty].panel[kind];
+}
+static ZnStatus create_panel(ZnDoc doc, int kind, uint32_t edge) {
+    ZnPanelDesc d;
+    memset(&d, 0, sizeof d);
+    d.struct_size = sizeof d;
+    d.kind = (uint32_t)kind; d.edge = edge; d.id = S(panel_ids[kind]); d.title = S("Fixture");
+    return host->panel_create(self_handle, doc, &d, panel_slot(doc, kind));
+}
+static ZnStatus show_panel(ZnDoc doc, int kind, uint32_t edge) {
+    ZnPanel *p = panel_slot(doc, kind);
+    if (*p) host->panel_destroy(self_handle, *p); /* ZN_ERR_STALE is fine */
+    ZnStatus rc = create_panel(doc, kind, edge);
+    return rc == ZN_OK ? host->panel_set_visible(self_handle, *p, true) : rc;
+}
+static void on_drop(void *data) { (void)data; posts_dropped++; }
+
+static ZnStatus register_all(void) {
+    ZnCommandDesc d;
+    memset(&d, 0, sizeof d);
+    d.struct_size = sizeof d;
+    d.id = S("upper"); d.title_ru = S("В верхний регистр"); d.title_en = S("Uppercase"); d.shortcut = S(FIX_SHORTCUT);
+    host->register_command(self_handle, &d);
+    const char *others[] = { "panic", "fail", "weird", "marker", "post", "nested", "report",
+                             "crash-abort", "crash-thread", "crash-post", "crash-timer", "crash-host", "spin",
+                             "crash-edits", "crash-out", "crash-docinfo", "crash-timer-log", "crash-panel",
+                             "panel-side-right", "panel-side-left", "panel-split-right", "panel-split-left",
+                             "panel-show-side", "panel-show-split", "panel-hide" };
+    for (size_t i = 0; i < sizeof others / sizeof others[0]; i++) {
+        d.id = S(others[i]); d.title_ru = S(others[i]); d.title_en = S(""); d.shortcut = S("");
+        host->register_command(self_handle, &d);
+    }
+    ZnToolbarItem item;
+    memset(&item, 0, sizeof item);
+    item.kind = ZN_TB_BUTTON;
+    item.id = S("upper-button"); item.title = S("AA"); item.symbol = S("textformat.size.larger"); item.command_id = S("upper");
+    ZnArray items = { &item, 1, sizeof item };
+    return host->set_toolbar(self_handle, 0, items);
+}
+
+static ZnStatus fx_init(void *ctx, ZnPlugin self) {
+    (void)ctx;
+    self_handle = self;
+    inits++;
+    memset(slots, 0, sizeof slots);
+#ifdef FIX_BAD_INIT_LOG
+    host->log(self, 1, bad_str());
+#endif
+    return register_all();
+}
+
+static void fx_deinit(void *ctx) {
+    (void)ctx;
+    deinits++;
+    logf_("deinit");
+#ifdef FIX_PANELS
+    for (int i = 0; i < 64; i++)
+        for (int k = 0; k < 2; k++)
+            if (slots[i].panel[k]) host->panel_destroy(self_handle, slots[i].panel[k]);
+#endif
+}
+
+static ZnStatus fx_event(void *ctx, const ZnEvent *e) {
+    (void)ctx;
+    char buf[64];
+    snprintf(buf, sizeof buf, "ev%u", e->type);
+    logf_(buf);
+    const char *path = getenv("FIXTURE_EVENT_LOG");
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (f) {
+        fprintf(f, "%u doc=%llu value=%g\n", e->type, (unsigned long long)e->doc, e->value);
+        fclose(f);
+    }
+#ifdef FIX_PANELS
+    if (e->type == ZN_EV_DOC_ATTACHED) {
+        ZnStatus rc = create_panel(e->doc, 0, ZN_EDGE_RIGHT);
+        return rc == ZN_OK ? create_panel(e->doc, 1, ZN_EDGE_RIGHT) : rc;
+    }
+#endif
+    return ZN_OK;
+}
+
+static ZnStatus uppercase(ZnDoc doc) {
+    ZnDocInfo info;
+    memset(&info, 0, sizeof info);
+    info.struct_size = sizeof info;
+    ZnStatus rc = host->doc_info(self_handle, doc, &info);
+    if (rc != ZN_OK) return rc;
+    host->buf_free(info.path.ptr);
+    ZnSelection sel;
+    memset(&sel, 0, sizeof sel);
+    sel.struct_size = sizeof sel;
+    if ((rc = host->get_selection(self_handle, doc, &sel)) != ZN_OK) return rc;
+    const ZnRange *ranges = sel.ranges.ptr;
+    size_t n = sel.ranges.n;
+    ZnEdit *edits = calloc(n ? n : 1, sizeof(ZnEdit));
+    ZnBuf *texts = calloc(n ? n : 1, sizeof(ZnBuf));
+    size_t m = 0;
+    for (size_t i = 0; i < n; i++) {
+        const ZnRange *r = (const ZnRange *)((const char *)ranges + i * sel.ranges.elem_size);
+        if (r->len == 0) continue;
+        if ((rc = host->doc_text(self_handle, doc, *r, &texts[m])) != ZN_OK) break;
+        for (size_t k = 0; k < texts[m].len; k++) texts[m].ptr[k] = (uint8_t)toupper(texts[m].ptr[k]);
+        edits[m].range = *r;
+        edits[m].text.ptr = (const char *)texts[m].ptr;
+        edits[m].text.len = texts[m].len;
+        m++;
+    }
+    if (rc == ZN_OK) {
+        if (m == 0) rc = ZN_ERR_PLUGIN; /* nothing selected */
+        else {
+            ZnArray a = { edits, m, sizeof(ZnEdit) };
+            rc = host->apply_edits(self_handle, doc, info.rev, a, S("Uppercase"));
+        }
+    }
+    for (size_t i = 0; i < m; i++) host->buf_free(texts[i].ptr);
+    free(edits);
+    free(texts);
+    host->buf_free((void *)sel.ranges.ptr);
+    return rc;
+}
+
+static ZnStatus fx_command(void *ctx, ZnStr id, ZnDoc doc) {
+    (void)ctx;
+    char name[64] = { 0 };
+    memcpy(name, id.ptr, id.len < 63 ? id.len : 63);
+    if (!strcmp(name, "upper")) return uppercase(doc);
+    if (!strcmp(name, "panic")) { host->report_error(self_handle, S("boom from fixture")); return ZN_ERR_PANIC; }
+    if (!strcmp(name, "fail")) return ZN_ERR_PLUGIN;
+    if (!strcmp(name, "weird")) return 12345;
+    if (!strcmp(name, "report")) { host->report_error(self_handle, S("reported by fixture")); return ZN_OK; }
+    if (!strcmp(name, "marker")) return host->doc_state_set(self_handle, doc, S(FIX_MARKER));
+    if (!strcmp(name, "crash-abort")) abort();
+    if (!strcmp(name, "crash-thread") || !strcmp(name, "spin")) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, name[0] == 'c' ? crash_thread : spin_thread, NULL) != 0) return ZN_ERR_UNSUPPORTED;
+        pthread_detach(t);
+        return ZN_OK;
+    }
+    if (!strcmp(name, "crash-post")) return host->post_to_main(self_handle, on_post_abort, NULL, NULL);
+    if (!strcmp(name, "crash-timer")) return start_crash_timer(on_timer);
+    if (!strcmp(name, "crash-timer-log")) return start_crash_timer(on_timer_log);
+    if (!strncmp(name, "panel-side-", 11)) return show_panel(doc, 0, name[11] == 'l' ? ZN_EDGE_LEFT : ZN_EDGE_RIGHT);
+    if (!strncmp(name, "panel-split-", 12)) return show_panel(doc, 1, name[12] == 'l' ? ZN_EDGE_LEFT : ZN_EDGE_RIGHT);
+    if (!strcmp(name, "panel-show-side")) return host->panel_set_visible(self_handle, *panel_slot(doc, 0), true);
+    if (!strcmp(name, "panel-show-split")) return host->panel_set_visible(self_handle, *panel_slot(doc, 1), true);
+    if (!strcmp(name, "panel-hide")) {
+        for (int k = 0; k < 2; k++) if (*panel_slot(doc, k)) host->panel_set_visible(self_handle, *panel_slot(doc, k), false);
+        return ZN_OK;
+    }
+    if (!strcmp(name, "crash-panel")) {
+        ZnPanelDesc d;
+        ZnPanel p;
+        memset(&d, 0, sizeof d);
+        d.struct_size = sizeof d;
+        d.id = bad_str();
+        return host->panel_create(self_handle, doc, &d, &p);
+    }
+    if (!strcmp(name, "crash-out")) return host->active_doc(self_handle, (ZnDoc *)fixture_crash_address);
+    if (!strcmp(name, "crash-docinfo")) return host->doc_info(self_handle, doc, (ZnDocInfo *)fixture_crash_address);
+    if (!strcmp(name, "crash-edits")) {
+        ZnDocInfo info;
+        memset(&info, 0, sizeof info);
+        info.struct_size = sizeof info;
+        ZnStatus rc = host->doc_info(self_handle, doc, &info);
+        if (rc != ZN_OK) return rc;
+        host->buf_free(info.path.ptr);
+        ZnEdit e[2] = { { { 0, 0 }, S("ok") }, { { 0, 0 }, bad_str() } };
+        ZnArray a = { e, 2, sizeof e[0] };
+        return host->apply_edits(self_handle, doc, info.rev, a, S("Bad"));
+    }
+    if (!strcmp(name, "crash-host")) { host->log(self_handle, 1, S("crash-host")); return ZN_OK; }
+    if (!strcmp(name, "post")) {
+        host->post_to_main(self_handle, on_post, NULL, on_drop);
+        return ZN_OK;
+    }
+    if (!strcmp(name, "nested")) {
+        ZnDocInfo info;
+        memset(&info, 0, sizeof info);
+        info.struct_size = sizeof info;
+        host->doc_info(self_handle, doc, &info);
+        host->buf_free(info.path.ptr);
+        ZnEdit e = { { 0, 0 }, S("x") };
+        ZnArray a = { &e, 1, sizeof e };
+        logf_("before");
+        ZnStatus rc = host->apply_edits(self_handle, doc, info.rev, a, S("Nested"));
+        logf_("after");
+        return rc;
+    }
+    return ZN_ERR_NOT_FOUND;
+}
+
+uint32_t znotes_plugin_abi_version(void) { return FIX_ABI_VERSION; }
+uint32_t znotes_plugin_abi_draft_revision(void) { return FIX_DRAFT; }
+
+#ifndef FIX_NO_ENTRY
+#if defined(FIX_TABLE_long)
+/* A "newer" plugin: same v1 prefix plus fields the host does not know. */
+typedef struct { ZnPluginApiV1 v1; void *future_a; void *future_b; } LongTable;
+#endif
+
+ZnStatus znotes_plugin_entry_v1(const ZnHostApiV1 *h, ZnPluginApiV1 *out) {
+    host = h;
+    if (h->struct_size < offsetof(ZnHostApiV1, setting_string) + sizeof(void *)) return ZN_ERR_UNSUPPORTED;
+    ZnPluginApiV1 t;
+    memset(&t, 0, sizeof t);
+    t.init = fx_init;
+    t.deinit = fx_deinit;
+    t.on_event = fx_event;
+    t.on_command = fx_command;
+#if defined(FIX_TABLE_short)
+    size_t size = ZN_PLUGIN_API_V1_MIN_SIZE; /* an "older" plugin: no widget functions */
+#elif defined(FIX_TABLE_TINY)
+    size_t size = offsetof(ZnPluginApiV1, on_event);
+#elif defined(FIX_TABLE_long)
+    LongTable lt;
+    memset(&lt, 0, sizeof lt);
+    lt.v1 = t;
+    lt.future_a = (void *)0x1; lt.future_b = (void *)0x2;
+    size_t size = sizeof lt;
+    t.struct_size = (uint32_t)size;
+    size_t copy = size < out->struct_size ? size : out->struct_size;
+    lt.v1.struct_size = (uint32_t)size;
+    memcpy(out, &lt, copy);
+    return ZN_OK;
+#else
+    size_t size = sizeof t;
+#endif
+    t.struct_size = (uint32_t)size;
+    memcpy(out, &t, size < out->struct_size ? size : out->struct_size);
+    return ZN_OK;
+}
+#endif

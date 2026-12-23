@@ -1,0 +1,348 @@
+// ZNotesPluginKit: a thin Swift layer over the C ABI (znotes_plugin.h) for plugins written in Swift.
+//
+// A plugin is a SwiftPM `.dynamic` library. It implements `ZNotesPlugin` and exports the three C symbols
+// with `@_cdecl` (Swift cannot generate them from a library):
+//
+//     @_cdecl("znotes_plugin_abi_version") public func abiVersion() -> UInt32 { ZNotesPluginKit.abiVersion }
+//     @_cdecl("znotes_plugin_abi_draft_revision") public func abiDraft() -> UInt32 { ZNotesPluginKit.abiDraftRevision }
+//     @_cdecl("znotes_plugin_entry_v1")
+//     public func entry(_ host: UnsafePointer<ZnHostApiV1>?, _ out: UnsafeMutablePointer<ZnPluginApiV1>?) -> ZnStatus {
+//         ZNotesPluginKit.entry(MyPlugin.self, host, out)
+//     }
+//
+// Swift has no panic recovery: a trap (force unwrap, index out of range) crashes znotes. Return errors instead.
+// See docs/plugins/swift.md.
+
+@_exported import ZNotesPluginABI
+
+public enum ZNotesPluginKit {
+    public static let abiVersion = UInt32(ZN_ABI_VERSION)
+    public static let abiDraftRevision = UInt32(ZN_ABI_DRAFT_REVISION)
+
+    /// Body of `znotes_plugin_entry_v1`.
+    public static func entry<P: ZNotesPlugin>(_ type: P.Type, _ host: UnsafePointer<ZnHostApiV1>?,
+                                              _ out: UnsafeMutablePointer<ZnPluginApiV1>?) -> ZnStatus {
+        guard let host, let out else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+        guard host.pointee.api_version == abiVersion, host.pointee.draft_revision == abiDraftRevision else {
+            return ZnStatus(ZN_ERR_UNSUPPORTED)
+        }
+        let ctx = Context<P>(api: host)
+        var table = ZnPluginApiV1()
+        table.struct_size = UInt32(MemoryLayout<ZnPluginApiV1>.size)
+        table.ctx = Unmanaged.passRetained(ctx as ContextBase).toOpaque()
+        // C function pointers cannot capture the generic parameter: dispatch through the non-generic base class.
+        table.`init` = { ctx, me in ContextBase.from(ctx).start(me) }
+        table.`deinit` = { ctx in
+            guard let ctx else { return }
+            let c = Unmanaged<ContextBase>.fromOpaque(ctx)
+            c.takeUnretainedValue().stop()
+            c.release()
+        }
+        table.on_event = { ctx, ev in
+            guard let ev else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+            return ContextBase.from(ctx).event(ev.pointee)
+        }
+        table.on_command = { ctx, id, doc in ContextBase.from(ctx).command(id, doc) }
+        // Write at most the host's capacity.
+        let cap = min(Int(out.pointee.struct_size), MemoryLayout<ZnPluginApiV1>.size)
+        withUnsafeBytes(of: &table) { src in
+            UnsafeMutableRawPointer(out).copyMemory(from: src.baseAddress!, byteCount: cap)
+        }
+        if cap >= 4 { out.pointee.struct_size = UInt32(MemoryLayout<ZnPluginApiV1>.size) }
+        return ZnStatus(ZN_OK)
+    }
+}
+
+// MARK: Errors
+
+/// An ABI status code. Host errors are -1…-99; `.plugin` is the plugin's handled failure (stays enabled).
+public struct ZNotesError: Error, Equatable, Hashable, CustomStringConvertible {
+    public let code: ZnStatus
+    public init(_ code: ZnStatus) { self.code = code }
+
+    public static let invalidArgument = ZNotesError(ZnStatus(ZN_ERR_INVALID_ARG))
+    public static let outOfRange = ZNotesError(ZnStatus(ZN_ERR_OUT_OF_RANGE))
+    public static let stale = ZNotesError(ZnStatus(ZN_ERR_STALE))
+    public static let staleRevision = ZNotesError(ZnStatus(ZN_ERR_STALE_REV))
+    /// A live panel (or command) with this id exists already.
+    public static let conflict = ZNotesError(ZnStatus(ZN_ERR_CONFLICT))
+    public static let unsupported = ZNotesError(ZnStatus(ZN_ERR_UNSUPPORTED))
+    public static let notFound = ZNotesError(ZnStatus(ZN_ERR_NOT_FOUND))
+    /// "Nothing to do": the plugin stays enabled.
+    public static let plugin = ZNotesError(ZnStatus(ZN_ERR_PLUGIN))
+
+    public var description: String { "znotes error \(code)" }
+
+    static func check(_ rc: ZnStatus) throws { if rc != ZnStatus(ZN_OK) { throw ZNotesError(rc) } }
+}
+
+// MARK: Plugin protocol
+
+public protocol ZNotesPlugin: AnyObject {
+    /// A new instance per `init` (enabling again creates a fresh one). Throwing refuses to start.
+    init(host: ZNotesHost) throws
+    func onCommand(_ id: String, doc: ZNotesDoc?) throws
+    func onEvent(_ event: ZNotesEvent) throws
+    /// When the plugin is disabled (manager, uninstall, reportError, unexpected code). Not on quit: see `.appWillTerminate`.
+    func deinitialize()
+}
+
+public extension ZNotesPlugin {
+    func onEvent(_ event: ZNotesEvent) throws {}
+    func deinitialize() {}
+}
+
+class ContextBase {
+    static func from(_ p: UnsafeMutableRawPointer?) -> ContextBase { Unmanaged<ContextBase>.fromOpaque(p!).takeUnretainedValue() }
+    func start(_ me: ZnPlugin) -> ZnStatus { ZnStatus(ZN_ERR_UNSUPPORTED) }
+    func stop() {}
+    func event(_ e: ZnEvent) -> ZnStatus { ZnStatus(ZN_OK) }
+    func command(_ id: ZnStr, _ doc: ZnDoc) -> ZnStatus { ZnStatus(ZN_ERR_PLUGIN) }
+}
+
+final class Context<P: ZNotesPlugin>: ContextBase {
+    let api: UnsafePointer<ZnHostApiV1>
+    var host: ZNotesHost?
+    var plugin: P?
+
+    init(api: UnsafePointer<ZnHostApiV1>) { self.api = api }
+
+    static func status(_ body: () throws -> Void) -> ZnStatus {
+        do { try body(); return ZnStatus(ZN_OK) } catch let e as ZNotesError { return e.code } catch {
+            return ZnStatus(ZN_ERR_PLUGIN)
+        }
+    }
+
+    override func start(_ me: ZnPlugin) -> ZnStatus {
+        let h = ZNotesHost(api: api, me: me)
+        host = h
+        return Self.status { plugin = try P(host: h) }
+    }
+
+    override func stop() {
+        plugin?.deinitialize()
+        plugin = nil
+    }
+
+    override func event(_ e: ZnEvent) -> ZnStatus {
+        guard let host, let plugin else { return ZnStatus(ZN_OK) }
+        return Self.status { try plugin.onEvent(ZNotesEvent(e, host: host)) }
+    }
+
+    override func command(_ id: ZnStr, _ doc: ZnDoc) -> ZnStatus {
+        guard let host, let plugin else { return ZnStatus(ZN_ERR_PLUGIN) }
+        return Self.status { try plugin.onCommand(string(id), doc: doc == 0 ? nil : ZNotesDoc(host: host, handle: doc)) }
+    }
+}
+
+// MARK: Strings
+
+func string(_ s: ZnStr) -> String {
+    guard let p = s.ptr, s.len > 0 else { return "" }
+    return String(decoding: UnsafeRawBufferPointer(start: p, count: s.len), as: UTF8.self)
+}
+
+/// Calls `body` with a borrowed ZnStr of `s`.
+func withZnStr<R>(_ s: String, _ body: (ZnStr) throws -> R) rethrows -> R {
+    var s = s
+    return try s.withUTF8 { b in
+        try body(ZnStr(ptr: UnsafeRawPointer(b.baseAddress)?.assumingMemoryBound(to: CChar.self), len: b.count))
+    }
+}
+
+/// Keeps UTF-8 copies of several strings alive for one call.
+final class StringPool {
+    private var buffers: [UnsafeMutableBufferPointer<UInt8>] = []
+    func str(_ s: String) -> ZnStr {
+        let bytes = Array(s.utf8)
+        let b = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: max(1, bytes.count))
+        _ = b.initialize(from: bytes)
+        buffers.append(b)
+        return ZnStr(ptr: UnsafeRawPointer(b.baseAddress)?.assumingMemoryBound(to: CChar.self), len: bytes.count)
+    }
+    deinit { buffers.forEach { $0.deallocate() } }
+}
+
+// MARK: Host
+
+/// The host and this plugin instance.
+public struct ZNotesHost {
+    let api: UnsafePointer<ZnHostApiV1>
+    public let me: ZnPlugin
+
+    var table: ZnHostApiV1 { api.pointee }
+
+    func take(_ b: ZnBuf) -> [UInt8] {
+        guard let p = b.ptr else { return [] }
+        let a = Array(UnsafeBufferPointer(start: p, count: b.len))
+        table.buf_free(p)
+        return a
+    }
+
+    func takeString(_ b: ZnBuf) -> String { String(decoding: take(b), as: UTF8.self) }
+
+    public func log(_ message: String, level: ZnLogLevel = ZN_LOG_INFO) {
+        withZnStr(message) { table.log(me, level.rawValue, $0) }
+    }
+
+    /// Disables the plugin after the current call and shows `message`.
+    public func reportError(_ message: String) { withZnStr(message) { table.report_error(me, $0) } }
+
+    public func activeDoc() throws -> ZNotesDoc? {
+        var d: ZnDoc = 0
+        try ZNotesError.check(table.active_doc(me, &d))
+        return d == 0 ? nil : ZNotesDoc(host: self, handle: d)
+    }
+
+    public func registerCommand(id: String, titleRu: String, titleEn: String = "", shortcut: String? = nil) throws {
+        let pool = StringPool()
+        var d = ZnCommandDesc()
+        d.struct_size = UInt32(MemoryLayout<ZnCommandDesc>.size)
+        d.id = pool.str(id)
+        d.title_ru = pool.str(titleRu)
+        d.title_en = pool.str(titleEn)
+        d.shortcut = pool.str(shortcut ?? "")
+        try withExtendedLifetime(pool) { try ZNotesError.check(table.register_command(me, &d)) }
+    }
+
+    public struct ToolbarButton {
+        public var id, title, symbol, command: String
+        public init(id: String, title: String, symbol: String = "", command: String) {
+            self.id = id; self.title = title; self.symbol = symbol; self.command = command
+        }
+    }
+
+    /// Replaces this plugin's toolbar buttons (for every attached tab when `doc` is nil).
+    public func setToolbar(_ buttons: [ToolbarButton], doc: ZNotesDoc? = nil) throws {
+        let pool = StringPool()
+        let items = buttons.map { b -> ZnToolbarItem in
+            var i = ZnToolbarItem()
+            i.kind = ZN_TB_BUTTON.rawValue
+            i.id = pool.str(b.id)
+            i.title = pool.str(b.title)
+            i.symbol = pool.str(b.symbol)
+            i.command_id = pool.str(b.command)
+            return i
+        }
+        try withExtendedLifetime(pool) {
+            try items.withUnsafeBufferPointer { p in
+                let arr = ZnArray(ptr: UnsafeRawPointer(p.baseAddress), n: p.count, elem_size: MemoryLayout<ZnToolbarItem>.stride)
+                try ZNotesError.check(table.set_toolbar(me, doc?.handle ?? 0, arr))
+            }
+        }
+    }
+
+    public func settingBool(_ key: String) throws -> Bool {
+        var v = false
+        try withZnStr(key) { try ZNotesError.check(table.setting_bool(me, $0, &v)) }
+        return v
+    }
+
+    public func settingString(_ key: String) throws -> String {
+        var b = ZnBuf()
+        try withZnStr(key) { try ZNotesError.check(table.setting_string(me, $0, &b)) }
+        return takeString(b)
+    }
+}
+
+// MARK: Documents
+
+public struct ZNotesRange: Equatable, Hashable {
+    public var start: UInt32
+    public var length: UInt32
+    public init(start: UInt32, length: UInt32) { self.start = start; self.length = length }
+    var raw: ZnRange { ZnRange(start: start, len: length) }
+}
+
+public struct ZNotesDoc: Equatable, Hashable {
+    let host: ZNotesHost
+    public let handle: ZnDoc
+
+    public static func == (a: Self, b: Self) -> Bool { a.handle == b.handle }
+    public func hash(into h: inout Hasher) { h.combine(handle) }
+
+    public struct Info { public var length: UInt32; public var revision: UInt64; public var dirty: Bool; public var path: String? }
+
+    public func info() throws -> Info {
+        var i = ZnDocInfo()
+        i.struct_size = UInt32(MemoryLayout<ZnDocInfo>.size)
+        try ZNotesError.check(host.table.doc_info(host.me, handle, &i))
+        let path = host.takeString(i.path)
+        return Info(length: i.length, revision: i.rev, dirty: i.dirty, path: i.has_path ? path : nil)
+    }
+
+    public func text(_ range: ZNotesRange) throws -> String {
+        var b = ZnBuf()
+        try ZNotesError.check(host.table.doc_text(host.me, handle, range.raw, &b))
+        return host.takeString(b)
+    }
+
+    /// Every range of the selection (multi and block selections: one per piece).
+    public func selectionRanges() throws -> [ZNotesRange] {
+        var s = ZnSelection()
+        s.struct_size = UInt32(MemoryLayout<ZnSelection>.size)
+        try ZNotesError.check(host.table.get_selection(host.me, handle, &s))
+        defer { if let p = s.ranges.ptr { host.table.buf_free(UnsafeMutableRawPointer(mutating: p)) } }
+        guard let p = s.ranges.ptr else { return [] }
+        let stride = s.ranges.elem_size == 0 ? MemoryLayout<ZnRange>.stride : s.ranges.elem_size
+        return (0..<s.ranges.n).map { i in
+            let r = p.advanced(by: i * stride).loadUnaligned(as: ZnRange.self)
+            return ZNotesRange(start: r.start, length: r.len)
+        }
+    }
+
+    /// Atomic edits relative to `baseRevision`, one Undo step.
+    public func applyEdits(_ edits: [(ZNotesRange, String)], baseRevision: UInt64, undoName: String) throws {
+        let pool = StringPool()
+        let raw = edits.map { ZnEdit(range: $0.0.raw, text: pool.str($0.1)) }
+        try withExtendedLifetime(pool) {
+            try raw.withUnsafeBufferPointer { p in
+                let arr = ZnArray(ptr: UnsafeRawPointer(p.baseAddress), n: p.count, elem_size: MemoryLayout<ZnEdit>.stride)
+                try withZnStr(undoName) { try ZNotesError.check(host.table.apply_edits(host.me, handle, baseRevision, arr, $0)) }
+            }
+        }
+    }
+}
+
+// MARK: Events
+
+public enum ZNotesEvent {
+    case docAttached(ZNotesDoc)
+    case docDetached(ZNotesDoc)
+    case textChanged(ZNotesDoc, revision: UInt64, range: ZNotesRange, text: String)
+    case selectionChanged(ZNotesDoc)
+    case didSave(ZNotesDoc)
+    case activeDocChanged(ZNotesDoc?)
+    /// At most once per frame; ask `ZNotesDoc.visibleRange()`.
+    case scroll(ZNotesDoc)
+    case panelResized(ZNotesPanel, width: Double)
+    /// Shown or hidden: by the plugin, by the user, by another panel, or restored from the session.
+    case panelVisibility(ZNotesPanel, visible: Bool)
+    /// The handle is stale: drop your views of the panel.
+    case panelDestroyed(ZNotesPanel)
+    case settingsChanged(key: String)
+    case appWillTerminate
+    /// Types this kit does not know: ignore.
+    case other(UInt32)
+
+    init(_ e: ZnEvent, host: ZNotesHost) {
+        let doc = ZNotesDoc(host: host, handle: e.doc)
+        let panel = ZNotesPanel(doc: doc, handle: e.panel)
+        switch ZnEventType(rawValue: e.type) {
+        case ZN_EV_DOC_ATTACHED: self = .docAttached(doc)
+        case ZN_EV_DOC_DETACHED: self = .docDetached(doc)
+        case ZN_EV_TEXT_CHANGED:
+            self = .textChanged(doc, revision: e.rev, range: ZNotesRange(start: e.range.start, length: e.range.len), text: string(e.text))
+        case ZN_EV_SELECTION_CHANGED: self = .selectionChanged(doc)
+        case ZN_EV_DID_SAVE: self = .didSave(doc)
+        case ZN_EV_ACTIVE_DOC_CHANGED: self = .activeDocChanged(e.doc == 0 ? nil : doc)
+        case ZN_EV_SCROLL: self = .scroll(doc)
+        case ZN_EV_PANEL_RESIZED: self = .panelResized(panel, width: e.value)
+        case ZN_EV_PANEL_VISIBILITY: self = .panelVisibility(panel, visible: e.value != 0)
+        case ZN_EV_PANEL_DESTROYED: self = .panelDestroyed(panel)
+        case ZN_EV_SETTINGS_CHANGED: self = .settingsChanged(key: string(e.key))
+        case ZN_EV_APP_WILL_TERMINATE: self = .appWillTerminate
+        default: self = .other(e.type)
+        }
+    }
+}

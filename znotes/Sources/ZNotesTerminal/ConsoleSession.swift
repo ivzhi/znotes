@@ -1,0 +1,186 @@
+import AppKit
+import SwiftTerm
+import ZNotesCore
+
+/// The SwiftTerm view; marks itself so the window routes keys to it unfiltered.
+final class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
+    /// Called on the main thread when the selection appears, changes or disappears.
+    var onSelectionChange: (() -> Void)?
+
+    override func selectionChanged(source: Terminal) {
+        super.selectionChanged(source: source)
+        DispatchQueue.main.async { [weak self] in self?.onSelectionChange?() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyThemeColors()
+    }
+
+    /// Tabs in the background are not in the window and may miss an appearance change.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyThemeColors()
+    }
+
+    /// Colors of both themes; the view shows the one that matches its appearance.
+    var colors = ColorSettings() { didSet { applyThemeColors() } }
+    private var applied: ThemeColors?
+
+    /// Sets text, background and the ANSI palette; output that is already on screen is redrawn in the new colors.
+    func applyThemeColors() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let theme = dark ? colors.dark : colors.light
+        guard theme != applied else { return } // keep colors a program has set (OSC 4, 10, 11) while the theme stays
+        applied = theme
+        nativeForegroundColor = NSColor(theme.terminalText)
+        nativeBackgroundColor = NSColor(theme.terminalBackground)
+        installColors(theme.terminalAnsi.map { Color(red8: UInt16($0.red), green8: UInt16($0.green), blue8: UInt16($0.blue)) })
+    }
+}
+
+private extension NSColor {
+    convenience init(_ c: HexColor) {
+        self.init(srgbRed: CGFloat(c.red) / 255, green: CGFloat(c.green) / 255, blue: CGFloat(c.blue) / 255, alpha: 1)
+    }
+}
+
+/// One console tab: a shell on a PTY, its terminal view and the facts the app needs (cwd, busy, pid).
+final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
+    let view: ZConsoleView
+    private(set) var cwd: String
+    private(set) var oscTitle: String?
+    private(set) var shellName = "shell"
+    private(set) var shellPid: Int32 = 0
+    private(set) var startedAt: Double?
+    var exited = false
+    private var launchedAt = Date()
+    /// The shell could not be started or died at once: the tab stays open and shows why.
+    private(set) var failed = false
+
+    var onExit: ((ConsoleSession) -> Void)?
+    var onMetaChange: ((ConsoleSession) -> Void)?
+
+    init(cwd: String, settings: TerminalSettings, colors: ColorSettings = ColorSettings(), font: NSFont) {
+        self.cwd = cwd
+        let options = TerminalOptions(scrollback: settings.scrollbackLines)
+        view = ZConsoleView(frame: NSRect(x: 0, y: 0, width: 600, height: 200), font: font, options: options)
+        super.init()
+        view.processDelegate = self
+        view.optionAsMetaKey = settings.optionAsMeta // SwiftTerm defaults to true
+        view.colors = colors
+        ConsoleRegistry.shared.add(self)
+    }
+
+    var displayTitle: String { oscTitle ?? shellName }
+    var isAlive: Bool { !exited && ProcessProbe.isAlive(shellPid) }
+
+    /// The foreground process group of the PTY; equal to the shell's pid while the shell is idle.
+    var foregroundPid: Int32 {
+        guard !exited, view.process.childfd >= 0 else { return 0 }
+        let g = tcgetpgrp(view.process.childfd)
+        return g > 0 ? g : 0
+    }
+
+    var isBusy: Bool {
+        let fg = foregroundPid
+        return isAlive && fg > 0 && fg != shellPid
+    }
+
+    func start(settings: TerminalSettings, localeIdentifier: String, appVersion: String) {
+        launchedAt = Date()
+        let launch: ShellLaunch
+        do {
+            launch = try ShellResolver.resolve(settings: settings)
+        } catch ShellError.notExecutable(let path) {
+            fail("[znotes] не удалось запустить \(path): файл не найден или не исполняемый")
+            return
+        } catch {
+            fail("[znotes] не удалось запустить shell: \(error)")
+            return
+        }
+        shellName = (launch.executable as NSString).lastPathComponent
+        let parent = ProcessInfo.processInfo.environment
+        let env = ShellEnvironment.build(parent: parent, shellPath: ShellResolver.userShell(), localeIdentifier: localeIdentifier,
+                                         appVersion: appVersion, overrides: settings.env)
+        InheritedDescriptors.markCloseOnExec()
+        SignalDispositions.withDefaultsForChild {
+            view.startProcess(executable: launch.executable, args: launch.args, environment: env,
+                              execName: launch.execName, currentDirectory: cwd)
+        }
+        guard view.process.running else {
+            fail("[znotes] не удалось запустить \(launch.executable): forkpty завершился с ошибкой")
+            return
+        }
+        shellPid = view.process.shellPid
+        startedAt = Date().timeIntervalSince1970
+    }
+
+    private func fail(_ message: String) {
+        failed = true
+        exited = true
+        view.feed(text: message + "\r\n")
+        onMetaChange?(self)
+    }
+
+    func send(text: String) {
+        guard !exited else { return }
+        view.process.send(data: Array(text.utf8)[...])
+    }
+
+    /// Scrollback plus screen as text (rows wrapped at the terminal width stay separate lines), or only its last `rows` rows.
+    func text(lastRows: Int? = nil) -> String {
+        let all = String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self)
+        guard let n = lastRows else { return all }
+        return all.split(separator: "\n", omittingEmptySubsequences: false).suffix(n).joined(separator: "\n")
+    }
+
+    var text: String { text() }
+
+    /// Reads the shell's real current directory. Returns whether it changed.
+    @discardableResult
+    func refreshCwd() -> Bool {
+        guard !exited, let c = ProcessProbe.cwd(shellPid), c != cwd else { return false }
+        cwd = c
+        return true
+    }
+
+    /// Closes one tab like a quit does: SIGHUP to the shell and its foreground group, a 0.5 s grace period off the
+    /// main thread, then SIGKILL. (`LocalProcess.terminate()` alone sends SIGTERM, which interactive shells ignore, and
+    /// does not close the PTY while a read is pending.)
+    func close() {
+        guard !exited else { return }
+        onExit = nil
+        onMetaChange = nil
+        ConsoleRegistry.terminateAsync([self])
+    }
+
+    // MARK: LocalProcessTerminalViewDelegate
+
+    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
+
+    func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
+        oscTitle = title.isEmpty ? nil : title
+        refreshCwd()
+        onMetaChange?(self)
+    }
+
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+        refreshCwd()
+        onMetaChange?(self)
+    }
+
+    func processTerminated(source: TerminalView, exitCode: Int32?) {
+        guard !exited else { return }
+        exited = true
+        ConsoleRegistry.shared.remove(self)
+        let code = exitCode ?? 0
+        if code != 0, Date().timeIntervalSince(launchedAt) < 1 {
+            failed = true
+            view.feed(text: "\r\n[znotes] процесс завершился с кодом \(code)\r\n")
+            onMetaChange?(self)
+            return
+        }
+        onExit?(self)
+    }
+}

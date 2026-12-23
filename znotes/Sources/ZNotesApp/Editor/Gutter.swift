@@ -1,0 +1,125 @@
+import AppKit
+import ZNotesCore
+
+/// Draws spaces, tabs, line breaks, NBSP and other invisible characters on top of a paragraph's text.
+final class InvisiblesFlag {
+    var on = false
+    var lineEnding: LineEnding = .lf
+    var labelFont = NSFont.systemFont(ofSize: 9)
+    var labelWidth: CGFloat = 0
+
+    func configure(for font: NSFont) {
+        labelFont = .systemFont(ofSize: font.pointSize * 0.7, weight: .semibold)
+        labelWidth = ceil((LineEnding.crlf.displayName as NSString).size(withAttributes: [.font: labelFont]).width) + 4
+    }
+}
+
+final class InvisiblesLayoutFragment: NSTextLayoutFragment {
+    var flag: InvisiblesFlag?
+
+    override func draw(at point: CGPoint, in context: CGContext) {
+        super.draw(at: point, in: context)
+        guard let flag, flag.on, let paragraph = textElement as? NSTextParagraph else { return }
+        let str = paragraph.attributedString.string as NSString
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        for line in textLineFragments {
+            let r = line.characterRange
+            guard r.length > 0, NSMaxRange(r) <= str.length else { continue }
+            let font = (line.attributedString.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont)
+                ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+            let origin = line.typographicBounds.origin
+            for i in r.location..<NSMaxRange(r) {
+                guard let kind = Invisibles.kind(of: str.character(at: i)) else { continue }
+                let p = line.locationForCharacter(at: i)
+                let color = Invisibles.isSuspicious(kind) ? Theme.suspiciousInvisible : Theme.invisible
+                let symbolFont = kind == .lineBreak ? flag.labelFont : font
+                let attrs: [NSAttributedString.Key: Any] = [.font: symbolFont, .foregroundColor: color]
+                let sym = Invisibles.symbol(for: kind, lineEnding: flag.lineEnding) as NSString
+                let x = point.x + origin.x + p.x + (kind == .lineBreak ? 2 : 0)
+                // Baseline of the line: typographic origin + ascent.
+                let y = point.y + origin.y + line.glyphOrigin.y - symbolFont.ascender
+                if kind == .zeroWidth {
+                    color.setFill()
+                    NSRect(x: x - 0.75, y: point.y + origin.y, width: 1.5, height: line.typographicBounds.height).fill()
+                    continue
+                }
+                sym.draw(at: NSPoint(x: x, y: y), withAttributes: attrs)
+            }
+        }
+    }
+
+    // Symbols may stick out of a line ending; allow drawing a little beyond the text.
+    override var renderingSurfaceBounds: CGRect {
+        guard let flag, flag.on else { return super.renderingSurfaceBounds }
+        return super.renderingSurfaceBounds.insetBy(dx: -flag.labelWidth, dy: 0)
+    }
+}
+
+/// Line numbers next to the editor. Numbers come from the editor's `LineIndex`, so the gutter stays cheap in
+/// files with millions of lines; wrapped continuation lines get no number.
+final class LineNumberRuler: NSRulerView {
+    var lineIndex: LineIndex?
+    var font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    /// Same as the editor's background.
+    var background = NSColor.textBackgroundColor { didSet { needsDisplay = true } }
+    private var digits = 0
+
+    override init(scrollView: NSScrollView?, orientation: NSRulerView.Orientation) {
+        super.init(scrollView: scrollView, orientation: orientation)
+        ruleThickness = 40
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override var requiredThickness: CGFloat { ruleThickness }
+
+    func textDidChange() {
+        let d = String(lineIndex?.lineCount ?? 1).count
+        if d != digits { invalidateThickness() }
+        needsDisplay = true
+    }
+
+    func invalidateThickness() {
+        digits = String(lineIndex?.lineCount ?? 1).count
+        let w = ("8" as NSString).size(withAttributes: [.font: font]).width
+        let t = ceil(CGFloat(max(3, digits)) * w + 14)
+        if abs(t - ruleThickness) > 0.5 { ruleThickness = t }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        background.setFill()
+        bounds.fill()
+        NSColor.separatorColor.setFill()
+        NSRect(x: bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+        drawHashMarksAndLabels(in: dirtyRect)
+    }
+
+    override func drawHashMarksAndLabels(in rect: NSRect) {
+        guard let tv = clientView as? ZTextView, let lines = lineIndex, let tlm = tv.textLayoutManager,
+              let tcm = tlm.textContentManager else { return }
+        let visible = tv.visibleRect
+        let caretLine = lines.line(at: tv.selectedRange().location)
+        let start = tlm.textLayoutFragment(for: NSPoint(x: 0, y: visible.minY - tv.textContainerOrigin.y))?.rangeInElement.location
+            ?? tlm.documentRange.location
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
+        let current: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            let yView = frame.minY + tv.textContainerOrigin.y
+            if yView > visible.maxY { return false }
+            let offset = tcm.offset(from: tcm.documentRange.location, to: fragment.rangeInElement.location)
+            let line = lines.line(at: offset)
+            let label = "\(line + 1)" as NSString
+            let a = line == caretLine ? current : attrs
+            let size = label.size(withAttributes: a)
+            let firstLineHeight = fragment.textLineFragments.first?.typographicBounds.height ?? frame.height
+            let p = convert(NSPoint(x: 0, y: yView), from: tv)
+            label.draw(at: NSPoint(x: ruleThickness - 8 - size.width, y: p.y + (firstLineHeight - size.height) / 2), withAttributes: a)
+            return true
+        }
+    }
+}

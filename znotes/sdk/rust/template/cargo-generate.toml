@@ -1,0 +1,12 @@
+[template]
+cargo_generate_version = ">=0.18"
+
+[placeholders.plugin_id]
+type = "string"
+prompt = "Plugin id (reverse DNS, e.g. com.example.hello)"
+default = "com.example.{{crate_name}}"
+
+[placeholders.sdk_path]
+type = "string"
+prompt = "Path to znotes/sdk/rust/znotes-plugin (empty: use the git repository)"
+default = ""

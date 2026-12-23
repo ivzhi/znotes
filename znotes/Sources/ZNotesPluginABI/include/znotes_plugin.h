@@ -1,0 +1,336 @@
+/*
+ * znotes plugin ABI, version 1 — the single source of truth for the host (Swift), the Rust SDK (bindgen) and
+ * C/Swift plugins. Reference: docs/plugins/api.md.
+ *
+ * Rules (summary, details in api.md):
+ * - All text offsets are UTF-16 code units (NSString/NSRange). Text crosses the boundary as UTF-8 (ZnStr).
+ * - Strings and arrays passed into a call are borrowed for the duration of the call. Buffers the host returns
+ *   (ZnBuf, arrays inside out-structs) belong to the caller and are released with host->buf_free.
+ * - Every table and parameter struct starts with `struct_size`. Fields are only appended; a reader uses a field
+ *   only if `struct_size` covers it. Arrays are ZnArray {ptr, n, elem_size}: walk with `elem_size`, read only
+ *   fields inside min(elem_size, known size), treat missing fields as zero.
+ * - Unknown enum values (decoration kind, event type, ...) are ignored by the receiver.
+ * - Host functions must be called on the main thread, except log, report_error, post_to_main, has_capability
+ *   and buf_free.
+ * - Documents, panels and the plugin itself are opaque uint64 handles; a stale handle gives ZN_ERR_STALE.
+ *
+ * ABI v1 is a DRAFT until IVZH-7 (Markdown WYSIWYG) is merged: incompatible changes bump
+ * ZN_ABI_DRAFT_REVISION, and the host loads only plugins built for exactly its draft revision.
+ */
+#ifndef ZNOTES_PLUGIN_H
+#define ZNOTES_PLUGIN_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ZN_ABI_VERSION 1u
+#define ZN_ABI_DRAFT_REVISION 1u
+
+/* ---- Status codes ------------------------------------------------------------------------------------------ */
+
+typedef int32_t ZnStatus;
+enum {
+    ZN_OK = 0,
+    /* Returned by the host. A plugin may pass them back from on_command/on_event without being disabled. */
+    ZN_ERR_INVALID_ARG = -1,   /* NULL, struct_size/elem_size below the v1 minimum, unknown required enum, empty id */
+    ZN_ERR_INVALID_UTF8 = -2,  /* invalid UTF-8 in a ZnStr */
+    ZN_ERR_OUT_OF_RANGE = -3,  /* range outside the document or splitting a surrogate pair */
+    ZN_ERR_OVERLAP = -4,       /* edits of apply_edits overlap */
+    ZN_ERR_STALE = -5,         /* dead handle: plugin disabled, tab closed, panel destroyed */
+    ZN_ERR_STALE_REV = -6,     /* base_rev is not the current revision: re-read the text and retry */
+    ZN_ERR_WRONG_THREAD = -7,  /* called off the main thread */
+    ZN_ERR_TOO_LARGE = -8,     /* doc_state over 4 KB, string over a documented limit */
+    ZN_ERR_CONFLICT = -9,      /* duplicate command id */
+    ZN_ERR_UNSUPPORTED = -10,  /* capability not implemented by this host */
+    ZN_ERR_NOT_FOUND = -11,    /* unknown setting key, command id, toolbar item */
+    /* Returned by the plugin. */
+    ZN_ERR_PLUGIN = -100,      /* handled failure ("nothing to do"); the plugin stays enabled */
+    ZN_ERR_PANIC = -101        /* the plugin panicked; the host disables it without calling deinit */
+};
+
+/* ---- Basic types ------------------------------------------------------------------------------------------- */
+
+typedef uint64_t ZnPlugin; /* this plugin instance, given to init */
+typedef uint64_t ZnDoc;    /* a tab's document; 0 = none */
+typedef uint64_t ZnPanel;
+
+/* Borrowed UTF-8 string (not NUL-terminated). */
+typedef struct ZnStr {
+    const char *ptr;
+    size_t len;
+} ZnStr;
+
+/* Bytes owned by the receiver; release with host->buf_free(buf.ptr). */
+typedef struct ZnBuf {
+    uint8_t *ptr;
+    size_t len;
+} ZnBuf;
+
+/* Array of `n` elements, each `elem_size` bytes apart. */
+typedef struct ZnArray {
+    const void *ptr;
+    size_t n;
+    size_t elem_size;
+} ZnArray;
+
+/* UTF-16 range. */
+typedef struct ZnRange {
+    uint32_t start;
+    uint32_t len;
+} ZnRange;
+
+typedef enum ZnLogLevel { ZN_LOG_DEBUG = 0, ZN_LOG_INFO = 1, ZN_LOG_WARN = 2, ZN_LOG_ERROR = 3 } ZnLogLevel;
+
+/* ---- Documents, text, selection ---------------------------------------------------------------------------- */
+
+typedef struct ZnDocInfo {
+    uint32_t struct_size;
+    uint32_t length;   /* UTF-16 units */
+    uint64_t rev;      /* bumped on every text change */
+    bool dirty;
+    bool has_path;
+    ZnBuf path;        /* UTF-8 file path (empty for untitled), owned by the caller */
+} ZnDocInfo;
+
+/* Element of the ZnArray given to apply_edits. */
+typedef struct ZnEdit {
+    ZnRange range;     /* relative to the text of base_rev */
+    ZnStr text;        /* replacement, UTF-8 */
+} ZnEdit;
+
+typedef enum ZnSelectionKind { ZN_SEL_LINEAR = 0, ZN_SEL_MULTI = 1, ZN_SEL_BLOCK = 2 } ZnSelectionKind;
+
+/* Block (column) selection: lines and visual columns (tabs expanded with the editor's tab width, columns past a
+ * line end are virtual spaces). */
+typedef struct ZnBlockRect {
+    uint32_t anchor_line, anchor_vcol;
+    uint32_t head_line, head_vcol;
+} ZnBlockRect;
+
+typedef struct ZnSelection {
+    uint32_t struct_size;
+    uint32_t kind;     /* ZnSelectionKind */
+    ZnArray ranges;    /* of ZnRange; for BLOCK the real piece of every line. From get_selection: free ptr with buf_free */
+    ZnBlockRect block; /* valid for BLOCK */
+} ZnSelection;
+
+/* ---- Commands, toolbar ------------------------------------------------------------------------------------- */
+
+typedef struct ZnCommandDesc {
+    uint32_t struct_size;
+    uint32_t flags;    /* reserved, 0 */
+    ZnStr id;          /* unique within the plugin, e.g. "uppercase" */
+    ZnStr title_ru;
+    ZnStr title_en;    /* may be empty: title_ru is used */
+    ZnStr shortcut;    /* e.g. "ctrl+cmd+u", "cmd+shift+k"; empty = none */
+} ZnCommandDesc;
+
+typedef enum ZnToolbarKind {
+    ZN_TB_BUTTON = 0, ZN_TB_TOGGLE = 1, ZN_TB_DROPDOWN = 2, ZN_TB_SEPARATOR = 3
+} ZnToolbarKind;
+
+enum { ZN_TB_STATE_DISABLED = 1u << 0, ZN_TB_STATE_ON = 1u << 1 };
+
+/* Element of the ZnArray given to set_toolbar. */
+typedef struct ZnToolbarItem {
+    uint32_t kind;     /* ZnToolbarKind */
+    uint32_t state;    /* ZN_TB_STATE_* */
+    ZnStr id;
+    ZnStr title;       /* text, or tooltip when `symbol` is set */
+    ZnStr symbol;      /* SF Symbol name, optional */
+    ZnStr command_id;  /* run on click; a dropdown appends ":<option index>" */
+    ZnArray options;   /* DROPDOWN: array of ZnStr titles */
+} ZnToolbarItem;
+
+/* ---- Panels (capability "panels") -------------------------------------------------------------------------- */
+
+typedef enum ZnPanelKind { ZN_PANEL_SIDE = 0, ZN_PANEL_SPLIT = 1 } ZnPanelKind;
+typedef enum ZnEdge { ZN_EDGE_RIGHT = 0, ZN_EDGE_LEFT = 1 } ZnEdge;
+
+typedef struct ZnPanelDesc {
+    uint32_t struct_size;
+    uint32_t kind;     /* ZnPanelKind */
+    uint32_t edge;     /* ZnEdge */
+    uint32_t reserved;
+    double size;       /* width in points; 0 = host default (SIDE: last chosen in the window, SPLIT: half) */
+    ZnStr id;          /* stable id inside the plugin (session restore) */
+    ZnStr title;
+} ZnPanelDesc;
+
+/* ---- Decorations (implemented from PR C2; until then ZN_ERR_UNSUPPORTED) ---------------------------------- */
+
+typedef enum ZnDecorationKind {
+    ZN_DECO_STYLE = 0, ZN_DECO_HIDE = 1, ZN_DECO_BLOCK = 2, ZN_DECO_WIDGET = 3
+} ZnDecorationKind;
+
+enum { ZN_DECO_REVEAL_ON_CARET_LINE = 1u << 0 };
+
+enum {
+    ZN_STYLE_BOLD = 1u << 0, ZN_STYLE_ITALIC = 1u << 1, ZN_STYLE_MONO = 1u << 2,
+    ZN_STYLE_STRIKE = 1u << 3, ZN_STYLE_UNDERLINE = 1u << 4
+};
+
+typedef enum ZnWidgetKind {
+    ZN_WIDGET_CHECKBOX = 0, ZN_WIDGET_HRULE = 1, ZN_WIDGET_CUSTOM = 2,
+    ZN_WIDGET_IMAGE = 3,  /* reserved: capability "decorations.widget.image" (IVZH-7) */
+    ZN_WIDGET_TABLE = 4   /* reserved: capability "decorations.widget.table" (IVZH-7) */
+} ZnWidgetKind;
+
+enum { ZN_WIDGET_CHECKED = 1u << 0 };
+
+/* Theme colour tokens (0 = none). The host maps them to light/dark colours. */
+typedef enum ZnColorToken {
+    ZN_COLOR_NONE = 0, ZN_COLOR_TEXT = 1, ZN_COLOR_SECONDARY = 2, ZN_COLOR_ACCENT = 3, ZN_COLOR_LINK = 4,
+    ZN_COLOR_CODE_BG = 5, ZN_COLOR_QUOTE_BAR = 6, ZN_COLOR_HIGHLIGHT = 7, ZN_COLOR_WARNING = 8, ZN_COLOR_ERROR = 9
+} ZnColorToken;
+
+/* Element of the ZnArray given to set_decorations. Fields are read by `kind`. */
+typedef struct ZnDecoration {
+    uint64_t deco_id;      /* unique within the layer; given to create_widget_view and WIDGET events */
+    ZnRange range;
+    uint32_t kind;         /* ZnDecorationKind */
+    uint32_t flags;        /* ZN_DECO_* */
+    uint32_t style_flags;  /* ZN_STYLE_* (STYLE) */
+    float font_scale;      /* STYLE: font size multiplier, 0 = 1 */
+    uint32_t fg_token;     /* STYLE */
+    uint32_t bg_token;     /* STYLE, BLOCK */
+    uint32_t bar_token;    /* BLOCK */
+    uint32_t widget_kind;  /* ZnWidgetKind (WIDGET) */
+    uint32_t widget_flags; /* ZN_WIDGET_* */
+    float widget_width;    /* hint in points (CUSTOM); the host lays out the real rectangle */
+    const void *widget_data; /* reserved for IMAGE/TABLE */
+} ZnDecoration;
+
+/* ---- Events ------------------------------------------------------------------------------------------------ */
+
+typedef enum ZnEventType {
+    ZN_EV_DOC_ATTACHED = 1,      /* doc */
+    ZN_EV_DOC_DETACHED = 2,      /* doc (tab closed or plugin detached from it) */
+    ZN_EV_TEXT_CHANGED = 3,      /* doc, rev, range (before the edit), text (inserted) */
+    ZN_EV_SELECTION_CHANGED = 4, /* doc; coalesced to one per runloop turn */
+    ZN_EV_DID_SAVE = 5,          /* doc */
+    ZN_EV_ACTIVE_DOC_CHANGED = 6,/* doc (0 when no tab is active) */
+    ZN_EV_SCROLL = 7,            /* doc; the visible part moved or changed size; at most once per frame */
+    ZN_EV_SETTINGS_CHANGED = 8,  /* key (empty = several) */
+    ZN_EV_PANEL_RESIZED = 9,     /* doc, panel, value */
+    ZN_EV_PANEL_VISIBILITY = 10, /* doc, panel, value (0/1) */
+    ZN_EV_PANEL_DESTROYED = 11,  /* doc, panel */
+    ZN_EV_WIDGET = 12,           /* doc, deco_id, value (action), text (payload) */
+    ZN_EV_APP_WILL_TERMINATE = 13
+} ZnEventType;
+
+typedef struct ZnEvent {
+    uint32_t struct_size;
+    uint32_t type;   /* ZnEventType; unknown types must be ignored */
+    ZnDoc doc;
+    uint64_t rev;
+    ZnRange range;
+    ZnStr text;
+    ZnPanel panel;
+    uint64_t deco_id;
+    double value;
+    ZnStr key;
+} ZnEvent;
+
+/* ---- Host table -------------------------------------------------------------------------------------------- */
+
+typedef struct ZnHostApiV1 {
+    uint32_t struct_size;
+    uint32_t api_version;     /* ZN_ABI_VERSION */
+    uint32_t draft_revision;  /* ZN_ABI_DRAFT_REVISION */
+    uint32_t reserved;
+
+    /* Service (any thread). */
+    void (*log)(ZnPlugin self, uint32_t level, ZnStr msg);
+    /* Disables the plugin after the current call returns (deinit is called) and shows `msg` to the user. */
+    void (*report_error)(ZnPlugin self, ZnStr msg);
+    /* Runs fn(data) on the main thread. If the plugin is disabled first, drop_fn(data) runs instead (may be NULL). */
+    ZnStatus (*post_to_main)(ZnPlugin self, void (*fn)(void *data), void *data, void (*drop_fn)(void *data));
+    bool (*has_capability)(ZnStr name);
+    void (*buf_free)(void *ptr);
+
+    /* Documents. */
+    ZnStatus (*active_doc)(ZnPlugin self, ZnDoc *out);
+    ZnStatus (*doc_info)(ZnPlugin self, ZnDoc doc, ZnDocInfo *out);
+    ZnStatus (*doc_text)(ZnPlugin self, ZnDoc doc, ZnRange range, ZnBuf *out);
+    /* Atomic, one Undo step; see api.md for overlap, ordering and error rules. */
+    ZnStatus (*apply_edits)(ZnPlugin self, ZnDoc doc, uint64_t base_rev, ZnArray edits, ZnStr undo_name);
+    ZnStatus (*get_selection)(ZnPlugin self, ZnDoc doc, ZnSelection *out);
+    ZnStatus (*set_selection)(ZnPlugin self, ZnDoc doc, const ZnSelection *sel);
+    /* Per-tab plugin state (≤ 4 KB), kept in the session. */
+    ZnStatus (*doc_state_get)(ZnPlugin self, ZnDoc doc, ZnBuf *out);
+    ZnStatus (*doc_state_set)(ZnPlugin self, ZnDoc doc, ZnStr bytes);
+
+    /* Commands (menu "Plugins › <plugin>", shortcuts) and the toolbar above the editor.
+     * register_command: a shortcut taken by znotes or another plugin is dropped and the call still returns ZN_OK;
+     * a malformed shortcut is ZN_ERR_INVALID_ARG, a duplicate id ZN_ERR_CONFLICT. */
+    ZnStatus (*register_command)(ZnPlugin self, const ZnCommandDesc *desc);
+    ZnStatus (*unregister_command)(ZnPlugin self, ZnStr id);
+    /* doc = 0: for every tab the plugin is attached to. Replaces the plugin's items. */
+    ZnStatus (*set_toolbar)(ZnPlugin self, ZnDoc doc, ZnArray items);
+    ZnStatus (*set_toolbar_item_state)(ZnPlugin self, ZnDoc doc, ZnStr item_id, uint32_t state);
+
+    /* Scrolling. */
+    ZnStatus (*visible_range)(ZnPlugin self, ZnDoc doc, ZnRange *out);
+    ZnStatus (*scroll_to)(ZnPlugin self, ZnDoc doc, uint32_t offset, uint32_t align /* 0 top, 1 center */);
+
+    /* Panels: NSView container owned by the host (+0); the plugin only adds/removes subviews. A new panel is hidden
+     * unless the session remembers it as visible; a tab shows one panel at a time. Rules: api.md, "Panels". */
+    ZnStatus (*panel_create)(ZnPlugin self, ZnDoc doc, const ZnPanelDesc *desc, ZnPanel *out);
+    void *(*panel_native_view)(ZnPlugin self, ZnPanel panel);
+    ZnStatus (*panel_set_visible)(ZnPlugin self, ZnPanel panel, bool visible);
+    ZnStatus (*panel_destroy)(ZnPlugin self, ZnPanel panel);
+
+    /* Decorations: `layer` is replaced atomically; a layer older than the document's `rev` is dropped. */
+    ZnStatus (*set_decorations)(ZnPlugin self, ZnDoc doc, uint64_t rev, uint32_t layer, ZnArray decorations);
+    ZnStatus (*clear_decorations)(ZnPlugin self, ZnDoc doc, uint32_t layer);
+
+    /* Settings declared in plugin.json (user value or the manifest default). */
+    ZnStatus (*setting_bool)(ZnPlugin self, ZnStr key, bool *out);
+    ZnStatus (*setting_int)(ZnPlugin self, ZnStr key, int64_t *out);
+    ZnStatus (*setting_double)(ZnPlugin self, ZnStr key, double *out);
+    ZnStatus (*setting_string)(ZnPlugin self, ZnStr key, ZnBuf *out);
+} ZnHostApiV1;
+
+/* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */
+
+typedef struct ZnPluginApiV1 {
+    /* In: capacity of the host's struct. Out: size of the plugin's struct (≤ capacity is written). */
+    uint32_t struct_size;
+    uint32_t reserved;
+    void *ctx;
+    ZnStatus (*init)(void *ctx, ZnPlugin self);
+    void (*deinit)(void *ctx);
+    ZnStatus (*on_event)(void *ctx, const ZnEvent *event);
+    ZnStatus (*on_command)(void *ctx, ZnStr command_id, ZnDoc doc);
+    /* Optional (NULL): views for ZN_WIDGET_CUSTOM. Returns an NSView* retained (+1); the host owns it. */
+    void *(*create_widget_view)(void *ctx, ZnDoc doc, uint64_t deco_id);
+    /* Optional: called before the host releases a widget view; the plugin unsubscribes but does not release it. */
+    void (*will_release_widget_view)(void *ctx, void *view);
+} ZnPluginApiV1;
+
+/* Smallest plugin table the v1 host accepts: everything up to and including on_command. */
+#define ZN_PLUGIN_API_V1_MIN_SIZE (offsetof(ZnPluginApiV1, on_command) + sizeof(void *))
+/* Smallest elements accepted in arrays. */
+#define ZN_EDIT_MIN_SIZE sizeof(ZnEdit)
+#define ZN_RANGE_MIN_SIZE sizeof(ZnRange)
+#define ZN_TOOLBAR_ITEM_MIN_SIZE (offsetof(ZnToolbarItem, command_id) + sizeof(ZnStr))
+#define ZN_DECORATION_MIN_SIZE (offsetof(ZnDecoration, bar_token) + sizeof(uint32_t))
+#define ZN_DOC_STATE_MAX 4096
+
+/* ---- Symbols a plugin exports ------------------------------------------------------------------------------ */
+
+typedef uint32_t (*ZnAbiVersionFn)(void);       /* "znotes_plugin_abi_version": returns ZN_ABI_VERSION */
+typedef uint32_t (*ZnAbiDraftRevisionFn)(void); /* "znotes_plugin_abi_draft_revision": ZN_ABI_DRAFT_REVISION */
+typedef ZnStatus (*ZnEntryV1Fn)(const ZnHostApiV1 *host, ZnPluginApiV1 *out); /* "znotes_plugin_entry_v1" */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZNOTES_PLUGIN_H */

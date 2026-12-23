@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["znotes-plugin", "examples/uppercase"]
+exclude = ["template"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.77"
+license = "MIT"
+
+# Plugins must unwind: a panic is caught at the ABI boundary and reported (see docs/plugins/rust-sdk.md).
+[profile.release]
+panic = "unwind"

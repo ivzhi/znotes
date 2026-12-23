@@ -1,0 +1,675 @@
+import AppKit
+import ZNotesCore
+
+/// Editing options the text view needs; kept in sync with `AppSettings` by the editor controller.
+struct EditorOptions {
+    var tabWidth = 4
+    var indent: IndentStyle = .spaces(4)
+    /// Known language of the file (Enter after an opening bracket indents).
+    var language: SyntaxLanguage?
+    var highlightCurrentLine = true
+}
+
+/// Pasteboard marker: the string on the pasteboard was copied from a block selection.
+extension NSPasteboard.PasteboardType {
+    static let znotesBlock = NSPasteboard.PasteboardType("org.znotes.block-selection")
+}
+
+/// Plain-text NSTextView on TextKit 2 with block (column) selection, multiple carets, line commands and
+/// one-step-undo batch edits. Everything else (typing, IME, plain selection) is stock NSTextView.
+final class ZTextView: NSTextView {
+    /// Files dropped onto the editor open as tabs instead of being inserted as text.
+    var onDropFiles: (([URL]) -> Void)?
+    /// Called when the block selection or the extra carets change (status bar, redraw).
+    var onMultiSelectionChange: (() -> Void)?
+
+    var lineIndex = LineIndex()
+    /// Clipboard used by copy/cut/paste (tests use a private pasteboard).
+    var pasteboard = NSPasteboard.general
+    var options = EditorOptions() { didSet { needsDisplay = true } }
+
+    /// Extra scrollable space after the longest line when wrapping is off.
+    var lineEndingMargin: CGFloat = 0
+
+    var viewportWidth: CGFloat = 0
+
+    override func layout() {
+        super.layout()
+        updateViewportWidth()
+    }
+
+    func updateViewportWidth() {
+        guard isHorizontallyResizable, let manager = textLayoutManager,
+            let viewport = manager.textViewportLayoutController.viewportRange
+        else { return }
+        // Only inspect fragments TextKit already laid out for this viewport.
+        var right: CGFloat = 0
+        manager.enumerateTextLayoutFragments(from: viewport.location) { fragment in
+            guard fragment.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending else {
+                return false
+            }
+            right = max(right, fragment.layoutFragmentFrame.maxX)
+            return true
+        }
+        // Grow in small steps so typing into the widest line does not resize the view per key.
+        let required = textContainerInset.width + right + lineEndingMargin
+        let available = enclosingScrollView?.contentSize.width ?? frame.width
+        viewportWidth = required > available ? ceil(required / 64) * 64 : 0
+        if viewportWidth > frame.width {
+            super.setFrameSize(NSSize(width: viewportWidth, height: frame.height))
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        var size = newSize
+        if isHorizontallyResizable { size.width = max(size.width, viewportWidth) }
+        if lineEndingMargin > 0, isHorizontallyResizable, let manager = textLayoutManager {
+            // Derive the minimum from the text, never from a previously padded frame.
+            let width = manager.usageBoundsForTextContainer.maxX + textContainerInset.width
+            size.width = max(size.width, ceil(width + lineEndingMargin))
+        }
+        super.setFrameSize(size)
+    }
+
+    /// Active rectangular selection, if any. While it is set the native selection is a caret at its head.
+    private(set) var block: BlockSelection?
+    /// Additional carets/selections added with ⌘+click (the native selection is the primary one).
+    private(set) var extraRanges: [NSRange] = []
+    private var changingSelectionInternally = false
+
+    var hasMultiSelection: Bool { block != nil || !extraRanges.isEmpty }
+
+    /// The live backing string. `string` would bridge (and copy) the whole text on every call.
+    var text: NSMutableString { textStorage!.mutableString }
+
+    private var columns: Columns { Columns(tabWidth: options.tabWidth) }
+    private var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns) }
+    private var lineOps: LineOperations { LineOperations(text: text, lines: lineIndex) }
+    private var autoIndent: AutoIndent {
+        AutoIndent(text: text, lines: lineIndex, style: options.indent, tabWidth: options.tabWidth, language: options.language)
+    }
+
+    // MARK: Drag and drop of files
+
+    private func fileURLs(_ info: NSDraggingInfo) -> [URL] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                                                       options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return urls ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        fileURLs(sender).isEmpty ? super.draggingEntered(sender) : .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        fileURLs(sender).isEmpty ? super.draggingUpdated(sender) : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = fileURLs(sender)
+        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        onDropFiles?(urls)
+        return true
+    }
+
+    // MARK: Batch edits
+
+    /// Applies non-overlapping edits as one undoable change and selects `selection` afterwards.
+    @discardableResult
+    func apply(_ edits: [TextEdit], selection: [NSRange]? = nil, actionName: String? = nil) -> Bool {
+        let sorted = edits.sorted { $0.range.location < $1.range.location }
+        guard !sorted.isEmpty, let storage = textStorage else { return false }
+        breakUndoCoalescing()
+        undoManager?.beginUndoGrouping()
+        defer { undoManager?.endUndoGrouping() }
+        guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.range) },
+                               replacementStrings: sorted.map(\.replacement)) else { return false }
+        let attrs = typingAttributes
+        storage.beginEditing()
+        for e in sorted.reversed() {
+            storage.replaceCharacters(in: e.range, with: NSAttributedString(string: e.replacement, attributes: attrs))
+        }
+        storage.endEditing()
+        didChangeText()
+        breakUndoCoalescing()
+        if let actionName { undoManager?.setActionName(actionName) }
+        if let selection, !selection.isEmpty {
+            internalSelection(selection.map { NSValue(range: $0) })
+            scrollRangeToVisible(selection[0])
+        }
+        return true
+    }
+
+    private func internalSelection(_ ranges: [NSValue]) {
+        changingSelectionInternally = true
+        selectedRanges = ranges
+        changingSelectionInternally = false
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        if !changingSelectionInternally, hasMultiSelection {
+            block = nil
+            extraRanges = []
+            multiSelectionChanged()
+        }
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    private func multiSelectionChanged() {
+        needsDisplay = true
+        onMultiSelectionChange?()
+    }
+
+    // MARK: Block selection
+
+    /// Line and visual column of a character location.
+    func lineColumn(of location: Int) -> (line: Int, column: Int) {
+        let line = lineIndex.line(at: location)
+        return (line, columns.column(of: location, lineStart: lineIndex.start(ofLine: line), in: text))
+    }
+
+    func setBlock(_ b: BlockSelection?) {
+        block = b
+        extraRanges = []
+        if let b {
+            let r = lineIndex.contentRange(ofLine: min(b.headLine, lineIndex.lineCount - 1))
+            let loc = columns.location(forColumn: b.headColumn, lineStart: r.location, lineEnd: NSMaxRange(r), in: text).location
+            internalSelection([NSValue(range: NSRange(location: loc, length: 0))])
+            scrollRangeToVisible(NSRange(location: loc, length: 0))
+        }
+        multiSelectionChanged()
+    }
+
+    /// Block selection text (rows joined by "\n").
+    var blockText: String? { block.map { blockEditor.copyText($0) } }
+
+    /// The real piece of every line covered by the block (plugins).
+    var blockSegments: [NSRange] { block.map { blockEditor.segments($0).map(\.range) } ?? [] }
+
+    /// Primary selection plus extra carets, as plugins see them.
+    var allSelectionRanges: [NSRange] { [selectedRange()] + extraRanges }
+
+    /// Sets several selections at once (the first is the primary one).
+    func setSelections(_ ranges: [NSRange]) {
+        guard let first = ranges.first else { return }
+        block = nil
+        internalSelection([NSValue(range: first)])
+        extraRanges = Array(ranges.dropFirst())
+        multiSelectionChanged()
+        scrollRangeToVisible(first)
+    }
+
+    /// Number of characters covered by the block, for the status bar.
+    var blockCharacterCount: Int { block.map { blockEditor.segments($0).reduce(0) { $0 + $1.range.length } } ?? 0 }
+
+    private func applyBlock(_ result: (edits: [TextEdit], selection: BlockSelection), actionName: String) {
+        if !result.edits.isEmpty { apply(result.edits, actionName: actionName) }
+        setBlock(result.selection)
+    }
+
+    private func applyCarets(_ result: (edits: [TextEdit], carets: [Int]), actionName: String) {
+        guard !result.edits.isEmpty else { return }
+        let ranges = result.carets.map { NSRange(location: $0, length: 0) }
+        apply(result.edits, selection: [ranges[0]], actionName: actionName)
+        extraRanges = Array(ranges.dropFirst())
+        multiSelectionChanged()
+    }
+
+    /// Primary plus extra selections, for multi-caret editing.
+    private var allRanges: [NSRange] { [selectedRange()] + extraRanges }
+
+    /// Point → (line, visual column), counting virtual columns past the end of the line.
+    private func blockPosition(at viewPoint: NSPoint) -> (line: Int, column: Int) {
+        let idx = characterIndexForInsertion(at: viewPoint)
+        let line = lineIndex.line(at: min(idx, text.length))
+        let content = lineIndex.contentRange(ofLine: line)
+        let loc = min(idx, NSMaxRange(content))
+        var col = columns.column(of: loc, lineStart: content.location, in: text)
+        if loc == NSMaxRange(content), let end = caretRect(at: loc) {
+            let extra = (viewPoint.x - end.minX) / spaceWidth
+            if extra > 0.5 { col += Int(extra.rounded()) }
+        }
+        return (line, col)
+    }
+
+    var spaceWidth: CGFloat {
+        let f = font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        return max(1, (" " as NSString).size(withAttributes: [.font: f]).width)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let point = convert(event.locationInWindow, from: nil)
+        if flags == .option || flags == [.option, .shift] {
+            window?.makeFirstResponder(self)
+            trackBlockSelection(from: event, start: point, extend: flags.contains(.shift))
+            return
+        }
+        if flags == .command, event.clickCount == 1 {
+            window?.makeFirstResponder(self)
+            addCaret(at: characterIndexForInsertion(at: point))
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    private func trackBlockSelection(from event: NSEvent, start: NSPoint, extend: Bool) {
+        var anchor = blockPosition(at: start)
+        if extend {
+            if let b = block { anchor = (b.anchorLine, b.anchorColumn) } else { anchor = lineColumn(of: selectedRange().location) }
+        }
+        var head = blockPosition(at: start)
+        setBlock(BlockSelection(anchorLine: anchor.line, anchorColumn: anchor.column, headLine: head.line, headColumn: head.column))
+        while let e = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if e.type == .leftMouseUp { break }
+            autoscroll(with: e)
+            head = blockPosition(at: convert(e.locationInWindow, from: nil))
+            setBlock(BlockSelection(anchorLine: anchor.line, anchorColumn: anchor.column, headLine: head.line, headColumn: head.column))
+        }
+        // A plain ⌥-click without dragging is just a caret.
+        if let b = block, b.lines.count == 1, b.width == 0 {
+            let r = lineIndex.contentRange(ofLine: b.headLine)
+            let p = columns.location(forColumn: b.headColumn, lineStart: r.location, lineEnd: NSMaxRange(r), in: text)
+            if p.virtual == 0 {
+                block = nil
+                multiSelectionChanged()
+                setSelectedRange(NSRange(location: p.location, length: 0))
+            }
+        }
+    }
+
+    /// ⌘+click: adds a caret, or removes it if there already is one there.
+    func addCaret(at location: Int) {
+        let loc = min(max(0, location), text.length)
+        if let b = block {
+            // Turn the block into carets first.
+            let segs = blockEditor.segments(b)
+            block = nil
+            internalSelection([NSValue(range: segs.first?.range ?? selectedRange())])
+            extraRanges = segs.dropFirst().map(\.range)
+        }
+        if let i = extraRanges.firstIndex(where: { NSLocationInRange(loc, $0) || $0.location == loc }) {
+            extraRanges.remove(at: i)
+        } else if NSLocationInRange(loc, selectedRange()) || selectedRange().location == loc {
+            guard let first = extraRanges.first else { return }
+            extraRanges.removeFirst()
+            internalSelection([NSValue(range: first)])
+        } else {
+            extraRanges.append(NSRange(location: loc, length: 0))
+        }
+        multiSelectionChanged()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if flags == [.option, .shift], let key = event.specialKey,
+           [.upArrow, .downArrow, .leftArrow, .rightArrow].contains(key) {
+            extendBlock(key)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    /// ⌥⇧ + arrows: grows or shrinks the block from the keyboard (starting at the caret).
+    private func extendBlock(_ key: NSEvent.SpecialKey) {
+        var b = block ?? {
+            let a = lineColumn(of: selectedRange().location)
+            return BlockSelection(anchorLine: a.line, anchorColumn: a.column, headLine: a.line, headColumn: a.column)
+        }()
+        switch key {
+        case .upArrow: b.headLine = max(0, b.headLine - 1)
+        case .downArrow: b.headLine = min(lineIndex.lineCount - 1, b.headLine + 1)
+        case .leftArrow: b.headColumn = max(0, b.headColumn - 1)
+        default: b.headColumn += 1
+        }
+        setBlock(b)
+    }
+
+    // MARK: Typing and deleting
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let s = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        if hasMultiSelection, !hasMarkedText(), replacementRange.location == NSNotFound, !s.contains("\n") {
+            if let b = block {
+                applyBlock(blockEditor.type(s, into: b), actionName: L("Ввод", "Typing"))
+            } else {
+                applyCarets(MultiCursor.type(s, ranges: allRanges), actionName: L("Ввод", "Typing"))
+            }
+            return
+        }
+        if hasMultiSelection { collapseMultiSelection() }
+        // A closing bracket typed first on a line takes one indent level off (FR-8).
+        if !hasMarkedText(), replacementRange.location == NSNotFound || replacementRange == selectedRange(),
+           selectedRange().length == 0,
+           let blanks = autoIndent.dedentForClosingBracket(s, caret: selectedRange().location) {
+            apply([TextEdit(blanks, s)], selection: [NSRange(location: blanks.location + (s as NSString).length, length: 0)],
+                  actionName: L("Ввод", "Typing"))
+            return
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    /// Enter: keeps the indent of the line, adds a level after an opening bracket, works at every caret (FR-5, 6, 9).
+    override func insertNewline(_ sender: Any?) {
+        if hasMarkedText() { super.insertNewline(sender); return }
+        if block != nil { collapseMultiSelection() }
+        if !extraRanges.isEmpty {
+            let indent = autoIndent
+            var edits: [TextEdit] = []
+            var carets: [Int] = []
+            var shift = 0
+            for r in MultiCursor.normalize(allRanges) {
+                let ins = indent.newline(replacing: r)
+                edits.append(ins.edit)
+                carets.append(r.location + shift + ins.caretOffset)
+                shift += ins.edit.delta
+            }
+            applyCarets((edits, carets), actionName: L("Ввод", "Typing"))
+            return
+        }
+        let sel = selectedRange()
+        let ins = autoIndent.newline(replacing: sel)
+        if ins.caretOffset == (ins.edit.replacement as NSString).length {
+            insertText(ins.edit.replacement, replacementRange: sel)
+        } else {
+            apply([ins.edit], selection: [NSRange(location: sel.location + ins.caretOffset, length: 0)], actionName: L("Ввод", "Typing"))
+        }
+    }
+
+    /// Replaces the blanks at the start of every line with `target`, as one undo step (FR-10).
+    @discardableResult
+    func convertIndentation(to target: IndentStyle) -> Bool {
+        let unitWidth = options.indent.spaceCount ?? options.tabWidth
+        let edits = autoIndent.convertLeadingBlanks(to: target, unitWidth: unitWidth)
+        guard !edits.isEmpty else { return false }
+        collapseMultiSelection()
+        return apply(edits, actionName: L("Отступы", "Indentation"))
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        if let b = block { applyBlock(blockEditor.deleteBackward(b), actionName: L("Удаление", "Delete")); return }
+        if !extraRanges.isEmpty { applyCarets(MultiCursor.deleteBackward(ranges: allRanges, in: text), actionName: L("Удаление", "Delete")); return }
+        // Backspace in the spaces at the start of a line goes back one indent level (FR-7).
+        let sel = selectedRange()
+        if sel.length == 0, !hasMarkedText(), let e = autoIndent.backspace(caret: sel.location) {
+            apply([e], selection: [NSRange(location: e.range.location, length: 0)], actionName: L("Удаление", "Delete"))
+            return
+        }
+        super.deleteBackward(sender)
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if let b = block { applyBlock(blockEditor.deleteForward(b), actionName: L("Удаление", "Delete")); return }
+        if !extraRanges.isEmpty { applyCarets(MultiCursor.deleteForward(ranges: allRanges, in: text), actionName: L("Удаление", "Delete")); return }
+        super.deleteForward(sender)
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if hasMultiSelection { insertText(tabText(atColumn: block?.startColumn ?? 0), replacementRange: NSRange(location: NSNotFound, length: 0)); return }
+        let sel = selectedRange()
+        if sel.length > 0, lineOps.lineSpan(sel).count > 1 || lineOps.coversWholeLines(sel) { indentLines(sender); return }
+        let col = lineColumn(of: sel.location).column
+        insertText(tabText(atColumn: col), replacementRange: sel)
+    }
+
+    override func insertBacktab(_ sender: Any?) { outdentLines(sender) }
+
+    /// A tab, or spaces up to the next indent level.
+    private func tabText(atColumn col: Int) -> String { options.indent.tabInsertion(atColumn: col) }
+
+    func collapseMultiSelection() {
+        guard hasMultiSelection else { return }
+        block = nil
+        extraRanges = []
+        multiSelectionChanged()
+    }
+
+    override func doCommand(by selector: Selector) {
+        if hasMultiSelection {
+            if selector == #selector(cancelOperation(_:)) { collapseMultiSelection(); return }
+            let name = NSStringFromSelector(selector)
+            // Enter keeps the extra carets (FR-9); insertNewline: handles them itself.
+            if name.hasPrefix("move") || name.hasPrefix("scroll") || name.hasPrefix("page") {
+                collapseMultiSelection()
+            }
+        }
+        super.doCommand(by: selector)
+    }
+
+    // MARK: Clipboard
+
+    override func copy(_ sender: Any?) {
+        if let t = blockText {
+            let pb = pasteboard
+            pb.clearContents()
+            pb.declareTypes([.string, .znotesBlock], owner: nil)
+            pb.setString(t, forType: .string)
+            pb.setString("1", forType: .znotesBlock)
+            return
+        }
+        if !extraRanges.isEmpty {
+            let parts = MultiCursor.normalize(allRanges).map { text.substring(with: $0) }
+            pasteboard.clearContents()
+            pasteboard.setString(parts.joined(separator: "\n"), forType: .string)
+            return
+        }
+        super.copy(sender)
+    }
+
+    override func cut(_ sender: Any?) {
+        if hasMultiSelection {
+            copy(sender)
+            if block != nil, block!.width > 0 { deleteBackward(sender) }
+            else if !extraRanges.isEmpty { applyCarets(MultiCursor.type("", ranges: allRanges.filter { $0.length > 0 }), actionName: L("Вырезать", "Cut")) }
+            return
+        }
+        super.cut(sender)
+    }
+
+    override func paste(_ sender: Any?) { pastePlain(sender) }
+
+    override func pasteAsPlainText(_ sender: Any?) { pastePlain(sender) }
+
+    override func pasteAsRichText(_ sender: Any?) { pastePlain(sender) }
+
+    private func pastePlain(_ sender: Any?) {
+        let pb = pasteboard
+        guard let s = pb.string(forType: .string) else { return }
+        let clip = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        if let b = block {
+            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste"))
+            return
+        }
+        if !extraRanges.isEmpty {
+            let ranges = MultiCursor.normalize(allRanges)
+            var pieces = clip.components(separatedBy: "\n")
+            if pieces.count > 1, pieces.last == "" { pieces.removeLast() }
+            if pieces.count == ranges.count {
+                // One line per caret.
+                var edits: [TextEdit] = []
+                var carets: [Int] = []
+                var shift = 0
+                for (r, p) in zip(ranges, pieces) {
+                    edits.append(TextEdit(r, p))
+                    let n = (p as NSString).length
+                    carets.append(r.location + shift + n)
+                    shift += n - r.length
+                }
+                applyCarets((edits, carets), actionName: L("Вставка", "Paste"))
+            } else {
+                applyCarets(MultiCursor.type(clip, ranges: ranges), actionName: L("Вставка", "Paste"))
+            }
+            return
+        }
+        // Text copied from a block goes back in as a block at the caret.
+        if pb.types?.contains(.znotesBlock) == true, clip.contains("\n"), selectedRange().length == 0 {
+            let lc = lineColumn(of: selectedRange().location)
+            let b = BlockSelection(lines: lc.line...lc.line, column: lc.column)
+            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste"))
+            collapseMultiSelection()
+            return
+        }
+        insertText(clip, replacementRange: selectedRange())
+    }
+
+    override func selectAll(_ sender: Any?) {
+        collapseMultiSelection()
+        super.selectAll(sender)
+    }
+
+    // MARK: Line commands
+
+    private func applyLineOp(_ r: LineOperations.Result?, _ name: String) {
+        guard let r else { NSSound.beep(); return }
+        collapseMultiSelection()
+        apply([r.edit], selection: [r.selection], actionName: name)
+    }
+
+    @objc func duplicateLine(_ sender: Any?) {
+        let sel = selectedRange()
+        // With a selection inside one line, duplicate just the selection (like Notepad++).
+        if sel.length > 0, lineOps.lineSpan(sel).count == 1, !text.substring(with: sel).contains("\n") {
+            let s = text.substring(with: sel)
+            apply([TextEdit(NSRange(location: NSMaxRange(sel), length: 0), s)],
+                  selection: [NSRange(location: NSMaxRange(sel), length: sel.length)], actionName: L("Дублировать", "Duplicate"))
+            return
+        }
+        applyLineOp(lineOps.duplicate(sel), L("Дублировать строку", "Duplicate Line"))
+    }
+
+    @objc func deleteLine(_ sender: Any?) { applyLineOp(lineOps.delete(selectedRange()), L("Удалить строку", "Delete Line")) }
+    @objc func moveLineUp(_ sender: Any?) { applyLineOp(lineOps.moveUp(selectedRange()), L("Переместить строку", "Move Line")) }
+    @objc func moveLineDown(_ sender: Any?) { applyLineOp(lineOps.moveDown(selectedRange()), L("Переместить строку", "Move Line")) }
+
+    @objc func indentLines(_ sender: Any?) {
+        applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent"))
+    }
+
+    @objc func outdentLines(_ sender: Any?) {
+        let r = lineOps.outdent(selectedRange(), tabWidth: options.indent.levelWidth(tabWidth: options.tabWidth))
+        if r.edit.replacement == text.substring(with: r.edit.range) { return }
+        applyLineOp(r, L("Отступ", "Outdent"))
+    }
+
+    private func changeCase(_ mode: CaseChange) {
+        if block != nil || !extraRanges.isEmpty {
+            // Every part of a multi-selection.
+            let ranges = block.map { blockEditor.segments($0).map(\.range) } ?? MultiCursor.normalize(allRanges)
+            let edits = ranges.compactMap { lineOps.changeCase($0, to: mode)?.edit }.filter { $0.range.length > 0 }
+            let keep = block
+            apply(edits, actionName: L("Регистр", "Change Case"))
+            if let keep { setBlock(keep) }
+            return
+        }
+        applyLineOp(lineOps.changeCase(selectedRange(), to: mode), L("Регистр", "Change Case"))
+    }
+
+    @objc func makeUpperCase(_ sender: Any?) { changeCase(.upper) }
+    @objc func makeLowerCase(_ sender: Any?) { changeCase(.lower) }
+    @objc func makeTitleCase(_ sender: Any?) { changeCase(.title) }
+    @objc func invertCase(_ sender: Any?) { changeCase(.invert) }
+
+    // MARK: Geometry
+
+    /// Caret rectangle at a character location, in view coordinates.
+    func caretRect(at location: Int) -> NSRect? {
+        guard let tlm = textLayoutManager, let tcm = tlm.textContentManager,
+              let loc = tcm.location(tcm.documentRange.location, offsetBy: location) else { return nil }
+        var rect: NSRect?
+        tlm.enumerateTextSegments(in: NSTextRange(location: loc), type: .standard, options: [.rangeNotRequired]) { _, frame, _, _ in
+            rect = frame
+            return false
+        }
+        guard var r = rect else { return nil }
+        r.origin.x += textContainerOrigin.x
+        r.origin.y += textContainerOrigin.y
+        return r
+    }
+
+    /// x of visual column `col` on `line` (virtual columns extend past the line end), and the line's rect.
+    private func columnRect(line: Int, column: Int) -> NSRect? {
+        let r = lineIndex.contentRange(ofLine: line)
+        let p = columns.location(forColumn: column, lineStart: r.location, lineEnd: NSMaxRange(r), in: text)
+        guard var rect = caretRect(at: p.location) else { return nil }
+        // Past the line end (virtual spaces) or inside a tab: offset by the missing columns.
+        let actual = columns.column(of: p.location, lineStart: r.location, in: text)
+        rect.origin.x += CGFloat(column - actual) * spaceWidth
+        return rect
+    }
+
+    // MARK: Drawing
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        if options.highlightCurrentLine, !hasMultiSelection, selectedRange().length == 0,
+           let caret = caretRect(at: selectedRange().location) {
+            let line = NSRect(x: rect.minX, y: caret.minY, width: rect.width, height: max(caret.height, 1))
+            if line.intersects(rect) {
+                NSColor.controlAccentColor.withAlphaComponent(0.07).setFill()
+                line.fill()
+            }
+        }
+        drawMultiSelection(in: rect)
+    }
+
+    private func drawMultiSelection(in dirty: NSRect) {
+        let visible = visibleRect.union(dirty)
+        if let b = block {
+            let color = (window?.isKeyWindow == true ? NSColor.selectedTextBackgroundColor
+                                                     : NSColor.unemphasizedSelectedTextBackgroundColor)
+            for line in b.lines where line < lineIndex.lineCount {
+                guard let a = columnRect(line: line, column: b.startColumn) else { continue }
+                if a.maxY < visible.minY { continue }
+                if a.minY > visible.maxY { break }
+                if b.width > 0, let e = columnRect(line: line, column: b.endColumn) {
+                    color.setFill()
+                    NSRect(x: a.minX, y: a.minY, width: max(1, e.minX - a.minX), height: a.height).fill()
+                }
+                // A caret on every row.
+                insertionPointColor.setFill()
+                let x = b.headColumn == b.startColumn ? a.minX : (columnRect(line: line, column: b.headColumn)?.minX ?? a.minX)
+                NSRect(x: x, y: a.minY, width: 1.5, height: a.height).fill()
+            }
+        }
+        for r in extraRanges {
+            if r.length > 0 {
+                NSColor.selectedTextBackgroundColor.setFill()
+                guard let tlm = textLayoutManager, let tcm = tlm.textContentManager,
+                      let s = tcm.location(tcm.documentRange.location, offsetBy: r.location),
+                      let e = tcm.location(s, offsetBy: r.length), let tr = NSTextRange(location: s, end: e) else { continue }
+                tlm.enumerateTextSegments(in: tr, type: .selection, options: []) { _, frame, _, _ in
+                    frame.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y).fill()
+                    return true
+                }
+            }
+            if let c = caretRect(at: NSMaxRange(r)), c.intersects(visible) {
+                insertionPointColor.setFill()
+                NSRect(x: c.minX, y: c.minY, width: 1.5, height: c.height).fill()
+            }
+        }
+    }
+
+    override func setNeedsDisplay(_ invalidRect: NSRect, avoidAdditionalLayout flag: Bool) {
+        // The current-line band spans the full width; redraw whole lines when the caret moves.
+        var r = invalidRect
+        if options.highlightCurrentLine { r = NSRect(x: 0, y: invalidRect.minY, width: bounds.width, height: invalidRect.height) }
+        super.setNeedsDisplay(r, avoidAdditionalLayout: flag)
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(moveLineUp(_:)), #selector(moveLineDown(_:)), #selector(duplicateLine(_:)), #selector(deleteLine(_:)),
+             #selector(indentLines(_:)), #selector(outdentLines(_:)), #selector(makeUpperCase(_:)), #selector(makeLowerCase(_:)),
+             #selector(makeTitleCase(_:)), #selector(invertCase(_:)):
+            return isEditable
+        case #selector(paste(_:)), #selector(pasteAsPlainText(_:)):
+            // Only the type is checked: reading the contents in the background can trigger the system's paste prompt.
+            return isEditable && pasteboard.availableType(from: [.string]) != nil
+        case #selector(copy(_:)), #selector(cut(_:)):
+            if hasMultiSelection { return true }
+            return super.validateMenuItem(item)
+        default:
+            return super.validateMenuItem(item)
+        }
+    }
+}

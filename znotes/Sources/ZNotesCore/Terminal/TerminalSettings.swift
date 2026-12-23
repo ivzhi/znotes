@@ -1,0 +1,69 @@
+import Foundation
+
+/// The `terminal` section of settings.json. Every key is optional; wrong types fall back to defaults key by key.
+public struct TerminalSettings: Codable, Equatable, Sendable {
+    /// Path of the shell; nil means the user's login shell from the system account (`pw_shell`).
+    public var shell: String?
+    /// Empty: login shell (`argv[0] = -name`). Otherwise the shell is started with exactly these arguments.
+    public var shellArgs: [String] = []
+    /// Extra environment variables, applied over the base environment.
+    public var env: [String: String] = [:]
+    /// Bundle id of the external terminal used by "Open Folder in External Terminal"; nil means Terminal.app.
+    public var externalTerminal: String?
+    public var scrollbackLines = 5000
+    /// ⌥ acts as Meta (⌥B = back one word). Off by default so ⌥-characters can still be typed.
+    public var optionAsMeta = false
+    /// nil: the editor's monospaced font.
+    public var fontName: String?
+    public var fontSize: Double?
+
+    public static let defaultExternalTerminal = "com.apple.Terminal"
+
+    public init() {}
+
+    /// Decodes a section parsed by `JSONSerialization`; anything missing or of the wrong type keeps its default.
+    public init(json: Any?) {
+        guard let d = json as? [String: Any] else { return }
+        if let s = d["shell"] as? String, !s.isEmpty { shell = s }
+        if let a = d["shellArgs"] as? [Any], a.allSatisfy({ $0 is String }) { shellArgs = a.compactMap { $0 as? String } }
+        if let e = d["env"] as? [String: Any] {
+            for (k, v) in e { if let s = v as? String { env[k] = s } }
+        }
+        if let s = d["externalTerminal"] as? String, !s.isEmpty { externalTerminal = s }
+        if let n = (d["scrollbackLines"] as? NSNumber), !(d["scrollbackLines"] is Bool) {
+            scrollbackLines = min(100_000, max(0, n.intValue))
+        }
+        if let b = d["optionAsMeta"] as? Bool { optionAsMeta = b }
+        if let s = d["fontName"] as? String, !s.isEmpty { fontName = s }
+        if let n = d["fontSize"] as? NSNumber, !(d["fontSize"] is Bool), n.doubleValue >= 6 { fontSize = min(72, n.doubleValue) }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(json: try JSONValue(from: decoder).any)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try JSONValue(any: json).encode(to: encoder)
+    }
+
+    /// Plain JSON form (null for unset optionals) used when writing the section back.
+    public var json: [String: Any] {
+        [
+            "shell": shell as Any? ?? NSNull(),
+            "shellArgs": shellArgs,
+            "env": env,
+            "externalTerminal": externalTerminal as Any? ?? NSNull(),
+            "scrollbackLines": scrollbackLines,
+            "optionAsMeta": optionAsMeta,
+            "fontName": fontName as Any? ?? NSNull(),
+            "fontSize": fontSize as Any? ?? NSNull(),
+        ]
+    }
+
+    /// Reads the `terminal` section from a settings file; a missing or unparsable file gives defaults.
+    public static func load(from url: URL = AppPaths.settingsFile) -> TerminalSettings {
+        guard let data = try? Data(contentsOf: url),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return TerminalSettings() }
+        return TerminalSettings(json: root["terminal"])
+    }
+}

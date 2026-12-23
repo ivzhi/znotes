@@ -1,0 +1,220 @@
+import Darwin
+import Foundation
+import ZNotesCore
+
+/// One plugin known to znotes: installed by the user or built into the app bundle.
+public struct PluginRecord: Codable, Equatable, Sendable {
+    public var id: String
+    /// Directory relative to `plugins/` (installed) or absolute (built-in).
+    public var directory: String
+    public var enabled: Bool
+    /// Why the plugin was disabled by znotes (error, panic, crash); nil when the user turned it off.
+    public var disabledReason: String?
+    /// Folder it was installed from ("Reinstall from Folder").
+    public var source: String?
+    public var builtin: Bool?
+
+    public init(id: String, directory: String, enabled: Bool, disabledReason: String? = nil, source: String? = nil, builtin: Bool? = nil) {
+        self.id = id
+        self.directory = directory
+        self.enabled = enabled
+        self.disabledReason = disabledReason
+        self.source = source
+        self.builtin = builtin
+    }
+}
+
+/// A folder inspected before installation.
+public struct PluginCandidate: Sendable {
+    public var folder: URL
+    public var manifest: PluginManifest
+    /// The folder (or a file in it) carries `com.apple.quarantine`: it came from the internet.
+    public var quarantined: Bool
+    /// An installed plugin with the same id (reinstall / update).
+    public var replaces: String?
+}
+
+/// Installed plugins in `<support>/plugins/` and their state in `plugins/state.json`.
+///
+/// Every installation goes to a new directory `<id>/<version>-<seq>/`, so `dlopen` of a reinstalled build never
+/// returns the image of the previous one. Directories no longer referenced are removed at the next launch
+/// (a loaded image stays mapped until the process exits).
+public final class PluginStore {
+    public let root: URL
+    /// Read-only plugins shipped in `znotes.app/Contents/PlugIns`.
+    public let builtinRoot: URL?
+    private struct State: Codable {
+        var nextSeq = 1
+        var plugins: [String: PluginRecord] = [:]
+    }
+    private var state = State()
+    private let fm = FileManager.default
+    public static let quarantineAttribute = "com.apple.quarantine"
+
+    public init(root: URL = AppPaths.supportDirectory.appendingPathComponent("plugins", isDirectory: true),
+                builtinRoot: URL? = PluginStore.defaultBuiltinRoot) {
+        self.root = root
+        self.builtinRoot = builtinRoot
+        load()
+    }
+
+    public static var defaultBuiltinRoot: URL? {
+        if let o = ProcessInfo.processInfo.environment["ZNOTES_BUILTIN_PLUGINS_DIR"], !o.isEmpty { return URL(fileURLWithPath: o) }
+        let u = Bundle.main.bundleURL.appendingPathComponent("Contents/PlugIns", isDirectory: true)
+        return Bundle.main.bundleURL.pathExtension == "app" ? u : nil
+    }
+
+    var stateURL: URL { root.appendingPathComponent("state.json") }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: stateURL), let s = try? JSONDecoder().decode(State.self, from: data) else { return }
+        state = s
+    }
+
+    private func save() {
+        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(state) { try? AtomicFile.write(data, to: stateURL, fullSync: false, preservePermissions: false) }
+    }
+
+    // MARK: Listing
+
+    /// Installed and built-in plugins, sorted by id (the load order).
+    public var records: [PluginRecord] {
+        var all = state.plugins
+        for b in builtinRecords() where all[b.id] == nil || all[b.id]?.builtin == true {
+            var r = b
+            if let saved = state.plugins[b.id] { r.enabled = saved.enabled; r.disabledReason = saved.disabledReason }
+            all[b.id] = r
+        }
+        return all.values.sorted { $0.id < $1.id }
+    }
+
+    public func record(_ id: String) -> PluginRecord? { records.first { $0.id == id } }
+
+    public func directory(of r: PluginRecord) -> URL {
+        r.builtin == true ? URL(fileURLWithPath: r.directory, isDirectory: true) : root.appendingPathComponent(r.directory, isDirectory: true)
+    }
+
+    private func builtinRecords() -> [PluginRecord] {
+        guard let b = builtinRoot, let dirs = try? fm.contentsOfDirectory(at: b, includingPropertiesForKeys: nil) else { return [] }
+        return dirs.compactMap { d in
+            guard let m = try? ManifestValidator.read(folder: d) else { return nil }
+            return PluginRecord(id: m.id, directory: d.path, enabled: true, builtin: true)
+        }
+    }
+
+    private var builtinIDs: Set<String> { Set(builtinRecords().map(\.id)) }
+
+    // MARK: State
+
+    public func setEnabled(_ id: String, _ enabled: Bool, reason: String? = nil) {
+        var r = state.plugins[id] ?? record(id)
+        guard r != nil else { return }
+        r!.enabled = enabled
+        r!.disabledReason = enabled ? nil : reason
+        state.plugins[id] = r
+        save()
+    }
+
+    // MARK: Install
+
+    /// Validates a folder before asking the user: manifest, library present, no symbolic links, no clash with a
+    /// built-in plugin.
+    public func inspect(_ folder: URL) throws -> PluginCandidate {
+        let folder = folder.standardizedFileURL
+        let m = try ManifestValidator.read(folder: folder)
+        if let link = Self.firstSymlink(in: folder) { throw PluginError.symlinkInPlugin(link) }
+        var isDir: ObjCBool = false
+        let lib = folder.appendingPathComponent(m.library)
+        guard fm.fileExists(atPath: lib.path, isDirectory: &isDir), !isDir.boolValue else { throw PluginError.libraryMissing(m.library) }
+        if builtinIDs.contains(m.id) { throw PluginError.builtinConflict(m.id) }
+        return PluginCandidate(folder: folder, manifest: m, quarantined: Self.isQuarantined(folder),
+                               replaces: state.plugins[m.id] != nil ? m.id : nil)
+    }
+
+    /// Copies the folder into a fresh directory, removes the quarantine attribute from the copy when
+    /// `stripQuarantine` (the source is never touched) and enables the plugin. Nothing is created outside
+    /// `plugins/` and nothing is left behind on failure.
+    @discardableResult
+    public func install(_ candidate: PluginCandidate, stripQuarantine: Bool) throws -> PluginRecord {
+        let m = candidate.manifest
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let staging = root.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: staging) }
+        do { try fm.copyItem(at: candidate.folder, to: staging) } catch { throw PluginError.copyFailed(error.localizedDescription) }
+        // The folder may have changed between inspect and copy: check the copy again.
+        if let link = Self.firstSymlink(in: staging) { throw PluginError.symlinkInPlugin(link) }
+        let lib = staging.appendingPathComponent(m.library).resolvingSymlinksInPath().path
+        guard lib.hasPrefix(staging.resolvingSymlinksInPath().path + "/") else { throw PluginError.libraryOutsideInstall }
+        if stripQuarantine { Self.removeQuarantine(in: staging) }
+        let seq = state.nextSeq
+        let rel = "\(m.id)/\(m.version)-\(seq)"
+        let dest = root.appendingPathComponent(rel, isDirectory: true)
+        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do { try fm.moveItem(at: staging, to: dest) } catch { throw PluginError.copyFailed(error.localizedDescription) }
+        state.nextSeq = seq + 1
+        let r = PluginRecord(id: m.id, directory: rel, enabled: true, source: candidate.folder.path)
+        state.plugins[m.id] = r
+        save()
+        return r
+    }
+
+    /// Forgets the plugin and removes all its installed directories.
+    public func uninstall(_ id: String) {
+        guard state.plugins[id]?.builtin != true else { return }
+        state.plugins[id] = nil
+        save()
+        try? fm.removeItem(at: root.appendingPathComponent(id, isDirectory: true))
+    }
+
+    /// At launch: removes directories of older installations, unfinished copies and plugins no longer in the state.
+    public func removeUnusedDirectories() {
+        guard let ids = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for dir in ids {
+            let name = dir.lastPathComponent
+            if name.hasPrefix(".staging-") { try? fm.removeItem(at: dir); continue }
+            guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+            guard let r = state.plugins[name], r.builtin != true else { try? fm.removeItem(at: dir); continue }
+            for v in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where "\(name)/\(v.lastPathComponent)" != r.directory {
+                try? fm.removeItem(at: v)
+            }
+        }
+    }
+
+    // MARK: File checks
+
+    /// Relative path of the first symbolic link inside a folder (the folder itself included), if any.
+    static func firstSymlink(in folder: URL) -> String? {
+        var st = stat()
+        if lstat(folder.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK { return "." }
+        guard let e = FileManager.default.enumerator(atPath: folder.path) else { return nil }
+        while let rel = e.nextObject() as? String {
+            if lstat(folder.appendingPathComponent(rel).path, &st) == 0, (st.st_mode & S_IFMT) == S_IFLNK { return rel }
+        }
+        return nil
+    }
+
+    public static func hasQuarantine(_ path: String) -> Bool {
+        getxattr(path, quarantineAttribute, nil, 0, 0, XATTR_NOFOLLOW) >= 0
+    }
+
+    /// The folder or any file in it is quarantined.
+    public static func isQuarantined(_ folder: URL) -> Bool {
+        if hasQuarantine(folder.path) { return true }
+        guard let e2 = FileManager.default.enumerator(atPath: folder.path) else { return false }
+        while let rel = e2.nextObject() as? String {
+            if hasQuarantine(folder.appendingPathComponent(rel).path) { return true }
+        }
+        return false
+    }
+
+    static func removeQuarantine(in folder: URL) {
+        removexattr(folder.path, quarantineAttribute, XATTR_NOFOLLOW)
+        guard let e = FileManager.default.enumerator(atPath: folder.path) else { return }
+        while let rel = e.nextObject() as? String {
+            removexattr(folder.appendingPathComponent(rel).path, quarantineAttribute, XATTR_NOFOLLOW)
+        }
+    }
+}

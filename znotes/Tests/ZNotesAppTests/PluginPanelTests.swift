@@ -1,0 +1,411 @@
+import AppKit
+import XCTest
+import ZNotesPluginABI
+@testable import ZNotesApp
+@testable import ZNotesCore
+@testable import ZNotesPlugins
+
+/// IVZH-63 in a real window: exact scroll_to / visible_range, plugin panels next to the editor, the divider.
+final class PluginPanelTests: XCTestCase {
+    private static var keepAlive: [Any] = []
+    private static let library: URL = {
+        let pkg = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let lib = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-panel-fixture-\(UUID().uuidString).dylib")
+        let cc = Process()
+        cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        cc.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1", "-DFIX_PANELS",
+                        "-I", pkg.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
+                        pkg.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path, "-o", lib.path]
+        try! cc.run()
+        cc.waitUntilExit()
+        return lib
+    }()
+
+    private let id = "dev.znotes.panelfixture"
+    private var support: URL!
+    private var app: AppController!
+    private var wc: MainWindowController!
+    private var runtime: PluginRuntime { app.plugins!.runtime }
+    private var host: ZnHostApiV1 { PluginRuntime.hostTable.pointee }
+    private var plugin: UInt64 { runtime.instances[id]!.handle }
+    private var doc: Document { wc.activeDocument! }
+    private var tv: ZTextView { doc.editor!.textView }
+    private var clip: NSClipView { doc.editor!.scrollView.contentView }
+
+    override func setUpWithError() throws {
+        _ = NSApplication.shared
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-panels-\(UUID().uuidString)")
+        let src = support.appendingPathComponent("src")
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
+        AppSettings().save()
+        app = AppController()
+        Self.keepAlive.append(app!)
+        app.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
+        try FileManager.default.copyItem(at: Self.library, to: src.appendingPathComponent("libfixture.dylib"))
+        try """
+        {"id": "\(id)", "name": "Panels", "version": "1.0.0", "api_version": 1, "library": "libfixture.dylib", "activation": "global"}
+        """.write(to: src.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        try runtime.store.install(try runtime.store.inspect(src), stripQuarantine: true)
+        try runtime.enable(id)
+        wc = openWindow()
+    }
+
+    override func tearDownWithError() throws {
+        runtime.disable(id)
+        for w in app.windowControllers {
+            // The windows outlive the test (keepAlive), their documents do not: no text view may stay the first responder.
+            w.window?.makeFirstResponder(nil)
+            w.window?.close()
+        }
+        PluginHost.shared = nil
+        Document.onPluginTextChange = nil
+        Document.diskLoader = nil
+        Document.onPathChange = nil
+        unsetenv("ZNOTES_SUPPORT_DIR")
+        try? FileManager.default.removeItem(at: support)
+    }
+
+    private func openWindow(text: String = "") -> MainWindowController {
+        let w = app.makeWindow(frame: NSRect(x: 100, y: 100, width: 900, height: 500))
+        Self.keepAlive.append(w)
+        w.addDocument(app.makeUntitledDocument(text: text))
+        w.showWindow(nil)
+        w.rootView.layoutSubtreeIfNeeded()
+        return w
+    }
+
+    private func show(_ text: String) {
+        wc.addDocument(app.makeUntitledDocument(text: text))
+        layout()
+    }
+
+    private func layout() {
+        wc.rootView.layoutSubtreeIfNeeded()
+        tv.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+
+    private func run(_ command: String) {
+        XCTAssertEqual(runtime.runCommand(pluginID: id, commandID: command, doc: doc), ZnStatus(ZN_OK), command)
+        layout()
+    }
+
+    private func visibleRange() -> NSRange {
+        var r = ZnRange()
+        XCTAssertEqual(host.visible_range!(plugin, runtime.handle(for: doc), &r), ZnStatus(ZN_OK))
+        return NSRange(location: Int(r.start), length: Int(r.len))
+    }
+
+    private func scroll(to offset: Int, center: Bool = false) {
+        XCTAssertEqual(host.scroll_to!(plugin, runtime.handle(for: doc), UInt32(offset), center ? 1 : 0), ZnStatus(ZN_OK))
+    }
+
+    // MARK: Scrolling (criterion 5)
+
+    private let prose = (0..<400).map { i in
+        // Short lines and wrapped paragraphs of different lengths, some of them taller than the window.
+        i % 7 == 3 ? String(repeating: "слово\(i) ", count: 60 + i * 3 % 900) : "строка \(i)"
+    }.joined(separator: "\n")
+
+    func testScrollToPutsTheScreenLineOnTop() throws {
+        show(prose)
+        let ns = prose as NSString
+        // Far jumps first: nothing in between has been laid out.
+        for at in [0.7, 0.2, 0.9, 0.5, 0.05, 0.33, 0.62] {
+            let offset = Int(Double(ns.length) * at)
+            scroll(to: offset)
+            layout()
+            let r = visibleRange()
+            XCTAssertTrue(r.location <= offset && offset < NSMaxRange(r), "\(offset) in \(r)")
+            let line = try XCTUnwrap(ScreenLine.containing(offset, in: tv))
+            XCTAssertEqual(r.location, line.range.location, "the range starts with the line of the offset")
+            XCTAssertEqual(line.rect.minY, clip.bounds.minY, accuracy: 0.5)
+            // Stable: scrolling to the start of the visible range does not move anything.
+            let y = clip.bounds.minY
+            scroll(to: r.location)
+            XCTAssertEqual(clip.bounds.minY, y, accuracy: 0.5)
+            XCTAssertEqual(visibleRange().location, r.location)
+        }
+    }
+
+    func testScrollInsideOneLongWrappedParagraph() throws {
+        let text = String(repeating: "длинный абзац без переводов строк ", count: 700)
+        show(text)
+        scroll(to: 12_000)
+        layout()
+        let r = visibleRange()
+        XCTAssertGreaterThan(r.location, 11_000, "not the start of the paragraph")
+        XCTAssertLessThanOrEqual(r.location, 12_000)
+        XCTAssertLessThan(NSMaxRange(r), (text as NSString).length, "not its end either")
+        // The next screen line is a different position.
+        let next = try XCTUnwrap(ScreenLine.containing(r.location, in: tv)).range
+        scroll(to: NSMaxRange(next))
+        XCTAssertEqual(visibleRange().location, NSMaxRange(next))
+    }
+
+    func testScrollAtTheEndCenterAndEmptyText() throws {
+        show(prose + "\n")
+        let length = tv.text.length
+        scroll(to: length)
+        layout()
+        XCTAssertEqual(NSMaxRange(visibleRange()), length, "the end of the document stays at the bottom")
+        XCTAssertEqual(clip.bounds.maxY, tv.frame.height, accuracy: 1)
+        let mid = length / 2
+        scroll(to: mid, center: true)
+        layout()
+        let line = try XCTUnwrap(ScreenLine.containing(mid, in: tv))
+        XCTAssertEqual(line.rect.midY, clip.bounds.midY, accuracy: 1)
+        XCTAssertEqual(host.scroll_to!(plugin, runtime.handle(for: doc), UInt32(length + 1), 0), ZnStatus(ZN_ERR_OUT_OF_RANGE))
+        show("")
+        scroll(to: 0)
+        XCTAssertEqual(visibleRange(), NSRange(location: 0, length: 0))
+    }
+
+    // MARK: Panels (criteria 1, 8)
+
+    func testPanelsOnBothEdgesBelongToTheirTabAndWindow() throws {
+        let first = doc
+        run("panel-side-right")
+        let split = wc.sideSplit
+        XCTAssertEqual(split.panel.frame.width, 220, accuracy: 0.5)
+        XCTAssertEqual(split.panel.frame.maxX, split.bounds.maxX, accuracy: 0.5)
+        XCTAssertEqual(doc.editor!.scrollView.frame.width, split.bounds.width - 220 - split.dividerThickness, accuracy: 0.5)
+        run("panel-side-left")
+        XCTAssertEqual(split.panel.frame.minX, 0)
+        XCTAssertEqual(split.primary.frame.minX, 220 + split.dividerThickness, accuracy: 0.5)
+        run("panel-split-right")
+        XCTAssertEqual(split.panel.frame.width, split.bounds.width / 2, accuracy: 1)
+        XCTAssertGreaterThan(split.panel.frame.minX, split.primary.frame.minX)
+        run("panel-split-left")
+        XCTAssertLessThan(split.panel.frame.minX, split.primary.frame.minX)
+        XCTAssertEqual(split.panel.subviews.count, 1, "only the visible panel's container")
+
+        // Another tab has none, the first one keeps its own.
+        show("second")
+        XCTAssertTrue(split.panel.isHidden)
+        XCTAssertEqual(doc.editor!.scrollView.frame.width, split.bounds.width, accuracy: 0.5)
+        run("panel-show-side")
+        XCTAssertEqual(wc.shownPanel?.kind, .side)
+        wc.activate(0)
+        XCTAssertTrue(doc === first)
+        XCTAssertEqual(wc.shownPanel?.kind, .split)
+        XCTAssertEqual(wc.shownPanel?.edge, .left)
+        // Another window too.
+        let other = openWindow(text: "other window")
+        XCTAssertTrue(other.sideSplit.panel.isHidden)
+        XCTAssertEqual(runtime.runCommand(pluginID: id, commandID: "panel-show-side", doc: other.activeDocument!), ZnStatus(ZN_OK))
+        XCTAssertEqual(other.shownPanel?.kind, .side)
+        XCTAssertEqual(wc.shownPanel?.kind, .split)
+        // Closing the tab takes its panel away.
+        wc.removeTab(at: 0)
+        XCTAssertEqual(wc.shownPanel?.kind, .side)
+        runtime.disable(id)
+        XCTAssertNil(wc.shownPanel)
+        XCTAssertTrue(split.panel.isHidden && other.sideSplit.panel.isHidden)
+        XCTAssertEqual(split.panel.subviews.count, 0)
+        try runtime.enable(id)
+        XCTAssertEqual(wc.shownPanel?.kind, .side, "comes back with the plugin")
+    }
+
+    func testDraggingResizingTheWindowAndCollapsing() throws {
+        for (command, left) in [("panel-split-right", false), ("panel-split-left", true)] {
+            run(command)
+            let split = wc.sideSplit
+            func drag(_ width: CGFloat) {
+                split.setPosition(left ? width : split.bounds.width - split.dividerThickness - width, ofDividerAt: 0)
+                layout()
+            }
+            let window = wc.window!
+            func resize(_ width: CGFloat) {
+                window.setFrame(NSRect(x: 100, y: 100, width: width, height: 500), display: true)
+                layout()
+            }
+            // Half follows the window until the user chooses a width.
+            resize(1200)
+            XCTAssertEqual(split.panel.frame.width, split.bounds.width / 2, accuracy: 1, command)
+            XCTAssertEqual(wc.shownPanel?.size, 0)
+            drag(500)
+            XCTAssertEqual(split.panel.frame.width, 500, accuracy: 1, command)
+            XCTAssertEqual(wc.shownPanel?.size ?? 0, 500, accuracy: 1)
+            // Too narrow a window: the text keeps some width, and the wish is not forgotten.
+            resize(450)
+            XCTAssertGreaterThanOrEqual(split.primary.frame.width, 99)
+            XCTAssertEqual(wc.shownPanel?.size ?? 0, 500, accuracy: 1)
+            resize(1200)
+            XCTAssertEqual(split.panel.frame.width, 500, accuracy: 1, command)
+            // Dragged to the edge: hidden, the text has the whole width, the plugin can show it again.
+            drag(0)
+            XCTAssertNil(wc.shownPanel, command)
+            XCTAssertTrue(split.panel.isHidden)
+            XCTAssertEqual(doc.editor!.scrollView.frame.width, split.bounds.width, accuracy: 0.5)
+            XCTAssertEqual(runtime.tabStates[doc.id]?[id]?.panels?.first { $0.id == "split" }?.visible, false)
+            run("panel-show-split")
+            XCTAssertFalse(split.panel.isHidden)
+            XCTAssertEqual(split.panel.frame.width, 500, accuracy: 1, command)
+            resize(900)
+        }
+        // A side panel's width becomes the default of the window's next side panels and goes to the session.
+        run("panel-side-right")
+        wc.sideSplit.setPosition(wc.sideSplit.bounds.width - 301, ofDividerAt: 0)
+        layout()
+        XCTAssertEqual(wc.sessionState().sidePanel.size, 300, accuracy: 1)
+        show("next")
+        run("panel-show-side")
+        XCTAssertEqual(wc.sideSplit.panel.frame.width, 300, accuracy: 1)
+    }
+
+    /// Drags the divider with real mouse events, step by step, so that the panel gets about these widths: in some
+    /// sessions macOS hands out posted events with a shifted location, so tests must not expect the exact numbers.
+    private func dragWithMouse(to widths: [CGFloat], file: StaticString = #filePath, line: UInt = #line) {
+        let split = wc.sideSplit, window = wc.window!, thickness = split.dividerThickness
+        func event(_ type: NSEvent.EventType, _ width: CGFloat) -> NSEvent {
+            let x = split.panelFirst ? width + thickness / 2 : split.bounds.width - width - thickness / 2
+            return NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: x, y: split.bounds.midY), to: nil), modifierFlags: [],
+                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                      eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let start = event(.leftMouseDown, split.panel.frame.width)
+        for w in widths { NSApp.postEvent(event(.leftMouseDragged, w), atStart: false) }
+        NSApp.postEvent(event(.leftMouseUp, widths.last!), atStart: false)
+        split.mouseDown(with: start)
+        XCTAssertNil(NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true),
+                     "the drag was tracked to the end", file: file, line: line)
+        layout()
+    }
+
+    /// The widths on the way to the edge are not the user's choice: the panel comes back as wide as before the drag.
+    func testPanelClosedWithTheMouseKeepsItsWidth() {
+        func savedSize(_ panel: String) -> Double? { runtime.tabStates[doc.id]?[id]?.panels?.first { $0.id == panel }?.size }
+        let split = wc.sideSplit
+        let toTheEdge: [CGFloat] = [350, 250, 180, 120, 90, 60, 30, 5]
+        for command in ["panel-split-right", "panel-split-left"] {
+            run(command)
+            dragWithMouse(to: toTheEdge)
+            XCTAssertNil(wc.shownPanel, command)
+            XCTAssertTrue(split.panel.isHidden, command)
+            XCTAssertEqual(savedSize("split"), 0, "\(command): still half of the window")
+            run("panel-show-split")
+            XCTAssertEqual(split.panel.frame.width, split.bounds.width / 2, accuracy: 1, command)
+            // A width the user did choose; towards the edge and back in one drag changes only the width.
+            dragWithMouse(to: [400, 340])
+            XCTAssertLessThan(split.panel.frame.width, split.bounds.width / 2 - 20, command)
+            XCTAssertEqual(savedSize("split") ?? 0, split.panel.frame.width, accuracy: 0.5, command)
+            dragWithMouse(to: toTheEdge + [60, 150, 300])
+            XCTAssertEqual(wc.shownPanel?.id, "split", command)
+            XCTAssertEqual(split.panel.subviews.count, 1, command)
+            let chosen = split.panel.frame.width
+            XCTAssertGreaterThan(chosen, 100, command)
+            XCTAssertEqual(savedSize("split") ?? 0, chosen, accuracy: 0.5, command)
+            dragWithMouse(to: toTheEdge)
+            XCTAssertNil(wc.shownPanel, command)
+            XCTAssertEqual(savedSize("split") ?? 0, chosen, accuracy: 0.5, command)
+            run("panel-show-split")
+            XCTAssertEqual(split.panel.frame.width, chosen, accuracy: 0.5, command)
+        }
+        // Side panel: the default of the window's next side panels stays too.
+        for command in ["panel-side-right", "panel-side-left"] {
+            run(command)
+            XCTAssertEqual(split.panel.frame.width, 220, accuracy: 1, command)
+            dragWithMouse(to: [180, 120, 90, 60, 30, 5])
+            XCTAssertNil(wc.shownPanel, command)
+            XCTAssertEqual(savedSize("side"), 220, command)
+            XCTAssertEqual(wc.sessionState().sidePanel.size, 220, command)
+            run("panel-show-side")
+            XCTAssertEqual(split.panel.frame.width, 220, accuracy: 1, command)
+        }
+        // A panel of another width than the window's default: closing it changes neither.
+        let first = wc.activeIndex
+        split.setPosition(300, ofDividerAt: 0) // the panel is on the left
+        show("next")
+        run("panel-side-left")
+        split.setPosition(180, ofDividerAt: 0)
+        wc.activate(first)
+        layout()
+        XCTAssertEqual(split.panel.frame.width, 300, accuracy: 1)
+        dragWithMouse(to: toTheEdge)
+        XCTAssertNil(wc.shownPanel)
+        XCTAssertEqual(savedSize("side") ?? 0, 300, accuracy: 1)
+        XCTAssertEqual(wc.sessionState().sidePanel.size, 180, accuracy: 1)
+        // A drag that leaves the panel open does change the default.
+        run("panel-show-side")
+        dragWithMouse(to: [280, 250])
+        XCTAssertLessThan(split.panel.frame.width, 290)
+        XCTAssertEqual(wc.sessionState().sidePanel.size, split.panel.frame.width, accuracy: 0.5)
+    }
+
+    /// Not a scroll, but other lines are visible: a synchronized panel must hear of it.
+    func testScrollEventWhenTheTextAreaChangesItsHeight() throws {
+        typealias Str = @convention(c) () -> UnsafePointer<CChar>
+        typealias Clear = @convention(c) () -> Void
+        let lib = runtime.instances[id]!.directory.appendingPathComponent("libfixture.dylib").path
+        let h = try XCTUnwrap(dlopen(lib, RTLD_NOW | RTLD_NOLOAD))
+        let log = unsafeBitCast(dlsym(h, "fixture_log"), to: Str.self), clear = unsafeBitCast(dlsym(h, "fixture_clear_log"), to: Clear.self)
+        show(prose)
+        func settle() { layout(); RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        settle()
+        clear()
+        wc.window!.setFrame(NSRect(x: 100, y: 100, width: 900, height: 420), display: true)
+        settle()
+        XCTAssertTrue(String(cString: log()).contains("ev7 "), String(cString: log()))
+        clear()
+        settle()
+        XCTAssertFalse(String(cString: log()).contains("ev7 "), "nothing changed")
+    }
+
+    func testTextStaysInPlaceWhenAPanelOpensAndCloses() {
+        show(prose)
+        scroll(to: (prose as NSString).length / 2)
+        layout()
+        let top = visibleRange().location
+        run("panel-split-right")
+        let r = visibleRange()
+        XCTAssertTrue(NSLocationInRange(top, r), "\(top) in \(r)")
+        XCTAssertLessThan(top - r.location, 200, "in the first line")
+        run("panel-hide")
+        XCTAssertTrue(NSLocationInRange(r.location, visibleRange()))
+    }
+
+    func testHorizontalScrollingWithoutWrappingSurvivesAPanel() {
+        app.toggleWrapLines(nil)
+        XCTAssertFalse(app.settings.wrapLines)
+        show((0..<100).map { "\($0) " + String(repeating: "x", count: 300) }.joined(separator: "\n"))
+        clip.scroll(to: NSPoint(x: 400, y: 200))
+        doc.editor!.scrollView.reflectScrolledClipView(clip)
+        layout()
+        let width = tv.frame.width
+        XCTAssertGreaterThan(width, clip.bounds.width)
+        for command in ["panel-split-right", "panel-split-left", "panel-hide"] {
+            run(command)
+            XCTAssertEqual(clip.bounds.minX, 400, accuracy: 0.5, command)
+            XCTAssertGreaterThanOrEqual(tv.frame.width, width - 64, "\(command): the longest line can be reached")
+            XCTAssertTrue(doc.editor!.scrollView.hasHorizontalScroller)
+        }
+    }
+
+    func testFocusLeavesAClosedPanel() throws {
+        run("panel-side-right")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 22))
+        (wc.shownPanel?.view as? NSView)?.addSubview(field)
+        XCTAssertTrue(wc.window!.makeFirstResponder(field))
+        run("panel-hide")
+        XCTAssertTrue(wc.window!.firstResponder === tv)
+        run("panel-show-side")
+        XCTAssertTrue(wc.window!.firstResponder === tv, "opening does not take the focus")
+    }
+
+    // MARK: Attachments in the app (criterion 4)
+
+    func testReplacingTheEmptyTabDetachesIt() throws {
+        let old = doc, h = runtime.handle(for: old)
+        run("panel-side-right")
+        let url = support.appendingPathComponent("a.md")
+        try "# x".write(to: url, atomically: true, encoding: .utf8)
+        app.open([url], in: wc)
+        XCTAssertEqual(doc.fileURL?.lastPathComponent, "a.md")
+        XCTAssertNil(runtime.document(h), "the replaced tab's handle is stale")
+        XCTAssertNil(runtime.tabStates[old.id])
+        XCTAssertEqual(runtime.attachedPlugins(doc).map(\.id), [id])
+        XCTAssertTrue(wc.sideSplit.panel.isHidden, "the panel belonged to the replaced tab")
+    }
+}

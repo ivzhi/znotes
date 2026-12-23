@@ -1,0 +1,34 @@
+{
+  "id": "dev.znotes.uppercase",
+  "name": {
+    "ru": "Uppercase",
+    "en": "Uppercase"
+  },
+  "version": "0.1.0",
+  "api_version": 1,
+  "library": "libuppercase.dylib",
+  "description": {
+    "ru": "Пример плагина: переводит выделение в верхний регистр.",
+    "en": "Example plugin: uppercases the selection."
+  },
+  "authors": [
+    "znotes"
+  ],
+  "permissions": [
+    "editor.read",
+    "editor.write",
+    "ui"
+  ],
+  "activation": "global",
+  "settings": [
+    {
+      "key": "shortcut",
+      "type": "string",
+      "default": "",
+      "title": {
+        "ru": "Сочетание клавиш для «В верхний регистр», например ctrl+option+cmd+u (пусто — без сочетания)",
+        "en": "Shortcut for “Uppercase”, e.g. ctrl+option+cmd+u (empty: none)"
+      }
+    }
+  ]
+}

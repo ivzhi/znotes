@@ -1,0 +1,64 @@
+import AppKit
+import QuartzCore
+
+/// Measures typing latency: for every keystroke, the time from the key reaching the text view to the window being
+/// redrawn, plus main-thread stalls (a 4 ms heartbeat that reports how late it fired) during the whole run.
+enum TypingBench {
+    static func run(_ tv: NSTextView, window: NSWindow?, count: Int, at: Double, intervalMs: Int,
+                    output: String?, done: @escaping () -> Void) {
+        let len = tv.textStorage?.length ?? 0
+        if at >= 0 { // a negative position keeps the current selection (e.g. a block)
+            let caret = max(0, min(len, Int(Double(len) * at)))
+            tv.setSelectedRange(NSRange(location: caret, length: 0))
+        }
+        tv.scrollRangeToVisible(tv.selectedRange())
+        window?.displayIfNeeded()
+
+        var latencies: [Double] = []
+        var stalls: [Double] = []
+        var last = CACurrentMediaTime()
+        let heartbeat = Timer(timeInterval: 0.004, repeats: true) { _ in
+            let now = CACurrentMediaTime()
+            stalls.append((now - last) * 1000)
+            last = now
+        }
+        RunLoop.main.add(heartbeat, forMode: .common)
+        let chars = Array("the quick brown fox jumps over the lazy dog ")
+        func step(_ i: Int) {
+            guard i < count else {
+                heartbeat.invalidate()
+                report(latencies, stalls, len: len, output: output)
+                done()
+                return
+            }
+            let t0 = CACurrentMediaTime()
+            let key = String(chars[i % chars.count])
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window?.windowNumber ?? 0, context: nil, characters: key,
+                                            charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0) {
+                tv.keyDown(with: event)
+            }
+            window?.displayIfNeeded()
+            latencies.append((CACurrentMediaTime() - t0) * 1000)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(intervalMs) / 1000) { step(i + 1) }
+        }
+        step(0)
+    }
+
+    private static func report(_ lat: [Double], _ stalls: [Double], len: Int, output: String?) {
+        func pct(_ a: [Double], _ p: Double) -> Double {
+            guard !a.isEmpty else { return 0 }
+            let s = a.sorted()
+            return s[min(s.count - 1, Int(Double(s.count - 1) * p))]
+        }
+        let json: [String: Any] = [
+            "textLength": len,
+            "keystrokes": lat.count,
+            "latencyMedianMs": pct(lat, 0.5), "latencyP95Ms": pct(lat, 0.95), "latencyMaxMs": lat.max() ?? 0,
+            "heartbeatMaxGapMs": stalls.max() ?? 0, "heartbeatP99GapMs": pct(stalls, 0.99),
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+        if let output { FileManager.default.createFile(atPath: output, contents: data) }
+        else { FileHandle.standardError.write(data) }
+    }
+}

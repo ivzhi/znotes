@@ -1,0 +1,492 @@
+import AppKit
+import ZNotesCore
+import ZNotesPlugins
+
+/// Hooks for end-to-end tests and measurements, enabled only by environment variables:
+/// - `ZNOTES_TEST_SCRIPT=<json>`: run steps after launch (`new`, `open`, `type`, `wait`, `mark`, `snapshot`, `quit`).
+/// Console steps: `console-toggle`, `console-new`, `console-select` (index), `console-send` (text; `\n` and `\e` expand),
+///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
+///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
+/// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
+///   `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
+/// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
+/// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
+enum TestHooks {
+    static let env = ProcessInfo.processInfo.environment
+    static var scriptPath: String? { env["ZNOTES_TEST_SCRIPT"] }
+    static var dumpPath: String? { env["ZNOTES_TEST_DUMP"] }
+    static var isActive: Bool { scriptPath != nil || dumpPath != nil }
+
+    struct Step: Decodable {
+        var op: String
+        var text: String?
+        var path: String?
+        var ms: Int?
+        /// Delay between typed characters.
+        var intervalMs: Int?
+        /// `bench`: number of keystrokes and where to put the caret first (0…1 of the text).
+        var count: Int?
+        var at: Double?
+        /// `action`: selector sent along the responder chain (e.g. "toggleInvisibles:").
+        var name: String?
+        /// `select`: [location, length]; `block`: [anchorLine, anchorColumn, headLine, headColumn].
+        var range: [Int]?
+        /// `installPlugin`: answer of the confirmation dialog (default true).
+        var confirm: Bool?
+        /// `console-select`: tab index.
+        var index: Int?
+        /// `console-wait-*`: seconds, default 10.
+        var timeout: Double?
+        /// `panel-size`: height in points.
+        var size: Double?
+        var window: Int?
+    }
+
+    static func runScript(_ app: AppController) {
+        guard let path = scriptPath, let data = FileManager.default.contents(atPath: path),
+              let steps = try? JSONDecoder().decode([Step].self, from: data) else { return }
+        run(steps[...], app)
+    }
+
+    private static func run(_ steps: ArraySlice<Step>, _ app: AppController) {
+        guard let step = steps.first else { return }
+        let rest = steps.dropFirst()
+        let next = { (delay: Double) in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { run(rest, app) }
+        }
+        let chosen = step.window.flatMap { app.windowControllers.indices.contains($0) ? app.windowControllers[$0] : nil }
+        guard let wc = chosen ?? app.keyWindowController ?? app.windowControllers.last else { return }
+        switch step.op {
+        case "new":
+            wc.newDocument(nil)
+            next(0.05)
+        case "open":
+            if let p = step.path { app.open([URL(fileURLWithPath: p)], in: wc) }
+            next(0.05)
+        case "type":
+            let chars = Array(step.text ?? "")
+            let interval = Double(step.intervalMs ?? 0) / 1000
+            func typeFrom(_ i: Int) {
+                guard i < chars.count else { next(0); return }
+                if let tv = wc.activeDocument?.editor?.textView {
+                    if interval == 0 {
+                        tv.insertText(String(chars[i...]), replacementRange: tv.selectedRange())
+                        next(0)
+                        return
+                    }
+                    tv.insertText(String(chars[i]), replacementRange: tv.selectedRange())
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + interval) { typeFrom(i + 1) }
+            }
+            typeFrom(0)
+        case "bench":
+            if let tv = wc.activeDocument?.editor?.textView {
+                TypingBench.run(tv, window: wc.window, count: step.count ?? 200, at: step.at ?? 0.5,
+                                intervalMs: step.intervalMs ?? 30, output: step.path) { next(0) }
+            } else { next(0) }
+        case "action":
+            // The app is not activated in test mode (no key window): start at the window's first responder.
+            if let n = step.name, wc.window?.firstResponder?.tryToPerform(Selector(n), with: nil) != true {
+                NSApp.sendAction(Selector(n), to: nil, from: nil)
+            }
+            next(0.05)
+        case "command":
+            // A key command (insertNewline:, deleteBackward:, insertTab:) sent straight to the active editor.
+            if let n = step.name, let tv = wc.activeDocument?.editor?.textView { tv.doCommand(by: Selector(n)) }
+            next(0.02)
+        case "select":
+            if let r = step.range, r.count == 2, let tv = wc.activeDocument?.editor?.textView {
+                tv.setSelectedRange(NSRange(location: r[0], length: r[1]))
+            }
+            next(0.05)
+        case "block":
+            if let r = step.range, r.count == 4, let tv = wc.activeDocument?.editor?.textView {
+                tv.setBlock(BlockSelection(anchorLine: r[0], anchorColumn: r[1], headLine: r[2], headColumn: r[3]))
+            }
+            next(0.05)
+        case "find":
+            wc.findBar.show(replace: step.text != nil)
+            wc.findBar.findField.stringValue = step.path ?? ""
+            if let rep = step.text { wc.findBar.replaceField.stringValue = rep }
+            wc.findBar.refresh()
+            next(0.1)
+        case "save":
+            wc.saveDocument(nil)
+            next(0.05)
+        case "save-as":
+            // What the save panel does after a name was chosen.
+            if let p = step.path, let doc = wc.activeDocument {
+                doc.fingerprint = nil
+                doc.fileURL = URL(fileURLWithPath: p)
+                wc.saveDocument(nil)
+            }
+            next(0.05)
+        case "select-tab":
+            wc.activate(step.index ?? 0)
+            next(0.05)
+        case "scroll":
+            if let sv = wc.activeDocument?.editor?.scrollView, let h = sv.documentView?.frame.height {
+                sv.contentView.scroll(to: NSPoint(x: sv.contentView.bounds.minX, y: max(0, h - sv.contentView.bounds.height) * (step.at ?? 0)))
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+            next(0.1)
+        case "panel-drag":
+            let split = wc.sideSplit, w = CGFloat(step.size ?? 0)
+            split.setPosition(split.panelFirst ? w : split.bounds.width - split.dividerThickness - w, ofDividerAt: 0)
+            next(0.05)
+        case "lineEnding":
+            // Both the status bar and the main menu send a tagged menu item.
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.tag = step.index ?? 0
+            wc.setLineEnding(item)
+            next(0.05)
+        case "indent":
+            // Same code path as the status bar menu: `index` is 0 for tabs, else the number of spaces.
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.tag = step.index ?? 4
+            app.setIndentStyle(item)
+            next(0.05)
+        case "wait":
+            next(Double(step.ms ?? 0) / 1000)
+        case "mark":
+            if let p = step.path { FileManager.default.createFile(atPath: p, contents: Data("\(Date().timeIntervalSince1970)".utf8)) }
+            next(0)
+        case "snapshot":
+            if let p = step.path, let view = wc.window?.contentView { snapshot(view, to: p) }
+            next(0)
+        case "installPlugin":
+            if let p = step.path, let host = app.plugins {
+                host.install(from: URL(fileURLWithPath: p), in: wc.window, confirm: step.confirm ?? true) { _ in next(0.05) }
+            } else { next(0) }
+        case "enablePlugin", "disablePlugin":
+            if let id = step.name { app.plugins?.setEnabled(id, step.op == "enablePlugin", in: wc.window) }
+            next(0.05)
+        case "key":
+            // name: shortcut like "ctrl+cmd+u", delivered as a key equivalent to the window (menu route)
+            if let n = step.name, let sc = Shortcut(parsing: n), let w = wc.window {
+                let (chars, mods) = PluginHost.keyEquivalent(sc)
+                if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0,
+                                            windowNumber: w.windowNumber, context: nil, characters: chars,
+                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 0) {
+                    _ = w.performKeyEquivalent(with: e)
+                }
+            }
+            next(0.05)
+        case "pluginCommand":
+            // name: "<plugin id>/<command id>", like a menu click
+            if let n = step.name, let slash = n.lastIndex(of: "/"), let doc = wc.activeDocument {
+                _ = app.plugins?.runtime.runCommand(pluginID: String(n[..<slash]), commandID: String(n[n.index(after: slash)...]), doc: doc)
+            }
+            next(0.05)
+        case "pluginSettings":
+            // name: plugin id, text: JSON object
+            if let id = step.name, let t = step.text, let v = try? JSONDecoder().decode(JSONValue.self, from: Data(t.utf8)),
+               let o = v.objectValue {
+                _ = app.plugins?.saveSettings(id, o, in: nil)
+            }
+            next(0.05)
+        case "pluginState":
+            if let p = step.path { writePluginState(app, wc, to: p) }
+            next(0)
+        case "quit":
+            NSApp.terminate(nil)
+            next(0.2) // reached only when quitting was cancelled (e.g. the running-process confirmation)
+        case "terminal-shell":
+            // Same code path as View › Terminal › Shell: merge-writes terminal.shell into settings.json.
+            app.writeTerminalSetting(["shell": step.path])
+            next(0.1)
+        case "console-wait-busy":
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "a foreground process in the console") {
+                guard let p = wc.console else { return false }
+                return p.tabInfos.indices.contains(p.activeIndex) && p.tabInfos[p.activeIndex].busy
+            } done: { next(0) }
+        case "console-toggle":
+            wc.toggleConsole(nil)
+            next(0.05)
+        case "console-new":
+            wc.newConsoleTab(nil)
+            next(0.05)
+        case "console-close":
+            wc.console?.closeActiveTab()
+            next(0.05)
+        case "console-select":
+            wc.console?.selectTab(step.index ?? 0)
+            next(0.05)
+        case "console-send":
+            wc.console?.send(text: expandEscapes(step.text ?? ""))
+            next(0.05)
+        case "console-wait-for":
+            let needle = step.text ?? ""
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "console text \(needle)") { wc.console?.activeTail(rows: 300).contains(needle) == true } done: { next(0) }
+        case "console-wait-cwd":
+            let want = step.path ?? ""
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "console cwd \(want)") {
+                guard let panel = wc.console else { return false }
+                panel.pollCwd()
+                return panel.state.tabs.indices.contains(panel.activeIndex)
+                    && URL(fileURLWithPath: panel.state.tabs[panel.activeIndex].cwd).resolvingSymlinksInPath().path
+                        == URL(fileURLWithPath: want).resolvingSymlinksInPath().path
+            } done: { next(0) }
+        case "panel-size":
+            if wc.bottomSplit.state.collapsed { wc.expandConsole() }
+            wc.bottomSplit.state.size = step.size ?? 220
+            app.markSessionChanged()
+            next(0.1)
+        case "measure-main-latency-start":
+            MainLatency.start()
+            next(0)
+        case "measure-main-latency-stop":
+            MainLatency.stop()
+            next(0)
+        case "dump":
+            if let p = step.path { writeDump(app, to: p) }
+            next(0)
+        default:
+            next(0)
+        }
+    }
+
+    /// Renders the window contents (in-window menu, tabs, editor, status bar) to a PNG. Needs no screen-recording permission.
+    static func snapshot(_ view: NSView, to path: String) {
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded() // the app may be inactive: draw what changed (e.g. button states) before the layers are read
+        // Layer-backed views (TextKit 2 renders text in sublayers): render the layer tree, which is what is on screen.
+        if let layer = view.layer, ProcessInfo.processInfo.environment["ZNOTES_SNAPSHOT_VIEWS"] == nil {
+            let scale = view.window?.backingScaleFactor ?? 2
+            let w = Int(view.bounds.width * scale), h = Int(view.bounds.height * scale)
+            if let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                ctx.scaleBy(x: scale, y: scale)
+                if view.isFlipped { ctx.translateBy(x: 0, y: view.bounds.height); ctx.scaleBy(x: 1, y: -1) }
+                layer.render(in: ctx)
+                for console in consoleViews(in: view) {
+                    guard let img = consoleImage(console, scale: scale) else { continue }
+                    ctx.saveGState()
+                    let r = console.convert(console.bounds, to: view)
+                    // The image is drawn upright whatever the orientation of the context.
+                    ctx.translateBy(x: r.minX, y: view.isFlipped ? r.maxY : r.minY)
+                    if view.isFlipped { ctx.scaleBy(x: 1, y: -1) }
+                    ctx.draw(img, in: CGRect(origin: .zero, size: r.size))
+                    ctx.restoreGState()
+                }
+                if let img = ctx.makeImage(), let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
+                    FileManager.default.createFile(atPath: path, contents: png)
+                    return
+                }
+            }
+        }
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        if let png = rep.representation(using: .png, properties: [:]) {
+            FileManager.default.createFile(atPath: path, contents: png)
+        }
+    }
+
+    private static func consoleViews(in view: NSView) -> [NSView] {
+        if view is ConsoleFocusMarker { return view.isHiddenOrHasHiddenAncestor ? [] : [view] }
+        return view.subviews.flatMap(consoleViews)
+    }
+
+    /// The terminal's text does not show up when the layer tree is rendered: draw the view into a bitmap of its own,
+    /// over the background color of its layer.
+    private static func consoleImage(_ view: NSView, scale: CGFloat) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: Int(view.bounds.width * scale), height: Int(view.bounds.height * scale),
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        view.effectiveAppearance.performAsCurrentDrawingAppearance { view.draw(view.bounds) }
+        NSGraphicsContext.restoreGraphicsState()
+        // The view clears what it draws over, so the background goes underneath afterwards.
+        ctx.setBlendMode(.destinationOver)
+        if let background = view.layer?.backgroundColor { ctx.setFillColor(background) }
+        ctx.fill(view.bounds)
+        return ctx.makeImage()
+    }
+
+    /// Plugins, their menu and toolbar as the user sees them, and the active tab's text.
+    static func writePluginState(_ app: AppController, _ wc: MainWindowController, to path: String) {
+        guard let host = app.plugins else { return }
+        let rt = host.runtime
+        let plugins: [[String: Any]] = rt.store.records.map { r in
+            var d: [String: Any] = ["id": r.id, "enabled": r.enabled, "loaded": rt.instances[r.id]?.alive == true]
+            if let reason = r.disabledReason { d["disabledReason"] = reason }
+            if let e = rt.loadErrors[r.id] { d["loadError"] = e }
+            d["conflicts"] = rt.commands.conflicts(of: r.id).map { "\($0.command.id):\($0.owner)" }
+            return d
+        }
+        func items(_ m: NSMenu) -> [[String: Any]] {
+            m.items.filter { !$0.isSeparatorItem }.map { i in
+                var d: [String: Any] = ["title": i.title, "enabled": i.isEnabled, "on": i.state == .on]
+                if !i.keyEquivalent.isEmpty { d["key"] = i.keyEquivalent; d["mods"] = i.keyEquivalentModifierMask.rawValue }
+                if let sub = i.submenu { d["items"] = items(sub) }
+                return d
+            }
+        }
+        let menu = wc.menuBar.menus.first { $0.identifier == MenuBuilder.pluginsMenuID }.map(items) ?? []
+        let toolbar = wc.pluginToolbar.items.map { ["id": $0.id, "title": $0.title, "plugin": $0.pluginID] }
+        var json: [String: Any] = ["plugins": plugins, "menu": menu, "toolbar": toolbar, "notifications": host.notifications,
+                                   "toolbarVisible": wc.rootView.pluginToolbarHeight > 0]
+        if let doc = wc.activeDocument {
+            json["text"] = doc.text
+            json["revision"] = doc.revision
+            json["canUndo"] = doc.undoManager.canUndo
+            if let r = doc.pluginVisibleRange() { json["visibleRange"] = [r.location, r.length] }
+        }
+        json["panel"] = wc.panelDump()
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+
+    private static func expandEscapes(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
+            .replacingOccurrences(of: "\\e", with: "\u{1b}")
+    }
+
+    /// Polls a condition every 50 ms. On timeout writes the dump (next to the script) and exits with code 3.
+    private static func waitUntil(timeout: Double, app: AppController, what: String, condition: @escaping () -> Bool,
+                                  done: @escaping () -> Void) {
+        let deadline = Date().addingTimeInterval(timeout)
+        func poll() {
+            if condition() { done(); return }
+            if Date() > deadline {
+                NSLog("znotes test: timed out waiting for \(what)")
+                if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
+                exit(3)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { poll() }
+        }
+        poll()
+    }
+
+    static func dumpObject(_ app: AppController) -> [String: Any] {
+        var windows: [[String: Any]] = []
+        for wc in app.windowControllers {
+            var tabs: [[String: Any]] = []
+            for doc in wc.documents {
+                if doc.needsLoadFromDisk { app.loadFromDisk(doc, in: nil) }
+                var t: [String: Any] = [
+                    "title": doc.displayName,
+                    "text": doc.text,
+                    "dirty": doc.isDirty,
+                    "encoding": doc.encoding.rawValue,
+                    "lineEnding": doc.lineEnding.rawValue,
+                    "selection": [doc.selection.location, doc.selection.length],
+                    "indent": doc.effectiveIndent(settings: app.effectiveSettings, text: doc.text as NSString).token,
+                ]
+                if let p = doc.fileURL?.path { t["path"] = p }
+                tabs.append(t)
+            }
+            wc.rootView.layoutSubtreeIfNeeded()
+            let bar: [String: Any] = ["visible": !wc.editorToolbar.isHidden, "height": wc.editorToolbar.frame.height,
+                                      "tabBarMinY": wc.tabBar.frame.minY, "menuBarHeight": InWindowMenuBar.height,
+                                      "docCanUndo": wc.activeDocument?.undoManager.canUndo ?? false,
+                                      "undoEnabled": wc.editorToolbar.state(of: "undo")?.enabled ?? false,
+                                      "undoButtonEnabled": wc.editorToolbar.button("undo")?.isEnabled ?? false]
+            windows.append(["tabs": tabs, "activeTab": wc.activeIndex, "console": wc.consoleDump(), "toolbar": bar,
+                            "panel": wc.panelDump()])
+        }
+        var json: [String: Any] = ["windows": windows, "alerts": Alerts.shown, "alive": true,
+                                   "footprintMB": LaunchMetrics.footprintMB()]
+        if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }
+        if let m = MainLatency.maxMs { json["mainLatencyMaxMs"] = m }
+        if let first = windows.first?["console"] { json["console"] = first }
+        if let rt = app.plugins?.runtime {
+            json["plugins"] = rt.store.records.map { r -> [String: Any] in
+                var d: [String: Any] = ["id": r.id, "enabled": r.enabled, "loaded": rt.instances[r.id]?.alive == true]
+                if let reason = r.disabledReason { d["disabledReason"] = reason }
+                return d
+            }
+        }
+        return json
+    }
+
+    static func writeDump(_ app: AppController, to path: String) {
+        if let data = try? JSONSerialization.data(withJSONObject: dumpObject(app), options: [.prettyPrinted, .sortedKeys]) {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+
+    /// Writes the restored session (what the user would see) and exits without touching the journal.
+    static func dump(_ app: AppController) {
+        guard let path = dumpPath else { return }
+        writeDump(app, to: path)
+        exit(0)
+    }
+}
+
+/// Largest delay of a 20 ms main-queue timer: how long the UI thread was blocked.
+enum MainLatency {
+    private(set) static var maxMs: Double?
+    private static var running = false
+
+    static func start() {
+        maxMs = 0
+        running = true
+        tick(expected: Date().timeIntervalSince1970 + 0.02)
+    }
+
+    static func stop() { running = false }
+
+    private static func tick(expected: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+            let now = Date().timeIntervalSince1970
+            maxMs = max(maxMs ?? 0, (now - expected) * 1000)
+            if running { tick(expected: now + 0.02) }
+        }
+    }
+}
+
+/// Time from process start to the first window ready for typing, and memory footprint.
+enum LaunchMetrics {
+    private static var start: Double = 0
+    private static var pluginsReadyMs: Double?
+
+    /// Enabled plugins are loaded (or failed): time from process start.
+    static func markPluginsReady() { pluginsReadyMs = (Date().timeIntervalSince1970 - start) * 1000 }
+
+    static func markProcessStart() {
+        start = processStartTime() ?? Date().timeIntervalSince1970
+    }
+
+    static func processStartTime() -> Double? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return nil }
+        let tv = info.kp_proc.p_starttime
+        return Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6
+    }
+
+    static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
+    }
+
+    /// When the first window became ready for input (unix time); shells of a restored console start after it.
+    private(set) static var readyAt: Double?
+
+    static func reportWhenWindowIsReady(_ window: NSWindow?) {
+        window?.displayIfNeeded()
+        // The next runloop turn is the first moment the window has been drawn and accepts keystrokes.
+        DispatchQueue.main.async {
+            readyAt = Date().timeIntervalSince1970
+            guard let path = ProcessInfo.processInfo.environment["ZNOTES_LAUNCH_METRICS"] else { return }
+            let launchMs = (Date().timeIntervalSince1970 - start) * 1000
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                let plugins = pluginsReadyMs.map { String(format: ", \"pluginsReadyMs\": %.1f", $0) } ?? ""
+                let json = String(format: "{\"launchMs\": %.1f, \"footprintMB\": %.1f", launchMs, footprintMB()) + plugins + "}\n"
+                FileManager.default.createFile(atPath: path, contents: Data(json.utf8))
+                if ProcessInfo.processInfo.environment["ZNOTES_EXIT_AFTER_METRICS"] == "1" { exit(0) }
+            }
+        }
+    }
+}

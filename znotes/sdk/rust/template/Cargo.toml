@@ -1,0 +1,18 @@
+[package]
+name = "{{project-name}}"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+{% if sdk_path != "" %}znotes-plugin = { path = "{{sdk_path}}" }{% else %}znotes-plugin = { git = "https://github.com/ivzhi/exp" }{% endif %}
+
+# A standalone project, not a member of an outer workspace.
+[workspace]
+
+# Keep the default panic = "unwind": the SDK refuses to build with "abort" (a panic would kill znotes).
+[profile.release]
+strip = "debuginfo"

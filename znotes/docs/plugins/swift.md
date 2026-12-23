@@ -1,0 +1,74 @@
+# Плагины на Swift: `ZNotesPluginKit`
+
+`ZNotesPluginKit` — тонкая Swift-обёртка над тем же C ABI (`Sources/ZNotesPluginKit`), библиотечный продукт `znotes/Package.swift`. От приложения znotes она не зависит.
+
+## Пакет плагина
+
+```swift
+// Package.swift
+let package = Package(
+    name: "Hello",
+    platforms: [.macOS(.v14)],
+    products: [.library(name: "Hello", type: .dynamic, targets: ["Hello"])],
+    dependencies: [.package(path: "../znotes")],
+    targets: [.target(name: "Hello", dependencies: [.product(name: "ZNotesPluginKit", package: "znotes")])]
+)
+```
+
+```swift
+import ZNotesPluginKit
+
+final class Hello: ZNotesPlugin {
+    init(host: ZNotesHost) throws {
+        try host.registerCommand(id: "upper", titleRu: "В верхний регистр", titleEn: "Uppercase", shortcut: "ctrl+option+cmd+s")
+    }
+
+    func onCommand(_ id: String, doc: ZNotesDoc?) throws {
+        guard let doc, id == "upper" else { throw ZNotesError.plugin }
+        let rev = try doc.info().revision
+        let edits = try doc.selectionRanges().map { ($0, try doc.text($0).uppercased()) }
+        try doc.applyEdits(edits, baseRevision: rev, undoName: "В верхний регистр")
+    }
+}
+
+// Swift не умеет генерировать C-символы из библиотеки: три функции пишутся вручную.
+@_cdecl("znotes_plugin_abi_version")
+public func abiVersion() -> UInt32 { ZNotesPluginKit.abiVersion }
+
+@_cdecl("znotes_plugin_abi_draft_revision")
+public func abiDraftRevision() -> UInt32 { ZNotesPluginKit.abiDraftRevision }
+
+@_cdecl("znotes_plugin_entry_v1")
+public func entry(_ host: UnsafePointer<ZnHostApiV1>?, _ out: UnsafeMutablePointer<ZnPluginApiV1>?) -> ZnStatus {
+    ZNotesPluginKit.entry(Hello.self, host, out)
+}
+```
+
+Сборка: `swift build -c release --product Hello`. Затем положите `libHello.dylib` и `plugin.json` (`"library": "libHello.dylib"`) в одну папку.
+
+## Панели и прокрутка
+
+Правила — в [api.md](api.md#панели).
+
+```swift
+func onEvent(_ event: ZNotesEvent) throws {
+    switch event {
+    case .docAttached(let doc):
+        panel = try doc.createPanel(id: "preview", title: "Просмотр", kind: ZN_PANEL_SPLIT, edge: ZN_EDGE_LEFT) // скрыта
+    case .panelVisibility(let panel, visible: true):
+        panel.view?.addSubview(label)
+    case .scroll(let doc):
+        label.stringValue = try doc.text(doc.visibleRange())
+    default: break
+    }
+}
+```
+
+`panel.setVisible(true)` показывает панель, `panel.destroy()` убирает, `doc.scroll(to:center:)` прокручивает текст.
+
+## Правила
+
+- Новый объект плагина создаётся при каждом включении. `deinitialize()` вызывается при выключении, при выходе приходит `.appWillTerminate`.
+- Брошенная `ZNotesError` возвращается хосту как её код. Любая другая ошибка превращается в `ZN_ERR_PLUGIN` («нечего делать», плагин остаётся включённым).
+- **В Swift нет перехвата паник.** Trap (force unwrap, выход за границы массива, `fatalError`) роняет znotes целиком. Возвращайте ошибки.
+- Пример с тестом: `Tests/Fixtures/ZNTestPluginSwift` (продукт `ZNTestPluginSwift`), его загружает `SwiftKitTests`.

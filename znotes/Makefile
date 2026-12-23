@@ -1,0 +1,65 @@
+# znotes — build entry points. Everything goes through SwiftPM; scripts/env.sh picks full Xcode for XCTest.
+#
+#   make build     debug build of the `znotes` executable
+#   make test      unit + end-to-end tests (E2E launches the real binary and kills it with SIGKILL)
+#   make app       release znotes.app in build/
+#   make run       build the app and open it
+#   make measure   launch time and memory of the release app (median of several runs)
+#   make bench-typing  typing latency in a generated 50 MB file (release app)
+#   make install   copy znotes.app to $(APPDIR) and link the `znotes` command into $(BINDIR)
+#   make sdk-test  Rust SDK: bindings check, fmt, clippy, tests, example and template build (scripts/sdk.sh)
+#   make example-plugin  build the Rust example into sdk/rust/examples/uppercase/dist/uppercase/
+#   make gen-abi   regenerate the Rust bindings from znotes_plugin.h (bindgen-cli version pinned in the script)
+#   make ci        what CI runs: Rust SDK, build, tests (E2E required), app bundle
+#   make clean
+
+SHELL := /bin/sh
+ENV := . scripts/env.sh;
+APPDIR ?= /Applications
+BINDIR ?= /usr/local/bin
+
+.PHONY: build test app run measure bench-typing install uninstall sdk-test example-plugin gen-abi ci clean
+
+build:
+	@$(ENV) swift build --arch arm64
+
+test: build
+	@$(ENV) swift test --arch arm64
+
+app:
+	@scripts/bundle.sh release
+
+run: app
+	open build/znotes.app
+
+measure: app
+	@scripts/measure.sh
+
+bench-typing: app
+	@scripts/bench-typing.sh
+
+install: app
+	rm -rf "$(APPDIR)/znotes.app"
+	cp -R build/znotes.app "$(APPDIR)/znotes.app"
+	mkdir -p "$(BINDIR)"
+	ln -sf "$(APPDIR)/znotes.app/Contents/Resources/bin/znotes" "$(BINDIR)/znotes"
+	@echo "installed $(APPDIR)/znotes.app and $(BINDIR)/znotes"
+
+uninstall:
+	rm -rf "$(APPDIR)/znotes.app"
+	rm -f "$(BINDIR)/znotes"
+
+sdk-test:
+	@scripts/sdk.sh
+
+example-plugin:
+	@sdk/rust/examples/uppercase/build.sh
+
+gen-abi:
+	@scripts/gen-abi.sh
+
+ci:
+	@scripts/ci.sh
+
+clean:
+	rm -rf .build build sdk/rust/target sdk/rust/examples/uppercase/dist
