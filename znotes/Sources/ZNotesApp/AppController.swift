@@ -700,9 +700,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         for wc in windowControllers {
             for doc in wc.documents where !doc.isDirty && !doc.needsLoadFromDisk
                 && doc.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == path {
+                // The reread replaces the whole text, which would move the cursor to the end.
+                let textView = doc.editor?.textView
+                let old = textView.map { ($0.string, $0.selectedRange()) }
                 reload(doc, in: wc, encoding: doc.encoding, confirm: false)
+                if let textView, let (text, selection) = old {
+                    textView.setSelectedRange(Self.selection(selection, movedFrom: text, to: textView.string))
+                }
             }
         }
+    }
+
+    /// Where `selection` of the old text is in the new one: what follows the changed part moves with its text,
+    /// the rest keeps its offset, inside the new length.
+    private static func selection(_ selection: NSRange, movedFrom old: String, to new: String) -> NSRange {
+        let a = Array(old.utf16), b = Array(new.utf16)
+        let limit = min(a.count, b.count)
+        var prefix = 0, suffix = 0
+        while prefix < limit, a[prefix] == b[prefix] { prefix += 1 }
+        while suffix < limit - prefix, a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
+        // A position where text was only inserted is both before and after the change: the start of a
+        // selection goes with the text behind it, a cursor or an end stays.
+        func moved(_ x: Int, followsText: Bool) -> Int {
+            x >= a.count - suffix && (followsText || x > prefix) ? x + b.count - a.count : min(x, b.count)
+        }
+        let start = moved(selection.location, followsText: selection.length > 0)
+        let end = moved(NSMaxRange(selection), followsText: false)
+        return NSRange(location: start, length: max(0, end - start))
     }
 
     private func toggle(_ key: String, _ path: WritableKeyPath<AppSettings, Bool>) {
