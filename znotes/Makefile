@@ -10,6 +10,7 @@
 #   make sdk-test  Rust SDK: bindings check, fmt, clippy, tests, example and template build (scripts/sdk.sh)
 #   make example-plugin  build the Rust example into sdk/rust/examples/uppercase/dist/uppercase/
 #   make gen-abi   regenerate the Rust bindings from znotes_plugin.h (bindgen-cli version pinned in the script)
+#   make leak-check  look for secrets and personal data in the repository and in new commits (TEXT=file: also in that text)
 #   make ci        what CI runs: Rust SDK, build, tests (E2E required), app bundle
 #   make clean
 
@@ -18,7 +19,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test app run measure bench-typing install uninstall sdk-test example-plugin gen-abi ci clean
+.PHONY: build test app run measure bench-typing install uninstall sdk-test example-plugin gen-abi leak-check ci clean
 
 build:
 	@$(ENV) swift build --arch arm64
@@ -57,6 +58,9 @@ example-plugin:
 
 gen-abi:
 	@scripts/gen-abi.sh
+
+leak-check:
+	@python3 ../scripts/leak_check.py $(if $(TEXT),--text "$(TEXT)")
 
 ci:
 	@scripts/ci.sh

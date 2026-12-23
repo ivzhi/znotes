@@ -1,0 +1,7 @@
+# gitleaks settings for scripts/leak_check.py. Keep exceptions narrow: anything allowed here is allowed everywhere.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Cargo cache key of GitHub Actions: a file hash, not a secret"
+regexes = ['''^cargo-(macOS|Linux)-[0-9a-f]{64}$''']
