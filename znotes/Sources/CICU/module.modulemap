@@ -1,0 +1,5 @@
+module CICU [system] {
+    header "shim.h"
+    link "icucore"
+    export *
+}

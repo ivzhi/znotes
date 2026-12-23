@@ -17,12 +17,85 @@ public enum SearchError: Error, Equatable {
     case invalidPattern(String)
 }
 
+/// Time limit and cancellation for searches that may run long (a regex like `(a+)+$` backtracks exponentially).
+/// Once stopped, further scans with the same budget find nothing; `stopReason` tells why.
+public final class SearchBudget: @unchecked Sendable {
+    public enum Clock: Sendable {
+        /// One limit for every scan together, from the start of the first one.
+        case total
+        /// The limit applies to each scan (highlighting the visible text).
+        case perScan
+        /// The limit is the longest time without a new match: a long search that keeps finding is not stopped.
+        case sinceMatch
+    }
+
+    public enum StopReason: Equatable, Sendable {
+        case timeLimit
+        case cancelled
+        /// The engine gave up (ICU ran out of backtracking stack): the matches found so far are not all of them.
+        case tooComplex
+    }
+
+    private let nanos: UInt64?
+    private let clock: Clock
+    private let onStop: (@Sendable (StopReason) -> Void)?
+    private let lock = NSLock()
+    private var started: UInt64?
+    private var reason: StopReason?
+
+    /// `seconds` nil: no time limit, only cancellation. `onStop` is called once, but not for `cancel()`.
+    public init(seconds: TimeInterval?, clock: Clock = .total, onStop: (@Sendable (StopReason) -> Void)? = nil) {
+        nanos = seconds.map { UInt64(max(0, $0) * 1_000_000_000) }
+        self.clock = clock
+        self.onStop = onStop
+    }
+
+    public var stopReason: StopReason? { lock.withLock { reason } }
+    public var isExhausted: Bool { stopReason != nil }
+
+    public func cancel() { lock.withLock { if reason == nil { reason = .cancelled } } }
+
+    /// Starts a scan; false if the budget is already exhausted.
+    func begin() -> Bool {
+        lock.withLock {
+            if started == nil || clock == .perScan { started = DispatchTime.now().uptimeNanoseconds }
+            return reason == nil
+        }
+    }
+
+    /// Called for every match and progress report; false once the scan must stop.
+    func allows(foundMatch: Bool) -> Bool {
+        let tripped: Bool? = lock.withLock {
+            guard reason == nil else { return nil }
+            guard let nanos, let started else { return false }
+            let now = DispatchTime.now().uptimeNanoseconds
+            if clock == .sinceMatch, foundMatch { self.started = now; return false }
+            guard now > started + nanos else { return false }
+            reason = .timeLimit
+            return true
+        }
+        if tripped == true { onStop?(.timeLimit) }
+        return tripped == false
+    }
+
+    func engineGaveUp() {
+        let first = lock.withLock { () -> Bool in
+            guard reason == nil else { return false }
+            reason = .tooComplex
+            return true
+        }
+        if first { onStop?(.tooComplex) }
+    }
+}
+
 /// Find and replace over an NSString. Plain text, whole word and case options are compiled into one
 /// regular expression; in regex mode the replacement may use groups as `$1` or `\1` (`$0` is the whole match).
 public struct TextSearch {
     public let options: SearchOptions
     public let regex: NSRegularExpression
     private let template: String
+    /// Limits every scan of this search; check `budget.stopReason` afterwards (a stopped scan returns what it found).
+    public var budget: SearchBudget?
 
     public init(pattern: String, replacement: String = "", options: SearchOptions) throws {
         guard !pattern.isEmpty else { throw SearchError.emptyPattern }
@@ -65,12 +138,42 @@ public struct TextSearch {
 
     /// Runs the regex over `range`. A partial range is searched in a copy of just its lines, so searching the
     /// visible part of a huge text does not copy the whole text (bridging a mutable NSString to String copies it).
-    private func enumerate(_ s: NSString, _ range: NSRange, _ body: (NSTextCheckingResult, Int, String) -> Bool) {
+    /// Returns false if the engine gave up before the end (see `SearchBudget.StopReason.tooComplex`).
+    @discardableResult
+    private func enumerate(_ s: NSString, _ range: NSRange, _ body: (NSTextCheckingResult, Int, String) -> Bool) -> Bool {
         let (str, offset, local) = Self.slice(s, range)
-        regex.enumerateMatches(in: str, options: Self.boundsOptions, range: local) { m, _, stop in
-            guard let m, m.range.length > 0 else { return }
-            if !body(m, offset, str) { stop.pointee = true }
+        return scan(str, Self.boundsOptions, local) { m in
+            guard m.range.length > 0 else { return true }
+            return body(m, offset, str)
         }
+    }
+
+    /// `enumerateMatches` under the budget: with `.reportProgress` the block also runs while a single match
+    /// attempt backtracks, so the limit holds even when no match is ever found. With `.reportCompletion` it learns
+    /// that the engine gave up; without it the scan would just end early, looking complete.
+    @discardableResult
+    private func scan(_ str: String, _ options: NSRegularExpression.MatchingOptions, _ range: NSRange,
+                      _ body: (NSTextCheckingResult) -> Bool) -> Bool {
+        if let budget, !budget.begin() { return true }
+        var options = options.union(.reportCompletion)
+        if budget != nil { options.insert(.reportProgress) }
+        var stopped = false
+        var gaveUp = false
+        regex.enumerateMatches(in: str, options: options, range: range) { m, flags, stop in
+            if stopped { return }
+            if flags.contains(.internalError) {
+                gaveUp = true
+            } else if flags.contains(.completed) {
+                return // the whole range was searched: too late to stop
+            } else if let budget, !budget.allows(foundMatch: m != nil) {
+                stopped = true
+            } else if let m, !body(m) {
+                stopped = true
+            }
+            if stopped { stop.pointee = true }
+        }
+        if gaveUp { budget?.engineGaveUp() }
+        return !gaveUp
     }
 
     /// The search range is a window into the text, not its edges: `^`, `$`, `\b` and lookarounds must see the
@@ -98,6 +201,18 @@ public struct TextSearch {
             return out.count < limit
         }
         return out
+    }
+
+    /// Number of matches and, if the selection is exactly one of them, its 1-based index — in one pass.
+    public func tally(in s: NSString, range: NSRange? = nil, selection: NSRange) -> (count: Int, current: Int?) {
+        var n = 0
+        var current: Int?
+        enumerate(s, range ?? NSRange(location: 0, length: s.length)) { m, off, _ in
+            n += 1
+            if current == nil, m.range.location + off == selection.location, m.range.length == selection.length { current = n }
+            return true
+        }
+        return (n, current)
     }
 
     public func count(in s: NSString, range: NSRange? = nil) -> Int {
@@ -140,22 +255,26 @@ public struct TextSearch {
 
     /// Replacement text for the match at `range` (which must be a match of this search).
     public func replacement(forMatchAt range: NSRange, in s: NSString) -> String? {
-        let (str, off, local) = Self.slice(s, range)
-        guard let m = regex.firstMatch(in: str, options: Self.boundsOptions.union(.anchored), range: NSRange(location: local.location,
-                                                                                    length: (str as NSString).length - local.location)),
-              m.range == local else { return nil }
-        _ = off
+        let (str, _, local) = Self.slice(s, range)
+        var found: NSTextCheckingResult?
+        scan(str, Self.boundsOptions.union(.anchored),
+             NSRange(location: local.location, length: (str as NSString).length - local.location)) { m in
+            found = m
+            return false
+        }
+        guard let m = found, m.range == local else { return nil }
         return regex.replacementString(for: m, in: str, offset: 0, template: template)
     }
 
     /// Replaces every match in `range` with one edit spanning first to last match (one undo step).
+    /// All or nothing: a scan stopped by the budget or given up by the engine gives no edit.
     public func replaceAll(in s: NSString, range: NSRange? = nil) -> (edit: TextEdit?, count: Int) {
         let full = range ?? NSRange(location: 0, length: s.length)
         let out = NSMutableString()
         var pos = -1
         var start = 0
         var count = 0
-        enumerate(s, full) { m, off, str in
+        let complete = enumerate(s, full) { m, off, str in
             let loc = m.range.location + off
             if pos < 0 { pos = loc; start = loc }
             out.append(s.substring(with: NSRange(location: pos, length: loc - pos)))
@@ -164,7 +283,7 @@ public struct TextSearch {
             count += 1
             return true
         }
-        guard count > 0 else { return (nil, 0) }
+        guard complete, count > 0, budget?.isExhausted != true else { return (nil, 0) }
         return (TextEdit(NSRange(location: start, length: pos - start), out as String), count)
     }
 }

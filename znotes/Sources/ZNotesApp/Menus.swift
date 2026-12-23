@@ -181,6 +181,7 @@ enum MenuBuilder {
         m.addItem(item(L("Найти ранее", "Find Previous"), "findPreviousMatch:", "g", [.command, .shift]))
         m.addItem(item(L("Заменить все", "Replace All"), "replaceAllMatches:", "g", [.command, .option]))
         m.addItem(item(L("Искать выделенное", "Use Selection for Find"), "useSelectionForFind:", "e"))
+        m.addItem(regexEditorItem())
         m.addItem(.separator())
         m.addItem(item(L("Перейти к строке…", "Go to Line…"), "goToLine:", "l"))
         return m
