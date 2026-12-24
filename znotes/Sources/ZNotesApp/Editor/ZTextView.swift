@@ -37,10 +37,59 @@ final class ZTextView: NSTextView {
     /// The visible text was laid out: its lines may have moved although the scroll position is the same.
     var onLayout: (() -> Void)?
 
+    /// The stock property lays out the whole text to find the place of the container; ours never moves.
+    override var textContainerOrigin: NSPoint { NSPoint(x: textContainerInset.width, y: textContainerInset.height) }
+
+    /// Rows of text as they were drawn last, from top to bottom (see `DrawnRow`).
+    private(set) var drawnRows: [DrawnRow] = []
+    private var isLayingOut = false
+
     override func layout() {
+        isLayingOut = true
+        defer { isLayingOut = false }
         super.layout()
         updateViewportWidth()
+        recordDrawnRows()
         onLayout?()
+    }
+
+    /// Draws the text at the current scroll position now.
+    func layoutViewport() {
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+        recordDrawnRows()
+    }
+
+    private func recordDrawnRows() {
+        drawnRows = DrawnRow.rows(of: self)
+        (enclosingScrollView?.verticalRulerView as? LineNumberRuler)?.needsDisplay = true
+    }
+
+    /// Until the changed text is drawn, the rows keep their places and move to the new offsets.
+    func moveDrawnRows(byEdit edited: NSRange, changeInLength delta: Int) {
+        drawnRows = drawnRows.compactMap { $0.moved(byEdit: edited, changeInLength: delta) }
+    }
+
+    /// What is on the screen: rows that touch the visible part of the view. The one source for colors, line numbers
+    /// and plugins. A place in `NSTextLayoutManager` is not: TextKit keeps correcting its estimates of the text above,
+    /// and the text already drawn does not move with them.
+    func visibleRows() -> ArraySlice<DrawnRow> {
+        let visible = visibleRect
+        if !isLayingOut {
+            if needsLayout { layoutSubtreeIfNeeded() }
+            // Scrolled, and not drawn there yet.
+            let top = drawnRows.first, bottom = drawnRows.last
+            if top.map({ $0.range.location > 0 && $0.minY > visible.minY }) ?? true
+                || bottom.map({ NSMaxRange($0.range) < text.length && $0.maxY < visible.maxY }) ?? true { layoutViewport() }
+        }
+        return rows(in: visibleRect)
+    }
+
+    /// The same without drawing anything new.
+    func rows(in rect: NSRect) -> ArraySlice<DrawnRow> {
+        // Half a point inside: a row whose last pixels touch the edge is not visible.
+        let first = drawnRows.firstIndex { $0.maxY > rect.minY + 0.5 } ?? drawnRows.endIndex
+        let end = drawnRows[first...].firstIndex { $0.minY >= rect.maxY - 0.5 } ?? drawnRows.endIndex
+        return drawnRows[first..<end]
     }
 
     func updateViewportWidth() {

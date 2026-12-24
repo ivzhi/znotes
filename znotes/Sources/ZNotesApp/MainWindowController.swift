@@ -392,6 +392,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             layoutEditorArea()
             findBar.editor = editor
         }
+        editor.willShow()
         editor.onSelectionChange = { [weak self, weak doc] in
             self?.scheduleStatusUpdate()
             self?.app.markSessionChanged()
