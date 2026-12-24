@@ -77,6 +77,18 @@ final class SyntaxEditorTests: XCTestCase {
         XCTAssertEqual(kind(8 + 4 + 13), .number)
     }
 
+    /// The colors may be updated before TextKit has laid out the text after an edit.
+    func testVisibleRangeRightAfterAnEditReachesTheEndOfTheScreen() {
+        make("x\nlet b\n" + "let a = 1; " + String(repeating: "f(1); ", count: 1_000) + "\nlet c")
+        type("/*", at: 1)
+        XCTAssertEqual(editor.visibleCharacterRange(), NSRange(location: 0, length: tv.text.length))
+        make(String(repeating: "let b\n", count: 20_000))
+        type("/*\n", at: 0)
+        let r = editor.visibleCharacterRange(margin: 0) ?? NSRange()
+        XCTAssertGreaterThan(r.length, 6 * 20, "the window shows at least 20 lines")
+        XCTAssertLessThan(r.length, 6 * 100, "only the visible part")
+    }
+
     func testSwitchingHighlightingOffAndOnReachesLongLines() {
         make("let a = 1; " + String(repeating: "f(1); ", count: 1_000))
         XCTAssertEqual(kind(0), .keyword)

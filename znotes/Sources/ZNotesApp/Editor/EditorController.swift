@@ -441,16 +441,20 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
     }
 
-    /// Characters currently on screen, extended by a margin.
+    /// Characters currently on screen, extended by a margin. Right after an edit TextKit knows places only down to the
+    /// changed paragraph, so the text is laid out from the top of the screen to its bottom.
     func visibleCharacterRange(margin: Int = 3000) -> NSRange? {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager else { return nil }
         let rect = textView.visibleRect
         let origin = textView.textContainerOrigin
-        let top = tlm.textLayoutFragment(for: NSPoint(x: 0, y: max(0, rect.minY - origin.y)))
-        let bottom = tlm.textLayoutFragment(for: NSPoint(x: 0, y: rect.maxY - origin.y))
         let vp = tlm.textViewportLayoutController.viewportRange
+        let top = tlm.textLayoutFragment(for: NSPoint(x: 0, y: max(0, rect.minY - origin.y)))
         guard let startLoc = top?.rangeInElement.location ?? vp?.location else { return nil }
-        let endLoc = bottom?.rangeInElement.endLocation ?? vp?.endLocation ?? tcm.documentRange.endLocation
+        var endLoc = startLoc
+        tlm.enumerateTextLayoutFragments(from: startLoc, options: [.ensuresLayout]) { fragment in
+            endLoc = fragment.rangeInElement.endLocation
+            return fragment.layoutFragmentFrame.maxY <= rect.maxY - origin.y
+        }
         let length = textView.text.length
         let a = max(0, tcm.offset(from: tcm.documentRange.location, to: startLoc) - margin)
         let b = min(length, tcm.offset(from: tcm.documentRange.location, to: endLoc) + margin)
