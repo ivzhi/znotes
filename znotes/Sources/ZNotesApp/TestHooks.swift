@@ -12,6 +12,7 @@ import ZNotesPlugins
 ///   the answer fits), `pluginState` (path).
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
+/// - `ZNOTES_TEST_PASTEBOARD=<name>`: with a script, this pasteboard is used instead of the clipboard.
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
 enum TestHooks {
@@ -52,10 +53,15 @@ enum TestHooks {
     static func runScript(_ app: AppController) {
         guard let path = scriptPath, let data = FileManager.default.contents(atPath: path),
               let steps = try? JSONDecoder().decode([Step].self, from: data) else { return }
+        redirectPasteboard()
         run(steps[...], app)
     }
 
     private static func run(_ steps: ArraySlice<Step>, _ app: AppController) {
+        endEvent(app) { perform(steps, app) }
+    }
+
+    private static func perform(_ steps: ArraySlice<Step>, _ app: AppController) {
         guard let step = steps.first else { return }
         let rest = steps.dropFirst()
         let next = { (delay: Double) in
@@ -221,10 +227,12 @@ enum TestHooks {
             // A plugin's test command that writes its answer into the file `path` (its argument: "<path>[\n<text>]"),
             // repeated until the answer contains `pattern`.
             let file = step.path ?? "", want = step.pattern ?? ""
-            var asked = false
-            waitUntil(timeout: step.timeout ?? 10, app: app, what: "\(want) from \(step.name ?? "") \(step.text ?? "")") {
+            var asked = false, last = "none"
+            waitUntil(timeout: step.timeout ?? 10, app: app,
+                      what: "\(want) from \(step.name ?? "") \(step.text ?? ""), last answer: \(last.prefix(500))") {
                 if asked, let answer = FileManager.default.contents(atPath: file) {
-                    if want.isEmpty || String(decoding: answer, as: UTF8.self).contains(want) { return true }
+                    last = String(decoding: answer, as: UTF8.self)
+                    if want.isEmpty || last.contains(want) { return true }
                     asked = false
                 }
                 if !asked {
@@ -363,6 +371,33 @@ enum TestHooks {
         }
     }
 
+    /// A step stands for an action of the user, which is an event. AppKit closes the undo group of an event only when it
+    /// handles the next one, and steps are not events: without this, ⌘Z would take back several steps or one, depending
+    /// on whether the window server happened to send something in between.
+    private static func endEvent(_ app: AppController, tries: Int = 200, done: @escaping () -> Void) {
+        let open = app.windowControllers.flatMap(\.documents).contains { $0.undoManager.groupingLevel > 0 }
+        guard open, tries > 0 else { done(); return }
+        // The manager cannot be told to close the group: it remembers that the event has one.
+        if let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(event, atStart: false)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { endEvent(app, tries: tries - 1, done: done) }
+    }
+
+    /// The app and its web views use the pasteboard named in `ZNOTES_TEST_PASTEBOARD` instead of the clipboard, which
+    /// belongs to the whole machine: the user or another run of the tests would change it in the middle of a test.
+    static func redirectPasteboard() {
+        guard env["ZNOTES_TEST_PASTEBOARD"] != nil else { return }
+        // WebKit asks for the clipboard by name.
+        for (original, replacement) in [(#selector(getter: NSPasteboard.general), #selector(NSPasteboard.znTestGeneral)),
+                                        (#selector(NSPasteboard.init(name:)), #selector(NSPasteboard.znTestNamed(_:)))] {
+            guard let a = class_getClassMethod(NSPasteboard.self, original),
+                  let b = class_getClassMethod(NSPasteboard.self, replacement) else { fatalError("no \(original)") }
+            method_exchangeImplementations(a, b)
+        }
+    }
+
     private static func runPluginCommand(_ name: String?, argument: String?, _ app: AppController, _ wc: MainWindowController) {
         guard let name, let slash = name.lastIndex(of: "/"), let doc = wc.activeDocument else { return }
         let command = String(name[name.index(after: slash)...]) + (argument.map { ":" + $0 } ?? "")
@@ -493,7 +528,7 @@ enum TestHooks {
 
     /// Polls a condition every 50 ms. On timeout writes the dump (next to the script) and exits with code 3.
     /// `progress` is asked before each check; true starts the timeout anew.
-    private static func waitUntil(timeout: Double, app: AppController, what: String, progress: @escaping () -> Bool = { false },
+    private static func waitUntil(timeout: Double, app: AppController, what: @escaping @autoclosure () -> String, progress: @escaping () -> Bool = { false },
                                   condition: @escaping () -> Bool,
                                   done: @escaping () -> Void) {
         var deadline = Date().addingTimeInterval(timeout)
@@ -501,7 +536,7 @@ enum TestHooks {
             if progress() { deadline = Date().addingTimeInterval(timeout) }
             if condition() { done(); return }
             if Date() > deadline {
-                NSLog("znotes test: timed out waiting for \(what)")
+                NSLog("znotes test: timed out waiting for \(what())")
                 if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
                 exit(3)
             }
@@ -565,6 +600,14 @@ enum TestHooks {
         guard let path = dumpPath else { return }
         writeDump(app, to: path)
         exit(0)
+    }
+}
+
+private extension NSPasteboard {
+    // After the exchange these names call the original methods.
+    @objc class func znTestGeneral() -> NSPasteboard { znTestNamed(.general) }
+    @objc class func znTestNamed(_ name: NSPasteboard.Name) -> NSPasteboard {
+        znTestNamed(name == .general ? NSPasteboard.Name(TestHooks.env["ZNOTES_TEST_PASTEBOARD"] ?? "") : name)
     }
 }
 
