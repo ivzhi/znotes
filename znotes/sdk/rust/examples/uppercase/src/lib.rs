@@ -9,6 +9,7 @@
 mod panels;
 
 use panels::Panels;
+use std::borrow::Cow;
 use znotes_plugin::*;
 
 struct Uppercase {
@@ -17,10 +18,16 @@ struct Uppercase {
 
 const COMMAND: &str = "upper";
 
+/// In the language of the interface: any languages, not only the two of `Command::new`.
+fn title(host: Host) -> Cow<'static, str> {
+    host.text(&[("en", "Uppercase"), ("ru", "В верхний регистр"), ("es", "Mayúsculas")])
+}
+
 fn register(host: Host) -> Result<()> {
     let shortcut = host.setting_string("shortcut").unwrap_or_default();
     let shortcut = shortcut.trim();
-    let cmd = Command::new(COMMAND, "В верхний регистр", "Uppercase");
+    let title = title(host);
+    let cmd = Command::titled(COMMAND, &title);
     if shortcut.is_empty() {
         return host.register_command(&cmd);
     }
@@ -39,7 +46,7 @@ impl Plugin for Uppercase {
         Panels::register(host)?;
         host.set_toolbar(
             None,
-            &[ToolbarItem::button("upper-button", "В верхний регистр", COMMAND).symbol("textformat.size.larger")],
+            &[ToolbarItem::button("upper-button", &title(host), COMMAND).symbol("textformat.size.larger")],
         )?;
         Ok(Uppercase { panels: Panels::default() })
     }
@@ -66,16 +73,16 @@ impl Plugin for Uppercase {
         }
     }
 
-    fn on_command(&mut self, _host: Host, id: &str, doc: Option<Doc>) -> Result<()> {
+    fn on_command(&mut self, host: Host, id: &str, doc: Option<Doc>) -> Result<()> {
         match (id, doc) {
-            (COMMAND, Some(doc)) => uppercase(doc),
+            (COMMAND, Some(doc)) => uppercase(doc, &title(host)),
             (_, Some(doc)) => self.panels.run(id, doc),
             _ => Err(Error::PLUGIN),
         }
     }
 }
 
-fn uppercase(doc: Doc) -> Result<()> {
+fn uppercase(doc: Doc, undo_name: &str) -> Result<()> {
     // The text cannot change between reading and applying (both run on the main thread inside this call),
     // but retrying on STALE_REV is the pattern for code that reads in one call and edits in another.
     for _ in 0..2 {
@@ -92,7 +99,7 @@ fn uppercase(doc: Doc) -> Result<()> {
         if edits.is_empty() {
             return Err(Error::PLUGIN); // nothing to do
         }
-        match doc.apply_edits(rev, &edits, "В верхний регистр") {
+        match doc.apply_edits(rev, &edits, undo_name) {
             Err(Error::STALE_REV) => continue,
             other => return other,
         }
