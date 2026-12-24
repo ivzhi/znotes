@@ -133,8 +133,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let dirty = windowControllers.flatMap { $0.documents }.filter { $0.isDirty }
         if settings.askToSaveOnQuit, !dirty.isEmpty {
             let alert = NSAlert()
-            alert.messageText = L("Есть несохранённые документы (\(dirty.count)). Выйти?",
-                                  "There are \(dirty.count) unsaved document(s). Quit?")
+            let count = dirty.count
+            alert.messageText = LPlural(count, ru: [
+                .one: "Есть \(count) несохранённый документ. Выйти?",
+                .few: "Есть \(count) несохранённых документа. Выйти?",
+                .many: "Есть \(count) несохранённых документов. Выйти?",
+            ], en: [
+                .one: "There is \(count) unsaved document. Quit?",
+                .other: "There are \(count) unsaved documents. Quit?",
+            ])
             alert.informativeText = L("Они сохранены в сессии и откроются при следующем запуске.",
                                       "They are kept in the session and will reopen next time.")
             alert.addButton(withTitle: L("Выйти", "Quit"))
@@ -465,7 +472,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                                   "“\(doc.displayName)” changed on disk while znotes was closed.")
             alert.informativeText = L("Во вкладке — ваша несохранённая версия. Какую оставить?",
                                       "The tab holds your unsaved version. Which one do you want?")
-            alert.addButton(withTitle: L("Мою версию", "Keep Mine"))
+            alert.addButton(withTitle: L("Мою версию", "Keep Mine", context: "choice", note: "Answers the question “Which one to keep?”"))
             alert.addButton(withTitle: L("С диска", "Use Disk Version"))
         } else {
             alert.messageText = L("«\(doc.displayName)» изменён на диске.", "“\(doc.displayName)” changed on disk.")

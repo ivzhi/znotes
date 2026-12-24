@@ -19,7 +19,7 @@ final class PluginHostTests: PluginTestCase {
         let before = PluginLoader.dlopenCount
         XCTAssertThrowsError(try runtime.enable("dev.znotes.fixture")) { e in
             XCTAssertEqual(e as? PluginError, .incompatibleAPI(plugin: 2, host: 1))
-            XCTAssertTrue((e as! PluginError).message(russian: true).contains("требует API v2"))
+            XCTAssertTrue((e as! PluginError).message.text(in: .russian).contains("требует API v2"))
         }
         XCTAssertEqual(PluginLoader.dlopenCount, before, "dlopen must not be called")
         XCTAssertNotNil(runtime.loadErrors["dev.znotes.fixture"])
@@ -39,7 +39,7 @@ final class PluginHostTests: PluginTestCase {
             XCTAssertThrowsError(try runtime.enable(id), "\(defines)") { XCTAssertEqual($0 as? PluginError, expected) }
             XCTAssertNil(runtime.instances[id].flatMap { $0.alive ? $0 : nil })
         }
-        XCTAssertTrue(PluginError.draftRevisionMismatch(plugin: 999, host: 1).message(russian: true).contains("пересоберите"))
+        XCTAssertTrue(PluginError.draftRevisionMismatch(plugin: 999, host: 1).message.text(in: .russian).contains("пересоберите"))
     }
 
     func testShorterAndLongerPluginTablesLoad() throws {

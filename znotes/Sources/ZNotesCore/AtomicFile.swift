@@ -1,6 +1,7 @@
 import Foundation
 
 public enum AtomicFileError: Error, LocalizedError {
+    /// The system call that failed (with its path) and its errno: shown as it is in every language.
     case posix(String, Int32)
 
     public var errorDescription: String? {
@@ -51,7 +52,7 @@ public enum AtomicFile {
             // Copy independently so unsupported ACLs don't suppress extended attributes.
             for flag in [COPYFILE_XATTR, COPYFILE_ACL] {
                 if copyfile(url.path, tmp.path, nil, copyfile_flags_t(flag)) != 0 && errno != ENOTSUP {
-                    throw AtomicFileError.posix("copy metadata", errno)
+                    throw AtomicFileError.posix("copyfile", errno)
                 }
             }
             try preserveQuarantine(from: url, to: fd)
@@ -88,14 +89,14 @@ public enum AtomicFile {
         defer { close(fd) }
         let backup = backupDirectory.appendingPathComponent("znotes-\(UUID().uuidString).bak")
         let copy = open(backup.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard copy >= 0 else { throw AtomicFileError.posix("open backup", errno) }
+        guard copy >= 0 else { throw AtomicFileError.posix("open \(backup.path)", errno) }
         var keepBackup = false
         defer {
             close(copy)
             if !keepBackup { unlink(backup.path) }
         }
         let flags = copyfile_flags_t(COPYFILE_DATA)
-        guard fcopyfile(fd, copy, nil, flags) == 0 else { throw AtomicFileError.posix("backup", errno) }
+        guard fcopyfile(fd, copy, nil, flags) == 0 else { throw AtomicFileError.posix("fcopyfile", errno) }
         try syncFile(copy, fullSync: fullSync)
         do {
             try writeContents(fd)
@@ -111,7 +112,8 @@ public enum AtomicFile {
                 throw NSError(
                     domain: "AtomicFile", code: 1,
                     userInfo: [
-                        NSLocalizedDescriptionKey: "Restore failed. Original saved at \(backup.path)",
+                        NSLocalizedDescriptionKey: L("Не удалось восстановить файл. Прежнее содержимое сохранено в \(backup.path)",
+                                                     "Restore failed. Original saved at \(backup.path)"),
                         NSUnderlyingErrorKey: error,
                     ])
             }

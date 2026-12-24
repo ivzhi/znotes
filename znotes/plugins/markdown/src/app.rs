@@ -3,6 +3,7 @@
 use crate::modes::{self, Mode, Opening};
 use crate::read;
 use crate::strings;
+use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
 use crate::tab::{Fail, Reading, Tab, Waiting};
 use crate::view::{self, Msg, View};
 use crate::worker::{Out, Worker};
@@ -68,6 +69,8 @@ pub struct App {
     pub testing: bool,
     pub last: modes::LastChosen,
     render_left: bool,
+    /// Both sides of the split scroll together.
+    synced: bool,
     font: f64,
     /// Tabs the user has already seen, with or without the plugin.
     seen: HashSet<u64>,
@@ -99,6 +102,7 @@ impl App {
             testing: std::env::var_os("ZNOTES_TEST_SCRIPT").is_some(),
             last: modes::LastChosen::load(data_dir),
             render_left: host.setting_bool("render_left").unwrap_or(false),
+            synced: host.setting_bool("sync_scroll").unwrap_or(true),
             font: font_size(host),
             seen: HashSet::new(),
             tabs: HashMap::new(),
@@ -133,7 +137,14 @@ impl App {
                 }
                 self.look_at_screen();
             }
-            Event::TextChanged { doc, .. } => self.text_changed(doc)?,
+            Event::TextChanged { doc, rev, range, text } => {
+                if let Some(tab) = self.tabs.get_mut(&doc.handle()) {
+                    tab.edited(rev, range, utf16_len(text));
+                }
+                self.text_changed(doc)?;
+            }
+            Event::Scroll(doc) => self.source_moved(doc.handle()),
+            Event::SelectionChanged(doc) => self.selected(doc)?,
             Event::PanelVisibility { doc, panel, visible } => {
                 let taken = !visible
                     && self.tabs.get(&doc.handle()).is_some_and(|t| t.panel == panel && t.mode == Some(Mode::Split))
@@ -150,6 +161,15 @@ impl App {
                 if key.is_empty() || key == "render_left" {
                     self.render_left = self.host.setting_bool("render_left").unwrap_or(false);
                     self.look_at_screen();
+                }
+                if key.is_empty() || key == "sync_scroll" {
+                    let synced = self.host.setting_bool("sync_scroll").unwrap_or(true);
+                    if std::mem::replace(&mut self.synced, synced) != synced {
+                        for key in self.tabs.keys().copied().collect::<Vec<_>>() {
+                            self.tabs.entry(key).and_modify(|t| t.sync = Sync::new());
+                            self.source_moved(key);
+                        }
+                    }
                 }
                 if key.is_empty() || key == "host.editor_font_size" {
                     self.font = font_size(self.host);
@@ -349,6 +369,7 @@ impl App {
             self.update(key);
         }
         self.set_strip(key);
+        self.source_moved(key); // while it was not on the screen
     }
 
     /// The side is fixed when a panel is made: after a change of the setting the panel is replaced.
@@ -402,6 +423,88 @@ impl App {
                 v.set_strip(strip);
             }
         }
+    }
+
+    // ---- Scrolling -----------------------------------------------------------------------------------------
+
+    /// The source may show other lines now.
+    fn source_moved(&mut self, key: u64) {
+        if !self.synced {
+            return;
+        }
+        let Some((seen, stand)) = self.source_now(key) else { return };
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
+        match tab.sync.source_is_at(seen, stand) {
+            Some(Step::Page) => self.move_page(key),
+            Some(Step::Source) => self.move_source(key),
+            Some(Step::Back(offset)) => {
+                self.put_source(key, offset);
+                self.move_page(key);
+            }
+            None => {}
+        }
+    }
+
+    /// `None`: not on the screen, or not laid out yet.
+    fn source_now(&self, key: u64) -> Option<(Seen, Stand)> {
+        let container = self.container(key)?;
+        let doc = self.tabs.get(&key)?.doc;
+        let (visible, length) = (doc.visible_range().ok()?, doc.info().ok()?.length);
+        if visible.len == 0 && visible.start == 0 && length > 0 {
+            return None;
+        }
+        let (y, width, height) = view::text_stand(&container)?;
+        Some((Seen::new(visible, length), Stand { y, layout: (width, height, self.font) }))
+    }
+
+    fn move_page(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        for js in [tab.place_call(self.synced), tab.reveal_call()].into_iter().flatten() {
+            if let Some(v) = &tab.view {
+                v.call(NO_ANSWER, &js);
+            }
+        }
+    }
+
+    fn move_source(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get(&key).filter(|t| self.synced && t.on_screen) else { return };
+        let Ok(length) = tab.doc.info().map(|i| i.length) else { return };
+        let offset = match tab.place {
+            Place::Top => 0,
+            Place::Line(line) => tab.text.offset(line).min(length),
+            Place::End => length,
+        };
+        self.put_source(key, offset);
+    }
+
+    fn put_source(&mut self, key: u64, offset: u32) {
+        let Some(tab) = self.tabs.get(&key) else { return };
+        if let Err(e) = tab.doc.scroll_to(offset, false) {
+            self.host.log(LogLevel::Warn, &format!("the source does not follow: {e}"));
+        }
+        // It may stand elsewhere: the end of the text does not go up to the top.
+        if let (Some((seen, stand)), Some(tab)) = (self.source_now(key), self.tabs.get_mut(&key)) {
+            tab.sync.source_put(seen, stand);
+        }
+    }
+
+    /// Found or selected text must be visible in the page too.
+    fn selected(&mut self, doc: Doc) -> Result<()> {
+        let key = doc.handle();
+        if !self.tabs.get(&key).is_some_and(|t| t.on_screen) {
+            return Ok(());
+        }
+        let range = doc.selection()?.ranges.last().copied().filter(|r| r.len > 0);
+        if range.is_none() {
+            // What was selected before must not come up later, when its part of the page is ready.
+            self.tabs.entry(key).and_modify(|t| t.reveal = None);
+            return Ok(());
+        }
+        // The search has scrolled the source already, its event comes later.
+        self.source_moved(key);
+        self.tabs.entry(key).and_modify(|t| t.reveal = range);
+        self.move_page(key);
+        Ok(())
     }
 
     // ---- The page ------------------------------------------------------------------------------------------
@@ -488,7 +591,7 @@ impl App {
                 later(self.host, move |a| a.read(key, job));
             }
             Ok(Some(text)) => {
-                tab.reading = None;
+                tab.ahead = SourceText::at(tab.reading.take().map_or(0, |r| r.rev));
                 self.worker.parse(key, job, text);
             }
             Err(e) => {
@@ -505,13 +608,13 @@ impl App {
                     self.update(key);
                 }
             }
-            Out::Rendered { key, job, sections } => {
+            Out::Rendered { key, job, page } => {
                 let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.job == job) else { return };
                 tab.job = 0;
-                match sections {
-                    Some(s) => {
+                match page {
+                    Some((sections, lines)) => {
                         tab.fail = None;
-                        let js = tab.show(s);
+                        let js = tab.show(sections, lines);
                         self.send(key, js);
                     }
                     None => tab.fail = Some(Fail::Parser),
@@ -540,6 +643,7 @@ impl App {
         let id = self.id();
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         let (Some(js), Some(v)) = (js, &tab.view) else {
+            self.move_page(key);
             self.page_ready(key);
             return;
         };
@@ -592,16 +696,18 @@ impl App {
                     }
                     return;
                 }
-                if let Err(e) = result {
-                    self.host.log(LogLevel::Error, &format!("the preview failed: {e}"));
-                    return self.lost_page(key, Fail::Crashed);
-                }
-                tab.answered();
-                let go = tab.restore_call();
-                if let Some(v) = &tab.view {
-                    if let Some(js) = go {
-                        v.call(NO_ANSWER, &js);
+                let place = match result {
+                    Ok(place) => place,
+                    Err(e) => {
+                        self.host.log(LogLevel::Error, &format!("the preview failed: {e}"));
+                        return self.lost_page(key, Fail::Crashed);
                     }
+                };
+                tab.answered();
+                tab.page_is_at(&place, false);
+                self.move_page(key);
+                let Some(tab) = self.tabs.get_mut(&key) else { return };
+                if let Some(v) = &tab.view {
                     v.show_page();
                 }
                 let js = tab.next_call();
@@ -609,7 +715,14 @@ impl App {
                 self.set_strip(key);
             }
             Msg::Script(m) => match m.split_once(' ') {
-                Some(("scroll", place)) => tab.scrolled(place),
+                Some(("scroll", m)) => {
+                    let Some((who, place)) = m.split_once(' ') else { return };
+                    let by_user = who == "user";
+                    tab.page_is_at(place, by_user);
+                    if by_user {
+                        self.move_source(key);
+                    }
+                }
                 Some(("link", href)) => match links::action(href) {
                     links::Action::Open(url) if self.testing => self.opened.push(url),
                     links::Action::Open(url) => view::open_link(&url),

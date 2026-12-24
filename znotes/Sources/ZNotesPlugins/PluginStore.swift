@@ -8,20 +8,25 @@ public struct PluginRecord: Codable, Equatable, Sendable {
     /// Directory relative to `plugins/` (installed) or absolute (built-in).
     public var directory: String
     public var enabled: Bool
-    /// Why the plugin was disabled by znotes (error, panic, crash); nil when the user turned it off.
+    /// Why the plugin was disabled by znotes (error, panic, crash); nil when the user turned it off. In the language of
+    /// that moment: older versions of znotes know only this text and write it without `disabledMessage`.
     public var disabledReason: String?
+    /// The same reason for any language.
+    public var disabledMessage: LMessage?
     /// Folder it was installed from ("Reinstall from Folder").
     public var source: String?
     public var builtin: Bool?
 
-    public init(id: String, directory: String, enabled: Bool, disabledReason: String? = nil, source: String? = nil, builtin: Bool? = nil) {
+    public init(id: String, directory: String, enabled: Bool, source: String? = nil, builtin: Bool? = nil) {
         self.id = id
         self.directory = directory
         self.enabled = enabled
-        self.disabledReason = disabledReason
         self.source = source
         self.builtin = builtin
     }
+
+    /// Why znotes disabled the plugin, to show in this language. A reason saved by an older version stays as it was written.
+    public func disabledReason(in language: LanguageTag) -> String? { disabledMessage?.text(in: language) ?? disabledReason }
 }
 
 /// A folder inspected before installation.
@@ -87,7 +92,11 @@ public final class PluginStore {
         var all = state.plugins.filter { $0.value.builtin != true }
         for b in builtinRecords() where all[b.id] == nil {
             var r = b
-            if let saved = state.plugins[b.id] { r.enabled = saved.enabled; r.disabledReason = saved.disabledReason }
+            if let saved = state.plugins[b.id] {
+                r.enabled = saved.enabled
+                r.disabledReason = saved.disabledReason
+                r.disabledMessage = saved.disabledMessage
+            }
             all[b.id] = r
         }
         return all.values.sorted { $0.id < $1.id }
@@ -111,11 +120,12 @@ public final class PluginStore {
 
     // MARK: State
 
-    public func setEnabled(_ id: String, _ enabled: Bool, reason: String? = nil) {
+    public func setEnabled(_ id: String, _ enabled: Bool, reason: LMessage? = nil) {
         var r = state.plugins[id] ?? record(id)
         guard r != nil else { return }
         r!.enabled = enabled
-        r!.disabledReason = enabled ? nil : reason
+        r!.disabledMessage = enabled ? nil : reason
+        r!.disabledReason = r!.disabledMessage?.text()
         state.plugins[id] = r
         save()
     }

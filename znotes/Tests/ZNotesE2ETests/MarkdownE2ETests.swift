@@ -294,7 +294,7 @@ final class MarkdownE2ETests: XCTestCase {
         let tags = Set(try value("tags").trimmingCharacters(in: ["\""]).split(separator: " ").map(String.init))
         XCTAssertEqual(tags, ["a", "b", "code", "details", "div", "p", "span", "strong", "sub", "summary"])
         let attributes = Set(try value("attributes").trimmingCharacters(in: ["\""]).split(separator: " ").map(String.init))
-        XCTAssertEqual(attributes.subtracting(["aria-label", "class", "data-l", "data-open", "href", "open", "role"]), [])
+        XCTAssertEqual(attributes.subtracting(["aria-label", "class", "data-l", "data-n", "data-open", "href", "open", "role"]), [])
         XCTAssertEqual(try value("title"), "\"\"")
         XCTAssertEqual(try value("last"), "\"after unclosed\"", "an unclosed tag ends with its block")
         XCTAssertEqual(try value("form"), "\"true,block\"")
@@ -380,11 +380,11 @@ final class MarkdownE2ETests: XCTestCase {
     // AC-S2, 14: every way to change the text reaches the page; other blocks stay the same nodes, the place stays too.
     func testEveryChangeReachesThePage() throws {
         let text = (0..<200).map { "paragraph \($0)" }.joined(separator: "\n\n")
-        let at = (text as NSString).range(of: "paragraph 5\n").location
+        let at = (text as NSString).range(of: "paragraph 100\n").location // on the screen below the first line
         let top = "(() => { const e = [...document.querySelectorAll('p')].find(p => p.getBoundingClientRect().bottom > 0); return e.textContent + ' ' + Math.round(e.getBoundingClientRect().top) })()"
         try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('p').length", "200"),
                     eval("(globalThis.kept = [...document.querySelectorAll('p')], scrollTo(0, 3000), 1)", "x"), pause(200), eval(top, "top-0"),
-                    ["op": "select", "range": [at, 0]], ["op": "type", "text": "typed "], until("document.body.textContent", "typed paragraph 5"),
+                    ["op": "select", "range": [at, 0]], ["op": "type", "text": "typed "], until("document.body.textContent", "typed paragraph 100"),
                     eval(top, "top-1"),
                     eval("[...document.querySelectorAll('p')].filter((p, i) => p !== kept[i]).length", "changed"),
                     ["op": "type", "text": "new\n\n"], until("document.querySelectorAll('p').length", "201"), eval(top, "top-2"),
@@ -415,6 +415,192 @@ final class MarkdownE2ETests: XCTestCase {
         let gap = try XCTUnwrap(Double(try value("gap"))), count = try XCTUnwrap(Int(try value("count")))
         XCTAssertLessThan(gap, 1000)
         XCTAssertGreaterThanOrEqual(count, 5)
+    }
+
+    // MARK: Scrolling together
+
+    /// About 5 000 lines: headings, long paragraphs, lists, tables and code, so that both sides have very different heights.
+    private func longDocument() -> String {
+        (0..<250).map { n in """
+            ## Section \(n)
+
+            \(String(repeating: "A long paragraph with **strong** words \(n). ", count: 1 + n % 12))
+
+            - item \(n)
+            - another
+              - nested
+
+            | Name | Value |
+            |------|------:|
+            | a\(n) | \(n) |
+            | b\(n) | 2 |
+
+            ```js
+            const x\(n) = \(n);
+
+            // needle\(n)
+            ```
+
+
+
+            """ }.joined(separator: "\n")
+    }
+
+    private func heading(_ n: Int) -> String { "[...document.querySelectorAll('h2')].find(h => h.textContent === 'Section \(n)')" }
+    /// Where the heading is in the panel: 0 at the top, 1 at the bottom.
+    private func height(_ n: Int) -> String { "\(heading(n)).getBoundingClientRect().top / innerHeight" }
+    private func onTop(_ n: Int) -> [String: Any] { until("Math.abs(\(height(n)) - 0.12) < 0.13", "true") }
+    private func scrollPage(_ n: Int) -> [String: Any] { eval("(scrollBy(0, \(heading(n)).getBoundingClientRect().top), scrollY)", "x") }
+    private func sourceShows(_ n: Int) -> [String: Any] { state("\"first\":\"## Section \(n)\"") }
+    private func scrollSource(_ text: String, _ n: Int) -> [String: Any] {
+        ["op": "scroll-text", "range": [(text as NSString).range(of: "## Section \(n)\n").location, 0]]
+    }
+
+    // AC-S3, 26, 27: either side brings the other to the same heading, also after the panel changes its width, and to both
+    // ends; the side that was scrolled does not move by itself.
+    func testBothSidesScrollTogether() throws {
+        let text = longDocument()
+        let atEnd = "scrollY > 0 && scrollY >= document.documentElement.scrollHeight - innerHeight - 1"
+        var steps = [open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('h2').length", "250")]
+        for n in [3, 120, 119, 240, 60] { steps += [scrollSource(text, n), onTop(n)] }
+        steps += [ui("source-0"), pause(1000), ui("source-1")]
+        for n in [5, 200, 199, 31, 100] { steps += [scrollPage(n), sourceShows(n)] }
+        steps += [eval("scrollY", "page-0"), pause(1000), eval("scrollY", "page-1"), md("page")]
+        // The page leads: both sides stay where they were.
+        for width in [260, 520] { steps += [["op": "panel-drag", "size": width], onTop(100), sourceShows(100)] }
+        steps += [scrollSource(text, 150), onTop(150), ["op": "panel-drag", "size": 300],
+                  scrollSource(text, 151), onTop(151), scrollPage(77), sourceShows(77),
+                  ["op": "command", "name": "moveToEndOfDocument:"], until(atEnd, "true"),
+                  eval("scrollTo(0, 0)", "x"), state("\"first\":\"## Section 0\""),
+                  eval("scrollTo(0, 1e9)", "x"), state("\"place\":\"End\""), ui("end"),
+                  ["op": "command", "name": "moveToBeginningOfDocument:"], until("scrollY", "0"), until("\(atEnd)", "false")]
+        try launch(steps)
+        XCTAssertEqual(try json("source-1.ui")["visibleRange"] as? [Int], try json("source-0.ui")["visibleRange"] as? [Int])
+        XCTAssertEqual(try value("page-1"), try value("page-0"))
+        XCTAssertEqual(try json("page.md")["leader"] as? String, "Page")
+        let end = try XCTUnwrap(json("end.ui")["visibleRange"] as? [Int])
+        XCTAssertEqual(end[0] + end[1], (text as NSString).length)
+    }
+
+    // FR-S11: a panel that gets higher moves a page that stands at its end. The user did not scroll it: the source stays where
+    // it is and still leads, and the page comes back with the old height.
+    func testAHigherPanelDoesNotMoveTheSource() throws {
+        let paragraphs = (0..<200).map { "paragraph \($0)\n\n" }.joined()
+        let comment = "<!--\n" + (0..<80).map { "note \($0)\n" }.joined() + "-->\n" // lines that the page does not show
+        let parts = (0..<120).map { n in "## Part \(n)\n\n" + String(repeating: "word\n", count: 40) + "\n" }.joined() // one paragraph
+        let console: [String: Any] = ["op": "panel-size", "size": 300], toggle: [String: Any] = ["op": "console-toggle"]
+        let window = { (by: Double) -> [String: Any] in ["op": "window-grow", "size": by] }
+        for (name, text, line) in [("comment", paragraphs + comment, "paragraph 197"), ("parts", parts, "## Part 118")] {
+            var steps = [open(try file("\(name).md", text)), command("mode-split"), until("document.body.textContent.length > 1000", "true"),
+                         console, pause(300)]
+            // The window gets lower first: it may be as high as the screen already.
+            for (way, before, grow, shrink) in [("console", [], toggle, console), ("window", [toggle, window(-150)], window(150), window(-150))] {
+                let n = "\(name)-\(way)"
+                steps += before
+                steps += [["op": "scroll-text", "range": [(text as NSString).range(of: line + "\n").location, 0]],
+                          state("\"first\":\"\(line)\""), pause(300), eval("scrollY", n + "-y0"), eval("innerHeight", n + "-h0"),
+                          grow, pause(700), md(n + "-high"), eval("innerHeight", n + "-h1"), eval("scrollY", n + "-y1"),
+                          shrink, pause(700), md(n + "-low"), eval("scrollY", n + "-y2")]
+            }
+            // The page leads: it still does.
+            steps += [eval("scrollTo(0, 0)", "x"), state("\"place\":\"Top\""), eval("scrollTo(0, 1e9)", "x"), state("\"place\":\"End\""),
+                      window(150), pause(700), md(name + "-page")]
+            try launch(steps)
+            for way in ["console", "window"] {
+                let n = "\(name)-\(way)", number = { (s: String) in try XCTUnwrap(Double(self.value(n + s)), n + s) }
+                XCTAssertGreaterThan(try number("-h1"), try number("-h0") + 100, n)
+                XCTAssertLessThan(try number("-y1"), try number("-y0") - 50, "\(n): the page had to move")
+                for s in ["-high", "-low"] {
+                    XCTAssertEqual(try json(n + s + ".md")["first"] as? String, line, n + s)
+                    XCTAssertEqual(try json(n + s + ".md")["leader"] as? String, "Source", n + s)
+                }
+                XCTAssertEqual(try number("-y2"), try number("-y0"), accuracy: 1, n)
+            }
+            XCTAssertEqual(try json(name + "-page.md")["leader"] as? String, "Page", name)
+        }
+    }
+
+    // Places inside a long block are in proportion; a closed <details> takes no place.
+    func testScrollingInsideBlocks() throws {
+        let code = (0..<400).map { "line \($0)" }.joined(separator: "\n")
+        let hidden = "<details>\n<summary>closed</summary>\n\n" + (0..<50).map { "hidden \($0)\n\n" }.joined() + "</details>\n\n"
+        let text = hidden + "```\n\(code)\n```\n\n" + (0..<100).map { "paragraph \($0)" }.joined(separator: "\n\n")
+        // The line of the code at the top, from the height of the block.
+        let line = """
+        (() => { const r = document.querySelector('pre').getBoundingClientRect(); return Math.round(-r.top / r.height * 402) - 1 })()
+        """
+        let at = { (s: String) -> [String: Any] in ["op": "scroll-text", "range": [(text as NSString).range(of: s + "\n").location, 0]] }
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('p').length", "150"),
+                    at("line 200"), until("Math.abs(\(line) - 200) <= 1", "true"), at("line 390"), until("Math.abs(\(line) - 390) <= 1", "true"),
+                    eval("scrollBy(0, document.querySelector('pre').getBoundingClientRect().top)", "x"), state("\"first\":\"```\"")])
+    }
+
+    // After an edit places still fit: at once, with the old page, and after its update.
+    func testScrollingAfterAnEdit() throws {
+        let text = longDocument(), new = String(repeating: "new line\n\n", count: 40)
+        let after = new + text
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('h2').length", "250"),
+                    ["op": "type", "text": new], scrollSource(after, 90), onTop(90), until("document.querySelectorAll('p').length", "290"), onTop(90),
+                    scrollPage(130), sourceShows(130),
+                    ["op": "action", "name": "undo:"], until("document.querySelectorAll('p').length", "250"),
+                    scrollSource(text, 40), onTop(40), scrollPage(41), sourceShows(41),
+                    // An edit out of sight moves neither side.
+                    eval("scrollY", "before"), ["op": "replace-in-place", "range": [0, 0], "text": "# Title\n\n"],
+                    until("document.querySelectorAll('h1').length", "1"), onTop(41), sourceShows(41), md("s")])
+        XCTAssertEqual(try json("s.md")["leader"] as? String, "Page")
+    }
+
+    // FR-S2, 28: ⌘F as a real key press while the preview has the focus; the match comes to the visible part of the page.
+    func testFindFromThePreview() throws {
+        let text = longDocument()
+        let visible = { (n: Int) in
+            """
+            (() => { const p = [...document.querySelectorAll('pre')].find(p => p.textContent.includes('needle\(n)\\n'));
+              const r = p.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight })()
+            """
+        }
+        let keys = { (s: String) in s.map { ["op": "press", "name": String($0)] as [String: Any] } }
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('h2').length", "250"),
+                    command("focus-render"), ui("inside"), ["op": "press", "name": "cmd+f"], ui("find")]
+                    + keys("needle200") + [["op": "press", "name": "return"], until(visible(200), "true"), ui("found"),
+                    // The page is elsewhere, the source has the match on the screen and does not move.
+                    ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": false}"],
+                    eval("scrollTo(0, 0)", "x"), ["op": "find", "path": "needle90"], ["op": "action", "name": "findNextMatch:"],
+                    until(visible(90), "true")])
+        XCTAssertTrue((try json("inside.ui")["focus"] as? String ?? "").contains("WKWebView"))
+        XCTAssertFalse((try json("find.ui")["focus"] as? String ?? "WKWebView").contains("WKWebView"), "the search field has it")
+        let selection = try XCTUnwrap(json("found.ui")["selection"] as? [Int])
+        XCTAssertEqual((text as NSString).substring(with: NSRange(location: selection[0], length: selection[1])), "needle200")
+        XCTAssertEqual(try json("found.ui")["text"] as? String, text)
+    }
+
+    // FR-S11, 29: the setting takes the sides apart at once and brings them together again.
+    func testSynchronizedScrollingCanBeTurnedOff() throws {
+        let text = longDocument()
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('h2').length", "250"),
+                    scrollSource(text, 50), onTop(50), eval("scrollY", "page-0"),
+                    ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": false}"],
+                    scrollSource(text, 90), pause(500), eval("scrollY", "page-1"), ui("source-0"),
+                    scrollPage(20), pause(500), ui("source-1"), eval(height(20), "height"),
+                    ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": true}"], onTop(90), scrollSource(text, 120), onTop(120)])
+        XCTAssertEqual(try value("page-1"), try value("page-0"))
+        XCTAssertEqual(try json("source-1.ui")["visibleRange"] as? [Int], try json("source-0.ui")["visibleRange"] as? [Int])
+        XCTAssertEqual(try XCTUnwrap(Double(value("height"))), 0, accuracy: 0.01)
+    }
+
+    // The preview opens next to the visible part of the source, also after a restart, and follows what was scrolled without it.
+    func testThePreviewOpensAtTheSource() throws {
+        let text = longDocument(), a = try file("a.md", text)
+        let steps = [open(a), command("mode-split"), until("document.querySelectorAll('h2').length", "250"), command("mode-source"),
+                     scrollSource(text, 120), command("mode-split"), onTop(120), sourceShows(120), pause(1500)]
+        try launch(steps)
+        // The editor restores its scroll position, not the line: the page has to be where the source is.
+        let section = "[...document.querySelectorAll('h2')].filter(h => h.getBoundingClientRect().top <= 1).length - 1"
+        try launch([until("document.querySelectorAll('h2').length", "250"), until("scrollY > 0", "true"), pause(1000), ui("s"), eval(section, "page")])
+        let top = try XCTUnwrap(json("s.ui")["visibleRange"] as? [Int])[0]
+        let source = (text as NSString).substring(to: top).components(separatedBy: "## Section").count - 2
+        XCTAssertGreaterThan(source, 50)
+        XCTAssertEqual(Double(try value("page")) ?? -1, Double(source), accuracy: 1)
     }
 
     // MARK: Failures

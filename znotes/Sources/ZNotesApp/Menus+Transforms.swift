@@ -18,15 +18,15 @@ extension MenuBuilder {
 
 extension TextTransform {
     fileprivate var title: String {
-        let encode = L("Закодировать", "Encode")
-        let decode = L("Декодировать", "Decode")
+        func encode(_ format: String) -> String { L("Закодировать \(format)", "Encode \(format)") }
+        func decode(_ format: String) -> String { L("Декодировать \(format)", "Decode \(format)") }
         switch self {
-        case .encodeBase64: return encode + " Base64"
-        case .decodeBase64: return decode + " Base64"
-        case .encodeURL: return encode + " URL"
-        case .decodeURL: return decode + " URL"
-        case .encodeUnicode: return encode + " \\uXXXX"
-        case .decodeUnicode: return decode + " \\uXXXX"
+        case .encodeBase64: return encode("Base64")
+        case .decodeBase64: return decode("Base64")
+        case .encodeURL: return encode("URL")
+        case .decodeURL: return decode("URL")
+        case .encodeUnicode: return encode("\\uXXXX")
+        case .decodeUnicode: return decode("\\uXXXX")
         }
     }
 
