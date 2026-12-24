@@ -25,6 +25,16 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     if name == "test-panic" {
         panic!("test");
     }
+    if name == "test-hold-images" {
+        app.held = Some(Vec::new());
+        return Ok(());
+    }
+    if name == "test-release-images" {
+        for (key, task, image) in app.held.take().unwrap_or_default() {
+            app.image_read(key, task, image);
+        }
+        return Ok(());
+    }
     let next = app.id();
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
     let view = tab.view.as_ref().ok_or(Error::PLUGIN)?;
@@ -68,7 +78,7 @@ fn state(app: &App, key: u64) -> String {
         out.push_str(if i > 0 { "," } else { "" });
         quote(url, &mut out);
     }
-    out.push(']');
+    let _ = write!(out, "],\"goal\":{},\"held\":{}", app.goal.is_some(), app.held.as_ref().map_or(0, Vec::len));
     if let Some(t) = app.tabs.get(&key) {
         let fail = match t.fail {
             None => "",

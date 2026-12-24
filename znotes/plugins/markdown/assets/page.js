@@ -347,12 +347,10 @@
     },
     /** A short message at the bottom of the panel. */
     say(text) {
-      note ??= document.body.appendChild(document.createElement('div'));
-      note.id = 'note';
-      note.setAttribute('role', 'status');
+      const note = document.getElementById('note');
       note.textContent = text;
       clearTimeout(noting);
-      noting = setTimeout(() => { note.remove(); note = null; }, 4000);
+      noting = setTimeout(() => { note.textContent = ''; }, 4000);
     },
     go: (to) => { go(to); color(); report('self'); },
     /** Scrolls to a part of the document, from one place to another, unless it is visible already. */
@@ -375,7 +373,7 @@
     },
   };
 
-  let note = null, noting = 0;
+  let noting = 0;
 
   /** Which section and what in it has the keyboard: after an update the same place gets it again. */
   const focusable = (s) => (s ? [...s.querySelectorAll('a[href], button, input, summary')] : []);

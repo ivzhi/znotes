@@ -746,6 +746,18 @@ final class MarkdownE2ETests: XCTestCase {
         _ = server.stop()
     }
 
+    // The page is made again while the images of the old one are still being read: they do not take the places of others.
+    func testImagesReadForAPageThatIsGone() throws {
+        for (name, width) in [("a", 10), ("b", 20), ("new", 30)] { _ = try png(name + ".png", width, 5) }
+        let a = try file("a.md", "![a](a.png)\n\n![b](b.png)\n")
+        try launch([command("test-hold-images"), open(a), command("mode-split"), state("\"held\":2"),
+                    ["op": "select", "range": [0, 0]], ["op": "type", "text": "![new](new.png)\n\n"], state("\"held\":3"),
+                    command("load-images"), state("\"held\":6"), eval(shown, "held"), command("test-release-images"),
+                    until("[...document.querySelectorAll('.pic img')].every(i => i.naturalWidth)", "true"), eval(shown, "shown")])
+        XCTAssertEqual(try value("held"), "\"\"")
+        XCTAssertEqual(try value("shown"), "\"new 30x5 30x5,a 10x5 10x5,b 20x5 20x5\"")
+    }
+
     // MARK: Links and check boxes
 
     // AC-S8, FR-S15: every kind of link.
@@ -777,6 +789,16 @@ final class MarkdownE2ETests: XCTestCase {
         let titles = { (s: String) in try XCTUnwrap(self.json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String } }
         XCTAssertEqual(try titles("above"), ["Исходник", "Сплит", "Раздел не найден: nothing"])
         XCTAssertEqual(try titles("later"), ["Исходник", "Сплит"])
+    }
+
+    // The heading of a link is forgotten if its file cannot be opened: later the file may be opened by hand.
+    func testLinkToAFileThatCannotBeRead() throws {
+        let locked = try file("b.md", longDocument())
+        XCTAssertEqual(chmod(locked.path, 0), 0)
+        try launch([open(try file("a.md", "[b](b.md#section-120)")), command("mode-split"), until("document.querySelectorAll('a').length", "1"),
+                    eval("document.querySelector('a').click()", "x"), pause(500), md("after"), ui("after")])
+        XCTAssertEqual(try json("after.md")["goal"] as? Bool, false)
+        XCTAssertEqual(try json("after.ui")["text"] as? String, "[b](b.md#section-120)")
     }
 
     // FR-S7, 18, 34: a click changes one character and nothing else; ⌘Z, pressed while the preview has the focus, takes it back.

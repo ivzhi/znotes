@@ -13,12 +13,12 @@ use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMark
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use znotes_plugin::Host;
 
 #[derive(Debug)]
@@ -46,6 +46,10 @@ pub type Emit = Rc<dyn Fn(Msg)>;
 /// Tests: the next handler panics.
 pub static PANIC_NEXT: AtomicBool = AtomicBool::new(false);
 
+/// Numbers of image tasks are never used twice, by any web view: an image read for a page that is gone must not get into
+/// the next one.
+static LAST_TASK: AtomicU64 = AtomicU64::new(0);
+
 const SCHEME: &str = "znotes-md";
 const PAGE: &str = "znotes-md://page/";
 /// Then a number that changes when the file has to be read again, `?`, and the path.
@@ -60,7 +64,6 @@ struct Ivars {
     web_images: bool,
     /// Images being read. A task WebKit has stopped must not be answered: that is an Objective-C exception.
     tasks: RefCell<HashMap<u64, Retained<Task>>>,
-    last_task: Cell<u64>,
 }
 
 impl Ivars {
@@ -145,8 +148,7 @@ define_class!(
                 let url = unsafe { task.request() }.URL().and_then(|u| u.absoluteString()).map(|u| u.to_string());
                 let url = url.unwrap_or_default();
                 if let Some((_, path)) = url.strip_prefix(IMAGE).and_then(|u| u.split_once('?')) {
-                    let id = self.ivars().last_task.get() + 1;
-                    self.ivars().last_task.set(id);
+                    let id = LAST_TASK.fetch_add(1, Ordering::Relaxed) + 1;
                     self.ivars().tasks.borrow_mut().insert(id, task.retain());
                     (self.ivars().emit)(Msg::Image { task: id, path: decode(path) });
                     return;
@@ -189,8 +191,7 @@ fn answer(task: &Task, mime: &str, data: &[u8]) {
 
 impl Bridge {
     fn new(mtm: MainThreadMarker, host: Host, emit: Emit, web_images: bool) -> Retained<Self> {
-        let (tasks, last_task) = (RefCell::default(), Cell::new(0));
-        let this = Self::alloc(mtm).set_ivars(Ivars { host, emit, web_images, tasks, last_task });
+        let this = Self::alloc(mtm).set_ivars(Ivars { host, emit, web_images, tasks: RefCell::default() });
         unsafe { msg_send![super(this), init] }
     }
 }

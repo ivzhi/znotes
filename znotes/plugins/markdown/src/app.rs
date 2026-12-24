@@ -1,6 +1,6 @@
 //! The plugin: tabs, their modes, events of the host.
 
-use crate::images::Reader;
+use crate::images::{Image, Reader};
 use crate::modes::{self, Mode, Opening};
 use crate::read;
 use crate::strings;
@@ -82,13 +82,15 @@ pub struct App {
     pub worker: Worker,
     images: Reader,
     /// A file that is being opened by a link, and the heading to show in it.
-    goal: Option<(PathBuf, String)>,
+    pub goal: Option<(PathBuf, String)>,
     ids: u64,
     /// Tests: what would have been opened in other programs, and how many times a text was read.
     pub opened: Vec<String>,
     pub reads: u32,
     /// Tests: files for the answers of `test-eval`.
     pub evals: HashMap<u64, String>,
+    /// Tests: images that have been read, kept from the pages as if the disk were slow.
+    pub held: Option<Vec<(u64, u64, Option<Image>)>>,
 }
 
 impl App {
@@ -115,18 +117,13 @@ impl App {
             seen: HashSet::new(),
             tabs: HashMap::new(),
             worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
-            images: Reader::new(Arc::new(move |key, task, image| {
-                later(host, move |a| {
-                    if let Some(v) = a.tabs.get(&key).and_then(|t| t.view.as_ref()) {
-                        v.answer_image(task, image);
-                    }
-                })
-            })),
+            images: Reader::new(Arc::new(move |key, task, image| later(host, move |a| a.image_read(key, task, image)))),
             goal: None,
             ids: 0,
             opened: Vec::new(),
             reads: 0,
             evals: HashMap::new(),
+            held: None,
         })
     }
 
@@ -592,6 +589,14 @@ impl App {
         }
     }
 
+    pub fn image_read(&mut self, key: u64, task: u64, image: Option<Image>) {
+        if let Some(held) = &mut self.held {
+            held.push((key, task, image));
+        } else if let Some(v) = self.tabs.get(&key).and_then(|t| t.view.as_ref()) {
+            v.answer_image(task, image);
+        }
+    }
+
     /// A short message: on the page, or above the text if the tab shows only that.
     fn tell(&mut self, key: u64, text: String) {
         let id = self.id();
@@ -634,7 +639,7 @@ impl App {
                 // Outside of this call: the host tells the plugin about the new tab.
                 let opened = host.post_to_main(move |host| {
                     view::open_file(&path);
-                    later(host, App::reach_goal);
+                    later(host, App::opened_goal);
                 });
                 if let Err(e) = opened {
                     host.log(LogLevel::Warn, &format!("the file is not opened: {e}"));
@@ -646,18 +651,30 @@ impl App {
         }
     }
 
-    /// Is the file a link opened on the screen already? Then goes to its heading.
-    fn reach_goal(&mut self) {
-        let Some((path, _)) = &self.goal else { return };
-        let Ok(Some(doc)) = self.host.active_doc() else { return };
+    /// The app has tried to open the file of a link. If it could not, the heading is forgotten: the file may be opened
+    /// later in another way.
+    fn opened_goal(&mut self) {
+        if self.goal_doc().is_none() {
+            self.goal = None;
+        }
+        self.reach_goal();
+    }
+
+    /// The file a link opens, if it is on the screen already.
+    fn goal_doc(&self) -> Option<Doc> {
+        let (path, _) = self.goal.as_ref()?;
+        let doc = self.host.active_doc().ok()??;
         let same = |open: &str| match (Path::new(open).canonicalize(), path.canonicalize()) {
             (Ok(a), Ok(b)) => a == b,
             _ => false,
         };
-        if self.tabs.contains_key(&doc.handle()) && doc.info().is_ok_and(|i| i.path.is_some_and(|p| same(&p))) {
-            if let Some((_, name)) = self.goal.take() {
-                self.search(doc.handle(), name);
-            }
+        doc.info().is_ok_and(|i| i.path.is_some_and(|p| same(&p))).then_some(doc)
+    }
+
+    fn reach_goal(&mut self) {
+        let Some(key) = self.goal_doc().map(|d| d.handle()).filter(|k| self.tabs.contains_key(k)) else { return };
+        if let Some((_, name)) = self.goal.take() {
+            self.search(key, name);
         }
     }
 
