@@ -77,6 +77,11 @@ final class ViewportTests: XCTestCase {
             guard let n = numbers[l] else { return XCTFail("\(what): line \(l + 1) has no number", file: file, line: line) }
             if abs(n - y) > 1 { return XCTFail("\(what): number \(l + 1) is \(n - y) points away from its line", file: file, line: line) }
         }
+        // A click goes to the line under the pointer.
+        for (l, y) in text where inside(y) && y > visible.minY {
+            let clicked = e.lineIndex.line(at: e.textView.characterIndexForInsertion(at: NSPoint(x: 8, y: y + 6)))
+            XCTAssertEqual(clicked, l, "\(what): a click at line \(l + 1)", file: file, line: line)
+        }
         for (l, y) in numbers where inside(y) && text[l] == nil {
             return XCTFail("\(what): number \(l + 1) stands next to another line", file: file, line: line)
         }

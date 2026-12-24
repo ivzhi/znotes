@@ -237,6 +237,34 @@ final class SessionRestoreE2ETests: XCTestCase {
         XCTAssertEqual(Double(end), Double(start), accuracy: Double(start) * 0.06, "caret at \(caret)")
     }
 
+    /// IVZH-84: the numbers belong to the lines next to them right after a restart and after scrolling from there.
+    func testLineNumbersMatchTheTextAfterRestart() throws {
+        let file = root.appendingPathComponent("numbers.txt")
+        try Data((0..<120_000).map { "line \($0) " + String(repeating: "abc def ", count: $0 * 7 % 13) + "\n" }.joined().utf8).write(to: file)
+        for wrap in [true, false] {
+            let run = { (n: Int) in self.root.appendingPathComponent("top-\(wrap)-\(n).json") }
+            try runToEnd((wrap ? [] : [["op": "action", "name": "toggleWrapLines:"]]) + [
+                ["op": "open", "path": file.path], ["op": "scroll", "at": wrap ? 0.6 : 0.3], ["op": "wait", "ms": 300],
+            ])
+            try runToEnd([["op": "wait", "ms": 500], ["op": "top-state", "path": run(0).path]] + (1...6).flatMap { n -> [[String: Any]] in
+                [["op": "command", "name": n % 2 == 0 ? "scrollPageDown:" : "scrollLineDown:"], ["op": "wait", "ms": 100],
+                 ["op": "top-state", "path": run(n).path]]
+            })
+            for n in 0...6 {
+                let state = try json(run(n)), y = try XCTUnwrap(state["scrollY"] as? Double)
+                // Not the first row: views stand at whole pixels, so one cut by the edge may count as visible or not.
+                let lines = { (key: String) in (state[key] as? [[Double]] ?? []).filter { $0[1] > y + 1 } }
+                let text = lines("text"), numbers = lines("numbers")
+                XCTAssertGreaterThan(text.count, 5, "wrap \(wrap), step \(n)")
+                XCTAssertGreaterThan(text.first?[0] ?? 0, 10_000, "wrap \(wrap), step \(n)")
+                for t in text.prefix(text.count - 1) {
+                    let number = numbers.first { $0[0] == t[0] }
+                    XCTAssertEqual(try XCTUnwrap(number, "wrap \(wrap), step \(n): line \(t[0]) has no number")[1], t[1], accuracy: 1)
+                }
+            }
+        }
+    }
+
     /// The way the editor divides a long line never gets into the file or the session.
     func testOneLineFileIsSavedByteForByte() throws {
         let file = root.appendingPathComponent("line.json")
