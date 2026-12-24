@@ -14,6 +14,11 @@ impl Text {
     pub fn get(&self, host: Host) -> Cow<'static, str> {
         host.text(&[("ru", self.ru), ("en", self.en)])
     }
+
+    /// With a value in the place of `{}`.
+    pub fn with(&self, host: Host, value: &str) -> String {
+        self.get(host).replacen("{}", value, 1)
+    }
 }
 
 macro_rules! texts {
@@ -30,10 +35,17 @@ texts! {
     NEXT_MODE: "Следующий режим", "Next Mode";
     REFRESH_PREVIEW: "Обновить рендер", "Refresh Preview";
     STOP_PREVIEW: "Остановить обновление рендера", "Stop Updating Preview";
+    LOAD_IMAGES: "Загрузить картинки", "Load Images";
     GO_TO_PREVIEW: "Перейти в рендер", "Go to Preview";
     PREVIEW: "Рендер Markdown", "Markdown Preview";
     REFRESH: "Обновить", "Refresh";
     STOP: "Остановить", "Stop";
+    LOAD: "Загрузить", "Load";
+    SAVE_TO_SEE: "Сохраните файл, чтобы увидеть картинку", "Save the file to see the image";
+    SAVE_TO_OPEN: "Сохраните файл, чтобы открывать ссылки на другие файлы", "Save the file to open links to other files";
+    NO_FILE: "Файл не найден: {}", "File not found: {}";
+    NO_HEADING: "Раздел не найден: {}", "Section not found: {}";
+    CHECK: "Отметить пункт", "Toggle Done";
     BIG_SHORT: "Большой документ: рендер обновляется по кнопке", "Large document: the preview is updated by hand";
     BIG: "Документ больше 2 млн символов: рендер обновляется по кнопке.", "Over 2 million characters: the preview is updated by hand.";
     PARTIAL: "Показана часть документа.", "Part of the document is shown.";
@@ -51,6 +63,7 @@ mod tests {
         for t in super::ALL {
             assert!(cyrillic(t.ru), "{}", t.ru);
             assert!(!t.en.is_empty() && !cyrillic(t.en), "{}", t.en);
+            assert_eq!(t.ru.matches("{}").count(), t.en.matches("{}").count(), "{}", t.en);
         }
     }
 }
