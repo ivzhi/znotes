@@ -260,6 +260,77 @@ final class ViewportTests: XCTestCase {
         checkNumbers(e, "after the return")
     }
 
+    /// New colors and a reload give the whole text new attributes, and the heights of the rows are estimates again.
+    func testTopLineStaysWhenTheColorsChangeOrTheFileIsReadAgain() throws {
+        for wrap in [false, true] {
+            if app.settings.wrapLines != wrap { app.toggleWrapLines(nil) }
+            for text in [Self.html, Self.big] {
+                let e = add(text), doc = wc.activeDocument!
+                e.goTo(line: e.lineIndex.lineCount / 2)
+                settle()
+                scroll(e, to: e.scrollView.contentView.bounds.minY + 7)
+                settle()
+                let start = e.textView.visibleRows().first!, line = e.lineIndex.line(at: start.range.location)
+                XCTAssertGreaterThan(line, e.lineIndex.lineCount / 3)
+                let above = e.scrollView.contentView.bounds.minY - start.minY
+                func check(_ name: String) {
+                    for wait in [0.03, 0.2] {
+                        settle(wait)
+                        let row = e.textView.visibleRows().first!, what = "\(name), wrap \(wrap), \(text.utf16.count), \(wait) s later"
+                        XCTAssertEqual(row.range, start.range, what)
+                        XCTAssertEqual(e.scrollView.contentView.bounds.minY - row.minY, above, accuracy: 1, what)
+                        checkNumbers(e, what)
+                    }
+                }
+                for color in ["#102030", "#203040"] {
+                    for theme in ["light", "dark"] { try SettingsFile.update(["colors", theme, "editorText"], to: .string(color)) }
+                    app.reloadSettings()
+                    check("color \(color)")
+                }
+                for i in 1...2 {
+                    doc.text = text
+                    check("reload \(i)")
+                }
+                doc.text = text + "one more line\n"
+                check("a longer file")
+            }
+        }
+    }
+
+    func testTopLineStaysInAHiddenTabThatIsReadAgain() {
+        for wrap in [false, true] {
+            if app.settings.wrapLines != wrap { app.toggleWrapLines(nil) }
+            let e = add(Self.html), doc = wc.activeDocument!, index = wc.activeIndex
+            e.goTo(line: 5_000)
+            settle()
+            let line = topLine(e)
+            add("abc")
+            doc.text = Self.html
+            app.changeFontSize(by: 1)
+            wc.activate(index)
+            settle(0.2)
+            XCTAssertEqual(Double(topLine(e)), Double(line), accuracy: 1, "wrap \(wrap)") // the first row may be a wrapped one
+            checkNumbers(e, "after the return, wrap \(wrap)")
+        }
+    }
+
+    func testAFileThatBecameShorterShowsItsEnd() {
+        for wrap in [false, true] {
+            if app.settings.wrapLines != wrap { app.toggleWrapLines(nil) }
+            let e = add(Self.html), doc = wc.activeDocument!
+            e.goTo(line: 5_000)
+            settle()
+            for lines in [300, 3, 0] {
+                doc.text = (0..<lines).map { "line \($0)\n" }.joined()
+                settle(0.1)
+                XCTAssertLessThanOrEqual(e.scrollView.contentView.bounds.maxY, max(e.textView.frame.maxY, e.scrollView.contentView.bounds.height) + 1)
+                if lines == 0 { continue } // an empty tab has no number
+                XCTAssertFalse(e.ruler.visibleLines().isEmpty, "\(lines) lines, wrap \(wrap)")
+                checkNumbers(e, "\(lines) lines, wrap \(wrap)")
+            }
+        }
+    }
+
     // MARK: Line numbers (IVZH-84)
 
     private func checkNumbersEverywhere(wrap: Bool) {
@@ -308,7 +379,6 @@ final class ViewportTests: XCTestCase {
 
     // MARK: Places the system asks for
 
-    /// Input methods, VoiceOver and drops use screen coordinates: they must be those of the drawn text.
     /// Plugins ask for the visible range while they hear of an edit. TextKit raises an exception when it has to lay text
     /// out at that moment.
     func testVisibleRangeIsReadDuringAnEditWithoutLayingOut() throws {
@@ -331,6 +401,7 @@ final class ViewportTests: XCTestCase {
         XCTAssertEqual(e.document.pluginVisibleRange(), NSRange(location: 0, length: 5))
     }
 
+    /// Input methods, VoiceOver and drops use screen coordinates: they must be those of the drawn text.
     func testInputMethodsAccessibilityAndDropsUseTheDrawnPlaces() throws {
         for wrap in [true, false] {
             if !wrap { app.toggleWrapLines(nil) }

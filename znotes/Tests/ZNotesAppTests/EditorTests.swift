@@ -726,13 +726,13 @@ extension EditorTests {
         window.layoutIfNeeded()
         window.display()
         func edit(_ step: String, _ change: () -> Void) {
-            let before = editor.paragraphsLaidOut, measured = tv.paragraphsMeasured
+            let before = InvisiblesLayoutFragment.layouts, measured = tv.paragraphsMeasured
             doc.undoManager.beginUndoGrouping()
             change()
             doc.undoManager.endUndoGrouping()
             window.layoutIfNeeded()
             window.display()
-            XCTAssertLessThanOrEqual(editor.paragraphsLaidOut - before, 200, "\(name), \(step)", file: file, line: line)
+            XCTAssertLessThanOrEqual(InvisiblesLayoutFragment.layouts - before, 200, "\(name), \(step)", file: file, line: line)
             XCTAssertLessThanOrEqual(tv.paragraphsMeasured - measured, 4, "measured: \(name), \(step)", file: file, line: line)
         }
         let here = NSRange(location: NSNotFound, length: 0)

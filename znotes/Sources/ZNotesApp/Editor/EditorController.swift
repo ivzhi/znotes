@@ -21,8 +21,6 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     let textView: ZTextView
     let lineIndex = LineIndex()
     let ruler: LineNumberRuler
-    /// Paragraphs TextKit has laid out for this editor (tests: an edit must not cost the whole text).
-    private(set) var paragraphsLaidOut = 0
     private var suppressChanges = false
     /// Undo or redo has changed the characters, and the text view has not reported it yet.
     private var unreportedHistoryChange = false
@@ -155,7 +153,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     private var wasInWindow = false
 
-    /// Returns true when the rows of the text got other places.
+    /// Returns true when the rows of the text may have got other places.
     private func applyNow(_ s: AppSettings, initial: Bool) -> Bool {
         let old = settings
         settings = s
@@ -191,7 +189,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if !initial, old.showInvisibles != s.showInvisibles { redrawFragments() }
         if !initial { invalidateHighlights() }
         textView.needsDisplay = true
-        return rowsMove || old.wrapLines != s.wrapLines
+        // New attributes for the whole text, colors too, turn the heights of the rows into estimates again.
+        return recolored || rowsMove || old.wrapLines != s.wrapLines
     }
 
     /// The row at the top of the screen and how far it is scrolled above the edge; nil at the start of the text.
@@ -342,11 +341,21 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     /// Replaces the whole text without marking the document dirty (reload from disk).
     func replaceAllText(_ text: String) {
+        // The top of the screen stays at the same place of the same line: offsets mean nothing in another text.
+        let top = topRow().map { row -> (line: Int, column: Int, dy: CGFloat) in
+            let line = lineIndex.line(at: row.offset)
+            return (line, row.offset - lineIndex.start(ofLine: line), row.dy)
+        }
         suppressChanges = true
         textView.collapseMultiSelection()
         textView.string = text
         document.undoManager.removeAllActions()
         suppressChanges = false
+        guard let top else { return }
+        let line = lineIndex.contentRange(ofLine: min(top.line, lineIndex.lineCount - 1))
+        scrollRow(at: line.location + min(top.column, line.length), by: top.dy)
+        // A hidden tab gets no layout of its own, and the next change needs the rows of this text.
+        if scrollView.window == nil { textView.layoutViewport() }
     }
 
     /// Restores selection and scroll position from the session once the view is in a window.
@@ -633,7 +642,6 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         InvisiblesLayoutFragment.layouts += 1
         let f = InvisiblesLayoutFragment(textElement: textElement, range: textElement.elementRange)
         f.flag = invisiblesFlag
-        paragraphsLaidOut += 1
         f.matches = matchList
         return f
     }
