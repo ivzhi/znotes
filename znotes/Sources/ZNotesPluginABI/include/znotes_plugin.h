@@ -250,7 +250,9 @@ typedef struct ZnHostApiV1 {
     void (*log)(ZnPlugin self, uint32_t level, ZnStr msg);
     /* Disables the plugin after the current call returns (deinit is called) and shows `msg` to the user. */
     void (*report_error)(ZnPlugin self, ZnStr msg);
-    /* Runs fn(data) on the main thread. If the plugin is disabled first, drop_fn(data) runs instead (may be NULL). */
+    /* Runs fn(data) on the main thread. If the plugin is disabled first, drop_fn(data) runs instead (may be NULL).
+     * If it is disabled already, drop_fn(data) runs inside this call, on the calling thread, and the result is
+     * ZN_ERR_STALE: do not release `data` again. After any other error drop_fn is not called. */
     ZnStatus (*post_to_main)(ZnPlugin self, void (*fn)(void *data), void *data, void (*drop_fn)(void *data));
     bool (*has_capability)(ZnStr name);
     void (*buf_free)(void *ptr);

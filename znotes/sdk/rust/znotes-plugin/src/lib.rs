@@ -252,7 +252,8 @@ impl Host {
         }
         let data = Box::into_raw(Box::new(Job { host: *self, f: Box::new(f) })).cast::<c_void>();
         let rc = call!(self.api, post_to_main(self.me, Some(run), data, Some(drop_job)));
-        if rc != sys::ZN_OK {
+        // ZN_ERR_STALE: the plugin is already disabled and the host has called `drop_job` itself.
+        if rc != sys::ZN_OK && rc != sys::ZN_ERR_STALE {
             // SAFETY: the host did not take the job.
             unsafe { drop_job(data) };
         }

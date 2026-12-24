@@ -83,6 +83,55 @@ final class PluginStoreTests: PluginTestCase {
         XCTAssertEqual(store.record("dev.znotes.x")?.builtin, true)
     }
 
+    private func addBuiltin() throws -> URL {
+        let dir = root.appendingPathComponent("builtin/x")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try manifest().write(to: dir.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        try "x".write(to: dir.appendingPathComponent("libx.dylib"), atomically: true, encoding: .utf8)
+        return dir
+    }
+
+    func testBuiltinIsOnFromTheStartAndCannotBeRemoved() throws {
+        let dir = try addBuiltin()
+        makeRuntime()
+        XCTAssertEqual(store.record("dev.znotes.x")?.enabled, true)
+        store.uninstall("dev.znotes.x")
+        XCTAssertNotNil(store.record("dev.znotes.x"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    /// A build without a built-in plugin whose state is saved (it was turned off): nothing to load, no error.
+    func testBuiltinMissingInThisBuildIsLeftOut() throws {
+        let dir = try addBuiltin()
+        makeRuntime()
+        store.setEnabled("dev.znotes.x", false)
+        try FileManager.default.removeItem(at: dir)
+        makeRuntime()
+        XCTAssertNil(store.record("dev.znotes.x"))
+        XCTAssertTrue(store.records.isEmpty)
+        _ = try addBuiltin()
+        makeRuntime()
+        XCTAssertEqual(store.record("dev.znotes.x")?.enabled, false, "the choice is remembered")
+    }
+
+    /// `host.data_dir` outlives the app and an update of the plugin, but not its removal.
+    func testPluginDataStaysUntilUninstall() throws {
+        try install(try folder(manifest: manifest()))
+        let file = try XCTUnwrap(store.makeDataDirectory("dev.znotes.x")).appendingPathComponent("f")
+        try "kept".write(to: file, atomically: true, encoding: .utf8)
+        makeRuntime() // the next launch cleans plugins/
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "kept")
+        try install(try folder(manifest: manifest(version: "1.1.0")))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        store.uninstall("dev.znotes.x")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.dataDirectory("dev.znotes.x").path))
+    }
+
+    func testHostSettingKeysAreReserved() throws {
+        let m = manifest().replacingOccurrences(of: "\"library\"", with: "\"settings\": [{\"key\": \"host.x\", \"type\": \"bool\", \"default\": true}], \"library\"")
+        XCTAssertThrowsError(try store.inspect(try folder(manifest: m))) { XCTAssertEqual($0 as? PluginError, .reservedSettingKey("host.x")) }
+    }
+
     func testInstallGoesToAFreshDirectoryEachTime() throws {
         let f = try folder(manifest: manifest())
         let a = try install(f)

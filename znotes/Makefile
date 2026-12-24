@@ -6,6 +6,8 @@
 #   make run       build the app and open it
 #   make measure   launch time and memory of the release app (median of several runs)
 #   make bench-typing  typing latency in a generated 50 MB file (release app)
+#   make markdown  built-in Markdown plugin: fmt, clippy, tests, licenses, build (scripts/markdown.sh)
+#   make bench-markdown  typing and preview latency of the Markdown split (release app)
 #   make install   copy znotes.app to $(APPDIR) and link the `znotes` command into $(BINDIR)
 #   make sdk-test  Rust SDK: bindings check, fmt, clippy, tests, example and template build (scripts/sdk.sh)
 #   make example-plugin  build the Rust example into sdk/rust/examples/uppercase/dist/uppercase/
@@ -19,7 +21,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test app run measure bench-typing install uninstall sdk-test example-plugin gen-abi leak-check ci clean
+.PHONY: build test app run measure bench-typing markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check ci clean
 
 build:
 	@$(ENV) swift build --arch arm64
@@ -38,6 +40,12 @@ measure: app
 
 bench-typing: app
 	@scripts/bench-typing.sh
+
+markdown:
+	@scripts/markdown.sh
+
+bench-markdown: app
+	@scripts/bench-markdown.sh
 
 install: app
 	rm -rf "$(APPDIR)/znotes.app"
@@ -66,4 +74,4 @@ ci:
 	@scripts/ci.sh
 
 clean:
-	rm -rf .build build sdk/rust/target sdk/rust/examples/uppercase/dist
+	rm -rf .build build sdk/rust/target sdk/rust/examples/uppercase/dist plugins/markdown/target plugins/markdown/dist

@@ -29,7 +29,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             znotes/sdk/rust/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/scripts/gen-abi.sh') }}
+            znotes/plugins/markdown/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock', 'znotes/scripts/gen-abi.sh') }}
           restore-keys: cargo-${{ runner.os }}-
       - name: Tools (cargo-generate, bindgen-cli pinned in gen-abi.sh)
         run: |

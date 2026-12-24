@@ -8,6 +8,8 @@ import ZNotesPlugins
 /// Console steps: `console-toggle`, `console-new`, `console-select` (index), `console-send` (text; `\n` and `\e` expand),
 ///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
 ///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
+/// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
+///   the answer fits), `pluginState` (path).
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
@@ -75,7 +77,9 @@ enum TestHooks {
                 guard i < chars.count else { next(0); return }
                 if let tv = wc.activeDocument?.editor?.textView {
                     if interval == 0 {
-                        tv.insertText(String(chars[i...]), replacementRange: tv.selectedRange())
+                        // With several carets or a block, as a key press: at all of them.
+                        let range = tv.hasMultiSelection ? NSRange(location: NSNotFound, length: 0) : tv.selectedRange()
+                        tv.insertText(String(chars[i...]), replacementRange: range)
                         next(0)
                         return
                     }
@@ -210,10 +214,46 @@ enum TestHooks {
             }
             next(0.05)
         case "pluginCommand":
-            // name: "<plugin id>/<command id>", like a menu click
-            if let n = step.name, let slash = n.lastIndex(of: "/"), let doc = wc.activeDocument {
-                _ = app.plugins?.runtime.runCommand(pluginID: String(n[..<slash]), commandID: String(n[n.index(after: slash)...]), doc: doc)
+            // name: "<plugin id>/<command id>", like a menu click; text: appended to the id after ":"
+            runPluginCommand(step.name, argument: step.text, app, wc)
+            next(0.05)
+        case "pluginUntil":
+            // A plugin's test command that writes its answer into the file `path` (its argument: "<path>[\n<text>]"),
+            // repeated until the answer contains `pattern`.
+            let file = step.path ?? "", want = step.pattern ?? ""
+            var asked = false
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "\(want) from \(step.name ?? "") \(step.text ?? "")") {
+                if asked, let answer = FileManager.default.contents(atPath: file) {
+                    if want.isEmpty || String(decoding: answer, as: UTF8.self).contains(want) { return true }
+                    asked = false
+                }
+                if !asked {
+                    try? FileManager.default.removeItem(atPath: file)
+                    runPluginCommand(step.name, argument: file + (step.text.map { "\n" + $0 } ?? ""), app, wc)
+                    asked = true
+                }
+                return false
+            } done: { next(0) }
+        case "attachPlugin":
+            // name: plugin id; "Enable for This Tab"
+            if let id = step.name, let doc = wc.activeDocument {
+                app.plugins?.runtime.setManuallyAttached(id, doc, app.plugins?.runtime.tabStates[doc.id]?[id]?.attached != true)
             }
+            next(0.05)
+        case "toolbarClick":
+            wc.pluginToolbar.button(step.name ?? "")?.performClick(nil)
+            next(0.05)
+        case "reload":
+            // The file gets new contents (text); the answer "Reload" to "changed on disk".
+            if let doc = wc.activeDocument, let url = doc.fileURL {
+                try? Data((step.text ?? "").utf8).write(to: url)
+                app.reload(doc, in: wc, encoding: doc.encoding, confirm: false)
+            }
+            next(0.05)
+        case "theme":
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.tag = step.index ?? 0
+            app.setTheme(item)
             next(0.05)
         case "pluginSettings":
             // name: plugin id, text: JSON object
@@ -323,6 +363,12 @@ enum TestHooks {
         }
     }
 
+    private static func runPluginCommand(_ name: String?, argument: String?, _ app: AppController, _ wc: MainWindowController) {
+        guard let name, let slash = name.lastIndex(of: "/"), let doc = wc.activeDocument else { return }
+        let command = String(name[name.index(after: slash)...]) + (argument.map { ":" + $0 } ?? "")
+        _ = app.plugins?.runtime.runCommand(pluginID: String(name[..<slash]), commandID: command, doc: doc)
+    }
+
     /// Renders the window contents (in-window menu, tabs, editor, status bar) to a PNG. Needs no screen-recording permission.
     static func snapshot(_ view: NSView, to path: String) {
         view.layoutSubtreeIfNeeded()
@@ -402,11 +448,18 @@ enum TestHooks {
             }
         }
         let menu = wc.menuBar.menus.first { $0.identifier == MenuBuilder.pluginsMenuID }.map(items) ?? []
-        let toolbar = wc.pluginToolbar.items.map { ["id": $0.id, "title": $0.title, "plugin": $0.pluginID] }
+        let toolbar = wc.pluginToolbar.items.map {
+            ["id": $0.id, "title": $0.title, "plugin": $0.pluginID, "enabled": $0.isEnabled,
+             "on": wc.pluginToolbar.button($0.id)?.state == .on] as [String: Any]
+        }
         var json: [String: Any] = ["plugins": plugins, "menu": menu, "toolbar": toolbar, "notifications": host.notifications,
-                                   "toolbarVisible": wc.rootView.pluginToolbarHeight > 0]
+                                   "toolbarVisible": wc.rootView.pluginToolbarHeight > 0,
+                                   "tabsReadFromDisk": wc.documents.filter { !$0.needsLoadFromDisk }.count]
+        json["focus"] = wc.window?.firstResponder.map { String(describing: type(of: $0)) }
         if let doc = wc.activeDocument {
             json["text"] = doc.text
+            json["dirty"] = doc.isDirty
+            json["selection"] = [doc.editor?.textView.selectedRange().location ?? 0, doc.editor?.textView.selectedRange().length ?? 0]
             json["revision"] = doc.revision
             json["canUndo"] = doc.undoManager.canUndo
             if let r = doc.pluginVisibleRange() { json["visibleRange"] = [r.location, r.length] }
