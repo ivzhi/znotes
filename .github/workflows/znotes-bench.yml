@@ -1,0 +1,50 @@
+name: znotes-bench
+
+# Launch time, memory and latency of the release build. Informational, not a gate: CI runners are noisy.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: znotes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Release app and the example plugin
+        id: build
+        run: |
+          scripts/bundle.sh release
+          sdk/rust/examples/uppercase/build.sh
+      # A failed benchmark does not stop the next ones, a failed build does.
+      - name: Launch time and memory
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/measure.sh 5
+      - name: Launch time and memory with a plugin
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/measure.sh --with-plugin 5
+      - name: Launch time and memory, Markdown off
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/measure.sh --markdown off 5
+      - name: Launch time and memory, Markdown source
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/measure.sh --markdown source 5
+      - name: Typing latency in a 50 MB file
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/bench-typing.sh
+      - name: Markdown split
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/bench-markdown.sh 1
