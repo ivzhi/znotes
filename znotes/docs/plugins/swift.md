@@ -57,7 +57,8 @@ func onEvent(_ event: ZNotesEvent) throws {
         panel = try doc.createPanel(id: "preview", title: "Просмотр", kind: ZN_PANEL_SPLIT, edge: ZN_EDGE_LEFT) // скрыта
     case .panelVisibility(let panel, visible: true):
         panel.view?.addSubview(label)
-    case .scroll(let doc):
+    // Правка видимого текста не всегда меняет диапазон, поэтому нужны оба события.
+    case .scroll(let doc), .textChanged(let doc, _, _, _):
         label.stringValue = try doc.text(doc.visibleRange())
     default: break
     }

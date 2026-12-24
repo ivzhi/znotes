@@ -1,0 +1,150 @@
+#!/bin/sh
+# The Markdown split in the release app: typing latency with the preview open, time from a pause to the new preview,
+# first opening of the split, documents of 1, 2, 4 and 12 million characters.
+# Usage: scripts/bench-markdown.sh [runs]   (default 5; typing takes min(runs, 3) runs of 200 keys). Medians are printed.
+set -eu
+cd "$(dirname "$0")/.."
+RUNS="${1:-5}"
+[ -x build/znotes.app/Contents/MacOS/znotes ] || { echo "build the app first: make app" >&2; exit 1; }
+printf 'machine: %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
+exec python3 - "$RUNS" <<'PY'
+import json, os, statistics, subprocess, sys, tempfile
+
+RUNS = int(sys.argv[1])
+APP = "build/znotes.app/Contents/MacOS/znotes"
+PLUGIN = "dev.znotes.markdown"
+
+BLOCK = """## Section {n}
+
+A paragraph with **strong** and *emphasized* text, `code`, a [link](https://example.com/{n}) and some more words
+that make it a little longer, as notes usually are.
+
+- first item {n}
+- second item
+  - nested item
+- [ ] a task
+
+| Name | Value |
+|------|------:|
+| a{n} | {n} |
+| b{n} | 2 |
+
+```js
+const x{n} = {n}; // a comment
+```
+
+> A quote with some words.
+
+"""
+
+
+def document(characters=None, lines=None):
+    out, size, count, n = [], 0, 0, 0
+    while (size < characters) if characters else (count < lines):
+        block = BLOCK.format(n=n)
+        out.append(block)
+        size += len(block)
+        count += block.count("\n")
+        n += 1
+    return "".join(out)
+
+
+def command(name, text=None):
+    step = {"op": "pluginCommand", "name": f"{PLUGIN}/{name}"}
+    return {**step, "text": text} if text else step
+
+
+class Run:
+    """One launch of the app with a script."""
+
+    def __init__(self, text):
+        self.dir = tempfile.TemporaryDirectory()
+        self.file = self.path("a.md")
+        with open(self.file, "w") as f:
+            f.write(text)
+
+    def path(self, name):
+        return os.path.join(self.dir.name, name)
+
+    def mark(self, name):
+        return {"op": "mark", "path": self.path(name)}
+
+    def js(self, code, name="js", pattern="", timeout=20):
+        return {"op": "pluginUntil", "name": f"{PLUGIN}/test-eval", "path": self.path(name), "text": code, "pattern": pattern, "timeout": timeout}
+
+    def state(self, pattern, timeout=60, name="state"):
+        return {"op": "pluginUntil", "name": f"{PLUGIN}/test-state", "path": self.path(name), "pattern": pattern, "timeout": timeout}
+
+    def go(self, steps):
+        with open(self.path("script.json"), "w") as f:
+            json.dump([{"op": "open", "path": self.file}, {"op": "wait", "ms": 700}] + steps + [{"op": "quit"}], f)
+        env = {**os.environ, "ZNOTES_SUPPORT_DIR": self.path("support"), "ZNOTES_TEST_SCRIPT": self.path("script.json")}
+        code = subprocess.run([APP], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300).returncode
+        if code != 0:
+            sys.exit(f"bench-markdown: the app ended with code {code}")
+
+    def read(self, name):
+        with open(self.path(name)) as f:
+            return json.load(f)
+
+
+def report(name, values, unit="ms"):
+    print(f"{name:<46} {statistics.median(values):8.1f} {unit}   (min {min(values):.1f}, max {max(values):.1f}, runs {len(values)})", flush=True)
+
+
+WATCH = """(globalThis.last = 0, new MutationObserver(() => last = performance.timeOrigin + performance.now())
+  .observe(document.querySelector('main'), { childList: true, subtree: true }), 1)"""
+
+
+def typing(name, text, runs, preview_runs):
+    p95, stalls, delays, firsts = [], [], [], []
+    for i in range(max(runs, preview_runs)):
+        r = Run(text)
+        steps = [r.mark("t0"), command("mode-split"), r.state('"fresh":true'), r.mark("t1")]
+        if i < preview_runs:
+            steps += [r.js(WATCH), {"op": "select", "range": [len(text) // 2, 0]}, {"op": "type", "text": "newword", "intervalMs": 30},
+                      r.mark("typed"), r.js("document.querySelector('main').textContent.includes('newword')", pattern="true"), r.js("last", "last")]
+        if i < runs:
+            steps += [{"op": "bench", "count": 200, "at": 0.5, "intervalMs": 30, "path": r.path("bench.json")}]
+        r.go(steps)
+        firsts.append((r.read("t1") - r.read("t0")) * 1000)
+        if i < preview_runs:
+            # The step "type" waits one interval (30 ms) after the last key, and then comes the mark.
+            delays.append(r.read("last") - r.read("typed") * 1000 + 30)
+        if i < runs:
+            b = r.read("bench.json")
+            p95.append(b["latencyP95Ms"])
+            stalls.append(b["latencyMaxMs"])
+    report(f"{name}: first split (to within 50 ms)", firsts)
+    report(f"{name}: typing p95", p95)
+    report(f"{name}: typing max", stalls)
+    report(f"{name}: last key to new preview", delays)
+
+
+def large(name, text, runs):
+    times, stalls, sections = [], [], []
+    for _ in range(runs):
+        r = Run(text)
+        r.go([command("mode-split"), {"op": "wait", "ms": 500}, {"op": "measure-main-latency-start"}, r.mark("t0"), command("refresh"),
+              r.state('"busy":false'), r.mark("t1"), {"op": "measure-main-latency-stop"}, {"op": "dump", "path": r.path("dump.json")}])
+        times.append(r.read("t1") - r.read("t0"))
+        stalls.append(r.read("dump.json")["mainLatencyMaxMs"])
+        s = r.read("state")
+        sections.append(s["sections"])
+        assert s["fail"] == "", s
+    report(f"{name}: whole preview", times, "s ")
+    report(f"{name}: longest stall of the main thread", stalls)
+    print(f"{name}: sections shown {sections[0]}, message: {s['strip'] or 'none'}", flush=True)
+
+
+part = os.environ.get("PART", "all")
+if part in ("all", "typing"):
+    typing("5 000 lines", document(lines=5000), min(RUNS, 3), RUNS)
+if part in ("all", "threshold"):
+    # The threshold itself: just below it the preview still follows the typing.
+    typing("2M characters", document(characters=1_999_000), RUNS, RUNS)
+if part in ("all", "large"):
+    for millions in (1, 2.05, 4):
+        large(f"{millions}M characters", document(characters=int(millions * 1_000_000)), RUNS)
+    large("12M characters", document(characters=12_000_000), 1)
+PY

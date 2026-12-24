@@ -313,7 +313,8 @@ public enum ZNotesEvent {
     case selectionChanged(ZNotesDoc)
     case didSave(ZNotesDoc)
     case activeDocChanged(ZNotesDoc?)
-    /// At most once per frame; ask `ZNotesDoc.visibleRange()`.
+    /// A scroll, a resize of the visible part or an edit that moved the visible lines. At most once per frame; ask
+    /// `ZNotesDoc.visibleRange()`.
     case scroll(ZNotesDoc)
     case panelResized(ZNotesPanel, width: Double)
     /// Shown or hidden: by the plugin, by the user, by another panel, or restored from the session.

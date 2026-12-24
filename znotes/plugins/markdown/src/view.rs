@@ -1,0 +1,450 @@
+//! What is inside the panel: a strip with a message and buttons, and under it the `WKWebView` with the page.
+//!
+//! AppKit and WebKit call `Bridge` directly, past the host. A panic there would end znotes, so every handler catches
+//! it, and none of them touches the plugin's state: they only put a `Msg` into the main queue.
+
+use crate::strings::{self, Text};
+use block2::{DynBlock, RcBlock};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use objc2_web_kit::*;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use znotes_plugin::Host;
+
+#[derive(Debug)]
+pub enum Msg {
+    Loaded,
+    /// The web process ended.
+    Dead,
+    /// A call returned: its value, or the error as text.
+    Returned {
+        call: u64,
+        result: Result<String, String>,
+    },
+    Script(String),
+    Refresh,
+    Stop,
+}
+
+pub type Emit = Rc<dyn Fn(Msg)>;
+
+/// Tests: the next handler panics; the file behind `znotes-md://page/image`.
+pub static PANIC_NEXT: AtomicBool = AtomicBool::new(false);
+pub static TEST_IMAGE: Mutex<Option<String>> = Mutex::new(None);
+
+const SCHEME: &str = "znotes-md";
+const PAGE: &str = "znotes-md://page/";
+
+struct Ivars {
+    host: Host,
+    emit: Emit,
+}
+
+impl Ivars {
+    fn guarded(&self, f: impl FnOnce()) {
+        let run = || {
+            assert!(!PANIC_NEXT.swap(false, Ordering::Relaxed), "asked for by a test");
+            f()
+        };
+        if let Err(p) = catch_unwind(AssertUnwindSafe(run)) {
+            let text = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned());
+            let message = format!("panic in the preview: {}", text.unwrap_or_default());
+            // Later: disabling drops the views, and this handler belongs to one of them.
+            let _ = self.host.post_to_main(move |h| h.report_error(&message));
+        }
+    }
+
+    fn send(&self, m: Msg) {
+        self.guarded(|| (self.emit)(m));
+    }
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ZNMarkdownBridge"]
+    #[ivars = Ivars]
+    struct Bridge;
+
+    impl Bridge {
+        #[unsafe(method(refresh:))]
+        fn refresh(&self, _sender: Option<&AnyObject>) {
+            self.ivars().send(Msg::Refresh);
+        }
+
+        #[unsafe(method(stop:))]
+        fn stop(&self, _sender: Option<&AnyObject>) {
+            self.ivars().send(Msg::Stop);
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Bridge {}
+
+    unsafe impl WKScriptMessageHandler for Bridge {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn script_message(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            if let Ok(text) = unsafe { message.body() }.downcast::<NSString>() {
+                self.ivars().send(Msg::Script(text.to_string()));
+            }
+        }
+    }
+
+    unsafe impl WKNavigationDelegate for Bridge {
+        /// Only the page itself is ever loaded, and once: links are messages of the script.
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide(&self, web: &WKWebView, action: &WKNavigationAction, decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
+            let mut allow = false;
+            self.ivars().guarded(|| {
+                let url = unsafe { action.request() }.URL().and_then(|u| u.absoluteString());
+                allow = url.is_some_and(|u| u.to_string() == PAGE)
+                    && unsafe { action.navigationType() } == WKNavigationType::Other
+                    && unsafe { web.backForwardList().currentItem() }.is_none();
+            });
+            decide.call((if allow { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+        }
+
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn finished(&self, _web: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.ivars().send(Msg::Loaded);
+        }
+
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn dead(&self, _web: &WKWebView) {
+            self.ivars().send(Msg::Dead);
+        }
+    }
+
+    unsafe impl WKURLSchemeHandler for Bridge {
+        /// Answers at once, so there is never a request to cancel.
+        #[unsafe(method(webView:startURLSchemeTask:))]
+        fn start(&self, _web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
+            self.ivars().guarded(|| {
+                let Some(url) = unsafe { task.request() }.URL() else { return };
+                let (mime, data) = match url.absoluteString().map(|u| u.to_string()).as_deref() {
+                    Some(PAGE) => ("text/html", include_bytes!("../assets/page.html").to_vec()),
+                    Some("znotes-md://page/page.css") => ("text/css", include_bytes!("../assets/page.css").to_vec()),
+                    Some("znotes-md://page/image") => {
+                        let path = TEST_IMAGE.lock().ok().and_then(|p| p.clone());
+                        ("image/png", path.and_then(|p| std::fs::read(p).ok()).unwrap_or_default())
+                    }
+                    _ => ("text/plain", Vec::new()),
+                };
+                unsafe {
+                    let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
+                        NSURLResponse::alloc(),
+                        &url,
+                        Some(&NSString::from_str(mime)),
+                        data.len() as isize,
+                        Some(ns_string!("utf-8")),
+                    );
+                    task.didReceiveResponse(&response);
+                    task.didReceiveData(&NSData::with_bytes(&data));
+                    task.didFinish();
+                }
+            });
+        }
+
+        #[unsafe(method(webView:stopURLSchemeTask:))]
+        fn stop_task(&self, _web: &WKWebView, _task: &ProtocolObject<dyn WKURLSchemeTask>) {}
+    }
+);
+
+impl Bridge {
+    fn new(mtm: MainThreadMarker, host: Host, emit: Emit) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars { host, emit });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// The message above the page and the buttons next to it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Strip {
+    pub text: String,
+    pub refresh: bool,
+    pub stop: bool,
+}
+
+struct Web {
+    web: Retained<WKWebView>,
+    world: Retained<WKContentWorld>,
+    bridge: Retained<Bridge>,
+}
+
+pub struct View {
+    host: Host,
+    mtm: MainThreadMarker,
+    root: Retained<NSStackView>,
+    strip: Retained<NSStackView>,
+    label: Retained<NSTextField>,
+    refresh: Retained<NSButton>,
+    stop: Retained<NSButton>,
+    /// Target of the buttons, which do not retain it.
+    _bridge: Retained<Bridge>,
+    web: Option<Web>,
+    shown: Strip,
+}
+
+impl View {
+    pub fn new(host: Host, container: &NSView, text: impl Fn(&Text) -> &'static str, emit: Emit) -> Option<View> {
+        let mtm = MainThreadMarker::new()?;
+        let bridge = Bridge::new(mtm, host, emit);
+        let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
+        let button = |title: &Text, action| {
+            let target: &AnyObject = &bridge;
+            let b = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str(text(title)),
+                    Some(target),
+                    Some(action),
+                    mtm,
+                )
+            };
+            b.setControlSize(NSControlSize::Small);
+            b.setFont(Some(&small));
+            b.setHidden(true);
+            b
+        };
+        let (refresh, stop) = (button(&strings::REFRESH, sel!(refresh:)), button(&strings::STOP, sel!(stop:)));
+        let label = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
+        label.setFont(Some(&small));
+        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        label.setSelectable(false);
+        let across = NSLayoutConstraintOrientation::Horizontal;
+        label.setContentCompressionResistancePriority_forOrientation(200.0, across);
+        label.setContentHuggingPriority_forOrientation(200.0, across);
+
+        let strip = NSStackView::new(mtm);
+        strip.setSpacing(8.0);
+        strip.setEdgeInsets(NSEdgeInsets { top: 5.0, left: 10.0, bottom: 5.0, right: 10.0 });
+        // A narrow panel cuts the strip instead of breaking the layout.
+        strip.setClippingResistancePriority_forOrientation(200.0, across);
+        for v in [&**label as &NSView, &***refresh, &***stop] {
+            strip.addArrangedSubview(v);
+        }
+        strip.setHidden(true);
+
+        let root = NSStackView::new(mtm);
+        root.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        root.setSpacing(0.0);
+        root.setTranslatesAutoresizingMaskIntoConstraints(true);
+        root.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        root.addArrangedSubview(&strip);
+        fill_width(&strip, &root);
+        let view =
+            View { host, mtm, root, strip, label, refresh, stop, _bridge: bridge, web: None, shown: Strip::default() };
+        view.move_to(container);
+        Some(view)
+    }
+
+    pub fn move_to(&self, container: &NSView) {
+        self.root.removeFromSuperview();
+        self.root.setFrame(container.bounds());
+        container.addSubview(&self.root);
+    }
+
+    pub fn set_strip(&mut self, s: Strip) {
+        if self.shown == s {
+            return;
+        }
+        let text = NSString::from_str(&s.text);
+        self.label.setStringValue(&text);
+        self.label.setToolTip(Some(&text));
+        self.refresh.setHidden(!s.refresh);
+        self.stop.setHidden(!s.stop);
+        self.strip.setHidden(s.text.is_empty());
+        self.shown = s;
+    }
+
+    pub fn strip(&self) -> &Strip {
+        &self.shown
+    }
+
+    pub fn has_web(&self) -> bool {
+        self.web.is_some()
+    }
+
+    /// Starts the web view. It stays hidden until `show_page`: an empty white page must not flash.
+    pub fn open_page(&mut self, title: &str, emit: Emit) {
+        self.close_page();
+        let mtm = self.mtm;
+        let bridge = Bridge::new(mtm, self.host, emit);
+        let script = concat!(include_str!("../assets/highlight.min.js"), "\n", include_str!("../assets/page.js"));
+        let web = unsafe {
+            let world = WKContentWorld::worldWithName(ns_string!("znotes"), mtm);
+            let config = WKWebViewConfiguration::new(mtm);
+            config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+            config.defaultWebpagePreferences().setAllowsContentJavaScript(false);
+            config.setSuppressesIncrementalRendering(true);
+            config.setURLSchemeHandler_forURLScheme(
+                Some(ProtocolObject::from_ref(&*bridge)),
+                &NSString::from_str(SCHEME),
+            );
+            let preferences = config.preferences();
+            preferences.setTabFocusesLinks(true);
+            preferences.setFraudulentWebsiteWarningEnabled(false); // it would ask a server
+                                                                   // A page of a covered window answers too; otherwise it would look hung.
+            preferences.setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::None);
+            let content = config.userContentController();
+            content.addScriptMessageHandler_contentWorld_name(
+                ProtocolObject::from_ref(&*bridge),
+                &world,
+                ns_string!("zn"),
+            );
+            content.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                WKUserScript::alloc(mtm),
+                &NSString::from_str(script),
+                WKUserScriptInjectionTime::AtDocumentEnd,
+                true,
+                &world,
+            ));
+            let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), self.root.bounds(), &config);
+            web.setAllowsLinkPreview(false);
+            web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*bridge)));
+            web.setAccessibilityLabel(Some(&NSString::from_str(title)));
+            web.setHidden(true);
+            if let Some(url) = NSURL::URLWithString(&NSString::from_str(PAGE)) {
+                web.loadRequest(&NSURLRequest::requestWithURL(&url));
+            }
+            Web { web, world, bridge }
+        };
+        self.root.addArrangedSubview(&web.web);
+        fill_width(&web.web, &self.root);
+        self.web = Some(web);
+    }
+
+    pub fn show_page(&self) {
+        if let Some(w) = &self.web {
+            w.web.setHidden(false);
+        }
+    }
+
+    pub fn close_page(&mut self) {
+        let Some(w) = self.web.take() else { return };
+        unsafe {
+            w.web.setNavigationDelegate(None);
+            w.web.configuration().userContentController().removeAllScriptMessageHandlers();
+        }
+        w.web.removeFromSuperview();
+    }
+
+    /// Runs JavaScript in the script's world; the answer comes as `Msg::Returned`.
+    pub fn call(&self, call: u64, body: &str) {
+        let Some(w) = &self.web else { return };
+        let bridge = w.bridge.clone();
+        let done = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            // SAFETY: WebKit passes live objects or nil.
+            let (value, error) = unsafe { (value.as_ref(), error.as_ref()) };
+            let result = match error {
+                // The description of a JavaScript error only says that there was one.
+                Some(e) => Err(format!("{:?}", e.userInfo())),
+                None => Ok(value.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()).unwrap_or_default()),
+            };
+            bridge.ivars().send(Msg::Returned { call, result });
+        });
+        unsafe {
+            w.web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(body),
+                None,
+                None,
+                &w.world,
+                Some(&done),
+            )
+        }
+    }
+
+    pub fn focus_page(&self) {
+        if let Some((w, window)) = self.web.as_ref().and_then(|w| Some((w, w.web.window()?))) {
+            window.makeFirstResponder(Some(&w.web));
+        }
+    }
+
+    /// Tests: what happens when the web process crashes.
+    pub fn kill_page(&self) {
+        if let Some(w) = &self.web {
+            extern "C" {
+                fn kill(pid: i32, signal: i32) -> i32;
+            }
+            // SAFETY: WebKit has had this private property since macOS 10.10.
+            let pid: i32 = unsafe { msg_send![&*w.web, _webProcessIdentifier] };
+            if pid > 1 {
+                unsafe { kill(pid, 9) };
+            }
+        }
+    }
+
+    /// Tests: a picture of the page. The app's own snapshots do not have it: the page is drawn by another process.
+    pub fn picture(&self, file: String) {
+        let Some(w) = &self.web else { return };
+        let done = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+            // SAFETY: WebKit passes a live image or nil.
+            if let Some(tiff) = unsafe { image.as_ref() }.and_then(|i| i.TIFFRepresentation()) {
+                let _ = std::fs::write(&file, tiff.to_vec());
+            }
+        });
+        unsafe { w.web.takeSnapshotWithConfiguration_completionHandler(None, &done) };
+    }
+
+    pub fn press(&self, stop: bool) {
+        let button = if stop { &self.stop } else { &self.refresh };
+        unsafe { button.performClick(None) };
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        self.close_page();
+        self.root.removeFromSuperview();
+    }
+}
+
+fn fill_width(view: &NSView, root: &NSView) {
+    view.widthAnchor().constraintEqualToAnchor(&root.widthAnchor()).setActive(true);
+}
+
+/// The panel is on the screen: only then the page is made and updated.
+pub fn on_screen(container: &NSView) -> bool {
+    container.window().is_some() && !container.isHiddenOrHasHiddenAncestor()
+}
+
+/// The place of the panel among its neighbours: the split view of the host and the direct child of it with the panel.
+fn neighbours(container: &NSView) -> Option<(Retained<NSView>, Retained<NSView>)> {
+    // SAFETY: called on the main thread, views are retained at once.
+    let side = unsafe { container.superview() }?;
+    let split = unsafe { side.superview() }?;
+    Some((side, split))
+}
+
+/// `true` when the panel is on the left, its width and the width it shares with the text.
+pub fn geometry(container: &NSView) -> Option<(bool, f64, f64)> {
+    let (side, split) = neighbours(container)?;
+    Some((side.frame().origin.x < 1.0, side.frame().size.width, split.bounds().size.width))
+}
+
+/// Gives the keyboard back to the text next to the panel.
+pub fn focus_text(container: &NSView) {
+    fn text_view(v: &NSView) -> Option<Retained<NSTextView>> {
+        if let Some(t) = v.downcast_ref::<NSTextView>() {
+            return Some(t.retain());
+        }
+        v.subviews().iter().find_map(|v| text_view(&v))
+    }
+    let Some((side, split)) = neighbours(container) else { return };
+    let text = split.subviews().iter().filter(|v| **v != *side).find_map(|v| text_view(&v));
+    if let (Some(text), Some(window)) = (text, container.window()) {
+        window.makeFirstResponder(Some(&text));
+    }
+}
+
+pub fn open_link(url: &str) {
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}

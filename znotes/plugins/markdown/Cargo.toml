@@ -1,0 +1,30 @@
+[package]
+name = "znotes-markdown"
+version = "0.1.0"
+description = "Built-in znotes plugin: Markdown with a live preview next to the text"
+edition = "2021"
+rust-version = "1.85"
+license = "WTFPL"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]
+
+[dependencies]
+znotes-plugin = { path = "../../sdk/rust/znotes-plugin", features = ["appkit"] }
+comrak = { version = "1.4", default-features = false }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-web-kit = "0.3"
+
+# A panic is caught at the ABI boundary (docs/plugins/rust-sdk.md): never "abort".
+[profile.release]
+panic = "unwind"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "symbols"

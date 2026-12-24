@@ -369,16 +369,88 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertFalse(log().contains("ev7 "), "nothing moved: \(log())")
     }
 
-    /// Typing changes the visible range too, but it is reported as TEXT_CHANGED, not as a scroll.
-    func testTypingIsNotAScroll() throws {
+    /// TEXT_CHANGED comes before the layout, so `visible_range` is still the old one there. When the edit changed the
+    /// range, a SCROLL follows and its handler gets the new one.
+    func testScrollEventAfterAnEditThatMovesTheVisibleLines() throws {
         let (log, clear) = try fixtureLog()
-        show("one\ntwo\nthree")
+        try recordRanges(true)
+        let lines = (0..<300).map { "line \($0)" }.joined(separator: "\n")
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("znotes-visible-range-test"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString("a\nb\nc\n", forType: .string)
+        for top in [0, 1000] {
+            show(lines)
+            tv.pasteboard = pasteboard
+            scroll(to: top)
+            settle()
+            let caret = visibleRange().location + 20
+            tv.setSelectedRange(NSRange(location: caret, length: 0))
+            settle()
+            let edits: [(String, () -> Void)] = [
+                ("typing", { self.tv.insertText("x\ny\nz\n", replacementRange: self.tv.selectedRange()) }),
+                ("undo", { self.doc.undoManager.undo() }),
+                ("paste", { self.tv.paste(nil) }),
+                ("undo of the paste", { self.doc.undoManager.undo() }),
+                ("deletion", {
+                    self.tv.setSelectedRange(NSRange(location: caret, length: 40))
+                    self.tv.deleteBackward(nil)
+                }),
+                ("undo of the deletion", { self.doc.undoManager.undo() }),
+            ]
+            for (name, edit) in edits {
+                let name = "\(name) at \(top)", before = visibleRange()
+                clear()
+                edit()
+                settle()
+                let after = visibleRange(), told = log().split(separator: " ").filter { $0.contains(":") }
+                XCTAssertNotEqual(after, before, name)
+                XCTAssertTrue(told.first?.hasPrefix("3:") == true, "\(name): \(told)")
+                XCTAssertEqual(told.last, "7:\(after.location)+\(after.length)", "\(name): \(told)")
+            }
+        }
+    }
+
+    /// No SCROLL for an edit that leaves the visible range as it was.
+    func testNoScrollEventAfterAnEditThatKeepsTheVisibleRange() throws {
+        let (log, clear) = try fixtureLog()
+        show((0..<300).map { "line \($0)" }.joined(separator: "\n"))
         settle()
+        let before = visibleRange()
+        for (name, range) in [("the same length", NSRange(location: 1, length: 1)),
+                              ("below the visible part", NSRange(location: tv.text.length - 1, length: 0))] {
+            clear()
+            tv.textStorage!.replaceCharacters(in: range, with: "x")
+            settle()
+            XCTAssertEqual(visibleRange(), before, name)
+            XCTAssertTrue(log().contains("ev3 "), "\(name): \(log())")
+            XCTAssertFalse(log().contains("ev7 "), "\(name): \(log())")
+        }
+    }
+
+    /// Edits in a row without a layout between them: `visible_range` may be a mix of old and new in TEXT_CHANGED. The plugin
+    /// hears of the final range even if it is the one before the edits.
+    func testLastRangeIsReportedAfterEditsInARow() throws {
+        let (log, clear) = try fixtureLog()
+        show((0..<300).map { "line \($0)" }.joined(separator: "\n"))
+        settle()
+        try recordRanges(true)
+        let before = visibleRange()
         clear()
-        tv.insertText("x", replacementRange: NSRange(location: 1, length: 0))
+        tv.textStorage!.replaceCharacters(in: NSRange(location: 3, length: 0), with: "q\nq\n")
+        tv.textStorage!.replaceCharacters(in: NSRange(location: 3, length: 4), with: "")
         settle()
-        XCTAssertTrue(log().contains("ev3 "), log())
-        XCTAssertFalse(log().contains("ev7 "), log())
+        XCTAssertEqual(visibleRange(), before)
+        let told = log().split(separator: " ").filter { $0.contains(":") }
+        XCTAssertTrue(told.dropLast().contains { $0 != "3:\(before.location)+\(before.length)" }, "no mix: \(told)")
+        XCTAssertEqual(told.last, "7:\(before.location)+\(before.length)", "\(told)")
+    }
+
+    private func recordRanges(_ on: Bool) throws {
+        typealias Record = @convention(c) (Bool) -> Void
+        let lib = runtime.instances[id]!.directory.appendingPathComponent("libfixture.dylib").path
+        let h = try XCTUnwrap(dlopen(lib, RTLD_NOW | RTLD_NOLOAD))
+        unsafeBitCast(dlsym(h, "fixture_record_ranges"), to: Record.self)(on)
     }
 
     private func settle() { layout(); RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }

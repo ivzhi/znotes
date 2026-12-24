@@ -252,7 +252,8 @@ impl Host {
         }
         let data = Box::into_raw(Box::new(Job { host: *self, f: Box::new(f) })).cast::<c_void>();
         let rc = call!(self.api, post_to_main(self.me, Some(run), data, Some(drop_job)));
-        if rc != sys::ZN_OK {
+        // ZN_ERR_STALE: the plugin is already disabled and the host has called `drop_job` itself.
+        if rc != sys::ZN_OK && rc != sys::ZN_ERR_STALE {
             // SAFETY: the host did not take the job.
             unsafe { drop_job(data) };
         }
@@ -611,7 +612,8 @@ pub enum Event<'a> {
     SelectionChanged(Doc),
     DidSave(Doc),
     ActiveDocChanged(Option<Doc>),
-    /// The text was scrolled (at most once per frame); ask [`Doc::visible_range`].
+    /// A scroll, a resize of the visible part or an edit that moved the visible lines (at most once per frame);
+    /// ask [`Doc::visible_range`].
     Scroll(Doc),
     /// The panel got a new width in points.
     PanelResized {
