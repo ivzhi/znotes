@@ -127,8 +127,11 @@ final class ZTextView: NSTextView {
         let sorted = edits.sorted { $0.range.location < $1.range.location }
         guard !sorted.isEmpty, let storage = textStorage else { return false }
         breakUndoCoalescing()
+        let before = selectedRange()
         undoManager?.beginUndoGrouping()
         defer { undoManager?.endUndoGrouping() }
+        // Ahead of `shouldChangeText`, which registers the undo of the text: this entry has to run after it.
+        if isEditable { recordSelection(before, restoredBy: .undo) }
         guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.range) },
                                replacementStrings: sorted.map(\.replacement)) else { return false }
         let attrs = typingAttributes
@@ -142,9 +145,32 @@ final class ZTextView: NSTextView {
         if let actionName { undoManager?.setActionName(actionName) }
         if let selection, !selection.isEmpty {
             internalSelection(selection.map { NSValue(range: $0) })
-            scrollRangeToVisible(selection[0])
+            reveal(selection[0])
         }
+        recordSelection(selectedRange(), restoredBy: .redo)
         return true
+    }
+
+    /// Scrolls to a selection, unless it is so large that finding its place would lay out the whole of it (tens of
+    /// seconds for a 50 MB file). The view stays where it is then.
+    private func reveal(_ range: NSRange) {
+        if range.length <= Self.listBackgroundThreshold { scrollRangeToVisible(range) }
+    }
+
+    private enum HistoryStep { case undo, redo }
+
+    /// Keeps the selection in the undo history of an edit: ⌘Z brings back the one from before it, ⇧⌘Z the one after it.
+    /// Registered around the text change, so on undo the "before" entry runs after the text is restored, and on redo
+    /// the "after" entry runs after the text is changed again. Only the primary selection is kept.
+    private func recordSelection(_ range: NSRange, restoredBy step: HistoryStep) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            if let manager = view.undoManager, step == .undo ? manager.isUndoing : manager.isRedoing {
+                let location = min(range.location, view.text.length)
+                view.setSelectedRange(NSRange(location: location, length: min(range.length, view.text.length - location)))
+                view.reveal(view.selectedRange())
+            }
+            view.recordSelection(range, restoredBy: step)
+        }
     }
 
     private func internalSelection(_ ranges: [NSValue]) {

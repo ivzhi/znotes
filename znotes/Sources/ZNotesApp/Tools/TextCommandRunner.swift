@@ -31,6 +31,7 @@ final class TextCommandRunner {
         self.report = report
     }
 
+    /// Replaces each of `ranges` with what `work` makes of it.
     @discardableResult
     func run(
         ranges: [NSRange],
@@ -38,19 +39,38 @@ final class TextCommandRunner {
         work: @escaping @Sendable (String) throws -> String,
         failure: @escaping (Error) -> String
     ) -> Task<Void, Never> {
+        run(
+            work: { snapshot in
+                let source = snapshot as NSString
+                return try ranges.map { range in
+                    try Task.checkCancellation()
+                    let result = try work(source.substring(with: range))
+                    return TextEdit(range, TextCodec.normalizeLineEndings(result))
+                }
+            },
+            failure: failure,
+            completion: { view, edits in
+                guard let first = edits.first else { return }
+                let selection = NSRange(location: first.range.location, length: first.replacement.utf16.count)
+                view.setBlock(nil)
+                view.apply(edits, selection: [selection], actionName: actionName)
+            })
+    }
+
+    /// Runs `work` on a snapshot of the text in the background. `completion` gets its result on the main thread, but only
+    /// while the text is still the one of the snapshot.
+    @discardableResult
+    func run<Output: Sendable>(
+        work: @escaping @Sendable (String) throws -> Output,
+        failure: @escaping (Error) -> String,
+        completion: @escaping @MainActor (ZTextView, Output) -> Void
+    ) -> Task<Void, Never> {
         guard let document, let view = document.editor?.textView else { return Task {} }
         cancel()
         let invocation = generation
         let version = document.contentVersion
         let snapshot = view.string
-        let worker = Task.detached(priority: .userInitiated) {
-            let source = snapshot as NSString
-            return try ranges.map { range in
-                try Task.checkCancellation()
-                let result = try work(source.substring(with: range))
-                return TextEdit(range, TextCodec.normalizeLineEndings(result))
-            }
-        }
+        let worker = Task.detached(priority: .userInitiated) { try work(snapshot) }
         cancelWorker = { worker.cancel() }
         let timer = Task {
             try await Task.sleep(for: .milliseconds(300))
@@ -64,14 +84,17 @@ final class TextCommandRunner {
             progress?.removeFromSuperview()
             guard isCurrent(version), let view else { return }
             switch result {
-            case .success(let edits):
-                guard let first = edits.first else { return }
-                let selection = NSRange(location: first.range.location, length: first.replacement.utf16.count)
-                view.setBlock(nil)
-                view.apply(edits, selection: [selection], actionName: actionName)
+            case .success(let value): completion(view, value)
             case .failure(let error): showMessage(failure(error))
             }
         }
+    }
+
+    @objc func cancel() {
+        generation += 1
+        cancelWorker?()
+        cancelWorker = nil
+        progress?.removeFromSuperview()
     }
 
     private func isCurrent(_ version: Int) -> Bool {
@@ -81,13 +104,6 @@ final class TextCommandRunner {
             return false
         }
         return true
-    }
-
-    @objc func cancel() {
-        generation += 1
-        cancelWorker?()
-        cancelWorker = nil
-        progress?.removeFromSuperview()
     }
 
     private func showMessage(_ message: String) {
