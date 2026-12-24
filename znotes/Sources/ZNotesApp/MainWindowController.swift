@@ -278,6 +278,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             guard let self, let doc = self.activeDocument else { return }
             PluginHost.shared?.runToolbarItem(item, option: option, doc: doc)
         }
+        pluginToolbar.shortcut = { item in
+            PluginHost.shared?.runtime.commands.commands(of: item.pluginID).first { $0.id == item.commandID }?.shortcut?.description
+        }
         if let host = PluginHost.shared { host.rebuildPluginsMenu(in: self) }
         if frame == nil { window.center() }
         focusObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
@@ -319,7 +322,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// Find bar on top of the editor area, the editor below it.
     func layoutEditorArea() {
         let b = editorHost.bounds
-        let h = findBar.height
+        let h = findBar.height(forWidth: b.width)
         findBar.frame = NSRect(x: 0, y: b.height - h, width: b.width, height: h)
         findBar.autoresizingMask = [.width, .minYMargin]
         findBar.needsLayout = true

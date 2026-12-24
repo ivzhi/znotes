@@ -6,11 +6,14 @@ final class PluginToolbarView: NSView {
     static let height: CGFloat = 30
     private(set) var items: [PluginToolbarItem] = []
     var onRun: ((PluginToolbarItem, Int?) -> Void)?
+    /// Shortcut of the item's command, if it has one.
+    var shortcut: ((PluginToolbarItem) -> String?)?
     private var controls: [NSView] = []
 
     override var isFlipped: Bool { true }
 
     func update(_ items: [PluginToolbarItem]) {
+        defer { updateToolTips() } // a command may get its shortcut after the item
         guard items != self.items else { return }
         self.items = items
         controls.forEach { $0.removeFromSuperview() }
@@ -29,14 +32,12 @@ final class PluginToolbarView: NSView {
                 p.tag = i
                 p.target = self
                 p.action = #selector(choose(_:))
-                p.toolTip = it.title
                 p.isEnabled = it.isEnabled
                 v = p
             case .button, .toggle:
                 let b: NSButton
                 if !it.symbol.isEmpty, let img = NSImage(systemSymbolName: it.symbol, accessibilityDescription: it.title) {
                     b = NSButton(image: img, target: self, action: #selector(click(_:)))
-                    b.toolTip = it.title
                 } else {
                     b = NSButton(title: it.title, target: self, action: #selector(click(_:)))
                 }
@@ -52,6 +53,14 @@ final class PluginToolbarView: NSView {
             controls.append(v)
         }
         needsLayout = true
+    }
+
+    private func updateToolTips() {
+        for (it, v) in zip(items, controls) where it.kind != .separator {
+            let name = it.title.isEmpty ? it.id : it.title
+            let tip = shortcut?(it).map { "\(name) (\($0))" } ?? name
+            if v.toolTip != tip { v.toolTip = tip }
+        }
     }
 
     /// The button of an item (tests).
