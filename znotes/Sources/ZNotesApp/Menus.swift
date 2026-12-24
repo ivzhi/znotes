@@ -193,11 +193,11 @@ enum MenuBuilder {
     }
 
     static func viewMenu(menuDelegate: NSMenuDelegate? = nil) -> NSMenu {
-        let m = NSMenu(title: L("Вид", "View"))
+        let m = NSMenu(title: L("Вид", "View", note: "a menu of the menu bar"))
         m.addItem(item(L("Следующая вкладка", "Next Tab"), "selectNextTab:", "\t", [.control]))
         m.addItem(item(L("Предыдущая вкладка", "Previous Tab"), "selectPreviousTab:", "\t", [.control, .shift]))
         m.addItem(submenu(L("Перейти к вкладке", "Go to Tab"), (1...9).map { n in
-            item(n == 9 ? L("Последняя", "Last") : L("Вкладка \(n)", "Tab \(n)"), "selectTabByNumber:", "\(n)", tag: n)
+            item(n == 9 ? L("Последняя", "Last", note: "the last tab, in the menu of tabs") : L("Вкладка \(n)", "Tab \(n)"), "selectTabByNumber:", "\(n)", tag: n)
         }))
         m.addItem(.separator())
         m.addItem(terminalMenuItem(menuDelegate))
@@ -296,7 +296,7 @@ enum MenuBuilder {
         let windowItem = NSMenuItem()
         let window = NSMenu(title: L("Окно", "Window"))
         window.addItem(item(L("Свернуть", "Minimize"), "performMiniaturize:", "m"))
-        window.addItem(item(L("Изменить масштаб", "Zoom"), "performZoom:"))
+        window.addItem(item(L("Изменить масштаб", "Zoom", note: "window menu: the standard macOS command that resizes the window"), "performZoom:"))
         window.addItem(.separator())
         window.addItem(item(L("Все окна — на передний план", "Bring All to Front"), "arrangeInFront:"))
         windowItem.submenu = window

@@ -10,7 +10,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     let replaceField = NSTextField()
     private let countLabel = NSTextField(labelWithString: "")
     let caseBox = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
-    let wordBox = NSButton(checkboxWithTitle: L("Слово", "Word"), target: nil, action: nil)
+    let wordBox = NSButton(checkboxWithTitle: L("Слово", "Word", note: "checkbox of the search bar: whole words only"), target: nil, action: nil)
     let regexBox = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
     let selectionBox = NSButton(checkboxWithTitle: L("В выделении", "In Selection"), target: nil, action: nil)
     private var prevButton: NSButton!

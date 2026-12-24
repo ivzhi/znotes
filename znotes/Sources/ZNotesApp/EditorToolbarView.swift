@@ -18,13 +18,13 @@ struct ToolbarCommand: Equatable {
         ToolbarCommand(id: "monospaced", action: Selector(("toggleMonospacedFont:")),
                        symbol: "chevron.left.forwardslash.chevron.right",
                        title: L("Моноширинный шрифт", "Monospaced Font"), group: 0, isToggle: true,
-                       scope: L("в этой вкладке", "this tab")),
+                       scope: L("в этой вкладке", "this tab", note: "where a button applies, shown in its tooltip")),
         ToolbarCommand(id: "wrap", action: Selector(("toggleWrapLines:")), symbol: "arrow.turn.down.left",
                        title: L("Перенос строк", "Wrap Lines"), group: 0, isToggle: true,
-                       scope: L("во всех вкладках", "all tabs")),
+                       scope: L("во всех вкладках", "all tabs", note: "where a button applies, shown in its tooltip")),
         ToolbarCommand(id: "invisibles", action: Selector(("toggleInvisibles:")), symbol: "paragraphsign",
                        title: L("Непечатные символы", "Show Invisibles"), group: 0, isToggle: true,
-                       scope: L("во всех вкладках", "all tabs")),
+                       scope: L("во всех вкладках", "all tabs", note: "where a button applies, shown in its tooltip")),
         ToolbarCommand(id: "undo", action: Selector(("undo:")), symbol: "arrow.uturn.backward",
                        title: L("Отменить", "Undo"), group: 1, isToggle: false, scope: nil),
         ToolbarCommand(id: "redo", action: Selector(("redo:")), symbol: "arrow.uturn.forward",
@@ -36,9 +36,9 @@ struct ToolbarCommand: Equatable {
         ToolbarCommand(id: "paste", action: Selector(("paste:")), symbol: "doc.on.clipboard",
                        title: L("Вставить", "Paste"), group: 2, isToggle: false, scope: nil),
         ToolbarCommand(id: "zoomIn", action: Selector(("zoomIn:")), symbol: "textformat.size.larger",
-                       title: L("Крупнее", "Zoom In"), group: 3, isToggle: false, scope: L("во всех вкладках", "all tabs")),
+                       title: L("Крупнее", "Zoom In"), group: 3, isToggle: false, scope: L("во всех вкладках", "all tabs", note: "where a button applies, shown in its tooltip")),
         ToolbarCommand(id: "zoomOut", action: Selector(("zoomOut:")), symbol: "textformat.size.smaller",
-                       title: L("Мельче", "Zoom Out"), group: 3, isToggle: false, scope: L("во всех вкладках", "all tabs")),
+                       title: L("Мельче", "Zoom Out"), group: 3, isToggle: false, scope: L("во всех вкладках", "all tabs", note: "where a button applies, shown in its tooltip")),
         ToolbarCommand(id: "checklist", action: Selector(("toggleChecklist:")), symbol: "checklist",
                        title: L("Чеклист", "Checklist"), group: 4, isToggle: false, scope: nil),
         ToolbarCommand(id: "bulleted", action: Selector(("toggleBulletedList:")), symbol: "list.bullet",
@@ -252,7 +252,7 @@ final class EditorToolbarView: NSView {
             e.button.state = on ? .on : .off
             e.button.needsDisplay = true
             if e.command.isToggle {
-                e.button.setAccessibilityValueDescription(on ? L("нажата", "pressed") : L("отжата", "not pressed"))
+                e.button.setAccessibilityValueDescription(on ? L("нажата", "pressed", note: "read by VoiceOver: state of a button") : L("отжата", "not pressed", note: "read by VoiceOver: state of a button"))
             }
             e.button.setAccessibilityEnabled(enabled)
         }

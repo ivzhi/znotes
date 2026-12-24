@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Checks the texts of the interface: every one must go through `L`, `LPlural` or `LMessage` (docs/localization.md).
 
-  l10n.py check          what `make test` and CI run
+  l10n.py check          what `make test` and CI run; also: the translation template is up to date
+  l10n.py template       writes the translation template, plugins/lang-template/ (`make l10n`)
+  l10n.py reword [--plugin ID] OLD NEW
+                         after the English text of key OLD was corrected into NEW without a change of meaning:
+                         translations made by others still find it
   l10n.py pseudo DIR     makes a language plugin for tests in DIR: every text is the English one, marked and 40% longer
 
 Fails when a call cannot be read, a Russian or English text is empty, the values in the two texts differ, a form of
@@ -22,6 +26,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXCEPTIONS = Path(__file__).resolve().parent / "l10n-exceptions.txt"
+TEMPLATE = ROOT / "plugins" / "lang-template"
+# The code and the name are what a translator replaces.
+TEMPLATE_MANIFEST = {"type": "language", "language": "xx", "name": "Language name", "version": "1.0.0"}
+FORMER_KEYS = ROOT / "Sources" / "ZNotesCore" / "Localization" / "FormerKeys.swift"
+FORMER_JSON = re.compile(r'(static let json = #"""\n)(.*?)(\n    """#)', re.S)
+APP = "znotes"
+# A text of a built-in plugin written in Rust: `NAME: "ru", "en";` in `texts!`, with `// note: …` above it if needed.
+RUST_TEXT = re.compile(r'((?:^[ \t]*//[^\n]*\n)*)^[ \t]*[A-Z_0-9]+:[ \t]*("(?:[^"\\\n]|\\.)*"),[ \t]*("(?:[^"\\\n]|\\.)*");', re.M)
+
 # The functions themselves and the kit for plugins, which has no interface of its own.
 SKIPPED = ("Sources/ZNotesCore/Localization/", "Sources/ZNotesPluginKit/")
 
@@ -240,6 +253,7 @@ class Label:
     en: str | dict[str, str]
     note: str | None
     place: str
+    values: list[str] = field(default_factory=list)  # what `{0}`, `{1}`… are
 
 
 class Checker:
@@ -309,7 +323,7 @@ class Checker:
         ru, en = literals
         self.pair(ru, en, place)
         key = f"@{extra['context']}:{en.template}" if extra.get("context") else en.template
-        self.labels.append(Label(key, self.renumber(ru, en), en.template, extra.get("note"), place))
+        self.labels.append(Label(key, self.renumber(ru, en), en.template, extra.get("note"), place, en.values))
         return hints + [(l.start, l.end) for l in literals]
 
     def plural(self, source: Source, positional: list, labelled: dict, extra: dict, place: str) -> list[tuple[int, int]]:
@@ -339,7 +353,7 @@ class Checker:
                 self.pair(lit if lang == "ru" else other, lit if lang == "en" else other, place)
         self.labels.append(Label(
             other.template, {c: self.renumber(l, other) for c, l in forms["ru"].items()},
-            {c: self.renumber(l, other) for c, l in forms["en"].items()}, extra.get("note"), place))
+            {c: self.renumber(l, other) for c, l in forms["en"].items()}, extra.get("note"), place, other.values))
         return spans
 
     @staticmethod
@@ -447,46 +461,242 @@ def read_sources() -> Checker:
     return checker
 
 
-def check() -> int:
+def rust_texts(source: str, place: str, problems: list[str]) -> list[Label]:
+    """The `texts!` of a plugin."""
+    block = re.search(r"^texts! \{\n(.*?)^\}", source, re.S | re.M)
+    if not block:
+        problems.append(f"{place}: no texts! block")
+        return []
+    out = []
+    for m in RUST_TEXT.finditer(block[1]):
+        ru, en = (json.loads(m[i]) for i in (2, 3))
+        note = " ".join(re.findall(r"// note: *(.*)", m[1])) or None
+        out.append(Label(en, ru, en, note, place))
+    if rest := RUST_TEXT.sub("", block[1]).strip():
+        problems.append(f"{place}: cannot read the texts: {rest.splitlines()[0]}")
+    return out
+
+
+def manifest_texts(manifest: dict, place: str, problems: list[str]) -> list[Label]:
+    """Texts of plugin.json by languages; a single string is the same in every language."""
+    texts = [manifest.get("name"), manifest.get("description")] + [s.get("title") for s in manifest.get("settings", [])]
+    out = []
+    for text in texts:
+        if not isinstance(text, dict):
+            continue
+        if not text.get("ru") or not text.get("en"):
+            problems.append(f"{place}: a text needs ru and en: {text}")
+            continue
+        out.append(Label(text["en"], text["ru"], text["en"], None, place))
+    return out
+
+
+def plugin_labels(plugins: Path, problems: list[str]) -> dict[str, list[Label]]:
+    """Texts of the plugins that come with znotes, by plugin id."""
+    out = {}
+    for file in sorted(plugins.glob("*/plugin.json")):
+        manifest = json.loads(file.read_text(encoding="utf-8"))
+        if manifest.get("type") == "language":
+            continue
+        folder = file.parent
+        place = folder.relative_to(plugins.parent).as_posix()
+        labels = manifest_texts(manifest, f"{place}/plugin.json", problems)
+        strings = folder / "src" / "strings.rs"
+        labels += rust_texts(strings.read_text(encoding="utf-8"), f"{place}/src/strings.rs", problems)
+        for source in sorted((folder / "src").rglob("*.rs")):
+            if source != strings and re.search(r"\.text\(\s*&\[", source.read_text(encoding="utf-8")):
+                problems.append(f"{source.relative_to(plugins.parent).as_posix()}: texts belong to texts! in strings.rs")
+        out[manifest["id"]] = labels
+    return out
+
+
+def sections(labels: list[Label], plugins: dict[str, list[Label]]) -> dict[str, dict[str, Label]]:
+    """Section of strings.json → key → text. Of equal keys the one with a note tells more."""
+    out = {}
+    for name, texts in [(APP, labels), *plugins.items()]:
+        by_key: dict[str, Label] = {}
+        for label in texts:
+            if label.key not in by_key or (label.note and not by_key[label.key].note):
+                by_key[label.key] = label
+        out[name] = dict(sorted(by_key.items()))
+    return out
+
+
+def template(texts: dict[str, dict[str, Label]]) -> dict:
+    """strings.json of the translation template: every text, not translated yet."""
+    def entry(label: Label) -> dict:
+        out: dict = {"ru": label.ru, "en": label.en}
+        if label.note:
+            out["note"] = label.note
+        if label.values:
+            out["values"] = {f"{{{i}}}": v for i, v in enumerate(label.values)}
+        if isinstance(label.en, dict):
+            out["forms"] = {c: "" for c in label.en}
+        else:
+            out["text"] = ""
+        return out
+
+    return {"format": 1, "strings": {name: {k: entry(l) for k, l in keys.items()} for name, keys in texts.items()}}
+
+
+def dumps(content: dict) -> str:
+    return json.dumps(content, ensure_ascii=False, indent=2) + "\n"
+
+
+def read_former(source: str) -> dict[str, dict[str, list[str]]]:
+    return json.loads(FORMER_JSON.search(source)[2])
+
+
+def write_former(source: str, table: dict) -> str:
+    body = json.dumps(table, ensure_ascii=False, indent=2, sort_keys=True)
+    body = "\n".join("    " + line for line in body.splitlines())
+    return FORMER_JSON.sub(lambda m: m[1] + body + m[3], source)
+
+
+def former_problems(table: dict, texts: dict[str, dict[str, Label]]) -> list[str]:
+    out = []
+    for section, keys in table.items():
+        for now, before in keys.items():
+            if now not in texts.get(section, {}):
+                out.append(f"{FORMER_KEYS.name}: there is no text “{now}” in {section} any more; "
+                           "move its former keys to the new one with reword, or remove them")
+                continue
+            for old in before:
+                if set(PLACEHOLDER.findall(old)) != set(PLACEHOLDER.findall(now)):
+                    out.append(f"{FORMER_KEYS.name}: “{old}” and “{now}” have different values")
+    return out
+
+
+def reword(table: dict, texts: dict[str, dict[str, Label]], section: str, old: str, new: str) -> dict:
+    """The table with `old` as a former key of `new`, together with the former keys `old` had."""
+    keys = texts.get(section)
+    if keys is None:
+        raise ValueError(f"no plugin {section}")
+    if new not in keys:
+        raise ValueError(f"no text “{new}” in {section}: change the code first")
+    if old == new:
+        raise ValueError("the keys are equal")
+    if set(PLACEHOLDER.findall(old)) != set(PLACEHOLDER.findall(new)):
+        raise ValueError("the values differ: this is another text")
+    former = {k: list(v) for k, v in table.get(section, {}).items()}
+    # A key that is still in use keeps its own former keys.
+    earlier = former.get(old, []) if old in keys else former.pop(old, [])
+    former[new] = [k for k in dict.fromkeys([old, *earlier, *former.get(new, [])]) if k != new]
+    return {**table, section: former}
+
+
+def read_texts() -> tuple[dict[str, dict[str, Label]], list[str]]:
     checker = read_sources()
-    for p in checker.problems:
+    problems = checker.problems
+    return sections(checker.labels, plugin_labels(ROOT / "plugins", problems)), problems
+
+
+def template_files(texts: dict[str, dict[str, Label]]) -> dict[Path, str]:
+    return {TEMPLATE / "plugin.json": dumps(TEMPLATE_MANIFEST), TEMPLATE / "strings.json": dumps(template(texts))}
+
+
+def template_problems(texts: dict[str, dict[str, Label]]) -> list[str]:
+    """What the template in the repository lacks, has on top or says differently."""
+    out = []
+    for path, wanted in template_files(texts).items():
+        have = path.read_text(encoding="utf-8") if path.exists() else ""
+        if have == wanted:
+            continue
+        different = []
+        if path.name == "strings.json":
+            try:
+                old, new = (json.loads(t or "{}").get("strings", {}) for t in (have, wanted))
+                different = [f"{s}: {k}" for s in sorted(set(old) | set(new))
+                             for k in sorted(set(old.get(s, {})) | set(new.get(s, {})))
+                             if old.get(s, {}).get(k) != new.get(s, {}).get(k)]
+            except json.JSONDecodeError:
+                pass
+        which = "".join(f"\n  {k}" for k in different[:10])
+        out.append(f"{path.relative_to(ROOT).as_posix()}: the translation template is behind the code, run `make l10n`{which}")
+    return out
+
+
+def report(problems: list[str]) -> int:
+    for p in problems:
         print(f"l10n: {p}", file=sys.stderr)
-    if checker.problems:
-        print(f"l10n: {len(checker.problems)} problem(s), see docs/localization.md", file=sys.stderr)
-        return 1
-    print(f"l10n: {len({l.key for l in checker.labels})} texts in Russian and English, no problems")
+    if problems:
+        print(f"l10n: {len(problems)} problem(s), see docs/localization.md", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def check() -> int:
+    texts, problems = read_texts()
+    if not problems:
+        problems += former_problems(read_former(FORMER_KEYS.read_text(encoding="utf-8")), texts)
+        problems += template_problems(texts)
+    if problems:
+        return report(problems)
+    print(f"l10n: {sum(map(len, texts.values()))} texts in Russian and English, no problems")
     return 0
+
+
+def write_template() -> int:
+    texts, problems = read_texts()
+    if problems:
+        return report(problems)
+    TEMPLATE.mkdir(parents=True, exist_ok=True)
+    for path, content in template_files(texts).items():
+        path.write_text(content, encoding="utf-8")
+    return 0
+
+
+def run_reword(section: str, old: str, new: str) -> int:
+    texts, problems = read_texts()
+    if problems:
+        return report(problems)
+    source = FORMER_KEYS.read_text(encoding="utf-8")
+    try:
+        table = reword(read_former(source), texts, section, old, new)
+    except ValueError as e:
+        print(f"l10n: {e}", file=sys.stderr)
+        return 1
+    FORMER_KEYS.write_text(write_former(source, table), encoding="utf-8")
+    return write_template()
 
 
 def marked(text: str) -> str:
     return "⟦" + text + "~" * (len(PLACEHOLDER.sub("", text)) * 2 // 5 + 1) + "⟧"
 
 
-def pseudo(labels: list[Label]) -> dict:
+def pseudo(texts: dict[str, dict[str, Label]]) -> dict:
     """strings.json where a text that did not come from it is seen at once: it has no mark."""
-    strings = {}
-    for label in labels:
-        if isinstance(label.en, dict):
-            strings[label.key] = {"ru": label.ru, "forms": {c: marked(t) for c, t in label.en.items()}}
-        else:
-            strings[label.key] = {"ru": label.ru, "text": marked(label.en)}
-    return {"format": 1, "strings": {"znotes": dict(sorted(strings.items()))}}
+    content = template(texts)
+    for keys in content["strings"].values():
+        for entry in keys.values():
+            if "forms" in entry:
+                entry["forms"] = {c: marked(t) for c, t in entry["en"].items()}
+            else:
+                entry["text"] = marked(entry["en"])
+    return content
 
 
 def write_pseudo(folder: Path) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     # The forms of a number are the English ones.
     manifest = {"type": "language", "language": "en-XA", "name": marked("Pseudo"), "version": "1.0.0"}
-    for name, content in (("plugin.json", manifest), ("strings.json", pseudo(read_sources().labels))):
-        (folder / name).write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for name, content in (("plugin.json", manifest), ("strings.json", pseudo(read_texts()[0]))):
+        (folder / name).write_text(dumps(content), encoding="utf-8")
     return 0
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check", "pseudo"])
-    parser.add_argument("folder", nargs="?", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("check")
+    commands.add_parser("template")
+    commands.add_parser("pseudo").add_argument("folder", type=Path)
+    renamed = commands.add_parser("reword")
+    renamed.add_argument("--plugin", default=APP)
+    renamed.add_argument("old")
+    renamed.add_argument("new")
     args = parser.parse_args()
-    if (args.command == "pseudo") != (args.folder is not None):
-        parser.error("pseudo needs a folder, check takes none")
-    sys.exit(write_pseudo(args.folder) if args.command == "pseudo" else check())
+    if args.command == "pseudo":
+        sys.exit(write_pseudo(args.folder))
+    if args.command == "reword":
+        sys.exit(run_reword(args.plugin, args.old, args.new))
+    sys.exit(write_template() if args.command == "template" else check())

@@ -568,7 +568,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
             switch id {
             case "index": c.title = "#"; c.width = 50
             case "range": c.title = L("Позиция", "Position"); c.width = 90
-            case "text": c.title = L("Совпадение", "Match"); c.width = 200
+            case "text": c.title = L("Совпадение", "Match", note: "column of the table: the matched text"); c.width = 200
             default:
                 let n = Int(id.dropFirst())!
                 c.title = groupNames[n].map { "\(n) ‹\($0)›" } ?? L("Группа \(n)", "Group \(n)")

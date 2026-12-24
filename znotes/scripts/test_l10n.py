@@ -135,9 +135,61 @@ class Pseudo(unittest.TestCase):
         _, labels = run('L("Из \\(a) в \\(b)", "From \\(a) to \\(b)", context: "x")\n'
                         'LPlural(n, ru: [.one: "\\(n) файл", .few: "\\(n) файла", .many: "\\(n) файлов"],'
                         ' en: [.one: "\\(n) file", .other: "\\(n) files"])')
-        strings = l10n.pseudo(labels)["strings"]["znotes"]
+        strings = l10n.pseudo(l10n.sections(labels, {}))["strings"]["znotes"]
         self.assertEqual(strings["@x:From {0} to {1}"]["text"], "⟦From {0} to {1}~~~~⟧")
         self.assertEqual(strings["{0} files"]["forms"], {"one": "⟦{0} file~~~⟧", "other": "⟦{0} files~~~⟧"})
+
+
+class Template(unittest.TestCase):
+    def test_every_text_with_hints_and_nothing_translated(self):
+        _, labels = run('L("Нет файла \\(path)", "No file \\(path)")\nL("Выйти", "Quit", note: "a button")\n'
+                        'L("Выйти", "Quit")\n'
+                        'LPlural(n, ru: [.one: "\\(n) файл", .few: "\\(n) файла", .many: "\\(n) файлов"],'
+                        ' en: [.one: "\\(n) file", .other: "\\(n) files"])')
+        strings = l10n.template(l10n.sections(labels, {}))["strings"]["znotes"]
+        self.assertEqual(list(strings), sorted(strings))
+        self.assertEqual(strings["No file {0}"], {"ru": "Нет файла {0}", "en": "No file {0}", "values": {"{0}": "path"}, "text": ""})
+        self.assertEqual(strings["Quit"]["note"], "a button")
+        self.assertEqual(strings["{0} files"]["forms"], {"one": "", "other": ""})
+
+    def test_texts_of_a_rust_plugin(self):
+        problems = []
+        source = 'texts! {\n    // note: a mode\n    SPLIT: "Сплит", "Split";\n    B: "\\"б\\"", "b";\n}\n'
+        labels = l10n.rust_texts(source, "s.rs", problems)
+        self.assertEqual(problems, [])
+        self.assertEqual([(l.key, l.ru, l.note) for l in labels], [("Split", "Сплит", "a mode"), ("b", '"б"', None)])
+        l10n.rust_texts('texts! {\n    A: concat!("a"), "b";\n}\n', "s.rs", problems)
+        self.assertIn("cannot read", problems[0])
+
+    def test_texts_of_a_manifest(self):
+        problems = []
+        manifest = {"name": "X", "description": {"ru": "О", "en": "A"}, "settings": [{"title": {"en": "T"}}]}
+        self.assertEqual([l.key for l in l10n.manifest_texts(manifest, "plugin.json", problems)], ["A"])
+        self.assertEqual(len(problems), 1)
+
+    def test_the_repository_is_up_to_date(self):
+        texts, problems = l10n.read_texts()
+        self.assertEqual(problems + l10n.template_problems(texts), [])
+        del texts["dev.znotes.markdown"]["Split"]
+        self.assertIn("dev.znotes.markdown: Split", l10n.template_problems(texts)[0])
+
+
+class Reword(unittest.TestCase):
+    texts = l10n.sections(run('L("а", "Save the file.")\nL("б", "b")')[1], {})
+
+    def test_former_keys_follow_the_latest_one(self):
+        table = {"znotes": {"Save teh file.": ["Sav teh file."]}}
+        table = l10n.reword(table, self.texts, "znotes", "Save teh file.", "Save the file.")
+        self.assertEqual(table, {"znotes": {"Save the file.": ["Save teh file.", "Sav teh file."]}})
+        self.assertEqual(l10n.former_problems(table, self.texts), [])
+        source = l10n.FORMER_KEYS.read_text(encoding="utf-8")
+        self.assertEqual(l10n.read_former(l10n.write_former(source, table)), table)
+
+    def test_refuses(self):
+        for section, old, new in [("znotes", "x", "No such text"), ("znotes", "b", "b"), ("znotes", "x {0}", "b"), ("p", "x", "b")]:
+            with self.assertRaises(ValueError):
+                l10n.reword({}, self.texts, section, old, new)
+        self.assertEqual(len(l10n.former_problems({"znotes": {"gone": ["x"]}}, self.texts)), 1)
 
 
 if __name__ == "__main__":

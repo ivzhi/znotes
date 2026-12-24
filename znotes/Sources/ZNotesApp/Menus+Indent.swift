@@ -18,7 +18,7 @@ extension IndentStyle {
     /// Status bar text: "Пробелы: 4" / "Табуляция".
     var statusTitle: String {
         switch self {
-        case .tabs: return L("Табуляция", "Tabs")
+        case .tabs: return L("Табуляция", "Tabs", note: "indentation with tab characters, not the tabs of the window")
         case .spaces(let n): return L("Пробелы: \(n)", "Spaces: \(n)")
         }
     }
@@ -32,7 +32,7 @@ enum IndentMenu {
             i.tag = tag
             return i
         }
-        var out = [entry(L("Табуляция", "Tabs"), "setIndentStyle:", tag: 0)]
+        var out = [entry(L("Табуляция", "Tabs", note: "indentation with tab characters, not the tabs of the window"), "setIndentStyle:", tag: 0)]
         out += IndentStyle.spaceWidths.map { entry(L("Пробелы: \($0)", "Spaces: \($0)"), "setIndentStyle:", tag: $0) }
         out.append(.separator())
         out.append(entry(L("Отступы → в пробелы", "Indentation → Spaces"), "convertIndentToSpaces:"))
