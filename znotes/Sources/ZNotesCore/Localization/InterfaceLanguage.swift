@@ -31,19 +31,43 @@ public enum InterfaceLanguage {
     /// The languages in the code: they are always there, and a language plugin does not replace them.
     public static let base: [LanguageTag] = [.russian, .english]
 
-    /// Languages of the enabled language plugins with the names the plugins give them. Kept up to date by the plugin host.
-    nonisolated(unsafe) public static var fromPlugins: [LanguageTag: String] = [:]
+    /// Russian or English in any spelling and for any region: `en`, `en-GB`, `eng`.
+    public static func isBase(_ tag: LanguageTag) -> Bool {
+        let language = Locale.Language(identifier: tag.code).languageCode?.identifier(.alpha2) ?? tag.language
+        return base.contains { $0.code == language }
+    }
+
+    public struct PluginLanguage: Equatable, Sendable {
+        /// The name the plugin gives it.
+        public var name: String
+        /// The plugin comes with znotes.
+        public var isOwn: Bool
+
+        public init(name: String, isOwn: Bool) {
+            self.name = name
+            self.isOwn = isOwn
+        }
+    }
+
+    /// Languages of the enabled language plugins. Kept up to date by the plugin host.
+    nonisolated(unsafe) public static var fromPlugins: [LanguageTag: PluginLanguage] = [:]
 
     /// What the user can choose now; what a plugin adds takes effect at the next launch.
-    public static var available: [LanguageTag] { base + fromPlugins.keys.sorted { $0.code < $1.code } }
+    public static var available: AvailableLanguages {
+        let sorted = fromPlugins.sorted { $0.key.code < $1.key.code }
+        return AvailableLanguages(own: base + sorted.filter(\.value.isOwn).map(\.key), installed: sorted.filter { !$0.value.isOwn }.map(\.key))
+    }
+
+    /// The same in the order of the list in the settings.
+    public static var choices: [LanguageTag] { base + fromPlugins.keys.sorted { $0.code < $1.code } }
 
     /// The name to show for a language, in that language.
-    public static func name(_ language: LanguageTag) -> String { fromPlugins[language] ?? ownName(language) }
+    public static func name(_ language: LanguageTag) -> String { fromPlugins[language]?.name ?? ownName(language) }
 
     /// A code that znotes does not have counts as not set. No region rules here: they are for the list of macOS.
     public static func resolve(setting: String?, environment: String? = ProcessInfo.processInfo.environment["ZNOTES_LANG"],
                                preferred: [LanguageTag] = SystemLanguages.atLaunch.preferred,
-                               available: [LanguageTag] = available) -> LanguageTag {
+                               available: AvailableLanguages = available) -> LanguageTag {
         for code in [environment, setting] {
             if let tag = code.flatMap({ LanguageTag($0) }), available.contains(tag) { return tag }
         }

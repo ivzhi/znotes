@@ -76,14 +76,6 @@
         },
         "text": ""
       },
-      "API: v{0}": {
-        "ru": "API: v{0}",
-        "en": "API: v{0}",
-        "values": {
-          "{0}": "version number"
-        },
-        "text": ""
-      },
       "About znotes": {
         "ru": "О программе znotes",
         "en": "About znotes",
@@ -102,19 +94,6 @@
       "Add or Subtract": {
         "ru": "Прибавить или вычесть",
         "en": "Add or Subtract",
-        "text": ""
-      },
-      "After a restart znotes will be in another language: {0}.": {
-        "ru": "После перезапуска язык znotes будет другим: {0}.",
-        "en": "After a restart znotes will be in another language: {0}.",
-        "values": {
-          "{0}": "name of the language, in that language"
-        },
-        "text": ""
-      },
-      "After a restart znotes will take the texts from another plugin for this language.": {
-        "ru": "После перезапуска znotes возьмёт тексты из другого плагина этого языка.",
-        "en": "After a restart znotes will take the texts from another plugin for this language.",
         "text": ""
       },
       "All characters restored.": {
@@ -411,19 +390,6 @@
         "en": "Difference",
         "text": ""
       },
-      "Disable": {
-        "ru": "Выключить",
-        "en": "Disable",
-        "text": ""
-      },
-      "Disable the language plugin “{0}”?": {
-        "ru": "Выключить языковой плагин «{0}»?",
-        "en": "Disable the language plugin “{0}”?",
-        "values": {
-          "{0}": "name of the plugin"
-        },
-        "text": ""
-      },
       "Disabled because: {0}": {
         "ru": "Причина выключения: {0}",
         "en": "Disabled because: {0}",
@@ -460,11 +426,6 @@
       "Edit": {
         "ru": "Правка",
         "en": "Edit",
-        "text": ""
-      },
-      "Enable Again": {
-        "ru": "Включить снова",
-        "en": "Enable Again",
         "text": ""
       },
       "Enable for This Tab": {
@@ -727,22 +688,6 @@
       "Install from Folder…": {
         "ru": "Установить из папки…",
         "en": "Install from Folder…",
-        "text": ""
-      },
-      "Install plugin “{0}”?": {
-        "ru": "Установить плагин «{0}»?",
-        "en": "Install plugin “{0}”?",
-        "values": {
-          "{0}": "name of the plugin"
-        },
-        "text": ""
-      },
-      "Install the language “{0}”?": {
-        "ru": "Установить язык «{0}»?",
-        "en": "Install the language “{0}”?",
-        "values": {
-          "{0}": "name of the language, in that language"
-        },
         "text": ""
       },
       "Invalid %XX escape or UTF-8.": {
@@ -1185,19 +1130,6 @@
         "en": "Pattern, e.g. (\\w+)=(\\d+)",
         "text": ""
       },
-      "Permissions:": {
-        "ru": "Разрешения:",
-        "en": "Permissions:",
-        "text": ""
-      },
-      "Permissions: {0}": {
-        "ru": "Разрешения: {0}",
-        "en": "Permissions: {0}",
-        "values": {
-          "{0}": "what the plugin may do, separated by commas"
-        },
-        "text": ""
-      },
       "Pick in a calendar": {
         "ru": "Выбрать в календаре",
         "en": "Pick in a calendar",
@@ -1232,22 +1164,6 @@
         "values": {
           "{0}": "name of the plugin",
           "{1}": "what went wrong"
-        },
-        "text": ""
-      },
-      "Plugin “{0}” was disabled: znotes crashed twice in a row while handling its request. The error may not be in the plugin.": {
-        "ru": "Плагин «{0}» выключен: znotes дважды подряд аварийно завершился, когда выполнял его запрос. Возможно, ошибка не в плагине.",
-        "en": "Plugin “{0}” was disabled: znotes crashed twice in a row while handling its request. The error may not be in the plugin.",
-        "values": {
-          "{0}": "name of the plugin"
-        },
-        "text": ""
-      },
-      "Plugin “{0}” was disabled: znotes crashed while it was running last time.": {
-        "ru": "Плагин «{0}» выключен: в прошлый раз znotes аварийно завершился во время его работы.",
-        "en": "Plugin “{0}” was disabled: znotes crashed while it was running last time.",
-        "values": {
-          "{0}": "name of the plugin"
         },
         "text": ""
       },
@@ -1349,19 +1265,6 @@
         "en": "Reload “{0}” from disk?",
         "values": {
           "{0}": "name of the document"
-        },
-        "text": ""
-      },
-      "Remove": {
-        "ru": "Удалить",
-        "en": "Remove",
-        "text": ""
-      },
-      "Remove plugin “{0}”?": {
-        "ru": "Удалить плагин «{0}»?",
-        "en": "Remove plugin “{0}”?",
-        "values": {
-          "{0}": "name of the plugin"
         },
         "text": ""
       },
@@ -1699,11 +1602,6 @@
         "note": "indentation with tab characters, not the tabs of the window",
         "text": ""
       },
-      "Tabs were restored. If the plugin crashes znotes again, it is disabled again.": {
-        "ru": "Вкладки восстановлены. Если плагин снова уронит znotes, он снова будет выключен.",
-        "en": "Tabs were restored. If the plugin crashes znotes again, it is disabled again.",
-        "text": ""
-      },
       "Takes effect after znotes is restarted.": {
         "ru": "Начнёт действовать после перезапуска znotes.",
         "en": "Takes effect after znotes is restarted.",
@@ -1758,11 +1656,6 @@
         "en": "The folder has no strings.json.",
         "text": ""
       },
-      "The installed version will be replaced.": {
-        "ru": "Установленная версия будет заменена.",
-        "en": "The installed version will be replaced.",
-        "text": ""
-      },
       "The library does not export {0}.": {
         "ru": "В библиотеке нет символа {0}.",
         "en": "The library does not export {0}.",
@@ -1804,16 +1697,6 @@
         "values": {
           "{0}": "error number"
         },
-        "text": ""
-      },
-      "The plugin files will be removed.": {
-        "ru": "Будут удалены файлы плагина.",
-        "en": "The plugin files will be removed.",
-        "text": ""
-      },
-      "The plugin files, its settings in settings.json and its per-tab state will be removed.": {
-        "ru": "Будут удалены файлы плагина, его настройки в settings.json и его состояние во вкладках.",
-        "en": "The plugin files, its settings in settings.json and its per-tab state will be removed.",
         "text": ""
       },
       "The plugin folder contains a symbolic link ({0}); such plugins are not installed.": {
@@ -1869,11 +1752,6 @@
           "{0}": "version the plugin needs",
           "{1}": "version znotes has"
         },
-        "text": ""
-      },
-      "The plugin runs with your permissions; there is no isolation. Install only plugins you trust.": {
-        "ru": "Плагин работает с вашими правами, изоляции нет. Устанавливайте только плагины, которым доверяете.",
-        "en": "The plugin runs with your permissions; there is no isolation. Install only plugins you trust.",
         "text": ""
       },
       "The plugin type “{0}” is unknown. A newer version of znotes may be required.": {
@@ -1969,11 +1847,6 @@
       "This construct is not supported.": {
         "ru": "Эта конструкция не поддерживается.",
         "en": "This construct is not supported.",
-        "text": ""
-      },
-      "This is a translation of the interface: the plugin has only texts and no code.": {
-        "ru": "Это перевод интерфейса: в плагине только тексты, кода нет.",
-        "en": "This is a translation of the interface: the plugin has only texts and no code.",
         "text": ""
       },
       "Title Case": {
@@ -2168,11 +2041,6 @@
         "en": "Years",
         "text": ""
       },
-      "Your choice of the language is kept in the settings and works again when the plugin is back.": {
-        "ru": "Выбор языка в настройках сохранится и снова начнёт действовать, когда плагин появится.",
-        "en": "Your choice of the language is kept in the settings and works again when the plugin is back.",
-        "text": ""
-      },
       "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.": {
         "ru": "Ваши правки остались во вкладках. Сохраните эти файлы по ⌘S или выберите «Не сохранять».",
         "en": "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.",
@@ -2202,16 +2070,6 @@
       "^ and $ per line": {
         "ru": "^ и $ по строкам",
         "en": "^ and $ per line",
-        "text": ""
-      },
-      "access the network": {
-        "ru": "выходить в сеть",
-        "en": "access the network",
-        "text": ""
-      },
-      "add commands, buttons and panels": {
-        "ru": "добавлять команды, кнопки и панели",
-        "en": "add commands, buttons and panels",
         "text": ""
       },
       "all tabs": {
@@ -2247,11 +2105,6 @@
         "values": {
           "{0}": "path of the shell"
         },
-        "text": ""
-      },
-      "change document text": {
-        "ru": "изменять текст документов",
-        "en": "change document text",
         "text": ""
       },
       "dd": {
@@ -2365,16 +2218,6 @@
         "note": "read by VoiceOver: state of a button",
         "text": ""
       },
-      "read document text": {
-        "ru": "читать текст документов",
-        "en": "read document text",
-        "text": ""
-      },
-      "read files": {
-        "ru": "читать файлы",
-        "en": "read files",
-        "text": ""
-      },
       "replaced: {0}": {
         "ru": "заменено: {0}",
         "en": "replaced: {0}",
@@ -2386,11 +2229,6 @@
       "replacing…": {
         "ru": "замена…",
         "en": "replacing…",
-        "text": ""
-      },
-      "run programs": {
-        "ru": "запускать программы",
-        "en": "run programs",
         "text": ""
       },
       "settings.json cannot be parsed; the file was left unchanged": {
@@ -2464,11 +2302,6 @@
         "values": {
           "{0}": "number the plugin returned"
         },
-        "text": ""
-      },
-      "write files": {
-        "ru": "изменять файлы",
-        "en": "write files",
         "text": ""
       },
       "yyyy": {
@@ -2648,11 +2481,6 @@
       "⚠︎ The pattern is too complex for this text and the search broke off. The table shows what was found before that.": {
         "ru": "⚠︎ Выражение слишком сложное для этого текста, поиск оборвался. В таблице — найденное до этого.",
         "en": "⚠︎ The pattern is too complex for this text and the search broke off. The table shows what was found before that.",
-        "text": ""
-      },
-      "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions.": {
-        "ru": "⚠︎ Плагин скачан из интернета: znotes загрузит его код с вашими правами.",
-        "en": "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions.",
         "text": ""
       },
       "⚠︎ The result is outside the years 1–9999.": {

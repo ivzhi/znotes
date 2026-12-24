@@ -159,7 +159,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Each language is written in itself. A chosen language that znotes does not have stays in the list, marked.
     private func fillLanguages(current: String) {
         var choices = [(value: InterfaceLanguage.system, title: L("Как в системе", "Same as System"))]
-        choices += InterfaceLanguage.available.map { ($0.code, InterfaceLanguage.name($0)) }
+        choices += InterfaceLanguage.choices.map { ($0.code, InterfaceLanguage.name($0)) }
         var selected = 0
         if let tag = LanguageTag(current) {
             if let i = choices.firstIndex(where: { $0.value == tag.code }) {

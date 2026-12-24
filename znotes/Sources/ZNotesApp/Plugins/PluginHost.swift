@@ -174,11 +174,9 @@ final class PluginHost: PluginHostUI {
 
     /// The previous run crashed inside this plugin: it is already disabled; offer to turn it back on.
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {
-        let msg = hostTwice
-            ? L("Плагин «\(name)» выключен: znotes дважды подряд аварийно завершился, когда выполнял его запрос. Возможно, ошибка не в плагине.",
-                "Plugin “\(name)” was disabled: znotes crashed twice in a row while handling its request. The error may not be in the plugin.")
-            : L("Плагин «\(name)» выключен: в прошлый раз znotes аварийно завершился во время его работы.",
-                "Plugin “\(name)” was disabled: znotes crashed while it was running last time.")
+        // Not `name`: for a built-in plugin it may come from an installed translation.
+        let name = PluginQuestions.name(store.record(id).flatMap(manifest), id: id)
+        let msg = PluginQuestions.crashed(name: name, hostTwice: hostTwice)
         notifications.append(msg)
         let window = app.keyWindowController?.window
         guard !TestHooks.isActive, let window, window.isVisible, window.attachedSheet == nil else {
@@ -186,12 +184,7 @@ final class PluginHost: PluginHostUI {
             NSLog("znotes: \(msg)")
             return
         }
-        let a = NSAlert()
-        a.messageText = msg
-        a.informativeText = L("Вкладки восстановлены. Если плагин снова уронит znotes, он снова будет выключен.",
-                              "Tabs were restored. If the plugin crashes znotes again, it is disabled again.")
-        a.addButton(withTitle: "OK")
-        a.addButton(withTitle: L("Включить снова", "Enable Again"))
+        let a = PluginQuestions.enableAgain(message: msg)
         a.beginSheetModal(for: window) { [weak self] r in
             if r == .alertSecondButtonReturn { self?.setEnabled(id, true, in: window) }
         }
@@ -332,38 +325,6 @@ final class PluginHost: PluginHostUI {
         wc.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// Text of the confirmation shown before installing: name, version, API, permissions, warnings.
-    func installSummary(_ c: PluginCandidate) -> (title: String, text: String) {
-        let m = c.manifest
-        if let language = m.language {
-            let name = m.name.value(language)
-            var lines = [L("Версия: \(m.version)", "Version: \(m.version)"), L("Код языка: \(language.code)", "Language code: \(language.code)"),
-                         "id: \(m.id)"]
-            if let d = m.description { lines.append(d.value(runtime.language)) }
-            lines.append(L("Это перевод интерфейса: в плагине только тексты, кода нет.",
-                           "This is a translation of the interface: the plugin has only texts and no code."))
-            if c.replaces != nil { lines.append(L("Установленная версия будет заменена.", "The installed version will be replaced.")) }
-            return (L("Установить язык «\(name)»?", "Install the language “\(name)”?"), lines.joined(separator: "\n\n"))
-        }
-        var lines = [
-            L("Версия: \(m.version)", "Version: \(m.version)"),
-            L("API: v\(m.apiVersion)", "API: v\(m.apiVersion)"),
-            "id: \(m.id)",
-        ]
-        if let d = m.description { lines.append(d.value(runtime.language)) }
-        let perms = m.permissions.map { p in PluginManifest.knownPermissions[p].map { "• " + $0.text(in: runtime.language) } ?? "• \(p)" }
-        if !perms.isEmpty { lines.append(L("Разрешения:", "Permissions:") + "\n" + perms.joined(separator: "\n")) }
-        lines.append(L("Плагин работает с вашими правами, изоляции нет. Устанавливайте только плагины, которым доверяете.",
-                       "The plugin runs with your permissions; there is no isolation. Install only plugins you trust."))
-        if c.quarantined {
-            lines.append(L("⚠︎ Плагин скачан из интернета: znotes загрузит его код с вашими правами.",
-                           "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions."))
-        }
-        if c.replaces != nil { lines.append(L("Установленная версия будет заменена.", "The installed version will be replaced.")) }
-        return (L("Установить плагин «\(m.name.value(runtime.language))»?", "Install plugin “\(m.name.value(runtime.language))”?"),
-                lines.joined(separator: "\n\n"))
-    }
-
     /// Inspects a folder, asks the user (unless `confirm` is given, for tests), installs and enables.
     func install(from folder: URL, in window: NSWindow?, confirm: Bool? = nil, completion: ((String?) -> Void)? = nil) {
         let candidate: PluginCandidate
@@ -393,13 +354,7 @@ final class PluginHost: PluginHostUI {
             self.refreshUI()
         }
         if let confirm { finish(confirm); return }
-        let s = installSummary(candidate)
-        let alert = NSAlert()
-        alert.messageText = s.title
-        alert.informativeText = s.text
-        alert.alertStyle = candidate.quarantined ? .critical : .warning
-        alert.addButton(withTitle: L("Установить", "Install"))
-        alert.addButton(withTitle: L("Отмена", "Cancel"))
+        let alert = PluginQuestions.install(candidate)
         if let window { alert.beginSheetModal(for: window) { finish($0 == .alertFirstButtonReturn) } }
         else { finish(alert.runModal() == .alertFirstButtonReturn) }
     }

@@ -173,6 +173,30 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
         XCTAssertFalse(details(r, "lang.nl").contains("• Settings…"))
     }
 
+    /// The question about a plugin with code, while an installed translation that has all of its texts is in use.
+    func testQuestionsAboutPluginsAreInTheLanguagesOfZnotes() throws {
+        let strings: [String: Any] = ["format": 1, "strings": ["znotes": [
+            "Install": ["text": "X Installieren"], "Install plugin “{0}”?": ["text": "X {0}"],
+            "The plugin runs with your permissions; there is no isolation. Install only plugins you trust.": ["text": "X"],
+            "Settings": ["text": "Einstellungen"],
+        ]]]
+        try write("de", language: "de", name: "Deutsch", untitled: "Unbenannt")
+        try JSONSerialization.data(withJSONObject: strings).write(to: root.appendingPathComponent("de/strings.json"))
+        let plugin = root.appendingPathComponent("native")
+        try FileManager.default.createDirectory(at: plugin, withIntermediateDirectories: true)
+        try Data(#"{"id": "org.example.x", "name": "Words", "version": "1.0.0", "api_version": 1, "library": "libx.dylib", "permissions": ["network"]}"#.utf8)
+            .write(to: plugin.appendingPathComponent("plugin.json"))
+        try Data("x".utf8).write(to: plugin.appendingPathComponent("libx.dylib"))
+
+        _ = try run(system: "en", [["op": "installPlugin", "path": path("de")], ["op": "language", "name": "de"]])
+        let all = try texts([["op": "askToInstallPlugin", "path": plugin.path]], env: [:])
+        let shown = all.compactMap { $0["text"] }
+        XCTAssertTrue(shown.contains("Einstellungen"), "the translation is in use")
+        XCTAssertTrue(shown.contains("Install plugin “Words”?"))
+        XCTAssertTrue(shown.contains { $0.hasPrefix("The plugin runs with your permissions; there is no isolation.") && $0.contains("• access the network") })
+        XCTAssertFalse(shown.contains { $0.hasPrefix("X") })
+    }
+
     /// AC-11.
     func testDamagedPlugin() throws {
         _ = try run(system: "en", [["op": "installPlugin", "path": german], ["op": "language", "name": "de"]])
@@ -218,9 +242,10 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
         p.waitUntilExit()
         XCTAssertEqual(p.terminationStatus, 0)
         let r = try run(system: "en", [["op": "installPlugin", "path": path("pseudo")]])
-        XCTAssertFalse(details(r, "lang.en-xa").contains("incomplete"), details(r, "lang.en-xa"))
+        XCTAssertEqual(plugin(r, "lang.qps-ploc")["status"] as? String, "enabled")
+        XCTAssertFalse(details(r, "lang.qps-ploc").contains("incomplete"), details(r, "lang.qps-ploc"))
 
-        let all = try texts([["op": "type", "text": "РџСЂРёРІРµС‚"]], env: ["ZNOTES_LANG": "en-XA"])
+        let all = try texts([["op": "type", "text": "РџСЂРёРІРµС‚"]], env: ["ZNOTES_LANG": "qps-Ploc"])
         // Every window of AC-8 was there.
         for window in ["Settings", "Plugins", "Fix Text Encoding", "Regular Expression Editor", "Date Calculator"] {
             XCTAssertTrue(all.contains { $0["place"]!.hasSuffix(" title") && $0["text"]!.hasPrefix("⟦" + window) }, window)

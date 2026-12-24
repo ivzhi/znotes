@@ -18,7 +18,7 @@ Sources/ZNotesApp/UITexts.swift | * | only for tests
 Sources/ZNotesApp/TypingBench.swift | * | only for measurements
 Sources/ZNotesApp/Menus+Transforms.swift | Base64 | name of a format
 Sources/ZNotesApp/Menus.swift | Tab | name of a key
-Sources/ZNotesApp/Plugins/PluginHost.swift | id: {0} | key of plugin.json
+Sources/ZNotesApp/Plugins/PluginQuestions.swift | id: {0} | key of plugin.json
 Sources/ZNotesApp/Plugins/PluginManagerWindow.swift | id: {0} | key of plugin.json
 Sources/ZNotesCore/AtomicFile.swift | open {0} | system call
 Sources/ZNotesCore/AtomicFile.swift | readlink {0} | system call

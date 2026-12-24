@@ -9,8 +9,12 @@ public struct LanguageTag: Hashable, Sendable, CustomStringConvertible {
 
     private init(verified: String) { code = verified }
 
+    /// The longest code, in bytes: enough for every language with a script, a region and variants (RFC 5646, 4.4.1).
+    public static let maxLength = 35
+
     /// nil: not a language code.
     public init?(_ string: String) {
+        guard string.utf8.count <= Self.maxLength else { return nil }
         let parts = string.split(omittingEmptySubsequences: false) { $0 == "-" || $0 == "_" }
         func alnum(_ s: Substring) -> Bool { s.utf8.allSatisfy { (0x30...0x39).contains($0) || Self.isLetter($0) } }
         guard let first = parts.first, (2...3).contains(first.utf8.count), first.utf8.allSatisfy(Self.isLetter),
@@ -72,8 +76,24 @@ public struct LanguageTag: Hashable, Sendable, CustomStringConvertible {
         return withParents.first(where: readable.contains) ?? readable.min { $0.code < $1.code }
     }
 
-    /// The first of the user's languages that is available, or English.
-    public static func choose(preferred: [LanguageTag], available: some Collection<LanguageTag>) -> LanguageTag {
-        preferred.lazy.compactMap { $0.bestMatch(in: available) }.first ?? .english
+    /// The first of the user's languages that is available, or English. For each of them a language that comes with znotes
+    /// goes first, even when an installed one fits the region better.
+    public static func choose(preferred: [LanguageTag], available: AvailableLanguages) -> LanguageTag {
+        preferred.lazy.compactMap { $0.bestMatch(in: available.own) ?? $0.bestMatch(in: available.installed) }.first ?? .english
     }
+}
+
+/// Languages the interface can be in.
+public struct AvailableLanguages: Equatable, Sendable {
+    /// Come with znotes: in the code or in a built-in plugin.
+    public var own: [LanguageTag]
+    /// From the plugins the user has installed.
+    public var installed: [LanguageTag]
+
+    public init(own: [LanguageTag], installed: [LanguageTag] = []) {
+        self.own = own
+        self.installed = installed
+    }
+
+    public func contains(_ tag: LanguageTag) -> Bool { own.contains(tag) || installed.contains(tag) }
 }

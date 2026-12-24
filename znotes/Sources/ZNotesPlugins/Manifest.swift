@@ -48,6 +48,35 @@ public enum LocalizedText: Codable, Equatable, Sendable {
     }
 }
 
+extension String {
+    /// Words of a plugin's author for a window of znotes: one line without invisible characters that change the order or
+    /// the look of the text around it, not longer than `limit` (in Unicode scalars, `…` included).
+    public func oneLine(limit: Int) -> String {
+        var out = String.UnicodeScalarView()
+        var count = 0, space = false
+        for c in unicodeScalars {
+            if c.properties.isWhitespace { space = true; continue }
+            switch c.properties.generalCategory {
+            // The two joiners are a part of words and of emoji.
+            case .format where c.value == 0x200C || c.value == 0x200D: break
+            case .control, .format: continue
+            default: break
+            }
+            for next in space && count > 0 ? [" ", c] : [c] {
+                if count == limit {
+                    out.removeLast()
+                    out.append("…")
+                    return String(out)
+                }
+                out.append(next)
+                count += 1
+            }
+            space = false
+        }
+        return String(out)
+    }
+}
+
 /// `plugin.json`. See docs/plugins/manifest.md.
 public struct PluginManifest: Codable, Equatable, Sendable {
     public enum Activation: Equatable, Sendable {
@@ -145,16 +174,20 @@ public struct PluginManifest: Codable, Equatable, Sendable {
     /// Settings with this prefix are answered by znotes itself (docs/plugins/api.md); a manifest may not declare them.
     public static let hostSettingPrefix = "host."
 
-    /// Known permissions; they are informational (there is no isolation) and shown at install time.
-    public static let knownPermissions: [String: LMessage] = [
-        "editor.read": LMessage("читать текст документов", "read document text"),
-        "editor.write": LMessage("изменять текст документов", "change document text"),
-        "ui": LMessage("добавлять команды, кнопки и панели", "add commands, buttons and panels"),
-        "files.read": LMessage("читать файлы", "read files"),
-        "files.write": LMessage("изменять файлы", "write files"),
-        "network": LMessage("выходить в сеть", "access the network"),
-        "process": LMessage("запускать программы", "run programs"),
-    ]
+    /// What a permission means; nil: not known. Permissions are informational (there is no isolation) and shown at
+    /// install time.
+    public static func permissionText(_ permission: String) -> String? {
+        switch permission {
+        case "editor.read": LOwn("читать текст документов", "read document text")
+        case "editor.write": LOwn("изменять текст документов", "change document text")
+        case "ui": LOwn("добавлять команды, кнопки и панели", "add commands, buttons and panels")
+        case "files.read": LOwn("читать файлы", "read files")
+        case "files.write": LOwn("изменять файлы", "write files")
+        case "network": LOwn("выходить в сеть", "access the network")
+        case "process": LOwn("запускать программы", "run programs")
+        default: nil
+        }
+    }
 }
 
 /// Why a plugin cannot be installed or loaded. Every case has a message for the user.
@@ -200,6 +233,7 @@ public enum PluginError: Error, Equatable, Sendable {
             return LMessage("Тип плагина «\(t)» неизвестен. Возможно, нужна более новая версия znotes.",
                             "The plugin type “\(t)” is unknown. A newer version of znotes may be required.")
         case .invalidLanguage(let l):
+            let l = l.oneLine(limit: LanguageTag.maxLength)
             return LMessage("«\(l)» — не код языка (например de или pt-BR).", "“\(l)” is not a language code (e.g. de or pt-BR).")
         case .invalidID(let id):
             return LMessage("Недопустимый id «\(id)»: нужны строчные латинские буквы и цифры через точку, например dev.znotes.uppercase.",
