@@ -238,7 +238,9 @@ final class MarkdownE2ETests: XCTestCase {
         let blocks = code.map { "```\($0.key)\n\($0.value)\n```" }.joined(separator: "\n\n")
         try launch([open(try file("code.md", blocks)), command("mode-split"), until("document.querySelectorAll('pre').length", "9"),
                     until("[...document.querySelectorAll('pre')].filter(p => p.querySelector('[class^=hljs-]')).length", "8"),
-                    open(try file("a.md", text)), until("document.querySelectorAll('table').length", "1"), eval("""
+                    open(try file("a.md", text)), until("document.querySelectorAll('table').length", "1"),
+                    // The image is looked for on the disk; its frame comes later than the text.
+                    until("document.querySelectorAll('.img').length", "1"), eval("""
                     (() => { const q = (s) => document.querySelectorAll(s).length;
                       return [q('h1'), q('h2'), q('ul ul ol'), q('del'), q('td[align=center] strong'), q('input:checked'),
                               q('input:not(:checked)'), q('input:not(:disabled)'), q('blockquote blockquote'), q('kbd'), q('.img')] })()
@@ -766,7 +768,7 @@ final class MarkdownE2ETests: XCTestCase {
         try launch([command("test-hold-images"), open(a), command("mode-split"), state("\"held\":2"),
                     ["op": "select", "range": [0, 0]], ["op": "type", "text": "![new](new.png)\n\n"], state("\"held\":3"),
                     command("load-images"), state("\"held\":6"), eval(shown, "held"), command("test-release-images"),
-                    until("[...document.querySelectorAll('.pic img')].every(i => i.naturalWidth)", "true"), eval(shown, "shown")])
+                    until("document.querySelectorAll('.pic img').length", "3"), eval(shown, "shown")])
         XCTAssertEqual(try value("held"), "\"\"")
         XCTAssertEqual(try value("shown"), "\"new 30x5 30x5,a 10x5 10x5,b 20x5 20x5\"")
     }
