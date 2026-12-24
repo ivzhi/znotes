@@ -322,8 +322,11 @@ final class ConsoleE2ETests: XCTestCase {
         let wait = try XCTUnwrap(dump["mainLatencyMeanWaitMs"] as? Double)
         let reference = try XCTUnwrap(dump["mainLatencyReferenceMs"] as? Double)
         let longest = try XCTUnwrap(dump["mainLatencyLongestTurnMs"] as? Double)
+        // Not checked: the timer is late by itself on a loaded machine, but only it shows that drawing got slower.
+        let timer = try XCTUnwrap(dump["mainLatencyMaxMs"] as? Double)
         let ratio = wait / reference
-        let summary = String(format: "mean wait %.2f ms, reference %.2f ms, ratio %.2f, longest turn %.0f ms", wait, reference, ratio, longest)
+        let summary = String(format: "mean wait %.2f ms, reference %.2f ms, ratio %.2f, longest turn %.0f ms, timer late by %.0f ms",
+                             wait, reference, ratio, longest, timer)
         print("znotes e2e: main thread during `seq 1 1000000`: \(summary)")
         XCTAssertLessThanOrEqual(ratio, 20, summary)
     }

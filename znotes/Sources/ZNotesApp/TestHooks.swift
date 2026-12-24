@@ -521,8 +521,9 @@ enum MainLatency {
     /// milliseconds, while the run loop keeps turning: good for finding long blocks only.
     private(set) static var maxMs: Double?
     /// How long an event arriving at a random moment waits for the run loop, on average. The run loop takes events
-    /// between its turns, so a wait is the rest of the current turn: long turns count by their square, while a single
-    /// pause of a busy machine hardly matters. Sleeping and drawing are not counted (a frame costs nothing for a
+    /// between its turns, so a wait is the rest of the current turn: long turns count by their square. Short pauses
+    /// of a busy machine hardly matter, but a single one of several hundred milliseconds does: if a limit on this
+    /// fails once in a while, look at the longest turn first. Sleeping and drawing are not counted (a frame costs nothing for a
     /// covered window and tens of milliseconds without a GPU, whatever the app does in between).
     static var meanWaitMs: Double? { stopped > started ? squares / 2 / (stopped - started) : nil }
     /// Average time of a fixed piece of work done on the main thread in between: the speed of this machine, build and
