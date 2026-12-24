@@ -1,8 +1,13 @@
 #!/bin/sh
 # Typing latency in a large file: generates a ~50 MB source file, opens it in the release app and types
-# keystrokes in the middle, at the end and into a 20-line block selection; then, in a second tab, in the middle of a
-# 10 000-character line with the find bar open and 2 500 visible matches highlighted. For every keystroke it measures
-# key → text view → window redrawn, plus how late a 4 ms main-thread heartbeat fires (stalls). Usage: scripts/bench-typing.sh [size_mb] (default 50).
+# keystrokes in the middle, at the end and into a 20-line block selection. Then, in other tabs:
+#   comment    middle of a JS file of the same size with templates and comments: keys that open and close a comment
+#   jsline     middle and end of a JS line of 10 000 characters, the longest one with syntax colors
+#   json50k    middle and end of a JSON line of 50 000 characters
+#   findline   middle of a line of 10 000 characters with 2 500 visible matches of the find bar; nomatch: with none.
+#              Both also with line wrapping off (-nowrap).
+# For every keystroke it measures key → text view → window redrawn, plus how late a 4 ms main-thread heartbeat fires
+# (stalls). Usage: scripts/bench-typing.sh [size_mb] (default 50).
 #
 # scripts/bench-typing.sh --one-line [size_mb] [txt|json|swift|emoji]   the whole file is one line. Median of 3 runs
 # (RUNS=n): opening, typing at the start, in the middle and at the end, Tab at the end, a 20-line block that includes the
@@ -16,13 +21,15 @@ SIZE_MB="${1:-50}"
 KIND="${2:-txt}"
 APP=build/znotes.app/Contents/MacOS/znotes
 [ -x "$APP" ] || { echo "build the app first: make app" >&2; exit 1; }
+# The app runs in the background here: after about 30 s App Nap would slow it down several times.
+NO_NAP="-NSAppSleepDisabled YES"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 if [ "$ONE_LINE" = 1 ]; then
   # Waits for the file $1 and then for the app to quit.
   run_app() {
-    ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP" >/dev/null 2>&1 &
+    ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP" $NO_NAP >/dev/null 2>&1 &
     PID=$!
     i=0
     while kill -0 "$PID" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.2; i=$((i + 1)); done
@@ -106,6 +113,11 @@ perl -e '
   }' "$SIZE_MB" > "$TMP/big.swift"
 
 perl -e 'print "first\nsecond\n", "ab " x 3333, "x\nthird\nfourth\n"' > "$TMP/longline.txt"
+perl -e 'my $l = "const a = `t \${b + 1} if`; /* note */ return foo(\"x\", 12); "; print "// first\n", substr($l x 200, 0, 10000), "\n// last\n"' > "$TMP/jsline.js"
+perl -e 'print substr("{\"key\": [1, true, \"text value\"]}, " x 1500, 0, 50000), "\n"' > "$TMP/json50k.json"
+perl -e '
+  my $l = "function f(a) {\n  /* a comment\n     on two lines */\n  const s = `template \${a + 1}\n    if`;\n  return s / 2; // tail\n}\n";
+  print $l x ($ARGV[0] * 1024 * 1024 / length($l))' "$SIZE_MB" > "$TMP/big.js"
 
 cat > "$TMP/script.json" <<JSON
 [{"op":"mark","path":"$TMP/t0"},{"op":"open","path":"$TMP/big.swift"},{"op":"mark","path":"$TMP/t1"},
@@ -114,23 +126,48 @@ cat > "$TMP/script.json" <<JSON
  {"op":"bench","count":200,"at":1.0,"intervalMs":30,"path":"$TMP/end.json"},
  {"op":"block","range":[400000,8,400019,8]},
  {"op":"bench","count":100,"at":-1,"intervalMs":30,"path":"$TMP/block.json"},
- {"op":"open","path":"$TMP/longline.txt"},{"op":"find","path":"ab"},{"op":"wait","ms":500},
+ {"op":"open","path":"$TMP/big.js"},{"op":"wait","ms":1500},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"text":"/* a */ ","path":"$TMP/comment.json"},
+ {"op":"open","path":"$TMP/jsline.js"},{"op":"wait","ms":500},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/jsline-middle.json"},
+ {"op":"bench","count":100,"at":0.99,"intervalMs":30,"path":"$TMP/jsline-end.json"},
+ {"op":"open","path":"$TMP/json50k.json"},{"op":"wait","ms":500},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/json50k-middle.json"},
+ {"op":"bench","count":100,"at":1.0,"intervalMs":30,"path":"$TMP/json50k-end.json"},
+ {"op":"open","path":"$TMP/longline.txt"},{"op":"find","path":"zz"},{"op":"wait","ms":500},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/nomatch.json"},
+ {"op":"find","path":"ab"},{"op":"wait","ms":500},
  {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/findline.json"},
  {"op":"quit"}]
 JSON
-ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP" >/dev/null 2>&1 &
-PID=$!
-i=0
-while [ ! -f "$TMP/findline.json" ] && [ $i -lt 400 ]; do sleep 0.5; i=$((i + 1)); done
-sleep 0.5
-kill "$PID" 2>/dev/null || true
-[ -f "$TMP/findline.json" ] || { echo "benchmark did not finish" >&2; exit 1; }
+# Runs the script and waits for the file $1.
+run_script() {
+  ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP" $NO_NAP >/dev/null 2>&1 &
+  PID=$!
+  i=0
+  while [ ! -f "$1" ] && [ $i -lt 400 ]; do sleep 0.5; i=$((i + 1)); done
+  sleep 0.5
+  kill "$PID" 2>/dev/null || true
+  [ -f "$1" ] || { echo "benchmark did not finish" >&2; exit 1; }
+}
+run_script "$TMP/findline.json"
+# Without the big files: turning wrapping off lays all of them out.
+rm -rf "$TMP/support"
+cat > "$TMP/script.json" <<JSON
+[{"op":"action","name":"toggleWrapLines:"},
+ {"op":"open","path":"$TMP/longline.txt"},{"op":"find","path":"zz"},{"op":"wait","ms":500},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/nomatch-nowrap.json"},
+ {"op":"find","path":"ab"},{"op":"wait","ms":500},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/findline-nowrap.json"},
+ {"op":"quit"}]
+JSON
+run_script "$TMP/findline-nowrap.json"
 
 printf 'machine:   %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
 printf 'file:      %s MB\n' "$(du -m "$TMP/big.swift" | cut -f1)"
 awk -v a="$(cat "$TMP/t0")" -v b="$(cat "$TMP/t1")" 'BEGIN { printf "open:      %.0f ms (read, decode, line index, editor)\n", (b - a) * 1000 }'
-for f in middle end block findline; do
-  printf '%-10s' "$f:"
+for f in middle end block comment jsline-middle jsline-end json50k-middle json50k-end nomatch findline nomatch-nowrap findline-nowrap; do
+  printf '%-16s' "$f:"
   sed -nE 's/.*"((latency|heartbeat)[A-Za-z0-9]*)" : ([0-9.]+).*/\1=\3/p' "$TMP/$f.json" |
     awk -F= '{ printf "%s %.1f ms  ", $1, $2 } END { print "" }'
 done

@@ -1,138 +1,185 @@
 import Foundation
 
-public enum TokenKind: Sendable, Equatable { case keyword, string, comment, number }
+public enum TokenKind: Sendable, Equatable { case keyword, string, comment, number, tag, attribute }
 
 public struct Token: Equatable, Sendable {
     public var range: NSRange
     public var kind: TokenKind
 }
 
-/// Minimal language description for keyword/string/comment/number highlighting.
-public struct SyntaxLanguage: Sendable {
-    public var name: String
-    public var keywords: Set<String>
-    public var lineComment: String?
-    public var blockComment: (open: String, close: String)?
-    public var quotes: Set<unichar>
-
-    static func words(_ s: String) -> Set<String> { Set(s.split(separator: " ").map(String.init)) }
-
-    static let cLike = "if else for while do switch case default break continue return goto struct union enum typedef static const extern void int char long short unsigned signed float double bool true false sizeof volatile inline auto register NULL"
-
-    public static let all: [String: SyntaxLanguage] = {
-        var m: [String: SyntaxLanguage] = [:]
-        func add(_ l: SyntaxLanguage, _ exts: String) { for e in exts.split(separator: " ") { m[String(e)] = l } }
-        let dq: Set<unichar> = [0x22], dsq: Set<unichar> = [0x22, 0x27], all: Set<unichar> = [0x22, 0x27, 0x60]
-        add(SyntaxLanguage(name: "Swift", keywords: words("import let var func class struct enum protocol extension if else guard for in while repeat return switch case default break continue throw throws try catch do defer as is nil true false self Self super init deinit public private fileprivate internal open static final override mutating inout some any where typealias associatedtype async await weak unowned lazy"),
-                           lineComment: "//", blockComment: ("/*", "*/"), quotes: dq), "swift")
-        add(SyntaxLanguage(name: "C", keywords: words(cLike + " class public private protected virtual template typename namespace using new delete this nullptr operator try catch throw constexpr override final @interface @implementation @end @property self nil YES NO"),
-                           lineComment: "//", blockComment: ("/*", "*/"), quotes: dsq), "c h cc cpp cxx hpp hh m mm")
-        add(SyntaxLanguage(name: "JavaScript", keywords: words("var let const function return if else for while do switch case default break continue new delete typeof instanceof in of class extends super this null undefined true false try catch finally throw async await yield import export from as interface type enum implements public private protected readonly static"),
-                           lineComment: "//", blockComment: ("/*", "*/"), quotes: all), "js jsx mjs cjs ts tsx")
-        add(SyntaxLanguage(name: "Python", keywords: words("def class return if elif else for while in not and or is None True False import from as with try except finally raise pass break continue lambda yield global nonlocal async await assert del"),
-                           lineComment: "#", blockComment: nil, quotes: dsq), "py pyw")
-        add(SyntaxLanguage(name: "Rust", keywords: words("fn let mut const static struct enum impl trait pub use mod crate self Self super if else match for while loop in return break continue as ref move unsafe extern where type dyn async await true false Some None Ok Err"),
-                           lineComment: "//", blockComment: ("/*", "*/"), quotes: dq), "rs")
-        add(SyntaxLanguage(name: "Go", keywords: words("package import func var const type struct interface map chan if else for range switch case default break continue return go defer select fallthrough goto nil true false"),
-                           lineComment: "//", blockComment: ("/*", "*/"), quotes: all), "go")
-        add(SyntaxLanguage(name: "Java", keywords: words("class interface enum extends implements public private protected static final abstract void int long short byte char boolean float double if else for while do switch case default break continue return new this super null true false try catch finally throw throws import package val var fun object when is in"),
-                           lineComment: "//", blockComment: ("/*", "*/"), quotes: dsq), "java kt kts")
-        add(SyntaxLanguage(name: "Shell", keywords: words("if then else elif fi for while until do done case esac in function return export local readonly echo exit set unset source"),
-                           lineComment: "#", blockComment: nil, quotes: dsq), "sh bash zsh fish")
-        add(SyntaxLanguage(name: "JSON", keywords: words("true false null"), lineComment: nil, blockComment: nil, quotes: dq), "json")
-        add(SyntaxLanguage(name: "YAML", keywords: words("true false null yes no"), lineComment: "#", blockComment: nil, quotes: dsq), "yml yaml toml")
-        return m
-    }()
-
-    public static func forExtension(_ ext: String) -> SyntaxLanguage? { all[ext.lowercased()] }
-}
-
-/// Tokenizes a range of text line by line. Block comments opened before the range are detected by looking back
-/// a bounded distance, which is enough for basic highlighting of the visible part of a file.
-public struct SyntaxHighlighter {
+/// Colors of one tab's text. Keeps states of the scanner along the text (`LexStateCache`), so a comment or a string
+/// opened far above is known, and what an edit costs does not depend on the size of the file. Main thread only.
+///
+/// The owner calls `edited` after every change of the characters. With `source` set, states missing after opening a big
+/// file or after an edit that changes everything below are filled in the background from a copy of the text.
+public final class SyntaxHighlighter {
     public let language: SyntaxLanguage
+    /// Lines with more characters get no colors. The scanner goes through them all the same.
+    public static let longestLine = 10_000
+    /// Farther than this from the nearest known state, the scan starts `lookBack` characters above instead.
+    static let farthest = 2_000_000, lookBack = 20_000
+    /// Background scan after an edit waits for a pause in typing.
+    public static let pause: TimeInterval = 0.4
 
-    public init(language: SyntaxLanguage) { self.language = language }
+    private let grammars: [Grammar]
+    private var cache: LexStateCache
+    /// The current text, for the background scan; nil turns it off.
+    public var source: (() -> NSString)? { didSet { fill(after: 0) } }
+    /// The background scan has finished: colors far from the last known state may be different now.
+    public var onFilled: (() -> Void)?
+
+    public init(language: SyntaxLanguage) {
+        self.language = language
+        grammars = Lexer.grammars(for: language)
+        cache = LexStateCache(initial: Lexer.initialState(grammars), length: 0)
+    }
+
+    deinit { running?.cancel() }
+
+    /// Colors in all of the text are exact.
+    public var isComplete: Bool { cache.isComplete }
+
+    /// `range` of the new text replaced `range.length - delta` characters.
+    public func edited(in text: NSString, range: NSRange, changeInLength delta: Int) {
+        guard cache.length + delta == text.length else { return reset(text) }
+        cache.edited(text, grammars, range: range, changeInLength: delta)
+        running?.cancel()
+        running = nil
+        if !cache.isComplete { fill(after: Self.pause) }
+    }
+
+    private func reset(_ text: NSString) {
+        running?.cancel()
+        running = nil
+        cache = LexStateCache(initial: Lexer.initialState(grammars), length: text.length)
+        fill(after: 0)
+    }
 
     public func tokens(in s: NSString, range: NSRange) -> [Token] {
-        let r = NSRange(location: range.location, length: min(range.length, s.length - range.location))
-        guard r.length > 0 else { return [] }
-        let chars = [unichar](unsafeUninitializedCapacity: r.length) { buf, n in
-            s.getCharacters(buf.baseAddress!, range: r)
-            n = r.length
+        if cache.length != s.length { reset(s) }
+        let r = NSIntersectionRange(range, NSRange(location: 0, length: s.length))
+        let parts = Self.parts(of: r, in: s)
+        guard let first = parts.first, let last = parts.last else { return [] }
+        let start = first.location, end = NSMaxRange(last)
+        var p = cache.nearest(to: start)
+        let isGuess = start - p.position > Self.farthest
+        if isGuess { p = LexStateCache.Point(position: Self.lineStart(near: start - Self.lookBack, in: s), state: Lexer.initialState(grammars)) }
+        var lexer = Lexer(grammars, text: s, position: p.position, state: p.state)
+        defer { lexer.free() }
+        LexStateCache.scan(&lexer, to: start) { if !isGuess { cache.append($0) } }
+        // A step may have passed the start with a token across it.
+        if lexer.position > start {
+            lexer.free()
+            let near = isGuess ? p : cache.nearest(to: start)
+            lexer = Lexer(grammars, text: s, position: near.position, state: near.state)
         }
-        var out: [Token] = []
-        var i = 0
-        let n = chars.count
-        func at(_ k: Int) -> unichar { k < n ? chars[k] : 0 }
-        func matches(_ lit: [unichar], _ k: Int) -> Bool {
-            guard k + lit.count <= n else { return false }
-            for (j, c) in lit.enumerated() where chars[k + j] != c { return false }
-            return true
-        }
-        let line = language.lineComment.map { Array($0.utf16) }
-        let bOpen = language.blockComment.map { Array($0.open.utf16) }
-        let bClose = language.blockComment.map { Array($0.close.utf16) }
-        func emit(_ a: Int, _ b: Int, _ k: TokenKind) { out.append(Token(range: NSRange(location: r.location + a, length: b - a), kind: k)) }
+        lexer.collect(to: end)
+        return Self.cut(lexer.tokens, to: parts)
+    }
 
-        // Inside a block comment that started before the range?
-        if let o = language.blockComment {
-            let back = max(0, r.location - 20_000)
-            let before = s.range(of: o.open, options: .backwards, range: NSRange(location: back, length: r.location - back))
-            if before.location != NSNotFound {
-                let after = NSMaxRange(before)
-                let closed = s.range(of: o.close, options: [], range: NSRange(location: after, length: r.location - after))
-                if closed.location == NSNotFound {
-                    let end = s.range(of: o.close, options: [], range: r)
-                    let stop = end.location == NSNotFound ? n : NSMaxRange(end) - r.location
-                    emit(0, stop, .comment)
-                    i = stop
-                }
+    /// Parts of the tokens inside `parts`; both are in order.
+    private static func cut(_ tokens: [Token], to parts: [NSRange]) -> [Token] {
+        var out: [Token] = []
+        out.reserveCapacity(tokens.count)
+        var i = 0
+        for t in tokens {
+            while i < parts.count, NSMaxRange(parts[i]) <= t.range.location { i += 1 }
+            var k = i
+            while k < parts.count, parts[k].location < NSMaxRange(t.range) {
+                let r = NSIntersectionRange(t.range, parts[k])
+                if r.length > 0 { out.append(Token(range: r, kind: t.kind)) }
+                k += 1
             }
-        }
-        while i < n {
-            let c = chars[i]
-            if let bOpen, let bClose, matches(bOpen, i) {
-                var k = i + bOpen.count
-                while k < n, !matches(bClose, k) { k += 1 }
-                k = min(n, k + bClose.count)
-                emit(i, k, .comment); i = k; continue
-            }
-            if let line, matches(line, i) {
-                var k = i
-                while k < n, chars[k] != 0x0A { k += 1 }
-                emit(i, k, .comment); i = k; continue
-            }
-            if language.quotes.contains(c) {
-                var k = i + 1
-                while k < n, chars[k] != c, chars[k] != 0x0A {
-                    if chars[k] == 0x5C { k += 1 }
-                    k += 1
-                }
-                k = min(n, k + 1)
-                emit(i, k, .string); i = k; continue
-            }
-            if Self.isDigit(c), i == 0 || !Self.isIdent(at(i - 1)) {
-                var k = i + 1
-                while k < n, Self.isIdent(chars[k]) || chars[k] == 0x2E { k += 1 }
-                emit(i, k, .number); i = k; continue
-            }
-            if Self.isIdentStart(c) {
-                var k = i + 1
-                while k < n, Self.isIdent(chars[k]) { k += 1 }
-                if k - i <= 16, language.keywords.contains(String(utf16CodeUnits: Array(chars[i..<k]), count: k - i)) {
-                    emit(i, k, .keyword)
-                }
-                i = k; continue
-            }
-            i += 1
         }
         return out
     }
 
-    static func isDigit(_ c: unichar) -> Bool { c >= 0x30 && c <= 0x39 }
-    static func isIdentStart(_ c: unichar) -> Bool {
-        (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F || c == 0x40 || c > 0x7F
+    // MARK: Lines
+
+    /// `r` without the lines longer than `longestLine`. Reads at most that much around `r`.
+    static func parts(of r: NSRange, in s: NSString) -> [NSRange] {
+        guard r.length > 0 else { return [] }
+        var out: [NSRange] = []
+        var from = r.location, at = r.location
+        let end = NSMaxRange(r)
+        // Characters of the first line before the range; one too many when there are more than the limit.
+        var before = r.location - lineStart(from: r.location, limit: longestLine + 1, in: s)
+        while at < end {
+            let next = newline(from: at, to: min(s.length, at + longestLine + 1), in: s)
+            let lineEnd = next ?? (s.length - at <= longestLine ? s.length : nil)
+            if let lineEnd, before + lineEnd - at <= longestLine {
+                at = lineEnd + 1
+            } else {
+                if at > from { out.append(NSRange(location: from, length: at - from)) }
+                let stop = lineEnd ?? newline(from: at, to: end, in: s) ?? end
+                from = min(stop, end)
+                at = stop + 1
+            }
+            before = 0
+        }
+        if end > from { out.append(NSRange(location: from, length: end - from)) }
+        return out
     }
-    static func isIdent(_ c: unichar) -> Bool { isIdentStart(c) || isDigit(c) }
+
+    private static func newline(from a: Int, to b: Int, in s: NSString) -> Int? {
+        guard b > a else { return nil }
+        let r = s.range(of: "\n", options: .literal, range: NSRange(location: a, length: b - a))
+        return r.location == NSNotFound ? nil : r.location
+    }
+
+    private static func lineStart(from i: Int, limit: Int, in s: NSString) -> Int {
+        let low = max(0, i - limit)
+        guard i > low else { return low }
+        let r = s.range(of: "\n", options: [.literal, .backwards], range: NSRange(location: low, length: i - low))
+        return r.location == NSNotFound ? low : r.location + 1
+    }
+
+    private static func lineStart(near i: Int, in s: NSString) -> Int { lineStart(from: max(0, i), limit: 2_000, in: s) }
+
+    // MARK: Background scan
+
+    private final class Job: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        func cancel() { lock.withLock { cancelled = true } }
+        var isCancelled: Bool { lock.withLock { cancelled } }
+    }
+
+    private var running: Job?
+    private static let queue = DispatchQueue(label: "znotes.syntax", qos: .userInitiated)
+
+    private func fill(after delay: TimeInterval) {
+        guard source != nil else { return }
+        running?.cancel()
+        let job = Job()
+        running = job
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.start(job) }
+    }
+
+    private func start(_ job: Job) {
+        guard !job.isCancelled, let text = source?() else { return }
+        if cache.length != text.length { return reset(text) }
+        guard !cache.isComplete else { return }
+        // Copies only the part without states (and the character before it).
+        let p = cache.points[cache.points.count - 1]
+        let base = max(0, p.position - 1)
+        let copy = text.substring(with: NSRange(location: base, length: text.length - base)) as NSString
+        let grammars = grammars
+        Self.queue.async { [weak self] in
+            var found: [LexStateCache.Point] = []
+            var lexer = Lexer(grammars, text: copy, position: p.position - base, state: p.state)
+            defer { lexer.free() }
+            let finished = LexStateCache.scan(&lexer, to: copy.length, goOn: { !job.isCancelled }) {
+                found.append(LexStateCache.Point(position: $0.position + base, state: $0.state))
+            }
+            guard finished else { return }
+            DispatchQueue.main.async {
+                // An edit cancels the job, so the points belong to the current text.
+                guard let self, !job.isCancelled else { return }
+                self.running = nil
+                for q in found { self.cache.append(q) }
+                self.onFilled?()
+            }
+        }
+    }
 }

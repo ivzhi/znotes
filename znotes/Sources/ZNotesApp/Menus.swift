@@ -216,6 +216,7 @@ enum MenuBuilder {
         m.addItem(item(L("Подсветка парных скобок", "Highlight Matching Brackets"), "toggleBracketHighlight:"))
         m.addItem(item(L("Подсветка синтаксиса", "Syntax Highlighting"), "toggleSyntaxHighlighting:"))
         m.addItem(.separator())
+        m.addItem(LanguageMenu.viewMenuItem())
         m.addItem(IndentMenu.viewMenuItem())
         m.addItem(item(L("Отступ пробелами по умолчанию", "Indent with Spaces by Default"), "toggleIndentWithSpaces:"))
         m.addItem(submenu(L("Ширина табуляции", "Tab Width"), [2, 4, 8].map { n in item("\(n)", "setTabWidth:", tag: n) }))

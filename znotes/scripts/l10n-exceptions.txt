@@ -25,7 +25,7 @@ Sources/ZNotesCore/AtomicFile.swift | readlink {0} | system call
 Sources/ZNotesCore/AtomicFile.swift | resolve {0} | name of an operation, as system calls
 Sources/ZNotesCore/AtomicFile.swift | AtomicFile | error domain
 Sources/ZNotesCore/Editing/AutoIndent.swift | Python | name of a language
-Sources/ZNotesCore/Editing/SyntaxHighlighter.swift | * | names, keywords and file extensions of programming languages
+Sources/ZNotesCore/Syntax/Languages.swift | * | names, keywords and file extensions of programming languages
 Sources/ZNotesCore/Terminal/ExternalTerminals.swift | * | names and paths of apps
 Sources/ZNotesCore/TextCodec.swift | Windows-1251 | name of an encoding
 Sources/ZNotesCore/TextCodec.swift | Windows-1252 | name of an encoding
