@@ -28,7 +28,13 @@ static int breakQuality(unichar previous, unichar before, unichar after) {
     return joins && isWordCharacter(previous) && isWordCharacter(after) ? 1 : 2;
 }
 
-/// First or last "\n" in [a, b), or NSNotFound.
+/// Whether `i` is between the CR and the LF of one line break.
+static BOOL insideCRLF(NSString *s, NSUInteger i) {
+    return i > 0 && i < s.length && [s characterAtIndex:i] == '\n' && [s characterAtIndex:i - 1] == '\r';
+}
+
+/// The last character of the first or last line break that ends in [a, b), or NSNotFound: a "\n", or a "\r" that
+/// no "\n" follows.
 static NSUInteger findNewline(NSString *s, NSUInteger a, NSUInteger b, BOOL backwards) {
     enum { size = 4096 };
     unichar buffer[size];
@@ -36,10 +42,16 @@ static NSUInteger findNewline(NSString *s, NSUInteger a, NSUInteger b, BOOL back
         NSUInteger n = MIN((NSUInteger)size, b - a), start = backwards ? b - n : a;
         [s getCharacters:buffer range:NSMakeRange(start, n)];
         if (backwards) {
-            for (NSUInteger k = n; k > 0; k--) if (buffer[k - 1] == '\n') return start + k - 1;
+            for (NSUInteger k = n; k > 0; k--) {
+                unichar c = buffer[k - 1];
+                if (c == '\n' || (c == '\r' && !insideCRLF(s, start + k))) return start + k - 1;
+            }
             b = start;
         } else {
-            for (NSUInteger k = 0; k < n; k++) if (buffer[k] == '\n') return start + k;
+            for (NSUInteger k = 0; k < n; k++) {
+                unichar c = buffer[k];
+                if (c == '\n' || (c == '\r' && !insideCRLF(s, start + k + 1))) return start + k;
+            }
             a += n;
         }
     }
@@ -127,7 +139,10 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
         NSUInteger last = r.length ? NSMaxRange(r) - 1 : r.location;
         NSUInteger i = firstAfter(&soft, last), to = i < soft.count ? soft.items[i] : length;
         NSUInteger newline = findNewline(raw, last, to, NO);
-        if (contentsEnd) *contentsEnd = newline == NSNotFound ? to : newline;
+        if (contentsEnd) {
+            // The contents stop before the whole break, also before both halves of a CRLF.
+            *contentsEnd = newline == NSNotFound ? to : insideCRLF(raw, newline) ? newline - 1 : newline;
+        }
         if (end) *end = newline == NSNotFound ? to : newline + 1;
     }
 }
@@ -241,7 +256,8 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
         if (b > r.location && b < oldEnd) { changed = YES; continue; }
         b = b >= oldEnd && b > r.location ? b + delta : b;
         append(&moved, b);
-        if (b > 0 && b < length && [self placeNear:b after:b > kSnapBack ? b - kSnapBack - 1 : 0] == b) append(&kept, b);
+        if (b > 0 && b < length && !insideCRLF(raw, b)
+            && [self placeNear:b after:b > kSnapBack ? b - kSnapBack - 1 : 0] == b) append(&kept, b);
     }
     // A flag or a combining character typed before a boundary can change how the following characters combine.
     while (far < soft.count && ![self startsCharacterAt:soft.items[far] + delta]) {
@@ -250,8 +266,8 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     }
 
     // The part to examine: up to the ends of the line, or, when they are farther than a long line, two pieces away.
-    // One character more: a line of exactly kLong characters has its line breaks right outside of that distance.
-    NSUInteger reach = kLong + 1;
+    // Two characters more: a line of exactly kLong characters has its line breaks right outside of that distance.
+    NSUInteger reach = kLong + 2;
     NSUInteger limit = r.location > reach ? r.location - reach : 0;
     NSUInteger newline = findNewline(raw, limit, r.location, YES);
     NSUInteger start;
@@ -284,7 +300,7 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
         last++;
     }
 
-    // Divide the long lines of that part. The last "\n" among the next kLong characters skips all short lines before it
+    // Divide the long lines of that part. The last line break among the next kLong characters skips all short lines before it
     // at once: looking at every line would slow down opening an ordinary file.
     NSUInteger from = start;
     if (!startsLine) {
@@ -294,7 +310,10 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     }
     while (from < end) {
         BOOL isLong = end - from > kLong;
-        newline = findNewline(raw, from, isLong ? from + kLong + 1 : end, YES);
+        // The break after kLong characters ends one character later when it is a CRLF.
+        NSUInteger shortest = from + kLong + 1;
+        if (isLong && shortest < end && insideCRLF(raw, shortest)) shortest++;
+        newline = findNewline(raw, from, isLong ? shortest : end, YES);
         if (newline != NSNotFound) { from = newline + 1; continue; }
         if (isLong) newline = findNewline(raw, from + kLong + 1, end, NO);
         NSUInteger to = newline == NSNotFound ? end : newline + 1;

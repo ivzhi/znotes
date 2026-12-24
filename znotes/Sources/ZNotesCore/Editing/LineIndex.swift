@@ -1,9 +1,15 @@
 import Foundation
 
-/// Start offsets (UTF-16) of every line of a LF-normalized text. Lookups are O(log n); an edit costs one scan of
+/// Start offsets (UTF-16) of every line of a text and the kind of break that ends it: LF, CR and CRLF all end a
+/// line, also mixed in one text. Lookups are O(log n); an edit costs one scan of
 /// the edited range plus a shift of the following offsets, so line numbers stay cheap in very large files.
 public final class LineIndex {
-    public private(set) var starts: [Int] = [0]
+    /// One number per line: `start << 2 | kind`, where kind is the break that ends the previous line.
+    private var packed: [Int] = [0]
+    /// How many breaks of each kind there are, indexed by kind (0 is unused).
+    private var counts = [0, 0, 0, 0]
+    private static let lf = 1, crlf = 2, cr = 3
+    public var starts: [Int] { packed.map { $0 >> 2 } }
     public private(set) var length = 0
 
     public init(_ s: NSString = "") { rebuild(s) }
@@ -11,30 +17,51 @@ public final class LineIndex {
     public func rebuild(_ s: NSString) {
         var out: [Int] = [0]
         out.reserveCapacity(max(16, s.length / 40))
-        Self.scanNewlines(s, NSRange(location: 0, length: s.length)) { out.append($0 + 1) }
-        starts = out
+        var found = [0, 0, 0, 0]
+        Self.scanBreaks(s, NSRange(location: 0, length: s.length)) { end, kind in
+            out.append(end << 2 | kind)
+            found[kind] += 1
+        }
+        packed = out
+        counts = found
         length = s.length
     }
 
-    public var lineCount: Int { starts.count }
+    public var lineCount: Int { packed.count }
 
-    /// 0-based line containing `location` (a location right after "\n" belongs to the next line).
-    public func line(at location: Int) -> Int {
-        // last index with starts[i] <= location
-        var lo = 0, hi = starts.count
-        while lo < hi {
-            let mid = (lo + hi) / 2
-            if starts[mid] <= location { lo = mid + 1 } else { hi = mid }
+    /// Number of line breaks of the kind `ending` in the text.
+    public func count(of ending: LineEnding) -> Int {
+        switch ending {
+        case .lf: return counts[Self.lf]
+        case .crlf: return counts[Self.crlf]
+        case .cr: return counts[Self.cr]
         }
-        return max(0, lo - 1)
     }
 
-    public func start(ofLine line: Int) -> Int { starts[min(max(0, line), starts.count - 1)] }
+    /// The break that ends the line; nil for the last one.
+    public func ending(ofLine line: Int) -> LineEnding? {
+        let l = min(max(0, line), packed.count - 1)
+        guard l + 1 < packed.count else { return nil }
+        switch packed[l + 1] & 3 {
+        case Self.crlf: return .crlf
+        case Self.cr: return .cr
+        default: return .lf
+        }
+    }
 
-    /// End of the line's text, before its "\n".
+    /// 0-based line containing `location` (a location right after a line break belongs to the next line).
+    public func line(at location: Int) -> Int {
+        max(0, upperBound(location) - 1)
+    }
+
+    public func start(ofLine line: Int) -> Int { packed[min(max(0, line), packed.count - 1)] >> 2 }
+
+    /// End of the line's text, before its break.
     public func contentEnd(ofLine line: Int) -> Int {
-        let l = min(max(0, line), starts.count - 1)
-        return l + 1 < starts.count ? starts[l + 1] - 1 : length
+        let l = min(max(0, line), packed.count - 1)
+        guard l + 1 < packed.count else { return length }
+        let next = packed[l + 1]
+        return (next >> 2) - (next & 3 == Self.crlf ? 2 : 1)
     }
 
     public func contentRange(ofLine line: Int) -> NSRange {
@@ -58,42 +85,59 @@ public final class LineIndex {
 
     /// Keeps the index in sync after `s` was edited: `editedRange` is in the new text.
     public func update(_ s: NSString, editedRange: NSRange, changeInLength delta: Int) {
-        let loc = editedRange.location
-        let oldEnd = NSMaxRange(editedRange) - delta
-        let i = upperBound(loc)
-        let j = upperBound(oldEnd)
+        // One character more on both sides: the edit may join or cut a CRLF there.
+        let from = max(0, editedRange.location - 1)
+        let to = min(s.length, NSMaxRange(editedRange) + 1)
+        let i = upperBound(from)
+        let j = upperBound(to - delta)
+        for k in i..<j { counts[packed[k] & 3] -= 1 }
         var inserted: [Int] = []
-        Self.scanNewlines(s, editedRange) { inserted.append($0 + 1) }
-        starts.replaceSubrange(i..<j, with: inserted)
+        Self.scanBreaks(s, NSRange(location: from, length: to - from)) { end, kind in
+            inserted.append(end << 2 | kind)
+            counts[kind] += 1
+        }
+        packed.replaceSubrange(i..<j, with: inserted)
         if delta != 0 {
-            starts.withUnsafeMutableBufferPointer { buf in
+            packed.withUnsafeMutableBufferPointer { buf in
                 var k = i + inserted.count
-                while k < buf.count { buf[k] += delta; k += 1 }
+                while k < buf.count { buf[k] += delta << 2; k += 1 }
             }
         }
         length = s.length
     }
 
-    /// First index with starts[i] > value.
+    /// First index of a line that starts after `value`.
     private func upperBound(_ value: Int) -> Int {
-        var lo = 0, hi = starts.count
+        var lo = 0, hi = packed.count
         while lo < hi {
             let mid = (lo + hi) / 2
-            if starts[mid] <= value { lo = mid + 1 } else { hi = mid }
+            if packed[mid] >> 2 <= value { lo = mid + 1 } else { hi = mid }
         }
         return lo
     }
 
-    static func scanNewlines(_ s: NSString, _ range: NSRange, _ found: (Int) -> Void) {
+    /// Reports the end and the kind of every break that ends in (range.location, NSMaxRange(range)]. The characters
+    /// around the range are read too: a CR before a LF is not a break of its own.
+    private static func scanBreaks(_ s: NSString, _ range: NSRange, _ found: (_ end: Int, _ kind: Int) -> Void) {
         let chunk = 1 << 16
         var buffer = [unichar](repeating: 0, count: chunk)
         var pos = range.location
-        let end = NSMaxRange(range)
+        let end = NSMaxRange(range), length = s.length
+        var afterCR = pos > 0 && pos < end && s.character(at: pos - 1) == 0x0D
         while pos < end {
             let n = min(chunk, end - pos)
+            let next: unichar = pos + n < length ? s.character(at: pos + n) : 0
             buffer.withUnsafeMutableBufferPointer { buf in
                 s.getCharacters(buf.baseAddress!, range: NSRange(location: pos, length: n))
-                for k in 0..<n where buf[k] == 0x0A { found(pos + k) }
+                for k in 0..<n {
+                    let c = buf[k]
+                    if c == 0x0A {
+                        found(pos + k + 1, afterCR ? crlf : lf)
+                    } else if c == 0x0D, (k + 1 < n ? buf[k + 1] : next) != 0x0A {
+                        found(pos + k + 1, cr)
+                    }
+                    afterCR = c == 0x0D
+                }
             }
             pos += n
         }
@@ -103,5 +147,9 @@ public final class LineIndex {
 public extension NSString {
     /// A real line starts at `location`. TextKit gets a very long line in several paragraphs, so the start of a
     /// paragraph does not have to be the start of a line: line numbers and replaced paragraphs check it here.
-    func startsLine(at location: Int) -> Bool { location == 0 || character(at: location - 1) == 0x0A }
+    func startsLine(at location: Int) -> Bool {
+        guard location > 0 else { return true }
+        let before = character(at: location - 1)
+        return before == 0x0A || (before == 0x0D && (location == length || character(at: location) != 0x0A))
+    }
 }
