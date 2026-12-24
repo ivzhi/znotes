@@ -39,8 +39,12 @@ enum AppRestart {
         let overrides = AppController.defaultsOverrides(in: arguments)
         guard bundle.pathExtension == "app" else { return [executable?.path ?? CommandLine.arguments[0]] + overrides }
         // `open` does not pass the environment on. -n: macOS may still list the process that has just ended.
-        let own = environment.filter { $0.key.hasPrefix("ZNOTES_") }.sorted { $0.key < $1.key }
-        return ["/usr/bin/open", "-n"] + own.flatMap { ["--env", "\($0.key)=\($0.value)"] } + [bundle.path]
-            + (overrides.isEmpty ? [] : ["--args"] + overrides)
+        var command = ["/usr/bin/open", "-n"]
+        for (key, value) in environment.sorted(by: { $0.key < $1.key }) where key.hasPrefix("ZNOTES_") {
+            command += ["--env", "\(key)=\(value)"]
+        }
+        command.append(bundle.path)
+        if !overrides.isEmpty { command += ["--args"] + overrides }
+        return command
     }
 }
