@@ -30,7 +30,10 @@ struct DrawnRow {
         var rows: [DrawnRow] = []
         manager.enumerateTextLayoutFragments(from: viewport.location, options: []) { fragment in
             let range = fragment.rangeInElement
-            guard range.location.compare(viewport.endLocation) == .orderedAscending || rows.isEmpty else { return false }
+            // An empty text has an empty viewport and one paragraph. A paragraph without rows is not laid out: from there
+            // on the text was not drawn, and going further would create paragraphs up to the end of the file.
+            guard range.location.compare(viewport.endLocation) == .orderedAscending || range.isEmpty,
+                  !fragment.textLineFragments.isEmpty else { return false }
             let start = content.offset(from: content.documentRange.location, to: range.location)
             let paragraph = NSRange(location: start, length: content.offset(from: range.location, to: range.endLocation))
             let top = origin + fragment.layoutFragmentFrame.minY

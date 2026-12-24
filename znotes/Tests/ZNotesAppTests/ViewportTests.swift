@@ -105,12 +105,14 @@ final class ViewportTests: XCTestCase {
     }
 
     func testWrapInABigFileLaysOutOnlyTheVisiblePart() {
-        let e = add(Self.html)
-        for part in [0, 0.5] {
-            jump(e, to: part)
-            settle()
-            let counts = layoutsPerWrap()
-            XCTAssertLessThanOrEqual(median(counts), 2_000, "at \(part): \(counts)")
+        for text in [Self.html, Self.big] {
+            let e = add(text)
+            for part in [0, 0.5] {
+                jump(e, to: part)
+                settle()
+                let counts = layoutsPerWrap()
+                XCTAssertLessThanOrEqual(counts.max()!, 2_000, "at \(part): \(counts)")
+            }
         }
     }
 
