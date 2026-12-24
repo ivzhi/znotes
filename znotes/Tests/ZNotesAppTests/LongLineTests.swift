@@ -453,11 +453,13 @@ final class LongLineTests: XCTestCase {
         let start = 10
         show(0)
         waitForColor(start, true)
+        waitForColor(0, true)
         XCTAssertTrue(hasColor(0))
         XCTAssertTrue(hasColor(start), "10 000 characters still have colors")
         tv.insertText("y", replacementRange: NSRange(location: start + 11, length: 0))
         waitForColor(start, false)
         XCTAssertFalse(hasColor(start), "a longer line has none")
+        waitForColor(0, true)
         XCTAssertTrue(hasColor(0), "a short line of the same file has")
         tv.insertText("", replacementRange: NSRange(location: start + 11, length: 1))
         waitForColor(start, true)

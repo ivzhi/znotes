@@ -182,7 +182,8 @@ final class MatchBackgroundTests: XCTestCase {
         for query in ["😀", "❤️", "b😀c", "👨‍👩‍👧", "🇫🇷", "и\u{306}", "xи\u{306}y", "e\u{301}\u{323}"] {
             make("ab \(query) cd", name: "a.txt")
             try find(query)
-            spin()
+            let match = NSRange(location: 3, length: (query as NSString).length)
+            spin(until: 5) { self.drawn(match) == found(match) }
             let start = try XCTUnwrap(tv.caretRect(at: 3)).minX - tv.textContainerOrigin.x
             let end = try XCTUnwrap(tv.caretRect(at: 3 + (query as NSString).length)).minX - tv.textContainerOrigin.x
             XCTAssertGreaterThan(end, start + 5)
