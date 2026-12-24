@@ -361,6 +361,9 @@ pub struct ZnHostApiV1 {
     pub setting_string: ::core::option::Option<
         unsafe extern "C" fn(self_: ZnPlugin, key: ZnStr, out: *mut ZnBuf) -> ZnStatus,
     >,
+    pub translate: ::core::option::Option<
+        unsafe extern "C" fn(self_: ZnPlugin, en: ZnStr, out: *mut ZnBuf) -> ZnStatus,
+    >,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

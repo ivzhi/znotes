@@ -18,6 +18,7 @@ static const ZnLayoutRow rows[] = {
     { "ZnEvent", sizeof(ZnEvent) }, ROW(ZnEvent, doc), ROW(ZnEvent, range), ROW(ZnEvent, text), ROW(ZnEvent, deco_id), ROW(ZnEvent, key),
     { "ZnHostApiV1", sizeof(ZnHostApiV1) }, ROW(ZnHostApiV1, log), ROW(ZnHostApiV1, apply_edits), ROW(ZnHostApiV1, register_command),
     ROW(ZnHostApiV1, panel_create), ROW(ZnHostApiV1, set_decorations), ROW(ZnHostApiV1, setting_string),
+    ROW(ZnHostApiV1, translate),
     { "ZnPluginApiV1", sizeof(ZnPluginApiV1) }, ROW(ZnPluginApiV1, ctx), ROW(ZnPluginApiV1, on_command),
     ROW(ZnPluginApiV1, will_release_widget_view),
     { "ZN_PLUGIN_API_V1_MIN_SIZE", ZN_PLUGIN_API_V1_MIN_SIZE }, { "ZN_TOOLBAR_ITEM_MIN_SIZE", ZN_TOOLBAR_ITEM_MIN_SIZE },

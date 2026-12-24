@@ -14,18 +14,20 @@ enum Fixture {
 
     static func build(id: String = "dev.znotes.fixture", version: String = "1.0.0", apiVersion: Int = 1,
                       defines: [String] = [], activation: String = "\"global\"", settings: String = "[]",
+                      name: String = #"{"ru": "Фикстура", "en": "Fixture"}"#, include: URL? = nil,
                       in root: URL) throws -> URL {
         let folder = root.appendingPathComponent("src-\(id)-\(version)-\(defines.joined().hashValue)-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let lib = folder.appendingPathComponent("libfixture.dylib")
-        let key = defines.joined(separator: " ")
+        let include = include ?? packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include")
+        let key = ([include.path] + defines).joined(separator: " ")
         if let cached = cache[key] {
             try FileManager.default.copyItem(at: cached, to: lib)
         } else {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             p.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1", "-Wall",
-                           "-I", packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
+                           "-I", include.path,
                            packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
                            "-o", lib.path] + defines.map { "-D" + $0 }
             let err = Pipe()
@@ -41,7 +43,7 @@ enum Fixture {
             cache[key] = keep
         }
         let manifest = """
-        {"id": "\(id)", "name": {"ru": "Фикстура", "en": "Fixture"}, "version": "\(version)", "api_version": \(apiVersion),
+        {"id": "\(id)", "name": \(name), "version": "\(version)", "api_version": \(apiVersion),
          "library": "libfixture.dylib", "permissions": ["editor.read", "editor.write", "ui"], "activation": \(activation),
          "settings": \(settings)}
         """
