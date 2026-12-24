@@ -311,7 +311,7 @@ final class LineEndingEditingTests: XCTestCase {
     }
 
     func testEnterInsertsTheGivenBreak() {
-        let language = SyntaxLanguage.all["swift"]
+        let language = SyntaxLanguage.withID("swift")
         let insertion = autoIndent("f {}", .crlf, language: language).newline(replacing: NSRange(location: 3, length: 0))
         XCTAssertEqual(insertion.edit.replacement, "\r\n  \r\n")
         XCTAssertEqual(insertion.caretOffset, 4)
