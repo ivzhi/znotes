@@ -8,6 +8,7 @@ use znotes_plugin::*;
 
 static REPORTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static COMMANDS: Mutex<Vec<(String, String, String, String)>> = Mutex::new(Vec::new());
+static PICKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static INITS: AtomicUsize = AtomicUsize::new(0);
 static DROPS: AtomicUsize = AtomicUsize::new(0);
 
@@ -29,6 +30,27 @@ unsafe extern "C" fn register_command(_: ZnPlugin, d: *const ZnCommandDesc) -> Z
     ZN_OK
 }
 
+/// `host.language` and `translate` of a plugin that is built in (instances from 100 on) or not.
+static LANGUAGE: Mutex<&str> = Mutex::new("en");
+
+fn give(text: &str, out: *mut ZnBuf) -> ZnStatus {
+    let bytes = Box::leak(text.as_bytes().to_vec().into_boxed_slice()); // buf_free of this host does nothing
+    unsafe { *out = ZnBuf { ptr: bytes.as_mut_ptr(), len: bytes.len() } };
+    ZN_OK
+}
+
+unsafe extern "C" fn setting_string(_: ZnPlugin, key: ZnStr, out: *mut ZnBuf) -> ZnStatus {
+    assert_eq!(unsafe { s(key) }, "host.language");
+    give(*LANGUAGE.lock().unwrap(), out)
+}
+
+unsafe extern "C" fn translate(me: ZnPlugin, en: ZnStr, out: *mut ZnBuf) -> ZnStatus {
+    if me >= 100 && unsafe { s(en) } == "Split" {
+        return give("Geteilt", out);
+    }
+    ZN_ERR_NOT_FOUND
+}
+
 fn host_table() -> &'static ZnHostApiV1 {
     let mut t: ZnHostApiV1 = unsafe { std::mem::zeroed() };
     t.struct_size = std::mem::size_of::<ZnHostApiV1>() as u32;
@@ -36,6 +58,8 @@ fn host_table() -> &'static ZnHostApiV1 {
     t.draft_revision = ZN_ABI_DRAFT_REVISION;
     t.report_error = Some(report_error);
     t.register_command = Some(register_command);
+    t.setting_string = Some(setting_string);
+    t.translate = Some(translate);
     Box::leak(Box::new(t))
 }
 
@@ -48,9 +72,19 @@ impl Plugin for Test {
         host.register_command(&Command::new("go", "Пуск", "Go").shortcut("cmd+shift+k"))?;
         Ok(Test { n: INITS.fetch_add(1, Ordering::SeqCst) })
     }
-    fn on_command(&mut self, _: Host, id: &str, _: Option<Doc>) -> Result<()> {
+    fn on_command(&mut self, host: Host, id: &str, _: Option<Doc>) -> Result<()> {
         match id {
             "go" => Ok(()),
+            "texts" => {
+                let pick = |texts: &[(&str, &str)]| host.text(texts).into_owned();
+                *PICKED.lock().unwrap() = vec![
+                    pick(&[("ru", "Сплит"), ("en", "Split"), ("es", "Dividir")]),
+                    pick(&[("ru", "Ещё"), ("en", "More"), ("PT", "Mais"), ("pt_br", "Mais!"), ("de", "")]),
+                    pick(&[("ru", "Одна")]),
+                    pick(&[]),
+                ];
+                host.register_command(&Command::titled("own", &pick(&[("en", "One"), ("es", "Uno")])))
+            }
             "nothing" => Err(Error::PLUGIN),
             "panic" => panic!("boom {}", self.n),
             _ => Err(Error::NOT_FOUND),
@@ -79,6 +113,44 @@ fn cmd(t: &ZnPluginApiV1, id: &str) -> ZnStatus {
     unsafe { t.on_command.unwrap()(t.ctx, ZnStr { ptr: id.as_ptr().cast(), len: id.len() }, 7) }
 }
 
+fn new_instance_of(host: &ZnHostApiV1, me: ZnPlugin) -> ZnPluginApiV1 {
+    let mut out: ZnPluginApiV1 = unsafe { std::mem::zeroed() };
+    out.struct_size = std::mem::size_of::<ZnPluginApiV1>() as u32;
+    assert_eq!(unsafe { znotes_plugin_entry_v1(host, &mut out) }, ZN_OK);
+    assert_eq!(unsafe { out.init.unwrap()(out.ctx, me) }, ZN_OK);
+    out
+}
+
+fn texts_of_a_plugin() {
+    let texts = |t: &ZnPluginApiV1, language: &'static str| {
+        *LANGUAGE.lock().unwrap() = language;
+        assert_eq!(cmd(t, "texts"), ZN_OK);
+        PICKED.lock().unwrap().clone()
+    };
+    let own = new_instance(3);
+    assert_eq!(texts(&own, "ru"), ["Сплит", "Ещё", "Одна", ""]);
+    assert_eq!(texts(&own, "en"), ["Split", "More", "Одна", ""]);
+    assert_eq!(texts(&own, "es"), ["Dividir", "More", "Одна", ""]);
+    let last = COMMANDS.lock().unwrap().last().unwrap().clone();
+    assert_eq!(last, ("own".into(), "".into(), "Uno".into(), "".into()), "one title, for every language");
+    assert_eq!(texts(&own, "es-MX")[0], "Dividir", "the language without its region");
+    assert_eq!(texts(&own, "pt-BR")[1], "Mais!", "the exact code first, however it is spelled");
+    assert_eq!(texts(&own, "pt-PT")[1], "Mais");
+    assert_eq!(texts(&own, "de"), ["Split", "More", "Одна", ""], "an empty text is no translation");
+    // Built in: the language plugin comes before the plugin's own Spanish.
+    let builtin = new_instance(100);
+    assert_eq!(texts(&builtin, "es"), ["Geteilt", "More", "Одна", ""]);
+
+    // An older znotes: its table ends before `translate`, and what lies there is not a function.
+    let mut old: ZnHostApiV1 = *host_table();
+    old.struct_size = std::mem::offset_of!(ZnHostApiV1, translate) as u32;
+    let old = new_instance_of(Box::leak(Box::new(old)), 101);
+    assert_eq!(texts(&old, "es")[0], "Dividir");
+    for t in [own, builtin, old] {
+        unsafe { t.deinit.unwrap()(t.ctx) };
+    }
+}
+
 #[test]
 fn lifecycle_commands_and_panics() {
     // (one test: the statics are shared)
@@ -101,6 +173,8 @@ fn lifecycle_commands_and_panics() {
     assert_eq!(DROPS.load(Ordering::SeqCst), 1, "a panicked plugin is not dropped");
     // The host never calls it again; if it did, the SDK answers without touching the plugin.
     assert_eq!(cmd(&b, "go"), ZN_ERR_PLUGIN);
+
+    texts_of_a_plugin();
 }
 
 #[test]

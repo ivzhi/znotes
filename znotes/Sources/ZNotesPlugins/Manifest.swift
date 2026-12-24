@@ -1,29 +1,51 @@
 import Foundation
 import ZNotesCore
 
-/// A string shown to the user: either plain or `{"ru": "...", "en": "..."}`.
-public struct LocalizedText: Codable, Equatable, Sendable {
-    public var ru: String
-    public var en: String
+/// A string shown to the user: one for every language, or `{"ru": "...", "en": "...", "pt-BR": "..."}`.
+public enum LocalizedText: Codable, Equatable, Sendable {
+    case single(String)
+    case translations([LanguageTag: String])
 
-    public init(ru: String, en: String? = nil) {
-        self.ru = ru
-        self.en = en ?? ru
-    }
+    public init(ru: String, en: String) { self = .translations([.russian: ru, .english: en]) }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()
-        if let s = try? c.decode(String.self) { self.init(ru: s); return }
-        let d = try c.decode([String: String].self)
-        self.init(ru: d["ru"] ?? d["en"] ?? "", en: d["en"] ?? d["ru"])
+        if let s = try? c.decode(String.self) { self = .single(s); return }
+        var texts: [LanguageTag: String] = [:]
+        // Sorted: `pt-BR` and `pt_br` in one manifest always give the same result. Keys that are not languages are ignored.
+        for (key, text) in try c.decode([String: String].self).sorted(by: { $0.key < $1.key }) {
+            if let tag = LanguageTag(key), texts[tag] == nil { texts[tag] = text }
+        }
+        self = .translations(texts)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
-        try c.encode(["ru": ru, "en": en])
+        switch self {
+        case .single(let s): try c.encode(s)
+        case .translations(let t): try c.encode(Dictionary(uniqueKeysWithValues: t.map { ($0.key.code, $0.value) }))
+        }
     }
 
-    public func value(russian: Bool) -> String { russian ? ru : en }
+    /// The text for exactly this language or for the language without its region; empty texts do not count.
+    private func own(_ language: LanguageTag) -> String? {
+        guard case .translations(let t) = self else { return nil }
+        return language.withParents.lazy.compactMap { t[$0] }.first { !$0.isEmpty }
+    }
+
+    /// The English text, by which a language plugin finds its translation. A single string has none: it is meant for
+    /// every language as it is.
+    var english: String? { own(.english) }
+
+    /// The text for the language; without one the English text, without that any other.
+    public func value(_ language: LanguageTag) -> String {
+        switch self {
+        case .single(let s): return s
+        case .translations(let t):
+            return own(language) ?? english ?? own(.russian)
+                ?? t.sorted { $0.key.code < $1.key.code }.first { !$0.value.isEmpty }?.value ?? ""
+        }
+    }
 }
 
 /// `plugin.json`. See docs/plugins/manifest.md.

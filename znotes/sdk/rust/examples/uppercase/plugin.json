@@ -1,15 +1,13 @@
 {
   "id": "dev.znotes.uppercase",
-  "name": {
-    "ru": "Uppercase",
-    "en": "Uppercase"
-  },
+  "name": "Uppercase",
   "version": "0.1.0",
   "api_version": 1,
   "library": "libuppercase.dylib",
   "description": {
     "ru": "Пример плагина: переводит выделение в верхний регистр.",
-    "en": "Example plugin: uppercases the selection."
+    "en": "Example plugin: uppercases the selection.",
+    "es": "Complemento de ejemplo: pasa la selección a mayúsculas."
   },
   "authors": [
     "znotes"

@@ -191,7 +191,7 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(host: Host, container: &NSView, text: impl Fn(&Text) -> &'static str, emit: Emit) -> Option<View> {
+    pub fn new(host: Host, container: &NSView, emit: Emit) -> Option<View> {
         let mtm = MainThreadMarker::new()?;
         let bridge = Bridge::new(mtm, host, emit);
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
@@ -199,7 +199,7 @@ impl View {
             let target: &AnyObject = &bridge;
             let b = unsafe {
                 NSButton::buttonWithTitle_target_action(
-                    &NSString::from_str(text(title)),
+                    &NSString::from_str(&title.get(host)),
                     Some(target),
                     Some(action),
                     mtm,

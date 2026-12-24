@@ -55,6 +55,7 @@ pub use panel::{Edge, Panel, PanelDesc, PanelKind};
 pub use text::{utf16_len, TextIndex};
 
 use core::ffi::c_void;
+use std::borrow::Cow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 // ---- Errors ------------------------------------------------------------------------------------------------
@@ -258,6 +259,35 @@ impl Host {
             unsafe { drop_job(data) };
         }
         Error::check(rc)
+    }
+
+    /// The language of the interface: `ru`, `en`, `es`, `pt-BR`… It does not change while znotes runs.
+    pub fn language(&self) -> String {
+        self.setting_string("host.language").unwrap_or_else(|_| "en".into())
+    }
+
+    /// The translation of a built-in plugin's text from the active language plugin. `None`: there is none, or this
+    /// plugin is not built into znotes. [`Host::text`] asks for it itself.
+    pub fn translate(&self, en: &str) -> Option<String> {
+        const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, translate) + core::mem::size_of::<usize>();
+        // The table of an older znotes ends before this field.
+        if (self.api.struct_size as usize) < END {
+            return None;
+        }
+        let mut b = sys::ZnBuf { ptr: core::ptr::null_mut(), len: 0 };
+        let rc = call!(self.api, translate(self.me, zstr(en), &mut b));
+        (rc == sys::ZN_OK).then(|| self.take_string(b))
+    }
+
+    /// Chooses the text to show: `host.text(&[("en", "Split"), ("ru", "Сплит"), ("es", "Dividir")])`.
+    ///
+    /// The order: the active language plugin (built-in plugins only), this very language, the language without its
+    /// region, English, the first text given.
+    pub fn text<'a>(&self, texts: &[(&str, &'a str)]) -> Cow<'a, str> {
+        if let Some(t) = find("en", texts).and_then(|en| self.translate(en)) {
+            return Cow::Owned(t);
+        }
+        Cow::Borrowed(choose(&self.language(), texts))
     }
 
     /// The active tab's document, if any.
@@ -523,13 +553,40 @@ impl Doc {
     }
 }
 
+// ---- Languages ---------------------------------------------------------------------------------------------
+
+fn same_language(a: &str, b: &str) -> bool {
+    let norm = |c: u8| if c == b'_' { b'-' } else { c.to_ascii_lowercase() };
+    a.bytes().map(norm).eq(b.bytes().map(norm))
+}
+
+fn find<'a>(language: &str, texts: &[(&str, &'a str)]) -> Option<&'a str> {
+    texts.iter().find(|(l, t)| !t.is_empty() && same_language(l, language)).map(|(_, t)| *t)
+}
+
+fn choose<'a>(language: &str, texts: &[(&str, &'a str)]) -> &'a str {
+    let mut tag = language;
+    loop {
+        if let Some(t) = find(tag, texts) {
+            return t;
+        }
+        match tag.rfind(['-', '_']) {
+            Some(i) => tag = &tag[..i],
+            None => break,
+        }
+    }
+    find("en", texts).or_else(|| texts.iter().map(|(_, t)| *t).find(|t| !t.is_empty())).unwrap_or("")
+}
+
 // ---- Commands and toolbar ----------------------------------------------------------------------------------
 
 /// A command in "Plugins › <plugin>".
 #[derive(Debug, Clone, Copy)]
 pub struct Command<'a> {
     pub id: &'a str,
+    /// Shown when the interface is in Russian. Empty: `title_en` is shown in every language.
     pub title_ru: &'a str,
+    /// Shown in every other language. Empty: `title_ru` is.
     pub title_en: &'a str,
     /// e.g. "ctrl+cmd+u"; `None` = no shortcut.
     pub shortcut: Option<&'a str>,
@@ -538,6 +595,10 @@ pub struct Command<'a> {
 impl<'a> Command<'a> {
     pub fn new(id: &'a str, title_ru: &'a str, title_en: &'a str) -> Self {
         Command { id, title_ru, title_en, shortcut: None }
+    }
+    /// A title that is already in the language of the interface (see [`Host::text`]).
+    pub fn titled(id: &'a str, title: &'a str) -> Self {
+        Self::new(id, "", title)
     }
     pub fn shortcut(mut self, s: &'a str) -> Self {
         self.shortcut = Some(s);

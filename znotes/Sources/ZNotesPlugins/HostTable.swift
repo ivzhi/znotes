@@ -305,6 +305,15 @@ extension PluginRuntime {
                 return ZnStatus(ZN_OK)
             }
         }
+        h.translate = { self_, en, out in
+            onMain(self_) { inst, rt in
+                guard let out else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                guard let en = string(en) else { return ZnStatus(ZN_ERR_INVALID_UTF8) }
+                guard let text = rt.translation(of: en, pluginID: inst.id, builtin: inst.builtin) else { return ZnStatus(ZN_ERR_NOT_FOUND) }
+                writeOut(makeBuf(Array(text.utf8)), to: out)
+                return ZnStatus(ZN_OK)
+            }
+        }
         t.initialize(to: h)
         return t
     }()
@@ -339,7 +348,7 @@ extension PluginRuntime {
     func hostSetting(_ key: String, for inst: PluginInstance) -> (kind: PluginManifest.Setting.Kind, value: JSONValue)? {
         switch key {
         case "host.editor_font_size": return ui.map { (.double, .number($0.pluginEditorFontSize())) }
-        case "host.language": return (.string, .string(russian ? "ru" : "en"))
+        case "host.language": return (.string, .string(language.code))
         case "host.data_dir": return store.makeDataDirectory(inst.id).map { (.string, .string($0.path)) }
         default: return nil
         }
@@ -403,7 +412,8 @@ extension PluginRuntime {
             guard let s = Shortcut(parsing: sc) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
             shortcut = s
         }
-        let title = LocalizedText(ru: ru.isEmpty ? en : ru, en: en.isEmpty ? ru : en)
+        // One title of the two: the plugin has chosen the text itself, it is shown in every language.
+        let title: LocalizedText = ru.isEmpty ? .single(en) : en.isEmpty ? .single(ru) : LocalizedText(ru: ru, en: en)
         let outcome = commands.register(PluginCommand(pluginID: inst.id, id: id, title: title, requestedShortcut: shortcut, shortcut: nil))
         ui?.pluginUIChanged()
         switch outcome {

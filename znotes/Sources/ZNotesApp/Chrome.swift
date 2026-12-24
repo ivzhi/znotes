@@ -348,7 +348,7 @@ final class MainWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let (r, mods) = route(for: event)
         if r != .passThrough, perform(r) { return true }
-        if KeyRoute.menuMayHandleEquivalent(modifiers: mods, focusInTerminal: firstResponder is ConsoleFocusMarker),
+        if KeyRoute.menuMayHandleEquivalent(keyCode: event.keyCode, modifiers: mods, focusInTerminal: firstResponder is ConsoleFocusMarker),
            let menuBar, menuBar.handleKeyEquivalent(event) { return true }
         return super.performKeyEquivalent(with: event)
     }

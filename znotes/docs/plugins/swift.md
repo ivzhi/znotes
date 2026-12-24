@@ -67,6 +67,15 @@ func onEvent(_ event: ZNotesEvent) throws {
 
 `panel.setVisible(true)` показывает панель, `panel.destroy()` убирает, `doc.scroll(to:center:)` прокручивает текст.
 
+## Языки
+
+```swift
+let title = host.text(["en": "Uppercase", "ru": "В верхний регистр", "es": "Mayúsculas"])
+try host.registerCommand(id: "upper", title: title)
+```
+
+`host.text` выбирает текст на языке интерфейса; порядок описан в [api.md](api.md#языки). `registerCommand(id:titleRu:titleEn:)` по-прежнему принимает пару: на других языках показывается английское название. Код языка возвращает `host.language`.
+
 ## Правила
 
 - Новый объект плагина создаётся при каждом включении. `deinitialize()` вызывается при выключении, при выходе приходит `.appWillTerminate`.
