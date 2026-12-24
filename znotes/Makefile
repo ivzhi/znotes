@@ -28,6 +28,7 @@ build:
 	@$(ENV) swift build --arch arm64
 
 test: l10n-check build
+	@python3 -B scripts/test_command.py --quiet
 	@$(ENV) swift test --arch arm64
 
 l10n:
