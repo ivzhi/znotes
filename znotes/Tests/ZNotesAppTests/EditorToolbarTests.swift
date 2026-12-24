@@ -125,7 +125,7 @@ final class EditorToolbarTests: XCTestCase {
             } }
             return nil
         }
-        XCTAssertEqual(ToolbarCommand.all.count, 14)
+        XCTAssertEqual(ToolbarCommand.all.count, 15)
         for c in ToolbarCommand.all {
             XCTAssertNotNil(find(c.action, menus), "\(c.id) has a menu command")
             let b = try XCTUnwrap(bar.button(c.id))
@@ -136,6 +136,7 @@ final class EditorToolbarTests: XCTestCase {
         }
         XCTAssertTrue(bar.button("undo")!.toolTip!.contains("⌘Z"))
         XCTAssertTrue(bar.button("wrap")!.toolTip!.contains("⌥⌘W"))
+        XCTAssertTrue(bar.button("regex")!.toolTip!.contains("⌃⌘R"))
     }
 
     func testToggleButtonsExposeTheirStateToVoiceOver() {
@@ -366,9 +367,9 @@ final class EditorToolbarTests: XCTestCase {
             }
         }
         layout(width: 420)
-        XCTAssertEqual(bar.hiddenCommandIDs, ["checklist", "bulleted", "numbered", "datecalc"], "at 420 the last two groups are in the menu")
+        XCTAssertEqual(bar.hiddenCommandIDs, ["checklist", "bulleted", "numbered", "datecalc", "regex"], "at 420 the last two groups are in the menu")
         layout(width: 520)
-        XCTAssertTrue(bar.overflowMenu().items.isEmpty, "at 520 all 14 buttons fit")
+        XCTAssertTrue(bar.overflowMenu().items.isEmpty, "at 520 all 15 buttons fit")
     }
 
     func testGroupsMoveIntoTheMenuWholeFromTheRight() {
@@ -377,7 +378,7 @@ final class EditorToolbarTests: XCTestCase {
         XCTAssertFalse(hidden.isEmpty)
         XCTAssertTrue(hidden.contains("zoomIn") && hidden.contains("zoomOut"), "the last group goes first")
         XCTAssertTrue(hidden.isDisjoint(with: ["wrap", "invisibles"]))
-        for g in [["wrap", "invisibles"], ["undo", "redo"], ["copy", "cut", "paste"], ["zoomIn", "zoomOut"], ["checklist", "bulleted", "numbered"], ["datecalc"]] {
+        for g in [["wrap", "invisibles"], ["undo", "redo"], ["copy", "cut", "paste"], ["zoomIn", "zoomOut"], ["checklist", "bulleted", "numbered"], ["datecalc", "regex"]] {
             XCTAssertTrue(Set(g).isSubset(of: hidden) || Set(g).isDisjoint(with: hidden), "group \(g) is not split")
         }
     }
@@ -393,6 +394,42 @@ final class EditorToolbarTests: XCTestCase {
         let idx = menu.index(of: wrap)
         menu.performActionForItem(at: idx)
         XCTAssertFalse(app.settings.wrapLines, "the same command ran on the same receiver")
+    }
+
+    // MARK: Regular expression editor
+
+    func testRegexButtonOpensTheSameWindowAsTheMenu() throws {
+        pass()
+        let button = try XCTUnwrap(bar.button("regex"))
+        XCTAssertTrue(state("regex").enabled)
+        XCTAssertNotNil(button.image, "the symbol exists")
+        button.performClick(nil)
+        let editor = try XCTUnwrap(RegexWindowController.current)
+        defer { editor.window?.close() }
+        XCTAssertTrue(editor.window!.isVisible)
+        XCTAssertTrue(editor.source === wc, "it works with the window of the button")
+        func openEditors() -> Int { NSApp.windows.filter { $0.isVisible && $0.windowController is RegexWindowController }.count }
+        XCTAssertEqual(openEditors(), 1)
+
+        button.performClick(nil)
+        XCTAssertTrue(RegexWindowController.current === editor, "a second click brings the same window forward")
+        wc.showRegexEditor(nil) // as the menu does
+        XCTAssertTrue(RegexWindowController.current === editor, "the menu command opens it too")
+        XCTAssertEqual(openEditors(), 1)
+    }
+
+    func testRegexButtonWorksFromTheOverflowMenu() throws {
+        pass()
+        layout(width: 420)
+        let menu = bar.overflowMenu()
+        let index = try XCTUnwrap(menu.items.firstIndex { ($0.representedObject as? String) == "regex" })
+        XCTAssertTrue(menu.items[index].isEnabled)
+        RegexWindowController.current?.window?.close()
+        menu.performActionForItem(at: index)
+        let editor = try XCTUnwrap(RegexWindowController.current)
+        defer { editor.window?.close() }
+        XCTAssertTrue(editor.window!.isVisible)
+        XCTAssertTrue(editor.source === wc)
     }
 
     // MARK: FR-8, AC-6

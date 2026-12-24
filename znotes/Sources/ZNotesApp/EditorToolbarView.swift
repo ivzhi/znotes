@@ -47,6 +47,10 @@ struct ToolbarCommand: Equatable {
                        title: L("Нумерованный список", "Numbered List"), group: 4, isToggle: false, scope: nil),
         ToolbarCommand(id: "datecalc", action: Selector(("showDateCalculator:")), symbol: "calendar",
                        title: L("Калькулятор дат", "Date Calculator"), group: 5, isToggle: false, scope: nil),
+        // The asterisk of `.*`, the label of the regex check box in the find bar.
+        ToolbarCommand(id: "regex", action: Selector(("showRegexEditor:")), symbol: "asterisk",
+                       title: L("Редактор регулярных выражений", "Regular Expression Editor"), group: 5, isToggle: false,
+                       scope: nil),
     ]
 }
 
