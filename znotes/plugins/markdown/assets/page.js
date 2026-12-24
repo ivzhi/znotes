@@ -43,27 +43,14 @@
     return !scheme || /^(https?|mailto)$/i.test(scheme[1]);
   }
 
-  /** Images are not loaded yet: a frame with the text and the path. */
-  function image(source) {
-    const frame = document.createElement('span');
-    frame.className = 'img';
-    frame.setAttribute('role', 'img');
-    const alt = source.getAttribute('alt') || '';
-    let path = source.getAttribute('src') || '';
-    try { path = decodeURI(path); } catch { /* shown as written */ }
-    path = path.length > 200 ? path.slice(0, 200) + '…' : path;
-    frame.setAttribute('aria-label', alt || path);
-    if (alt) frame.appendChild(document.createElement('span')).textContent = alt;
-    if (path) frame.appendChild(document.createElement('code')).textContent = path;
-    return frame;
-  }
-
   // Not "on": without content JavaScript the parser drops every attribute that starts like an event handler.
   function checkbox(source) {
     const box = document.createElement('input');
     box.type = 'checkbox';
-    box.disabled = true;
     box.checked = source.hasAttribute('done');
+    box.at = source.getAttribute('at') || '';
+    box.disabled = !/^\d+ \d+$/.test(box.at);
+    box.tabIndex = 0; // otherwise Tab skips it, unless the system setting "Keyboard navigation" is on
     return box;
   }
 
@@ -90,6 +77,106 @@
       if (node.firstChild) stack.push([node.firstChild, inner]);
     }
     return out;
+  }
+
+  // ---- Images ----------------------------------------------------------------------------------------------
+
+  /**
+   * Set by view.rs. folder: the document has one, so relative paths lead somewhere; web: images from the web are allowed;
+   * version: another one means that files have to be read again; load, save: texts.
+   */
+  let images = { folder: false, web: false, version: 0, load: '', save: '' };
+
+  /** An image lives in a holder, which shows the image itself or a frame instead of it. */
+  function image(source) {
+    const holder = document.createElement('span');
+    holder.className = 'pic';
+    holder.image = Object.fromEntries(['src', 'alt', 'title', 'width', 'height', 'align'].map((n) => [n, source.getAttribute(n) ?? '']));
+    return holder;
+  }
+
+  /** Instead of an image: its text, and its path or a note. */
+  function frame({ alt, src }, note) {
+    const box = document.createElement('span');
+    box.className = 'img';
+    box.setAttribute('role', 'img');
+    let path = src;
+    try { path = decodeURI(path); } catch { /* shown as written */ }
+    path = path.length > 200 ? path.slice(0, 200) + '…' : path;
+    box.setAttribute('aria-label', [alt || path, note].filter(Boolean).join('. '));
+    if (alt) box.appendChild(document.createElement('span')).textContent = alt;
+    if (note) box.appendChild(document.createElement('span')).textContent = note;
+    else if (path) box.appendChild(document.createElement('code')).textContent = path;
+    return box;
+  }
+
+  function loadButton(box) {
+    box.setAttribute('role', 'group'); // what is inside of an image is not read aloud
+    const button = box.appendChild(document.createElement('button'));
+    button.type = 'button';
+    button.textContent = images.load;
+    button.tabIndex = 0;
+    return box;
+  }
+
+  /** Not larger than the author says, than the panel and than the image itself. */
+  function limit(img, width, height) {
+    const size = (v) => { const m = /^\s*(\d+)(%?)/.exec(v); return m && m[1] + (m[2] || 'px'); };
+    if (size(width)) img.style.maxWidth = `min(100%, ${size(width)})`;
+    if (size(height) && !height.includes('%')) img.style.maxHeight = size(height);
+  }
+
+  /** What a holder shows now stays until the new image is loaded, so nothing blinks. */
+  function draw(holder) {
+    const { src, alt, title, width, height, align } = holder.image, path = src.trim();
+    const turn = holder.turn = (holder.turn || 0) + 1;
+    const show = (node) => { if (holder.turn === turn) put(holder, node); };
+    const scheme = /^([a-z][a-z\d+.-]*):/i.exec(path)?.[1].toLowerCase();
+    const web = scheme === 'http' || scheme === 'https';
+    if (web && !images.web) return show(loadButton(frame(holder.image)));
+    if (!path || (scheme && !web)) return show(frame(holder.image));
+    if (!web && !images.folder && !path.startsWith('/')) return show(frame(holder.image, images.save));
+    const img = new Image();
+    img.alt = alt;
+    if (title) img.title = title;
+    if (align) img.align = align;
+    limit(img, width, height);
+    img.addEventListener('load', () => show(img));
+    img.addEventListener('error', () => show(frame(holder.image)));
+    img.src = web ? path : `znotes-md://page/image/${images.version}?${encodeURIComponent(path)}`;
+  }
+
+  /** What has to appear in holders on the page. Together: every time the page is laid out again. */
+  let ready = [], putting = 0;
+  function put(holder, node) {
+    if (!holder.isConnected) { holder.replaceChildren(node); return; }
+    ready.push([holder, node]);
+    putting ||= setTimeout(putAll, 10);
+  }
+
+  /** Images change the height of the page above and below. The reader must not notice. */
+  function putAll() {
+    putting = 0;
+    look();
+    const to = aim ?? (typeof kept === 'string' ? kept : null), at_top = stay ?? pin();
+    for (const [holder, node] of ready) holder.replaceChildren(node);
+    ready = [];
+    if (to) go(to); else if (at_top) { restore(at_top); remember(); stay = at_top; }
+    color();
+    report('self');
+  }
+
+  /** Images that are in the old sections already go over to the new ones. */
+  function takeOver(gone, made) {
+    const old = new Map(), key = (holder) => JSON.stringify(holder.image);
+    for (const holder of gone.flatMap((s) => [...s.querySelectorAll('.pic')])) {
+      if (!old.has(key(holder))) old.set(key(holder), []);
+      old.get(key(holder)).push(holder);
+    }
+    for (const holder of made.flatMap((s) => [...s.querySelectorAll('.pic')])) {
+      const same = old.get(key(holder))?.shift();
+      if (same) holder.replaceWith(same); else draw(holder);
+    }
   }
 
   // ---- Place in the document -------------------------------------------------------------------------------
@@ -169,10 +256,12 @@
   let known = 0, kept = 'top', width = innerWidth;
   /** Where the page was sent, until something else moves it. Near the end it may not get there: the panel is too high. */
   let aim = null;
+  /** The same for a place inside a block: a pin. Many small corrections of rounded positions would add up without it. */
+  let stay = null;
   function remember() {
     known = scrollY;
     kept = place();
-    aim = null;
+    aim = stay = null;
   }
 
   function go(to) {
@@ -236,10 +325,13 @@
       for (const [at, remove, added] of splices) {
         const gone = sections.slice(at, at + remove);
         const made = added.map(section);
+        const focus = focused(gone);
+        takeOver(gone, made);
         const nodes = document.createDocumentFragment();
         made.forEach((s, i) => { if (gone[i]) keepOpen(gone[i], s); nodes.appendChild(s); });
         main.insertBefore(nodes, sections[at + remove] ?? null);
         gone.forEach((s) => s.remove());
+        if (focus) focusable(made[focus[0]])[focus[1]]?.focus({ preventScroll: true });
         sections.splice(at, remove, ...made);
         if (at_top && at_top.index >= at + remove) at_top.index += made.length - remove;
         else if (at_top && at_top.index >= at) at_top.index = Math.max(0, Math.min(at_top.index, at + made.length - 1));
@@ -248,6 +340,19 @@
       remember();
       color();
       return words(kept);
+    },
+    setup(settings) {
+      images = settings;
+      document.querySelectorAll('.pic').forEach(draw);
+    },
+    /** A short message at the bottom of the panel. */
+    say(text) {
+      note ??= document.body.appendChild(document.createElement('div'));
+      note.id = 'note';
+      note.setAttribute('role', 'status');
+      note.textContent = text;
+      clearTimeout(noting);
+      noting = setTimeout(() => { note.remove(); note = null; }, 4000);
     },
     go: (to) => { go(to); color(); report('self'); },
     /** Scrolls to a part of the document, from one place to another, unless it is visible already. */
@@ -269,6 +374,15 @@
       go(kept);
     },
   };
+
+  let note = null, noting = 0;
+
+  /** Which section and what in it has the keyboard: after an update the same place gets it again. */
+  const focusable = (s) => (s ? [...s.querySelectorAll('a[href], button, input, summary')] : []);
+  function focused(gone) {
+    const i = gone.findIndex((s) => s.contains(document.activeElement));
+    return i < 0 ? null : [i, focusable(gone[i]).indexOf(document.activeElement)];
+  }
 
   /** <details> the reader opened or closed stay so when something inside changes. */
   function keepOpen(old, made) {
@@ -307,6 +421,19 @@
   const linkOf = (e) => (e.target instanceof Element ? e.target.closest('a[href]') : null);
   for (const type of ['click', 'auxclick']) {
     document.addEventListener(type, (e) => {
+      // The browser has changed the box already; it goes back, and the text decides.
+      if (type === 'click' && e.target instanceof HTMLInputElement) {
+        const box = e.target;
+        post(`check ${box.checked ? 0 : 1} ${sections.findIndex((s) => s.contains(box))} ${box.at}`);
+        e.preventDefault();
+        return;
+      }
+      // An image may be in a link.
+      if (e.target instanceof HTMLButtonElement) {
+        if (type === 'click') post('load');
+        e.preventDefault();
+        return;
+      }
       const a = linkOf(e);
       if (!a) return;
       e.preventDefault();

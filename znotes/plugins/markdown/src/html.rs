@@ -243,11 +243,12 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
                 next_piece(node, enter, &mut items, out);
                 tag("li", l, item_lines(node), enter, out);
                 if enter {
-                    out.push_str(if t.symbol.is_some() {
-                        "<zn-check done></zn-check> "
-                    } else {
-                        "<zn-check></zn-check> "
-                    });
+                    // Line in the section, and where on that line the character between the brackets is. Before it there
+                    // are only markers, so bytes are the same as UTF-16 units.
+                    let at = t.symbol_sourcepos.start;
+                    let line = at.line.saturating_sub(1).saturating_sub(first_line);
+                    let done = if t.symbol.is_some() { " done" } else { "" };
+                    let _ = write!(out, "<zn-check{done} at=\"{line} {}\"></zn-check> ", at.column.saturating_sub(1));
                 }
             }
             NodeValue::CodeBlock(c) if enter => {
@@ -415,6 +416,13 @@ mod tests {
         let (a, b) = (below("one\n\n- x\n- y\n"), below("new\n\none\n\n- x\n- y\n"));
         assert_eq!(a.html, "<ul>\n<li data-l=\"0\">x</li>\n<li data-l=\"1\">y</li>\n</ul>\n");
         assert_eq!((a.hash, a.line, b.line), (b.hash, 2, 4));
+    }
+
+    #[test]
+    fn places_of_check_boxes() {
+        let html = page("текст\n\n> - [ ] a\n>   1. * [x] b\n");
+        assert!(html.contains("<zn-check at=\"0 5\"></zn-check> a"), "{html}");
+        assert!(html.contains("<zn-check done at=\"1 10\"></zn-check> b"), "{html}");
     }
 
     /// Without the blank lines after a block, with the fences of the code.

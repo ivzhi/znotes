@@ -5,7 +5,7 @@
 use crate::app::App;
 use crate::modes::Mode;
 use crate::tab::{quote, Fail};
-use crate::view::{PANIC_NEXT, TEST_IMAGE};
+use crate::view::PANIC_NEXT;
 use std::fmt::Write;
 use std::sync::atomic::Ordering;
 use znotes_plugin::*;
@@ -40,13 +40,6 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         "test-panic-handler" => {
             PANIC_NEXT.store(true, Ordering::Relaxed);
             view.call(next, "return ''");
-        }
-        "test-image" => {
-            *TEST_IMAGE.lock().map_err(|_| Error::PLUGIN)? = Some(arg.to_string());
-            view.call(
-                next,
-                "document.body.prepend(Object.assign(new Image(), { id: 'test', src: 'znotes-md://page/image' }))",
-            );
         }
         "test-picture" => view.picture(arg.to_string()),
         "test-press" => view.press(arg == "stop"),
