@@ -469,6 +469,42 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(end[0] + end[1], (text as NSString).length)
     }
 
+    // FR-S11: a panel that gets higher moves a page that stands at its end. The user did not scroll it: the source stays where
+    // it is and still leads, and the page comes back with the old height.
+    func testAHigherPanelDoesNotMoveTheSource() throws {
+        let paragraphs = (0..<200).map { "paragraph \($0)\n\n" }.joined()
+        let comment = "<!--\n" + (0..<80).map { "note \($0)\n" }.joined() + "-->\n" // lines that the page does not show
+        let parts = (0..<120).map { n in "## Part \(n)\n\n" + String(repeating: "word\n", count: 40) + "\n" }.joined() // one paragraph
+        let console: [String: Any] = ["op": "panel-size", "size": 300], toggle: [String: Any] = ["op": "console-toggle"]
+        let window = { (by: Double) -> [String: Any] in ["op": "window-grow", "size": by] }
+        for (name, text, line) in [("comment", paragraphs + comment, "paragraph 197"), ("parts", parts, "## Part 118")] {
+            var steps = [open(try file("\(name).md", text)), command("mode-split"), until("document.body.textContent.length > 1000", "true"),
+                         console, pause(300)]
+            for (way, grow, shrink) in [("console", toggle, console), ("window", window(150), window(-150))] {
+                let n = "\(name)-\(way)"
+                steps += [["op": "scroll-text", "range": [(text as NSString).range(of: line + "\n").location, 0]],
+                          state("\"first\":\"\(line)\""), pause(300), eval("scrollY", n + "-y0"), eval("innerHeight", n + "-h0"),
+                          grow, pause(700), md(n + "-high"), eval("innerHeight", n + "-h1"), eval("scrollY", n + "-y1"),
+                          shrink, pause(700), md(n + "-low"), eval("scrollY", n + "-y2")]
+            }
+            // The page leads: it still does.
+            steps += [eval("scrollTo(0, 0)", "x"), state("\"place\":\"Top\""), eval("scrollTo(0, 1e9)", "x"), state("\"place\":\"End\""),
+                      toggle, pause(700), md(name + "-page")]
+            try launch(steps)
+            for way in ["console", "window"] {
+                let n = "\(name)-\(way)", number = { (s: String) in try XCTUnwrap(Double(self.value(n + s)), n + s) }
+                XCTAssertGreaterThan(try number("-h1"), try number("-h0") + 100, n)
+                XCTAssertLessThan(try number("-y1"), try number("-y0") - 50, "\(n): the page had to move")
+                for s in ["-high", "-low"] {
+                    XCTAssertEqual(try json(n + s + ".md")["first"] as? String, line, n + s)
+                    XCTAssertEqual(try json(n + s + ".md")["leader"] as? String, "Source", n + s)
+                }
+                XCTAssertEqual(try number("-y2"), try number("-y0"), accuracy: 1, n)
+            }
+            XCTAssertEqual(try json(name + "-page.md")["leader"] as? String, "Page", name)
+        }
+    }
+
     // Places inside a long block are in proportion; a closed <details> takes no place.
     func testScrollingInsideBlocks() throws {
         let code = (0..<400).map { "line \($0)" }.joined(separator: "\n")

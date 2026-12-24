@@ -503,10 +503,15 @@ impl App {
         if !self.tabs.get(&key).is_some_and(|t| t.on_screen) {
             return Ok(());
         }
-        let Some(range) = doc.selection()?.ranges.last().copied().filter(|r| r.len > 0) else { return Ok(()) };
+        let range = doc.selection()?.ranges.last().copied().filter(|r| r.len > 0);
+        if range.is_none() {
+            // What was selected before must not come up later, when its part of the page is ready.
+            self.tabs.entry(key).and_modify(|t| t.reveal = None);
+            return Ok(());
+        }
         // The search has scrolled the source already, its event comes later.
         self.source_moved(key);
-        self.tabs.entry(key).and_modify(|t| t.reveal = Some(range));
+        self.tabs.entry(key).and_modify(|t| t.reveal = range);
         self.move_page(key);
         Ok(())
     }

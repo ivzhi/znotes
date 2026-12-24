@@ -11,6 +11,7 @@ import ZNotesPlugins
 /// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
 ///   the answer fits), `pluginState` (path).
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
+///   `window-grow` (size: points added to the height of the window),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
@@ -190,6 +191,11 @@ enum TestHooks {
                 }
             }
             scroll(10)
+        case "window-grow":
+            if let w = wc.window {
+                w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: w.frame.width, height: w.frame.height + (step.size ?? 0)), display: true)
+            }
+            next(0.05)
         case "panel-drag":
             let split = wc.sideSplit, w = CGFloat(step.size ?? 0)
             split.setPosition(split.panelFirst ? w : split.bounds.width - split.dividerThickness - w, ofDividerAt: 0)

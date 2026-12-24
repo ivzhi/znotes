@@ -167,9 +167,12 @@
 
   /** Scroll position and place, as of the last look. A scroll event with the same position is not the user's. */
   let known = 0, kept = 'top', width = innerWidth;
+  /** Where the page was sent, until something else moves it. Near the end it may not get there: the panel is too high. */
+  let aim = null;
   function remember() {
     known = scrollY;
     kept = place();
+    aim = null;
   }
 
   function go(to) {
@@ -177,6 +180,7 @@
     else if (to === 'end') scrollTo(0, lowest());
     else if (sections[to[0]]) scrollBy(0, point(...to).y);
     remember();
+    aim = to;
   }
 
   /** The block at the top and how far from the edge it starts: a change of other blocks must not move it by a pixel. */
@@ -285,6 +289,8 @@
   /** Has the user scrolled? The event, one in a frame, may still be on its way when a call comes. */
   function look() {
     if (Math.abs(scrollY - known) < 1) return;
+    // The page got shorter or the panel higher, and WebKit moved the page to its new end.
+    if (known > lowest() + 1 && scrollY >= lowest() - 1) { known = scrollY; return; }
     remember();
     report('user');
     coloring ||= setTimeout(() => { coloring = 0; color(); }, 100);
@@ -292,8 +298,9 @@
   addEventListener('scroll', look, { passive: true });
 
   addEventListener('resize', () => {
-    // Lines break at other places now.
-    if (innerWidth !== width) { width = innerWidth; go(kept); }
+    look();
+    // With another width lines break at other places; with another height the page may get closer to its aim, or not so close.
+    if (innerWidth !== width) { width = innerWidth; go(aim ?? kept); } else if (aim) go(aim);
     color();
   });
 
