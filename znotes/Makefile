@@ -29,6 +29,7 @@ build:
 
 test: l10n build
 	@python3 -B scripts/test_command.py --quiet
+	@python3 -B scripts/test_retry_tests.py --quiet
 	@$(ENV) swift test --arch arm64
 
 # Every text of the interface goes through L and has Russian and English.
