@@ -340,26 +340,39 @@ final class MarkdownE2ETests: XCTestCase {
 
     // FR-S2, 13, 25: the preview can be selected and copied but not edited; the keyboard goes there and back.
     func testSelectionCopyAndFocus() throws {
-        let board = NSPasteboard.general
-        let saved = (board.pasteboardItems ?? []).map { item -> NSPasteboardItem in
-            let copy = NSPasteboardItem()
-            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-            return copy
-        }
-        defer { board.clearContents(); if !saved.isEmpty { board.writeObjects(saved) } }
+        // Not the clipboard: it belongs to the whole machine.
+        let board = NSPasteboard(name: NSPasteboard.Name("znotes-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
         try launch([open(try file("a.md", "**copy me**")), command("mode-split"), until("document.body.textContent", "copy me"),
                     command("focus-render"), ui("inside"),
                     eval("(getSelection().selectAllChildren(document.querySelector('strong')), getSelection().toString())", "selected"), pause(200),
                     ["op": "action", "name": "copy:"], pause(300),
                     ["op": "action", "name": "paste:"], ["op": "action", "name": "cut:"], ["op": "action", "name": "delete:"], pause(200),
                     eval("document.querySelector('main').textContent.trim()", "after"),
-                    eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "escape"), pause(200), ui("back")])
+                    eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "escape"), pause(200), ui("back")],
+                   env: ["ZNOTES_TEST_PASTEBOARD": board.name.rawValue])
         XCTAssertTrue((try json("inside.ui")["focus"] as? String ?? "").contains("WKWebView"))
         XCTAssertEqual(try value("selected"), "\"copy me\"")
         XCTAssertEqual(board.string(forType: .string), "copy me")
         XCTAssertEqual(try value("after"), "\"copy me\"")
         XCTAssertFalse((try json("back.ui")["focus"] as? String ?? "WKWebView").contains("WKWebView"))
         XCTAssertEqual(try json("back.ui")["text"] as? String, "**copy me**")
+    }
+
+    /// The test above copies in the page. If the keyboard stays in the editor, that must not reach the user's clipboard either.
+    func testPasteboardOfTheTestsIsUsedByTheEditorToo() throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("znotes-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let env = ["ZNOTES_TEST_PASTEBOARD": board.name.rawValue]
+        let url = try file("a.txt", "one two\none two")
+        // A plain selection goes through AppKit.
+        try launch([open(url), ["op": "select", "range": [0, 3]], ["op": "action", "name": "copy:"]], env: env)
+        XCTAssertEqual(board.string(forType: .string), "one")
+        // The editor of a restored tab, with a block: through `ZTextView.pasteboard`.
+        try launch([["op": "block", "range": [0, 4, 1, 7]], ["op": "action", "name": "copy:"]], env: env)
+        XCTAssertEqual(board.string(forType: .string), "two\ntwo")
+        try launch([["op": "action", "name": "copyPath:"]], env: env)
+        XCTAssertEqual(board.string(forType: .string).map { URL(fileURLWithPath: $0).lastPathComponent }, "a.txt")
     }
 
     // MARK: Updating

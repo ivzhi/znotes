@@ -18,6 +18,7 @@ import ZNotesPlugins
 ///   answers in this process, for scripts/check-bundle-language.sh).
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
 ///   script is not run again.
+/// - `ZNOTES_TEST_PASTEBOARD=<name>`: with a script, this pasteboard is used instead of the clipboard.
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
 enum TestHooks {
@@ -62,6 +63,10 @@ enum TestHooks {
     }
 
     private static func run(_ steps: ArraySlice<Step>, _ app: AppController) {
+        endEvent(app) { perform(steps, app) }
+    }
+
+    private static func perform(_ steps: ArraySlice<Step>, _ app: AppController) {
         guard let step = steps.first else { return }
         let rest = steps.dropFirst()
         let next = { (delay: Double) in
@@ -270,10 +275,12 @@ enum TestHooks {
             // A plugin's test command that writes its answer into the file `path` (its argument: "<path>[\n<text>]"),
             // repeated until the answer contains `pattern`.
             let file = step.path ?? "", want = step.pattern ?? ""
-            var asked = false
-            waitUntil(timeout: step.timeout ?? 10, app: app, what: "\(want) from \(step.name ?? "") \(step.text ?? "")") {
+            var asked = false, last = "none"
+            waitUntil(timeout: step.timeout ?? 10, app: app,
+                      what: "\(want) from \(step.name ?? "") \(step.text ?? ""), last answer: \(last.prefix(500))") {
                 if asked, let answer = FileManager.default.contents(atPath: file) {
-                    if want.isEmpty || String(decoding: answer, as: UTF8.self).contains(want) { return true }
+                    last = String(decoding: answer, as: UTF8.self)
+                    if want.isEmpty || last.contains(want) { return true }
                     asked = false
                 }
                 if !asked {
@@ -434,6 +441,38 @@ enum TestHooks {
         }
     }
 
+    /// A step stands for an action of the user, which is an event. AppKit closes the undo group of an event only when it
+    /// handles the next one, and steps are not events: without this, ⌘Z would take back several steps or one, depending
+    /// on whether the window server happened to send something in between.
+    private static func endEvent(_ app: AppController, tries: Int = 200, done: @escaping () -> Void) {
+        let open = app.windowControllers.flatMap(\.documents).contains { $0.undoManager.groupingLevel > 0 }
+        guard open, tries > 0 else {
+            if open { NSLog("znotes test: the undo group of the last step is still open, the next step joins it") }
+            done()
+            return
+        }
+        // The manager cannot be told to close the group: it remembers that the event has one.
+        if let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(event, atStart: false)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { endEvent(app, tries: tries - 1, done: done) }
+    }
+
+    /// The app and its web views use the pasteboard named in `ZNOTES_TEST_PASTEBOARD` instead of the clipboard, which
+    /// belongs to the whole machine: the user or another run of the tests would change it in the middle of a test.
+    /// Called before the first window: an editor remembers its pasteboard when it is made.
+    static func redirectPasteboard() {
+        guard scriptPath != nil, env["ZNOTES_TEST_PASTEBOARD"] != nil else { return }
+        // WebKit asks for the clipboard by name.
+        for (original, replacement) in [(#selector(getter: NSPasteboard.general), #selector(NSPasteboard.znTestGeneral)),
+                                        (#selector(NSPasteboard.init(name:)), #selector(NSPasteboard.znTestNamed(_:)))] {
+            guard let a = class_getClassMethod(NSPasteboard.self, original),
+                  let b = class_getClassMethod(NSPasteboard.self, replacement) else { fatalError("no \(original)") }
+            method_exchangeImplementations(a, b)
+        }
+    }
+
     /// Menu items without a target look for it from the key window, and an inactive app has none. Until the returned
     /// function is called they have the target they would find if `w` were the key window.
     private static func aimMenus(at w: NSWindow) -> () -> Void {
@@ -554,6 +593,14 @@ enum TestHooks {
         }
     }
 
+    /// The text laid out for the screen. A lookup by height (`pluginVisibleRange`) may name another place in a big text:
+    /// TextKit corrects its estimates after the text is drawn, and does not move it.
+    private static func drawnRange(_ tv: NSTextView) -> [Int]? {
+        guard let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager,
+              let r = tlm.textViewportLayoutController.viewportRange else { return nil }
+        return [r.location, r.endLocation].map { tcm.offset(from: tcm.documentRange.location, to: $0) }
+    }
+
     /// Caret and scroll position of the active tab, without its text: `dump` is slow for a 50 MB file.
     private static func writeViewState(_ wc: MainWindowController, to path: String) {
         guard let editor = wc.activeDocument?.editor else { return }
@@ -562,6 +609,7 @@ enum TestHooks {
         let json: [String: Any] = [
             "length": tv.text.length, "selection": [sel.location, sel.length], "before": tv.text.substring(with: around),
             "scrollY": editor.scrollView.contentView.bounds.minY, "height": tv.frame.height, "width": tv.frame.width,
+            "drawn": drawnRange(tv) ?? [],
             "caretY": tv.caretRect(at: sel.location).map { Double($0.minY) } ?? -1,
             "caretVisible": tv.caretRect(at: sel.location).map { tv.visibleRect.contains(NSPoint(x: tv.visibleRect.minX, y: $0.midY)) } ?? false,
         ]
@@ -577,7 +625,7 @@ enum TestHooks {
 
     /// Polls a condition every 50 ms. On timeout writes the dump (next to the script) and exits with code 3.
     /// `progress` is asked before each check; true starts the timeout anew.
-    private static func waitUntil(timeout: Double, app: AppController, what: String, progress: @escaping () -> Bool = { false },
+    private static func waitUntil(timeout: Double, app: AppController, what: @escaping @autoclosure () -> String, progress: @escaping () -> Bool = { false },
                                   condition: @escaping () -> Bool,
                                   done: @escaping () -> Void) {
         var deadline = Date().addingTimeInterval(timeout)
@@ -585,7 +633,7 @@ enum TestHooks {
             if progress() { deadline = Date().addingTimeInterval(timeout) }
             if condition() { done(); return }
             if Date() > deadline {
-                NSLog("znotes test: timed out waiting for \(what)")
+                NSLog("znotes test: timed out waiting for \(what())")
                 if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
                 exit(3)
             }
@@ -650,6 +698,15 @@ enum TestHooks {
         guard let path = dumpPath else { return }
         writeDump(app, to: path)
         exit(0)
+    }
+}
+
+private extension NSPasteboard {
+    // Both are called instead of the original methods, whose names then lead here.
+    @objc class func znTestGeneral() -> NSPasteboard { NSPasteboard(name: .general) }
+    @objc class func znTestNamed(_ name: NSPasteboard.Name) -> NSPasteboard {
+        // The original method.
+        znTestNamed(name == .general ? NSPasteboard.Name(TestHooks.env["ZNOTES_TEST_PASTEBOARD"] ?? "") : name)
     }
 }
 
