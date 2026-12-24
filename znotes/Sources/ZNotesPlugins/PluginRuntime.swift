@@ -56,6 +56,8 @@ public protocol PluginHostUI: AnyObject {
     func pluginWasDisabled(id: String, name: String, reason: String)
     /// User value of a plugin setting from settings.json (nil: use the manifest default).
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue?
+    /// Font size of the text in points, zoom included (`host.editor_font_size`).
+    func pluginEditorFontSize() -> Double
     /// The previous run crashed in this plugin (`hostTwice`: the last two runs crashed in the host inside its calls);
     /// it was disabled before loading. Offer "Enable Again".
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool)
@@ -90,6 +92,8 @@ public final class PluginInstance {
     public let handle: UInt64
     public let manifest: PluginManifest
     public let directory: URL
+    /// Shipped with znotes: language plugins translate its texts.
+    let builtin: Bool
     /// CrashGuard slot: calls into this plugin are marked with it.
     let slot: UInt32
     weak var runtime: PluginRuntime?
@@ -97,7 +101,7 @@ public final class PluginInstance {
     var apiSize = 0
     public internal(set) var alive = true
     /// Set by report_error / a panic during a call; applied when the outermost call returns.
-    var pendingError: String?
+    var pendingError: LMessage?
     var pendingPanic = false
     var pendingPosts: [UInt64: (fn: @convention(c) (UnsafeMutableRawPointer?) -> Void, data: UnsafeMutableRawPointer?,
                                 drop: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?)] = [:]
@@ -110,8 +114,9 @@ public final class PluginInstance {
     /// `deinit` is running.
     var stopping = false
 
-    init(handle: UInt64, manifest: PluginManifest, directory: URL, slot: UInt32 = 0) {
+    init(handle: UInt64, manifest: PluginManifest, directory: URL, builtin: Bool = false, slot: UInt32 = 0) {
         self.handle = handle
+        self.builtin = builtin
         self.slot = slot
         self.manifest = manifest
         self.directory = directory
@@ -132,7 +137,11 @@ public final class PluginRuntime {
     public private(set) var loadErrors: [String: String] = [:]
     /// Per-tab plugin state (doc_state bytes and manual attachment), by document id and plugin id.
     public internal(set) var tabStates: [UUID: [String: TabPluginState]] = [:]
-    public var russian = true
+    /// Language of the interface. Set before the plugins are loaded: they ask for it once.
+    public var language = LanguageTag.russian
+    /// Texts of built-in plugins from the active language plugin, by plugin id and English text. Installed plugins bring
+    /// their own translations and never get here.
+    public var pluginTranslations: ((_ pluginID: String, _ en: String) -> String?)?
     /// Called when per-tab plugin state changes (the session must be written).
     public var onTabStateChange: (() -> Void)?
     /// Plugin disabled at this launch because the previous run crashed in it.
@@ -151,8 +160,10 @@ public final class PluginRuntime {
     private var selectionChangeScheduled: Set<UInt64> = []
     private var scrollScheduled: Set<UInt64> = []
     private var lastScrollSent: [UInt64: TimeInterval] = [:]
-    /// What was visible at the last SCROLL, and in which revision of the text.
-    private var lastVisible: [UInt64: (revision: UInt64, range: NSRange?)] = [:]
+    /// The visible range plugins are expected to know: at the last SCROLL, or when it was first checked or asked for.
+    private var lastVisible: [UInt64: NSRange?] = [:]
+    /// Plugins may know another range than `lastVisible`: they need a SCROLL after the next layout even if it is equal.
+    private var visibleOutdated: Set<UInt64> = []
     private var visibleCheckScheduled: Set<UInt64> = []
     /// SCROLL is sent at most once per this interval and document.
     static let frameInterval: TimeInterval = 1.0 / 60
@@ -259,9 +270,11 @@ public final class PluginRuntime {
     /// Loads every enabled plugin, in id order (that order decides shortcut conflicts). A plugin the previous run
     /// crashed in is disabled first and not loaded.
     public func loadEnabledPlugins() {
-        guard store.records.contains(where: \.enabled) else { return } // nothing enabled: inflight is not even read
+        // Language plugins have nothing to load. Nothing enabled: inflight is not even read.
+        let enabled = store.records.filter { $0.enabled && $0.language == nil }
+        guard !enabled.isEmpty else { return }
         startCrashGuard()
-        for r in store.records where r.enabled { _ = try? enable(r.id, persist: false) }
+        for r in enabled where store.record(r.id)?.enabled == true { _ = try? enable(r.id, persist: false) }
     }
 
     /// Opens CrashGuard once (on the first load) and disables the previous run's culprit.
@@ -269,14 +282,14 @@ public final class PluginRuntime {
         guard !CrashGuard.isLive else { return }
         guard let culprit = CrashGuard.start(pluginsDirectory: store.root), let r = store.record(culprit.id), r.enabled else { return }
         let id = culprit.id
-        let reason = switch culprit.kind {
-        case .plugin: L("в прошлый раз znotes аварийно завершился во время работы плагина",
-                        "znotes crashed while this plugin was running last time")
-        case .hostTwice: L("znotes дважды подряд аварийно завершился, когда выполнял запрос этого плагина. Возможно, ошибка не в плагине",
-                           "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin")
+        let reason: LMessage = switch culprit.kind {
+        case .plugin: LMessage("в прошлый раз znotes аварийно завершился во время работы плагина",
+                               "znotes crashed while this plugin was running last time")
+        case .hostTwice: LMessage("znotes дважды подряд аварийно завершился, когда выполнял запрос этого плагина. Возможно, ошибка не в плагине",
+                                  "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin")
         }
         store.setEnabled(id, false, reason: reason)
-        let name = (try? ManifestValidator.read(folder: store.directory(of: r)))?.name.value(russian: russian) ?? id
+        let name = (try? ManifestValidator.read(folder: store.directory(of: r))).map { text($0.name, of: r) } ?? id
         crashedLastTime = id
         ui?.pluginWasDisabledAfterCrash(id: id, name: name, hostTwice: culprit.kind == .hostTwice)
     }
@@ -285,14 +298,14 @@ public final class PluginRuntime {
     @discardableResult
     public func enable(_ id: String, persist: Bool = true) throws -> PluginInstance {
         if let i = instances[id], i.alive { return i }
-        guard let record = store.record(id) else { throw PluginError.notInstalled(id) }
+        guard let record = store.record(id), record.language == nil else { throw PluginError.notInstalled(id) }
         let dir = store.directory(of: record)
         do {
             let manifest = try ManifestValidator.read(folder: dir)
             startCrashGuard()
             let slot = CrashGuard.slot(id)
             let lib = try PluginLoader.load(folder: dir, manifest: manifest, slot: slot)
-            let inst = PluginInstance(handle: Self.newHandle(), manifest: manifest, directory: dir, slot: slot)
+            let inst = PluginInstance(handle: Self.newHandle(), manifest: manifest, directory: dir, builtin: record.builtin == true, slot: slot)
             inst.runtime = self
             // The host offers a zeroed table of its size; the plugin writes up to that and reports its own size.
             let cap = MemoryLayout<ZnPluginApiV1>.size
@@ -318,7 +331,7 @@ public final class PluginRuntime {
             loadErrors[id] = nil
             let initRC = callPlugin(inst) { api.`init`!(api.ctx, inst.handle) }
             if initRC != ZN_OK || !inst.alive {
-                if inst.alive { finishDisable(inst, reason: PluginError.initFailed(initRC).message(russian: russian), callDeinit: false) }
+                if inst.alive { finishDisable(inst, reason: PluginError.initFailed(initRC).message, callDeinit: false) }
                 throw PluginError.initFailed(initRC)
             }
             if persist { store.setEnabled(id, true) }
@@ -327,8 +340,8 @@ public final class PluginRuntime {
             ui?.pluginUIChanged()
             return inst
         } catch let e as PluginError {
-            loadErrors[id] = e.message(russian: russian)
-            if persist { store.setEnabled(id, false, reason: loadErrors[id]) }
+            loadErrors[id] = e.message.text(in: language)
+            if persist { store.setEnabled(id, false, reason: e.message) }
             ui?.pluginUIChanged()
             throw e
         }
@@ -353,7 +366,7 @@ public final class PluginRuntime {
         ui?.pluginUIChanged()
     }
 
-    private func finishDisable(_ inst: PluginInstance, reason: String?, callDeinit: Bool) {
+    private func finishDisable(_ inst: PluginInstance, reason: LMessage?, callDeinit: Bool) {
         guard inst.alive else { return }
         if callDeinit, let deinitFn = inst.api.deinit {
             inst.stopping = true
@@ -375,7 +388,7 @@ public final class PluginRuntime {
         for p in posts.values { CrashGuard.plugin(inst.slot) { p.drop?(p.data) } }
         if let reason {
             store.setEnabled(inst.id, false, reason: reason)
-            ui?.pluginWasDisabled(id: inst.id, name: inst.manifest.name.value(russian: russian), reason: reason)
+            ui?.pluginWasDisabled(id: inst.id, name: text(inst.manifest.name, of: inst), reason: reason.text(in: language))
         }
         ui?.pluginUIChanged()
     }
@@ -391,10 +404,10 @@ public final class PluginRuntime {
         inst.callDepth -= 1
         if checkResult, inst.alive {
             if rc == ZN_ERR_PANIC {
-                inst.pendingError = inst.pendingError ?? L("паника без сообщения", "panic without a message")
+                inst.pendingError = inst.pendingError ?? LMessage("паника без сообщения", "panic without a message")
                 inst.pendingPanic = true
             } else if !Self.isSafe(rc) {
-                inst.pendingError = inst.pendingError ?? L("неожиданный код возврата \(rc)", "unexpected return code \(rc)")
+                inst.pendingError = inst.pendingError ?? LMessage("неожиданный код возврата \(rc)", "unexpected return code \(rc)")
             }
         }
         if inst.callDepth == 0, inst.alive, let err = inst.pendingError {
@@ -410,7 +423,25 @@ public final class PluginRuntime {
     /// Codes that do not disable a plugin: OK, "nothing to do" and host errors passed back.
     static func isSafe(_ rc: ZnStatus) -> Bool { rc == ZN_OK || rc == ZN_ERR_PLUGIN || (rc < 0 && rc >= -99) }
 
-    func L(_ ru: String, _ en: String) -> String { russian ? ru : en }
+    func L(_ ru: LText, _ en: LText) -> String { L10n.text(ru, en, in: language) }
+
+    // MARK: Languages
+
+    func translation(of en: String, pluginID: String, builtin: Bool) -> String? {
+        guard builtin, !en.isEmpty, let text = pluginTranslations?(pluginID, en), !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// What to show for a text of a plugin: the active language plugin first (built-in plugins only), then the plugin's
+    /// own translation, then English, then what there is.
+    private func text(_ t: LocalizedText, pluginID: String, builtin: Bool) -> String {
+        t.english.flatMap { translation(of: $0, pluginID: pluginID, builtin: builtin) } ?? t.value(language)
+    }
+
+    public func text(_ t: LocalizedText, of inst: PluginInstance) -> String { text(t, pluginID: inst.id, builtin: inst.builtin) }
+
+    /// Also for a plugin that is not loaded.
+    public func text(_ t: LocalizedText, of r: PluginRecord) -> String { text(t, pluginID: r.id, builtin: r.builtin == true) }
 
     // MARK: Commands
 
@@ -433,6 +464,9 @@ public final class PluginRuntime {
     public func textChanged(_ doc: PluginDocument, range: NSRange, replacement: String) {
         let targets = attachedPlugins(doc)
         guard !targets.isEmpty else { return }
+        // Nothing to compare the range after this edit with: report it.
+        let h = handle(for: doc)
+        if lastVisible[h] == nil { visibleOutdated.insert(h) }
         let rev = doc.pluginRevision
         send(ZN_EV_TEXT_CHANGED, doc: doc, to: targets, { e in
             e.rev = rev
@@ -464,15 +498,16 @@ public final class PluginRuntime {
             self.scrollScheduled.remove(h)
             guard let doc, self.document(h) === doc else { return }
             self.lastScrollSent[h] = ProcessInfo.processInfo.systemUptime
-            self.lastVisible[h] = (doc.pluginRevision, doc.pluginVisibleRange())
+            self.lastVisible.updateValue(doc.pluginVisibleRange(), forKey: h)
+            self.visibleOutdated.remove(h)
             self.send(ZN_EV_SCROLL, doc: doc, to: self.attachedPlugins(doc))
         }
         if wait > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: deliver) } else { DispatchQueue.main.async(execute: deliver) }
     }
 
-    /// The editor laid its text out. TextKit replaces estimated line heights with real ones when it likes: other lines
-    /// get visible at the same scroll position, and nothing else tells the plugins. An edit is not a movement: they
-    /// have TEXT_CHANGED for it.
+    /// The editor laid its text out: other lines may be visible at the same scroll position, and nothing else tells the
+    /// plugins. TextKit replaces estimated line heights with real ones when it likes, and an edit moves the lines below
+    /// it. TEXT_CHANGED is not enough for an edit: it is sent before the layout, when `visible_range` is still the old one.
     public func textLaidOut(_ doc: PluginDocument) {
         guard !attachedPlugins(doc).isEmpty else { return }
         let h = handle(for: doc)
@@ -483,10 +518,19 @@ public final class PluginRuntime {
             self.visibleCheckScheduled.remove(h)
             // A SCROLL on its way reports the current lines anyway.
             guard let doc, self.document(h) === doc, !self.scrollScheduled.contains(h) else { return }
-            let now = (revision: doc.pluginRevision, range: doc.pluginVisibleRange())
-            guard let last = self.lastVisible[h], last.revision == now.revision else { self.lastVisible[h] = now; return }
-            if last.range != now.range { self.scrolled(doc) }
+            let now = doc.pluginVisibleRange()
+            let last = self.lastVisible[h] ?? now
+            if self.lastVisible[h] == nil { self.lastVisible.updateValue(now, forKey: h) }
+            if last != now || self.visibleOutdated.contains(h) { self.scrolled(doc) }
         }
+    }
+
+    /// A plugin asked for the visible range. Between an edit and the layout the answer may be neither the old nor the
+    /// new one (several edits in a row), so the plugin has to hear of the final range.
+    func visibleRangeRead(_ doc: PluginDocument, _ range: NSRange?) {
+        let h = handle(for: doc)
+        guard let last = lastVisible[h] else { lastVisible.updateValue(range, forKey: h); return }
+        if last != range { visibleOutdated.insert(h) }
     }
 
     public func activeDocumentChanged(_ doc: PluginDocument?) {
@@ -513,6 +557,7 @@ public final class PluginRuntime {
             docsByHandle[h] = nil
             lastScrollSent[h] = nil
             lastVisible[h] = nil
+            visibleOutdated.remove(h)
             for i in instances.values { i.toolbars[h] = nil }
         }
     }
@@ -520,6 +565,11 @@ public final class PluginRuntime {
     public func settingsChanged(pluginID: String, key: String = "") {
         guard let inst = instances[pluginID], inst.alive else { return }
         send(ZN_EV_SETTINGS_CHANGED, doc: nil, to: [inst], key: key)
+    }
+
+    /// A `host.*` value changed: every plugin gets SETTINGS_CHANGED with its key.
+    public func hostSettingChanged(_ key: String) {
+        for id in instances.keys.sorted() { settingsChanged(pluginID: id, key: key) }
     }
 
     public func appWillTerminate() {

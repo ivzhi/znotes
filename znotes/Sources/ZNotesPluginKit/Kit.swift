@@ -142,6 +142,10 @@ func string(_ s: ZnStr) -> String {
     return String(decoding: UnsafeRawBufferPointer(start: p, count: s.len), as: UTF8.self)
 }
 
+extension String {
+    func replacingUnderscores() -> String { String(map { $0 == "_" ? "-" : $0 }) }
+}
+
 /// Calls `body` with a borrowed ZnStr of `s`.
 func withZnStr<R>(_ s: String, _ body: (ZnStr) throws -> R) rethrows -> R {
     var s = s
@@ -170,7 +174,13 @@ public struct ZNotesHost {
     let api: UnsafePointer<ZnHostApiV1>
     public let me: ZnPlugin
 
-    var table: ZnHostApiV1 { api.pointee }
+    /// An older znotes has a shorter table: the functions it does not have are nil.
+    var table: ZnHostApiV1 {
+        var t = ZnHostApiV1()
+        let size = Int(UnsafeRawPointer(api).load(as: UInt32.self))
+        withUnsafeMutableBytes(of: &t) { $0.copyMemory(from: UnsafeRawBufferPointer(start: api, count: min(size, $0.count))) }
+        return t
+    }
 
     func take(_ b: ZnBuf) -> [UInt8] {
         guard let p = b.ptr else { return [] }
@@ -194,6 +204,51 @@ public struct ZNotesHost {
         return d == 0 ? nil : ZNotesDoc(host: self, handle: d)
     }
 
+    // MARK: Languages
+
+    /// The language of the interface: `ru`, `en`, `es`, `pt-BR`… It does not change while znotes runs.
+    public var language: String { (try? settingString("host.language")) ?? "en" }
+
+    /// The translation of a built-in plugin's text from the active language plugin; nil: there is none, or this plugin
+    /// is not built into znotes. `text(_:)` asks for it itself.
+    public func translate(_ en: String) -> String? {
+        guard let translate = table.translate else { return nil }
+        var b = ZnBuf()
+        guard withZnStr(en, { translate(me, $0, &b) }) == ZnStatus(ZN_OK) else { return nil }
+        return takeString(b)
+    }
+
+    /// Chooses the text to show: `host.text(["en": "Split", "ru": "Сплит", "es": "Dividir"])`.
+    /// The order: the active language plugin (built-in plugins only), this very language, the language without its
+    /// region, English, the first text given.
+    public func text(_ texts: KeyValuePairs<String, String>) -> String {
+        if let en = Self.find("en", in: texts), let t = translate(en) { return t }
+        return Self.choose(texts, language: language)
+    }
+
+    static func choose(_ texts: KeyValuePairs<String, String>, language: String) -> String {
+        var tag = language.replacingUnderscores()
+        while true {
+            if let t = find(tag, in: texts) { return t }
+            guard let cut = tag.lastIndex(of: "-") else { break }
+            tag = String(tag[..<cut])
+        }
+        return find("en", in: texts) ?? texts.first { !$0.value.isEmpty }?.value ?? ""
+    }
+
+    private static func find(_ tag: String, in texts: KeyValuePairs<String, String>) -> String? {
+        let tag = tag.lowercased()
+        return texts.first { !$0.value.isEmpty && $0.key.replacingUnderscores().lowercased() == tag }?.value
+    }
+
+    // MARK: Commands and toolbar
+
+    /// A command whose title is already in the language of the interface (see `text(_:)`).
+    public func registerCommand(id: String, title: String, shortcut: String? = nil) throws {
+        try registerCommand(id: id, titleRu: "", titleEn: title, shortcut: shortcut)
+    }
+
+    /// A command with a Russian and an English title; in other languages the English one is shown.
     public func registerCommand(id: String, titleRu: String, titleEn: String = "", shortcut: String? = nil) throws {
         let pool = StringPool()
         var d = ZnCommandDesc()
@@ -313,7 +368,8 @@ public enum ZNotesEvent {
     case selectionChanged(ZNotesDoc)
     case didSave(ZNotesDoc)
     case activeDocChanged(ZNotesDoc?)
-    /// At most once per frame; ask `ZNotesDoc.visibleRange()`.
+    /// A scroll, a resize of the visible part or an edit that moved the visible lines. At most once per frame; ask
+    /// `ZNotesDoc.visibleRange()`.
     case scroll(ZNotesDoc)
     case panelResized(ZNotesPanel, width: Double)
     /// Shown or hidden: by the plugin, by the user, by another panel, or restored from the session.

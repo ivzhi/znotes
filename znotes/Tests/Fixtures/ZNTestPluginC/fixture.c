@@ -11,6 +11,8 @@
  *   FIX_SHORTCUT="..."     shortcut of the "upper" command (default ctrl+cmd+u)
  *   FIX_PANELS             every attached tab gets two hidden panels, "side" and "split" (right edge); deinit
  *                          destroys them
+ *   FIX_TEXTS              only two commands, "three" (ru, en, es) and "one" (a single string), and a toolbar button
+ *                          named like "three": the texts are chosen by the plugin, as docs/plugins/api.md says
  *   FIX_BAD_INIT_LOG       init calls log() with a bad string pointer (0x10): crashes at every launch (CrashGuard E2E)
  *
  * Commands: upper (uppercase every selection range, one undo step), panic, fail (ZN_ERR_PLUGIN), weird (unknown
@@ -68,6 +70,9 @@ static void logf_(const char *s) {
 /* Read by the tests via dlsym. */
 const char *fixture_log(void) { return event_log; }
 void fixture_clear_log(void) { event_log[0] = 0; }
+/* Asks visible_range in TEXT_CHANGED and SCROLL while on; the answers are logged as "<type>:<start>+<length>". */
+static bool record_ranges;
+void fixture_record_ranges(bool on) { record_ranges = on; }
 int fixture_posts_run(void) { return posts_run; }
 int fixture_posts_dropped(void) { return posts_dropped; }
 int fixture_inits(void) { return inits; }
@@ -128,10 +133,55 @@ static ZnStatus show_panel(ZnDoc doc, int kind, uint32_t edge) {
 }
 static void on_drop(void *data) { (void)data; posts_dropped++; }
 
+#ifdef FIX_TEXTS
+/* Chosen texts live as long as the plugin. */
+static char chosen[256];
+
+static ZnStr choose_text(const char *const (*texts)[2], size_t n) {
+    ZnBuf b = { NULL, 0 };
+    const char *en = "";
+    for (size_t i = 0; i < n; i++) if (!strcmp(texts[i][0], "en")) en = texts[i][1];
+    /* 1. The language plugin (built-in plugins only). An older host has no such function. */
+    if (host->struct_size >= offsetof(ZnHostApiV1, translate) + sizeof(void *)
+        && host->translate(self_handle, S(en), &b) == ZN_OK) {
+        snprintf(chosen, sizeof chosen, "%.*s", (int)b.len, (const char *)b.ptr);
+        host->buf_free(b.ptr);
+        return S(chosen);
+    }
+    /* 2. This very language, then without the region. */
+    char tag[32] = "en";
+    if (host->setting_string(self_handle, S("host.language"), &b) == ZN_OK) {
+        snprintf(tag, sizeof tag, "%.*s", (int)b.len, (const char *)b.ptr);
+        host->buf_free(b.ptr);
+    }
+    for (;;) {
+        for (size_t i = 0; i < n; i++) if (!strcmp(texts[i][0], tag)) return S(texts[i][1]);
+        char *cut = strrchr(tag, '-');
+        if (!cut) break;
+        *cut = 0;
+    }
+    /* 3. English. */
+    return S(en);
+}
+#endif
+
 static ZnStatus register_all(void) {
     ZnCommandDesc d;
     memset(&d, 0, sizeof d);
     d.struct_size = sizeof d;
+#ifdef FIX_TEXTS
+    static const char *const three[][2] = { { "ru", "Три" }, { "en", "Three" }, { "es", "Tres" } };
+    d.id = S("three"); d.title_en = choose_text(three, 3);
+    ZnStatus rc = host->register_command(self_handle, &d);
+    if (rc != ZN_OK) return rc;
+    ZnToolbarItem button;
+    memset(&button, 0, sizeof button);
+    button.id = S("button"); button.title = d.title_en; button.command_id = d.id;
+    ZnArray buttons = { &button, 1, sizeof button };
+    if ((rc = host->set_toolbar(self_handle, 0, buttons)) != ZN_OK) return rc;
+    d.id = S("one"); d.title_ru = S("Одна"); d.title_en = S("");
+    return host->register_command(self_handle, &d);
+#endif
     d.id = S("upper"); d.title_ru = S("В верхний регистр"); d.title_en = S("Uppercase"); d.shortcut = S(FIX_SHORTCUT);
     host->register_command(self_handle, &d);
     const char *others[] = { "panic", "fail", "weird", "marker", "post", "nested", "report",
@@ -178,6 +228,13 @@ static ZnStatus fx_event(void *ctx, const ZnEvent *e) {
     char buf[64];
     snprintf(buf, sizeof buf, "ev%u", e->type);
     logf_(buf);
+    if (record_ranges && (e->type == ZN_EV_TEXT_CHANGED || e->type == ZN_EV_SCROLL)) {
+        ZnRange r = { 0, 0 };
+        ZnStatus rc = host->visible_range(self_handle, e->doc, &r);
+        if (rc != ZN_OK) return rc;
+        snprintf(buf, sizeof buf, "%u:%u+%u", e->type, r.start, r.len);
+        logf_(buf);
+    }
     const char *path = getenv("FIXTURE_EVENT_LOG");
     FILE *f = path ? fopen(path, "a") : NULL;
     if (f) {

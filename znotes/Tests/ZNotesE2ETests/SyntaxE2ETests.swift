@@ -72,9 +72,9 @@ final class SyntaxE2ETests: XCTestCase {
         let app = try launch(["ZNOTES_TEST_SCRIPT": try script([
             ["op": "open", "path": other.path],
             ["op": "open", "path": file.path],
-            ["op": "language", "name": "plain"],
+            ["op": "tab-language", "name": "plain"],
             ["op": "new"],
-            ["op": "language", "name": "sql"],
+            ["op": "tab-language", "name": "sql"],
             ["op": "type", "text": "select 1"],
             ["op": "mark", "path": done],
         ])])

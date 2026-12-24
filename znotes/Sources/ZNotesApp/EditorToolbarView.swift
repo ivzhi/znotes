@@ -39,6 +39,14 @@ struct ToolbarCommand: Equatable {
                        title: L("Крупнее", "Zoom In"), group: 3, isToggle: false, scope: L("во всех вкладках", "all tabs")),
         ToolbarCommand(id: "zoomOut", action: Selector(("zoomOut:")), symbol: "textformat.size.smaller",
                        title: L("Мельче", "Zoom Out"), group: 3, isToggle: false, scope: L("во всех вкладках", "all tabs")),
+        ToolbarCommand(id: "checklist", action: Selector(("toggleChecklist:")), symbol: "checklist",
+                       title: L("Чеклист", "Checklist"), group: 4, isToggle: false, scope: nil),
+        ToolbarCommand(id: "bulleted", action: Selector(("toggleBulletedList:")), symbol: "list.bullet",
+                       title: L("Маркированный список", "Bulleted List"), group: 4, isToggle: false, scope: nil),
+        ToolbarCommand(id: "numbered", action: Selector(("toggleNumberedList:")), symbol: "list.number",
+                       title: L("Нумерованный список", "Numbered List"), group: 4, isToggle: false, scope: nil),
+        ToolbarCommand(id: "datecalc", action: Selector(("showDateCalculator:")), symbol: "calendar",
+                       title: L("Калькулятор дат", "Date Calculator"), group: 5, isToggle: false, scope: nil),
     ]
 }
 

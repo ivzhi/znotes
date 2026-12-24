@@ -144,9 +144,9 @@ final class RegexEditorTests: XCTestCase {
         let wc = makeWindow(state("a", String(repeating: "ab ", count: 25_000), replacement: "c"))
         await evaluate(wc)
         XCTAssertEqual(wc.table.numberOfRows, 10_000)
-        let status = wc.statusLabel.stringValue.replacingOccurrences(of: "\u{00A0}", with: " ")
-            .replacingOccurrences(of: "\u{202F}", with: " ")
-        XCTAssertEqual(status, L("Показаны первые 10 000 из 25 000", "Showing the first 10,000 of 25,000"))
+        // The separator depends on the region of the machine: InterfaceLanguageTests check it.
+        let (first, all) = (10_000.formatted(.number.locale(L10n.locale)), 25_000.formatted(.number.locale(L10n.locale)))
+        XCTAssertEqual(wc.statusLabel.stringValue, L("Показаны первые \(first) из \(all)", "Showing the first \(first) of \(all)"))
         XCTAssertEqual(wc.previewView.string, String(repeating: "cb ", count: 25_000))
         let storage = try XCTUnwrap(wc.testView.textStorage)
         XCTAssertNotNil(storage.attribute(.backgroundColor, at: 3 * 24_999, effectiveRange: nil), "the last match is highlighted")
@@ -259,7 +259,7 @@ final class RegexEditorTests: XCTestCase {
         wc.moveToFind(nil)
         let search = try XCTUnwrap(bar.makeSearch())
         XCTAssertEqual(search.matches(in: editor.textView.text), r.ranges)
-        bar.find(forward: true)
+        await bar.find(forward: true)?.value
         XCTAssertEqual(editor.textView.selectedRange(), r.ranges[0])
     }
 

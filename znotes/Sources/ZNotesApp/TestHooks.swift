@@ -8,8 +8,20 @@ import ZNotesPlugins
 /// Console steps: `console-toggle`, `console-new`, `console-select` (index), `console-send` (text; `\n` and `\e` expand),
 ///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
 ///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
+/// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
+///   the answer fits), `pluginState` (path).
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
-///   `language` (name), `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
+///   `tab-language` (name: a language of the text, as chosen in the status bar; none: by extension),
+///   `window-grow` (size: points added to the height of the window),
+///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
+///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+/// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
+///   answers in this process, for scripts/check-bundle-language.sh), `removePlugin` (name; the answer to the question is yes),
+///   `ui-open` (opens every window of znotes), `ui-texts` (path: every text in the windows and menus),
+///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`).
+/// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
+///   script is not run again.
+/// - `ZNOTES_TEST_PASTEBOARD=<name>`: with a script, this pasteboard is used instead of the clipboard.
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
 enum TestHooks {
@@ -54,6 +66,10 @@ enum TestHooks {
     }
 
     private static func run(_ steps: ArraySlice<Step>, _ app: AppController) {
+        endEvent(app) { perform(steps, app) }
+    }
+
+    private static func perform(_ steps: ArraySlice<Step>, _ app: AppController) {
         guard let step = steps.first else { return }
         let rest = steps.dropFirst()
         let next = { (delay: Double) in
@@ -61,6 +77,7 @@ enum TestHooks {
         }
         let chosen = step.window.flatMap { app.windowControllers.indices.contains($0) ? app.windowControllers[$0] : nil }
         guard let wc = chosen ?? app.keyWindowController ?? app.windowControllers.last else { return }
+        wc.window?.ignoresMouseEvents = true // of the person at this computer
         switch step.op {
         case "new":
             wc.newDocument(nil)
@@ -75,7 +92,9 @@ enum TestHooks {
                 guard i < chars.count else { next(0); return }
                 if let tv = wc.activeDocument?.editor?.textView {
                     if interval == 0 {
-                        tv.insertText(String(chars[i...]), replacementRange: tv.selectedRange())
+                        // With several carets or a block, as a key press: at all of them.
+                        let range = tv.hasMultiSelection ? NSRange(location: NSNotFound, length: 0) : tv.selectedRange()
+                        tv.insertText(String(chars[i...]), replacementRange: range)
                         next(0)
                         return
                     }
@@ -99,6 +118,12 @@ enum TestHooks {
                 if let n = step.name {
                     FileManager.default.createFile(atPath: n, contents: Data("\(Date().timeIntervalSince(started) * 1000)".utf8))
                 }
+            }
+            next(0.05)
+        case "replace-in-place":
+            // As an edit by a plugin: the caret stays, nothing is scrolled.
+            if let r = step.range, r.count == 2, let tv = wc.activeDocument?.editor?.textView {
+                tv.apply([TextEdit(NSRange(location: r[0], length: r[1]), step.text ?? "")], actionName: nil)
             }
             next(0.05)
         case "memory":
@@ -167,6 +192,22 @@ enum TestHooks {
                 sv.reflectScrolledClipView(sv.contentView)
             }
             next(0.1)
+        case "scroll-text":
+            // After a big change TextKit corrects its heights a moment later and moves the line away: scroll again then.
+            func scroll(_ attempts: Int) {
+                guard let doc = wc.activeDocument else { return next(0) }
+                doc.pluginScroll(to: step.range?.first ?? 0, center: false)
+                let line = doc.pluginVisibleRange()?.location
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    if attempts > 0, doc.pluginVisibleRange()?.location != line { scroll(attempts - 1) } else { next(0) }
+                }
+            }
+            scroll(10)
+        case "window-grow":
+            if let w = wc.window {
+                w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: w.frame.width, height: w.frame.height + (step.size ?? 0)), display: true)
+            }
+            next(0.05)
         case "panel-drag":
             let split = wc.sideSplit, w = CGFloat(step.size ?? 0)
             split.setPosition(split.panelFirst ? w : split.bounds.width - split.dividerThickness - w, ofDividerAt: 0)
@@ -183,7 +224,7 @@ enum TestHooks {
             item.tag = step.index ?? 4
             app.setIndentStyle(item)
             next(0.05)
-        case "language":
+        case "tab-language":
             // Same code path as the status bar menu; `name` is a `LanguageChoice` token, none: by extension.
             let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             item.representedObject = step.name
@@ -204,6 +245,61 @@ enum TestHooks {
         case "enablePlugin", "disablePlugin":
             if let id = step.name { app.plugins?.setEnabled(id, step.op == "enablePlugin", in: wc.window) }
             next(0.05)
+        case "removePlugin":
+            if let id = step.name { app.plugins?.uninstall(id) }
+            next(0.05)
+        case "ui-open":
+            UITexts.openEverything(app, wc)
+            next(1) // the preview of the encodings is computed in the background
+        case "ui-texts":
+            if let p = step.path, let data = try? JSONSerialization.data(withJSONObject: UITexts.all(), options: [.prettyPrinted, .sortedKeys]) {
+                FileManager.default.createFile(atPath: p, contents: data)
+            }
+            if let w = wc.window, let sheet = w.attachedSheet { w.endSheet(sheet) } // znotes does not quit with a sheet
+            next(0)
+        case "file-panel":
+            // Chooses the file like a person does: the panel is the real one of "Open…" or "Save As…".
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            if step.name == "save" { wc.saveDocumentAs(nil) } else { app.openDocument(nil) }
+            let url = URL(fileURLWithPath: step.path ?? "")
+            var panel: NSWindow?
+            waitUntil(timeout: 10, app: app, what: "a file panel") {
+                panel = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.responds(to: NSSelectorFromString("directoryURL")) }
+                return panel != nil
+            } done: {
+                guard let panel else { return next(0) }
+                // Another process draws the usual panel: it can only be cancelled from here.
+                guard !(panel is NSSavePanel) else { panel.perform(NSSelectorFromString("cancel:"), with: nil); return next(1) }
+                panel.setValue(step.name == "save" ? url.deletingLastPathComponent() : url, forKey: "directoryURL")
+                if step.name == "save" { panel.setValue(url.lastPathComponent, forKey: "nameFieldStringValue") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if let p = step.text, let data = try? JSONSerialization.data(withJSONObject: UITexts.of(panel), options: [.prettyPrinted, .sortedKeys]) {
+                        FileManager.default.createFile(atPath: p, contents: data)
+                    }
+                    panel.perform(NSSelectorFromString("ok:"), with: nil)
+                    next(1)
+                }
+            }
+        case "press":
+            if let n = step.name, let w = wc.window {
+                // A key without modifiers is not a shortcut.
+                let (chars, mods) = Shortcut(parsing: n).map(PluginHost.keyEquivalent) ?? (n == "return" ? "\r" : n, [])
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: w.windowNumber, context: nil, characters: chars,
+                                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 0) {
+                        // The app is not active in tests and drops keys: do what it does for the key window.
+                        if type == .keyDown, mods.contains(.command) {
+                            let restore = aimMenus(at: w)
+                            let taken = w.performKeyEquivalent(with: e)
+                            restore()
+                            if taken { continue }
+                        }
+                        w.sendEvent(e)
+                    }
+                }
+            }
+            next(0.1)
         case "key":
             // name: shortcut like "ctrl+cmd+u", delivered as a key equivalent to the window (menu route)
             if let n = step.name, let sc = Shortcut(parsing: n), let w = wc.window {
@@ -216,10 +312,48 @@ enum TestHooks {
             }
             next(0.05)
         case "pluginCommand":
-            // name: "<plugin id>/<command id>", like a menu click
-            if let n = step.name, let slash = n.lastIndex(of: "/"), let doc = wc.activeDocument {
-                _ = app.plugins?.runtime.runCommand(pluginID: String(n[..<slash]), commandID: String(n[n.index(after: slash)...]), doc: doc)
+            // name: "<plugin id>/<command id>", like a menu click; text: appended to the id after ":"
+            runPluginCommand(step.name, argument: step.text, app, wc)
+            next(0.05)
+        case "pluginUntil":
+            // A plugin's test command that writes its answer into the file `path` (its argument: "<path>[\n<text>]"),
+            // repeated until the answer contains `pattern`.
+            let file = step.path ?? "", want = step.pattern ?? ""
+            var asked = false, last = "none"
+            waitUntil(timeout: step.timeout ?? 10, app: app,
+                      what: "\(want) from \(step.name ?? "") \(step.text ?? ""), last answer: \(last.prefix(500))") {
+                if asked, let answer = FileManager.default.contents(atPath: file) {
+                    last = String(decoding: answer, as: UTF8.self)
+                    if want.isEmpty || last.contains(want) { return true }
+                    asked = false
+                }
+                if !asked {
+                    try? FileManager.default.removeItem(atPath: file)
+                    runPluginCommand(step.name, argument: file + (step.text.map { "\n" + $0 } ?? ""), app, wc)
+                    asked = true
+                }
+                return false
+            } done: { next(0) }
+        case "attachPlugin":
+            // name: plugin id; "Enable for This Tab"
+            if let id = step.name, let doc = wc.activeDocument {
+                app.plugins?.runtime.setManuallyAttached(id, doc, app.plugins?.runtime.tabStates[doc.id]?[id]?.attached != true)
             }
+            next(0.05)
+        case "toolbarClick":
+            wc.pluginToolbar.button(step.name ?? "")?.performClick(nil)
+            next(0.05)
+        case "reload":
+            // The file gets new contents (text); the answer "Reload" to "changed on disk".
+            if let doc = wc.activeDocument, let url = doc.fileURL {
+                try? Data((step.text ?? "").utf8).write(to: url)
+                app.reload(doc, in: wc, encoding: doc.encoding, confirm: false)
+            }
+            next(0.05)
+        case "theme":
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.tag = step.index ?? 0
+            app.setTheme(item)
             next(0.05)
         case "pluginSettings":
             // name: plugin id, text: JSON object
@@ -230,6 +364,30 @@ enum TestHooks {
             next(0.05)
         case "pluginState":
             if let p = step.path { writePluginState(app, wc, to: p) }
+            next(0)
+        case "language":
+            if let n = step.name {
+                app.showSettings(nil)
+                if let popUp = app.settingsWindow?.languagePopUp,
+                   let i = popUp.itemArray.firstIndex(where: { $0.representedObject as? String == n }) {
+                    popUp.selectItem(at: i)
+                    popUp.sendAction(popUp.action, to: popUp.target)
+                }
+            }
+            next(0.05)
+        case "system-texts":
+            if let p = step.path {
+                let missing = URL(fileURLWithPath: "/nonexistent/file")
+                var texts: [String: Any] = ["language": L10n.language.code, "applied": InterfaceLanguage.applied,
+                                            "open": NSOpenPanel().prompt ?? "", "save": NSSavePanel.make().prompt ?? "",
+                                            // The class that draws the panel here does not inherit from NSSavePanel.
+                                            "panelInProcess": !(NSSavePanel.make() as AnyObject).isKind(of: NSSavePanel.self),
+                                            "undo": UndoManager().undoMenuItemTitle]
+                do { _ = try Data(contentsOf: missing) } catch { texts["error"] = error.localizedDescription }
+                if let data = try? JSONSerialization.data(withJSONObject: texts, options: [.prettyPrinted, .sortedKeys]) {
+                    FileManager.default.createFile(atPath: p, contents: data)
+                }
+            }
             next(0)
         case "quit":
             NSApp.terminate(nil)
@@ -329,6 +487,57 @@ enum TestHooks {
         }
     }
 
+    /// A step stands for an action of the user, which is an event. AppKit closes the undo group of an event only when it
+    /// handles the next one, and steps are not events: without this, ⌘Z would take back several steps or one, depending
+    /// on whether the window server happened to send something in between.
+    private static func endEvent(_ app: AppController, tries: Int = 200, done: @escaping () -> Void) {
+        let open = app.windowControllers.flatMap(\.documents).contains { $0.undoManager.groupingLevel > 0 }
+        guard open, tries > 0 else {
+            if open { NSLog("znotes test: the undo group of the last step is still open, the next step joins it") }
+            done()
+            return
+        }
+        // The manager cannot be told to close the group: it remembers that the event has one.
+        if let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
+            NSApp.postEvent(event, atStart: false)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { endEvent(app, tries: tries - 1, done: done) }
+    }
+
+    /// The app and its web views use the pasteboard named in `ZNOTES_TEST_PASTEBOARD` instead of the clipboard, which
+    /// belongs to the whole machine: the user or another run of the tests would change it in the middle of a test.
+    /// Called before the first window: an editor remembers its pasteboard when it is made.
+    static func redirectPasteboard() {
+        guard scriptPath != nil, env["ZNOTES_TEST_PASTEBOARD"] != nil else { return }
+        // WebKit asks for the clipboard by name.
+        for (original, replacement) in [(#selector(getter: NSPasteboard.general), #selector(NSPasteboard.znTestGeneral)),
+                                        (#selector(NSPasteboard.init(name:)), #selector(NSPasteboard.znTestNamed(_:)))] {
+            guard let a = class_getClassMethod(NSPasteboard.self, original),
+                  let b = class_getClassMethod(NSPasteboard.self, replacement) else { fatalError("no \(original)") }
+            method_exchangeImplementations(a, b)
+        }
+    }
+
+    /// Menu items without a target look for it from the key window, and an inactive app has none. Until the returned
+    /// function is called they have the target they would find if `w` were the key window.
+    private static func aimMenus(at w: NSWindow) -> () -> Void {
+        var chain: [NSObject] = []
+        var next: NSResponder? = w.firstResponder
+        while let r = next { chain.append(r); next = r.nextResponder }
+        chain += [w, w.delegate as? NSObject, NSApp, NSApp.delegate as? NSObject].compactMap { $0 }
+        func items(_ m: NSMenu) -> [NSMenuItem] { m.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+        let aimed = ((w as? MainWindow)?.menuBar?.menus ?? []).flatMap(items).filter { $0.target == nil && $0.action != nil }
+        for i in aimed { i.target = chain.first { $0.responds(to: i.action!) } }
+        return { aimed.forEach { $0.target = nil } }
+    }
+
+    private static func runPluginCommand(_ name: String?, argument: String?, _ app: AppController, _ wc: MainWindowController) {
+        guard let name, let slash = name.lastIndex(of: "/"), let doc = wc.activeDocument else { return }
+        let command = String(name[name.index(after: slash)...]) + (argument.map { ":" + $0 } ?? "")
+        _ = app.plugins?.runtime.runCommand(pluginID: String(name[..<slash]), commandID: command, doc: doc)
+    }
+
     /// Renders the window contents (in-window menu, tabs, editor, status bar) to a PNG. Needs no screen-recording permission.
     static func snapshot(_ view: NSView, to path: String) {
         view.layoutSubtreeIfNeeded()
@@ -391,10 +600,16 @@ enum TestHooks {
     /// Plugins, their menu and toolbar as the user sees them, and the active tab's text.
     static func writePluginState(_ app: AppController, _ wc: MainWindowController, to path: String) {
         guard let host = app.plugins else { return }
+        host.refreshLanguages() // as opening the manager does
         let rt = host.runtime
         let plugins: [[String: Any]] = rt.store.records.map { r in
             var d: [String: Any] = ["id": r.id, "enabled": r.enabled, "loaded": rt.instances[r.id]?.alive == true]
-            if let reason = r.disabledReason { d["disabledReason"] = reason }
+            if let reason = r.disabledReason(in: rt.language) { d["disabledReason"] = reason }
+            if let language = r.language {
+                d["language"] = language
+                d["status"] = host.languageStatusText(r)
+                d["details"] = host.languageDetails(r)
+            }
             if let e = rt.loadErrors[r.id] { d["loadError"] = e }
             d["conflicts"] = rt.commands.conflicts(of: r.id).map { "\($0.command.id):\($0.owner)" }
             return d
@@ -408,19 +623,35 @@ enum TestHooks {
             }
         }
         let menu = wc.menuBar.menus.first { $0.identifier == MenuBuilder.pluginsMenuID }.map(items) ?? []
-        let toolbar = wc.pluginToolbar.items.map { ["id": $0.id, "title": $0.title, "plugin": $0.pluginID] }
+        let toolbar = wc.pluginToolbar.items.map {
+            ["id": $0.id, "title": $0.title, "plugin": $0.pluginID, "enabled": $0.isEnabled,
+             "on": wc.pluginToolbar.button($0.id)?.state == .on] as [String: Any]
+        }
         var json: [String: Any] = ["plugins": plugins, "menu": menu, "toolbar": toolbar, "notifications": host.notifications,
-                                   "toolbarVisible": wc.rootView.pluginToolbarHeight > 0]
+                                   "toolbarVisible": wc.rootView.pluginToolbarHeight > 0,
+                                   "tabsReadFromDisk": wc.documents.filter { !$0.needsLoadFromDisk }.count]
+        json["focus"] = wc.window?.firstResponder.map { String(describing: type(of: $0)) }
         if let doc = wc.activeDocument {
             json["text"] = doc.text
+            json["dirty"] = doc.isDirty
+            json["selection"] = [doc.editor?.textView.selectedRange().location ?? 0, doc.editor?.textView.selectedRange().length ?? 0]
             json["revision"] = doc.revision
             json["canUndo"] = doc.undoManager.canUndo
             if let r = doc.pluginVisibleRange() { json["visibleRange"] = [r.location, r.length] }
         }
         json["panel"] = wc.panelDump()
+        json["languages"] = InterfaceLanguage.available.map { [$0.code, InterfaceLanguage.name($0)] }
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             FileManager.default.createFile(atPath: path, contents: data)
         }
+    }
+
+    /// The text laid out for the screen. A lookup by height (`pluginVisibleRange`) may name another place in a big text:
+    /// TextKit corrects its estimates after the text is drawn, and does not move it.
+    private static func drawnRange(_ tv: NSTextView) -> [Int]? {
+        guard let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager,
+              let r = tlm.textViewportLayoutController.viewportRange else { return nil }
+        return [r.location, r.endLocation].map { tcm.offset(from: tcm.documentRange.location, to: $0) }
     }
 
     /// Caret and scroll position of the active tab, without its text: `dump` is slow for a 50 MB file.
@@ -431,6 +662,7 @@ enum TestHooks {
         let json: [String: Any] = [
             "length": tv.text.length, "selection": [sel.location, sel.length], "before": tv.text.substring(with: around),
             "scrollY": editor.scrollView.contentView.bounds.minY, "height": tv.frame.height, "width": tv.frame.width,
+            "drawn": drawnRange(tv) ?? [],
             "caretY": tv.caretRect(at: sel.location).map { Double($0.minY) } ?? -1,
             "caretVisible": tv.caretRect(at: sel.location).map { tv.visibleRect.contains(NSPoint(x: tv.visibleRect.minX, y: $0.midY)) } ?? false,
         ]
@@ -446,7 +678,7 @@ enum TestHooks {
 
     /// Polls a condition every 50 ms. On timeout writes the dump (next to the script) and exits with code 3.
     /// `progress` is asked before each check; true starts the timeout anew.
-    private static func waitUntil(timeout: Double, app: AppController, what: String, progress: @escaping () -> Bool = { false },
+    private static func waitUntil(timeout: Double, app: AppController, what: @escaping @autoclosure () -> String, progress: @escaping () -> Bool = { false },
                                   condition: @escaping () -> Bool,
                                   done: @escaping () -> Void) {
         var deadline = Date().addingTimeInterval(timeout)
@@ -454,7 +686,7 @@ enum TestHooks {
             if progress() { deadline = Date().addingTimeInterval(timeout) }
             if condition() { done(); return }
             if Date() > deadline {
-                NSLog("znotes test: timed out waiting for \(what)")
+                NSLog("znotes test: timed out waiting for \(what())")
                 if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
                 exit(3)
             }
@@ -494,6 +726,7 @@ enum TestHooks {
                             "panel": wc.panelDump()])
         }
         var json: [String: Any] = ["windows": windows, "alerts": Alerts.shown, "alive": true,
+                                   "language": L10n.language.code, "languageSetting": app.settings.language,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }
         MainLatency.write(to: &json)
@@ -501,7 +734,7 @@ enum TestHooks {
         if let rt = app.plugins?.runtime {
             json["plugins"] = rt.store.records.map { r -> [String: Any] in
                 var d: [String: Any] = ["id": r.id, "enabled": r.enabled, "loaded": rt.instances[r.id]?.alive == true]
-                if let reason = r.disabledReason { d["disabledReason"] = reason }
+                if let reason = r.disabledReason(in: rt.language) { d["disabledReason"] = reason }
                 return d
             }
         }
@@ -519,6 +752,15 @@ enum TestHooks {
         guard let path = dumpPath else { return }
         writeDump(app, to: path)
         exit(0)
+    }
+}
+
+private extension NSPasteboard {
+    // Both are called instead of the original methods, whose names then lead here.
+    @objc class func znTestGeneral() -> NSPasteboard { NSPasteboard(name: .general) }
+    @objc class func znTestNamed(_ name: NSPasteboard.Name) -> NSPasteboard {
+        // The original method.
+        znTestNamed(name == .general ? NSPasteboard.Name(TestHooks.env["ZNOTES_TEST_PASTEBOARD"] ?? "") : name)
     }
 }
 

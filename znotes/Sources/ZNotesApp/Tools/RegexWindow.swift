@@ -280,7 +280,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
     private static func number(_ n: Int) -> String {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        f.locale = Locale(identifier: L10n.isRussian ? "ru_RU" : "en_US")
+        f.locale = L10n.locale
         return f.string(from: NSNumber(value: n)) ?? "\(n)"
     }
 
@@ -309,10 +309,9 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
         case .unsupported: reason = L("Эта конструкция не поддерживается.", "This construct is not supported.")
         case .syntax: reason = L("Синтаксическая ошибка.", "Syntax error.")
         }
-        let place = d.line > 1
-            ? L("строка \(d.line), позиция \(d.column)", "line \(d.line), column \(d.column)")
-            : L("позиция \(d.column)", "position \(d.column)")
-        return "⚠︎ " + reason + " (" + place + ")"
+        return d.line > 1
+            ? L("⚠︎ \(reason) (строка \(d.line), позиция \(d.column))", "⚠︎ \(reason) (line \(d.line), column \(d.column))")
+            : L("⚠︎ \(reason) (позиция \(d.column))", "⚠︎ \(reason) (position \(d.column))")
     }
 
     private func highlightMatches(_ ranges: [NSRange]) {

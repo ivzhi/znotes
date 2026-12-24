@@ -157,11 +157,11 @@ final class KeyRouteTests: XCTestCase {
     }
 
     func testMenuEquivalentsInTerminalNeedCommand() {
-        XCTAssertTrue(KeyRoute.menuMayHandleEquivalent(modifiers: [.command], focusInTerminal: true))
-        XCTAssertTrue(KeyRoute.menuMayHandleEquivalent(modifiers: [.command, .shift], focusInTerminal: true))
-        XCTAssertFalse(KeyRoute.menuMayHandleEquivalent(modifiers: [.control], focusInTerminal: true), "⌃Tab and plugin ⌃-shortcuts")
-        XCTAssertFalse(KeyRoute.menuMayHandleEquivalent(modifiers: [], focusInTerminal: true))
-        XCTAssertTrue(KeyRoute.menuMayHandleEquivalent(modifiers: [.control], focusInTerminal: false))
+        XCTAssertTrue(KeyRoute.menuMayHandleEquivalent(keyCode: 0, modifiers: [.command], focusInTerminal: true))
+        XCTAssertTrue(KeyRoute.menuMayHandleEquivalent(keyCode: 0, modifiers: [.command, .shift], focusInTerminal: true))
+        XCTAssertFalse(KeyRoute.menuMayHandleEquivalent(keyCode: 0, modifiers: [.control], focusInTerminal: true), "⌃Tab and plugin ⌃-shortcuts")
+        XCTAssertFalse(KeyRoute.menuMayHandleEquivalent(keyCode: 0, modifiers: [], focusInTerminal: true))
+        XCTAssertTrue(KeyRoute.menuMayHandleEquivalent(keyCode: 0, modifiers: [.control], focusInTerminal: false))
     }
 }
 
@@ -183,6 +183,14 @@ final class TerminalSettingsTests: XCTestCase {
         XCTAssertNil(d.shell)
         XCTAssertEqual(d.scrollbackLines, 5000)
         XCTAssertFalse(d.optionAsMeta)
+        XCTAssertFalse(d.allowClipboardWrite)
+    }
+
+    func testClipboardWriteKey() {
+        XCTAssertFalse(TerminalSettings(json: ["allowClipboardWrite": "yes"]).allowClipboardWrite)
+        let on = TerminalSettings(json: ["allowClipboardWrite": true])
+        XCTAssertTrue(on.allowClipboardWrite)
+        XCTAssertEqual(TerminalSettings(json: on.json), on)
     }
 
     func testWrongTypeOfOneKeyOnlyResetsThatKey() {

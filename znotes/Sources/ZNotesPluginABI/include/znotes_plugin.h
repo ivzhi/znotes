@@ -125,8 +125,8 @@ typedef struct ZnCommandDesc {
     uint32_t struct_size;
     uint32_t flags;    /* reserved, 0 */
     ZnStr id;          /* unique within the plugin, e.g. "uppercase" */
-    ZnStr title_ru;
-    ZnStr title_en;    /* may be empty: title_ru is used */
+    ZnStr title_ru;    /* may be empty: title_en is used for every language */
+    ZnStr title_en;    /* may be empty: title_ru is used for every language */
     ZnStr shortcut;    /* e.g. "ctrl+cmd+u", "cmd+shift+k"; empty = none */
 } ZnCommandDesc;
 
@@ -215,7 +215,8 @@ typedef enum ZnEventType {
     ZN_EV_SELECTION_CHANGED = 4, /* doc; coalesced to one per runloop turn */
     ZN_EV_DID_SAVE = 5,          /* doc */
     ZN_EV_ACTIVE_DOC_CHANGED = 6,/* doc (0 when no tab is active) */
-    ZN_EV_SCROLL = 7,            /* doc; the visible part moved or changed size; at most once per frame */
+    ZN_EV_SCROLL = 7,            /* doc; a scroll, a resize of the visible part, or other lines visible without a
+                                  * scroll (after an edit); at most once per frame */
     ZN_EV_SETTINGS_CHANGED = 8,  /* key (empty = several) */
     ZN_EV_PANEL_RESIZED = 9,     /* doc, panel, value */
     ZN_EV_PANEL_VISIBILITY = 10, /* doc, panel, value (0/1) */
@@ -249,7 +250,9 @@ typedef struct ZnHostApiV1 {
     void (*log)(ZnPlugin self, uint32_t level, ZnStr msg);
     /* Disables the plugin after the current call returns (deinit is called) and shows `msg` to the user. */
     void (*report_error)(ZnPlugin self, ZnStr msg);
-    /* Runs fn(data) on the main thread. If the plugin is disabled first, drop_fn(data) runs instead (may be NULL). */
+    /* Runs fn(data) on the main thread. If the plugin is disabled first, drop_fn(data) runs instead (may be NULL).
+     * If it is disabled already, drop_fn(data) runs inside this call, on the calling thread, and the result is
+     * ZN_ERR_STALE: do not release `data` again. After any other error drop_fn is not called. */
     ZnStatus (*post_to_main)(ZnPlugin self, void (*fn)(void *data), void *data, void (*drop_fn)(void *data));
     bool (*has_capability)(ZnStr name);
     void (*buf_free)(void *ptr);
@@ -275,7 +278,8 @@ typedef struct ZnHostApiV1 {
     ZnStatus (*set_toolbar)(ZnPlugin self, ZnDoc doc, ZnArray items);
     ZnStatus (*set_toolbar_item_state)(ZnPlugin self, ZnDoc doc, ZnStr item_id, uint32_t state);
 
-    /* Scrolling. */
+    /* Scrolling. During ZN_EV_TEXT_CHANGED the new text is not laid out yet: visible_range is still the range before
+     * the edit, or one in between after several edits. If the edit changed the range, ZN_EV_SCROLL follows. */
     ZnStatus (*visible_range)(ZnPlugin self, ZnDoc doc, ZnRange *out);
     ZnStatus (*scroll_to)(ZnPlugin self, ZnDoc doc, uint32_t offset, uint32_t align /* 0 top, 1 center */);
 
@@ -295,6 +299,11 @@ typedef struct ZnHostApiV1 {
     ZnStatus (*setting_int)(ZnPlugin self, ZnStr key, int64_t *out);
     ZnStatus (*setting_double)(ZnPlugin self, ZnStr key, double *out);
     ZnStatus (*setting_string)(ZnPlugin self, ZnStr key, ZnBuf *out);
+
+    /* Added without a new draft revision: check that struct_size covers it.
+     * The text of a built-in plugin, given in English, in the interface language (from the active language plugin).
+     * ZN_ERR_NOT_FOUND: no translation, or the plugin is not built in; use your own. See api.md, "Languages". */
+    ZnStatus (*translate)(ZnPlugin self, ZnStr en, ZnBuf *out);
 } ZnHostApiV1;
 
 /* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */

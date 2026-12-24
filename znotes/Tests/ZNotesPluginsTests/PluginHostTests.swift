@@ -19,7 +19,7 @@ final class PluginHostTests: PluginTestCase {
         let before = PluginLoader.dlopenCount
         XCTAssertThrowsError(try runtime.enable("dev.znotes.fixture")) { e in
             XCTAssertEqual(e as? PluginError, .incompatibleAPI(plugin: 2, host: 1))
-            XCTAssertTrue((e as! PluginError).message(russian: true).contains("требует API v2"))
+            XCTAssertTrue((e as! PluginError).message.text(in: .russian).contains("требует API v2"))
         }
         XCTAssertEqual(PluginLoader.dlopenCount, before, "dlopen must not be called")
         XCTAssertNotNil(runtime.loadErrors["dev.znotes.fixture"])
@@ -39,7 +39,7 @@ final class PluginHostTests: PluginTestCase {
             XCTAssertThrowsError(try runtime.enable(id), "\(defines)") { XCTAssertEqual($0 as? PluginError, expected) }
             XCTAssertNil(runtime.instances[id].flatMap { $0.alive ? $0 : nil })
         }
-        XCTAssertTrue(PluginError.draftRevisionMismatch(plugin: 999, host: 1).message(russian: true).contains("пересоберите"))
+        XCTAssertTrue(PluginError.draftRevisionMismatch(plugin: 999, host: 1).message.text(in: .russian).contains("пересоберите"))
     }
 
     func testShorterAndLongerPluginTablesLoad() throws {
@@ -365,6 +365,31 @@ final class PluginHostTests: PluginTestCase {
         ui.settings[inst.id] = ["width": .number(-9.2e18)]
         XCTAssertEqual(znstr("width") { host.setting_int!(inst.handle, $0, &n) }, ZnStatus(ZN_OK))
         XCTAssertEqual(n, Int64(-9.2e18))
+    }
+
+    /// The capability "host.settings": what znotes knows, under keys a manifest cannot declare.
+    func testHostSettings() throws {
+        let (inst, _) = try enableFixture()
+        XCTAssertTrue(znstr("host.settings") { host.has_capability!($0) })
+        var size = 0.0
+        ui.fontSize = 17.5
+        XCTAssertEqual(znstr("host.editor_font_size") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_OK))
+        XCTAssertEqual(size, 17.5)
+        func string(_ key: String) -> String? {
+            var b = ZnBuf()
+            guard znstr(key, { host.setting_string!(inst.handle, $0, &b) }) == ZnStatus(ZN_OK) else { return nil }
+            defer { host.buf_free!(b.ptr) }
+            return String(decoding: UnsafeBufferPointer(start: b.ptr, count: b.len), as: UTF8.self)
+        }
+        XCTAssertTrue(["ru", "en"].contains(string("host.language")))
+        let dir = root.appendingPathComponent("support/plugin-data/\(inst.id)").path
+        XCTAssertEqual(string("host.data_dir"), dir)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir), "znotes makes the folder")
+        // Another type, an unknown key.
+        var flag = false
+        XCTAssertEqual(znstr("host.editor_font_size") { host.setting_bool!(inst.handle, $0, &flag) }, ZnStatus(ZN_ERR_INVALID_ARG))
+        XCTAssertEqual(znstr("host.nope") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_ERR_NOT_FOUND))
+        XCTAssertNil(string("host.nope"))
     }
 
     // MARK: Activation

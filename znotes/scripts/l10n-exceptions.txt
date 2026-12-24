@@ -1,0 +1,39 @@
+# Texts that deliberately bypass L (scripts/l10n.py): file | text | reason. `*` as the file or the text matches any.
+# An entry nothing uses is an error.
+* | OK | the same in every language
+Sources/ZNotesApp/Editor/FindBar.swift | Aa | a sign, not a word; the tooltip explains it
+Sources/ZNotesApp/Menus.swift | znotes | name of the app
+Sources/ZNotesCore/MojibakeRepair.swift | АЕЁИОУЫЭЮЯ | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | оеаинтсрвл | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | а | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | я | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | ё | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | А | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | Я | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | Ё | letters to recognise Russian text by
+Sources/ZNotesPlugins/PluginRuntime.swift | LText | the runtime's own L, in the language of the runtime
+Sources/ZNotesPlugins/PluginRuntime.swift | L10n.text | the runtime's own L, in the language of the runtime
+Sources/ZNotesApp/TestHooks.swift | * | only for tests
+Sources/ZNotesApp/UITexts.swift | * | only for tests
+Sources/ZNotesApp/TypingBench.swift | * | only for measurements
+Sources/ZNotesApp/Menus+Transforms.swift | Base64 | name of a format
+Sources/ZNotesApp/Menus.swift | Tab | name of a key
+Sources/ZNotesApp/Plugins/PluginHost.swift | id: {0} | key of plugin.json
+Sources/ZNotesApp/Plugins/PluginManagerWindow.swift | id: {0} | key of plugin.json
+Sources/ZNotesCore/AtomicFile.swift | open {0} | system call
+Sources/ZNotesCore/AtomicFile.swift | readlink {0} | system call
+Sources/ZNotesCore/AtomicFile.swift | resolve {0} | name of an operation, as system calls
+Sources/ZNotesCore/AtomicFile.swift | AtomicFile | error domain
+Sources/ZNotesCore/Editing/AutoIndent.swift | Python | name of a language
+Sources/ZNotesCore/Syntax/Languages.swift | * | names, keywords and file extensions of programming languages
+Sources/ZNotesCore/Terminal/ExternalTerminals.swift | * | names and paths of apps
+Sources/ZNotesCore/TextCodec.swift | Windows-1251 | name of an encoding
+Sources/ZNotesCore/TextCodec.swift | Windows-1252 | name of an encoding
+Sources/ZNotesCore/TextCodec.swift | Mac Cyrillic | name of an encoding
+Sources/ZNotesPlugins/HostTable.swift | <invalid UTF-8> | log
+Sources/ZNotesPlugins/HostTable.swift | [plugin {0}] {1}: {2}\n | log
+Sources/ZNotesPlugins/PluginLoader.swift | ' not valid for use in process: | words of a macOS error
+Sources/ZNotesPlugins/PluginLoader.swift | code signature not valid for use in process: | words of a macOS error
+Sources/ZNotesPlugins/PluginStore.swift | Contents/Resources/Plugins | path
+Sources/ZNotesApp/AppRestart.swift | /bin/cat >/dev/null; exec "$@" | shell command
+Sources/ZNotesApp/ProcessLanguage.swift | AppleLanguages | key of the macOS settings

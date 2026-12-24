@@ -86,6 +86,7 @@ fn rust_layout_matches_c() {
         ("ZnHostApiV1.panel_create", offset_of!(ZnHostApiV1, panel_create)),
         ("ZnHostApiV1.set_decorations", offset_of!(ZnHostApiV1, set_decorations)),
         ("ZnHostApiV1.setting_string", offset_of!(ZnHostApiV1, setting_string)),
+        ("ZnHostApiV1.translate", offset_of!(ZnHostApiV1, translate)),
         ("ZnPluginApiV1", size_of::<ZnPluginApiV1>()),
         ("ZnPluginApiV1.ctx", offset_of!(ZnPluginApiV1, ctx)),
         ("ZnPluginApiV1.on_command", offset_of!(ZnPluginApiV1, on_command)),

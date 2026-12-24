@@ -57,6 +57,11 @@ NOREPLY = re.compile(r"(?:no-?reply@.+|.+@users\.noreply\.github\.com)", re.IGNO
 LOCAL_HOST = re.compile(r"(?<![\w-])-*\w[\w-]*\.local(?![\w-]|\.\w)", re.IGNORECASE)
 PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 
+# The copyright line of highlight.js, which its license requires to keep: the sha256 of the line and the files that have
+# it. Private words are allowed in this very line only; every other rule applies to it as well.
+LICENSE_LINE = "8f5647a75bff24fba279394a1911a5b05e7094a367052d72b6604f7c218f8aa0"
+LICENSE_FILES = {"znotes/plugins/markdown/assets/highlight.LICENSE", "znotes/THIRD_PARTY_LICENSES.txt"}
+
 
 class CheckFailed(Exception):
     pass
@@ -166,6 +171,14 @@ def term_patterns(raw: str) -> list:
     return patterns
 
 
+def in_license_line(unit: Unit, text: str, match) -> bool:
+    if unit.kind != "file" or unit.path not in LICENSE_FILES:
+        return False
+    start, end = text.rfind("\n", 0, match.start()) + 1, text.find("\n", match.start())
+    line = text[start : end if end >= 0 else len(text)]
+    return match.end() <= start + len(line) and hashlib.sha256(line.encode("utf-8", "replace")).hexdigest() == LICENSE_LINE
+
+
 def personal_data(unit: Unit, terms: list) -> set:
     """(line, rule) pairs."""
     text = unicodedata.normalize("NFC", unit.text)
@@ -192,7 +205,8 @@ def personal_data(unit: Unit, terms: list) -> set:
                 found.add((n, "email"))
     for pattern in terms:
         for m in pattern.finditer(text):
-            add(m, "private-term")
+            if not in_license_line(unit, text, m):
+                add(m, "private-term")
     return found
 
 

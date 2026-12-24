@@ -138,7 +138,7 @@ enum MenuBuilder {
         m.addItem(.separator())
         m.addItem(item(L("Закрыть вкладку", "Close Tab"), "closeTab:", "w"))
         m.addItem(item(L("Закрыть окно", "Close Window"), "closeWindow:", "w", [.command, .shift]))
-        m.addItem(item(L("Выход", "Quit"), "terminate:", "q"))
+        m.addItem(item(L("Выход", "Quit", context: "menu"), "terminate:", "q"))
         return m
     }
 
@@ -146,7 +146,9 @@ enum MenuBuilder {
         submenu(title, TextEncoding.allCases.enumerated().map { i, e in item(e.displayName, action, tag: i) })
     }
 
-    static func editMenu() -> NSMenu {
+    /// `lists`: with the List submenu. The system menu bar goes without it, so its shortcuts cannot change the
+    /// document while a terminal has the focus.
+    static func editMenu(lists: Bool = true) -> NSMenu {
         let m = NSMenu(title: L("Правка", "Edit"))
         m.addItem(item(L("Отменить", "Undo"), "undo:", "z"))
         m.addItem(item(L("Повторить", "Redo"), "redo:", "z", [.command, .shift]))
@@ -169,6 +171,7 @@ enum MenuBuilder {
             item(L("Каждое Слово С Заглавной", "Title Case"), "makeTitleCase:", "u", [.command, .control]),
             item(L("иНВЕРСИЯ рЕГИСТРА", "iNVERT cASE"), "invertCase:", "u", [.command, .control, .shift]),
         ]))
+        if lists { m.addItem(listMenuItem()) }
         m.addItem(transformsMenu())
         m.addItem(fixEncodingMenuItem())
         return m
@@ -183,6 +186,7 @@ enum MenuBuilder {
         m.addItem(item(L("Заменить все", "Replace All"), "replaceAllMatches:", "g", [.command, .option]))
         m.addItem(item(L("Искать выделенное", "Use Selection for Find"), "useSelectionForFind:", "e"))
         m.addItem(regexEditorItem())
+        m.addItem(dateCalculatorItem())
         m.addItem(.separator())
         m.addItem(item(L("Перейти к строке…", "Go to Line…"), "goToLine:", "l"))
         return m
@@ -286,7 +290,7 @@ enum MenuBuilder {
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let edit = editMenu()
+        let edit = editMenu(lists: false)
         editItem.submenu = edit
         main.addItem(editItem)
 
@@ -339,6 +343,7 @@ enum MenuBuilder {
         switch i.keyEquivalent {
         case "\t": s += "Tab"
         case "\u{8}": s += "⌫"
+        case "\r": s += "↩"
         case Keys.up: s += "↑"
         case Keys.down: s += "↓"
         default: s += i.keyEquivalent.uppercased()

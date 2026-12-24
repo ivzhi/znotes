@@ -123,6 +123,9 @@ final class CrashGuardE2ETests: XCTestCase {
         let after = try relaunch()
         assertDisabledAfterCrash(plugins(after)[a])
         XCTAssertTrue((after["alerts"] as? [String])?.contains("pluginCrashed") == true, "the user is told: \(after["alerts"] ?? "")")
+        // AC-23: the saved reason follows the language of the next launch.
+        XCTAssertEqual(try launch([["op": "dump", "path": path("en.json")]], env: ["ZNOTES_LANG": "en"]), .exit)
+        XCTAssertEqual(plugins(try json("en.json"))[a]?["disabledReason"] as? String, "znotes crashed while this plugin was running last time")
         let tabs = ((after["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]])?.compactMap { $0["text"] as? String }
         XCTAssertEqual(tabs, ["первая вкладка", "вторая"], "every tab restored with its content")
         // Stays off on the following launches; the notice is not repeated.

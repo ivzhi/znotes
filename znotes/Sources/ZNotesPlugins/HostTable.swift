@@ -74,10 +74,11 @@ extension PluginRuntime {
             }
         }
         h.report_error = { self_, msg in
-            let text = string(msg) ?? "<invalid UTF-8>"
+            let message = string(msg).map { LMessage(verbatim: $0) }
+                ?? LMessage("сообщение плагина не в UTF-8", "the message of the plugin is not in UTF-8")
             let apply = {
                 guard let inst = instance(self_), inst.alive else { return }
-                inst.pendingError = text
+                inst.pendingError = message
                 // Outside a call (e.g. from a timer the plugin owns) disable right away.
                 if inst.callDepth == 0, let rt = inst.runtime { rt.callPlugin(inst) { ZnStatus(ZN_OK) } }
             }
@@ -231,9 +232,10 @@ extension PluginRuntime {
             }
         }
         h.visible_range = { self_, d, out in
-            withDoc(self_, d) { _, _, doc in
+            withDoc(self_, d) { _, rt, doc in
                 guard let out else { return ZnStatus(ZN_ERR_INVALID_ARG) }
-                let r = doc.pluginVisibleRange() ?? NSRange(location: 0, length: 0)
+                let visible = doc.pluginVisibleRange(), r = visible ?? NSRange(location: 0, length: 0)
+                rt.visibleRangeRead(doc, visible)
                 writeOut(ZnRange(start: UInt32(r.location), len: UInt32(r.length)), to: out)
                 return ZnStatus(ZN_OK)
             }
@@ -304,15 +306,29 @@ extension PluginRuntime {
                 return ZnStatus(ZN_OK)
             }
         }
+        h.translate = { self_, en, out in
+            onMain(self_) { inst, rt in
+                guard let out else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                guard let en = string(en) else { return ZnStatus(ZN_ERR_INVALID_UTF8) }
+                guard let text = rt.translation(of: en, pluginID: inst.id, builtin: inst.builtin) else { return ZnStatus(ZN_ERR_NOT_FOUND) }
+                writeOut(makeBuf(Array(text.utf8)), to: out)
+                return ZnStatus(ZN_OK)
+            }
+        }
         t.initialize(to: h)
         return t
     }()
 
-    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels"]
+    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in
             guard let k = string(key) else { return ZnStatus(ZN_ERR_INVALID_UTF8) }
+            if k.hasPrefix(PluginManifest.hostSettingPrefix) {
+                guard let v = rt.hostSetting(k, for: inst) else { return ZnStatus(ZN_ERR_NOT_FOUND) }
+                guard kind == v.kind else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                return body(v.value)
+            }
             guard let decl = inst.manifest.settings.first(where: { $0.key == k }) else { return ZnStatus(ZN_ERR_NOT_FOUND) }
             guard decl.type == kind || (decl.type == .int && kind == .double) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
             let user = rt.ui?.pluginSettingValue(pluginID: inst.id, key: k)
@@ -326,6 +342,16 @@ extension PluginRuntime {
             }()
             guard let v = typed ?? decl.default else { return ZnStatus(ZN_ERR_NOT_FOUND) }
             return body(v)
+        }
+    }
+
+    /// Keys every plugin may read (capability "host.settings"): what znotes knows and a manifest cannot declare.
+    func hostSetting(_ key: String, for inst: PluginInstance) -> (kind: PluginManifest.Setting.Kind, value: JSONValue)? {
+        switch key {
+        case "host.editor_font_size": return ui.map { (.double, .number($0.pluginEditorFontSize())) }
+        case "host.language": return (.string, .string(language.code))
+        case "host.data_dir": return store.makeDataDirectory(inst.id).map { (.string, .string($0.path)) }
+        default: return nil
         }
     }
 
@@ -387,7 +413,8 @@ extension PluginRuntime {
             guard let s = Shortcut(parsing: sc) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
             shortcut = s
         }
-        let title = LocalizedText(ru: ru.isEmpty ? en : ru, en: en.isEmpty ? ru : en)
+        // One title of the two: the plugin has chosen the text itself, it is shown in every language.
+        let title: LocalizedText = ru.isEmpty ? .single(en) : en.isEmpty ? .single(ru) : LocalizedText(ru: ru, en: en)
         let outcome = commands.register(PluginCommand(pluginID: inst.id, id: id, title: title, requestedShortcut: shortcut, shortcut: nil))
         ui?.pluginUIChanged()
         switch outcome {

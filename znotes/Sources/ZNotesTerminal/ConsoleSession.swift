@@ -3,7 +3,35 @@ import SwiftTerm
 import ZNotesCore
 
 /// The SwiftTerm view; marks itself so the window routes keys to it unfiltered.
-final class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
+class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
+    /// Clipboard used by paste and by programs in the terminal (tests use a private pasteboard).
+    var pasteboard = NSPasteboard.general
+    /// `terminal.allowClipboardWrite`.
+    var allowClipboardWrite = false
+    /// `terminalDelegate` is weak in SwiftTerm: without this reference the terminal would stop responding.
+    private var viewDelegate: ConsoleViewDelegate?
+
+    override init(frame: CGRect, font: NSFont? = nil, options: TerminalOptions) {
+        super.init(frame: frame, font: font, options: options)
+        let delegate = ConsoleViewDelegate(view: self)
+        viewDelegate = delegate
+        terminalDelegate = delegate
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Sends the clipboard text without control characters. `super.paste` is not called: it reads the clipboard itself.
+    override func paste(_ sender: Any) {
+        let text = ConsolePaste.clean(pasteboard.string(forType: .string) ?? "")
+        guard !text.isEmpty else { return }
+        unmarkText()
+        var bytes = Array(text.utf8)
+        if getTerminal().bracketedPasteMode {
+            bytes = EscapeSequences.bracketedPasteStart + bytes + EscapeSequences.bracketedPasteEnd
+        }
+        send(data: bytes[...])
+    }
+
     /// Called on the main thread when the selection appears, changes or disappears.
     var onSelectionChange: (() -> Void)?
 
@@ -69,6 +97,7 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
         view.processDelegate = self
         view.optionAsMetaKey = settings.optionAsMeta // SwiftTerm defaults to true
         view.colors = colors
+        view.allowClipboardWrite = settings.allowClipboardWrite
         ConsoleRegistry.shared.add(self)
     }
 
@@ -93,10 +122,11 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
         do {
             launch = try ShellResolver.resolve(settings: settings)
         } catch ShellError.notExecutable(let path) {
-            fail("[znotes] не удалось запустить \(path): файл не найден или не исполняемый")
+            fail(L("не удалось запустить \(path): файл не найден или не исполняемый",
+                   "cannot start \(path): the file does not exist or is not executable"))
             return
         } catch {
-            fail("[znotes] не удалось запустить shell: \(error)")
+            fail(L("не удалось запустить shell: \(error.localizedDescription)", "cannot start the shell: \(error.localizedDescription)"))
             return
         }
         shellName = (launch.executable as NSString).lastPathComponent
@@ -109,7 +139,8 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
                               execName: launch.execName, currentDirectory: cwd)
         }
         guard view.process.running else {
-            fail("[znotes] не удалось запустить \(launch.executable): forkpty завершился с ошибкой")
+            fail(L("не удалось запустить \(launch.executable): forkpty завершился с ошибкой",
+                   "cannot start \(launch.executable): forkpty failed"))
             return
         }
         shellPid = view.process.shellPid
@@ -119,7 +150,7 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
     private func fail(_ message: String) {
         failed = true
         exited = true
-        view.feed(text: message + "\r\n")
+        view.feed(text: "[znotes] \(message)\r\n")
         onMetaChange?(self)
     }
 
@@ -185,7 +216,7 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
         let code = exitCode ?? 0
         if code != 0, Date().timeIntervalSince(launchedAt) < 1 {
             failed = true
-            view.feed(text: "\r\n[znotes] процесс завершился с кодом \(code)\r\n")
+            view.feed(text: "\r\n[znotes] " + L("процесс завершился с кодом \(code)", "the process exited with code \(code)") + "\r\n")
             onMetaChange?(self)
             return
         }
