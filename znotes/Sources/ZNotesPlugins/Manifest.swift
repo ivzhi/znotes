@@ -94,7 +94,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
             switch s {
             case "global": activation = .global
             case "manual": activation = .manual
-            default: throw DecodingError.dataCorruptedError(forKey: .activation, in: c, debugDescription: "unknown activation \(s)")
+            default: throw PluginError.unknownActivation(s)
             }
         } else if let o = try? c.decode([String: [String]].self, forKey: .activation), let ext = o["extensions"] {
             activation = .extensions(ext.map { $0.lowercased() })
@@ -125,14 +125,14 @@ public struct PluginManifest: Codable, Equatable, Sendable {
     public static let hostSettingPrefix = "host."
 
     /// Known permissions; they are informational (there is no isolation) and shown at install time.
-    public static let knownPermissions: [String: LocalizedText] = [
-        "editor.read": LocalizedText(ru: "читать текст документов", en: "read document text"),
-        "editor.write": LocalizedText(ru: "изменять текст документов", en: "change document text"),
-        "ui": LocalizedText(ru: "добавлять команды, кнопки и панели", en: "add commands, buttons and panels"),
-        "files.read": LocalizedText(ru: "читать файлы", en: "read files"),
-        "files.write": LocalizedText(ru: "изменять файлы", en: "write files"),
-        "network": LocalizedText(ru: "выходить в сеть", en: "access the network"),
-        "process": LocalizedText(ru: "запускать программы", en: "run programs"),
+    public static let knownPermissions: [String: LMessage] = [
+        "editor.read": LMessage("читать текст документов", "read document text"),
+        "editor.write": LMessage("изменять текст документов", "change document text"),
+        "ui": LMessage("добавлять команды, кнопки и панели", "add commands, buttons and panels"),
+        "files.read": LMessage("читать файлы", "read files"),
+        "files.write": LMessage("изменять файлы", "write files"),
+        "network": LMessage("выходить в сеть", "access the network"),
+        "process": LMessage("запускать программы", "run programs"),
     ]
 }
 
@@ -140,6 +140,8 @@ public struct PluginManifest: Codable, Equatable, Sendable {
 public enum PluginError: Error, Equatable, Sendable {
     case manifestMissing
     case manifestInvalid(String)
+    case manifestKeyMissing(String)
+    case unknownActivation(String)
     case invalidID(String)
     case invalidVersion(String)
     case invalidLibraryName(String)
@@ -153,48 +155,54 @@ public enum PluginError: Error, Equatable, Sendable {
     case draftRevisionMismatch(plugin: UInt32, host: UInt32)
     case missingSymbol(String)
     case dlopenFailed(String)
+    case dlopenFailedWithoutReason
     case entryFailed(Int32)
     case pluginTableTooSmall(UInt32)
     case initFailed(Int32)
     case copyFailed(String)
     case notInstalled(String)
 
-    public func message(russian: Bool) -> String {
-        func t(_ ru: String, _ en: String) -> String { russian ? ru : en }
+    public var message: LMessage {
         switch self {
-        case .manifestMissing: return t("В папке нет plugin.json.", "The folder has no plugin.json.")
-        case .manifestInvalid(let e): return t("plugin.json не читается: \(e)", "plugin.json is invalid: \(e)")
+        case .manifestMissing: return LMessage("В папке нет plugin.json.", "The folder has no plugin.json.")
+        case .manifestInvalid(let e): return LMessage("plugin.json не читается: \(e)", "plugin.json is invalid: \(e)")
+        case .manifestKeyMissing(let k): return LMessage("plugin.json не читается: нет ключа \(k)", "plugin.json is invalid: no key \(k)")
+        case .unknownActivation(let a):
+            return LMessage("plugin.json не читается: неизвестное значение activation «\(a)»", "plugin.json is invalid: unknown activation “\(a)”")
         case .invalidID(let id):
-            return t("Недопустимый id «\(id)»: нужны строчные латинские буквы и цифры через точку, например dev.znotes.uppercase.",
-                     "Invalid id “\(id)”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.")
-        case .invalidVersion(let v): return t("Версия «\(v)» — не semver (например 1.2.3).", "Version “\(v)” is not semver (e.g. 1.2.3).")
+            return LMessage("Недопустимый id «\(id)»: нужны строчные латинские буквы и цифры через точку, например dev.znotes.uppercase.",
+                            "Invalid id “\(id)”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.")
+        case .invalidVersion(let v): return LMessage("Версия «\(v)» — не semver (например 1.2.3).", "Version “\(v)” is not semver (e.g. 1.2.3).")
         case .invalidLibraryName(let l):
-            return t("library «\(l)» должно быть именем файла .dylib без пути.", "library “\(l)” must be a .dylib file name without a path.")
+            return LMessage("library «\(l)» должно быть именем файла .dylib без пути.", "library “\(l)” must be a .dylib file name without a path.")
         case .reservedSettingKey(let k):
-            return t("Настройка «\(k)»: ключи с «\(PluginManifest.hostSettingPrefix)» зарезервированы для znotes.",
-                     "Setting “\(k)”: keys starting with “\(PluginManifest.hostSettingPrefix)” are reserved for znotes.")
-        case .libraryMissing(let l): return t("Библиотеки \(l) нет в папке плагина.", "The plugin folder has no \(l).")
+            return LMessage("Настройка «\(k)»: ключи с «\(PluginManifest.hostSettingPrefix)» зарезервированы для znotes.",
+                            "Setting “\(k)”: keys starting with “\(PluginManifest.hostSettingPrefix)” are reserved for znotes.")
+        case .libraryMissing(let l): return LMessage("Библиотеки \(l) нет в папке плагина.", "The plugin folder has no \(l).")
         case .symlinkInPlugin(let p):
-            return t("В папке плагина есть символическая ссылка (\(p)); такие плагины не устанавливаются.",
-                     "The plugin folder contains a symbolic link (\(p)); such plugins are not installed.")
-        case .libraryOutsideInstall: return t("Библиотека плагина указывает за пределы его папки.", "The plugin library points outside its folder.")
-        case .builtinConflict(let id): return t("Встроенный плагин с id \(id) уже есть.", "A built-in plugin with id \(id) already exists.")
+            return LMessage("В папке плагина есть символическая ссылка (\(p)); такие плагины не устанавливаются.",
+                            "The plugin folder contains a symbolic link (\(p)); such plugins are not installed.")
+        case .libraryOutsideInstall: return LMessage("Библиотека плагина указывает за пределы его папки.", "The plugin library points outside its folder.")
+        case .builtinConflict(let id): return LMessage("Встроенный плагин с id \(id) уже есть.", "A built-in plugin with id \(id) already exists.")
         case .incompatibleAPI(let p, let h):
-            return t("Плагин требует API v\(p), znotes поддерживает v\(h). Обновите znotes или плагин.",
-                     "The plugin requires API v\(p), znotes supports v\(h). Update znotes or the plugin.")
+            return LMessage("Плагин требует API v\(p), znotes поддерживает v\(h). Обновите znotes или плагин.",
+                            "The plugin requires API v\(p), znotes supports v\(h). Update znotes or the plugin.")
         case .abiVersionMismatch(let s, let m):
-            return t("Библиотека собрана под API v\(s), а в plugin.json указана v\(m).",
-                     "The library is built for API v\(s), but plugin.json says v\(m).")
+            return LMessage("Библиотека собрана под API v\(s), а в plugin.json указана v\(m).",
+                            "The library is built for API v\(s), but plugin.json says v\(m).")
         case .draftRevisionMismatch(let p, let h):
-            return t("Плагин собран под черновую ревизию API \(p), нужна \(h) — пересоберите плагин.",
-                     "The plugin is built for draft API revision \(p), revision \(h) is required — rebuild the plugin.")
-        case .missingSymbol(let s): return t("В библиотеке нет символа \(s).", "The library does not export \(s).")
-        case .dlopenFailed(let e): return t("Библиотека не загрузилась: \(e)", "The library failed to load: \(e)")
-        case .entryFailed(let c): return t("Плагин отказался запускаться (код \(c)).", "The plugin refused to start (code \(c)).")
-        case .pluginTableTooSmall(let n): return t("Таблица функций плагина слишком мала (\(n) байт).", "The plugin function table is too small (\(n) bytes).")
-        case .initFailed(let c): return t("Инициализация плагина не удалась (код \(c)).", "The plugin failed to initialize (code \(c)).")
-        case .copyFailed(let e): return t("Не удалось скопировать плагин: \(e)", "Cannot copy the plugin: \(e)")
-        case .notInstalled(let id): return t("Плагин \(id) не установлен.", "Plugin \(id) is not installed.")
+            return LMessage("Плагин собран под черновую ревизию API \(p), нужна \(h) — пересоберите плагин.",
+                            "The plugin is built for draft API revision \(p), revision \(h) is required — rebuild the plugin.")
+        case .missingSymbol(let s): return LMessage("В библиотеке нет символа \(s).", "The library does not export \(s).")
+        case .dlopenFailed(let e): return LMessage("Библиотека не загрузилась: \(e)", "The library failed to load: \(e)")
+        case .dlopenFailedWithoutReason:
+            return LMessage("Библиотека не загрузилась: причина неизвестна", "The library failed to load: unknown error")
+        case .entryFailed(let c): return LMessage("Плагин отказался запускаться (код \(c)).", "The plugin refused to start (code \(c)).")
+        case .pluginTableTooSmall(let n): return LMessage("Таблица функций плагина слишком мала, размер в байтах: \(n).",
+                                                         "The plugin function table is too small, size in bytes: \(n).")
+        case .initFailed(let c): return LMessage("Инициализация плагина не удалась (код \(c)).", "The plugin failed to initialize (code \(c)).")
+        case .copyFailed(let e): return LMessage("Не удалось скопировать плагин: \(e)", "Cannot copy the plugin: \(e)")
+        case .notInstalled(let id): return LMessage("Плагин \(id) не установлен.", "Plugin \(id) is not installed.")
         }
     }
 }
@@ -221,7 +229,11 @@ public enum ManifestValidator {
         let url = folder.appendingPathComponent("plugin.json")
         guard let data = try? Data(contentsOf: url) else { throw PluginError.manifestMissing }
         let m: PluginManifest
-        do { m = try JSONDecoder().decode(PluginManifest.self, from: data) } catch {
+        do { m = try JSONDecoder().decode(PluginManifest.self, from: data) } catch let e as PluginError {
+            throw e
+        } catch DecodingError.keyNotFound(let key, _) {
+            throw PluginError.manifestKeyMissing(key.stringValue)
+        } catch {
             throw PluginError.manifestInvalid(Self.describe(error))
         }
         try validate(m)
@@ -230,7 +242,6 @@ public enum ManifestValidator {
 
     static func describe(_ e: Error) -> String {
         switch e {
-        case DecodingError.keyNotFound(let k, _): return "no key \(k.stringValue)"
         case DecodingError.typeMismatch(_, let c), DecodingError.valueNotFound(_, let c), DecodingError.dataCorrupted(let c):
             let path = c.codingPath.map(\.stringValue).joined(separator: ".")
             return path.isEmpty ? c.debugDescription : "\(path): \(c.debugDescription)"

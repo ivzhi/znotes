@@ -306,6 +306,29 @@ final class ConsoleE2ETests: XCTestCase {
         XCTAssertTrue((try consoleOf(readDump(d2))["activeText"] as? String ?? "").contains("[znotes] не удалось запустить"))
     }
 
+    // AC-7: messages of znotes itself in the console, in English.
+
+    func testShellThatCannotStartIsReportedInEnglish() throws {
+        let notExec = path("not-exec")
+        try Data("x".utf8).write(to: URL(fileURLWithPath: notExec))
+        try checkEnglishConsole(shell: notExec, says: "[znotes] cannot start \(notExec.prefix(20))")
+    }
+
+    func testShellThatEndsAtOnceIsReportedInEnglish() throws {
+        try checkEnglishConsole(shell: "/usr/bin/false", says: "[znotes] the process exited with code")
+    }
+
+    private func checkEnglishConsole(shell: String, says expected: String, line: UInt = #line) throws {
+        try writeSettings(["terminal": ["shell": shell]])
+        let d = path("en.json")
+        let app = try launch(script: [["op": "console-toggle"], ["op": "wait", "ms": 1500], ["op": "dump", "path": d], ["op": "quit"]],
+                             extraEnv: ["ZNOTES_LANG": "en"])
+        XCTAssertTrue(waitExit(app))
+        let text = try consoleOf(readDump(d))["activeText"] as? String ?? ""
+        XCTAssertTrue(text.contains(expected), text, line: line)
+        XCTAssertNil(text.range(of: "[а-яё]", options: [.regularExpression, .caseInsensitive]), text, line: line)
+    }
+
     /// The main thread must keep answering while a program prints as fast as it can. Neither a slow nor a busy machine
     /// may fail this, so the average wait of an event (drawing aside) is compared with a fixed piece of work done on
     /// the same thread during the same flood, not with a number of milliseconds.

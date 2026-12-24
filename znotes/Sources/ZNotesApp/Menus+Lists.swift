@@ -1,4 +1,5 @@
 import AppKit
+import ZNotesCore
 
 /// List commands (Edit › List and the button bar). Handled by the window controller on the editor of the active tab,
 /// wherever the focus is.

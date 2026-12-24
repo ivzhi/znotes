@@ -434,7 +434,7 @@ enum TestHooks {
         let rt = host.runtime
         let plugins: [[String: Any]] = rt.store.records.map { r in
             var d: [String: Any] = ["id": r.id, "enabled": r.enabled, "loaded": rt.instances[r.id]?.alive == true]
-            if let reason = r.disabledReason { d["disabledReason"] = reason }
+            if let reason = r.disabledReason(in: rt.language) { d["disabledReason"] = reason }
             if let e = rt.loadErrors[r.id] { d["loadError"] = e }
             d["conflicts"] = rt.commands.conflicts(of: r.id).map { "\($0.command.id):\($0.owner)" }
             return d
@@ -547,7 +547,7 @@ enum TestHooks {
         if let rt = app.plugins?.runtime {
             json["plugins"] = rt.store.records.map { r -> [String: Any] in
                 var d: [String: Any] = ["id": r.id, "enabled": r.enabled, "loaded": rt.instances[r.id]?.alive == true]
-                if let reason = r.disabledReason { d["disabledReason"] = reason }
+                if let reason = r.disabledReason(in: rt.language) { d["disabledReason"] = reason }
                 return d
             }
         }

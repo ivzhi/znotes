@@ -1,4 +1,5 @@
 import AppKit
+import ZNotesCore
 
 extension MenuBuilder {
     /// Search › Regular Expression Editor (⌃⌘R).

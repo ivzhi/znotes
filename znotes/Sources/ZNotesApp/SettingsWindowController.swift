@@ -142,7 +142,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Brings the controls to the settings in effect (also after the file was edited or a write failed).
     func sync() {
         let s = app.settings
-        fill(textFontPopUp, textFonts, current: s.textFontName, system: L("Системный", "System"), warning: textFontWarning)
+        fill(textFontPopUp, textFonts, current: s.textFontName, system: L("Системный", "System", context: "font"), warning: textFontWarning)
         fill(monoFontPopUp, monoFonts, current: s.fontName, system: L("Системный моноширинный", "System Monospaced"),
              warning: monoFontWarning)
         sizeField.stringValue = Self.format(s.fontSize)
@@ -164,7 +164,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 choices[i] = FontChoice(name: current, title: choices[i].title)
             } else {
                 if font == nil { missing = current }
-                let title = font?.displayName ?? current + L(" (не найден)", " (not found)")
+                let title = font?.displayName ?? L("\(current) (не найден)", "\(current) (not found)")
                 selected = choices.count
                 choices.append(FontChoice(name: current, title: title))
             }

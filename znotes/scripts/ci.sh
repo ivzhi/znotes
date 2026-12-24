@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.."
 swift --version
 # CrashGuard E2E crash the app on purpose: no "quit unexpectedly" dialogs on the runner (crash reports are still written).
 if [ -n "${CI:-}" ]; then defaults write com.apple.CrashReporter DialogType none; fi
+# Texts of the interface: every one goes through L (docs/localization.md).
+python3 -B scripts/test_l10n.py --quiet
+python3 -B scripts/l10n.py check
 # Rust SDK first: the E2E tests install the example plugin it builds.
 scripts/sdk.sh
 scripts/markdown.sh

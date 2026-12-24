@@ -1,0 +1,138 @@
+name: rerun-unacquired
+
+# Re-runs a `znotes` run when GitHub did not give the job a runner, so nobody has to watch the queue.
+# `workflow_run` works only from the default branch. A manual run only shows the decision for a given run.
+on:
+  workflow_run:
+    workflows: [znotes]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a znotes run (shows the decision, re-runs nothing)
+        required: true
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  decide:
+    # A job without a runner ends as `cancelled`, but its run ends as `failure`.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # No checkout: nothing from the run under inspection is executed here.
+      - name: Re-run if no runner was acquired
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          DRY_RUN: ${{ github.event_name != 'workflow_run' }}
+        shell: python
+        run: |
+          import json
+          import os
+          import urllib.parse
+          import urllib.request
+
+          WORKFLOW = ".github/workflows/znotes.yml"
+          MARKER = "was not acquired by Runner"
+          MAX_ATTEMPTS = 4  # manual re-runs count too
+
+
+          def github(path, method="GET", **query):
+              url = os.environ.get("GITHUB_API_URL", "https://api.github.com") + "/repos/" + os.environ["GITHUB_REPOSITORY"] + path
+              if query:
+                  url += "?" + urllib.parse.urlencode(query)
+              request = urllib.request.Request(url, method=method, headers={
+                  "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+              })
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  body = response.read()
+              return json.loads(body) if body else None
+
+
+          def unacquired(api, job):
+              if job.get("runner_id") or job.get("runner_name") or job.get("steps"):
+                  return False
+              notes = api(f"/check-runs/{int(job['id'])}/annotations", per_page=100)
+              return any(MARKER in (note.get("message") or "") for note in notes)
+
+
+          def open_pull_request(api, run):
+              head = (run["head_sha"], run["head_branch"], (run.get("head_repository") or {}).get("full_name"))
+              page = 1
+              while True:
+                  pulls = api("/pulls", state="open", per_page=100, page=page)
+                  for pull in pulls:
+                      if (pull["head"]["sha"], pull["head"]["ref"], (pull["head"]["repo"] or {}).get("full_name")) == head:
+                          return True
+                  if len(pulls) < 100:
+                      return False
+                  page += 1
+
+
+          def newer_run(api, run):
+              runs = api(f"/actions/workflows/{int(run['workflow_id'])}/runs",
+                         branch=run["head_branch"], event=run["event"], per_page=100)["workflow_runs"]
+              repo = (run.get("head_repository") or {}).get("full_name")
+              return any(other["run_number"] > run["run_number"]
+                         and (other.get("head_repository") or {}).get("full_name") == repo
+                         for other in runs)
+
+
+          def decide(api, run_id):
+              """Returns (re-run?, [(passed, explanation)])."""
+              run = api(f"/actions/runs/{run_id}")
+              checks = [
+                  (run["path"].split("@")[0] == WORKFLOW, "the run belongs to the znotes workflow"),
+                  (run["status"] == "completed", f"the run is completed (status: {run['status']})"),
+              ]
+              if not all(passed for passed, _ in checks):
+                  return False, checks
+
+              jobs = api(f"/actions/runs/{run_id}/jobs", filter="latest", per_page=100)["jobs"]
+              bad = [job for job in jobs if job["conclusion"] not in ("success", "skipped")]
+              checks.append((bool(bad) and all(unacquired(api, job) for job in bad),
+                             f"every unsuccessful job ({len(bad)}) got no runner and ran no steps"))
+              checks.append((run["run_attempt"] < MAX_ATTEMPTS, f"attempt {run['run_attempt']} of {MAX_ATTEMPTS}"))
+
+              if run["event"] == "pull_request":
+                  checks.append((open_pull_request(api, run), "an open pull request still has this commit at its head"))
+              elif run["event"] == "push":
+                  ref = api("/git/ref/heads/" + urllib.parse.quote(run["head_branch"]))
+                  checks.append((ref["object"]["sha"] == run["head_sha"], "the branch is still at this commit"))
+              else:
+                  checks.append((False, "the run was started by a push or a pull request"))
+              # A re-run joins the concurrency group of its branch and could cancel a newer run.
+              checks.append((not newer_run(api, run), "there is no newer run for this branch"))
+              return all(passed for passed, _ in checks), checks
+
+
+          def main(api=github):
+              run_id = int(os.environ["RUN_ID"])
+              dry_run = os.environ.get("DRY_RUN") != "false"
+              rerun, checks = decide(api, run_id)
+              lines = [f"Run {run_id}"] + [f"- {'yes' if passed else 'NO'}: {text}" for passed, text in checks]
+              if not rerun:
+                  lines.append("Decision: do not re-run")
+              elif dry_run:
+                  lines.append("Decision: re-run (manual check, nothing was started)")
+              else:
+                  lines.append("Decision: re-run")
+              report = "\n".join(lines)
+              print(report, flush=True)
+              if os.environ.get("GITHUB_STEP_SUMMARY"):
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                      summary.write(report + "\n")
+              if rerun and not dry_run:
+                  api(f"/actions/runs/{run_id}/rerun", method="POST")
+
+
+          if __name__ == "__main__":
+              main()
