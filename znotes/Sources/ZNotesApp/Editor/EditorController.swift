@@ -529,6 +529,8 @@ enum Theme {
         case .string: return string
         case .comment: return comment
         case .number: return number
+        case .tag: return tag
+        case .attribute: return attribute
         }
     }
 
@@ -537,6 +539,8 @@ enum Theme {
     private static let string = dynamic(light: .systemRed, dark: color(0xFF9A85))
     private static let comment = dynamic(light: .systemGray, dark: color(0x9AA5BA))
     private static let number = dynamic(light: .systemBlue, dark: color(0x8EC2FF))
+    private static let tag = dynamic(light: color(0x00727A), dark: color(0x6FD6C9))
+    private static let attribute = dynamic(light: color(0x8A5A00), dark: color(0xE5C07B))
     static let searchMatch = dynamic(light: .systemYellow.withAlphaComponent(0.35), dark: .systemYellow.withAlphaComponent(0.25))
     static let bracket = NSColor.systemTeal.withAlphaComponent(0.35)
     static let invisible = dynamic(light: color(0x9A00E6), dark: color(0xD58CFF))
