@@ -116,7 +116,7 @@ final class TextCommandRunner {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.startAnimation(nil)
-        let button = NSButton(title: L("Отменить", "Cancel"), target: self, action: #selector(cancel))
+        let button = NSButton(title: L("Отменить", "Cancel", context: "stop"), target: self, action: #selector(cancel))
         button.keyEquivalent = "."
         button.keyEquivalentModifierMask = [.command]
         let stack = NSStackView(views: [spinner, button])

@@ -120,8 +120,9 @@ public enum TextCodecError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .cannotDecode(let e): return "Не удалось прочитать файл в кодировке \(e.displayName)"
-        case .cannotEncode(let e): return "Текст содержит символы, которых нет в кодировке \(e.displayName)"
+        case .cannotDecode(let e): return L("Не удалось прочитать файл в кодировке \(e.displayName)", "The file cannot be read as \(e.displayName)")
+        case .cannotEncode(let e): return L("Текст содержит символы, которых нет в кодировке \(e.displayName)",
+                                           "The text contains characters that \(e.displayName) cannot represent")
         }
     }
 }
@@ -221,7 +222,7 @@ public enum TextCodec {
     }
 
     static func russianScore(_ s: String) -> Int {
-        let frequent: Set<Character> = ["о", "е", "а", "и", "н", "т", "с", "р", "в", "л"]
+        let frequent: Set<Character> = Set("оеаинтсрвл")
         var score = 0
         var previousWasLowerCyrillic = false
         for ch in s {

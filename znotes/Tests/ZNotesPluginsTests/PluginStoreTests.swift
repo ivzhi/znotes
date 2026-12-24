@@ -47,12 +47,58 @@ final class PluginStoreTests: PluginTestCase {
             let f = try folder(manifest: m)
             XCTAssertThrowsError(try store.inspect(f), m) { e in
                 XCTAssertEqual(e as? PluginError, expected)
-                XCTAssertFalse((e as! PluginError).message(russian: true).isEmpty)
+                XCTAssertFalse((e as! PluginError).message.text(in: .russian).isEmpty)
             }
         }
         XCTAssertEqual(filesOutsidePlugins(), [])
         XCTAssertTrue(store.records.isEmpty)
     }
+
+    func testManifestMistakesAreNamed() throws {
+        let noName = try folder(manifest: #"{"id": "dev.znotes.x", "version": "1.0.0", "api_version": 1, "library": "libx.dylib"}"#)
+        XCTAssertThrowsError(try store.inspect(noName)) { XCTAssertEqual($0 as? PluginError, .manifestKeyMissing("name")) }
+        let activation = manifest().replacingOccurrences(of: "\"name\"", with: "\"activation\": \"always\", \"name\"")
+        XCTAssertThrowsError(try store.inspect(try folder(manifest: activation))) {
+            XCTAssertEqual($0 as? PluginError, .unknownActivation("always"))
+        }
+    }
+
+    // MARK: Why a plugin was disabled (AC-23)
+
+    private func installed() throws -> String {
+        try store.install(store.inspect(folder(manifest: manifest())), stripQuarantine: false).id
+    }
+
+    func testReasonIsShownInTheLanguageOfTheNextLaunch() throws {
+        let id = try installed()
+        store.setEnabled(id, false, reason: PluginError.initFailed(7).message)
+        let next = try XCTUnwrap(PluginStore(root: store.root, builtinRoot: nil).record(id))
+        XCTAssertEqual(next.disabledReason(in: .russian), "Инициализация плагина не удалась (код 7).")
+        XCTAssertEqual(next.disabledReason(in: .english), "The plugin failed to initialize (code 7).")
+        // The words of the plugin itself stay as they are.
+        store.setEnabled(id, false, reason: LMessage(verbatim: "сбой {0}"))
+        XCTAssertEqual(PluginStore(root: store.root, builtinRoot: nil).record(id)?.disabledReason(in: .english), "сбой {0}")
+        store.setEnabled(id, true)
+        XCTAssertNil(PluginStore(root: store.root, builtinRoot: nil).record(id)?.disabledReason(in: .english))
+    }
+
+    func testReasonSavedByAnOlderVersionStaysAsItWasWritten() throws {
+        let id = try installed()
+        store.setEnabled(id, false, reason: PluginError.initFailed(7).message)
+        let url = store.root.appendingPathComponent("state.json")
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var plugins = try XCTUnwrap(state["plugins"] as? [String: [String: Any]])
+        XCTAssertNotNil(plugins[id]?["disabledReason"] as? String, "an older version still reads the file")
+        plugins[id]?["disabledMessage"] = nil
+        plugins[id]?["disabledReason"] = "готовая фраза"
+        state["plugins"] = plugins
+        try JSONSerialization.data(withJSONObject: state).write(to: url)
+        for language in [LanguageTag.russian, .english] {
+            XCTAssertEqual(PluginStore(root: store.root, builtinRoot: nil).record(id)?.disabledReason(in: language), "готовая фраза")
+        }
+    }
+
+    // MARK: Files
 
     func testSymlinksAnywhereInThePluginAreRejected() throws {
         let f = try folder(manifest: manifest(library: "libx.dylib"), files: ["real.dylib": "x"])
@@ -78,7 +124,7 @@ final class PluginStoreTests: PluginTestCase {
         try manifest().write(to: builtin.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
         XCTAssertThrowsError(try store.inspect(try folder(manifest: manifest()))) {
             XCTAssertEqual($0 as? PluginError, .builtinConflict("dev.znotes.x"))
-            XCTAssertTrue(($0 as! PluginError).message(russian: true).contains("Встроенный плагин"))
+            XCTAssertTrue(($0 as! PluginError).message.text(in: .russian).contains("Встроенный плагин"))
         }
         XCTAssertEqual(store.record("dev.znotes.x")?.builtin, true)
     }

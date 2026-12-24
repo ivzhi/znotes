@@ -80,7 +80,8 @@ final class Document {
 
     var displayName: String {
         if let url = fileURL { return url.lastPathComponent }
-        return L("Без имени", "Untitled") + " \(untitledNumber ?? 1)"
+        let number = untitledNumber ?? 1
+        return L("Без имени \(number)", "Untitled \(number)")
     }
 
     var text: String {

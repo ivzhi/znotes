@@ -1,4 +1,5 @@
 import AppKit
+import ZNotesCore
 
 protocol TabBarDelegate: AnyObject {
     func tabBar(_ bar: TabBarView, didSelect index: Int)
