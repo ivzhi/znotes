@@ -72,6 +72,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var sigtermSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TestHooks.redirectPasteboard()
         restoreSession()
         didRestore = true
         // SIGTERM (logout, shutdown, `kill`) would end the process without AppKit's terminate path.

@@ -53,7 +53,6 @@ enum TestHooks {
     static func runScript(_ app: AppController) {
         guard let path = scriptPath, let data = FileManager.default.contents(atPath: path),
               let steps = try? JSONDecoder().decode([Step].self, from: data) else { return }
-        redirectPasteboard()
         run(steps[...], app)
     }
 
@@ -376,7 +375,11 @@ enum TestHooks {
     /// on whether the window server happened to send something in between.
     private static func endEvent(_ app: AppController, tries: Int = 200, done: @escaping () -> Void) {
         let open = app.windowControllers.flatMap(\.documents).contains { $0.undoManager.groupingLevel > 0 }
-        guard open, tries > 0 else { done(); return }
+        guard open, tries > 0 else {
+            if open { NSLog("znotes test: the undo group of the last step is still open, the next step joins it") }
+            done()
+            return
+        }
         // The manager cannot be told to close the group: it remembers that the event has one.
         if let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
                                           windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
@@ -387,8 +390,9 @@ enum TestHooks {
 
     /// The app and its web views use the pasteboard named in `ZNOTES_TEST_PASTEBOARD` instead of the clipboard, which
     /// belongs to the whole machine: the user or another run of the tests would change it in the middle of a test.
+    /// Called before the first window: an editor remembers its pasteboard when it is made.
     static func redirectPasteboard() {
-        guard env["ZNOTES_TEST_PASTEBOARD"] != nil else { return }
+        guard scriptPath != nil, env["ZNOTES_TEST_PASTEBOARD"] != nil else { return }
         // WebKit asks for the clipboard by name.
         for (original, replacement) in [(#selector(getter: NSPasteboard.general), #selector(NSPasteboard.znTestGeneral)),
                                         (#selector(NSPasteboard.init(name:)), #selector(NSPasteboard.znTestNamed(_:)))] {
@@ -604,9 +608,10 @@ enum TestHooks {
 }
 
 private extension NSPasteboard {
-    // After the exchange these names call the original methods.
-    @objc class func znTestGeneral() -> NSPasteboard { znTestNamed(.general) }
+    // Both are called instead of the original methods, whose names then lead here.
+    @objc class func znTestGeneral() -> NSPasteboard { NSPasteboard(name: .general) }
     @objc class func znTestNamed(_ name: NSPasteboard.Name) -> NSPasteboard {
+        // The original method.
         znTestNamed(name == .general ? NSPasteboard.Name(TestHooks.env["ZNOTES_TEST_PASTEBOARD"] ?? "") : name)
     }
 }

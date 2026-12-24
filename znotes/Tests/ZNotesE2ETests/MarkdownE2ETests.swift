@@ -359,6 +359,22 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(try json("back.ui")["text"] as? String, "**copy me**")
     }
 
+    /// The test above copies in the page. If the keyboard stays in the editor, that must not reach the user's clipboard either.
+    func testPasteboardOfTheTestsIsUsedByTheEditorToo() throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("znotes-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let env = ["ZNOTES_TEST_PASTEBOARD": board.name.rawValue]
+        let url = try file("a.txt", "one two\none two")
+        // A plain selection goes through AppKit.
+        try launch([open(url), ["op": "select", "range": [0, 3]], ["op": "action", "name": "copy:"]], env: env)
+        XCTAssertEqual(board.string(forType: .string), "one")
+        // The editor of a restored tab, with a block: through `ZTextView.pasteboard`.
+        try launch([["op": "block", "range": [0, 4, 1, 7]], ["op": "action", "name": "copy:"]], env: env)
+        XCTAssertEqual(board.string(forType: .string), "two\ntwo")
+        try launch([["op": "action", "name": "copyPath:"]], env: env)
+        XCTAssertEqual(board.string(forType: .string).map { URL(fileURLWithPath: $0).lastPathComponent }, "a.txt")
+    }
+
     // MARK: Updating
 
     // AC-S2, 14: every way to change the text reaches the page; other blocks stay the same nodes, the place stays too.
