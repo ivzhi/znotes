@@ -116,7 +116,7 @@ make ci        # то же, что запускает CI
 - **Сессия.** В журнале хранятся число вкладок консоли, текущая папка shell'а каждой (читается через `proc_pidinfo` раз в 2 с, при смене заголовка, OSC 7 и при сворачивании) и активная вкладка. После перезапуска shell'ы стартуют заново в сохранённых папках (нет папки — `~`); вывод не сохраняется. После `kill -9` теряется не больше ~3 с изменений папки.
 - **Завершение.** ⌘Q: если в какой-то вкладке идёт не только shell (`tcgetpgrp` ≠ pid shell'а), спрашивается подтверждение со списком процессов. Дальше всем shell'ам `SIGHUP`, общий дедлайн 0,5 с на все окна, затем `SIGKILL` группе переднего плана и shell'у. При `kill -9` приложения shell'ы и их процессы получают `SIGHUP` от ядра. Закрытие окна завершает shell'ы окна тем же способом. `SIG_IGN` на SIGTERM (его ставит приложение, чтобы сбросить сессию) на время `forkpty` заменяется на `SIG_DFL`: иначе `kill` и `timeout` не действовали бы на процессы из консоли.
 - **Ошибка запуска.** Не исполняемый `terminal.shell` или код выхода ≠ 0 меньше чем через 1 с: вкладка остаётся открытой, в ней строка `[znotes] не удалось запустить …`; перезапусков нет.
-- **Настройки** (`settings.json`, раздел `terminal`; применяются к новым вкладкам, шрифт и `optionAsMeta` — ко всем):
+- **Настройки** (`settings.json`, раздел `terminal`; применяются к новым вкладкам; шрифт, `optionAsMeta` и `allowClipboardWrite` — ко всем):
 
   ```json
   "terminal": {
@@ -126,12 +126,13 @@ make ci        # то же, что запускает CI
     "externalTerminal": null,
     "scrollbackLines": 5000,
     "optionAsMeta": false,
+    "allowClipboardWrite": false,
     "fontName": null,
     "fontSize": null
   }
   ```
 
-  `shell` — путь (`null` — shell пользователя), `shellArgs` пуст — login shell, иначе запуск с этими аргументами; `env` дополняет окружение; `externalTerminal` — bundle id (`null` — Terminal.app); `fontName`/`fontSize` — `null`, значит шрифт редактора. Выбрать shell из `/etc/shells` и внешний терминал из установленных можно в меню Вид › Терминал; пункт переписывает в `settings.json` только ключи раздела `terminal` (`SettingsFile.update`), остальные ключи и значения сохраняются, порядок ключей — нет (файл пишется отсортированным). Если файл не разбирается, он не меняется, показывается алерт.
+  `shell` — путь (`null` — shell пользователя), `shellArgs` пуст — login shell, иначе запуск с этими аргументами; `env` дополняет окружение; `externalTerminal` — bundle id (`null` — Terminal.app); `fontName`/`fontSize` — `null`, значит шрифт редактора; `allowClipboardWrite` — программы в терминале могут класть текст в буфер обмена (OSC 52), по умолчанию выключено. Выбрать shell из `/etc/shells` и внешний терминал из установленных можно в меню Вид › Терминал; пункт переписывает в `settings.json` только ключи раздела `terminal` (`SettingsFile.update`), остальные ключи и значения сохраняются, порядок ключей — нет (файл пишется отсортированным). Если файл не разбирается, он не меняется, показывается алерт.
 - **Внешний терминал.** Файл › «Открыть папку во внешнем терминале» (⌥⌘T) и то же в меню вкладки: Terminal.app, iTerm2, Ghostty, Warp открываются через `NSWorkspace` (без AppleScript и запроса «Автоматизация»); WezTerm, kitty, Alacritty — запуском их CLI с каталогом. Без файла открывается `~`. Не установленный терминал даёт алерт.
 - **Xcode.** SwiftTerm содержит build-tool plugin `SwiftTermBuildInfoPlugin`: `swift build` и CI его запускают, а Xcode при `open Package.swift` один раз попросит ему доверять. В `Package.resolved` кроме SwiftTerm транзитивно попали `swift-argument-parser`, `swift-docc-plugin` и `swift-docc-symbolkit`; в бинарник они не линкуются (проверка: `otool -L build/znotes.app/Contents/MacOS/znotes`).
 
@@ -205,7 +206,7 @@ make ci        # то же, что запускает CI
 ## Тесты
 
 - `Tests/ZNotesCoreTests` — кодеки (UTF-8 ± BOM, UTF-16 LE/BE, Windows-1251, KOI8-R, CP866, Mac Cyrillic, ISO-8859-5, Windows-1252, ISO-8859-1; LF/CRLF/CR; байт-в-байт), исправление «кракозябр», автоопределение кодировки, атомарная запись, журнал сессии, повреждённый журнал, «осиротевшие» файлы содержимого.
-- `Tests/ZNotesCoreTests/TerminalShellTests` — `ShellResolver`, `ShellEnvironment`, `KeyRoute` (таблица клавиша × фокус), `TerminalSettings` и `SettingsFile` (merge-запись, битый файл, атомарность), `ExternalTerminals` (с фейковым хостом), `ConsoleState`, совместимость `session.json`. `Tests/ZNotesTerminalTests` — сигналы `SIG_IGN`→`SIG_DFL` на время `forkpty`, `libproc`. `Tests/ZNotesE2ETests/ConsoleE2ETests` — настоящее приложение с настоящими shell'ами: ленивый старт, login-окружение, утечка дескрипторов, завершение (`SIGHUP`, `SIGKILL`, `kill -9`), подтверждение выхода, восстановление панели и вкладок, ошибка shell'а, поток вывода, смена shell'а, битый `settings.json`.
+- `Tests/ZNotesCoreTests/TerminalShellTests` — `ShellResolver`, `ShellEnvironment`, `KeyRoute` (таблица клавиша × фокус), `TerminalSettings` и `SettingsFile` (merge-запись, битый файл, атомарность), `ExternalTerminals` (с фейковым хостом), `ConsoleState`, совместимость `session.json`. `Tests/ZNotesTerminalTests` — сигналы `SIG_IGN`→`SIG_DFL` на время `forkpty`, `libproc`, вставка и буфер обмена в терминале. `Tests/ZNotesE2ETests/ConsoleE2ETests` — настоящее приложение с настоящими shell'ами: ленивый старт, login-окружение, утечка дескрипторов, завершение (`SIGHUP`, `SIGKILL`, `kill -9`), подтверждение выхода, восстановление панели и вкладок, ошибка shell'а, поток вывода, смена shell'а, битый `settings.json`.
 - `Tests/ZNotesCoreTests/BlockSelectionTests`, `EditingTests` — блочное выделение (набор, виртуальные пробелы, копирование, вставка N строк в N, удаление), мультикурсор, индекс строк (случайные правки сверяются с перестроенным индексом), операции над строками, поиск и замена (regex с группами, «целое слово», в выделении, «заменить всё» одной правкой), подсветка, скобки, настройки.
 - `Tests/ZNotesCoreTests/IndentTests.swift`, `Tests/ZNotesAppTests/IndentEditorTests.swift`, `Tests/ZNotesE2ETests/IndentE2ETests.swift` — определение стиля, Enter/⌫/скобки, перенос настроек, стиль вкладки в сессии.
 - `Tests/ZNotesAppTests` — настоящий `ZTextView` с `EditorController` без запуска приложения: набор в блоке и поверх блока, ⌥⇧ + стрелки, копирование, вырезание и вставка блоком (одним шагом Undo), мультикурсор, «заменить всё» по regex одним шагом Undo, замена по одному, команды строк, Tab/⇧Tab, переключение непечатных символов, проверка, что редактор остаётся на TextKit 2.
