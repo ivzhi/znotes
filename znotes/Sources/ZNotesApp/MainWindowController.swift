@@ -279,7 +279,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             PluginHost.shared?.runToolbarItem(item, option: option, doc: doc)
         }
         if let host = PluginHost.shared { host.rebuildPluginsMenu(in: self) }
-        if frame == nil { window.center() }
+        // `frame` is that of a window with its title bar, not of the contents.
+        if let frame { window.setFrame(frame, display: false) } else { window.center() }
         focusObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
             self?.editorToolbar.setNeedsRefresh()
         }
