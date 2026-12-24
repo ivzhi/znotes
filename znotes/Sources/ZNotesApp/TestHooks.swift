@@ -567,6 +567,14 @@ enum TestHooks {
         }
     }
 
+    /// The text laid out for the screen. A lookup by height (`pluginVisibleRange`) may name another place in a big text:
+    /// TextKit corrects its estimates after the text is drawn, and does not move it.
+    private static func drawnRange(_ tv: NSTextView) -> [Int]? {
+        guard let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager,
+              let r = tlm.textViewportLayoutController.viewportRange else { return nil }
+        return [r.location, r.endLocation].map { tcm.offset(from: tcm.documentRange.location, to: $0) }
+    }
+
     /// Caret and scroll position of the active tab, without its text: `dump` is slow for a 50 MB file.
     private static func writeViewState(_ wc: MainWindowController, to path: String) {
         guard let editor = wc.activeDocument?.editor else { return }
@@ -575,6 +583,7 @@ enum TestHooks {
         let json: [String: Any] = [
             "length": tv.text.length, "selection": [sel.location, sel.length], "before": tv.text.substring(with: around),
             "scrollY": editor.scrollView.contentView.bounds.minY, "height": tv.frame.height, "width": tv.frame.width,
+            "drawn": drawnRange(tv) ?? [],
             "caretY": tv.caretRect(at: sel.location).map { Double($0.minY) } ?? -1,
             "caretVisible": tv.caretRect(at: sel.location).map { tv.visibleRect.contains(NSPoint(x: tv.visibleRect.minX, y: $0.midY)) } ?? false,
         ]
