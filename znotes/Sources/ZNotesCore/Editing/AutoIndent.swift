@@ -9,14 +9,18 @@ public struct AutoIndent {
     /// Language of the tab is known: Enter after `{ [ (` adds a level (Python: after `:` too).
     public let smart: Bool
     public let colonOpensBlock: Bool
+    /// The break that Enter inserts.
+    public let lineEnding: LineEnding
 
-    public init(text: NSString, lines: LineIndex, style: IndentStyle, tabWidth: Int, language: SyntaxLanguage?) {
+    public init(text: NSString, lines: LineIndex, style: IndentStyle, tabWidth: Int, language: SyntaxLanguage?,
+                lineEnding: LineEnding = .lf) {
         self.text = text
         self.lines = lines
         self.style = style
         self.tabWidth = max(1, tabWidth)
         self.smart = language != nil
         self.colonOpensBlock = language?.name == "Python"
+        self.lineEnding = lineEnding
     }
 
     private static let pairs: [unichar: unichar] = [0x7B: 0x7D, 0x5B: 0x5D, 0x28: 0x29] // { } [ ] ( )
@@ -59,10 +63,11 @@ public struct AutoIndent {
         if let o = opener, let close = AutoIndent.pairs[o], sel.location > 0, NSMaxRange(sel) < text.length,
            text.character(at: sel.location - 1) == o, text.character(at: NSMaxRange(sel)) == close {
             let base = text.substring(with: NSRange(location: blanks.location, length: indentEnd - blanks.location))
-            let body = "\n" + indent + "\n" + base
-            return Insertion(edit: TextEdit(sel, body), caretOffset: 1 + (indent as NSString).length)
+            let br = lineEnding.sequence
+            let body = br + indent + br + base
+            return Insertion(edit: TextEdit(sel, body), caretOffset: ((br + indent) as NSString).length)
         }
-        let body = "\n" + indent
+        let body = lineEnding.sequence + indent
         return Insertion(edit: TextEdit(sel, body), caretOffset: (body as NSString).length)
     }
 

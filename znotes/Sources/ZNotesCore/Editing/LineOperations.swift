@@ -7,10 +7,13 @@ public enum CaseChange: Sendable { case upper, lower, title, invert }
 public struct LineOperations {
     public let text: NSString
     public let lines: LineIndex
+    /// The break for a line that had none. Lines that have one keep it.
+    public let lineEnding: LineEnding
 
-    public init(text: NSString, lines: LineIndex) {
+    public init(text: NSString, lines: LineIndex, lineEnding: LineEnding = .lf) {
         self.text = text
         self.lines = lines
+        self.lineEnding = lineEnding
     }
 
     public typealias Result = (edit: TextEdit, selection: NSRange)
@@ -30,7 +33,7 @@ public struct LineOperations {
         return sel.location == lines.start(ofLine: span.lowerBound) && NSMaxRange(sel) >= lines.contentEnd(ofLine: span.upperBound)
     }
 
-    /// Characters of `span` including the final "\n" when there is one.
+    /// Characters of `span` including the final line break when there is one.
     private func fullRange(_ span: ClosedRange<Int>) -> NSRange {
         let s = lines.start(ofLine: span.lowerBound)
         let e = span.upperBound + 1 < lines.lineCount ? lines.start(ofLine: span.upperBound + 1) : text.length
@@ -42,24 +45,55 @@ public struct LineOperations {
         return NSRange(location: s, length: lines.contentEnd(ofLine: span.upperBound) - s)
     }
 
+    /// The text of the line without its break.
+    private func content(_ line: Int) -> String { text.substring(with: lines.contentRange(ofLine: line)) }
+
+    /// The break of the line as it is in the text; empty for the last line.
+    private func ending(_ line: Int) -> String { lines.ending(ofLine: line)?.sequence ?? "" }
+
     public func duplicate(_ sel: NSRange) -> Result {
         let span = lineSpan(sel)
-        let body = contentRange(span)
-        let copy = text.substring(with: body)
-        let insertAt = NSMaxRange(body)
-        let shift = (copy as NSString).length + 1
-        return (TextEdit(NSRange(location: insertAt, length: 0), "\n" + copy),
-                NSRange(location: sel.location + shift, length: sel.length))
+        let full = fullRange(span)
+        let copy: String
+        if lines.ending(ofLine: span.upperBound) != nil {
+            copy = text.substring(with: full)
+        } else {
+            // The last line has no break: the copy is set apart with the current one.
+            copy = LineBreakRule.join([lineEnding.sequence, text.substring(with: full)])
+        }
+        return (TextEdit(NSRange(location: NSMaxRange(full), length: 0), copy),
+                NSRange(location: sel.location + (copy as NSString).length, length: sel.length))
     }
 
     public func delete(_ sel: NSRange) -> Result {
         let span = lineSpan(sel)
         var r = fullRange(span)
-        let isLast = span.upperBound == lines.lineCount - 1
-        if isLast, span.lowerBound > 0 { r = NSRange(location: r.location - 1, length: r.length + 1) }
-        let caretLine = isLast && span.lowerBound > 0 ? span.lowerBound - 1 : span.lowerBound
-        let caret = isLast && span.lowerBound > 0 ? lines.start(ofLine: caretLine) : r.location
+        var caret = r.location
+        if span.upperBound == lines.lineCount - 1, span.lowerBound > 0 {
+            // The last line has no break of its own: the one before it goes, a CRLF as a whole.
+            let previousEnd = lines.contentEnd(ofLine: span.lowerBound - 1)
+            r = NSRange(location: previousEnd, length: NSMaxRange(r) - previousEnd)
+            caret = lines.start(ofLine: span.lowerBound - 1)
+        }
         return (TextEdit(r, ""), NSRange(location: caret, length: 0))
+    }
+
+    /// The lines of `second` put before those of `first`, which stand right above them. Every line takes its break
+    /// with it; when the text ends after `second`, the break between the two stays between them.
+    private func swap(_ first: ClosedRange<Int>, _ second: ClosedRange<Int>) -> (edit: TextEdit, moved: Int) {
+        let r = fullRange(first.lowerBound...second.upperBound)
+        let upper = text.substring(with: fullRange(first))
+        let pieces: [String]
+        if lines.ending(ofLine: second.upperBound) != nil {
+            pieces = [text.substring(with: fullRange(second)), upper]
+        } else {
+            pieces = [text.substring(with: contentRange(second)), ending(first.upperBound),
+                      text.substring(with: contentRange(first))]
+        }
+        let out = LineBreakRule.join(pieces)
+        // How far the start of the lines that went down moved.
+        let moved = r.length - (pieces.last! as NSString).length
+        return (TextEdit(r, out), moved)
     }
 
     /// Moves the selected lines one line up. Nil at the top of the text.
@@ -67,31 +101,35 @@ public struct LineOperations {
         let span = lineSpan(sel)
         guard span.lowerBound > 0 else { return nil }
         let above = span.lowerBound - 1
-        let block = text.substring(with: contentRange(span))
-        let prev = text.substring(with: lines.contentRange(ofLine: above))
-        let r = NSRange(location: lines.start(ofLine: above), length: lines.contentEnd(ofLine: span.upperBound) - lines.start(ofLine: above))
-        let shift = (prev as NSString).length + 1
-        return (TextEdit(r, block + "\n" + prev), NSRange(location: sel.location - shift, length: sel.length))
+        let edit = swap(above...above, span).edit
+        let shift = lines.start(ofLine: span.lowerBound) - lines.start(ofLine: above)
+        return (edit, NSRange(location: sel.location - shift, length: sel.length))
     }
 
     public func moveDown(_ sel: NSRange) -> Result? {
         let span = lineSpan(sel)
         guard span.upperBound + 1 < lines.lineCount else { return nil }
         let below = span.upperBound + 1
-        let block = text.substring(with: contentRange(span))
-        let next = text.substring(with: lines.contentRange(ofLine: below))
-        let r = NSRange(location: lines.start(ofLine: span.lowerBound),
-                        length: lines.contentEnd(ofLine: below) - lines.start(ofLine: span.lowerBound))
-        let shift = (next as NSString).length + 1
-        return (TextEdit(r, next + "\n" + block), NSRange(location: sel.location + shift, length: sel.length))
+        let swapped = swap(span, below...below)
+        return (swapped.edit, NSRange(location: sel.location + swapped.moved, length: sel.length))
+    }
+
+    /// The lines of `span` changed by `change`, each with its own break; the last one without it.
+    private func rewrite(_ span: ClosedRange<Int>, _ change: (Int, String) -> String) -> String {
+        var pieces: [String] = []
+        pieces.reserveCapacity(span.count * 2)
+        for line in span {
+            pieces.append(change(line - span.lowerBound, content(line)))
+            if line < span.upperBound { pieces.append(ending(line)) }
+        }
+        return LineBreakRule.join(pieces)
     }
 
     /// Tab on a multi-line selection: one indent level at the start of every non-empty line.
     public func indent(_ sel: NSRange, unit: String) -> Result {
         let span = lineSpan(sel)
         let r = contentRange(span)
-        let rows = text.substring(with: r).components(separatedBy: "\n")
-        let out = rows.map { $0.isEmpty ? $0 : unit + $0 }.joined(separator: "\n")
+        let out = rewrite(span) { _, row in row.isEmpty ? row : unit + row }
         return (TextEdit(r, out), NSRange(location: r.location, length: (out as NSString).length))
     }
 
@@ -99,16 +137,15 @@ public struct LineOperations {
     public func outdent(_ sel: NSRange, tabWidth: Int) -> Result {
         let span = lineSpan(sel)
         let r = contentRange(span)
-        let rows = text.substring(with: r).components(separatedBy: "\n")
         var removedOnFirst = 0
-        let out = rows.enumerated().map { i, row -> String in
+        let out = rewrite(span) { i, row in
             var n = 0
             if row.hasPrefix("\t") { n = 1 } else {
                 for ch in row.prefix(tabWidth) { if ch == " " { n += 1 } else { break } }
             }
             if i == 0 { removedOnFirst = n }
             return String(row.dropFirst(n))
-        }.joined(separator: "\n")
+        }
         let newSel: NSRange
         if sel.length == 0 {
             newSel = NSRange(location: max(r.location, sel.location - removedOnFirst), length: 0)

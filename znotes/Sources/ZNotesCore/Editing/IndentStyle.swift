@@ -89,8 +89,9 @@ public enum IndentStyle: Equatable, Sendable, Codable {
             }
             // next line
             var k = j
-            while k < n, text.character(at: k) != 0x0A { k += 1 }
+            while k < n, text.character(at: k) != 0x0A, text.character(at: k) != 0x0D { k += 1 }
             i = k + 1
+            if k + 1 < n, text.character(at: k) == 0x0D, text.character(at: k + 1) == 0x0A { i += 1 }
         }
         if tabLines == 0 && spaceLines == 0 { return nil }
         if tabLines == spaceLines { return nil }
