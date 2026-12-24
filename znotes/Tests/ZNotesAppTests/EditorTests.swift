@@ -208,15 +208,17 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(text, "a a a\nb b b\na a a")
     }
 
-    func testFindNextAndReplaceOne() {
+    @MainActor
+    func testFindNextAndReplaceOne() async {
         make("cat dog cat dog")
         let bar = FindBar(frame: .zero)
         bar.editor = editor
         bar.findField.stringValue = "dog"
         bar.replaceField.stringValue = "fox"
-        bar.find(forward: true)
+        await bar.find(forward: true)?.value // in the background if there was no time for it in place
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 4, length: 3))
-        bar.replaceOne(nil)
+        await bar.replaceCurrent()?.value
+        await bar.pendingSearch?.value
         XCTAssertEqual(text, "cat fox cat dog")
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 12, length: 3), "moves on to the next match")
     }
@@ -429,7 +431,8 @@ final class EditorTests: XCTestCase {
 }
 
 extension EditorTests {
-    func testScrollToUnwrappedLineOutsideInitialViewport() throws {
+    @MainActor
+    func testScrollToUnwrappedLineOutsideInitialViewport() async throws {
         var settings = AppSettings()
         settings.wrapLines = false
         let rows = String(repeating: "row\n", count: 500)
@@ -447,7 +450,8 @@ extension EditorTests {
                 let bar = FindBar(frame: .zero)
                 bar.editor = editor
                 bar.findField.stringValue = "xxx"
-                bar.find(forward: true)
+                // On a slow machine the search does not fit into its time in place and goes to the background.
+                await bar.find(forward: true)?.value
                 XCTAssertEqual(tv.selectedRange().location, rows.count)
             } else {
                 editor.goTo(line: 501)
