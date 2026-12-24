@@ -24,6 +24,61 @@ final class L10nTests: XCTestCase {
         L10n.catalog = L10nCatalog(language: german, entries: entries)
     }
 
+    /// Texts of the file itself that would be shown in English.
+    private func untranslated(_ catalog: L10nCatalog) -> Int { catalog.untranslated(of: catalog).missing.count }
+
+    // MARK: Translation template
+
+    /// AC-10 and AC-28: the share counts the texts of the template, of znotes and of built-in plugins.
+    func testShareOfTheTemplate() throws {
+        let template = try read("""
+        {"format": 1, "strings": {
+          "znotes": {"A": {"text": ""}, "B": {"text": ""}, "C {0}": {"text": ""},
+                     "{0} files": {"forms": {"one": "", "other": ""}}, "{0} tabs": {"forms": {"one": "", "other": ""}}},
+          "dev.znotes.x": {"Split": {"text": ""}, "Source": {"text": ""}}}}
+        """, "xx")
+        let untouched = template.untranslated(of: template)
+        XCTAssertEqual(untouched.total, 7)
+        XCTAssertEqual(untouched.missing.count, 7)
+
+        let translation = try read("""
+        {"format": 1, "strings": {
+          "znotes": {"A": {"text": "a"}, "C {0}": {"text": "no value"}, "Extra": {"text": "x"},
+                     "{0} files": {"forms": {"one": "{0} f", "other": "{0} f"}}, "{0} tabs": {"text": "{0} t"}},
+          "dev.znotes.x": {"Split": {"text": "s"}}}}
+        """)
+        let result = translation.untranslated(of: template)
+        XCTAssertEqual(result.total, 7)
+        XCTAssertEqual(result.missing, [.init(plugin: nil, key: "B"), .init(plugin: nil, key: "C {0}"),
+                                        .init(plugin: nil, key: "{0} tabs"), .init(plugin: "dev.znotes.x", key: "Source")])
+    }
+
+    /// AC-32: of an older translation one text is unchanged, one has another meaning, one had a typo corrected.
+    func testTranslationMadeForEarlierTexts() throws {
+        let old = try read("""
+        {"format": 1, "strings": {
+          "znotes": {"Save": {"text": "Sichern"}, "Close the tab": {"text": "Tab schließen"}, "Opne {0}": {"text": "{0} öffnen"}},
+          "dev.znotes.x": {"Splti": {"text": "Geteilt"}}}}
+        """)
+        L10n.language = german
+        L10n.catalog = old.withFormerKeys(["znotes": ["Open {0}": ["Opne {0}"]], "dev.znotes.x": ["Split": ["Splti"]]])
+        XCTAssertEqual(L("Сохранить", "Save"), "Sichern")
+        XCTAssertEqual(L("Закрыть окно", "Close the window"), "Close the window")
+        XCTAssertEqual(L("Открыть \(1)", "Open \(1)"), "1 öffnen")
+        XCTAssertEqual(L10n.catalog?.text(plugin: "dev.znotes.x", "Split"), "Geteilt")
+    }
+
+    func testFormerKeyGivesWayToTheTranslationOfTheNewOne() {
+        let former = ["znotes": ["New": ["Older", "Oldest"]]]
+        func shown(_ entries: [String: L10nCatalog.Entry]) -> L10nCatalog.Entry? {
+            L10nCatalog(language: german, entries: entries).withFormerKeys(former).entries["New"]
+        }
+        XCTAssertEqual(shown(["New": .text("neu"), "Older": .text("alt")]), .text("neu"))
+        XCTAssertEqual(shown(["New": .text(""), "Older": .text("alt")]), .text("alt"), "not translated yet")
+        XCTAssertEqual(shown(["Older": .text(""), "Oldest": .text("uralt")]), .text("uralt"))
+        XCTAssertNil(shown([:]))
+    }
+
     // MARK: Templates
 
     func testTemplateKeepsValuesApart() {
@@ -102,7 +157,7 @@ final class L10nTests: XCTestCase {
         XCTAssertEqual(L("Лишнее \(1)", "Extra \(1)"), "Extra 1")
         XCTAssertEqual(L("Формы", "Forms"), "Forms")
         XCTAssertEqual([1, 3].map(files), ["1 file", "3 files"], "no form for one: never half in each language")
-        XCTAssertEqual(L10n.catalog?.untranslatedCount, 5)
+        XCTAssertEqual(untranslated(L10n.catalog!), 5)
         XCTAssertEqual(L("Хорошо", "Good"), "Gut")
     }
 
@@ -123,7 +178,7 @@ final class L10nTests: XCTestCase {
         XCTAssertEqual(catalog.entries["Save"], .text("Sichern"))
         XCTAssertEqual(catalog.entries["{0} files"], .forms([.one: "{0} Datei", .other: "{0} Dateien"]))
         XCTAssertEqual(["Number", "Empty", "Wrong"].map { catalog.entries[$0] }, [.unreadable, .unreadable, .unreadable])
-        XCTAssertEqual(catalog.untranslatedCount, 6)
+        XCTAssertEqual(untranslated(catalog), 6)
         XCTAssertEqual(catalog.text(plugin: "dev.znotes.x", "Split"), "Geteilt")
         for key in ["Lost {0}", "Forms", "Nope"] { XCTAssertNil(catalog.text(plugin: "dev.znotes.x", key), key) }
         XCTAssertNil(catalog.text(plugin: "dev.znotes.y", "Split"))
@@ -147,10 +202,18 @@ final class L10nTests: XCTestCase {
         }
         let forms: [PluralCategory: String] = [.one: "{0} plik", .few: "{0} pliki", .many: "{0} plików"]
         let polish = L10nCatalog(language: LanguageTag("pl")!, entries: ["{0} files": .forms(forms)])
-        XCTAssertEqual(polish.untranslatedCount, 0)
+        XCTAssertEqual(untranslated(polish), 0)
         L10n.language = polish.language
         L10n.catalog = polish
         XCTAssertEqual([1, 2, 5].map(files), ["1 plik", "2 pliki", "5 plików"])
+    }
+
+    /// Japanese has no `one`: the empty one of the template is left where it was.
+    func testEmptyFormThatTheLanguageDoesNotUse() {
+        let japanese = L10nCatalog(language: LanguageTag("ja")!, entries: ["{0} files": .forms([.one: "", .other: "{0}"])])
+        XCTAssertEqual(untranslated(japanese), 0)
+        let german = L10nCatalog(language: german, entries: ["{0} files": .forms([.one: "", .other: "{0} Dateien"])])
+        XCTAssertEqual(untranslated(german), 1)
     }
 
     // MARK: Stored messages

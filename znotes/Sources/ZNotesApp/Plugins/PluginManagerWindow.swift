@@ -61,6 +61,9 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         saveSettingsButton.target = self
         saveSettingsButton.action = #selector(saveSettings(_:))
         let install = NSButton(title: L("Установить из папки…", "Install from Folder…"), target: self, action: #selector(installFromFolder(_:)))
+        let template = NSButton(title: L("Сохранить образец перевода…", "Save Translation Template…"), target: self,
+                                action: #selector(saveTemplate(_:)))
+        template.isEnabled = PluginStore.templateDirectory != nil
         settingsStack.orientation = .vertical
         settingsStack.alignment = .leading
 
@@ -68,7 +71,7 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         let right = NSStackView(views: [detailScroll, buttons, settingsStack, saveSettingsButton])
         right.orientation = .vertical
         right.alignment = .leading
-        let left = NSStackView(views: [scroll, install])
+        let left = NSStackView(views: [scroll, install, template])
         left.orientation = .vertical
         let split = NSStackView(views: [left, right])
         split.distribution = .fill
@@ -163,6 +166,7 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
             lines.append(L("⚠︎ Сочетание \(c.requestedShortcut!) для «\(title)» занято (\(who))",
                            "⚠︎ Shortcut \(c.requestedShortcut!) of “\(title)” is taken (\(who))"))
         }
+        lines += host.translationDetails(r)
         details.string = lines.joined(separator: "\n")
         enabledBox.isEnabled = true
         enabledBox.state = r.enabled ? .on : .off
@@ -219,6 +223,8 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
             self.host.install(from: url, in: self.window) { _ in self.reload() }
         }
     }
+
+    @objc private func saveTemplate(_ sender: Any?) { host.saveTranslationTemplate(in: window) }
 
     @objc private func reinstall(_ sender: Any?) {
         guard let r = selectedRecord, let src = r.source else { return }

@@ -35,5 +35,6 @@ Sources/ZNotesPlugins/HostTable.swift | [plugin {0}] {1}: {2}\n | log
 Sources/ZNotesPlugins/PluginLoader.swift | ' not valid for use in process: | words of a macOS error
 Sources/ZNotesPlugins/PluginLoader.swift | code signature not valid for use in process: | words of a macOS error
 Sources/ZNotesPlugins/PluginStore.swift | Contents/Resources/Plugins | path
+Sources/ZNotesPlugins/LanguagePlugins.swift | Contents/Resources/lang-template | path
 Sources/ZNotesApp/AppRestart.swift | /bin/cat >/dev/null; exec "$@" | shell command
 Sources/ZNotesApp/ProcessLanguage.swift | AppleLanguages | key of the macOS settings

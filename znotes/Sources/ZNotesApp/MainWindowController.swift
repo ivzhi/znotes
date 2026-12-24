@@ -809,7 +809,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         field.placeholderString = L("Номер строки", "Line number")
         alert.accessoryView = field
-        alert.addButton(withTitle: L("Перейти", "Go"))
+        alert.addButton(withTitle: L("Перейти", "Go", note: "button: go to the line"))
         alert.addButton(withTitle: L("Отмена", "Cancel"))
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { response in
