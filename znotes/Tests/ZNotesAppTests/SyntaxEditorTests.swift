@@ -67,7 +67,12 @@ final class SyntaxEditorTests: XCTestCase {
         func wait(shift: Int, _ expected: TokenKind) {
             let want = [TokenKind?](repeating: expected, count: 3)
             spin(until: 5) { starts.map { kind($0 + shift) } == want }
-            XCTAssertEqual(starts.map { kind($0 + shift) }, want)
+            editor.dbg("wait done \(shift) \(starts.map { kind($0 + shift) })")
+            XCTAssertEqual(starts.map { kind($0 + shift) }, want, "shift \(shift)")
+            if starts.map({ kind($0 + shift) }) != want {
+                tv.scrollToEndOfDocument(nil); spin(0.3); editor.dbg("scrolled \(String(describing: kind(starts[2] + shift)))")
+                tv.scrollToBeginningOfDocument(nil); spin(0.3)
+            }
         }
         wait(shift: 0, .keyword)
         type("/*", at: 1)

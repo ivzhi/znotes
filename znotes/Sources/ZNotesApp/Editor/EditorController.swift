@@ -464,6 +464,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         return NSTextRange(location: s, end: e)
     }
 
+    func dbg(_ what: String) {
+        guard ProcessInfo.processInfo.environment["DBG"] != nil, let tlm = textView.textLayoutManager, let loc = tlm.location(tlm.documentRange.location, offsetBy: textView.text.length - 5) else { return }
+        var has = false
+        tlm.enumerateRenderingAttributes(from: loc, reverse: false) { _, a, range in has = range.contains(loc) && a[.foregroundColor] != nil; return false }
+        let f = tlm.textLayoutFragment(for: loc)
+        print("DBG", what, "has", has, "state", f?.state.rawValue as Any, "frame", f?.layoutFragmentFrame as Any, "vp", tlm.textViewportLayoutController.viewportRange as Any)
+    }
+
     private func highlightVisibleText() {
         guard let tlm = textView.textLayoutManager else { return }
         let ns = textView.text
@@ -474,6 +482,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         attributedParts = []
         guard let r = visibleCharacterRange(), r.length > 0 else { return }
+        let fix = ProcessInfo.processInfo.environment["FIX"]
+        dbg("start \(r)")
+        if fix == "1" { updateParagraphColors(in: r); dbg("para first") }
         if let highlighter {
             for part in lineIndex.ranges(in: r, withoutLinesLongerThan: Self.paragraphColors) {
                 attributedParts.append(part)
@@ -482,9 +493,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                 }
             }
         }
-        updateParagraphColors(in: r)
+        dbg("before para \(r)"); if fix != "1" { updateParagraphColors(in: r) }; dbg("after para")
         matchList.ranges = searchHighlight?.matches(in: ns, range: r, limit: 5000).filter { $0.length > 0 } ?? []
-        redrawMatches(in: r)
+        redrawMatches(in: r); dbg("after matches")
         if let (a, b) = bracketPair {
             for p in [a, b] where NSLocationInRange(p, r) {
                 if let tr = textRange(NSRange(location: p, length: 1)) {
