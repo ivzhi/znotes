@@ -79,6 +79,15 @@ final class L10nTests: XCTestCase {
         XCTAssertNil(shown([:]))
     }
 
+    /// A former key may be a text of today with a former key of its own. Whatever the order, each gets its own translation.
+    func testFormerKeyThatIsATextItself() {
+        let texts = (0..<20).map { "T\($0)" }
+        let former = ["znotes": Dictionary(uniqueKeysWithValues: zip(texts.dropFirst(), texts).map { ($0, [$1]) })]
+        let old = L10nCatalog(language: german, entries: ["T0": .text("null")])
+        let shown = old.withFormerKeys(former).entries
+        XCTAssertEqual(shown, ["T0": .text("null"), "T1": .text("null")], "a translation found by a former key is not a former key's own")
+    }
+
     // MARK: Templates
 
     func testTemplateKeepsValuesApart() {

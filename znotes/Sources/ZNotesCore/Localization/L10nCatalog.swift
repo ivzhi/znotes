@@ -117,18 +117,21 @@ public struct L10nCatalog: Sendable {
     /// - former: section (`znotes` or a plugin id) → key now → keys before, the latest first.
     public func withFormerKeys(_ former: [String: [String: [String]]] = FormerKeys.table) -> L10nCatalog {
         var out = self
-        func take(_ keys: [String: [String]], into texts: inout [String: Entry]) {
+        // Old translations come from the texts as they are in the file: a former key may be a text of today that has
+        // former keys itself, and the result must not depend on which of the two is done first.
+        func texts(_ own: [String: Entry], _ keys: [String: [String]]) -> [String: Entry] {
+            var out = own
             for (now, before) in keys {
-                if let own = texts[now], problem(own, key: now) == nil { continue }
-                if let old = before.compactMap({ texts[$0] }).first(where: { problem($0, key: now) == nil }) { texts[now] = old }
+                if let entry = own[now], problem(entry, key: now) == nil { continue }
+                if let old = before.compactMap({ own[$0] }).first(where: { problem($0, key: now) == nil }) { out[now] = old }
             }
+            return out
         }
         for (section, keys) in former {
             if section == Self.appSection {
-                take(keys, into: &out.entries)
-            } else if var texts = out.plugins[section] {
-                take(keys, into: &texts)
-                out.plugins[section] = texts
+                out.entries = texts(entries, keys)
+            } else if let own = plugins[section] {
+                out.plugins[section] = texts(own, keys)
             }
         }
         return out
