@@ -31,6 +31,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private var bracketPair: (Int, Int)?
     /// Shared with this editor's layout fragments: they draw invisibles only while it is on.
     private let invisiblesFlag = InvisiblesFlag()
+    /// Shared with the layout fragments, too: they draw the background of the matches.
+    private let matchList = MatchList()
     var invisiblesShown: Bool { invisiblesFlag.on }
     /// Indent in effect for this tab (see `Document.effectiveIndent`).
     private(set) var indent: IndentStyle = .spaces(4)
@@ -373,6 +375,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let r = storage.editedCharacterRange
         lineIndex.update(textView.text, editedRange: r, changeInLength: storage.changeInLength)
         highlighter?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)
+        matchList.textEdited(r, changeInLength: storage.changeInLength)
         attributedParts = attributedParts.map { $0.shifted(byEdit: r, changeInLength: storage.changeInLength) }
         if let onTextEdited {
             let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
@@ -414,13 +417,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     // MARK: Highlighting
     //
-    // Syntax colors, find matches and the bracket pair are TextKit 2 rendering attributes (they do not touch the text storage or
+    // Syntax colors and the bracket pair are TextKit 2 rendering attributes (they do not touch the text storage or
     // undo). Only the visible part of the text (plus a margin) is processed, once per runloop turn after a scroll,
     // edit or selection change, so the cost does not depend on the file size.
     //
     // Drawing rendering attributes takes time proportional to the length of the paragraph for each of them. So the
     // colors of lines from `paragraphColors` characters on are a part of the paragraph given to TextKit
-    // (`textContentStorage(_:textParagraphWith:)`).
+    // (`textContentStorage(_:textParagraphWith:)`), and layout fragments draw the matches themselves (`MatchList`).
 
     static let paragraphColors = 1_000
 
@@ -480,12 +483,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             }
         }
         updateParagraphColors(in: r)
-        if let search = searchHighlight {
-            for m in search.matches(in: ns, range: r, limit: 5000) {
-                attributedParts.append(m)
-                if let tr = textRange(m) { tlm.addRenderingAttribute(.backgroundColor, value: Theme.searchMatch, for: tr) }
-            }
-        }
+        matchList.ranges = searchHighlight?.matches(in: ns, range: r, limit: 5000).filter { $0.length > 0 } ?? []
+        redrawMatches(in: r)
         if let (a, b) = bracketPair {
             for p in [a, b] where NSLocationInRange(p, r) {
                 if let tr = textRange(NSRange(location: p, length: 1)) {
@@ -519,6 +518,28 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         return tokens
     }
 
+    /// Fragments that show other matches than the current ones draw again.
+    private func redrawMatches(in r: NSRange) {
+        guard let tlm = textView.textLayoutManager, let start = textRange(NSRange(location: r.location, length: 0))?.location else { return }
+        var outdated: [InvisiblesLayoutFragment] = []
+        tlm.enumerateTextLayoutFragments(from: start, options: []) { fragment in
+            guard let f = fragment as? InvisiblesLayoutFragment, let range = f.characterRange, range.location < NSMaxRange(r) else { return false }
+            if let shown = f.shownMatches, shown != matchList.inside(range) { outdated.append(f) }
+            return true
+        }
+        guard !outdated.isEmpty else { return }
+        // Every fragment is drawn into a view of its own, and nothing in TextKit asks for drawing without a new layout.
+        // A new layout is the way out if a later macOS has no such views; for long lines it is slow.
+        let views = textView.subviews.flatMap { $0.subviews.isEmpty ? [$0] : $0.subviews }
+        let origin = textView.textContainerOrigin
+        for f in outdated {
+            let frame = f.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
+            let center = NSPoint(x: frame.midX, y: frame.midY)
+            let own = views.filter { textView.convert($0.bounds, from: $0).insetBy(dx: -1, dy: -1).contains(center) && $0.frame.height < frame.height + 40 }
+            if own.isEmpty { tlm.invalidateLayout(for: f.rangeInElement) } else { own.forEach { $0.needsDisplay = true } }
+        }
+    }
+
     private func updateBracketHighlight() {
         let old = bracketPair
         bracketPair = nil
@@ -535,6 +556,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                            in textElement: NSTextElement) -> NSTextLayoutFragment {
         let f = InvisiblesLayoutFragment(textElement: textElement, range: textElement.elementRange)
         f.flag = invisiblesFlag
+        f.matches = matchList
         return f
     }
 
