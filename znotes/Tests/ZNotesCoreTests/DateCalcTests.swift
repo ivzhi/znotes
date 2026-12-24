@@ -33,6 +33,18 @@ final class DateCalcTests: XCTestCase {
         XCTAssertEqual(dmy.parse("01,01,27"), date(2027, 1, 1))
     }
 
+    func testNoErrorIsDueWhileADateIsBeingTyped() {
+        for (style, text) in [(dmy, "21.12.1990"), (dmy, "21121990"), (mdy, "12/21/1990"), (ymd, "1990/12/21"),
+                              (ymd, "19901221"), (dmy, "1990-12-21")] {
+            for length in 1..<text.count {
+                let typed = String(text.prefix(length))
+                XCTAssertTrue(style.parse(typed) != nil || !style.isComplete(typed), typed)
+            }
+            XCTAssertTrue(style.isComplete(text), text)
+        }
+        XCTAssertTrue(dmy.isComplete("31.02.2027"))
+    }
+
     func testTwoDigitYears() {
         XCTAssertEqual(dmy.parse("010100")?.year, 2000)
         XCTAssertEqual(dmy.parse("010149")?.year, 2049)

@@ -77,6 +77,8 @@ final class DateInputView: NSStackView, NSTextFieldDelegate {
         todayButton.action = #selector(setToday(_:))
         todayButton.setAccessibilityLabel(name + ": " + L("сегодня", "today"))
         noteLabel.font = .systemFont(ofSize: 11)
+        // The column keeps its width whatever the note says.
+        widthAnchor.constraint(equalToConstant: 224).isActive = true
 
         let row = NSStackView(views: [field, calendarButton])
         row.spacing = 6
@@ -98,7 +100,7 @@ final class DateInputView: NSStackView, NSTextFieldDelegate {
         if let date {
             noteLabel.stringValue = DateText.long(date, order: style.order)
             noteLabel.textColor = .secondaryLabelColor
-        } else if empty || editing && field.stringValue.count < 6 {
+        } else if empty || editing && !style.isComplete(field.stringValue) {
             noteLabel.stringValue = " "
         } else {
             noteLabel.stringValue = L("⚠︎ Такой даты нет. Формат: ", "⚠︎ No such date. Format: ") + DateText.placeholder(style)
@@ -255,7 +257,7 @@ final class DateCalcWindowController: NSWindowController, NSTextFieldDelegate {
         fromInput = DateInputView(name: L("Дата от", "From"), style: style, today: today)
         toInput = DateInputView(name: L("Дата до", "To"), style: style, today: today)
         startInput = DateInputView(name: L("Начальная дата", "Start date"), style: style, today: today)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 340),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 340),
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true)
         window.title = L("Калькулятор дат", "Date Calculator")
         window.isReleasedWhenClosed = false

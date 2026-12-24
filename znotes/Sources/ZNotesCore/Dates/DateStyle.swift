@@ -74,6 +74,16 @@ public struct DateInputStyle: Equatable, Sendable {
         return CivilDate(year: year, month: month, day: day)
     }
 
+    /// Whether nothing more is expected to be typed: eight digits, or three parts with a four-digit year last, or with it
+    /// first and two digits of the day. Until then an error would only flash on the way to a correct date.
+    public func isComplete(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split { Self.separators.contains($0) }
+        if parts.count == 1 { return trimmed == String(parts[0]) && trimmed.count >= 8 }
+        guard parts.count == 3 else { return parts.count > 3 }
+        return parts[2].count >= 4 || (parts[0].count == 4 || order == .yearMonthDay) && parts[2].count >= 2
+    }
+
     /// The date in the region's order with a four-digit year.
     public func format(_ date: CivilDate) -> String {
         func pad(_ n: Int, _ width: Int) -> String {

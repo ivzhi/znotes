@@ -61,6 +61,22 @@ final class DateCalcWindowTests: XCTestCase {
         XCTAssertEqual(wc.fromInput.field.stringValue, "31.02.2027", "the input is left as typed")
     }
 
+    func testTypingShowsNoEarlyErrorAndKeepsTheColumnWidth() {
+        func width() -> CGFloat {
+            wc.window!.contentView!.layoutSubtreeIfNeeded()
+            return wc.fromInput.frame.width
+        }
+        let before = width()
+        for typed in ["21.12.", "21.12.1", "21.12.199"] {
+            type(typed, into: wc.fromInput.field)
+            XCTAssertFalse(wc.fromInput.noteLabel.stringValue.hasPrefix("⚠︎"), typed)
+        }
+        leave(wc.fromInput.field)
+        type("31.02.2027", into: wc.fromInput.field)
+        XCTAssertTrue(wc.fromInput.noteLabel.stringValue.hasPrefix("⚠︎"))
+        XCTAssertEqual(width(), before)
+    }
+
     func testLeavingTheFieldRewritesTheDate() {
         type("211290", into: wc.fromInput.field)
         XCTAssertTrue(wc.fromInput.noteLabel.stringValue.contains("1990"))
