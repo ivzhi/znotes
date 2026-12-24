@@ -1,17 +1,19 @@
 //! The plugin: tabs, their modes, events of the host.
 
+use crate::images::{Image, Reader};
 use crate::modes::{self, Mode, Opening};
 use crate::read;
 use crate::strings;
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
-use crate::tab::{Fail, Reading, Tab, Waiting};
+use crate::tab::{quote, Fail, Reading, Tab, Waiting};
 use crate::view::{self, Msg, View};
 use crate::worker::{Out, Worker};
-use crate::{links, testing};
+use crate::{links, parse, testing};
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +23,8 @@ use znotes_plugin::*;
 const LIVE_PAGES: usize = 4;
 /// Without an answer for so long, the web view is closed.
 const HUNG: Duration = Duration::from_secs(10);
+/// How long a message above the text stays.
+const NOTE: Duration = Duration::from_secs(4);
 /// A call whose answer nobody waits for.
 const NO_ANSWER: u64 = 0;
 
@@ -76,12 +80,17 @@ pub struct App {
     seen: HashSet<u64>,
     pub tabs: HashMap<u64, Tab>,
     pub worker: Worker,
+    images: Reader,
+    /// A file that is being opened by a link, and the heading to show in it.
+    pub goal: Option<(PathBuf, String)>,
     ids: u64,
-    /// Tests: links that would have been opened, and how many times a text was read.
+    /// Tests: what would have been opened in other programs, and how many times a text was read.
     pub opened: Vec<String>,
     pub reads: u32,
     /// Tests: files for the answers of `test-eval`.
     pub evals: HashMap<u64, String>,
+    /// Tests: images that have been read, kept from the pages as if the disk were slow.
+    pub held: Option<Vec<(u64, u64, Option<Image>)>>,
 }
 
 impl App {
@@ -93,6 +102,7 @@ impl App {
             ("mode-next", &strings::NEXT_MODE, Some("shift+cmd+m")),
             ("refresh", &strings::REFRESH_PREVIEW, None),
             ("stop", &strings::STOP_PREVIEW, None),
+            ("load-images", &strings::LOAD_IMAGES, None),
             ("focus-render", &strings::GO_TO_PREVIEW, None),
         ] {
             host.register_command(&Command { shortcut, ..Command::titled(id, &title.get(host)) })?;
@@ -107,10 +117,13 @@ impl App {
             seen: HashSet::new(),
             tabs: HashMap::new(),
             worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
+            images: Reader::new(Arc::new(move |key, task, image| later(host, move |a| a.image_read(key, task, image)))),
+            goal: None,
             ids: 0,
             opened: Vec::new(),
             reads: 0,
             evals: HashMap::new(),
+            held: None,
         })
     }
 
@@ -136,7 +149,10 @@ impl App {
                     self.set_toolbar(doc.handle())?;
                 }
                 self.look_at_screen();
+                self.reach_goal();
             }
+            // "Save As" may have moved the document to another folder.
+            Event::DidSave(doc) => self.set_up_page(doc.handle(), false),
             Event::TextChanged { doc, rev, range, text } => {
                 if let Some(tab) = self.tabs.get_mut(&doc.handle()) {
                     tab.edited(rev, range, utf16_len(text));
@@ -199,6 +215,10 @@ impl App {
             }
             "stop" => {
                 self.stop(key);
+                Ok(())
+            }
+            "load-images" => {
+                self.load_images(key);
                 Ok(())
             }
             "focus-render" => {
@@ -283,11 +303,11 @@ impl App {
 
     fn set_toolbar(&mut self, key: u64) -> Result<()> {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
-        let now = (tab.mode.unwrap_or(Mode::Source), tab.big);
-        if tab.toolbar == Some(now) {
+        let now = (tab.mode.unwrap_or(Mode::Source), tab.big, tab.note_above.as_ref().map(|n| n.1.clone()));
+        if tab.toolbar.as_ref() == Some(&now) {
             return Ok(());
         }
-        tab.toolbar = Some(now);
+        let now = tab.toolbar.insert(now).clone();
         let [source, split, big] = [strings::SOURCE, strings::SPLIT, strings::BIG_SHORT].map(|t| t.get(self.host));
         let mut items = vec![
             ToolbarItem::toggle("source", &source, "mode-source", now.0 == Mode::Source),
@@ -295,6 +315,9 @@ impl App {
         ];
         if tab.big {
             items.push(ToolbarItem { disabled: true, ..ToolbarItem::button("big", &big, "") });
+        }
+        if let Some(note) = &now.2 {
+            items.push(ToolbarItem { disabled: true, ..ToolbarItem::button("note", note, "") });
         }
         self.host.set_toolbar(Some(tab.doc), &items)
     }
@@ -502,7 +525,10 @@ impl App {
         }
         // The search has scrolled the source already, its event comes later.
         self.source_moved(key);
-        self.tabs.entry(key).and_modify(|t| t.reveal = range);
+        self.tabs.entry(key).and_modify(|t| {
+            t.reveal = range;
+            t.reveal_at_top = false;
+        });
         self.move_page(key);
         Ok(())
     }
@@ -523,8 +549,207 @@ impl App {
     pub fn refresh(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
         tab.fail = None;
+        self.set_up_page(key, true);
         self.update(key);
         self.set_strip(key);
+    }
+
+    /// Tells the page where images come from. `again`: files may have changed on the disk.
+    fn set_up_page(&mut self, key: u64, again: bool) {
+        let host = self.host;
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.loaded) else { return };
+        let folder = folder_of(tab.doc);
+        if !again && folder == tab.folder {
+            return;
+        }
+        tab.folder = folder;
+        tab.images += 1;
+        let mut js =
+            format!("zn.setup({{ folder: {}, web: {}, version: {}, ", tab.folder.is_some(), tab.web_images, tab.images);
+        for (name, text) in [("load", strings::LOAD), ("save", strings::SAVE_TO_SEE)] {
+            js += name;
+            js += ": ";
+            quote(&text.get(host), &mut js);
+            js += ", ";
+        }
+        js += "})";
+        if let Some(v) = &tab.view {
+            v.call(NO_ANSWER, &js);
+        }
+    }
+
+    /// Images from the web are allowed in this tab from now on. The page is made again: its policy forbids them.
+    fn load_images(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| !t.web_images) else { return };
+        tab.web_images = true;
+        if tab.view.as_ref().is_some_and(View::has_web) {
+            tab.close_page();
+            self.update(key);
+            self.set_strip(key);
+        }
+    }
+
+    pub fn image_read(&mut self, key: u64, task: u64, image: Option<Image>) {
+        if let Some(held) = &mut self.held {
+            held.push((key, task, image));
+        } else if let Some(v) = self.tabs.get(&key).and_then(|t| t.view.as_ref()) {
+            v.answer_image(task, image);
+        }
+    }
+
+    /// A short message: on the page, or above the text if the tab shows only that.
+    fn tell(&mut self, key: u64, text: String) {
+        let id = self.id();
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        if tab.mode == Some(Mode::Split) && tab.fail.is_none() {
+            tab.note = Some(text);
+            self.pass_note(key);
+        } else {
+            tab.note_above = Some((id, text));
+            self.worker.call_later(key, id, NOTE);
+            if let Err(e) = self.set_toolbar(key) {
+                self.host.log(LogLevel::Warn, &format!("no message: {e}"));
+            }
+        }
+    }
+
+    fn pass_note(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.loaded) else { return };
+        if let (Some(note), Some(v)) = (tab.note.take(), &tab.view) {
+            let mut js = String::from("zn.say(");
+            quote(&note, &mut js);
+            v.call(NO_ANSWER, &(js + ")"));
+        }
+    }
+
+    // ---- Links and check boxes -----------------------------------------------------------------------------
+
+    fn follow(&mut self, key: u64, href: &str) {
+        let Some(folder) = self.tabs.get(&key).map(|t| folder_of(t.doc)) else { return };
+        let host = self.host;
+        self.goal = None;
+        match links::action(href, folder.as_deref()) {
+            links::Action::Open(url) if self.testing => self.opened.push(url),
+            links::Action::Open(url) => view::open_link(&url),
+            links::Action::Reveal(path) if self.testing => self.opened.push(format!("reveal {}", path.display())),
+            links::Action::Reveal(path) => view::reveal(&path),
+            links::Action::Heading(name) => self.search(key, name),
+            links::Action::Tab(path, part) => {
+                self.goal = part.map(|p| (path.clone(), p));
+                // Outside of this call: the host tells the plugin about the new tab.
+                let opened = host.post_to_main(move |host| {
+                    view::open_file(&path);
+                    later(host, App::opened_goal);
+                });
+                if let Err(e) = opened {
+                    host.log(LogLevel::Warn, &format!("the file is not opened: {e}"));
+                }
+            }
+            links::Action::Missing(path) => self.tell(key, strings::NO_FILE.with(host, &path)),
+            links::Action::SaveFirst => self.tell(key, strings::SAVE_TO_OPEN.get(host).into_owned()),
+            links::Action::Nothing => {}
+        }
+    }
+
+    /// The app has tried to open the file of a link. If it could not, the heading is forgotten: the file may be opened
+    /// later in another way.
+    fn opened_goal(&mut self) {
+        if self.goal_doc().is_none() {
+            self.goal = None;
+        }
+        self.reach_goal();
+    }
+
+    /// The file a link opens, if it is on the screen already.
+    fn goal_doc(&self) -> Option<Doc> {
+        let (path, _) = self.goal.as_ref()?;
+        let doc = self.host.active_doc().ok()??;
+        let same = |open: &str| match (Path::new(open).canonicalize(), path.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        };
+        doc.info().is_ok_and(|i| i.path.is_some_and(|p| same(&p))).then_some(doc)
+    }
+
+    fn reach_goal(&mut self) {
+        let Some(key) = self.goal_doc().map(|d| d.handle()).filter(|k| self.tabs.contains_key(k)) else { return };
+        if let Some((_, name)) = self.goal.take() {
+            self.search(key, name);
+        }
+    }
+
+    /// Looks for a heading in the text as it is now: the page may be older, or not there at all.
+    fn search(&mut self, key: u64, name: String) {
+        if name.is_empty() {
+            return self.go_to(key, 0);
+        }
+        let id = self.id();
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let doc = tab.doc;
+        let text = || {
+            let info = doc.info()?;
+            Ok((read::chunk(0, read::LIMIT, info.length, |range| doc.text_range(range))?.0, info.rev))
+        };
+        match text() {
+            Ok((text, rev)) => {
+                tab.search = Some((id, rev, name.clone()));
+                self.worker.find(key, id, text, name);
+            }
+            Err(e) => {
+                let e: Error = e;
+                self.host.log(LogLevel::Warn, &format!("the text cannot be read: {e}"));
+            }
+        }
+    }
+
+    fn found(&mut self, key: u64, job: u64, at: Option<u32>) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.search.as_ref().is_some_and(|s| s.0 == job)) else {
+            return;
+        };
+        let Some((_, rev, name)) = tab.search.take() else { return };
+        if tab.doc.info().is_ok_and(|i| i.rev != rev) {
+            return self.search(key, name);
+        }
+        match at {
+            Some(at) => self.go_to(key, at),
+            None if name.eq_ignore_ascii_case("top") => self.go_to(key, 0),
+            None => self.tell(key, strings::NO_HEADING.with(self.host, &name)),
+        }
+    }
+
+    /// Brings both sides to a place of the text.
+    fn go_to(&mut self, key: u64, offset: u32) {
+        let Some(tab) = self.tabs.get(&key) else { return };
+        if let Err(e) = tab.doc.scroll_to(offset, false) {
+            self.host.log(LogLevel::Warn, &format!("the source does not scroll: {e}"));
+        }
+        self.source_moved(key);
+        // The source may have been there already, or its end does not let it go so far; or the sides are not together.
+        let synced = self.synced;
+        self.tabs.entry(key).and_modify(|t| {
+            t.reveal = Some(Range16::new(offset, 0));
+            t.reveal_at_top = !synced;
+        });
+        self.move_page(key);
+    }
+
+    /// A click on a check box: `<it was on> <section> <line in it> <place on the line>`. If the text is not what the reader
+    /// saw, nothing changes.
+    fn check(&mut self, key: u64, message: &str) -> Option<()> {
+        let mut numbers = message.split(' ').map(|n| n.parse::<u32>().ok());
+        let mut next = || numbers.next().flatten();
+        let (done, section, line, unit) = (next()? == 1, next()? as usize, next()?, next()?);
+        let tab = self.tabs.get(&key)?;
+        let (start, at) = tab.check_box(section, line, unit)?;
+        let rev = tab.doc.info().ok()?.rev;
+        let before = tab.doc.text_range(Range16::new(start, at + 2 - start)).ok()?;
+        let mark = parse::toggled(&before, done)?;
+        let edit = Edit::new(Range16::new(at, 1), mark);
+        match tab.doc.apply_edits(rev, &[edit], &strings::CHECK.get(self.host)) {
+            Ok(()) | Err(Error::STALE_REV) => {}
+            Err(e) => self.host.log(LogLevel::Warn, &format!("the check box does not change: {e}")),
+        }
+        Some(())
     }
 
     pub fn stop(&mut self, key: u64) {
@@ -562,7 +787,7 @@ impl App {
         let id = self.id();
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         if let Some(v) = &mut tab.view {
-            v.open_page(&title, emit);
+            v.open_page(&title, tab.web_images, emit);
             tab.waiting = Some(Waiting { id, hidden: false });
             self.worker.call_later(key, id, HUNG);
         }
@@ -624,8 +849,14 @@ impl App {
                 }
                 self.set_strip(key);
             }
+            Out::Heading { key, job, at } => self.found(key, job, at),
             Out::Later { key, tag } => {
                 let Some(tab) = self.tabs.get_mut(&key) else { return };
+                if tab.note_above.as_ref().is_some_and(|n| n.0 == tag) {
+                    tab.note_above = None;
+                    let _ = self.set_toolbar(key);
+                    return;
+                }
                 let on_screen = tab.on_screen;
                 let Some(w) = tab.waiting.as_mut().filter(|w| w.id == tag) else { return };
                 if on_screen && !w.hidden {
@@ -657,7 +888,7 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.loaded && t.waiting.is_none() && t.job == 0) else {
             return;
         };
-        if let Some(v) = &tab.view {
+        if let Some(v) = &mut tab.view {
             v.show_page();
         }
     }
@@ -671,11 +902,18 @@ impl App {
     }
 
     fn view_says(&mut self, key: u64, generation: u64, msg: Msg) {
-        match msg {
+        let msg = match msg {
             Msg::Refresh => return self.refresh(key),
             Msg::Stop => return self.stop(key),
-            _ => {}
-        }
+            // Also from a page that is gone: a test waits for the answer.
+            Msg::Returned { call, result } if self.evals.contains_key(&call) => {
+                if let Some(file) = self.evals.remove(&call) {
+                    let _ = testing::write(&file, &result.unwrap_or_else(|e| format!("error: {e}")));
+                }
+                return;
+            }
+            msg => msg,
+        };
         let font = self.font_call();
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.generation == generation) else { return };
         match msg {
@@ -685,15 +923,19 @@ impl App {
                 if let Some(v) = &tab.view {
                     v.call(NO_ANSWER, &font);
                 }
+                self.set_up_page(key, true);
+                self.pass_note(key);
+                let Some(tab) = self.tabs.get_mut(&key) else { return };
                 let js = tab.next_call();
                 self.send(key, js);
+            }
+            Msg::Image { task, path } => {
+                let folder = tab.folder.clone();
+                self.images.read(key, task, path, folder);
             }
             Msg::Dead => self.lost_page(key, Fail::Crashed),
             Msg::Returned { call, result } => {
                 if tab.waiting.as_ref().is_none_or(|w| w.id != call) {
-                    if let Some(file) = self.evals.remove(&call) {
-                        let _ = testing::write(&file, &result.unwrap_or_else(|e| format!("error: {e}")));
-                    }
                     return;
                 }
                 let place = match result {
@@ -707,7 +949,7 @@ impl App {
                 tab.page_is_at(&place, false);
                 self.move_page(key);
                 let Some(tab) = self.tabs.get_mut(&key) else { return };
-                if let Some(v) = &tab.view {
+                if let Some(v) = &mut tab.view {
                     v.show_page();
                 }
                 let js = tab.next_call();
@@ -723,11 +965,11 @@ impl App {
                         self.move_source(key);
                     }
                 }
-                Some(("link", href)) => match links::action(href) {
-                    links::Action::Open(url) if self.testing => self.opened.push(url),
-                    links::Action::Open(url) => view::open_link(&url),
-                    links::Action::Nothing => {}
-                },
+                Some(("link", href)) => self.follow(key, href),
+                Some(("check", m)) => {
+                    self.check(key, m);
+                }
+                _ if m == "load" => self.load_images(key),
                 _ if m == "escape" => {
                     if let Some(c) = self.container(key) {
                         view::focus_text(&c);
@@ -738,6 +980,11 @@ impl App {
             Msg::Refresh | Msg::Stop => {}
         }
     }
+}
+
+fn folder_of(doc: Doc) -> Option<PathBuf> {
+    let path = PathBuf::from(doc.info().ok()?.path?);
+    path.parent().map(Path::to_path_buf)
 }
 
 /// After a crash or a hang only the button starts the page again: the text that caused it is still there.

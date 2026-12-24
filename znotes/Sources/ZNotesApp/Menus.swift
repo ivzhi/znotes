@@ -96,6 +96,7 @@ private func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
 enum MenuIDs {
     static let terminalShell = NSUserInterfaceItemIdentifier("terminalShell")
     static let externalTerminal = NSUserInterfaceItemIdentifier("externalTerminal")
+    static let withoutWindows = NSUserInterfaceItemIdentifier("withoutWindows")
 }
 
 enum MenuTag {
@@ -267,7 +268,8 @@ enum MenuBuilder {
     }
 
     /// Minimal system menu bar: app menu, Edit (for system shortcuts and Services) and Window.
-    static func systemMainMenu() -> NSMenu {
+    /// `withoutWindows` gets ⌘N and ⌘⇧T while no window is open: the File menu is inside the windows.
+    static func systemMainMenu(withoutWindows target: AnyObject? = nil) -> NSMenu {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let app = NSMenu(title: "znotes")
@@ -286,6 +288,16 @@ enum MenuBuilder {
         app.addItem(item(L("Показать все", "Show All"), "unhideAllApplications:"))
         app.addItem(.separator())
         app.addItem(item(L("Выйти из znotes", "Quit znotes"), "terminate:", "q"))
+        if let target {
+            for i in [item(L("Новый документ", "New Document"), "newDocument:", "n"),
+                      item(L("Вернуть закрытую вкладку", "Reopen Closed Tab"), "reopenClosedTab:", "t", [.command, .shift])] {
+                i.target = target
+                i.identifier = MenuIDs.withoutWindows
+                i.isHidden = true
+                i.allowsKeyEquivalentWhenHidden = true
+                app.addItem(i)
+            }
+        }
         appItem.submenu = app
         main.addItem(appItem)
 
