@@ -480,8 +480,10 @@ final class MarkdownE2ETests: XCTestCase {
         for (name, text, line) in [("comment", paragraphs + comment, "paragraph 197"), ("parts", parts, "## Part 118")] {
             var steps = [open(try file("\(name).md", text)), command("mode-split"), until("document.body.textContent.length > 1000", "true"),
                          console, pause(300)]
-            for (way, grow, shrink) in [("console", toggle, console), ("window", window(150), window(-150))] {
+            // The window gets lower first: it may be as high as the screen already.
+            for (way, before, grow, shrink) in [("console", [], toggle, console), ("window", [toggle, window(-150)], window(150), window(-150))] {
                 let n = "\(name)-\(way)"
+                steps += before
                 steps += [["op": "scroll-text", "range": [(text as NSString).range(of: line + "\n").location, 0]],
                           state("\"first\":\"\(line)\""), pause(300), eval("scrollY", n + "-y0"), eval("innerHeight", n + "-h0"),
                           grow, pause(700), md(n + "-high"), eval("innerHeight", n + "-h1"), eval("scrollY", n + "-y1"),
@@ -489,7 +491,7 @@ final class MarkdownE2ETests: XCTestCase {
             }
             // The page leads: it still does.
             steps += [eval("scrollTo(0, 0)", "x"), state("\"place\":\"Top\""), eval("scrollTo(0, 1e9)", "x"), state("\"place\":\"End\""),
-                      toggle, pause(700), md(name + "-page")]
+                      window(150), pause(700), md(name + "-page")]
             try launch(steps)
             for way in ["console", "window"] {
                 let n = "\(name)-\(way)", number = { (s: String) in try XCTUnwrap(Double(self.value(n + s)), n + s) }
