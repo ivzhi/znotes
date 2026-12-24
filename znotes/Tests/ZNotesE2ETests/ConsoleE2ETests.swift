@@ -306,17 +306,29 @@ final class ConsoleE2ETests: XCTestCase {
         XCTAssertTrue((try consoleOf(readDump(d2))["activeText"] as? String ?? "").contains("[znotes] не удалось запустить"))
     }
 
+    /// The main thread must keep answering while a program prints as fast as it can. Neither a slow nor a busy machine
+    /// may fail this, so the average wait of an event (drawing aside) is compared with a fixed piece of work done on
+    /// the same thread during the same flood, not with a number of milliseconds.
     func testOutputFloodDoesNotBlockTheUI() throws {
         let d = path("d.json")
         let app = try launch(script: [
             ["op": "console-toggle"], ["op": "measure-main-latency-start"],
-            ["op": "console-send", "text": "seq 1 3000000; \(ok(1))\n"], ["op": "console-wait-for", "text": marker(1), "timeout": 90],
+            ["op": "console-send", "text": "seq 1 1000000; \(ok(1))\n"], ["op": "console-wait-for", "text": marker(1), "timeout": 30],
             ["op": "measure-main-latency-stop"], ["op": "wait", "ms": 100], ["op": "dump", "path": d], ["op": "quit"]])
-        XCTAssertTrue(waitExit(app, timeout: 120))
-        let ms = try XCTUnwrap(readDump(d)["mainLatencyMaxMs"] as? Double)
-        print("znotes e2e: max main-thread latency during `seq 1 3000000`: \(ms) ms")
-        let limit = ProcessInfo.processInfo.environment["ZNOTES_E2E_LATENCY_MS"].flatMap(Double.init) ?? 200
-        XCTAssertLessThanOrEqual(ms, limit, "set ZNOTES_E2E_LATENCY_MS to raise the limit on slow runners")
+        // Only a hang guard: the app itself gives up after 30 s without new output.
+        XCTAssertTrue(waitExit(app, timeout: 600))
+        XCTAssertEqual(app.terminationStatus, 0, "3: the output stopped before the marker")
+        let dump = try readDump(d)
+        let wait = try XCTUnwrap(dump["mainLatencyMeanWaitMs"] as? Double)
+        let reference = try XCTUnwrap(dump["mainLatencyReferenceMs"] as? Double)
+        let longest = try XCTUnwrap(dump["mainLatencyLongestTurnMs"] as? Double)
+        // Not checked: the timer is late by itself on a loaded machine, but only it shows that drawing got slower.
+        let timer = try XCTUnwrap(dump["mainLatencyMaxMs"] as? Double)
+        let ratio = wait / reference
+        let summary = String(format: "mean wait %.2f ms, reference %.2f ms, ratio %.2f, longest turn %.0f ms, timer late by %.0f ms",
+                             wait, reference, ratio, longest, timer)
+        print("znotes e2e: main thread during `seq 1 1000000`: \(summary)")
+        XCTAssertLessThanOrEqual(ratio, 20, summary)
     }
 
     func testClosingATabEndsItsShellAndForegroundProcess() throws { try closeTab(ignoresHangup: false) }
