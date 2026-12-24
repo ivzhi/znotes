@@ -28,9 +28,9 @@ final class MatchBackgroundTests: XCTestCase {
         super.tearDown()
     }
 
+    /// Only lets time pass, as in the app: nothing here asks the window to draw.
     private func spin(_ seconds: Double = 0.03) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
-        window.displayIfNeeded()
     }
 
     private func spin(until timeout: Double, _ done: () -> Bool) {
@@ -87,6 +87,8 @@ final class MatchBackgroundTests: XCTestCase {
     }
 
     private func marked(_ range: NSRange, file: StaticString = #filePath, line: UInt = #line) throws -> [Int] {
+        // The window draws in its own time: macOS 15 may need one more turn of the run loop after it was asked to.
+        spin(until: 5) { self.drawn(range) == found(range) }
         let drawn = drawn(range), image = try screen()
         let marked = try (range.location..<NSMaxRange(range)).filter { i in
             let r = try XCTUnwrap(tv.caretRect(at: i))
@@ -96,6 +98,12 @@ final class MatchBackgroundTests: XCTestCase {
         }
         XCTAssertEqual(drawn, marked, "the window was drawn again", file: file, line: line)
         return marked
+    }
+
+    /// Characters of `range` that the window must show as matches.
+    private func found(_ range: NSRange) -> [Int] {
+        let matches = editor.searchHighlight?.matches(in: tv.text, range: all, limit: 5_000) ?? []
+        return matches.flatMap { $0.location..<NSMaxRange($0) }.filter { NSLocationInRange($0, range) && tv.text.character(at: $0) != 0x0A }
     }
 
     private func places(of s: String) -> [Int] {

@@ -470,6 +470,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     private func highlightVisibleText() {
         guard let tlm = textView.textLayoutManager else { return }
+        // The view lays out the place it was scrolled to first. When we lay text out there before it, macOS 15 sometimes
+        // makes the view as low as the window for a moment, and the scroll position jumps to the top.
+        textView.layoutSubtreeIfNeeded()
         let ns = textView.text
         for part in attributedParts {
             guard let tr = textRange(NSIntersectionRange(part, NSRange(location: 0, length: ns.length))), !tr.isEmpty else { continue }
