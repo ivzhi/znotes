@@ -75,6 +75,13 @@ final class PluginStoreTests: PluginTestCase {
         let next = try XCTUnwrap(PluginStore(root: store.root, builtinRoot: nil).record(id))
         XCTAssertEqual(next.disabledReason(in: .russian), "Инициализация плагина не удалась (код 7).")
         XCTAssertEqual(next.disabledReason(in: .english), "The plugin failed to initialize (code 7).")
+        // Also in a language that comes with znotes.
+        let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("plugins/lang-es/strings.json")
+        let spanish = LanguageTag("es")!
+        L10n.catalog = try L10nCatalog(language: spanish, strings: Data(contentsOf: shipped))
+        defer { L10n.catalog = nil }
+        XCTAssertEqual(next.disabledReason(in: spanish), "El plugin no se ha podido inicializar (código 7).")
         // The words of the plugin itself stay as they are.
         store.setEnabled(id, false, reason: LMessage(verbatim: "сбой {0}"))
         XCTAssertEqual(PluginStore(root: store.root, builtinRoot: nil).record(id)?.disabledReason(in: .english), "сбой {0}")

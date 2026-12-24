@@ -72,7 +72,7 @@
         "ru": "Встроенный плагин с id {0} уже есть.",
         "en": "A built-in plugin with id {0} already exists.",
         "values": {
-          "{0}": "id"
+          "{0}": "id of the plugin"
         },
         "text": ""
       },
@@ -80,7 +80,7 @@
         "ru": "API: v{0}",
         "en": "API: v{0}",
         "values": {
-          "{0}": "m.apiVersion"
+          "{0}": "version number"
         },
         "text": ""
       },
@@ -108,7 +108,7 @@
         "ru": "После перезапуска язык znotes будет другим: {0}.",
         "en": "After a restart znotes will be in another language: {0}.",
         "values": {
-          "{0}": "name"
+          "{0}": "name of the language, in that language"
         },
         "text": ""
       },
@@ -141,7 +141,7 @@
         "ru": "Авторы: {0}",
         "en": "Authors: {0}",
         "values": {
-          "{0}": "list"
+          "{0}": "names, separated by commas"
         },
         "text": ""
       },
@@ -194,7 +194,7 @@
         "ru": "Не удалось скопировать плагин: {0}",
         "en": "Cannot copy the plugin: {0}",
         "values": {
-          "{0}": "e"
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -202,8 +202,8 @@
         "ru": "Не удалось открыть {0}: {1}",
         "en": "Cannot open {0}: {1}",
         "values": {
-          "{0}": "url.lastPathComponent",
-          "{1}": "error.localizedDescription"
+          "{0}": "name of the file",
+          "{1}": "what went wrong"
         },
         "text": ""
       },
@@ -211,7 +211,7 @@
         "ru": "Не удалось прочитать settings.json: {0}",
         "en": "Cannot read settings.json: {0}",
         "values": {
-          "{0}": "error.localizedDescription"
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -219,8 +219,8 @@
         "ru": "Не удалось прочитать {0}: {1}",
         "en": "Cannot read {0}: {1}",
         "values": {
-          "{0}": "url.path",
-          "{1}": "error.localizedDescription"
+          "{0}": "path of the file",
+          "{1}": "what went wrong"
         },
         "text": ""
       },
@@ -228,7 +228,7 @@
         "ru": "Текст нельзя сохранить в {0}",
         "en": "Cannot save in {0}",
         "values": {
-          "{0}": "doc.encoding.displayName"
+          "{0}": "name of the encoding"
         },
         "text": ""
       },
@@ -241,8 +241,8 @@
         "ru": "Изменены: {0} и ещё {1}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
         "en": "Changed: {0} and {1} more. If you don't save, the files stay as they are and your edits stay in the tabs.",
         "values": {
-          "{0}": "names",
-          "{1}": "more"
+          "{0}": "names of files, separated by commas",
+          "{1}": "how many files are not named"
         },
         "text": ""
       },
@@ -250,7 +250,7 @@
         "ru": "Изменены: {0}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
         "en": "Changed: {0}. If you don't save, the files stay as they are and your edits stay in the tabs.",
         "values": {
-          "{0}": "names"
+          "{0}": "names of files, separated by commas"
         },
         "text": ""
       },
@@ -348,8 +348,8 @@
         "ru": "Не удалось открыть {0}: {1}",
         "en": "Could not open {0}: {1}",
         "values": {
-          "{0}": "name",
-          "{1}": "message"
+          "{0}": "name of the app",
+          "{1}": "what went wrong"
         },
         "text": ""
       },
@@ -392,7 +392,7 @@
         "ru": "Декодировать {0}",
         "en": "Decode {0}",
         "values": {
-          "{0}": "format"
+          "{0}": "name of the format, such as Base64"
         },
         "text": ""
       },
@@ -420,7 +420,7 @@
         "ru": "Выключить языковой плагин «{0}»?",
         "en": "Disable the language plugin “{0}”?",
         "values": {
-          "{0}": "name"
+          "{0}": "name of the plugin"
         },
         "text": ""
       },
@@ -428,7 +428,7 @@
         "ru": "Причина выключения: {0}",
         "en": "Disabled because: {0}",
         "values": {
-          "{0}": "reason"
+          "{0}": "the reason, a sentence"
         },
         "text": ""
       },
@@ -481,7 +481,7 @@
         "ru": "Закодировать {0}",
         "en": "Encode {0}",
         "values": {
-          "{0}": "format"
+          "{0}": "name of the format, such as Base64"
         },
         "text": ""
       },
@@ -499,7 +499,7 @@
         "ru": "Ошибка: {0}",
         "en": "Error: {0}",
         "values": {
-          "{0}": "reason"
+          "{0}": "what went wrong, a sentence"
         },
         "text": ""
       },
@@ -522,7 +522,7 @@
         "ru": "Файл не найден: {0}",
         "en": "File not found: {0}",
         "values": {
-          "{0}": "url.path"
+          "{0}": "path of the file"
         },
         "text": ""
       },
@@ -575,7 +575,7 @@
         "ru": "Шрифт «{0}» не найден, используется системный.",
         "en": "Font “{0}” was not found; the system font is used.",
         "values": {
-          "{0}": "$0"
+          "{0}": "name of the font"
         },
         "text": ""
       },
@@ -615,7 +615,7 @@
         "ru": "Группа {0}",
         "en": "Group {0}",
         "values": {
-          "{0}": "n"
+          "{0}": "number of the group"
         },
         "text": ""
       },
@@ -733,7 +733,7 @@
         "ru": "Установить плагин «{0}»?",
         "en": "Install plugin “{0}”?",
         "values": {
-          "{0}": "m.name.value(runtime.language)"
+          "{0}": "name of the plugin"
         },
         "text": ""
       },
@@ -741,7 +741,7 @@
         "ru": "Установить язык «{0}»?",
         "en": "Install the language “{0}”?",
         "values": {
-          "{0}": "name"
+          "{0}": "name of the language, in that language"
         },
         "text": ""
       },
@@ -779,7 +779,7 @@
         "ru": "Недопустимый id «{0}»: нужны строчные латинские буквы и цифры через точку, например dev.znotes.uppercase.",
         "en": "Invalid id “{0}”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.",
         "values": {
-          "{0}": "id"
+          "{0}": "id from plugin.json"
         },
         "text": ""
       },
@@ -822,7 +822,7 @@
         "ru": "Код языка: {0}",
         "en": "Language code: {0}",
         "values": {
-          "{0}": "code"
+          "{0}": "code, such as pt-BR"
         },
         "text": ""
       },
@@ -856,7 +856,7 @@
         "ru": "Строка 1–{0}. Можно указать колонку: 120:5",
         "en": "Line 1–{0}. A column may follow: 120:5",
         "values": {
-          "{0}": "editor.lineIndex.lineCount"
+          "{0}": "number of the last line"
         },
         "text": ""
       },
@@ -889,8 +889,8 @@
         "ru": "Стр {0}, кол {1}",
         "en": "Ln {0}, Col {1}",
         "values": {
-          "{0}": "line",
-          "{1}": "column"
+          "{0}": "line number",
+          "{1}": "column number"
         },
         "text": ""
       },
@@ -898,9 +898,9 @@
         "ru": "Стр {0}, кол {1}  (выделено {2})",
         "en": "Ln {0}, Col {1}  ({2} selected)",
         "values": {
-          "{0}": "line",
-          "{1}": "column",
-          "{2}": "selected"
+          "{0}": "line number",
+          "{1}": "column number",
+          "{2}": "how many characters are selected"
         },
         "text": ""
       },
@@ -944,7 +944,7 @@
         "ru": "Совпадений: {0}",
         "en": "Matches: {0}",
         "values": {
-          "{0}": "Self.number(r.total)"
+          "{0}": "how many"
         },
         "text": ""
       },
@@ -992,7 +992,7 @@
         "ru": "И ещё файлов: {0}",
         "en": "More files: {0}",
         "values": {
-          "{0}": "failures.count - listLimit"
+          "{0}": "how many files are not listed"
         },
         "text": ""
       },
@@ -1075,8 +1075,8 @@
         "ru": "Не действует: для этого языка используется плагин «{0}» ({1}). Чтобы использовать этот, выключите тот.",
         "en": "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.",
         "values": {
-          "{0}": "name",
-          "{1}": "id"
+          "{0}": "name of the other plugin",
+          "{1}": "its id"
         },
         "text": ""
       },
@@ -1194,7 +1194,7 @@
         "ru": "Разрешения: {0}",
         "en": "Permissions: {0}",
         "values": {
-          "{0}": "list"
+          "{0}": "what the plugin may do, separated by commas"
         },
         "text": ""
       },
@@ -1222,7 +1222,7 @@
         "ru": "Плагин {0} не установлен.",
         "en": "Plugin {0} is not installed.",
         "values": {
-          "{0}": "id"
+          "{0}": "id of the plugin"
         },
         "text": ""
       },
@@ -1230,8 +1230,8 @@
         "ru": "Плагин «{0}» выключен из-за ошибки: {1}",
         "en": "Plugin “{0}” was disabled because of an error: {1}",
         "values": {
-          "{0}": "name",
-          "{1}": "reason"
+          "{0}": "name of the plugin",
+          "{1}": "what went wrong"
         },
         "text": ""
       },
@@ -1239,7 +1239,7 @@
         "ru": "Плагин «{0}» выключен: znotes дважды подряд аварийно завершился, когда выполнял его запрос. Возможно, ошибка не в плагине.",
         "en": "Plugin “{0}” was disabled: znotes crashed twice in a row while handling its request. The error may not be in the plugin.",
         "values": {
-          "{0}": "name"
+          "{0}": "name of the plugin"
         },
         "text": ""
       },
@@ -1247,7 +1247,7 @@
         "ru": "Плагин «{0}» выключен: в прошлый раз znotes аварийно завершился во время его работы.",
         "en": "Plugin “{0}” was disabled: znotes crashed while it was running last time.",
         "values": {
-          "{0}": "name"
+          "{0}": "name of the plugin"
         },
         "text": ""
       },
@@ -1270,7 +1270,7 @@
         "ru": "В терминале идут процессы ({0}). Выйти?",
         "en": "Processes are running in the terminal ({0}). Quit?",
         "values": {
-          "{0}": "busy.count"
+          "{0}": "how many"
         },
         "text": ""
       },
@@ -1348,7 +1348,7 @@
         "ru": "Перечитать «{0}» с диска?",
         "en": "Reload “{0}” from disk?",
         "values": {
-          "{0}": "doc.displayName"
+          "{0}": "name of the document"
         },
         "text": ""
       },
@@ -1361,7 +1361,7 @@
         "ru": "Удалить плагин «{0}»?",
         "en": "Remove plugin “{0}”?",
         "values": {
-          "{0}": "manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id"
+          "{0}": "name of the plugin"
         },
         "text": ""
       },
@@ -1444,7 +1444,7 @@
         "ru": "Не удалось восстановить файл. Прежнее содержимое сохранено в {0}",
         "en": "Restore failed. Original saved at {0}",
         "values": {
-          "{0}": "backup.path"
+          "{0}": "path of the copy"
         },
         "text": ""
       },
@@ -1497,7 +1497,7 @@
         "ru": "Сохранить изменения в «{0}»?",
         "en": "Save changes to “{0}”?",
         "values": {
-          "{0}": "doc.displayName"
+          "{0}": "name of the document"
         },
         "text": ""
       },
@@ -1505,7 +1505,7 @@
         "ru": "Не удалось сохранить: {0}",
         "en": "Save failed: {0}",
         "values": {
-          "{0}": "failure.reason"
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -1553,8 +1553,8 @@
         "ru": "Настройка «{0}»: ключи с «{1}» зарезервированы для znotes.",
         "en": "Setting “{0}”: keys starting with “{1}” are reserved for znotes.",
         "values": {
-          "{0}": "k",
-          "{1}": "PluginManifest.hostSettingPrefix"
+          "{0}": "key of the setting",
+          "{1}": "the reserved beginning"
         },
         "text": ""
       },
@@ -1592,8 +1592,8 @@
         "ru": "Показаны первые {0} из {1}",
         "en": "Showing the first {0} of {1}",
         "values": {
-          "{0}": "Self.number(r.matches.count)",
-          "{1}": "Self.number(r.total)"
+          "{0}": "how many matches are in the table",
+          "{1}": "how many matches there are"
         },
         "text": ""
       },
@@ -1611,7 +1611,7 @@
         "ru": "Источник: {0}",
         "en": "Source: {0}",
         "values": {
-          "{0}": "s"
+          "{0}": "path of the folder the plugin was installed from"
         },
         "text": ""
       },
@@ -1619,7 +1619,7 @@
         "ru": "Пробелы: {0}",
         "en": "Spaces: {0}",
         "values": {
-          "{0}": "n"
+          "{0}": "width of the indentation"
         },
         "text": ""
       },
@@ -1637,8 +1637,8 @@
         "ru": "Предложено: прочитан как {0}, на самом деле {1}.",
         "en": "Suggested: read as {0}, really {1}.",
         "values": {
-          "{0}": "pair.readAs.displayName",
-          "{1}": "pair.actual.displayName"
+          "{0}": "name of an encoding",
+          "{1}": "name of an encoding"
         },
         "text": ""
       },
@@ -1661,7 +1661,7 @@
         "ru": "Системный ({0})",
         "en": "System ({0})",
         "values": {
-          "{0}": "user"
+          "{0}": "path of the shell"
         },
         "text": ""
       },
@@ -1689,7 +1689,7 @@
         "ru": "Вкладка {0}",
         "en": "Tab {0}",
         "values": {
-          "{0}": "n"
+          "{0}": "number of the tab"
         },
         "text": ""
       },
@@ -1728,7 +1728,7 @@
         "ru": "Не удалось прочитать файл в кодировке {0}",
         "en": "The file cannot be read as {0}",
         "values": {
-          "{0}": "e.displayName"
+          "{0}": "name of the encoding"
         },
         "text": ""
       },
@@ -1736,7 +1736,7 @@
         "ru": "В файле были смешанные переводы строк; при сохранении будут приведены к {0}",
         "en": "The file had mixed line endings; saving converts them to {0}",
         "values": {
-          "{0}": "doc.lineEnding.displayName"
+          "{0}": "LF, CRLF or CR"
         },
         "text": ""
       },
@@ -1744,7 +1744,7 @@
         "ru": "Файл {0} слишком большой.",
         "en": "The file {0} is too large.",
         "values": {
-          "{0}": "f"
+          "{0}": "name of the file"
         },
         "text": ""
       },
@@ -1767,7 +1767,7 @@
         "ru": "В библиотеке нет символа {0}.",
         "en": "The library does not export {0}.",
         "values": {
-          "{0}": "s"
+          "{0}": "name of a function"
         },
         "text": ""
       },
@@ -1780,7 +1780,7 @@
         "ru": "Библиотека не загрузилась: {0}",
         "en": "The library failed to load: {0}",
         "values": {
-          "{0}": "e"
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -1788,8 +1788,8 @@
         "ru": "Библиотека собрана под API v{0}, а в plugin.json указана v{1}.",
         "en": "The library is built for API v{0}, but plugin.json says v{1}.",
         "values": {
-          "{0}": "s",
-          "{1}": "m"
+          "{0}": "version number",
+          "{1}": "version number"
         },
         "text": ""
       },
@@ -1802,7 +1802,7 @@
         "ru": "Инициализация плагина не удалась (код {0}).",
         "en": "The plugin failed to initialize (code {0}).",
         "values": {
-          "{0}": "c"
+          "{0}": "error number"
         },
         "text": ""
       },
@@ -1820,7 +1820,7 @@
         "ru": "В папке плагина есть символическая ссылка ({0}); такие плагины не устанавливаются.",
         "en": "The plugin folder contains a symbolic link ({0}); such plugins are not installed.",
         "values": {
-          "{0}": "p"
+          "{0}": "path of the link inside the folder"
         },
         "text": ""
       },
@@ -1828,7 +1828,7 @@
         "ru": "Библиотеки {0} нет в папке плагина.",
         "en": "The plugin folder has no {0}.",
         "values": {
-          "{0}": "l"
+          "{0}": "name of the library file"
         },
         "text": ""
       },
@@ -1836,7 +1836,7 @@
         "ru": "Таблица функций плагина слишком мала, размер в байтах: {0}.",
         "en": "The plugin function table is too small, size in bytes: {0}.",
         "values": {
-          "{0}": "n"
+          "{0}": "how many bytes"
         },
         "text": ""
       },
@@ -1844,8 +1844,8 @@
         "ru": "Плагин собран под черновую ревизию API {0}, нужна {1} — пересоберите плагин.",
         "en": "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.",
         "values": {
-          "{0}": "p",
-          "{1}": "h"
+          "{0}": "revision the plugin has",
+          "{1}": "revision znotes needs"
         },
         "text": ""
       },
@@ -1858,7 +1858,7 @@
         "ru": "Плагин отказался запускаться (код {0}).",
         "en": "The plugin refused to start (code {0}).",
         "values": {
-          "{0}": "c"
+          "{0}": "error number"
         },
         "text": ""
       },
@@ -1866,8 +1866,8 @@
         "ru": "Плагин требует API v{0}, znotes поддерживает v{1}. Обновите znotes или плагин.",
         "en": "The plugin requires API v{0}, znotes supports v{1}. Update znotes or the plugin.",
         "values": {
-          "{0}": "p",
-          "{1}": "h"
+          "{0}": "version the plugin needs",
+          "{1}": "version znotes has"
         },
         "text": ""
       },
@@ -1880,7 +1880,7 @@
         "ru": "Тип плагина «{0}» неизвестен. Возможно, нужна более новая версия znotes.",
         "en": "The plugin type “{0}” is unknown. A newer version of znotes may be required.",
         "values": {
-          "{0}": "t"
+          "{0}": "type from plugin.json"
         },
         "text": ""
       },
@@ -1898,7 +1898,7 @@
         "ru": "Поиск прерван: за {0} с не нашлось новых совпадений.",
         "en": "The search was stopped: no new matches in {0} s.",
         "values": {
-          "{0}": "seconds"
+          "{0}": "how many seconds"
         },
         "text": ""
       },
@@ -1906,7 +1906,7 @@
         "ru": "Формат strings.json {0} неизвестен. Возможно, нужна более новая версия znotes.",
         "en": "The strings.json format {0} is unknown. A newer version of znotes may be required.",
         "values": {
-          "{0}": "f"
+          "{0}": "number of the format"
         },
         "text": ""
       },
@@ -1924,7 +1924,7 @@
         "ru": "Текст содержит символы, которых нет в кодировке {0}",
         "en": "The text contains characters that {0} cannot represent",
         "values": {
-          "{0}": "e.displayName"
+          "{0}": "name of the encoding"
         },
         "text": ""
       },
@@ -1932,7 +1932,7 @@
         "ru": "Текст содержит символы, которых нет в {0}.",
         "en": "The text contains characters that {0} cannot represent.",
         "values": {
-          "{0}": "e.displayName"
+          "{0}": "name of the encoding"
         },
         "text": ""
       },
@@ -1945,9 +1945,9 @@
         "ru": "Перевод неполный: переведено меток {0} из {1} ({2}%). Остальные показываются на английском:",
         "en": "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:",
         "values": {
-          "{0}": "done",
-          "{1}": "total",
-          "{2}": "percent"
+          "{0}": "how many are translated",
+          "{1}": "how many there are",
+          "{2}": "the same in percent"
         },
         "text": ""
       },
@@ -2041,7 +2041,7 @@
         "ru": "Неизвестный внешний терминал «{0}». Выберите из списка в Вид › Терминал › Внешний терминал.",
         "en": "Unknown external terminal “{0}”. Choose one in View › Terminal › External Terminal.",
         "values": {
-          "{0}": "bundleID"
+          "{0}": "id of the app"
         },
         "text": ""
       },
@@ -2054,7 +2054,7 @@
         "ru": "Невосстановимых символов: {0}. Они заменены на «�».",
         "en": "Unrecoverable characters: {0}. They become “�”.",
         "values": {
-          "{0}": "session.unrecoverable"
+          "{0}": "how many"
         },
         "text": ""
       },
@@ -2082,7 +2082,7 @@
         "ru": "Без имени {0}",
         "en": "Untitled {0}",
         "values": {
-          "{0}": "number"
+          "{0}": "number of the new document"
         },
         "text": ""
       },
@@ -2105,7 +2105,7 @@
         "ru": "Версия «{0}» — не semver (например 1.2.3).",
         "en": "Version “{0}” is not semver (e.g. 1.2.3).",
         "values": {
-          "{0}": "v"
+          "{0}": "version from plugin.json"
         },
         "text": ""
       },
@@ -2113,7 +2113,7 @@
         "ru": "Версия: {0}",
         "en": "Version: {0}",
         "values": {
-          "{0}": "m.version"
+          "{0}": "version of the plugin"
         },
         "text": ""
       },
@@ -2121,8 +2121,8 @@
         "ru": "Версия: {0}, API v{1}",
         "en": "Version: {0}, API v{1}",
         "values": {
-          "{0}": "m.version",
-          "{1}": "m.apiVersion"
+          "{0}": "version of the plugin",
+          "{1}": "version number"
         },
         "text": ""
       },
@@ -2229,7 +2229,7 @@
         "ru": "не удалось запустить shell: {0}",
         "en": "cannot start the shell: {0}",
         "values": {
-          "{0}": "error.localizedDescription"
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -2237,7 +2237,7 @@
         "ru": "не удалось запустить {0}: forkpty завершился с ошибкой",
         "en": "cannot start {0}: forkpty failed",
         "values": {
-          "{0}": "launch.executable"
+          "{0}": "path of the shell"
         },
         "text": ""
       },
@@ -2245,7 +2245,7 @@
         "ru": "не удалось запустить {0}: файл не найден или не исполняемый",
         "en": "cannot start {0}: the file does not exist or is not executable",
         "values": {
-          "{0}": "path"
+          "{0}": "path of the shell"
         },
         "text": ""
       },
@@ -2294,7 +2294,7 @@
         "ru": "library «{0}» должно быть именем файла .dylib без пути.",
         "en": "library “{0}” must be a .dylib file name without a path.",
         "values": {
-          "{0}": "l"
+          "{0}": "value of library in plugin.json"
         },
         "text": ""
       },
@@ -2339,7 +2339,7 @@
         "ru": "plugin.json не читается: нет ключа {0}",
         "en": "plugin.json is invalid: no key {0}",
         "values": {
-          "{0}": "k"
+          "{0}": "name of the key"
         },
         "text": ""
       },
@@ -2347,7 +2347,7 @@
         "ru": "plugin.json не читается: неизвестное значение activation «{0}»",
         "en": "plugin.json is invalid: unknown activation “{0}”",
         "values": {
-          "{0}": "a"
+          "{0}": "value of activation in plugin.json"
         },
         "text": ""
       },
@@ -2355,7 +2355,7 @@
         "ru": "plugin.json не читается: {0}",
         "en": "plugin.json is invalid: {0}",
         "values": {
-          "{0}": "e"
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -2379,7 +2379,7 @@
         "ru": "заменено: {0}",
         "en": "replaced: {0}",
         "values": {
-          "{0}": "result.count"
+          "{0}": "how many"
         },
         "text": ""
       },
@@ -2412,7 +2412,7 @@
         "ru": "strings.json не читается: {0}",
         "en": "strings.json is invalid: {0}",
         "values": {
-          "{0}": "e"
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -2430,7 +2430,7 @@
         "ru": "процесс завершился с кодом {0}",
         "en": "the process exited with code {0}",
         "values": {
-          "{0}": "code"
+          "{0}": "exit code of the program"
         },
         "text": ""
       },
@@ -2438,7 +2438,7 @@
         "ru": "в тексте есть символы, которых нет в {0}",
         "en": "the text has characters that {0} cannot represent",
         "values": {
-          "{0}": "encoding.displayName"
+          "{0}": "name of the encoding"
         },
         "text": ""
       },
@@ -2462,7 +2462,7 @@
         "ru": "неожиданный код возврата {0}",
         "en": "unexpected return code {0}",
         "values": {
-          "{0}": "rc"
+          "{0}": "number the plugin returned"
         },
         "text": ""
       },
@@ -2502,7 +2502,7 @@
         "en": "{0} (not available)",
         "note": "A language",
         "values": {
-          "{0}": "name"
+          "{0}": "name of the language, in that language"
         },
         "text": ""
       },
@@ -2510,7 +2510,7 @@
         "ru": "{0} (не найден)",
         "en": "{0} (not found)",
         "values": {
-          "{0}": "current"
+          "{0}": "name of the font"
         },
         "text": ""
       },
@@ -2518,10 +2518,10 @@
         "ru": "Символа {0} нет в {1}: строка {2}, столбец {3}.",
         "en": "{0} is not in {1}: line {2}, column {3}.",
         "values": {
-          "{0}": "code",
-          "{1}": "encoding.displayName",
-          "{2}": "line",
-          "{3}": "column"
+          "{0}": "code of the character, such as U+0416",
+          "{1}": "name of the encoding",
+          "{2}": "line number",
+          "{3}": "column number"
         },
         "text": ""
       },
@@ -2529,7 +2529,7 @@
         "ru": "{0} не найден, выберите другой в Вид › Терминал › Внешний терминал",
         "en": "{0} was not found. Choose another in View › Terminal › External Terminal",
         "values": {
-          "{0}": "name"
+          "{0}": "name of the app"
         },
         "text": ""
       },
@@ -2537,9 +2537,9 @@
         "ru": "{0} {1} {2}",
         "en": "{0} {1} {2}",
         "values": {
-          "{0}": "date.day",
-          "{1}": "month",
-          "{2}": "date.year"
+          "{0}": "day of the month",
+          "{1}": "name of the month",
+          "{2}": "year"
         },
         "text": ""
       },
@@ -2547,9 +2547,9 @@
         "ru": "{1} {0} {2}",
         "en": "{0} {1}, {2}",
         "values": {
-          "{0}": "month",
-          "{1}": "date.day",
-          "{2}": "date.year"
+          "{0}": "name of the month",
+          "{1}": "day of the month",
+          "{2}": "year"
         },
         "text": ""
       },
@@ -2567,11 +2567,11 @@
         "ru": "Символа «{0}» ({1}) нет в {2}: строка {3}, столбец {4}.",
         "en": "“{0}” ({1}) is not in {2}: line {3}, column {4}.",
         "values": {
-          "{0}": "scalar",
-          "{1}": "code",
-          "{2}": "encoding.displayName",
-          "{3}": "line",
-          "{4}": "column"
+          "{0}": "the character",
+          "{1}": "its code, such as U+0416",
+          "{2}": "name of the encoding",
+          "{3}": "line number",
+          "{4}": "column number"
         },
         "text": ""
       },
@@ -2579,7 +2579,7 @@
         "ru": "«{0}» изменился на диске, пока программа была закрыта.",
         "en": "“{0}” changed on disk while znotes was closed.",
         "values": {
-          "{0}": "doc.displayName"
+          "{0}": "name of the document"
         },
         "text": ""
       },
@@ -2587,7 +2587,7 @@
         "ru": "«{0}» изменён на диске.",
         "en": "“{0}” changed on disk.",
         "values": {
-          "{0}": "doc.displayName"
+          "{0}": "name of the document"
         },
         "text": ""
       },
@@ -2595,7 +2595,7 @@
         "ru": "«{0}» — не код языка (например de или pt-BR).",
         "en": "“{0}” is not a language code (e.g. de or pt-BR).",
         "values": {
-          "{0}": "l"
+          "{0}": "language from plugin.json"
         },
         "text": ""
       },
@@ -2603,7 +2603,7 @@
         "ru": "«{0}» изменён на диске другой программой.",
         "en": "“{0}” was changed on disk by another application.",
         "values": {
-          "{0}": "doc.displayName"
+          "{0}": "name of the document"
         },
         "text": ""
       },
@@ -2611,7 +2611,7 @@
         "ru": "Файл «{0}» удалён или перемещён. Текст остаётся во вкладке.",
         "en": "“{0}” was deleted or moved. The text stays in the tab.",
         "values": {
-          "{0}": "doc.displayName"
+          "{0}": "name of the document"
         },
         "text": ""
       },
@@ -2639,9 +2639,9 @@
         "ru": "⚠︎ Сочетание {0} для «{1}» занято ({2})",
         "en": "⚠︎ Shortcut {0} of “{1}” is taken ({2})",
         "values": {
-          "{0}": "c.requestedShortcut!",
-          "{1}": "title",
-          "{2}": "who"
+          "{0}": "keys, such as ⌘K",
+          "{1}": "name of the command",
+          "{2}": "the command that has these keys"
         },
         "text": ""
       },
@@ -2684,9 +2684,9 @@
         "ru": "⚠︎ {0} (строка {1}, позиция {2})",
         "en": "⚠︎ {0} (line {1}, column {2})",
         "values": {
-          "{0}": "reason",
-          "{1}": "d.line",
-          "{2}": "d.column"
+          "{0}": "what is wrong in the pattern",
+          "{1}": "line number",
+          "{2}": "column number"
         },
         "text": ""
       },
@@ -2694,8 +2694,8 @@
         "ru": "⚠︎ {0} (позиция {1})",
         "en": "⚠︎ {0} (position {1})",
         "values": {
-          "{0}": "reason",
-          "{1}": "d.column"
+          "{0}": "what is wrong in the pattern",
+          "{1}": "position in the pattern"
         },
         "text": ""
       }
@@ -2704,6 +2704,9 @@
       "File not found: {}": {
         "ru": "Файл не найден: {}",
         "en": "File not found: {}",
+        "values": {
+          "{}": "path of the file"
+        },
         "text": ""
       },
       "Go to Preview": {
@@ -2774,6 +2777,9 @@
       "Section not found: {}": {
         "ru": "Раздел не найден: {}",
         "en": "Section not found: {}",
+        "values": {
+          "{}": "name of the section"
+        },
         "text": ""
       },
       "Source": {

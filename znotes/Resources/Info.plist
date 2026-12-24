@@ -8,6 +8,7 @@
 	<array>
 		<string>ru</string>
 		<string>en</string>
+		<string>es</string>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>znotes</string>

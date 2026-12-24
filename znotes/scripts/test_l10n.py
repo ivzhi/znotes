@@ -146,11 +146,26 @@ class Template(unittest.TestCase):
                         'L("Выйти", "Quit")\n'
                         'LPlural(n, ru: [.one: "\\(n) файл", .few: "\\(n) файла", .many: "\\(n) файлов"],'
                         ' en: [.one: "\\(n) file", .other: "\\(n) files"])')
-        strings = l10n.template(l10n.sections(labels, {}))["strings"]["znotes"]
+        texts = l10n.sections(labels, {})
+        self.assertEqual(l10n.describe(texts, {"znotes": {"No file {0}": ["path of the file"], "{0} files": ["how many"]}}), [])
+        strings = l10n.template(texts)["strings"]["znotes"]
         self.assertEqual(list(strings), sorted(strings))
-        self.assertEqual(strings["No file {0}"], {"ru": "Нет файла {0}", "en": "No file {0}", "values": {"{0}": "path"}, "text": ""})
+        self.assertEqual(strings["No file {0}"], {"ru": "Нет файла {0}", "en": "No file {0}", "values": {"{0}": "path of the file"}, "text": ""})
         self.assertEqual(strings["Quit"]["note"], "a button")
         self.assertEqual(strings["{0} files"]["forms"], {"one": "", "other": ""})
+
+    def test_every_value_is_explained(self):
+        texts = l10n.sections(run('L("\\(a.b) из \\(c)", "\\(a.b) of \\(c)")\nL("а", "a")')[1],
+                              {"p": l10n.rust_texts('texts! {\n    A: "Нет: {}", "No: {}";\n}\n', "s.rs", [])})
+        table = {"znotes": {"{0} of {1}": ["number", "total"]}, "p": {"No: {}": ["path"]}}
+        self.assertEqual(l10n.describe(texts, table), [])
+        self.assertEqual(l10n.template(texts)["strings"]["p"]["No: {}"]["values"], {"{}": "path"})
+        for bad, part in [({"p": table["p"]}, "what {0}, {1} is in “{0} of {1}”"), ({**table, "p": {"No: {}": [" "]}}, "s.rs"),
+                          ({**table, "znotes": {**table["znotes"], "a": ["x"]}}, "no value"),
+                          ({**table, "znotes": {**table["znotes"], "gone {0}": ["x"]}}, "no text “gone {0}”")]:
+            problems = l10n.describe(texts, bad)
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(part, problems[0])
 
     def test_texts_of_a_rust_plugin(self):
         problems = []
@@ -174,6 +189,88 @@ class Template(unittest.TestCase):
         self.assertIn("dev.znotes.markdown: Split", l10n.template_problems(texts)[0])
 
 
+class Bundled(unittest.TestCase):
+    """AC-18: what a language that comes with znotes must have. Every problem names the text and the language."""
+
+    CODE = ('L("Нет файла \\(p)", "No file \\(p)")\nL("Да", "Yes")\n'
+            'LPlural(n, ru: [.one: "\\(n) файл", .few: "\\(n) файла", .many: "\\(n) файлов"], en: [.one: "\\(n) file", .other: "\\(n) files"])')
+
+    def setUp(self):
+        self.texts = l10n.sections(run(self.CODE)[1], {"p": l10n.rust_texts('texts! {\n    A: "Нет: {}", "No: {}";\n}\n', "s.rs", [])})
+        self.strings = l10n.with_new_texts("es", {}, self.texts)
+        app = self.strings["znotes"]
+        app["No file {0}"]["text"] = "No hay {0}"
+        app["Yes"]["text"] = "Sí"
+        app["{0} files"]["forms"] = {"one": "{0} archivo", "many": "{0} de archivos", "other": "{0} archivos"}
+        self.strings["p"]["No: {}"]["text"] = "No: {}"
+
+    def fails(self, key: str, *parts: str, count: int = 1) -> None:
+        problems = l10n.language_problems("es", self.strings, self.texts)
+        self.assertEqual(len(problems), count, problems)
+        for part in ("es: ", f"“{key}”", *parts):
+            self.assertIn(part, problems[0])
+
+    def test_complete(self):
+        self.assertEqual(l10n.language_problems("es", self.strings, self.texts), [])
+
+    def test_no_translation(self):
+        del self.strings["znotes"]["Yes"]
+        self.fails("Yes", "no translation", "A.swift:2")
+        self.strings = l10n.with_new_texts("es", self.strings, self.texts)
+        self.assertEqual(self.strings["znotes"]["Yes"], {"ru": "Да", "text": ""})
+        self.fails("Yes", "not translated")
+
+    def test_translation_of_a_text_that_is_gone(self):
+        self.strings["znotes"]["Gone"] = {"ru": "Нет", "text": "No"}
+        self.fails("Gone", "does not exist")
+
+    def test_other_values(self):
+        for section, key, text in [("znotes", "No file {0}", "No hay"), ("znotes", "No file {0}", "No hay {1}"), ("p", "No: {}", "No")]:
+            entry = self.strings[section][key]
+            good, entry["text"] = entry["text"], text
+            self.fails(key, "other values")
+            entry["text"] = good
+
+    def test_forms_of_a_number(self):
+        forms = self.strings["znotes"]["{0} files"]["forms"]
+        many = forms.pop("many")
+        self.fails("{0} files", "no form many")
+        forms.update(many=many, few=many)
+        self.fails("{0} files", "few is never used")
+        del forms["few"]
+        forms["one"] = ""
+        self.fails("{0} files", "not translated (form one)")
+        self.strings["znotes"]["{0} files"] = {"ru": "x", "text": "x"}
+        self.fails("{0} files", "needs forms")
+
+    def test_russian_text_has_changed(self):
+        self.texts["znotes"]["Yes"].ru = "Да!"  # only the punctuation is another
+        self.fails("Yes", "has changed", "confirm --lang es")
+        l10n.confirm(self.strings, self.texts, "es", "znotes", "Yes")
+        self.assertEqual(self.strings["znotes"]["Yes"], {"ru": "Да!", "text": "Sí"})
+        self.test_complete()
+
+    def test_english_text_has_changed(self):
+        self.texts["znotes"]["{0} files"].en["one"] = "{0} document"
+        self.fails("{0} files", "has changed")
+        l10n.confirm(self.strings, self.texts, "es", "znotes", "{0} files")
+        self.test_complete()
+        self.texts["znotes"]["Yes!"] = self.texts["znotes"].pop("Yes")
+        self.texts["znotes"]["Yes!"].key = "Yes!"
+        self.fails("Yes!", "no translation", count=2)  # and the old one is not needed
+
+    def test_confirm_refuses(self):
+        self.strings["znotes"]["Yes"]["text"] = ""
+        for section, key in [("znotes", "Yes"), ("znotes", "No such text"), ("x", "Yes")]:
+            with self.assertRaises(ValueError):
+                l10n.confirm(self.strings, self.texts, "es", section, key)
+
+    def test_the_languages_of_the_repository(self):
+        texts, _ = l10n.read_texts()
+        self.assertEqual(l10n.bundled_problems(texts), [])
+        self.assertEqual(set(l10n.BUNDLED) - set(l10n.FORMS), set())
+
+
 class Reword(unittest.TestCase):
     texts = l10n.sections(run('L("а", "Save the file.")\nL("б", "b")')[1], {})
 
@@ -184,6 +281,14 @@ class Reword(unittest.TestCase):
         self.assertEqual(l10n.former_problems(table, self.texts), [])
         source = l10n.FORMER_KEYS.read_text(encoding="utf-8")
         self.assertEqual(l10n.read_former(l10n.write_former(source, table)), table)
+
+    def test_a_former_key_nobody_had_is_noticed(self):
+        before = {"znotes": {"Save teh file.": {}}}
+        table = {"znotes": {"b": ["a"]}}
+        for key in ("Save teh file.", "a", "b"):
+            self.assertTrue(l10n.is_known(key, "znotes", before, table), key)
+        self.assertFalse(l10n.is_known("Never existed", "znotes", before, table))
+        self.assertFalse(l10n.is_known("a", "p", before, table))
 
     def test_refuses(self):
         for section, old, new in [("znotes", "x", "No such text"), ("znotes", "b", "b"), ("znotes", "x {0}", "b"), ("p", "x", "b")]:

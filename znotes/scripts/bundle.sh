@@ -24,6 +24,11 @@ if [ "$CONFIG" = release ]; then strip -rSTx "$APP/Contents/MacOS/znotes" 2>/dev
 # Their libraries are signed by their build scripts, before the app that seals them.
 mkdir -p "$APP/Contents/Resources/Plugins"
 cp -R plugins/markdown/dist/dev.znotes.markdown "$APP/Contents/Resources/Plugins/"
+# The languages that come with znotes: only texts (docs/localization.md).
+for folder in plugins/lang-*; do
+  [ "$folder" != plugins/lang-template ] || continue
+  cp -R "$folder" "$APP/Contents/Resources/Plugins/$(plutil -extract id raw "$folder/plugin.json")"
+done
 # The template a translator saves from the plugin manager (scripts/l10n.py keeps it up to date).
 cp -R plugins/lang-template "$APP/Contents/Resources/lang-template"
 cp THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"
