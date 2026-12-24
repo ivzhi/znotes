@@ -1,8 +1,19 @@
-//! Texts of the interface in both languages.
+//! Texts of the interface in Russian and English. Other languages come from the language plugins of znotes, which find
+//! a text by its English version.
+
+use std::borrow::Cow;
+use znotes_plugin::Host;
 
 pub struct Text {
     pub ru: &'static str,
     pub en: &'static str,
+}
+
+impl Text {
+    /// In the language of the interface.
+    pub fn get(&self, host: Host) -> Cow<'static, str> {
+        host.text(&[("ru", self.ru), ("en", self.en)])
+    }
 }
 
 macro_rules! texts {

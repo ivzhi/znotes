@@ -2,7 +2,7 @@
 
 use crate::modes::{self, Mode, Opening};
 use crate::read;
-use crate::strings::{self, Text};
+use crate::strings;
 use crate::tab::{Fail, Reading, Tab, Waiting};
 use crate::view::{self, Msg, View};
 use crate::worker::{Out, Worker};
@@ -65,7 +65,6 @@ impl Plugin for Markdown {
 
 pub struct App {
     pub host: Host,
-    russian: bool,
     pub testing: bool,
     pub last: modes::LastChosen,
     render_left: bool,
@@ -84,7 +83,6 @@ pub struct App {
 
 impl App {
     fn new(host: Host) -> Result<App> {
-        let russian = host.setting_string("host.language").is_ok_and(|l| l == "ru");
         let data_dir = host.setting_string("host.data_dir").ok().map(Into::into);
         for (id, title, shortcut) in [
             ("mode-source", &strings::SOURCE, None),
@@ -94,11 +92,10 @@ impl App {
             ("stop", &strings::STOP_PREVIEW, None),
             ("focus-render", &strings::GO_TO_PREVIEW, None),
         ] {
-            host.register_command(&Command { shortcut, ..Command::new(id, title.ru, title.en) })?;
+            host.register_command(&Command { shortcut, ..Command::titled(id, &title.get(host)) })?;
         }
         Ok(App {
             host,
-            russian,
             testing: std::env::var_os("ZNOTES_TEST_SCRIPT").is_some(),
             last: modes::LastChosen::load(data_dir),
             render_left: host.setting_bool("render_left").unwrap_or(false),
@@ -111,11 +108,6 @@ impl App {
             reads: 0,
             evals: HashMap::new(),
         })
-    }
-
-    fn text(&self) -> impl Fn(&Text) -> &'static str {
-        let russian = self.russian;
-        move |t| if russian { t.ru } else { t.en }
     }
 
     pub fn id(&mut self) -> u64 {
@@ -203,10 +195,10 @@ impl App {
 
     /// Nothing here reads the text or even its length: the tab may not have been read from the disk yet.
     fn attach(&mut self, doc: Doc) -> Result<()> {
-        let title = self.text()(&strings::PREVIEW);
+        let title = strings::PREVIEW.get(self.host);
         let edge = if self.render_left { Edge::Left } else { Edge::Right };
         // Shown at once if the session remembers it.
-        let panel = doc.create_panel(&PanelDesc::split(PANEL_ID, title).edge(edge))?;
+        let panel = doc.create_panel(&PanelDesc::split(PANEL_ID, &title).edge(edge))?;
         let mut tab = Tab::new(doc, panel);
         let was_active = self.seen.contains(&doc.handle());
         if !was_active {
@@ -270,19 +262,19 @@ impl App {
     }
 
     fn set_toolbar(&mut self, key: u64) -> Result<()> {
-        let text = self.text();
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         let now = (tab.mode.unwrap_or(Mode::Source), tab.big);
         if tab.toolbar == Some(now) {
             return Ok(());
         }
         tab.toolbar = Some(now);
+        let [source, split, big] = [strings::SOURCE, strings::SPLIT, strings::BIG_SHORT].map(|t| t.get(self.host));
         let mut items = vec![
-            ToolbarItem::toggle("source", text(&strings::SOURCE), "mode-source", now.0 == Mode::Source),
-            ToolbarItem::toggle("split", text(&strings::SPLIT), "mode-split", now.0 == Mode::Split),
+            ToolbarItem::toggle("source", &source, "mode-source", now.0 == Mode::Source),
+            ToolbarItem::toggle("split", &split, "mode-split", now.0 == Mode::Split),
         ];
         if tab.big {
-            items.push(ToolbarItem { disabled: true, ..ToolbarItem::button("big", text(&strings::BIG_SHORT), "") });
+            items.push(ToolbarItem { disabled: true, ..ToolbarItem::button("big", &big, "") });
         }
         self.host.set_toolbar(Some(tab.doc), &items)
     }
@@ -342,12 +334,11 @@ impl App {
     }
 
     fn came(&mut self, key: u64, container: &NSView, shown: u64) {
-        let text = self.text();
         let (host, emit) = (self.host, self.emit(key, 0));
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         tab.shown = shown;
         if tab.view.is_none() {
-            tab.view = View::new(host, container, text, emit);
+            tab.view = View::new(host, container, emit);
         }
         self.measure(key);
         if let Err(e) = self.set_toolbar(key) {
@@ -366,13 +357,13 @@ impl App {
         if left == self.render_left {
             return None;
         }
-        let title = self.text()(&strings::PREVIEW);
+        let title = strings::PREVIEW.get(self.host);
         let tab = self.tabs.get_mut(&key)?;
         // `destroy` forgets the width. Half stays "half", also when the window changes its size.
         let size = if (width - whole / 2.0).abs() < 4.0 { 0.0 } else { width };
         let edge = if self.render_left { Edge::Left } else { Edge::Right };
         tab.panel.destroy().ok()?;
-        match tab.doc.create_panel(&PanelDesc::split(PANEL_ID, title).edge(edge).size(size)) {
+        match tab.doc.create_panel(&PanelDesc::split(PANEL_ID, &title).edge(edge).size(size)) {
             Ok(p) => tab.panel = p,
             Err(e) => {
                 self.host.log(LogLevel::Error, &format!("the panel was not made again: {e}"));
@@ -404,9 +395,9 @@ impl App {
     }
 
     pub fn set_strip(&mut self, key: u64) {
-        let text = self.text();
+        let host = self.host;
         if let Some(tab) = self.tabs.get_mut(&key) {
-            let strip = tab.strip(text);
+            let strip = tab.strip(|t| t.get(host).into_owned());
             if let Some(v) = &mut tab.view {
                 v.set_strip(strip);
             }
@@ -461,14 +452,14 @@ impl App {
     }
 
     fn open_page(&mut self, key: u64) {
-        let title = self.text()(&strings::PREVIEW);
+        let title = strings::PREVIEW.get(self.host);
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         tab.close_page();
         let emit = self.emit(key, self.tabs[&key].generation);
         let id = self.id();
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         if let Some(v) = &mut tab.view {
-            v.open_page(title, emit);
+            v.open_page(&title, emit);
             tab.waiting = Some(Waiting { id, hidden: false });
             self.worker.call_later(key, id, HUNG);
         }

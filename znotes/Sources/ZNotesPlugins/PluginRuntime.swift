@@ -92,6 +92,8 @@ public final class PluginInstance {
     public let handle: UInt64
     public let manifest: PluginManifest
     public let directory: URL
+    /// Shipped with znotes: language plugins translate its texts.
+    let builtin: Bool
     /// CrashGuard slot: calls into this plugin are marked with it.
     let slot: UInt32
     weak var runtime: PluginRuntime?
@@ -112,8 +114,9 @@ public final class PluginInstance {
     /// `deinit` is running.
     var stopping = false
 
-    init(handle: UInt64, manifest: PluginManifest, directory: URL, slot: UInt32 = 0) {
+    init(handle: UInt64, manifest: PluginManifest, directory: URL, builtin: Bool = false, slot: UInt32 = 0) {
         self.handle = handle
+        self.builtin = builtin
         self.slot = slot
         self.manifest = manifest
         self.directory = directory
@@ -134,7 +137,13 @@ public final class PluginRuntime {
     public private(set) var loadErrors: [String: String] = [:]
     /// Per-tab plugin state (doc_state bytes and manual attachment), by document id and plugin id.
     public internal(set) var tabStates: [UUID: [String: TabPluginState]] = [:]
-    public var russian = true
+    /// Language of the interface. Set before the plugins are loaded: they ask for it once.
+    public var language = LanguageTag.russian
+    /// Texts of built-in plugins from the active language plugin, by plugin id and English text. Installed plugins bring
+    /// their own translations and never get here.
+    public var pluginTranslations: ((_ pluginID: String, _ en: String) -> String?)?
+    /// Messages of znotes itself exist in two languages.
+    public var russian: Bool { language.language == LanguageTag.russian.code }
     /// Called when per-tab plugin state changes (the session must be written).
     public var onTabStateChange: (() -> Void)?
     /// Plugin disabled at this launch because the previous run crashed in it.
@@ -280,7 +289,7 @@ public final class PluginRuntime {
                            "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin")
         }
         store.setEnabled(id, false, reason: reason)
-        let name = (try? ManifestValidator.read(folder: store.directory(of: r)))?.name.value(russian: russian) ?? id
+        let name = (try? ManifestValidator.read(folder: store.directory(of: r))).map { text($0.name, of: r) } ?? id
         crashedLastTime = id
         ui?.pluginWasDisabledAfterCrash(id: id, name: name, hostTwice: culprit.kind == .hostTwice)
     }
@@ -296,7 +305,7 @@ public final class PluginRuntime {
             startCrashGuard()
             let slot = CrashGuard.slot(id)
             let lib = try PluginLoader.load(folder: dir, manifest: manifest, slot: slot)
-            let inst = PluginInstance(handle: Self.newHandle(), manifest: manifest, directory: dir, slot: slot)
+            let inst = PluginInstance(handle: Self.newHandle(), manifest: manifest, directory: dir, builtin: record.builtin == true, slot: slot)
             inst.runtime = self
             // The host offers a zeroed table of its size; the plugin writes up to that and reports its own size.
             let cap = MemoryLayout<ZnPluginApiV1>.size
@@ -379,7 +388,7 @@ public final class PluginRuntime {
         for p in posts.values { CrashGuard.plugin(inst.slot) { p.drop?(p.data) } }
         if let reason {
             store.setEnabled(inst.id, false, reason: reason)
-            ui?.pluginWasDisabled(id: inst.id, name: inst.manifest.name.value(russian: russian), reason: reason)
+            ui?.pluginWasDisabled(id: inst.id, name: text(inst.manifest.name, of: inst), reason: reason)
         }
         ui?.pluginUIChanged()
     }
@@ -415,6 +424,24 @@ public final class PluginRuntime {
     static func isSafe(_ rc: ZnStatus) -> Bool { rc == ZN_OK || rc == ZN_ERR_PLUGIN || (rc < 0 && rc >= -99) }
 
     func L(_ ru: String, _ en: String) -> String { russian ? ru : en }
+
+    // MARK: Languages
+
+    func translation(of en: String, pluginID: String, builtin: Bool) -> String? {
+        guard builtin, !en.isEmpty, let text = pluginTranslations?(pluginID, en), !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// What to show for a text of a plugin: the active language plugin first (built-in plugins only), then the plugin's
+    /// own translation, then English, then what there is.
+    private func text(_ t: LocalizedText, pluginID: String, builtin: Bool) -> String {
+        t.english.flatMap { translation(of: $0, pluginID: pluginID, builtin: builtin) } ?? t.value(language)
+    }
+
+    public func text(_ t: LocalizedText, of inst: PluginInstance) -> String { text(t, pluginID: inst.id, builtin: inst.builtin) }
+
+    /// Also for a plugin that is not loaded.
+    public func text(_ t: LocalizedText, of r: PluginRecord) -> String { text(t, pluginID: r.id, builtin: r.builtin == true) }
 
     // MARK: Commands
 

@@ -223,8 +223,8 @@ impl Tab {
         }
     }
 
-    pub fn strip(&self, text: impl Fn(&Text) -> &'static str) -> Strip {
-        let refresh = |t: &Text| Strip { text: text(t).into(), refresh: true, stop: false };
+    pub fn strip(&self, text: impl Fn(&Text) -> String) -> Strip {
+        let refresh = |t: &Text| Strip { text: text(t), refresh: true, stop: false };
         if let Some(f) = self.fail {
             return refresh(match f {
                 Fail::Crashed => &s::CRASHED,
