@@ -223,8 +223,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     var shownPanel: PluginPanel?
     /// Default width of new side panels: the last one the user chose in this window.
     var sidePanelDefaults: PanelState
-    /// Scroll position right after it was restored from the session (nil once another tab was restored).
-    var restoredScroll: (document: UUID, y: CGFloat)?
+    /// The last tab whose scroll position was restored from the session.
+    var restoredDocument: UUID?
+    /// Width of the text area when that was done; nil once the launch is over.
+    private var widthAtRestore: CGFloat?
     /// Bottom console; created on first expand (see +Console).
     var console: ConsolePanel?
     /// Restored console tabs, kept until the panel exists so they are written back to the session unchanged.
@@ -353,6 +355,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     /// The window, the terminal, a toolbar or a panel changed the size of the text area: other lines are visible now.
     @objc private func visibleAreaResized() {
+        if let width = widthAtRestore, let doc = activeDocument, let clip = doc.editor?.scrollView.contentView,
+           clip.frame.width != width {
+            // The scroller took its place after the scroll position was restored: the lines are elsewhere now.
+            widthAtRestore = nil
+            DispatchQueue.main.async { [weak self] in
+                guard self?.activeDocument === doc, let editor = doc.editor, editor.isAtRestoredScroll else { return }
+                editor.applyRestoredScroll()
+            }
+        }
         if let doc = activeDocument { PluginHost.shared?.runtime.scrolled(doc) }
     }
 
@@ -399,7 +410,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         editor.textView.onDropFiles = { [weak self] urls in self?.app.open(urls, in: self) }
         if firstTime {
             editor.restoreViewState()
-            restoredScroll = (doc.id, editor.scrollView.contentView.bounds.minY)
+            restoredDocument = doc.id
+            widthAtRestore = doc.restoredScrollY > 0 ? editor.scrollView.contentView.frame.width : nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.widthAtRestore = nil }
         }
         window?.makeFirstResponder(editor.textView)
         scheduleStatusUpdate()

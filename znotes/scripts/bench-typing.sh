@@ -3,13 +3,96 @@
 # keystrokes in the middle, at the end and into a 20-line block selection; then, in a second tab, in the middle of a
 # 10 000-character line with the find bar open and 2 500 visible matches highlighted. For every keystroke it measures
 # key → text view → window redrawn, plus how late a 4 ms main-thread heartbeat fires (stalls). Usage: scripts/bench-typing.sh [size_mb] (default 50).
+#
+# scripts/bench-typing.sh --one-line [size_mb] [txt|json|swift|emoji]   the whole file is one line. Median of 3 runs
+# (RUNS=n): opening, typing at the start, in the middle and at the end, Tab at the end, a 20-line block that includes the
+# long line, session restore (process start → tab ready), replacing the whole text as one edit. Peak memory is
+# ledger_phys_footprint_peak of the process: one value for opening and typing, another for opening and replacing.
 set -eu
 cd "$(dirname "$0")/.."
+ONE_LINE=0
+if [ "${1:-}" = "--one-line" ]; then ONE_LINE=1; shift; fi
 SIZE_MB="${1:-50}"
+KIND="${2:-txt}"
 APP=build/znotes.app/Contents/MacOS/znotes
 [ -x "$APP" ] || { echo "build the app first: make app" >&2; exit 1; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+
+if [ "$ONE_LINE" = 1 ]; then
+  # Waits for the file $1 and then for the app to quit.
+  run_app() {
+    ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP" >/dev/null 2>&1 &
+    PID=$!
+    i=0
+    while kill -0 "$PID" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.2; i=$((i + 1)); done
+    kill "$PID" 2>/dev/null || true
+    [ -f "$1" ] || { echo "benchmark did not finish" >&2; exit 1; }
+  }
+  EXT="$KIND"; [ "$KIND" != emoji ] || EXT=txt
+  F="$TMP/line.$EXT"
+  perl -e '
+    srand(1);
+    my ($size, $kind) = ($ARGV[0] * 1024 * 1024, $ARGV[1]); my $out = "";
+    my @w = qw(func let var return if else for while struct class import the of and to in is that with);
+    @w = ("слово", "漢字", "かな", "😀", "👨‍👩‍👧", "text") if $kind eq "emoji";
+    while (length($out) < $size) {
+      my ($a, $b, $n) = ($w[rand @w], $w[rand @w], int(rand(100000)));
+      $out .= $kind eq "json" ? "{\"$a\":$n,\"$b\":[true,null,\"$a $b\"]}," : $kind eq "swift" ? "$a $b { x = $n; \"$a\" } " : "$a $b, ";
+    }
+    print $out' "$SIZE_MB" "$KIND" > "$F"
+  { perl -e 'print "short line of the block selection\n" x 19'; cat "$F"; } > "$TMP/block.$EXT"
+  tr 'a-z' 'A-Z' < "$F" > "$TMP/new"
+  r=1
+  while [ "$r" -le "${RUNS:-3}" ]; do
+    O="$TMP/run$r"; mkdir "$O"; rm -rf "$TMP/support"
+    cat > "$TMP/script.json" <<JSON
+[{"op":"mark","path":"$O/t0"},{"op":"open","path":"$F"},{"op":"mark","path":"$O/t1"},{"op":"wait","ms":500},
+ {"op":"bench","count":200,"at":0,"intervalMs":10,"path":"$O/start.json"},
+ {"op":"bench","count":200,"at":0.5,"intervalMs":10,"path":"$O/middle.json"},
+ {"op":"bench","count":200,"at":1.0,"intervalMs":10,"path":"$O/end.json"},
+ {"op":"memory","path":"$O/peak"},
+ {"op":"bench","count":50,"at":1.0,"intervalMs":10,"name":"insertTab:","path":"$O/tab.json"},
+ {"op":"select","range":[100000,0]},{"op":"command","name":"moveRight:"},{"op":"wait","ms":1200},{"op":"quit"}]
+JSON
+    run_app "$O/tab.json"
+    perl -MTime::HiRes=time -e 'printf "%.3f", time' > "$O/s0"
+    printf '[{"op":"mark","path":"%s"},{"op":"quit"}]' "$O/s1" > "$TMP/script.json"
+    run_app "$O/s1"
+    rm -rf "$TMP/support"
+    cat > "$TMP/script.json" <<JSON
+[{"op":"open","path":"$TMP/block.$EXT"},{"op":"wait","ms":300},{"op":"block","range":[0,8,19,8]},
+ {"op":"bench","count":50,"at":-1,"intervalMs":10,"path":"$O/block.json"},{"op":"quit"}]
+JSON
+    run_app "$O/block.json"
+    rm -rf "$TMP/support"
+    cat > "$TMP/script.json" <<JSON
+[{"op":"open","path":"$F"},{"op":"wait","ms":300},{"op":"replace-all","path":"$TMP/new","name":"$O/replace"},
+ {"op":"memory","path":"$O/peak2"},{"op":"quit"}]
+JSON
+    run_app "$O/peak2"
+    r=$((r + 1))
+  done
+  printf 'machine:   %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
+  printf 'file:      one line, %s MB, %s; median of %s runs\n' "$SIZE_MB" "$KIND" "${RUNS:-3}"
+  perl -e '
+    sub get { my ($f) = @_; open(my $h, "<", $f) or die $f; local $/; my $t = <$h>; $t }
+    sub median { my @s = sort { $a <=> $b } @_; $s[$#s / 2] }
+    my @runs = @ARGV;
+    sub show { my ($name, $unit, $f) = @_; my @v = map { $f->($_) } @runs;
+      printf "%-22s %7.1f %s   (%s)\n", $name, median(@v), $unit, join(" ", map { sprintf "%.1f", $_ } @v) }
+    my $p95 = sub { my ($n) = @_; sub { get("$_[0]/$n.json") =~ /latencyP95Ms" : ([\d.]+)/; $1 } };
+    show("open", "ms", sub { (get("$_[0]/t1") - get("$_[0]/t0")) * 1000 });
+    show("typing p95: $_", "ms", $p95->($_)) for qw(start middle end);
+    show("Tab p95: end", "ms", $p95->("tab"));
+    show("block p95: 20 lines", "ms", $p95->("block"));
+    show("restore", "ms", sub { (get("$_[0]/s1") - get("$_[0]/s0")) * 1000 });
+    show("replace all", "ms", sub { get("$_[0]/replace") });
+    show("peak: open, typing", "MB", sub { get("$_[0]/peak") });
+    show("peak: open, replace", "MB", sub { get("$_[0]/peak2") });
+  ' "$TMP"/run*
+  exit 0
+fi
 
 perl -e '
   srand(1);

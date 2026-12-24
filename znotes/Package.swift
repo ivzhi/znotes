@@ -26,8 +26,10 @@ let package = Package(
         .target(name: "ZNotesCrashGuard"),
         // Plugin host without AppKit: manifest, installation, loader, host function table, commands.
         .target(name: "ZNotesPlugins", dependencies: ["ZNotesCore", "ZNotesPluginABI", "ZNotesCrashGuard"]),
+        // Text storage that shows TextKit a very long line as several paragraphs (Objective-C: see CSoftText.h).
+        .target(name: "CSoftText"),
         // AppKit UI: window, in-window menu, tabs, editor, status bar, plugin manager.
-        .target(name: "ZNotesApp", dependencies: ["ZNotesCore", "ZNotesTerminal", "ZNotesPlugins"]),
+        .target(name: "ZNotesApp", dependencies: ["ZNotesCore", "ZNotesTerminal", "ZNotesPlugins", "CSoftText"]),
         // Embedded terminal (PTY + SwiftTerm). The app sees it only through `ConsoleProviding` from ZNotesCore.
         .target(name: "ZNotesTerminal", dependencies: ["ZNotesCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
         .executableTarget(name: "znotes", dependencies: ["ZNotesApp"]),
@@ -39,7 +41,7 @@ let package = Package(
         // Host side of plugins; C fixtures are compiled into dylibs by the tests and loaded with dlopen.
         .testTarget(name: "ZNotesPluginsTests", dependencies: ["ZNotesPlugins", "ZNotesCore", "ZNotesPluginABI", "ZNotesCrashGuard"]),
         // The real AppKit editor (text view, block selection, find bar) driven without launching the app.
-        .testTarget(name: "ZNotesAppTests", dependencies: ["ZNotesApp", "ZNotesCore", "ZNotesPlugins", "ZNotesPluginABI"]),
+        .testTarget(name: "ZNotesAppTests", dependencies: ["ZNotesApp", "ZNotesCore", "ZNotesPlugins", "ZNotesPluginABI", "CSoftText"]),
         // Launches the built `znotes` binary, kills it with SIGKILL and checks session restore.
         .testTarget(name: "ZNotesE2ETests"),
     ]
