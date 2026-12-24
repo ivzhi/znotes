@@ -11,7 +11,13 @@ import ZNotesPlugins
 /// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
 ///   the answer fits), `pluginState` (path).
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
-///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
+///   `window-grow` (size: points added to the height of the window),
+///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
+///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+/// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
+///   answers in this process, for scripts/check-bundle-language.sh).
+/// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
+///   script is not run again.
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
 enum TestHooks {
@@ -63,6 +69,7 @@ enum TestHooks {
         }
         let chosen = step.window.flatMap { app.windowControllers.indices.contains($0) ? app.windowControllers[$0] : nil }
         guard let wc = chosen ?? app.keyWindowController ?? app.windowControllers.last else { return }
+        wc.window?.ignoresMouseEvents = true // of the person at this computer
         switch step.op {
         case "new":
             wc.newDocument(nil)
@@ -103,6 +110,12 @@ enum TestHooks {
                 if let n = step.name {
                     FileManager.default.createFile(atPath: n, contents: Data("\(Date().timeIntervalSince(started) * 1000)".utf8))
                 }
+            }
+            next(0.05)
+        case "replace-in-place":
+            // As an edit by a plugin: the caret stays, nothing is scrolled.
+            if let r = step.range, r.count == 2, let tv = wc.activeDocument?.editor?.textView {
+                tv.apply([TextEdit(NSRange(location: r[0], length: r[1]), step.text ?? "")], actionName: nil)
             }
             next(0.05)
         case "memory":
@@ -171,6 +184,22 @@ enum TestHooks {
                 sv.reflectScrolledClipView(sv.contentView)
             }
             next(0.1)
+        case "scroll-text":
+            // After a big change TextKit corrects its heights a moment later and moves the line away: scroll again then.
+            func scroll(_ attempts: Int) {
+                guard let doc = wc.activeDocument else { return next(0) }
+                doc.pluginScroll(to: step.range?.first ?? 0, center: false)
+                let line = doc.pluginVisibleRange()?.location
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    if attempts > 0, doc.pluginVisibleRange()?.location != line { scroll(attempts - 1) } else { next(0) }
+                }
+            }
+            scroll(10)
+        case "window-grow":
+            if let w = wc.window {
+                w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: w.frame.width, height: w.frame.height + (step.size ?? 0)), display: true)
+            }
+            next(0.05)
         case "panel-drag":
             let split = wc.sideSplit, w = CGFloat(step.size ?? 0)
             split.setPosition(split.panelFirst ? w : split.bounds.width - split.dividerThickness - w, ofDividerAt: 0)
@@ -202,6 +231,26 @@ enum TestHooks {
         case "enablePlugin", "disablePlugin":
             if let id = step.name { app.plugins?.setEnabled(id, step.op == "enablePlugin", in: wc.window) }
             next(0.05)
+        case "press":
+            if let n = step.name, let w = wc.window {
+                // A key without modifiers is not a shortcut.
+                let (chars, mods) = Shortcut(parsing: n).map(PluginHost.keyEquivalent) ?? (n == "return" ? "\r" : n, [])
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: w.windowNumber, context: nil, characters: chars,
+                                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 0) {
+                        // The app is not active in tests and drops keys: do what it does for the key window.
+                        if type == .keyDown, mods.contains(.command) {
+                            let restore = aimMenus(at: w)
+                            let taken = w.performKeyEquivalent(with: e)
+                            restore()
+                            if taken { continue }
+                        }
+                        w.sendEvent(e)
+                    }
+                }
+            }
+            next(0.1)
         case "key":
             // name: shortcut like "ctrl+cmd+u", delivered as a key equivalent to the window (menu route)
             if let n = step.name, let sc = Shortcut(parsing: n), let w = wc.window {
@@ -264,6 +313,28 @@ enum TestHooks {
             next(0.05)
         case "pluginState":
             if let p = step.path { writePluginState(app, wc, to: p) }
+            next(0)
+        case "language":
+            if let n = step.name {
+                app.showSettings(nil)
+                if let popUp = app.settingsWindow?.languagePopUp,
+                   let i = popUp.itemArray.firstIndex(where: { $0.representedObject as? String == n }) {
+                    popUp.selectItem(at: i)
+                    popUp.sendAction(popUp.action, to: popUp.target)
+                }
+            }
+            next(0.05)
+        case "system-texts":
+            if let p = step.path {
+                let missing = URL(fileURLWithPath: "/nonexistent/file")
+                var texts: [String: Any] = ["language": L10n.language.code, "applied": InterfaceLanguage.applied,
+                                            "open": NSOpenPanel().prompt ?? "", "save": NSSavePanel().prompt ?? "",
+                                            "undo": UndoManager().undoMenuItemTitle]
+                do { _ = try Data(contentsOf: missing) } catch { texts["error"] = error.localizedDescription }
+                if let data = try? JSONSerialization.data(withJSONObject: texts, options: [.prettyPrinted, .sortedKeys]) {
+                    FileManager.default.createFile(atPath: p, contents: data)
+                }
+            }
             next(0)
         case "quit":
             NSApp.terminate(nil)
@@ -361,6 +432,19 @@ enum TestHooks {
         default:
             next(0)
         }
+    }
+
+    /// Menu items without a target look for it from the key window, and an inactive app has none. Until the returned
+    /// function is called they have the target they would find if `w` were the key window.
+    private static func aimMenus(at w: NSWindow) -> () -> Void {
+        var chain: [NSObject] = []
+        var next: NSResponder? = w.firstResponder
+        while let r = next { chain.append(r); next = r.nextResponder }
+        chain += [w, w.delegate as? NSObject, NSApp, NSApp.delegate as? NSObject].compactMap { $0 }
+        func items(_ m: NSMenu) -> [NSMenuItem] { m.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+        let aimed = ((w as? MainWindow)?.menuBar?.menus ?? []).flatMap(items).filter { $0.target == nil && $0.action != nil }
+        for i in aimed { i.target = chain.first { $0.responds(to: i.action!) } }
+        return { aimed.forEach { $0.target = nil } }
     }
 
     private static func runPluginCommand(_ name: String?, argument: String?, _ app: AppController, _ wc: MainWindowController) {
@@ -540,6 +624,7 @@ enum TestHooks {
                             "panel": wc.panelDump()])
         }
         var json: [String: Any] = ["windows": windows, "alerts": Alerts.shown, "alive": true,
+                                   "language": L10n.language.code, "languageSetting": app.settings.language,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }
         MainLatency.write(to: &json)

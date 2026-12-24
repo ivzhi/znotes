@@ -8,6 +8,7 @@ use crate::diff::{diff, portions, Splice};
 use crate::html::Section;
 use crate::modes::Mode;
 use crate::strings::{self as s, Text};
+use crate::sync::{Lines, Place, Side, SourceText, Sync};
 use crate::view::{Strip, View};
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -35,13 +36,6 @@ pub struct Reading {
     pub total: u32,
     pub at: u32,
     pub text: String,
-}
-
-/// A source line and how far below the top edge of the panel it starts.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Place {
-    pub line: u32,
-    pub top: f64,
 }
 
 /// A call the web view has not answered yet.
@@ -79,16 +73,26 @@ pub struct Tab {
     pub cut: bool,
     pub partial: bool,
 
-    next: Option<Vec<Section>>,
+    /// The text that is being parsed. Its lines are not known yet.
+    pub ahead: SourceText,
+    next: Option<(Vec<Section>, SourceText)>,
     sections: Vec<Section>,
     queue: VecDeque<Vec<Splice>>,
     sent: Vec<Splice>,
     pub waiting: Option<Waiting>,
     /// Hash and first line of every section of the page.
     page: Vec<(u64, u32)>,
+    /// The page has sections of two texts: some lines are wrong until the last portion.
+    mixed: bool,
+    /// The text of the page.
+    pub text: SourceText,
+    pub sync: Sync,
+    /// What the page shows at its top.
     pub place: Place,
     /// Where to scroll a new page.
     restore: Option<Place>,
+    /// Selected text the page has to show.
+    pub reveal: Option<Range16>,
 }
 
 impl Tab {
@@ -112,14 +116,19 @@ impl Tab {
             started: Instant::now(),
             cut: false,
             partial: false,
+            ahead: SourceText::default(),
             next: None,
             sections: Vec::new(),
             queue: VecDeque::new(),
             sent: Vec::new(),
             waiting: None,
             page: Vec::new(),
-            place: Place { line: 0, top: 0.0 },
+            mixed: false,
+            text: SourceText::default(),
+            sync: Sync::new(),
+            place: Place::Top,
             restore: None,
+            reveal: None,
         }
     }
 
@@ -141,6 +150,7 @@ impl Tab {
         self.stop();
         self.waiting = None;
         self.page.clear();
+        self.mixed = false;
         self.partial = false;
         self.restore = Some(self.place);
         self.stale = true;
@@ -158,8 +168,10 @@ impl Tab {
     }
 
     /// The parsed text. It replaces the one being shown.
-    pub fn show(&mut self, sections: Vec<Section>) -> Option<String> {
-        self.next = Some(sections);
+    pub fn show(&mut self, sections: Vec<Section>, lines: Lines) -> Option<String> {
+        let mut text = std::mem::take(&mut self.ahead);
+        text.lines = lines;
+        self.next = Some((sections, text));
         self.next_call()
     }
 
@@ -170,6 +182,17 @@ impl Tab {
             let new = self.sections[splice.insert].iter().map(|s| (s.hash, s.line));
             self.page.splice(splice.at..splice.at + splice.remove, new);
         }
+        if self.next.is_none() && self.queue.is_empty() {
+            self.complete();
+        }
+    }
+
+    fn complete(&mut self) {
+        if self.page.len() == self.sections.len() {
+            // Sections that stayed may have moved.
+            self.page.iter_mut().zip(&self.sections).for_each(|(p, s)| p.1 = s.line);
+            self.mixed = false;
+        }
     }
 
     /// JavaScript of the next portion; `None`: nothing to send now.
@@ -177,12 +200,14 @@ impl Tab {
         if !self.loaded || self.waiting.is_some() {
             return None;
         }
-        if let Some(sections) = self.next.take() {
+        if let Some((sections, text)) = self.next.take() {
             let hashes = |s: &[Section]| s.iter().map(|s| s.hash).collect::<Vec<_>>();
             let page: Vec<u64> = self.page.iter().map(|p| p.0).collect();
             let splices = diff(&page, &hashes(&sections));
             self.queue = portions(splices, PORTION_SECTIONS, PORTION_BYTES, |i| sections[i].html.len());
             self.sections = sections;
+            self.text = text;
+            self.mixed = !self.page.is_empty();
             self.partial = self.cut;
         }
         if !self.queue.is_empty() && self.started.elapsed() > LONGEST_SHOW {
@@ -190,10 +215,7 @@ impl Tab {
             self.partial = true;
         }
         let Some(portion) = self.queue.pop_front() else {
-            if self.page.len() == self.sections.len() {
-                // Sections that stayed may have moved.
-                self.page.iter_mut().zip(&self.sections).for_each(|(p, s)| p.1 = s.line);
-            }
+            self.complete();
             return None;
         };
         let js = patch(&portion, &self.sections);
@@ -201,26 +223,74 @@ impl Tab {
         Some(js)
     }
 
-    /// JavaScript that scrolls a new page to its old place, as soon as that place is there.
-    pub fn restore_call(&mut self) -> Option<String> {
-        let p = self.restore?;
-        let i = self.page.partition_point(|s| s.1 <= p.line).checked_sub(1)?;
-        if i + 1 == self.page.len() && !self.queue.is_empty() {
-            return None;
+    /// The user changed the text.
+    pub fn edited(&mut self, rev: u64, range: Range16, length: u32) {
+        for text in
+            [Some(&mut self.text), Some(&mut self.ahead), self.next.as_mut().map(|n| &mut n.1)].into_iter().flatten()
+        {
+            text.edited(rev, range, length);
         }
-        self.restore = None;
-        Some(format!("zn.go({i}, {}, {})", p.line - self.page[i].1, p.top))
+        self.sync.edited(range, length);
+        self.reveal = None;
     }
 
-    /// `scroll <section> <line in it> <top>` from the page.
-    pub fn scrolled(&mut self, message: &str) {
-        let mut parts = message.split(' ').map(|p| p.parse::<f64>().unwrap_or(0.0));
-        let mut next = || parts.next().filter(|n| n.is_finite()).unwrap_or(0.0);
-        let (section, line, top) = (next() as usize, next() as u32, next());
-        if self.restore.is_none() {
-            let first = self.page.get(section).map_or(0, |s| s.1);
-            self.place = Place { line: first.saturating_add(line), top };
+    /// JavaScript that scrolls the page to its place: next to the source, or where it was before it was made again.
+    /// `None`: nothing to do, or that part of the page is not there yet.
+    pub fn place_call(&mut self, synced: bool) -> Option<String> {
+        let follows = synced && self.sync.leader == Side::Source && (self.sync.owed || self.sync.at_end());
+        let place = if follows { self.sync.source_place(&self.text)? } else { self.restore? };
+        let to = self.on_page(place)?;
+        self.restore = None;
+        // Once more after the update that is on its way.
+        self.sync.owed &= !follows || self.stale || self.busy();
+        Some(format!("zn.go({to})"))
+    }
+
+    /// JavaScript that brings the selected text to the visible part of the page.
+    pub fn reveal_call(&mut self) -> Option<String> {
+        let r = self.reveal?;
+        let [from, to] = [r.start, r.end().max(r.start + 1) - 1].map(|o| self.on_page(Place::Line(self.text.line(o))));
+        let js = format!("zn.show({}, {})", from?, to?);
+        self.reveal = None;
+        Some(js)
+    }
+
+    /// A place as page.js takes it: section and line in it.
+    fn on_page(&self, place: Place) -> Option<String> {
+        let more = self.next.is_some() || !self.queue.is_empty();
+        if !self.loaded || self.waiting.is_some() || self.page.is_empty() || (more && self.mixed) {
+            return None;
         }
+        match place {
+            Place::Top => Some("'top'".into()),
+            Place::End => (!more).then(|| "'end'".into()),
+            Place::Line(line) => {
+                let i = self.page.partition_point(|s| f64::from(s.1) <= line).saturating_sub(1);
+                let whole = i + 1 < self.page.len() || !more;
+                whole.then(|| format!("[{i}, {}]", (line - f64::from(self.page[i].1)).max(0.0)))
+            }
+        }
+    }
+
+    /// The page says what it has at its top: `top`, `end` or `<section> <line in it>`.
+    pub fn page_is_at(&mut self, place: &str, by_user: bool) {
+        if by_user {
+            self.restore = None;
+            self.reveal = None;
+            self.sync.page_scrolled();
+        }
+        if self.restore.is_some() {
+            return;
+        }
+        self.place = match place.split_once(' ') {
+            None if place == "top" => Place::Top,
+            None if place == "end" => Place::End,
+            Some((section, line)) => {
+                let first = section.parse().ok().and_then(|s: usize| self.page.get(s)).map_or(0, |s| s.1);
+                Place::Line(f64::from(first) + line.parse().ok().filter(|l: &f64| l.is_finite()).unwrap_or(0.0))
+            }
+            None => return,
+        };
     }
 
     pub fn strip(&self, text: impl Fn(&Text) -> String) -> Strip {
@@ -246,12 +316,13 @@ impl Tab {
 }
 
 fn patch(portion: &[Splice], sections: &[Section]) -> String {
-    let mut js = String::from("zn.patch([");
+    let mut js = String::from("return zn.patch([");
     for p in portion {
         let _ = write!(js, "[{},{},[", p.at, p.remove);
         for s in &sections[p.insert.clone()] {
+            js.push('[');
             quote(&s.html, &mut js);
-            js.push(',');
+            let _ = write!(js, ",{}],", s.lines);
         }
         js.push_str("]],");
     }
@@ -288,8 +359,8 @@ mod tests {
 
     #[test]
     fn a_patch_is_a_call() {
-        let section = |h: &str| Section { html: h.into(), hash: 0, line: 0 };
+        let section = |h: &str| Section { html: h.into(), hash: 0, line: 0, lines: 3 };
         let js = patch(&[Splice { at: 1, remove: 2, insert: 0..2 }], &[section("a"), section("<b>")]);
-        assert_eq!(js, "zn.patch([[1,2,[\"a\",\"<b>\",]],])");
+        assert_eq!(js, "return zn.patch([[1,2,[[\"a\",3],[\"<b>\",3],]],])");
     }
 }

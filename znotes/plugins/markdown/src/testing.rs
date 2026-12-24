@@ -85,14 +85,18 @@ fn state(app: &App, key: u64) -> String {
         };
         let _ = write!(
             out,
-            ",\"mode\":\"{}\",\"big\":{},\"busy\":{},\"fresh\":{},\"sections\":{},\"fail\":\"{fail}\",\"line\":{}",
+            ",\"mode\":\"{}\",\"big\":{},\"busy\":{},\"fresh\":{},\"sections\":{},\"fail\":\"{fail}\",\"place\":\"{:?}\",\"leader\":\"{:?}\"",
             mode(t.mode),
             t.big,
             t.busy(),
             !t.stale && !t.busy() && t.loaded,
             t.sections(),
-            t.place.line,
+            t.place,
+            t.sync.leader,
         );
+        let first = t.doc.visible_range().and_then(|v| t.doc.text_range(v)).unwrap_or_default();
+        out.push_str(",\"first\":");
+        quote(first.lines().next().unwrap_or(""), &mut out);
         if let Some(s) = t.view.as_ref().map(|v| v.strip()) {
             let _ = write!(out, ",\"refresh\":{},\"stop\":{},\"strip\":", s.refresh, s.stop);
             quote(&s.text, &mut out);
