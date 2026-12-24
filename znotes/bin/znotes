@@ -7,13 +7,18 @@ BUNDLE_ID=com.ivzhi.znotes
 usage() { echo "usage: znotes [file ...]" >&2; exit 2; }
 case "${1:-}" in -h|--help) usage ;; esac
 
+# Relative names go to open as ./name: it reads --args even after --, and takes name:x for a URL.
 for f in "$@"; do
   if [ ! -e "$f" ]; then echo "znotes: $f: no such file" >&2; exit 1; fi
   if [ -d "$f" ]; then echo "znotes: $f: is a directory" >&2; exit 1; fi
+  case $f in /*) ;; *) f=./$f ;; esac
+  shift
+  set -- "$@" "$f"
 done
 
 if [ -n "${ZNOTES_APP:-}" ]; then
-  exec open -a "$ZNOTES_APP" "$@"
+  if [ $# -eq 0 ]; then exec open -a "$ZNOTES_APP"; fi
+  exec open -a "$ZNOTES_APP" -- "$@"
 fi
 if [ $# -eq 0 ]; then exec open -b "$BUNDLE_ID"; fi
-exec open -b "$BUNDLE_ID" "$@"
+exec open -b "$BUNDLE_ID" -- "$@"

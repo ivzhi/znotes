@@ -3,7 +3,35 @@ import SwiftTerm
 import ZNotesCore
 
 /// The SwiftTerm view; marks itself so the window routes keys to it unfiltered.
-final class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
+class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
+    /// Clipboard used by paste and by programs in the terminal (tests use a private pasteboard).
+    var pasteboard = NSPasteboard.general
+    /// `terminal.allowClipboardWrite`.
+    var allowClipboardWrite = false
+    /// `terminalDelegate` is weak in SwiftTerm: without this reference the terminal would stop responding.
+    private var viewDelegate: ConsoleViewDelegate?
+
+    override init(frame: CGRect, font: NSFont? = nil, options: TerminalOptions) {
+        super.init(frame: frame, font: font, options: options)
+        let delegate = ConsoleViewDelegate(view: self)
+        viewDelegate = delegate
+        terminalDelegate = delegate
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Sends the clipboard text without control characters. `super.paste` is not called: it reads the clipboard itself.
+    override func paste(_ sender: Any) {
+        let text = ConsolePaste.clean(pasteboard.string(forType: .string) ?? "")
+        guard !text.isEmpty else { return }
+        unmarkText()
+        var bytes = Array(text.utf8)
+        if getTerminal().bracketedPasteMode {
+            bytes = EscapeSequences.bracketedPasteStart + bytes + EscapeSequences.bracketedPasteEnd
+        }
+        send(data: bytes[...])
+    }
+
     /// Called on the main thread when the selection appears, changes or disappears.
     var onSelectionChange: (() -> Void)?
 
@@ -69,6 +97,7 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
         view.processDelegate = self
         view.optionAsMetaKey = settings.optionAsMeta // SwiftTerm defaults to true
         view.colors = colors
+        view.allowClipboardWrite = settings.allowClipboardWrite
         ConsoleRegistry.shared.add(self)
     }
 

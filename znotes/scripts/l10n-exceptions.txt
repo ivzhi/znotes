@@ -14,6 +14,7 @@ Sources/ZNotesCore/TextCodec.swift | Ё | letters to recognise Russian text by
 Sources/ZNotesPlugins/PluginRuntime.swift | LText | the runtime's own L, in the language of the runtime
 Sources/ZNotesPlugins/PluginRuntime.swift | L10n.text | the runtime's own L, in the language of the runtime
 Sources/ZNotesApp/TestHooks.swift | * | only for tests
+Sources/ZNotesApp/UITexts.swift | * | only for tests
 Sources/ZNotesApp/TypingBench.swift | * | only for measurements
 Sources/ZNotesApp/Menus+Transforms.swift | Base64 | name of a format
 Sources/ZNotesApp/Menus.swift | Tab | name of a key
