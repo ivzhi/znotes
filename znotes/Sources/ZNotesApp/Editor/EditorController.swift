@@ -21,6 +21,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     let textView: ZTextView
     let lineIndex = LineIndex()
     let ruler: LineNumberRuler
+    /// Paragraphs TextKit has laid out for this editor (tests: an edit must not cost the whole text).
+    private(set) var paragraphsLaidOut = 0
     private var suppressChanges = false
     /// Font choice the text is currently laid out with (`Document.monospaced`).
     private var typographyMonospaced = true
@@ -188,7 +190,6 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     private func applyTypography() {
-        textView.viewportWidth = 0
         typographyMonospaced = document.monospaced
         let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()
@@ -212,12 +213,12 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         ruler.font = NSFont.monospacedDigitSystemFont(ofSize: max(9, font.pointSize - 2), weight: .regular)
         ruler.invalidateThickness()
-        textView.contentWidthChanged()
+        textView.forgetWidth()
     }
 
     private func applyWrap(_ wrap: Bool) {
         guard let container = textView.textContainer else { return }
-        textView.viewportWidth = 0
+        textView.forgetWidth()
         if wrap {
             scrollToLineStart()
             scrollView.hasHorizontalScroller = false
@@ -507,6 +508,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                            in textElement: NSTextElement) -> NSTextLayoutFragment {
         let f = InvisiblesLayoutFragment(textElement: textElement, range: textElement.elementRange)
         f.flag = invisiblesFlag
+        paragraphsLaidOut += 1
         return f
     }
 
