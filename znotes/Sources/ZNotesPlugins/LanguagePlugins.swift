@@ -1,0 +1,153 @@
+import Darwin
+import Foundation
+import ZNotesCore
+
+/// Language plugins: a folder with `plugin.json` and `strings.json` and nothing else. Nothing of a plugin is run.
+///
+/// Until the language of the process is set (`InterfaceLanguage.applyAtLaunch`) nothing here may ask macOS for a text
+/// in the user's language, such as `localizedDescription`.
+extension PluginStore {
+    static let manifestFile = "plugin.json", stringsFile = "strings.json"
+    /// Far above a full translation, which takes about 100 KB.
+    static let languageFileLimit = [manifestFile: 64 << 10, stringsFile: 4 << 20]
+
+    // MARK: Which plugin gives a language
+
+    public enum LanguageStatus: Equatable, Sendable {
+        case off
+        /// Its texts are used when the interface is in its language.
+        case active
+        /// Another plugin (id) with the same language is used.
+        case overridden(by: String)
+        /// The language is in znotes itself.
+        case base
+        case broken(PluginError)
+    }
+
+    /// The enabled plugin of every language: a built-in one before an installed one, then by id.
+    public func languageProviders(except broken: Set<String> = []) -> [LanguageTag: PluginRecord] {
+        let enabled = records.filter { $0.enabled && !broken.contains($0.id) }
+        var out: [LanguageTag: PluginRecord] = [:]
+        for r in enabled.filter({ $0.builtin == true }) + enabled.filter({ $0.builtin != true }) {
+            if let tag = r.languageTag, !InterfaceLanguage.base.contains(tag), out[tag] == nil { out[tag] = r }
+        }
+        return out
+    }
+
+    /// Language plugins as they are on the disk now. Reads all their files.
+    public func languageStatuses() -> [String: LanguageStatus] {
+        var out: [String: LanguageStatus] = [:]
+        var broken: Set<String> = []
+        let plugins = records.filter { $0.language != nil }
+        for r in plugins {
+            do {
+                _ = try catalog(of: r)
+                out[r.id] = r.enabled ? .active : .off
+            } catch {
+                broken.insert(r.id)
+                out[r.id] = r.enabled ? .broken(error) : .off
+            }
+        }
+        let providers = languageProviders(except: broken)
+        for r in plugins where out[r.id] == .active {
+            if let tag = r.languageTag, InterfaceLanguage.base.contains(tag) { out[r.id] = .base } else
+            if let other = r.languageTag.flatMap({ providers[$0] }), other.id != r.id { out[r.id] = .overridden(by: other.id) }
+        }
+        return out
+    }
+
+    /// The language of this run.
+    public struct LanguageChoice {
+        public var language: LanguageTag
+        /// The plugin with its texts; nil for the languages in the code.
+        public var plugin: PluginRecord?
+        public var catalog: L10nCatalog?
+        /// Plugins that were wanted and could not be read.
+        public var broken: [String: PluginError] = [:]
+    }
+
+    /// Reads only the catalog that is needed. A damaged plugin counts as absent.
+    /// - resolve: the language to use when these are available.
+    public func chooseLanguage(_ resolve: ([LanguageTag]) -> LanguageTag) -> LanguageChoice {
+        var broken: [String: PluginError] = [:]
+        while true {
+            let providers = languageProviders(except: Set(broken.keys))
+            let language = resolve(InterfaceLanguage.base + providers.keys)
+            guard let plugin = providers[language] else { return LanguageChoice(language: language, broken: broken) }
+            do {
+                return LanguageChoice(language: language, plugin: plugin, catalog: try catalog(of: plugin), broken: broken)
+            } catch {
+                broken[plugin.id] = error
+            }
+        }
+    }
+
+    // MARK: Files
+
+    /// The texts of an installed or built-in language plugin; checks both files.
+    public func catalog(of r: PluginRecord) throws(PluginError) -> L10nCatalog {
+        let (manifest, catalog) = try Self.readLanguage(directory(of: r))
+        guard manifest.language == r.languageTag else { throw .invalidLanguage(manifest.language?.code ?? "") }
+        return catalog
+    }
+
+    static func readLanguage(_ folder: URL) throws(PluginError) -> (PluginManifest, L10nCatalog) {
+        _ = try data(manifestFile, in: folder)
+        let manifest: PluginManifest
+        do { manifest = try ManifestValidator.read(folder: folder) } catch let e as PluginError { throw e } catch { throw .manifestMissing }
+        guard let language = manifest.language else { throw .manifestKeyMissing("language") }
+        do {
+            return (manifest, try L10nCatalog(language: language, strings: try data(stringsFile, in: folder)))
+        } catch let e as PluginError {
+            throw e
+        } catch L10nCatalog.FileError.unknownFormat(let format) {
+            throw .unknownStringsFormat(format)
+        } catch L10nCatalog.FileError.invalid(let why) {
+            throw .stringsInvalid(why)
+        } catch {
+            throw .stringsInvalid("\(error)")
+        }
+    }
+
+    /// A regular file of a sane size.
+    private static func data(_ name: String, in folder: URL) throws(PluginError) -> Data {
+        let url = folder.appendingPathComponent(name)
+        let missing: PluginError = name == manifestFile ? .manifestMissing : .stringsMissing
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { throw missing }
+        if st.st_mode & S_IFMT == S_IFLNK { throw .symlinkInPlugin(name) }
+        guard st.st_mode & S_IFMT == S_IFREG else { throw missing }
+        guard st.st_size <= languageFileLimit[name]! else { throw .fileTooLarge(name) }
+        guard let data = try? Data(contentsOf: url) else { throw missing }
+        return data
+    }
+
+    // MARK: Install
+
+    func inspectLanguage(_ folder: URL, _ m: PluginManifest) throws -> PluginCandidate {
+        var st = stat()
+        if lstat(folder.path, &st) == 0, st.st_mode & S_IFMT == S_IFLNK { throw PluginError.symlinkInPlugin(".") }
+        let (manifest, _) = try Self.readLanguage(folder)
+        if builtinIDs.contains(m.id) { throw PluginError.builtinConflict(m.id) }
+        // Quarantine does not matter: there is no code.
+        return PluginCandidate(folder: folder, manifest: manifest, quarantined: false, replaces: installedID(m.id))
+    }
+
+    /// Copies the contents of the two files, whatever else is in the folder: no attributes, no permission to execute.
+    func installLanguage(_ candidate: PluginCandidate) throws -> PluginRecord {
+        let fm = FileManager.default
+        let staging = root.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: staging) }
+        do {
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            for name in [Self.manifestFile, Self.stringsFile] {
+                try Self.data(name, in: candidate.folder).write(to: staging.appendingPathComponent(name))
+            }
+        } catch let e as PluginError { throw e } catch { throw PluginError.copyFailed(error.localizedDescription) }
+        // The folder may have changed since it was inspected: the copy is what counts.
+        var candidate = candidate
+        candidate.manifest = try Self.readLanguage(staging).0
+        if builtinIDs.contains(candidate.manifest.id) { throw PluginError.builtinConflict(candidate.manifest.id) }
+        return try adopt(staging, candidate)
+    }
+}

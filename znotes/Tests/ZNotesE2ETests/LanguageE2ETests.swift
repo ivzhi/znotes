@@ -1,8 +1,8 @@
 import Foundation
 import XCTest
 
-/// End-to-end: the language of the interface at launch and after a restart that znotes does itself.
-final class LanguageE2ETests: XCTestCase {
+/// Runs znotes with a folder of its own and a given list of languages in macOS.
+class LanguageE2ECase: XCTestCase {
     var root: URL!
     var launched: [Process] = []
     var settings: URL { root.appendingPathComponent("support/settings.json") }
@@ -17,7 +17,7 @@ final class LanguageE2ETests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func binary() throws -> URL {
+    func binary() throws -> URL {
         let env = ProcessInfo.processInfo.environment
         if let p = env["ZNOTES_BINARY"] { return URL(fileURLWithPath: p) }
         let candidate = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("znotes")
@@ -26,9 +26,9 @@ final class LanguageE2ETests: XCTestCase {
         throw XCTSkip("znotes binary not built")
     }
 
-    private func path(_ name: String) -> String { root.appendingPathComponent(name).path }
+    func path(_ name: String) -> String { root.appendingPathComponent(name).path }
 
-    private func write(_ steps: [[String: Any]]) throws -> String {
+    func write(_ steps: [[String: Any]]) throws -> String {
         let p = path("script-\(UUID().uuidString.prefix(6)).json")
         try JSONSerialization.data(withJSONObject: steps).write(to: URL(fileURLWithPath: p))
         return p
@@ -36,7 +36,7 @@ final class LanguageE2ETests: XCTestCase {
 
     /// `system`: the list of languages in macOS. `restart`: the script of the run after the restart.
     @discardableResult
-    private func launch(system: String, _ steps: [[String: Any]], restart: [[String: Any]]? = nil, env extra: [String: String] = [:]) throws -> Process {
+    func launch(system: String, _ steps: [[String: Any]], restart: [[String: Any]]? = nil, env extra: [String: String] = [:]) throws -> Process {
         let p = Process()
         p.executableURL = try binary()
         p.arguments = ["-AppleLanguages", "(\(system))"]
@@ -53,13 +53,13 @@ final class LanguageE2ETests: XCTestCase {
         return p
     }
 
-    private func wait(_ timeout: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
+    func wait(_ timeout: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         return condition()
     }
 
-    private func dump(_ name: String, file: StaticString = #filePath, line: UInt = #line) throws -> [String: Any] {
+    func dump(_ name: String, file: StaticString = #filePath, line: UInt = #line) throws -> [String: Any] {
         var json: [String: Any]?
         let found = wait {
             json = FileManager.default.contents(atPath: path(name)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -69,12 +69,12 @@ final class LanguageE2ETests: XCTestCase {
         return try XCTUnwrap(json, file: file, line: line)
     }
 
-    private func tabs(_ dump: [String: Any]) -> [[String: Any]] {
+    func tabs(_ dump: [String: Any]) -> [[String: Any]] {
         (dump["windows"] as? [[String: Any]] ?? []).flatMap { $0["tabs"] as? [[String: Any]] ?? [] }
     }
 
     /// Runs to the end and returns the language and the title of the first tab.
-    private func language(system: String, env: [String: String] = [:]) throws -> [String] {
+    func language(system: String, env: [String: String] = [:]) throws -> [String] {
         let name = "d-\(UUID().uuidString.prefix(6)).json"
         let app = try launch(system: system, [["op": "dump", "path": path(name)], ["op": "quit"]], env: env)
         let d = try dump(name)
@@ -82,11 +82,14 @@ final class LanguageE2ETests: XCTestCase {
         return [d["language"] as? String ?? "", tabs(d).first?["title"] as? String ?? ""]
     }
 
-    private func save(_ json: String) throws { try Data(json.utf8).write(to: settings) }
-    private func storedLanguage() throws -> String? {
+    func save(_ json: String) throws { try Data(json.utf8).write(to: settings) }
+    func storedLanguage() throws -> String? {
         try (JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])?["language"] as? String
     }
+}
 
+/// End-to-end: the language of the interface at launch and after a restart that znotes does itself.
+final class LanguageE2ETests: LanguageE2ECase {
     private let russian = ["ru", "Без имени 1"], english = ["en", "Untitled 1"]
 
     /// AC-1.

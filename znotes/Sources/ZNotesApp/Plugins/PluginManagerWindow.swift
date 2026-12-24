@@ -111,7 +111,8 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let r = records[row]
         let name = manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id
-        let status = r.enabled ? (host.runtime.instances[r.id]?.alive == true ? L("включён", "enabled") : L("ошибка", "error"))
+        let status = r.language != nil ? host.languageStatusText(r)
+            : r.enabled ? (host.runtime.instances[r.id]?.alive == true ? L("включён", "enabled") : L("ошибка", "error"))
                                : (r.disabledReason != nil ? L("выключен из-за ошибки", "disabled after an error") : L("выключен", "disabled"))
         let label = NSTextField(labelWithString: "\(name)\n\(status)")
         label.maximumNumberOfLines = 2
@@ -133,13 +134,15 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         var lines: [String] = []
         lines.append(m.map { host.runtime.text($0.name, of: r) } ?? r.id)
         lines.append("id: \(r.id)")
-        if let m {
+        if r.language != nil {
+            if let v = m?.version { lines.append(L("Версия: \(v)", "Version: \(v)")) }
+            if let d = m?.description { lines.append(host.runtime.text(d, of: r)) }
+            if let a = m?.authors, !a.isEmpty { lines.append(authors(a)) }
+            lines += host.languageDetails(r)
+        } else if let m {
             lines.append(L("Версия: \(m.version), API v\(m.apiVersion)", "Version: \(m.version), API v\(m.apiVersion)"))
             if let d = m.description { lines.append(host.runtime.text(d, of: r)) }
-            if let a = m.authors, !a.isEmpty {
-                let list = a.joined(separator: ", ")
-                lines.append(L("Авторы: \(list)", "Authors: \(list)"))
-            }
+            if let a = m.authors, !a.isEmpty { lines.append(authors(a)) }
             let perms = m.permissions.map { PluginManifest.knownPermissions[$0]?.text(in: host.runtime.language) ?? $0 }
             let list = perms.isEmpty ? "—" : perms.joined(separator: ", ")
             lines.append(L("Разрешения: \(list)", "Permissions: \(list)"))
@@ -193,6 +196,11 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         saveSettingsButton.isEnabled = !settingControls.isEmpty
     }
 
+    private func authors(_ names: [String]) -> String {
+        let list = names.joined(separator: ", ")
+        return L("Авторы: \(list)", "Authors: \(list)")
+    }
+
     @objc private func toggleEnabled(_ sender: NSButton) {
         guard let r = selectedRecord else { return }
         host.setEnabled(r.id, sender.state == .on, in: window)
@@ -222,7 +230,10 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         let a = NSAlert()
         a.messageText = L("Удалить плагин «\(manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id)»?",
                           "Remove plugin “\(manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id)”?")
-        a.informativeText = L("Будут удалены файлы плагина, его настройки в settings.json и его состояние во вкладках.",
+        if r.language != nil { host.refreshLanguages() }
+        a.informativeText = r.language != nil
+            ? L("Будут удалены файлы плагина.", "The plugin files will be removed.") + (host.languageWarning(without: r).map { "\n\n" + $0 } ?? "")
+            : L("Будут удалены файлы плагина, его настройки в settings.json и его состояние во вкладках.",
                               "The plugin files, its settings in settings.json and its per-tab state will be removed.")
         a.addButton(withTitle: L("Удалить", "Remove"))
         a.addButton(withTitle: L("Отмена", "Cancel"))

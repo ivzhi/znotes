@@ -270,9 +270,11 @@ public final class PluginRuntime {
     /// Loads every enabled plugin, in id order (that order decides shortcut conflicts). A plugin the previous run
     /// crashed in is disabled first and not loaded.
     public func loadEnabledPlugins() {
-        guard store.records.contains(where: \.enabled) else { return } // nothing enabled: inflight is not even read
+        // Language plugins have nothing to load. Nothing enabled: inflight is not even read.
+        let enabled = store.records.filter { $0.enabled && $0.language == nil }
+        guard !enabled.isEmpty else { return }
         startCrashGuard()
-        for r in store.records where r.enabled { _ = try? enable(r.id, persist: false) }
+        for r in enabled where store.record(r.id)?.enabled == true { _ = try? enable(r.id, persist: false) }
     }
 
     /// Opens CrashGuard once (on the first load) and disables the previous run's culprit.
@@ -296,7 +298,7 @@ public final class PluginRuntime {
     @discardableResult
     public func enable(_ id: String, persist: Bool = true) throws -> PluginInstance {
         if let i = instances[id], i.alive { return i }
-        guard let record = store.record(id) else { throw PluginError.notInstalled(id) }
+        guard let record = store.record(id), record.language == nil else { throw PluginError.notInstalled(id) }
         let dir = store.directory(of: record)
         do {
             let manifest = try ManifestValidator.read(folder: dir)
