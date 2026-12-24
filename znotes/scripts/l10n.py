@@ -28,6 +28,10 @@ FORMS = {"ru": {"one", "few", "many"}, "en": {"one", "other"}}
 
 CYRILLIC = re.compile(r"[\u0400-\u04FF]")
 WORD = re.compile(r"[^\W\d_]{2}")
+# What reads as a text wherever it is: "Save", "Find next", "Size: 5", "replacing…". A single lower-case word may be an
+# identifier, so it is a text only in the places below.
+TEXT = re.compile(r"^\W*[A-Z][a-z]+|[^\W\d_]{2}[,:;.!?…]*\s+(?:[^\w\s]*[^\W\d_]{2}|\W*\0)|\0\s+[^\W\d_]{2}|[^\W\d_]{2}…|[^\x00-\x7F]\s+[^\W\d_]{2}")
+LOG = re.compile(r"(?<!\w)NSLog\(")
 PLACEHOLDER = re.compile(r"\{[0-9]+\}")
 CALL = re.compile(r"(?<!\w)(L|LPlural|LMessage)\(")
 DEFINITION = re.compile(r"(func|struct|class|enum)\s+$")
@@ -41,6 +45,8 @@ ARGUMENTS = (
     "|accessibilityDescription|actionName|undoName|tip|scope"
 )
 FUNCTIONS = r"setAccessibility(?:Label|Help|Title|Value|ValueDescription|RoleDescription)|setTitle|setActionName|showError|showStatus|showLabel|showMessage|notify|report|fail|sectionHeader"
+# Helpers of the menus and windows that take a text first.
+FUNCTIONS += "|item|submenu|entry|add|button|label|titled|applyLineOp"
 VISIBLE = re.compile(rf"\.(?:{PROPERTIES})\s*=(?!=)|(?<![\w.])(?:{ARGUMENTS})\s*:|(?<!\w)(?:{FUNCTIONS})\(")
 
 
@@ -244,6 +250,7 @@ class Checker:
         self.problems.append(f"{place}: {text}")
 
     def allowed(self, path: str, text: str) -> bool:
+        text = text.replace("\n", "\\n").strip()
         found = [e for e in self.exceptions if e[0] in ("*", path) and e[1] in ("*", text)]
         for e in found:
             self.exceptions[e] += 1
@@ -278,6 +285,7 @@ class Checker:
         """Checks one call. Returns the literals that are texts, so they are not reported as bypassing it."""
         if name == "LMessage" and [a[0] for a in args] == ["verbatim"]:
             return []
+        hints: list[tuple[int, int]] = []
         positional = [a for a in args if a[0] is None]
         labelled = {a[0]: a for a in args if a[0] is not None}
         extra: dict[str, str | None] = {}
@@ -289,8 +297,9 @@ class Checker:
                     self.problem(place, f"{name}: {label} must be a plain string")
                     return []
                 extra[label] = lit.template
+                hints.append((lit.start, lit.end))
         if name == "LPlural":
-            return self.plural(source, positional, labelled, extra, place)
+            return hints + self.plural(source, positional, labelled, extra, place)
         literals = [source.only_literal(a, b) for _, a, b in positional]
         if len(literals) != 2 or None in literals or labelled:
             self.problem(place, f"{name}: cannot read the call, it needs two string literals: Russian and English")
@@ -299,7 +308,7 @@ class Checker:
         self.pair(ru, en, place)
         key = f"@{extra['context']}:{en.template}" if extra.get("context") else en.template
         self.labels.append(Label(key, self.renumber(ru, en), en.template, extra.get("note"), place))
-        return [(l.start, l.end) for l in literals]
+        return hints + [(l.start, l.end) for l in literals]
 
     def plural(self, source: Source, positional: list, labelled: dict, extra: dict, place: str) -> list[tuple[int, int]]:
         if len(positional) != 1 or set(labelled) != {"ru", "en"} or extra.get("context"):
@@ -364,6 +373,10 @@ class Checker:
         for lit in source.literals:
             if CYRILLIC.search(lit.text) and not inside(lit):
                 found[lit.start] = (lit.template, "a Russian text bypasses L")
+        logs = [(m.end(), source.arguments(m.end())[1]) for m in LOG.finditer(source.code)]
+        for lit in source.literals:
+            if TEXT.search(lit.text) and not inside(lit) and not any(a <= lit.start < b for a, b in logs):
+                found.setdefault(lit.start, (lit.template, "a text bypasses L"))
         for m in VISIBLE.finditer(source.code):
             end = source.expression_end(m.end())
             for lit in source.literals:

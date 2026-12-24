@@ -155,6 +155,7 @@ public enum PluginError: Error, Equatable, Sendable {
     case draftRevisionMismatch(plugin: UInt32, host: UInt32)
     case missingSymbol(String)
     case dlopenFailed(String)
+    case dlopenFailedWithoutReason
     case entryFailed(Int32)
     case pluginTableTooSmall(UInt32)
     case initFailed(Int32)
@@ -194,6 +195,8 @@ public enum PluginError: Error, Equatable, Sendable {
                             "The plugin is built for draft API revision \(p), revision \(h) is required — rebuild the plugin.")
         case .missingSymbol(let s): return LMessage("В библиотеке нет символа \(s).", "The library does not export \(s).")
         case .dlopenFailed(let e): return LMessage("Библиотека не загрузилась: \(e)", "The library failed to load: \(e)")
+        case .dlopenFailedWithoutReason:
+            return LMessage("Библиотека не загрузилась: причина неизвестна", "The library failed to load: unknown error")
         case .entryFailed(let c): return LMessage("Плагин отказался запускаться (код \(c)).", "The plugin refused to start (code \(c)).")
         case .pluginTableTooSmall(let n): return LMessage("Таблица функций плагина слишком мала, размер в байтах: \(n).",
                                                          "The plugin function table is too small, size in bytes: \(n).")

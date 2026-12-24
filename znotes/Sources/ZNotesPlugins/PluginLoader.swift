@@ -27,7 +27,8 @@ public enum PluginLoader {
         guard FileManager.default.fileExists(atPath: path) else { throw PluginError.libraryMissing(m.library) }
         dlopenCount += 1
         guard let h = CrashGuard.plugin(slot, { dlopen(path, RTLD_NOW | RTLD_LOCAL) }) else {
-            throw PluginError.dlopenFailed(Self.shortDlerror(dlerror().map { String(cString: $0) } ?? "dlopen"))
+            guard let reason = dlerror() else { throw PluginError.dlopenFailedWithoutReason }
+            throw PluginError.dlopenFailed(Self.shortDlerror(String(cString: reason)))
         }
         func sym(_ name: String) -> UnsafeMutableRawPointer? { dlsym(h, name) }
         guard let v = sym("znotes_plugin_abi_version") else { throw PluginError.missingSymbol("znotes_plugin_abi_version") }

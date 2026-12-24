@@ -92,7 +92,23 @@ class Bypasses(unittest.TestCase):
         self.fails('app.showError("Failed: \\(e)", in: w)', "Failed: {0}")
         self.fails('b.title = name + " (missing)"', " (missing)")
 
+    def test_helpers_of_menus_and_windows(self):
+        self.fails('m.addItem(item("Save", "saveDocument:", "s"))', "Save")
+        self.fails('item("lowercase", "makeLowerCase:")', "lowercase")
+        self.fails('let b = button("▶︎", #selector(findNext(_:)), "Find next (⌘G)")', "Find next (⌘G)")
+        self.fails('applyLineOp(lineOps.indent(r, unit: u), "Indent")', "Indent")
+
+    def test_english_text_anywhere(self):
+        self.fails('return "Invalid pattern."', "Invalid pattern.")
+        self.fails('case .syntax: reason = "Syntax error."', "Syntax error.")
+        self.fails('lines.append("Version: \\(v)")', "Version: {0}")
+        self.fails('let s = "\\(n) selected"', "{0} selected")
+        self.fails('let s = "replacing…"', "replacing…")
+        self.fails('let s = "∅ empty"', "∅ empty")
+
     def test_what_is_not_a_text(self):
+        self.clean('NSLog("znotes: not saved: \\(error)")')
+        self.clean('let a = ["saveDocument:", "dev.znotes.x", "\\(a):\\(b)", "• \\(p)", "circle.fill", "session"]')
         self.clean('b.toolTip = "\\(name) (⌘\\(key))"')
         self.clean('b.title = names["close"] ?? String(format: "%02d", n)')
         self.clean('b.identifier = "close"\nif a.title == "close" {}')
