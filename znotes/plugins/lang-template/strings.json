@@ -2,6 +2,11 @@
   "format": 1,
   "strings": {
     "znotes": {
+      "  · long line, no highlighting": {
+        "ru": "  · длинная строка без подсветки",
+        "en": "  · long line, no highlighting",
+        "text": ""
+      },
       "$1 or \\1 is the text of the first group in parentheses, $0 is the whole match": {
         "ru": "$1 или \\1 — текст первой группы в скобках, $0 — всё совпадение",
         "en": "$1 or \\1 is the text of the first group in parentheses, $0 is the whole match",
@@ -168,6 +173,11 @@
       "Button bar": {
         "ru": "Панель кнопок",
         "en": "Button bar",
+        "text": ""
+      },
+      "By Extension": {
+        "ru": "По расширению",
+        "en": "By Extension",
         "text": ""
       },
       "Byte Order Mark": {
@@ -816,6 +826,11 @@
         },
         "text": ""
       },
+      "Language of this tab": {
+        "ru": "Язык этой вкладки",
+        "en": "Language of this tab",
+        "text": ""
+      },
       "Language plugin: only texts, no code": {
         "ru": "Языковой плагин: только тексты, без кода",
         "en": "Language plugin: only texts, no code",
@@ -1186,6 +1201,11 @@
       "Pick in a calendar": {
         "ru": "Выбрать в календаре",
         "en": "Pick in a calendar",
+        "text": ""
+      },
+      "Plain Text": {
+        "ru": "Обычный текст",
+        "en": "Plain Text",
         "text": ""
       },
       "Plugin": {
@@ -1653,6 +1673,11 @@
       "Tab Indentation": {
         "ru": "Отступы вкладки",
         "en": "Tab Indentation",
+        "text": ""
+      },
+      "Tab Language": {
+        "ru": "Язык вкладки",
+        "en": "Tab Language",
         "text": ""
       },
       "Tab Width": {
