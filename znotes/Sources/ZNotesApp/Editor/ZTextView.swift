@@ -571,6 +571,20 @@ final class ZTextView: NSTextView {
         return true
     }
 
+    /// ⌥⇧↓ and ⌥⇧↑: to the end (start) of the line, and from there to the end (start) of the next (previous) one.
+    /// False when no very long line is involved.
+    private func extendByLine(forward: Bool) -> Bool {
+        let sel = selectedRange(), from = forward ? NSMaxRange(sel) : sel.location
+        var line = lineIndex.line(at: from)
+        if forward, from == NSMaxRange(lineIndex.contentRange(ofLine: line)), line + 1 < lineIndex.lineCount { line += 1 }
+        if !forward, from == lineIndex.start(ofLine: line), line > 0 { line -= 1 }
+        let target = lineIndex.contentRange(ofLine: line)
+        // Also when the other end is in one: the system would continue from its paragraph.
+        guard target.length > ZSoftLongLine || longLine(at: sel.location) != nil || longLine(at: NSMaxRange(sel)) != nil else { return false }
+        moveCaret(to: forward ? NSMaxRange(target) : target.location, extend: true)
+        return true
+    }
+
     override func moveToBeginningOfParagraph(_ sender: Any?) {
         if !moveToLineStart(extend: false) { super.moveToBeginningOfParagraph(sender) }
     }
@@ -588,27 +602,28 @@ final class ZTextView: NSTextView {
     }
 
     override func moveParagraphBackwardAndModifySelection(_ sender: Any?) {
-        if !moveToLineStart(extend: true) { super.moveParagraphBackwardAndModifySelection(sender) }
+        if !extendByLine(forward: false) { super.moveParagraphBackwardAndModifySelection(sender) }
     }
 
     override func moveParagraphForwardAndModifySelection(_ sender: Any?) {
-        if !moveToLineEnd(extend: true) { super.moveParagraphForwardAndModifySelection(sender) }
+        if !extendByLine(forward: true) { super.moveParagraphForwardAndModifySelection(sender) }
     }
 
     override func deleteToEndOfParagraph(_ sender: Any?) {
         let sel = selectedRange()
         guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = longLine(at: sel.location),
               sel.location < NSMaxRange(line) else { super.deleteToEndOfParagraph(sender); return }
-        apply([TextEdit(NSRange(location: sel.location, length: NSMaxRange(line) - sel.location), "")], selection: [sel],
-              actionName: L("Удаление", "Delete"))
+        // The system command deletes a selection as it is and keeps the text for ⌃Y.
+        setSelectedRange(NSRange(location: sel.location, length: NSMaxRange(line) - sel.location))
+        super.deleteToEndOfParagraph(sender)
     }
 
     override func deleteToBeginningOfParagraph(_ sender: Any?) {
         let sel = selectedRange()
         guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = longLine(at: sel.location),
               sel.location > line.location else { super.deleteToBeginningOfParagraph(sender); return }
-        apply([TextEdit(NSRange(location: line.location, length: sel.location - line.location), "")],
-              selection: [NSRange(location: line.location, length: 0)], actionName: L("Удаление", "Delete"))
+        setSelectedRange(NSRange(location: line.location, length: sel.location - line.location))
+        super.deleteToBeginningOfParagraph(sender)
     }
 
     /// The ranges of a triple click (and of dragging after it) with the very long lines in them taken as a whole.

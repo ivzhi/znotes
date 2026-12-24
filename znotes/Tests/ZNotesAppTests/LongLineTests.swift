@@ -4,13 +4,27 @@ import XCTest
 @testable import ZNotesApp
 @testable import ZNotesCore
 
+/// Gives the view the test's own mouse events. The application's queue is no good: it converts the coordinates of posted
+/// events through the position of the window on the screen, and differently on macOS 15 and 26.
+private final class EventWindow: NSWindow {
+    var events: [NSEvent] = []
+
+    override func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?, inMode mode: RunLoop.Mode,
+                            dequeue: Bool) -> NSEvent? {
+        guard let first = events.first else { return super.nextEvent(matching: mask, until: expiration, inMode: mode, dequeue: dequeue) }
+        guard mask.contains(NSEvent.EventTypeMask(type: first.type)) else { return nil }
+        if dequeue { events.removeFirst() }
+        return first
+    }
+}
+
 /// The editor with a very long line: TextKit gets it in pieces, the user must not notice.
 final class LongLineTests: XCTestCase {
     private var doc: Document!
     private var editor: EditorController!
     private var tv: ZTextView { editor.textView }
     private var pasteboard: NSPasteboard!
-    private var window: NSWindow!
+    private var window: EventWindow!
 
     private func make(_ text: String, name: String = "a.txt", settings: AppSettings = AppSettings(), undoByEvent: Bool = true) {
         _ = NSApplication.shared
@@ -19,7 +33,8 @@ final class LongLineTests: XCTestCase {
         editor = doc.makeEditorIfNeeded(settings: settings)
         pasteboard = NSPasteboard(name: NSPasteboard.Name("znotes-test-\(UUID().uuidString)"))
         tv.pasteboard = pasteboard
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        // Not deferred: a window without a number gets events without a window, and AppKit guesses their coordinates.
+        window = EventWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = editor.scrollView
         window.layoutIfNeeded()
@@ -30,6 +45,13 @@ final class LongLineTests: XCTestCase {
         pasteboard?.releaseGlobally()
         window?.close()
         super.tearDown()
+    }
+
+    /// One user action, for tests that turn off the grouping by events.
+    private func undoGroup(_ action: () -> Void) {
+        doc.undoManager.beginUndoGrouping()
+        action()
+        doc.undoManager.endUndoGrouping()
     }
 
     private var boundaries: [Int] { (tv.textStorage as! ZSoftTextStorage).boundaries.map(\.intValue) }
@@ -64,11 +86,12 @@ final class LongLineTests: XCTestCase {
                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
     }
 
-    /// Presses at `from`, drags through the rest and releases there; the view reads the later events from the queue.
+    /// Presses at `from`, drags through the rest and releases there; the view gets the later events from its window.
     private func drag(_ from: NSPoint, _ rest: [NSPoint] = [], clicks: Int = 1) throws {
-        for p in rest { NSApp.postEvent(try mouse(.leftMouseDragged, p, clicks: clicks), atStart: false) }
-        NSApp.postEvent(try mouse(.leftMouseUp, rest.last ?? from, clicks: clicks), atStart: false)
+        window.events = try rest.map { try mouse(.leftMouseDragged, $0, clicks: clicks) }
+        window.events.append(try mouse(.leftMouseUp, rest.last ?? from, clicks: clicks))
         tv.mouseDown(with: try mouse(.leftMouseDown, from, clicks: clicks))
+        XCTAssertEqual(window.events, [], "the view read all events")
     }
 
     // MARK: Words and mouse
@@ -244,15 +267,125 @@ final class LongLineTests: XCTestCase {
         try drag(point(middle), clicks: 3)
         XCTAssertEqual(tv.selectedRange(), NSRange(location: start, length: end + 1 - start), "triple click")
         show(middle)
-        tv.deleteToEndOfParagraph(nil) // ⌃K
+        undoGroup { tv.deleteToEndOfParagraph(nil) } // ⌃K
         XCTAssertEqual(tv.string, "first\n" + (Self.words as NSString).substring(to: 20_000) + "\nthird")
         doc.undoManager.undo()
+        XCTAssertEqual(tv.string, "first\n" + Self.words + "\nthird")
         // Short lines keep the system behavior.
         show(2)
         tv.moveToEndOfParagraph(nil)
         XCTAssertEqual(tv.selectedRange().location, 5)
         try drag(point(2), clicks: 3)
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 0, length: 6))
+    }
+
+    /// Typing, deleting and replacing a selection: the caret stays at the edit although boundaries around it move, and
+    /// TextKit's paragraphs and rows are those of the text.
+    func testCaretAndLayoutAfterRandomEdits() {
+        make(Self.words + "\nshort\n" + Self.words)
+        show(20_000)
+        for step in 0..<120 {
+            let old = tv.text.copy() as! NSString
+            let at = Int.random(in: 0...min(old.length, 60_000))
+            let length = min([0, 0, 1, 300, 5_000, 15_000].randomElement()!, old.length - at)
+            let r = NSRange(location: at, length: length)
+            let new = ["", "x", "\n", "word ", String(repeating: "long text, ", count: 500)].randomElement()!
+            if step % 3 == 0 { show(at) }
+            tv.setSelectedRange(r)
+            if new.isEmpty {
+                guard length > 0 else { continue }
+                tv.deleteBackward(nil)
+            } else {
+                tv.insertText(new, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            let note = "step \(step): \(r) -> \(new.count)"
+            XCTAssertTrue(tv.string == old.replacingCharacters(in: r, with: new), note)
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: at + (new as NSString).length, length: 0), note)
+            if step % 4 == 0 { window.display() }
+            guard paragraphsMatchTheText(note) else { return }
+        }
+        let rows = fragments(tv)
+        let text = tv.string, fresh = Document(text: text), other = fresh.makeEditorIfNeeded(settings: AppSettings()).textView
+        XCTAssertEqual(fragments(other).map(\.length).reduce(0, +), rows.map(\.length).reduce(0, +))
+        var bottom: CGFloat = 0
+        for row in rows {
+            XCTAssertEqual(row.frame.minY, bottom, accuracy: 0.01, "no gaps or overlaps")
+            bottom = row.frame.maxY
+        }
+    }
+
+    private func fragments(_ tv: ZTextView) -> [(start: Int, length: Int, frame: NSRect)] {
+        guard let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager else { return [] }
+        var out: [(start: Int, length: Int, frame: NSRect)] = []
+        tlm.ensureLayout(for: tlm.documentRange)
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { f in
+            let start = tcm.offset(from: tcm.documentRange.location, to: f.rangeInElement.location)
+            out.append((start, tcm.offset(from: f.rangeInElement.location, to: f.rangeInElement.endLocation), f.layoutFragmentFrame))
+            return true
+        }
+        return out
+    }
+
+    private func paragraphsMatchTheText(_ note: String) -> Bool {
+        guard let tcm = tv.textLayoutManager?.textContentManager else { return false }
+        var starts: [Int] = [], end = 0
+        tcm.enumerateTextElements(from: nil, options: []) { element in
+            guard let r = element.elementRange, let p = element as? NSTextParagraph else { return true }
+            let start = tcm.offset(from: tcm.documentRange.location, to: r.location)
+            XCTAssertEqual(start, end, note)
+            end = tcm.offset(from: tcm.documentRange.location, to: r.endLocation)
+            XCTAssertEqual(p.attributedString.string, self.tv.text.substring(with: NSRange(location: start, length: end - start)), note)
+            starts.append(start)
+            return true
+        }
+        let lines = (0..<editor.lineIndex.lineCount).map { editor.lineIndex.start(ofLine: $0) }.filter { $0 < tv.text.length }
+        let expected = (lines + boundaries).sorted()
+        XCTAssertEqual(end, tv.text.length, note)
+        XCTAssertEqual(starts, expected, note)
+        return starts == expected
+    }
+
+    /// ⌃Y brings back what ⌃K deleted last, not something older.
+    func testYankAfterKillingALongLine() {
+        let text = "first\n" + Self.words + "\nthird", length = (Self.words as NSString).length
+        for toEnd in [true, false] {
+            make(text, undoByEvent: false)
+            show(0)
+            undoGroup { tv.deleteToEndOfParagraph(nil) }
+            doc.undoManager.undo()
+            XCTAssertEqual(tv.string, text)
+            show(6 + 20_000)
+            undoGroup { if toEnd { tv.deleteToEndOfParagraph(nil) } else { tv.deleteToBeginningOfParagraph(nil) } }
+            XCTAssertEqual(tv.text.length, 12 + (toEnd ? 20_000 : length - 20_000))
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: toEnd ? 6 + 20_000 : 6, length: 0))
+            undoGroup { tv.yank(nil) }
+            XCTAssertTrue(tv.string == text, "to the end: \(toEnd)")
+            doc.undoManager.undo()
+            doc.undoManager.undo()
+            XCTAssertTrue(tv.string == text, "undone, to the end: \(toEnd)")
+            window.close()
+        }
+    }
+
+    /// ⌥⇧↓ and ⌥⇧↑ again and again: from the edge of a long line on to its neighbor, as between short lines.
+    func testExtendingTheSelectionByLines() {
+        make("a\nfirst\n" + Self.words + "\nthird\n" + Self.words)
+        let length = (Self.words as NSString).length, start = 8, end = start + length, middle = start + 20_000
+        show(middle)
+        for expected in [end, end + 6, end + 7 + length, end + 7 + length] {
+            tv.moveParagraphForwardAndModifySelection(nil)
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: middle, length: expected - middle))
+        }
+        show(middle)
+        for expected in [start, 2, 0, 0] {
+            tv.moveParagraphBackwardAndModifySelection(nil)
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: expected, length: middle - expected))
+        }
+        show(4) // from a short line into the long one
+        for expected in [7, end] {
+            tv.moveParagraphForwardAndModifySelection(nil)
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: 4, length: expected - 4))
+        }
     }
 
     func testLineNumbers() {

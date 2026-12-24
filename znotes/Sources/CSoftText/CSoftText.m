@@ -250,7 +250,9 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     }
 
     // The part to examine: up to the ends of the line, or, when they are farther than a long line, two pieces away.
-    NSUInteger limit = r.location > kLong ? r.location - kLong : 0;
+    // One character more: a line of exactly kLong characters has its line breaks right outside of that distance.
+    NSUInteger reach = kLong + 1;
+    NSUInteger limit = r.location > reach ? r.location - reach : 0;
     NSUInteger newline = findNewline(raw, limit, r.location, YES);
     NSUInteger start;
     BOOL startsLine = YES;
@@ -261,7 +263,7 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
         newline = findNewline(raw, 0, limit, YES);
         start = newline == NSNotFound ? 0 : newline + 1;
     }
-    limit = length - newEnd > kLong ? newEnd + kLong : length;
+    limit = length - newEnd > reach ? newEnd + reach : length;
     newline = findNewline(raw, newEnd, limit, NO);
     NSUInteger end;
     BOOL endsLine = YES;

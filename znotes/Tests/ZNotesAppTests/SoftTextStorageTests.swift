@@ -138,6 +138,16 @@ final class SoftTextStorageTests: XCTestCase {
         check(s, "over")
         s.replaceCharacters(in: NSRange(location: 9_000, length: 1), with: "")
         XCTAssertEqual(s.boundaries.count, 0)
+        // Exactly the limit is left, and the edit is at an end of the line: its other end is as far as it can be.
+        for cut in [6, 6 + 10_000] {
+            let s = storage("first\n" + String(repeating: "abcd ", count: 2_000) + "x\nlast")
+            XCTAssertGreaterThan(s.boundaries.count, 3)
+            s.replaceCharacters(in: NSRange(location: cut, length: 1), with: "")
+            XCTAssertEqual(s.boundaries.count, 0, "cut at \(cut)")
+            s.replaceCharacters(in: NSRange(location: cut, length: 0), with: "x")
+            XCTAssertGreaterThan(s.boundaries.count, 3, "typed at \(cut)")
+            check(s, "typed at \(cut)")
+        }
     }
 
     func testTypingKeepsOtherBoundariesInPlace() {

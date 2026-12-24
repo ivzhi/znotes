@@ -360,8 +360,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             // The scroller took its place after the scroll position was restored: the lines are elsewhere now.
             widthAtRestore = nil
             DispatchQueue.main.async { [weak self] in
-                guard self?.activeDocument === doc else { return }
-                doc.editor?.applyRestoredScroll()
+                guard self?.activeDocument === doc, let editor = doc.editor, editor.isAtRestoredScroll else { return }
+                editor.applyRestoredScroll()
             }
         }
         if let doc = activeDocument { PluginHost.shared?.runtime.scrolled(doc) }

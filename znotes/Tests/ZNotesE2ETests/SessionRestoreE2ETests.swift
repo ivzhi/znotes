@@ -204,11 +204,12 @@ final class SessionRestoreE2ETests: XCTestCase {
             ["op": "wait", "ms": 1000], ["op": "view-state", "path": after.path],
             ["op": "type", "text": "МЕТКА"], ["op": "wait", "ms": 300], ["op": "view-state", "path": typed.path],
         ])
-        XCTAssertEqual(try json(before)["caretVisible"] as? Bool, true)
+        let start = try json(before)
+        XCTAssertEqual(start["caretVisible"] as? Bool, true)
         let state = try json(after)
         XCTAssertEqual(state["length"] as? Int, data.count)
         XCTAssertEqual(state["selection"] as? [Int], [caret, 0])
-        XCTAssertEqual(state["caretVisible"] as? Bool, true)
+        XCTAssertEqual(state["caretVisible"] as? Bool, true, "before: \(start), after: \(state)")
         let end = try json(typed)
         XCTAssertEqual(end["selection"] as? [Int], [caret + 5, 0])
         XCTAssertEqual(end["before"] as? String, String(decoding: data[(caret - 35)..<caret], as: UTF8.self) + "МЕТКА")

@@ -2,6 +2,18 @@ import AppKit
 import CSoftText
 import ZNotesCore
 
+/// Tells TextKit exactly which characters an edit replaced. The storage's edited range also covers the moved boundaries
+/// of a very long line, and TextKit puts the caret at the end of the edited range: thousands of characters away.
+final class SoftContentStorage: NSTextContentStorage {
+    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions, range newCharRange: NSRange,
+                                 changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange) {
+        var exact = newCharRange
+        if editMask.contains(.editedCharacters), let soft = textStorage as? ZSoftTextStorage { exact = soft.editedCharacterRange }
+        super.processEditing(for: textStorage, edited: editMask, range: exact, changeInLength: delta,
+                             invalidatedRange: NSUnionRange(newCharRange, invalidatedCharRange))
+    }
+}
+
 /// One tab's editor: TextKit 2 text view, line-number gutter, invisibles, syntax/bracket/match highlighting.
 final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate, NSTextStorageDelegate {
     unowned let document: Document
@@ -37,7 +49,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         scrollView.drawsBackground = true
 
         // TextKit 2 stack.
-        let contentStorage = NSTextContentStorage()
+        let contentStorage = SoftContentStorage()
         contentStorage.textStorage = ZSoftTextStorage() // divides very long lines for TextKit
         let layoutManager = NSTextLayoutManager()
         contentStorage.addTextLayoutManager(layoutManager)
@@ -287,12 +299,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let caret = textView.selectedRange().location
         let estimate = textView.caretRect(at: caret)
         restores += 1
-        if textView.text.length >= 2_000_000 { layoutText(downTo: y + clip.bounds.height) }
+        // Between launches estimates in a small text differ a little, and in a big one by several percent. Then the
+        // place itself is off by hundreds of screens, and the caret is the better guess even if it was not that near.
+        let isEstimate = textView.text.length >= 2_000_000 && !layoutText(downTo: y + clip.bounds.height)
+        let error = y * (isEstimate ? 0.15 : 0.005)
         textView.sizeToFit()
         scroll(toY: y)
         textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
         restoredY = clip.bounds.minY
-        let error = y * 0.005 // estimates differ a little between launches
         if let estimate, estimate.maxY > y - error, estimate.minY < y + clip.bounds.height + error {
             showRestoredCaret(at: caret, checks: 4)
         }
@@ -328,14 +342,18 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     private static let restoreLayoutLimit: TimeInterval = 0.2
 
-    /// Lays the text out from the start to `y`, or as far as the time allows.
-    private func layoutText(downTo y: CGFloat) {
-        guard let tlm = textView.textLayoutManager else { return }
+    /// Lays the text out from the start to `y`, or as far as the time allows. False when it did not get there.
+    private func layoutText(downTo y: CGFloat) -> Bool {
+        guard let tlm = textView.textLayoutManager else { return false }
+        var reached = true
         let deadline = Date().addingTimeInterval(Self.restoreLayoutLimit)
         let bottom = y - textView.textContainerOrigin.y
         tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
-            fragment.layoutFragmentFrame.maxY < bottom && Date() < deadline
+            guard fragment.layoutFragmentFrame.maxY < bottom else { return false }
+            reached = Date() < deadline
+            return reached
         }
+        return reached
     }
 
     private func scroll(toY y: CGFloat) {
