@@ -19,7 +19,7 @@ enum DateText {
     }
 
     static func placeholder(_ style: DateInputStyle) -> String {
-        style.arrange(day: L("дд", "dd"), month: L("мм", "mm"), year: L("гггг", "yyyy"))
+        style.arrange(day: L("дд", "dd", note: "day in the hint of a date field"), month: L("мм", "mm", note: "month in the hint of a date field"), year: L("гггг", "yyyy", note: "year in the hint of a date field"))
     }
 }
 
@@ -258,8 +258,8 @@ final class DateCalcWindowController: NSWindowController, NSTextFieldDelegate {
 
     init(style: DateInputStyle, today: @escaping () -> CivilDate = DateCalcWindowController.currentDay) {
         self.style = style
-        fromInput = DateInputView(name: L("Дата от", "From"), style: style, today: today)
-        toInput = DateInputView(name: L("Дата до", "To"), style: style, today: today)
+        fromInput = DateInputView(name: L("Дата от", "From", note: "the first date of a period"), style: style, today: today)
+        toInput = DateInputView(name: L("Дата до", "To", note: "the last date of a period"), style: style, today: today)
         startInput = DateInputView(name: L("Начальная дата", "Start date"), style: style, today: today)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 340),
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true)

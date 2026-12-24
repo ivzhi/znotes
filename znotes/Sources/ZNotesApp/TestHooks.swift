@@ -253,6 +253,9 @@ enum TestHooks {
             if let p = step.path, let host = app.plugins {
                 host.install(from: URL(fileURLWithPath: p), in: wc.window, confirm: step.confirm ?? true) { _ in next(0.05) }
             } else { next(0) }
+        case "saveTemplate":
+            if let p = step.path { app.plugins?.saveTranslationTemplate(to: URL(fileURLWithPath: p), in: wc.window) }
+            next(0)
         case "enablePlugin", "disablePlugin":
             if let id = step.name { app.plugins?.setEnabled(id, step.op == "enablePlugin", in: wc.window) }
             next(0.05)
@@ -668,7 +671,7 @@ enum TestHooks {
             if let language = r.language {
                 d["language"] = language
                 d["status"] = host.languageStatusText(r)
-                d["details"] = host.languageDetails(r)
+                d["details"] = host.languageDetails(r) + host.translationDetails(r)
             }
             if let e = rt.loadErrors[r.id] { d["loadError"] = e }
             d["conflicts"] = rt.commands.conflicts(of: r.id).map { "\($0.command.id):\($0.owner)" }

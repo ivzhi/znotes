@@ -1,0 +1,2838 @@
+{
+  "format": 1,
+  "strings": {
+    "znotes": {
+      "  · long line, no highlighting": {
+        "ru": "  · длинная строка без подсветки",
+        "en": "  · long line, no highlighting",
+        "text": ""
+      },
+      "$1 or \\1 is the text of the first group in parentheses, $0 is the whole match": {
+        "ru": "$1 или \\1 — текст первой группы в скобках, $0 — всё совпадение",
+        "en": "$1 or \\1 is the text of the first group in parentheses, $0 is the whole match",
+        "text": ""
+      },
+      "(?x): whitespace is ignored, # starts a comment": {
+        "ru": "(?x): пробелы не учитываются, # начинает комментарий",
+        "en": "(?x): whitespace is ignored, # starts a comment",
+        "text": ""
+      },
+      ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n and \\t — line break and tab": {
+        "ru": ".            любой символ          \\d \\w \\s   цифра, буква, пробел\n[abc] [^a]   класс, исключение      [a-z]       диапазон\n^ $          начало и конец строки  \\b          граница слова\n* + ?        0+, 1+, 0–1 раз        {n} {n,m}   ровно n, от n до m\n*? +?        ленивый повтор         a|b         или\n(…)          группа                 (?:…)       без захвата\n(?<имя>…)    именованная группа     \\1 \\k<имя>  ссылка на группу\n(?=…) (?!…)  просмотр вперёд        (?<=…) (?<!…)  назад\n(?i) (?s) (?x) (?m)                 флаги внутри выражения\nЗамена: $1 или \\1 — группа, $0 — всё совпадение, \\n и \\t — перевод строки и табуляция",
+        "en": ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n and \\t — line break and tab",
+        "text": ""
+      },
+      "@choice:Keep Mine": {
+        "ru": "Мою версию",
+        "en": "Keep Mine",
+        "note": "Answers the question “Which one to keep?”",
+        "text": ""
+      },
+      "@font:System": {
+        "ru": "Системный",
+        "en": "System",
+        "text": ""
+      },
+      "@menu:Quit": {
+        "ru": "Выход",
+        "en": "Quit",
+        "text": ""
+      },
+      "@stop:Cancel": {
+        "ru": "Отменить",
+        "en": "Cancel",
+        "text": ""
+      },
+      "@undo:Indent": {
+        "ru": "Отступ",
+        "en": "Indent",
+        "text": ""
+      },
+      "@undo:Indentation": {
+        "ru": "Отступы",
+        "en": "Indentation",
+        "text": ""
+      },
+      "@undo:Outdent": {
+        "ru": "Отступ",
+        "en": "Outdent",
+        "text": ""
+      },
+      "@undo:Paste": {
+        "ru": "Вставка",
+        "en": "Paste",
+        "text": ""
+      },
+      "@undo:Replace": {
+        "ru": "Замена",
+        "en": "Replace",
+        "text": ""
+      },
+      "A built-in plugin with id {0} already exists.": {
+        "ru": "Встроенный плагин с id {0} уже есть.",
+        "en": "A built-in plugin with id {0} already exists.",
+        "values": {
+          "{0}": "id"
+        },
+        "text": ""
+      },
+      "API: v{0}": {
+        "ru": "API: v{0}",
+        "en": "API: v{0}",
+        "values": {
+          "{0}": "m.apiVersion"
+        },
+        "text": ""
+      },
+      "About znotes": {
+        "ru": "О программе znotes",
+        "en": "About znotes",
+        "text": ""
+      },
+      "Actual Size": {
+        "ru": "Обычный размер",
+        "en": "Actual Size",
+        "text": ""
+      },
+      "Add": {
+        "ru": "Прибавить",
+        "en": "Add",
+        "text": ""
+      },
+      "Add or Subtract": {
+        "ru": "Прибавить или вычесть",
+        "en": "Add or Subtract",
+        "text": ""
+      },
+      "After a restart znotes will be in another language: {0}.": {
+        "ru": "После перезапуска язык znotes будет другим: {0}.",
+        "en": "After a restart znotes will be in another language: {0}.",
+        "values": {
+          "{0}": "name"
+        },
+        "text": ""
+      },
+      "After a restart znotes will take the texts from another plugin for this language.": {
+        "ru": "После перезапуска znotes возьмёт тексты из другого плагина этого языка.",
+        "en": "After a restart znotes will take the texts from another plugin for this language.",
+        "text": ""
+      },
+      "All characters restored.": {
+        "ru": "Все символы восстановлены.",
+        "en": "All characters restored.",
+        "text": ""
+      },
+      "Apply": {
+        "ru": "Применить",
+        "en": "Apply",
+        "text": ""
+      },
+      "April": {
+        "ru": "апреля",
+        "en": "April",
+        "text": ""
+      },
+      "August": {
+        "ru": "августа",
+        "en": "August",
+        "text": ""
+      },
+      "Authors: {0}": {
+        "ru": "Авторы: {0}",
+        "en": "Authors: {0}",
+        "values": {
+          "{0}": "list"
+        },
+        "text": ""
+      },
+      "Block selection: ⌥ + mouse drag or ⌥⇧ + arrow keys. Typing, ⌫, ⌘C/⌘X/⌘V work on the block.": {
+        "ru": "Блочное выделение: ⌥ + перетаскивание мышью или ⌥⇧ + стрелки. Набор, ⌫, ⌘C/⌘X/⌘V работают блоком.",
+        "en": "Block selection: ⌥ + mouse drag or ⌥⇧ + arrow keys. Typing, ⌫, ⌘C/⌘X/⌘V work on the block.",
+        "text": ""
+      },
+      "Bring All to Front": {
+        "ru": "Все окна — на передний план",
+        "en": "Bring All to Front",
+        "text": ""
+      },
+      "Built-in plugin": {
+        "ru": "Встроенный плагин",
+        "en": "Built-in plugin",
+        "text": ""
+      },
+      "Bulleted List": {
+        "ru": "Маркированный список",
+        "en": "Bulleted List",
+        "text": ""
+      },
+      "Button Bar": {
+        "ru": "Панель кнопок",
+        "en": "Button Bar",
+        "text": ""
+      },
+      "Button bar": {
+        "ru": "Панель кнопок",
+        "en": "Button bar",
+        "text": ""
+      },
+      "By Extension": {
+        "ru": "По расширению",
+        "en": "By Extension",
+        "text": ""
+      },
+      "Byte Order Mark": {
+        "ru": "Метка BOM",
+        "en": "Byte Order Mark",
+        "text": ""
+      },
+      "Cancel": {
+        "ru": "Отмена",
+        "en": "Cancel",
+        "text": ""
+      },
+      "Cannot copy the plugin: {0}": {
+        "ru": "Не удалось скопировать плагин: {0}",
+        "en": "Cannot copy the plugin: {0}",
+        "values": {
+          "{0}": "e"
+        },
+        "text": ""
+      },
+      "Cannot open {0}: {1}": {
+        "ru": "Не удалось открыть {0}: {1}",
+        "en": "Cannot open {0}: {1}",
+        "values": {
+          "{0}": "url.lastPathComponent",
+          "{1}": "error.localizedDescription"
+        },
+        "text": ""
+      },
+      "Cannot read settings.json: {0}": {
+        "ru": "Не удалось прочитать settings.json: {0}",
+        "en": "Cannot read settings.json: {0}",
+        "values": {
+          "{0}": "error.localizedDescription"
+        },
+        "text": ""
+      },
+      "Cannot read {0}: {1}": {
+        "ru": "Не удалось прочитать {0}: {1}",
+        "en": "Cannot read {0}: {1}",
+        "values": {
+          "{0}": "url.path",
+          "{1}": "error.localizedDescription"
+        },
+        "text": ""
+      },
+      "Cannot save in {0}": {
+        "ru": "Текст нельзя сохранить в {0}",
+        "en": "Cannot save in {0}",
+        "values": {
+          "{0}": "doc.encoding.displayName"
+        },
+        "text": ""
+      },
+      "Change Case": {
+        "ru": "Регистр",
+        "en": "Change Case",
+        "text": ""
+      },
+      "Changed: {0} and {1} more. If you don't save, the files stay as they are and your edits stay in the tabs.": {
+        "ru": "Изменены: {0} и ещё {1}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
+        "en": "Changed: {0} and {1} more. If you don't save, the files stay as they are and your edits stay in the tabs.",
+        "values": {
+          "{0}": "names",
+          "{1}": "more"
+        },
+        "text": ""
+      },
+      "Changed: {0}. If you don't save, the files stay as they are and your edits stay in the tabs.": {
+        "ru": "Изменены: {0}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
+        "en": "Changed: {0}. If you don't save, the files stay as they are and your edits stay in the tabs.",
+        "values": {
+          "{0}": "names"
+        },
+        "text": ""
+      },
+      "Cheat Sheet": {
+        "ru": "Шпаргалка",
+        "en": "Cheat Sheet",
+        "text": ""
+      },
+      "Checklist": {
+        "ru": "Чеклист",
+        "en": "Checklist",
+        "text": ""
+      },
+      "Choose a plugin folder (with plugin.json)": {
+        "ru": "Выберите папку плагина (с plugin.json)",
+        "en": "Choose a plugin folder (with plugin.json)",
+        "text": ""
+      },
+      "Clear Menu": {
+        "ru": "Очистить список",
+        "en": "Clear Menu",
+        "text": ""
+      },
+      "Close": {
+        "ru": "Закрыть",
+        "en": "Close",
+        "text": ""
+      },
+      "Close (Esc)": {
+        "ru": "Закрыть (Esc)",
+        "en": "Close (Esc)",
+        "text": ""
+      },
+      "Close Others": {
+        "ru": "Закрыть другие",
+        "en": "Close Others",
+        "text": ""
+      },
+      "Close Tab": {
+        "ru": "Закрыть вкладку",
+        "en": "Close Tab",
+        "text": ""
+      },
+      "Close Tabs to the Right": {
+        "ru": "Закрыть справа",
+        "en": "Close Tabs to the Right",
+        "text": ""
+      },
+      "Close Window": {
+        "ru": "Закрыть окно",
+        "en": "Close Window",
+        "text": ""
+      },
+      "Close tab": {
+        "ru": "Закрыть вкладку",
+        "en": "Close tab",
+        "text": ""
+      },
+      "Close tab (⌘W)": {
+        "ru": "Закрыть вкладку (⌘W)",
+        "en": "Close tab (⌘W)",
+        "text": ""
+      },
+      "Close terminal tab": {
+        "ru": "Закрыть вкладку терминала",
+        "en": "Close terminal tab",
+        "text": ""
+      },
+      "Close terminal tab (⌘W)": {
+        "ru": "Закрыть вкладку терминала (⌘W)",
+        "en": "Close terminal tab (⌘W)",
+        "text": ""
+      },
+      "Commands:": {
+        "ru": "Команды:",
+        "en": "Commands:",
+        "text": ""
+      },
+      "Copy": {
+        "ru": "Копировать",
+        "en": "Copy",
+        "text": ""
+      },
+      "Copy Path": {
+        "ru": "Скопировать путь",
+        "en": "Copy Path",
+        "text": ""
+      },
+      "Copy the editor's selection into the test text": {
+        "ru": "Скопировать выделенный в редакторе текст в тестовый",
+        "en": "Copy the editor's selection into the test text",
+        "text": ""
+      },
+      "Could not open {0}: {1}": {
+        "ru": "Не удалось открыть {0}: {1}",
+        "en": "Could not open {0}: {1}",
+        "values": {
+          "{0}": "name",
+          "{1}": "message"
+        },
+        "text": ""
+      },
+      "Cut": {
+        "ru": "Вырезать",
+        "en": "Cut",
+        "text": ""
+      },
+      "Dark": {
+        "ru": "Тёмная",
+        "en": "Dark",
+        "text": ""
+      },
+      "Date": {
+        "ru": "Дата",
+        "en": "Date",
+        "text": ""
+      },
+      "Date Calculator": {
+        "ru": "Калькулятор дат",
+        "en": "Date Calculator",
+        "text": ""
+      },
+      "Date Calculator…": {
+        "ru": "Калькулятор дат…",
+        "en": "Date Calculator…",
+        "text": ""
+      },
+      "Days": {
+        "ru": "Дни",
+        "en": "Days",
+        "text": ""
+      },
+      "December": {
+        "ru": "декабря",
+        "en": "December",
+        "text": ""
+      },
+      "Decode {0}": {
+        "ru": "Декодировать {0}",
+        "en": "Decode {0}",
+        "values": {
+          "{0}": "format"
+        },
+        "text": ""
+      },
+      "Delete": {
+        "ru": "Удаление",
+        "en": "Delete",
+        "text": ""
+      },
+      "Delete Line": {
+        "ru": "Удалить строку",
+        "en": "Delete Line",
+        "text": ""
+      },
+      "Difference": {
+        "ru": "Разница дат",
+        "en": "Difference",
+        "text": ""
+      },
+      "Disable": {
+        "ru": "Выключить",
+        "en": "Disable",
+        "text": ""
+      },
+      "Disable the language plugin “{0}”?": {
+        "ru": "Выключить языковой плагин «{0}»?",
+        "en": "Disable the language plugin “{0}”?",
+        "values": {
+          "{0}": "name"
+        },
+        "text": ""
+      },
+      "Disabled because: {0}": {
+        "ru": "Причина выключения: {0}",
+        "en": "Disabled because: {0}",
+        "values": {
+          "{0}": "reason"
+        },
+        "text": ""
+      },
+      "Don't Save": {
+        "ru": "Не сохранять",
+        "en": "Don't Save",
+        "text": ""
+      },
+      "Dot matches line breaks": {
+        "ru": "Точка включает перевод строки",
+        "en": "Dot matches line breaks",
+        "text": ""
+      },
+      "Duplicate": {
+        "ru": "Дублировать",
+        "en": "Duplicate",
+        "text": ""
+      },
+      "Duplicate Line": {
+        "ru": "Дублировать строку",
+        "en": "Duplicate Line",
+        "text": ""
+      },
+      "Duplicate group name.": {
+        "ru": "Имя группы уже занято.",
+        "en": "Duplicate group name.",
+        "text": ""
+      },
+      "Edit": {
+        "ru": "Правка",
+        "en": "Edit",
+        "text": ""
+      },
+      "Enable Again": {
+        "ru": "Включить снова",
+        "en": "Enable Again",
+        "text": ""
+      },
+      "Enable for This Tab": {
+        "ru": "Включить для вкладки",
+        "en": "Enable for This Tab",
+        "text": ""
+      },
+      "Enabled": {
+        "ru": "Включён",
+        "en": "Enabled",
+        "text": ""
+      },
+      "Encode {0}": {
+        "ru": "Закодировать {0}",
+        "en": "Encode {0}",
+        "values": {
+          "{0}": "format"
+        },
+        "text": ""
+      },
+      "Encoding": {
+        "ru": "Кодировка",
+        "en": "Encoding",
+        "text": ""
+      },
+      "Enter Full Screen": {
+        "ru": "Во весь экран",
+        "en": "Enter Full Screen",
+        "text": ""
+      },
+      "Error: {0}": {
+        "ru": "Ошибка: {0}",
+        "en": "Error: {0}",
+        "values": {
+          "{0}": "reason"
+        },
+        "text": ""
+      },
+      "External Terminal": {
+        "ru": "Внешний терминал",
+        "en": "External Terminal",
+        "text": ""
+      },
+      "February": {
+        "ru": "февраля",
+        "en": "February",
+        "text": ""
+      },
+      "File": {
+        "ru": "Файл",
+        "en": "File",
+        "text": ""
+      },
+      "File not found: {0}": {
+        "ru": "Файл не найден: {0}",
+        "en": "File not found: {0}",
+        "values": {
+          "{0}": "url.path"
+        },
+        "text": ""
+      },
+      "Find": {
+        "ru": "Найти",
+        "en": "Find",
+        "text": ""
+      },
+      "Find Next": {
+        "ru": "Найти далее",
+        "en": "Find Next",
+        "text": ""
+      },
+      "Find Previous": {
+        "ru": "Найти ранее",
+        "en": "Find Previous",
+        "text": ""
+      },
+      "Find next (⌘G, ↩)": {
+        "ru": "Найти далее (⌘G, ↩)",
+        "en": "Find next (⌘G, ↩)",
+        "text": ""
+      },
+      "Find previous (⌘⇧G, ⇧↩)": {
+        "ru": "Найти ранее (⌘⇧G, ⇧↩)",
+        "en": "Find previous (⌘⇧G, ⇧↩)",
+        "text": ""
+      },
+      "Find…": {
+        "ru": "Найти…",
+        "en": "Find…",
+        "text": ""
+      },
+      "Fix Encoding": {
+        "ru": "Исправить кодировку",
+        "en": "Fix Encoding",
+        "text": ""
+      },
+      "Fix Text Encoding": {
+        "ru": "Исправить кодировку текста",
+        "en": "Fix Text Encoding",
+        "text": ""
+      },
+      "Fix Text Encoding…": {
+        "ru": "Исправить кодировку текста…",
+        "en": "Fix Text Encoding…",
+        "text": ""
+      },
+      "Font “{0}” was not found; the system font is used.": {
+        "ru": "Шрифт «{0}» не найден, используется системный.",
+        "en": "Font “{0}” was not found; the system font is used.",
+        "values": {
+          "{0}": "$0"
+        },
+        "text": ""
+      },
+      "Free spacing": {
+        "ru": "Свободная запись",
+        "en": "Free spacing",
+        "text": ""
+      },
+      "From": {
+        "ru": "Дата от",
+        "en": "From",
+        "note": "the first date of a period",
+        "text": ""
+      },
+      "Go": {
+        "ru": "Перейти",
+        "en": "Go",
+        "note": "button: go to the line",
+        "text": ""
+      },
+      "Go to Line": {
+        "ru": "Перейти к строке",
+        "en": "Go to Line",
+        "text": ""
+      },
+      "Go to Line…": {
+        "ru": "Перейти к строке…",
+        "en": "Go to Line…",
+        "text": ""
+      },
+      "Go to Tab": {
+        "ru": "Перейти к вкладке",
+        "en": "Go to Tab",
+        "text": ""
+      },
+      "Group {0}": {
+        "ru": "Группа {0}",
+        "en": "Group {0}",
+        "values": {
+          "{0}": "n"
+        },
+        "text": ""
+      },
+      "Help": {
+        "ru": "Справка",
+        "en": "Help",
+        "text": ""
+      },
+      "Hide Others": {
+        "ru": "Скрыть остальные",
+        "en": "Hide Others",
+        "text": ""
+      },
+      "Hide the terminal (⌃`)": {
+        "ru": "Скрыть терминал (⌃`)",
+        "en": "Hide the terminal (⌃`)",
+        "text": ""
+      },
+      "Hide znotes": {
+        "ru": "Скрыть znotes",
+        "en": "Hide znotes",
+        "text": ""
+      },
+      "Highlight Current Line": {
+        "ru": "Подсветка текущей строки",
+        "en": "Highlight Current Line",
+        "text": ""
+      },
+      "Highlight Matching Brackets": {
+        "ru": "Подсветка парных скобок",
+        "en": "Highlight Matching Brackets",
+        "text": ""
+      },
+      "Highlighting matches took longer than 0.1 s. Highlighting and the counter are off until you change the pattern or options.": {
+        "ru": "Подсветка совпадений заняла больше 0,1 с. Подсветка и счётчик выключены, пока вы не измените выражение или флажки.",
+        "en": "Highlighting matches took longer than 0.1 s. Highlighting and the counter are off until you change the pattern or options.",
+        "text": ""
+      },
+      "Hours": {
+        "ru": "Часы",
+        "en": "Hours",
+        "text": ""
+      },
+      "ICU syntax, as in znotes search. It differs from JS, Python and Go in places: e.g. a named group is (?<name>…), a group in the replacement is $1 or \\1.": {
+        "ru": "Синтаксис ICU, как в поиске znotes. Местами отличается от JS, Python и Go: например, именованная группа — (?<имя>…), группа в замене — $1 или \\1.",
+        "en": "ICU syntax, as in znotes search. It differs from JS, Python and Go in places: e.g. a named group is (?<name>…), a group in the replacement is $1 or \\1.",
+        "text": ""
+      },
+      "Ignore case": {
+        "ru": "Без учёта регистра",
+        "en": "Ignore case",
+        "text": ""
+      },
+      "In Selection": {
+        "ru": "В выделении",
+        "en": "In Selection",
+        "text": ""
+      },
+      "In the range [x-y], x is greater than y.": {
+        "ru": "В диапазоне [x-y] x больше y.",
+        "en": "In the range [x-y], x is greater than y.",
+        "text": ""
+      },
+      "In {min,max} the maximum is less than the minimum.": {
+        "ru": "В {min,max} максимум меньше минимума.",
+        "en": "In {min,max} the maximum is less than the minimum.",
+        "text": ""
+      },
+      "Include the first and last day": {
+        "ru": "Включить первый и последний день",
+        "en": "Include the first and last day",
+        "text": ""
+      },
+      "Indent": {
+        "ru": "Увеличить отступ",
+        "en": "Indent",
+        "text": ""
+      },
+      "Indent with Spaces by Default": {
+        "ru": "Отступ пробелами по умолчанию",
+        "en": "Indent with Spaces by Default",
+        "text": ""
+      },
+      "Indentation": {
+        "ru": "Отступ",
+        "en": "Indentation",
+        "text": ""
+      },
+      "Indentation of this tab": {
+        "ru": "Отступ в этой вкладке",
+        "en": "Indentation of this tab",
+        "text": ""
+      },
+      "Indentation → Spaces": {
+        "ru": "Отступы → в пробелы",
+        "en": "Indentation → Spaces",
+        "text": ""
+      },
+      "Indentation → Tabs": {
+        "ru": "Отступы → в табуляцию",
+        "en": "Indentation → Tabs",
+        "text": ""
+      },
+      "Install": {
+        "ru": "Установить",
+        "en": "Install",
+        "text": ""
+      },
+      "Install from Folder…": {
+        "ru": "Установить из папки…",
+        "en": "Install from Folder…",
+        "text": ""
+      },
+      "Install plugin “{0}”?": {
+        "ru": "Установить плагин «{0}»?",
+        "en": "Install plugin “{0}”?",
+        "values": {
+          "{0}": "m.name.value(runtime.language)"
+        },
+        "text": ""
+      },
+      "Install the language “{0}”?": {
+        "ru": "Установить язык «{0}»?",
+        "en": "Install the language “{0}”?",
+        "values": {
+          "{0}": "name"
+        },
+        "text": ""
+      },
+      "Invalid %XX escape or UTF-8.": {
+        "ru": "Некорректная запись %XX или UTF-8.",
+        "en": "Invalid %XX escape or UTF-8.",
+        "text": ""
+      },
+      "Invalid (?…) flag or unclosed group.": {
+        "ru": "Неверный флаг (?…) или незакрытая группа.",
+        "en": "Invalid (?…) flag or unclosed group.",
+        "text": ""
+      },
+      "Invalid Base64.": {
+        "ru": "Некорректный Base64.",
+        "en": "Invalid Base64.",
+        "text": ""
+      },
+      "Invalid Unicode property in \\p{…}.": {
+        "ru": "Неверное свойство Unicode в \\p{…}.",
+        "en": "Invalid Unicode property in \\p{…}.",
+        "text": ""
+      },
+      "Invalid \\uXXXX escape or surrogate pair.": {
+        "ru": "Ошибка в \\uXXXX или суррогатной паре.",
+        "en": "Invalid \\uXXXX escape or surrogate pair.",
+        "text": ""
+      },
+      "Invalid group name.": {
+        "ru": "Неверное имя группы.",
+        "en": "Invalid group name.",
+        "text": ""
+      },
+      "Invalid id “{0}”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.": {
+        "ru": "Недопустимый id «{0}»: нужны строчные латинские буквы и цифры через точку, например dev.znotes.uppercase.",
+        "en": "Invalid id “{0}”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.",
+        "values": {
+          "{0}": "id"
+        },
+        "text": ""
+      },
+      "Invalid {min,max} quantifier.": {
+        "ru": "Ошибка в повторителе {min,max}.",
+        "en": "Invalid {min,max} quantifier.",
+        "text": ""
+      },
+      "January": {
+        "ru": "января",
+        "en": "January",
+        "text": ""
+      },
+      "July": {
+        "ru": "июля",
+        "en": "July",
+        "text": ""
+      },
+      "June": {
+        "ru": "июня",
+        "en": "June",
+        "text": ""
+      },
+      "Keep Mine": {
+        "ru": "Оставить мою версию",
+        "en": "Keep Mine",
+        "text": ""
+      },
+      "Keyboard Shortcuts": {
+        "ru": "Сочетания клавиш",
+        "en": "Keyboard Shortcuts",
+        "text": ""
+      },
+      "Language": {
+        "ru": "Язык",
+        "en": "Language",
+        "text": ""
+      },
+      "Language code: {0}": {
+        "ru": "Код языка: {0}",
+        "en": "Language code: {0}",
+        "values": {
+          "{0}": "code"
+        },
+        "text": ""
+      },
+      "Language of this tab": {
+        "ru": "Язык этой вкладки",
+        "en": "Language of this tab",
+        "text": ""
+      },
+      "Language plugin: only texts, no code": {
+        "ru": "Языковой плагин: только тексты, без кода",
+        "en": "Language plugin: only texts, no code",
+        "text": ""
+      },
+      "Last": {
+        "ru": "Последняя",
+        "en": "Last",
+        "note": "the last tab, in the menu of tabs",
+        "text": ""
+      },
+      "Later": {
+        "ru": "Позже",
+        "en": "Later",
+        "text": ""
+      },
+      "Light": {
+        "ru": "Светлая",
+        "en": "Light",
+        "text": ""
+      },
+      "Line 1–{0}. A column may follow: 120:5": {
+        "ru": "Строка 1–{0}. Можно указать колонку: 120:5",
+        "en": "Line 1–{0}. A column may follow: 120:5",
+        "values": {
+          "{0}": "editor.lineIndex.lineCount"
+        },
+        "text": ""
+      },
+      "Line Endings": {
+        "ru": "Переводы строк",
+        "en": "Line Endings",
+        "text": ""
+      },
+      "Line Numbers": {
+        "ru": "Номера строк",
+        "en": "Line Numbers",
+        "text": ""
+      },
+      "Line endings": {
+        "ru": "Переводы строк",
+        "en": "Line endings",
+        "text": ""
+      },
+      "Line number": {
+        "ru": "Номер строки",
+        "en": "Line number",
+        "text": ""
+      },
+      "List": {
+        "ru": "Список",
+        "en": "List",
+        "text": ""
+      },
+      "Ln {0}, Col {1}": {
+        "ru": "Стр {0}, кол {1}",
+        "en": "Ln {0}, Col {1}",
+        "values": {
+          "{0}": "line",
+          "{1}": "column"
+        },
+        "text": ""
+      },
+      "Ln {0}, Col {1}  ({2} selected)": {
+        "ru": "Стр {0}, кол {1}  (выделено {2})",
+        "en": "Ln {0}, Col {1}  ({2} selected)",
+        "values": {
+          "{0}": "line",
+          "{1}": "column",
+          "{2}": "selected"
+        },
+        "text": ""
+      },
+      "Look-behind must have a bounded length.": {
+        "ru": "Просмотр назад должен иметь ограниченную длину.",
+        "en": "Look-behind must have a bounded length.",
+        "text": ""
+      },
+      "Main font": {
+        "ru": "Основной шрифт",
+        "en": "Main font",
+        "text": ""
+      },
+      "Manage Plugins…": {
+        "ru": "Управление плагинами…",
+        "en": "Manage Plugins…",
+        "text": ""
+      },
+      "March": {
+        "ru": "марта",
+        "en": "March",
+        "text": ""
+      },
+      "Match": {
+        "ru": "Совпадение",
+        "en": "Match",
+        "note": "column of the table: the matched text",
+        "text": ""
+      },
+      "Match case": {
+        "ru": "Учитывать регистр",
+        "en": "Match case",
+        "text": ""
+      },
+      "Matches": {
+        "ru": "Совпадения",
+        "en": "Matches",
+        "text": ""
+      },
+      "Matches: {0}": {
+        "ru": "Совпадений: {0}",
+        "en": "Matches: {0}",
+        "values": {
+          "{0}": "Self.number(r.total)"
+        },
+        "text": ""
+      },
+      "May": {
+        "ru": "мая",
+        "en": "May",
+        "text": ""
+      },
+      "Minimize": {
+        "ru": "Свернуть",
+        "en": "Minimize",
+        "text": ""
+      },
+      "Mode": {
+        "ru": "Режим",
+        "en": "Mode",
+        "text": ""
+      },
+      "Monospaced Font": {
+        "ru": "Моноширинный шрифт",
+        "en": "Monospaced Font",
+        "text": ""
+      },
+      "Monospaced font": {
+        "ru": "Моноширинный шрифт",
+        "en": "Monospaced font",
+        "text": ""
+      },
+      "Months": {
+        "ru": "Месяцы",
+        "en": "Months",
+        "text": ""
+      },
+      "More": {
+        "ru": "Ещё",
+        "en": "More",
+        "text": ""
+      },
+      "More buttons": {
+        "ru": "Остальные кнопки",
+        "en": "More buttons",
+        "text": ""
+      },
+      "More files: {0}": {
+        "ru": "И ещё файлов: {0}",
+        "en": "More files: {0}",
+        "values": {
+          "{0}": "failures.count - listLimit"
+        },
+        "text": ""
+      },
+      "Move Line": {
+        "ru": "Переместить строку",
+        "en": "Move Line",
+        "text": ""
+      },
+      "Move Line Down": {
+        "ru": "Переместить строку вниз",
+        "en": "Move Line Down",
+        "text": ""
+      },
+      "Move Line Up": {
+        "ru": "Переместить строку вверх",
+        "en": "Move Line Up",
+        "text": ""
+      },
+      "Move to Find": {
+        "ru": "Перенести в поиск",
+        "en": "Move to Find",
+        "text": ""
+      },
+      "Multiple carets: ⌘ + click. Esc removes the block and extra carets.": {
+        "ru": "Несколько курсоров: ⌘ + щелчок. Esc снимает блок и лишние курсоры.",
+        "en": "Multiple carets: ⌘ + click. Esc removes the block and extra carets.",
+        "text": ""
+      },
+      "New Document": {
+        "ru": "Новый документ",
+        "en": "New Document",
+        "text": ""
+      },
+      "New Terminal Tab": {
+        "ru": "Новая вкладка терминала",
+        "en": "New Terminal Tab",
+        "text": ""
+      },
+      "New Window": {
+        "ru": "Новое окно",
+        "en": "New Window",
+        "text": ""
+      },
+      "New terminal tab (⌃⇧`)": {
+        "ru": "Новая вкладка терминала (⌃⇧`)",
+        "en": "New terminal tab (⌃⇧`)",
+        "text": ""
+      },
+      "Next Tab": {
+        "ru": "Следующая вкладка",
+        "en": "Next Tab",
+        "text": ""
+      },
+      "No Recent Files": {
+        "ru": "Нет недавних файлов",
+        "en": "No Recent Files",
+        "text": ""
+      },
+      "No matches": {
+        "ru": "Нет совпадений",
+        "en": "No matches",
+        "text": ""
+      },
+      "No plugins enabled": {
+        "ru": "Нет включённых плагинов",
+        "en": "No plugins enabled",
+        "text": ""
+      },
+      "No plugins installed": {
+        "ru": "Плагины не установлены",
+        "en": "No plugins installed",
+        "text": ""
+      },
+      "No plugins installed. “Install from Folder…” adds one.": {
+        "ru": "Плагины не установлены. «Установить из папки…» добавит плагин.",
+        "en": "No plugins installed. “Install from Folder…” adds one.",
+        "text": ""
+      },
+      "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.": {
+        "ru": "Не действует: для этого языка используется плагин «{0}» ({1}). Чтобы использовать этот, выключите тот.",
+        "en": "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.",
+        "values": {
+          "{0}": "name",
+          "{1}": "id"
+        },
+        "text": ""
+      },
+      "Not in use: this language is built into znotes, a plugin does not replace it.": {
+        "ru": "Не действует: этот язык встроен в znotes, плагин его не заменяет.",
+        "en": "Not in use: this language is built into znotes, a plugin does not replace it.",
+        "text": ""
+      },
+      "Nothing was replaced.": {
+        "ru": "Ничего не заменено.",
+        "en": "Nothing was replaced.",
+        "text": ""
+      },
+      "November": {
+        "ru": "ноября",
+        "en": "November",
+        "text": ""
+      },
+      "Number too large.": {
+        "ru": "Слишком большое число.",
+        "en": "Number too large.",
+        "text": ""
+      },
+      "Numbered List": {
+        "ru": "Нумерованный список",
+        "en": "Numbered List",
+        "text": ""
+      },
+      "October": {
+        "ru": "октября",
+        "en": "October",
+        "text": ""
+      },
+      "Open Folder in External Terminal": {
+        "ru": "Открыть папку во внешнем терминале",
+        "en": "Open Folder in External Terminal",
+        "text": ""
+      },
+      "Open Recent": {
+        "ru": "Недавние",
+        "en": "Open Recent",
+        "text": ""
+      },
+      "Open in External Terminal": {
+        "ru": "Открыть во внешнем терминале",
+        "en": "Open in External Terminal",
+        "text": ""
+      },
+      "Open menus from the keyboard: F10 (File), ⌃⌥ + menu letter (F, E, S, V, P, H).": {
+        "ru": "Открыть меню с клавиатуры: F10 (меню «Файл»), ⌃⌥ + первая буква меню латиницей (F, E, S, V, P, H).",
+        "en": "Open menus from the keyboard: F10 (File), ⌃⌥ + menu letter (F, E, S, V, P, H).",
+        "text": ""
+      },
+      "Open settings.json": {
+        "ru": "Открыть settings.json",
+        "en": "Open settings.json",
+        "text": ""
+      },
+      "Open the tab's find bar with the same pattern, replacement and flags": {
+        "ru": "Открыть поиск во вкладке с тем же выражением, заменой и флагами",
+        "en": "Open the tab's find bar with the same pattern, replacement and flags",
+        "text": ""
+      },
+      "Open…": {
+        "ru": "Открыть…",
+        "en": "Open…",
+        "text": ""
+      },
+      "Operation": {
+        "ru": "Действие",
+        "en": "Operation",
+        "text": ""
+      },
+      "Outdent": {
+        "ru": "Уменьшить отступ",
+        "en": "Outdent",
+        "text": ""
+      },
+      "Overwrite": {
+        "ru": "Перезаписать",
+        "en": "Overwrite",
+        "text": ""
+      },
+      "Overwrite it with your version?": {
+        "ru": "Перезаписать его вашей версией?",
+        "en": "Overwrite it with your version?",
+        "text": ""
+      },
+      "Paste": {
+        "ru": "Вставить",
+        "en": "Paste",
+        "text": ""
+      },
+      "Paste as Plain Text": {
+        "ru": "Вставить как текст",
+        "en": "Paste as Plain Text",
+        "text": ""
+      },
+      "Pattern": {
+        "ru": "Выражение",
+        "en": "Pattern",
+        "text": ""
+      },
+      "Pattern, e.g. (\\w+)=(\\d+)": {
+        "ru": "Выражение, например (\\w+)=(\\d+)",
+        "en": "Pattern, e.g. (\\w+)=(\\d+)",
+        "text": ""
+      },
+      "Permissions:": {
+        "ru": "Разрешения:",
+        "en": "Permissions:",
+        "text": ""
+      },
+      "Permissions: {0}": {
+        "ru": "Разрешения: {0}",
+        "en": "Permissions: {0}",
+        "values": {
+          "{0}": "list"
+        },
+        "text": ""
+      },
+      "Pick in a calendar": {
+        "ru": "Выбрать в календаре",
+        "en": "Pick in a calendar",
+        "text": ""
+      },
+      "Plain Text": {
+        "ru": "Обычный текст",
+        "en": "Plain Text",
+        "text": ""
+      },
+      "Plugin": {
+        "ru": "Плагин",
+        "en": "Plugin",
+        "text": ""
+      },
+      "Plugin Edit": {
+        "ru": "Правка плагина",
+        "en": "Plugin Edit",
+        "text": ""
+      },
+      "Plugin {0} is not installed.": {
+        "ru": "Плагин {0} не установлен.",
+        "en": "Plugin {0} is not installed.",
+        "values": {
+          "{0}": "id"
+        },
+        "text": ""
+      },
+      "Plugin “{0}” was disabled because of an error: {1}": {
+        "ru": "Плагин «{0}» выключен из-за ошибки: {1}",
+        "en": "Plugin “{0}” was disabled because of an error: {1}",
+        "values": {
+          "{0}": "name",
+          "{1}": "reason"
+        },
+        "text": ""
+      },
+      "Plugin “{0}” was disabled: znotes crashed twice in a row while handling its request. The error may not be in the plugin.": {
+        "ru": "Плагин «{0}» выключен: znotes дважды подряд аварийно завершился, когда выполнял его запрос. Возможно, ошибка не в плагине.",
+        "en": "Plugin “{0}” was disabled: znotes crashed twice in a row while handling its request. The error may not be in the plugin.",
+        "values": {
+          "{0}": "name"
+        },
+        "text": ""
+      },
+      "Plugin “{0}” was disabled: znotes crashed while it was running last time.": {
+        "ru": "Плагин «{0}» выключен: в прошлый раз znotes аварийно завершился во время его работы.",
+        "en": "Plugin “{0}” was disabled: znotes crashed while it was running last time.",
+        "values": {
+          "{0}": "name"
+        },
+        "text": ""
+      },
+      "Plugins": {
+        "ru": "Плагины",
+        "en": "Plugins",
+        "text": ""
+      },
+      "Position": {
+        "ru": "Позиция",
+        "en": "Position",
+        "text": ""
+      },
+      "Previous Tab": {
+        "ru": "Предыдущая вкладка",
+        "en": "Previous Tab",
+        "text": ""
+      },
+      "Processes are running in the terminal ({0}). Quit?": {
+        "ru": "В терминале идут процессы ({0}). Выйти?",
+        "en": "Processes are running in the terminal ({0}). Quit?",
+        "values": {
+          "{0}": "busy.count"
+        },
+        "text": ""
+      },
+      "Quantifier without an element: nothing to repeat before *, +, ? or {…}.": {
+        "ru": "Повторитель без элемента: перед *, +, ? или {…} нечего повторять.",
+        "en": "Quantifier without an element: nothing to repeat before *, +, ? or {…}.",
+        "text": ""
+      },
+      "Quit": {
+        "ru": "Выйти",
+        "en": "Quit",
+        "text": ""
+      },
+      "Quit znotes": {
+        "ru": "Выйти из znotes",
+        "en": "Quit znotes",
+        "text": ""
+      },
+      "Really is": {
+        "ru": "На самом деле",
+        "en": "Really is",
+        "text": ""
+      },
+      "Redo": {
+        "ru": "Повторить",
+        "en": "Redo",
+        "text": ""
+      },
+      "Reference to a group that does not exist.": {
+        "ru": "Ссылка на несуществующую группу.",
+        "en": "Reference to a group that does not exist.",
+        "text": ""
+      },
+      "Regex": {
+        "ru": "Регулярные",
+        "en": "Regex",
+        "text": ""
+      },
+      "Regular Expression Editor": {
+        "ru": "Редактор регулярных выражений",
+        "en": "Regular Expression Editor",
+        "text": ""
+      },
+      "Regular Expression Editor…": {
+        "ru": "Редактор регулярных выражений…",
+        "en": "Regular Expression Editor…",
+        "text": ""
+      },
+      "Reinstall from Folder": {
+        "ru": "Переустановить из папки",
+        "en": "Reinstall from Folder",
+        "text": ""
+      },
+      "Reload": {
+        "ru": "Перечитать",
+        "en": "Reload",
+        "text": ""
+      },
+      "Reload from Disk": {
+        "ru": "Перечитать с диска",
+        "en": "Reload from Disk",
+        "text": ""
+      },
+      "Reload it?": {
+        "ru": "Перечитать файл?",
+        "en": "Reload it?",
+        "text": ""
+      },
+      "Reload it? Your unsaved changes will be lost.": {
+        "ru": "Перечитать файл? Ваши несохранённые изменения будут потеряны.",
+        "en": "Reload it? Your unsaved changes will be lost.",
+        "text": ""
+      },
+      "Reload “{0}” from disk?": {
+        "ru": "Перечитать «{0}» с диска?",
+        "en": "Reload “{0}” from disk?",
+        "values": {
+          "{0}": "doc.displayName"
+        },
+        "text": ""
+      },
+      "Remove": {
+        "ru": "Удалить",
+        "en": "Remove",
+        "text": ""
+      },
+      "Remove plugin “{0}”?": {
+        "ru": "Удалить плагин «{0}»?",
+        "en": "Remove plugin “{0}”?",
+        "values": {
+          "{0}": "manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id"
+        },
+        "text": ""
+      },
+      "Remove…": {
+        "ru": "Удалить…",
+        "en": "Remove…",
+        "text": ""
+      },
+      "Reopen Closed Tab": {
+        "ru": "Вернуть закрытую вкладку",
+        "en": "Reopen Closed Tab",
+        "text": ""
+      },
+      "Reopen with Encoding": {
+        "ru": "Перечитать в кодировке",
+        "en": "Reopen with Encoding",
+        "text": ""
+      },
+      "Replace": {
+        "ru": "Заменить",
+        "en": "Replace",
+        "text": ""
+      },
+      "Replace ($1 or \\1)": {
+        "ru": "Замена ($1 или \\1)",
+        "en": "Replace ($1 or \\1)",
+        "text": ""
+      },
+      "Replace All": {
+        "ru": "Заменить все",
+        "en": "Replace All",
+        "text": ""
+      },
+      "Replace all in one undo step (⌥⌘G)": {
+        "ru": "Заменить все одним шагом отмены (⌥⌘G)",
+        "en": "Replace all in one undo step (⌥⌘G)",
+        "text": ""
+      },
+      "Replace and find next (↩)": {
+        "ru": "Заменить и найти далее (↩)",
+        "en": "Replace and find next (↩)",
+        "text": ""
+      },
+      "Replace with": {
+        "ru": "Заменить на",
+        "en": "Replace with",
+        "text": ""
+      },
+      "Replacement": {
+        "ru": "Замена",
+        "en": "Replacement",
+        "text": ""
+      },
+      "Replacement preview": {
+        "ru": "Предпросмотр замены",
+        "en": "Replacement preview",
+        "text": ""
+      },
+      "Replacement: $1, \\1 — groups": {
+        "ru": "Замена: $1, \\1 — группы",
+        "en": "Replacement: $1, \\1 — groups",
+        "text": ""
+      },
+      "Replace…": {
+        "ru": "Заменить…",
+        "en": "Replace…",
+        "text": ""
+      },
+      "Restart Now": {
+        "ru": "Перезапустить сейчас",
+        "en": "Restart Now",
+        "text": ""
+      },
+      "Restart znotes to change the language?": {
+        "ru": "Перезапустить znotes, чтобы сменить язык?",
+        "en": "Restart znotes to change the language?",
+        "text": ""
+      },
+      "Restore failed. Original saved at {0}": {
+        "ru": "Не удалось восстановить файл. Прежнее содержимое сохранено в {0}",
+        "en": "Restore failed. Original saved at {0}",
+        "values": {
+          "{0}": "backup.path"
+        },
+        "text": ""
+      },
+      "Reveal in Finder": {
+        "ru": "Показать в Finder",
+        "en": "Reveal in Finder",
+        "text": ""
+      },
+      "Same as System": {
+        "ru": "Как в системе",
+        "en": "Same as System",
+        "text": ""
+      },
+      "Save": {
+        "ru": "Сохранить",
+        "en": "Save",
+        "text": ""
+      },
+      "Save All": {
+        "ru": "Сохранить все",
+        "en": "Save All",
+        "text": ""
+      },
+      "Save As…": {
+        "ru": "Сохранить как…",
+        "en": "Save As…",
+        "text": ""
+      },
+      "Save Settings": {
+        "ru": "Сохранить настройки",
+        "en": "Save Settings",
+        "text": ""
+      },
+      "Save Translation Template…": {
+        "ru": "Сохранить образец перевода…",
+        "en": "Save Translation Template…",
+        "text": ""
+      },
+      "Save as UTF-8": {
+        "ru": "Сохранить в UTF-8",
+        "en": "Save as UTF-8",
+        "text": ""
+      },
+      "Save changes to open files?": {
+        "ru": "Сохранить изменения в открытых файлах?",
+        "en": "Save changes to open files?",
+        "text": ""
+      },
+      "Save changes to “{0}”?": {
+        "ru": "Сохранить изменения в «{0}»?",
+        "en": "Save changes to “{0}”?",
+        "values": {
+          "{0}": "doc.displayName"
+        },
+        "text": ""
+      },
+      "Save failed: {0}": {
+        "ru": "Не удалось сохранить: {0}",
+        "en": "Save failed: {0}",
+        "values": {
+          "{0}": "failure.reason"
+        },
+        "text": ""
+      },
+      "Save with Encoding": {
+        "ru": "Сохранять в кодировке",
+        "en": "Save with Encoding",
+        "text": ""
+      },
+      "Search": {
+        "ru": "Поиск",
+        "en": "Search",
+        "text": ""
+      },
+      "Search only in the selected text": {
+        "ru": "Искать только в выделенном фрагменте",
+        "en": "Search only in the selected text",
+        "text": ""
+      },
+      "Search with a regular expression. Example: \\d+ finds any number": {
+        "ru": "Искать по регулярному выражению. Пример: \\d+ находит любое число",
+        "en": "Search with a regular expression. Example: \\d+ finds any number",
+        "text": ""
+      },
+      "Searching…": {
+        "ru": "Поиск…",
+        "en": "Searching…",
+        "text": ""
+      },
+      "Select All": {
+        "ru": "Выделить всё",
+        "en": "Select All",
+        "text": ""
+      },
+      "September": {
+        "ru": "сентября",
+        "en": "September",
+        "text": ""
+      },
+      "Services": {
+        "ru": "Службы",
+        "en": "Services",
+        "text": ""
+      },
+      "Setting “{0}”: keys starting with “{1}” are reserved for znotes.": {
+        "ru": "Настройка «{0}»: ключи с «{1}» зарезервированы для znotes.",
+        "en": "Setting “{0}”: keys starting with “{1}” are reserved for znotes.",
+        "values": {
+          "{0}": "k",
+          "{1}": "PluginManifest.hostSettingPrefix"
+        },
+        "text": ""
+      },
+      "Settings": {
+        "ru": "Настройки",
+        "en": "Settings",
+        "text": ""
+      },
+      "Settings…": {
+        "ru": "Настройки…",
+        "en": "Settings…",
+        "text": ""
+      },
+      "Shell for New Tabs": {
+        "ru": "Shell для новых вкладок",
+        "en": "Shell for New Tabs",
+        "text": ""
+      },
+      "Show All": {
+        "ru": "Показать все",
+        "en": "Show All",
+        "text": ""
+      },
+      "Show Invisibles": {
+        "ru": "Непечатные символы",
+        "en": "Show Invisibles",
+        "text": ""
+      },
+      "Show or hide the terminal (⌃`)": {
+        "ru": "Показать или скрыть терминал (⌃`)",
+        "en": "Show or hide the terminal (⌃`)",
+        "text": ""
+      },
+      "Showing the first {0} of {1}": {
+        "ru": "Показаны первые {0} из {1}",
+        "en": "Showing the first {0} of {1}",
+        "values": {
+          "{0}": "Self.number(r.matches.count)",
+          "{1}": "Self.number(r.total)"
+        },
+        "text": ""
+      },
+      "Simplify the pattern.": {
+        "ru": "Упростите выражение.",
+        "en": "Simplify the pattern.",
+        "text": ""
+      },
+      "Size": {
+        "ru": "Размер",
+        "en": "Size",
+        "text": ""
+      },
+      "Source: {0}": {
+        "ru": "Источник: {0}",
+        "en": "Source: {0}",
+        "values": {
+          "{0}": "s"
+        },
+        "text": ""
+      },
+      "Spaces: {0}": {
+        "ru": "Пробелы: {0}",
+        "en": "Spaces: {0}",
+        "values": {
+          "{0}": "n"
+        },
+        "text": ""
+      },
+      "Start date": {
+        "ru": "Начальная дата",
+        "en": "Start date",
+        "text": ""
+      },
+      "Subtract": {
+        "ru": "Вычесть",
+        "en": "Subtract",
+        "text": ""
+      },
+      "Suggested: read as {0}, really {1}.": {
+        "ru": "Предложено: прочитан как {0}, на самом деле {1}.",
+        "en": "Suggested: read as {0}, really {1}.",
+        "values": {
+          "{0}": "pair.readAs.displayName",
+          "{1}": "pair.actual.displayName"
+        },
+        "text": ""
+      },
+      "Syntax Highlighting": {
+        "ru": "Подсветка синтаксиса",
+        "en": "Syntax Highlighting",
+        "text": ""
+      },
+      "Syntax error.": {
+        "ru": "Синтаксическая ошибка.",
+        "en": "Syntax error.",
+        "text": ""
+      },
+      "System": {
+        "ru": "Как в системе",
+        "en": "System",
+        "text": ""
+      },
+      "System ({0})": {
+        "ru": "Системный ({0})",
+        "en": "System ({0})",
+        "values": {
+          "{0}": "user"
+        },
+        "text": ""
+      },
+      "System Monospaced": {
+        "ru": "Системный моноширинный",
+        "en": "System Monospaced",
+        "text": ""
+      },
+      "Tab Indentation": {
+        "ru": "Отступы вкладки",
+        "en": "Tab Indentation",
+        "text": ""
+      },
+      "Tab Language": {
+        "ru": "Язык вкладки",
+        "en": "Tab Language",
+        "text": ""
+      },
+      "Tab Width": {
+        "ru": "Ширина табуляции",
+        "en": "Tab Width",
+        "text": ""
+      },
+      "Tab {0}": {
+        "ru": "Вкладка {0}",
+        "en": "Tab {0}",
+        "values": {
+          "{0}": "n"
+        },
+        "text": ""
+      },
+      "Tabs": {
+        "ru": "Табуляция",
+        "en": "Tabs",
+        "note": "indentation with tab characters, not the tabs of the window",
+        "text": ""
+      },
+      "Tabs were restored. If the plugin crashes znotes again, it is disabled again.": {
+        "ru": "Вкладки восстановлены. Если плагин снова уронит znotes, он снова будет выключен.",
+        "en": "Tabs were restored. If the plugin crashes znotes again, it is disabled again.",
+        "text": ""
+      },
+      "Takes effect after znotes is restarted.": {
+        "ru": "Начнёт действовать после перезапуска znotes.",
+        "en": "Takes effect after znotes is restarted.",
+        "text": ""
+      },
+      "Terminal": {
+        "ru": "Терминал",
+        "en": "Terminal",
+        "text": ""
+      },
+      "Test text": {
+        "ru": "Тестовый текст",
+        "en": "Test text",
+        "text": ""
+      },
+      "Text changed. Result discarded.": {
+        "ru": "Текст изменился. Результат не применён.",
+        "en": "Text changed. Result discarded.",
+        "text": ""
+      },
+      "The file cannot be read as {0}": {
+        "ru": "Не удалось прочитать файл в кодировке {0}",
+        "en": "The file cannot be read as {0}",
+        "values": {
+          "{0}": "e.displayName"
+        },
+        "text": ""
+      },
+      "The file had mixed line endings; saving converts them to {0}": {
+        "ru": "В файле были смешанные переводы строк; при сохранении будут приведены к {0}",
+        "en": "The file had mixed line endings; saving converts them to {0}",
+        "values": {
+          "{0}": "doc.lineEnding.displayName"
+        },
+        "text": ""
+      },
+      "The file {0} is too large.": {
+        "ru": "Файл {0} слишком большой.",
+        "en": "The file {0} is too large.",
+        "values": {
+          "{0}": "f"
+        },
+        "text": ""
+      },
+      "The folder has no plugin.json.": {
+        "ru": "В папке нет plugin.json.",
+        "en": "The folder has no plugin.json.",
+        "text": ""
+      },
+      "The folder has no strings.json.": {
+        "ru": "В папке нет strings.json.",
+        "en": "The folder has no strings.json.",
+        "text": ""
+      },
+      "The installed version will be replaced.": {
+        "ru": "Установленная версия будет заменена.",
+        "en": "The installed version will be replaced.",
+        "text": ""
+      },
+      "The library does not export {0}.": {
+        "ru": "В библиотеке нет символа {0}.",
+        "en": "The library does not export {0}.",
+        "values": {
+          "{0}": "s"
+        },
+        "text": ""
+      },
+      "The library failed to load: unknown error": {
+        "ru": "Библиотека не загрузилась: причина неизвестна",
+        "en": "The library failed to load: unknown error",
+        "text": ""
+      },
+      "The library failed to load: {0}": {
+        "ru": "Библиотека не загрузилась: {0}",
+        "en": "The library failed to load: {0}",
+        "values": {
+          "{0}": "e"
+        },
+        "text": ""
+      },
+      "The library is built for API v{0}, but plugin.json says v{1}.": {
+        "ru": "Библиотека собрана под API v{0}, а в plugin.json указана v{1}.",
+        "en": "The library is built for API v{0}, but plugin.json says v{1}.",
+        "values": {
+          "{0}": "s",
+          "{1}": "m"
+        },
+        "text": ""
+      },
+      "The pattern is too complex for this text.": {
+        "ru": "Выражение слишком сложное для этого текста.",
+        "en": "The pattern is too complex for this text.",
+        "text": ""
+      },
+      "The plugin failed to initialize (code {0}).": {
+        "ru": "Инициализация плагина не удалась (код {0}).",
+        "en": "The plugin failed to initialize (code {0}).",
+        "values": {
+          "{0}": "c"
+        },
+        "text": ""
+      },
+      "The plugin files will be removed.": {
+        "ru": "Будут удалены файлы плагина.",
+        "en": "The plugin files will be removed.",
+        "text": ""
+      },
+      "The plugin files, its settings in settings.json and its per-tab state will be removed.": {
+        "ru": "Будут удалены файлы плагина, его настройки в settings.json и его состояние во вкладках.",
+        "en": "The plugin files, its settings in settings.json and its per-tab state will be removed.",
+        "text": ""
+      },
+      "The plugin folder contains a symbolic link ({0}); such plugins are not installed.": {
+        "ru": "В папке плагина есть символическая ссылка ({0}); такие плагины не устанавливаются.",
+        "en": "The plugin folder contains a symbolic link ({0}); such plugins are not installed.",
+        "values": {
+          "{0}": "p"
+        },
+        "text": ""
+      },
+      "The plugin folder has no {0}.": {
+        "ru": "Библиотеки {0} нет в папке плагина.",
+        "en": "The plugin folder has no {0}.",
+        "values": {
+          "{0}": "l"
+        },
+        "text": ""
+      },
+      "The plugin function table is too small, size in bytes: {0}.": {
+        "ru": "Таблица функций плагина слишком мала, размер в байтах: {0}.",
+        "en": "The plugin function table is too small, size in bytes: {0}.",
+        "values": {
+          "{0}": "n"
+        },
+        "text": ""
+      },
+      "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.": {
+        "ru": "Плагин собран под черновую ревизию API {0}, нужна {1} — пересоберите плагин.",
+        "en": "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.",
+        "values": {
+          "{0}": "p",
+          "{1}": "h"
+        },
+        "text": ""
+      },
+      "The plugin library points outside its folder.": {
+        "ru": "Библиотека плагина указывает за пределы его папки.",
+        "en": "The plugin library points outside its folder.",
+        "text": ""
+      },
+      "The plugin refused to start (code {0}).": {
+        "ru": "Плагин отказался запускаться (код {0}).",
+        "en": "The plugin refused to start (code {0}).",
+        "values": {
+          "{0}": "c"
+        },
+        "text": ""
+      },
+      "The plugin requires API v{0}, znotes supports v{1}. Update znotes or the plugin.": {
+        "ru": "Плагин требует API v{0}, znotes поддерживает v{1}. Обновите znotes или плагин.",
+        "en": "The plugin requires API v{0}, znotes supports v{1}. Update znotes or the plugin.",
+        "values": {
+          "{0}": "p",
+          "{1}": "h"
+        },
+        "text": ""
+      },
+      "The plugin runs with your permissions; there is no isolation. Install only plugins you trust.": {
+        "ru": "Плагин работает с вашими правами, изоляции нет. Устанавливайте только плагины, которым доверяете.",
+        "en": "The plugin runs with your permissions; there is no isolation. Install only plugins you trust.",
+        "text": ""
+      },
+      "The plugin type “{0}” is unknown. A newer version of znotes may be required.": {
+        "ru": "Тип плагина «{0}» неизвестен. Возможно, нужна более новая версия znotes.",
+        "en": "The plugin type “{0}” is unknown. A newer version of znotes may be required.",
+        "values": {
+          "{0}": "t"
+        },
+        "text": ""
+      },
+      "The result is not UTF-8 text.": {
+        "ru": "Результат не является текстом UTF-8.",
+        "en": "The result is not UTF-8 text.",
+        "text": ""
+      },
+      "The search settings changed during the search.": {
+        "ru": "Запрос изменился во время поиска.",
+        "en": "The search settings changed during the search.",
+        "text": ""
+      },
+      "The search was stopped: no new matches in {0} s.": {
+        "ru": "Поиск прерван: за {0} с не нашлось новых совпадений.",
+        "en": "The search was stopped: no new matches in {0} s.",
+        "values": {
+          "{0}": "seconds"
+        },
+        "text": ""
+      },
+      "The strings.json format {0} is unknown. A newer version of znotes may be required.": {
+        "ru": "Формат strings.json {0} неизвестен. Возможно, нужна более новая версия znotes.",
+        "en": "The strings.json format {0} is unknown. A newer version of znotes may be required.",
+        "values": {
+          "{0}": "f"
+        },
+        "text": ""
+      },
+      "The tab holds your unsaved version. Which one do you want?": {
+        "ru": "Во вкладке — ваша несохранённая версия. Какую оставить?",
+        "en": "The tab holds your unsaved version. Which one do you want?",
+        "text": ""
+      },
+      "The text changed during the search.": {
+        "ru": "Текст изменился во время поиска.",
+        "en": "The text changed during the search.",
+        "text": ""
+      },
+      "The text contains characters that {0} cannot represent": {
+        "ru": "Текст содержит символы, которых нет в кодировке {0}",
+        "en": "The text contains characters that {0} cannot represent",
+        "values": {
+          "{0}": "e.displayName"
+        },
+        "text": ""
+      },
+      "The text contains characters that {0} cannot represent.": {
+        "ru": "Текст содержит символы, которых нет в {0}.",
+        "en": "The text contains characters that {0} cannot represent.",
+        "values": {
+          "{0}": "e.displayName"
+        },
+        "text": ""
+      },
+      "The text contains characters this encoding cannot represent. Save as UTF-8?": {
+        "ru": "В тексте есть символы, которых нет в этой кодировке. Сохранить в UTF-8?",
+        "en": "The text contains characters this encoding cannot represent. Save as UTF-8?",
+        "text": ""
+      },
+      "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:": {
+        "ru": "Перевод неполный: переведено меток {0} из {1} ({2}%). Остальные показываются на английском:",
+        "en": "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:",
+        "values": {
+          "{0}": "done",
+          "{1}": "total",
+          "{2}": "percent"
+        },
+        "text": ""
+      },
+      "The window was not closed: some files could not be saved": {
+        "ru": "Окно не закрыто: не все файлы удалось сохранить",
+        "en": "The window was not closed: some files could not be saved",
+        "text": ""
+      },
+      "Theme": {
+        "ru": "Тема",
+        "en": "Theme",
+        "text": ""
+      },
+      "They will be terminated on quit.": {
+        "ru": "При выходе они будут завершены.",
+        "en": "They will be terminated on quit.",
+        "text": ""
+      },
+      "This construct is not supported.": {
+        "ru": "Эта конструкция не поддерживается.",
+        "en": "This construct is not supported.",
+        "text": ""
+      },
+      "This is a translation of the interface: the plugin has only texts and no code.": {
+        "ru": "Это перевод интерфейса: в плагине только тексты, кода нет.",
+        "en": "This is a translation of the interface: the plugin has only texts and no code.",
+        "text": ""
+      },
+      "Title Case": {
+        "ru": "Каждое Слово С Заглавной",
+        "en": "Title Case",
+        "text": ""
+      },
+      "To": {
+        "ru": "Дата до",
+        "en": "To",
+        "note": "the last date of a period",
+        "text": ""
+      },
+      "Today": {
+        "ru": "Сегодня",
+        "en": "Today",
+        "text": ""
+      },
+      "Toggle Done": {
+        "ru": "Отметить пункт",
+        "en": "Toggle Done",
+        "text": ""
+      },
+      "Toggle Terminal": {
+        "ru": "Показать или скрыть терминал",
+        "en": "Toggle Terminal",
+        "text": ""
+      },
+      "Transformations": {
+        "ru": "Преобразования",
+        "en": "Transformations",
+        "text": ""
+      },
+      "Typing": {
+        "ru": "Ввод",
+        "en": "Typing",
+        "text": ""
+      },
+      "UPPERCASE": {
+        "ru": "ВЕРХНИЙ",
+        "en": "UPPERCASE",
+        "text": ""
+      },
+      "Unclosed character class “[”.": {
+        "ru": "Не закрыт класс символов «[».",
+        "en": "Unclosed character class “[”.",
+        "text": ""
+      },
+      "Unclosed parenthesis “(”.": {
+        "ru": "Не закрыта скобка «(».",
+        "en": "Unclosed parenthesis “(”.",
+        "text": ""
+      },
+      "Undo": {
+        "ru": "Отменить",
+        "en": "Undo",
+        "text": ""
+      },
+      "Unknown escape sequence.": {
+        "ru": "Неизвестная последовательность с «\\».",
+        "en": "Unknown escape sequence.",
+        "text": ""
+      },
+      "Unknown external terminal “{0}”. Choose one in View › Terminal › External Terminal.": {
+        "ru": "Неизвестный внешний терминал «{0}». Выберите из списка в Вид › Терминал › Внешний терминал.",
+        "en": "Unknown external terminal “{0}”. Choose one in View › Terminal › External Terminal.",
+        "values": {
+          "{0}": "bundleID"
+        },
+        "text": ""
+      },
+      "Unmatched closing parenthesis “)”.": {
+        "ru": "Лишняя закрывающая скобка «)».",
+        "en": "Unmatched closing parenthesis “)”.",
+        "text": ""
+      },
+      "Unrecoverable characters: {0}. They become “�”.": {
+        "ru": "Невосстановимых символов: {0}. Они заменены на «�».",
+        "en": "Unrecoverable characters: {0}. They become “�”.",
+        "values": {
+          "{0}": "session.unrecoverable"
+        },
+        "text": ""
+      },
+      "Unsaved": {
+        "ru": "Не сохранено",
+        "en": "Unsaved",
+        "text": ""
+      },
+      "Unsaved changes will be lost.": {
+        "ru": "Несохранённые изменения будут потеряны.",
+        "en": "Unsaved changes will be lost.",
+        "text": ""
+      },
+      "Unsaved changes will be lost. You can reopen the tab with ⌘⇧T until you quit.": {
+        "ru": "Если не сохранить, изменения будут потеряны. Вкладку можно вернуть по ⌘⇧T до выхода из программы.",
+        "en": "Unsaved changes will be lost. You can reopen the tab with ⌘⇧T until you quit.",
+        "text": ""
+      },
+      "Unsaved. Close": {
+        "ru": "Не сохранено. Закрыть",
+        "en": "Unsaved. Close",
+        "text": ""
+      },
+      "Untitled {0}": {
+        "ru": "Без имени {0}",
+        "en": "Untitled {0}",
+        "values": {
+          "{0}": "number"
+        },
+        "text": ""
+      },
+      "Use Disk Version": {
+        "ru": "С диска",
+        "en": "Use Disk Version",
+        "text": ""
+      },
+      "Use Selection": {
+        "ru": "Взять выделенное",
+        "en": "Use Selection",
+        "text": ""
+      },
+      "Use Selection for Find": {
+        "ru": "Искать выделенное",
+        "en": "Use Selection for Find",
+        "text": ""
+      },
+      "Version “{0}” is not semver (e.g. 1.2.3).": {
+        "ru": "Версия «{0}» — не semver (например 1.2.3).",
+        "en": "Version “{0}” is not semver (e.g. 1.2.3).",
+        "values": {
+          "{0}": "v"
+        },
+        "text": ""
+      },
+      "Version: {0}": {
+        "ru": "Версия: {0}",
+        "en": "Version: {0}",
+        "values": {
+          "{0}": "m.version"
+        },
+        "text": ""
+      },
+      "Version: {0}, API v{1}": {
+        "ru": "Версия: {0}, API v{1}",
+        "en": "Version: {0}, API v{1}",
+        "values": {
+          "{0}": "m.version",
+          "{1}": "m.apiVersion"
+        },
+        "text": ""
+      },
+      "View": {
+        "ru": "Вид",
+        "en": "View",
+        "note": "a menu of the menu bar",
+        "text": ""
+      },
+      "Was read as": {
+        "ru": "Прочитан как",
+        "en": "Was read as",
+        "text": ""
+      },
+      "Whole word": {
+        "ru": "Целое слово",
+        "en": "Whole word",
+        "text": ""
+      },
+      "Window": {
+        "ru": "Окно",
+        "en": "Window",
+        "text": ""
+      },
+      "Word": {
+        "ru": "Слово",
+        "en": "Word",
+        "note": "checkbox of the search bar: whole words only",
+        "text": ""
+      },
+      "Working…": {
+        "ru": "Подсчёт…",
+        "en": "Working…",
+        "text": ""
+      },
+      "Wrap Lines": {
+        "ru": "Перенос строк",
+        "en": "Wrap Lines",
+        "text": ""
+      },
+      "Years": {
+        "ru": "Годы",
+        "en": "Years",
+        "text": ""
+      },
+      "Your choice of the language is kept in the settings and works again when the plugin is back.": {
+        "ru": "Выбор языка в настройках сохранится и снова начнёт действовать, когда плагин появится.",
+        "en": "Your choice of the language is kept in the settings and works again when the plugin is back.",
+        "text": ""
+      },
+      "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.": {
+        "ru": "Ваши правки остались во вкладках. Сохраните эти файлы по ⌘S или выберите «Не сохранять».",
+        "en": "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.",
+        "text": ""
+      },
+      "Your tabs and unsaved text will be kept.": {
+        "ru": "Вкладки и несохранённый текст останутся на месте.",
+        "en": "Your tabs and unsaved text will be kept.",
+        "text": ""
+      },
+      "Zoom": {
+        "ru": "Изменить масштаб",
+        "en": "Zoom",
+        "note": "window menu: the standard macOS command that resizes the window",
+        "text": ""
+      },
+      "Zoom In": {
+        "ru": "Крупнее",
+        "en": "Zoom In",
+        "text": ""
+      },
+      "Zoom Out": {
+        "ru": "Мельче",
+        "en": "Zoom Out",
+        "text": ""
+      },
+      "^ and $ per line": {
+        "ru": "^ и $ по строкам",
+        "en": "^ and $ per line",
+        "text": ""
+      },
+      "access the network": {
+        "ru": "выходить в сеть",
+        "en": "access the network",
+        "text": ""
+      },
+      "add commands, buttons and panels": {
+        "ru": "добавлять команды, кнопки и панели",
+        "en": "add commands, buttons and panels",
+        "text": ""
+      },
+      "all tabs": {
+        "ru": "во всех вкладках",
+        "en": "all tabs",
+        "note": "where a button applies, shown in its tooltip",
+        "text": ""
+      },
+      "calendar": {
+        "ru": "календарь",
+        "en": "calendar",
+        "text": ""
+      },
+      "cannot start the shell: {0}": {
+        "ru": "не удалось запустить shell: {0}",
+        "en": "cannot start the shell: {0}",
+        "values": {
+          "{0}": "error.localizedDescription"
+        },
+        "text": ""
+      },
+      "cannot start {0}: forkpty failed": {
+        "ru": "не удалось запустить {0}: forkpty завершился с ошибкой",
+        "en": "cannot start {0}: forkpty failed",
+        "values": {
+          "{0}": "launch.executable"
+        },
+        "text": ""
+      },
+      "cannot start {0}: the file does not exist or is not executable": {
+        "ru": "не удалось запустить {0}: файл не найден или не исполняемый",
+        "en": "cannot start {0}: the file does not exist or is not executable",
+        "values": {
+          "{0}": "path"
+        },
+        "text": ""
+      },
+      "change document text": {
+        "ru": "изменять текст документов",
+        "en": "change document text",
+        "text": ""
+      },
+      "dd": {
+        "ru": "дд",
+        "en": "dd",
+        "note": "day in the hint of a date field",
+        "text": ""
+      },
+      "disabled": {
+        "ru": "выключен",
+        "en": "disabled",
+        "text": ""
+      },
+      "disabled after an error": {
+        "ru": "выключен из-за ошибки",
+        "en": "disabled after an error",
+        "text": ""
+      },
+      "enabled": {
+        "ru": "включён",
+        "en": "enabled",
+        "text": ""
+      },
+      "error": {
+        "ru": "ошибка",
+        "en": "error",
+        "text": ""
+      },
+      "iNVERT cASE": {
+        "ru": "иНВЕРСИЯ рЕГИСТРА",
+        "en": "iNVERT cASE",
+        "text": ""
+      },
+      "invalid": {
+        "ru": "ошибка",
+        "en": "invalid",
+        "text": ""
+      },
+      "library “{0}” must be a .dylib file name without a path.": {
+        "ru": "library «{0}» должно быть именем файла .dylib без пути.",
+        "en": "library “{0}” must be a .dylib file name without a path.",
+        "values": {
+          "{0}": "l"
+        },
+        "text": ""
+      },
+      "lowercase": {
+        "ru": "нижний",
+        "en": "lowercase",
+        "text": ""
+      },
+      "mm": {
+        "ru": "мм",
+        "en": "mm",
+        "note": "month in the hint of a date field",
+        "text": ""
+      },
+      "no matches": {
+        "ru": "нет совпадений",
+        "en": "no matches",
+        "text": ""
+      },
+      "not in use": {
+        "ru": "не действует",
+        "en": "not in use",
+        "text": ""
+      },
+      "not pressed": {
+        "ru": "отжата",
+        "en": "not pressed",
+        "note": "read by VoiceOver: state of a button",
+        "text": ""
+      },
+      "panic without a message": {
+        "ru": "паника без сообщения",
+        "en": "panic without a message",
+        "text": ""
+      },
+      "plugin.json and strings.json will be put into this folder": {
+        "ru": "В этой папке будут plugin.json и strings.json",
+        "en": "plugin.json and strings.json will be put into this folder",
+        "text": ""
+      },
+      "plugin.json is invalid: no key {0}": {
+        "ru": "plugin.json не читается: нет ключа {0}",
+        "en": "plugin.json is invalid: no key {0}",
+        "values": {
+          "{0}": "k"
+        },
+        "text": ""
+      },
+      "plugin.json is invalid: unknown activation “{0}”": {
+        "ru": "plugin.json не читается: неизвестное значение activation «{0}»",
+        "en": "plugin.json is invalid: unknown activation “{0}”",
+        "values": {
+          "{0}": "a"
+        },
+        "text": ""
+      },
+      "plugin.json is invalid: {0}": {
+        "ru": "plugin.json не читается: {0}",
+        "en": "plugin.json is invalid: {0}",
+        "values": {
+          "{0}": "e"
+        },
+        "text": ""
+      },
+      "pressed": {
+        "ru": "нажата",
+        "en": "pressed",
+        "note": "read by VoiceOver: state of a button",
+        "text": ""
+      },
+      "read document text": {
+        "ru": "читать текст документов",
+        "en": "read document text",
+        "text": ""
+      },
+      "read files": {
+        "ru": "читать файлы",
+        "en": "read files",
+        "text": ""
+      },
+      "replaced: {0}": {
+        "ru": "заменено: {0}",
+        "en": "replaced: {0}",
+        "values": {
+          "{0}": "result.count"
+        },
+        "text": ""
+      },
+      "replacing…": {
+        "ru": "замена…",
+        "en": "replacing…",
+        "text": ""
+      },
+      "run programs": {
+        "ru": "запускать программы",
+        "en": "run programs",
+        "text": ""
+      },
+      "settings.json cannot be parsed; the file was left unchanged": {
+        "ru": "settings.json не читается, файл не изменён",
+        "en": "settings.json cannot be parsed; the file was left unchanged",
+        "text": ""
+      },
+      "settings.json is not a valid JSON object": {
+        "ru": "В settings.json должен быть корректный объект JSON",
+        "en": "settings.json is not a valid JSON object",
+        "text": ""
+      },
+      "settings.json is not valid JSON; settings were not saved. Fix the file by hand.": {
+        "ru": "settings.json не читается как JSON, настройки не сохранены. Исправьте файл вручную.",
+        "en": "settings.json is not valid JSON; settings were not saved. Fix the file by hand.",
+        "text": ""
+      },
+      "strings.json is invalid: {0}": {
+        "ru": "strings.json не читается: {0}",
+        "en": "strings.json is invalid: {0}",
+        "values": {
+          "{0}": "e"
+        },
+        "text": ""
+      },
+      "the file was changed on disk by another application": {
+        "ru": "файл изменён на диске другой программой",
+        "en": "the file was changed on disk by another application",
+        "text": ""
+      },
+      "the message of the plugin is not in UTF-8": {
+        "ru": "сообщение плагина не в UTF-8",
+        "en": "the message of the plugin is not in UTF-8",
+        "text": ""
+      },
+      "the process exited with code {0}": {
+        "ru": "процесс завершился с кодом {0}",
+        "en": "the process exited with code {0}",
+        "values": {
+          "{0}": "code"
+        },
+        "text": ""
+      },
+      "the text has characters that {0} cannot represent": {
+        "ru": "в тексте есть символы, которых нет в {0}",
+        "en": "the text has characters that {0} cannot represent",
+        "values": {
+          "{0}": "encoding.displayName"
+        },
+        "text": ""
+      },
+      "there is a file on disk that znotes has not read": {
+        "ru": "на диске есть файл, которого znotes не читал",
+        "en": "there is a file on disk that znotes has not read",
+        "text": ""
+      },
+      "this tab": {
+        "ru": "в этой вкладке",
+        "en": "this tab",
+        "note": "where a button applies, shown in its tooltip",
+        "text": ""
+      },
+      "today": {
+        "ru": "сегодня",
+        "en": "today",
+        "text": ""
+      },
+      "unexpected return code {0}": {
+        "ru": "неожиданный код возврата {0}",
+        "en": "unexpected return code {0}",
+        "values": {
+          "{0}": "rc"
+        },
+        "text": ""
+      },
+      "write files": {
+        "ru": "изменять файлы",
+        "en": "write files",
+        "text": ""
+      },
+      "yyyy": {
+        "ru": "гггг",
+        "en": "yyyy",
+        "note": "year in the hint of a date field",
+        "text": ""
+      },
+      "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin": {
+        "ru": "znotes дважды подряд аварийно завершился, когда выполнял запрос этого плагина. Возможно, ошибка не в плагине",
+        "en": "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin",
+        "text": ""
+      },
+      "znotes crashed while this plugin was running last time": {
+        "ru": "в прошлый раз znotes аварийно завершился во время работы плагина",
+        "en": "znotes crashed while this plugin was running last time",
+        "text": ""
+      },
+      "znotes did not quit: some files could not be saved": {
+        "ru": "znotes не закрыт: не все файлы удалось сохранить",
+        "en": "znotes did not quit: some files could not be saved",
+        "text": ""
+      },
+      "znotes keyboard shortcuts": {
+        "ru": "Сочетания клавиш znotes",
+        "en": "znotes keyboard shortcuts",
+        "text": ""
+      },
+      "{0} (not available)": {
+        "ru": "{0} (недоступен)",
+        "en": "{0} (not available)",
+        "note": "A language",
+        "values": {
+          "{0}": "name"
+        },
+        "text": ""
+      },
+      "{0} (not found)": {
+        "ru": "{0} (не найден)",
+        "en": "{0} (not found)",
+        "values": {
+          "{0}": "current"
+        },
+        "text": ""
+      },
+      "{0} is not in {1}: line {2}, column {3}.": {
+        "ru": "Символа {0} нет в {1}: строка {2}, столбец {3}.",
+        "en": "{0} is not in {1}: line {2}, column {3}.",
+        "values": {
+          "{0}": "code",
+          "{1}": "encoding.displayName",
+          "{2}": "line",
+          "{3}": "column"
+        },
+        "text": ""
+      },
+      "{0} was not found. Choose another in View › Terminal › External Terminal": {
+        "ru": "{0} не найден, выберите другой в Вид › Терминал › Внешний терминал",
+        "en": "{0} was not found. Choose another in View › Terminal › External Terminal",
+        "values": {
+          "{0}": "name"
+        },
+        "text": ""
+      },
+      "{0} {1} {2}": {
+        "ru": "{0} {1} {2}",
+        "en": "{0} {1} {2}",
+        "values": {
+          "{0}": "date.day",
+          "{1}": "month",
+          "{2}": "date.year"
+        },
+        "text": ""
+      },
+      "{0} {1}, {2}": {
+        "ru": "{1} {0} {2}",
+        "en": "{0} {1}, {2}",
+        "values": {
+          "{0}": "month",
+          "{1}": "date.day",
+          "{2}": "date.year"
+        },
+        "text": ""
+      },
+      "— not matched": {
+        "ru": "— не участвовала",
+        "en": "— not matched",
+        "text": ""
+      },
+      "“From” is later than “To”": {
+        "ru": "«Дата от» позже «Даты до»",
+        "en": "“From” is later than “To”",
+        "text": ""
+      },
+      "“{0}” ({1}) is not in {2}: line {3}, column {4}.": {
+        "ru": "Символа «{0}» ({1}) нет в {2}: строка {3}, столбец {4}.",
+        "en": "“{0}” ({1}) is not in {2}: line {3}, column {4}.",
+        "values": {
+          "{0}": "scalar",
+          "{1}": "code",
+          "{2}": "encoding.displayName",
+          "{3}": "line",
+          "{4}": "column"
+        },
+        "text": ""
+      },
+      "“{0}” changed on disk while znotes was closed.": {
+        "ru": "«{0}» изменился на диске, пока программа была закрыта.",
+        "en": "“{0}” changed on disk while znotes was closed.",
+        "values": {
+          "{0}": "doc.displayName"
+        },
+        "text": ""
+      },
+      "“{0}” changed on disk.": {
+        "ru": "«{0}» изменён на диске.",
+        "en": "“{0}” changed on disk.",
+        "values": {
+          "{0}": "doc.displayName"
+        },
+        "text": ""
+      },
+      "“{0}” is not a language code (e.g. de or pt-BR).": {
+        "ru": "«{0}» — не код языка (например de или pt-BR).",
+        "en": "“{0}” is not a language code (e.g. de or pt-BR).",
+        "values": {
+          "{0}": "l"
+        },
+        "text": ""
+      },
+      "“{0}” was changed on disk by another application.": {
+        "ru": "«{0}» изменён на диске другой программой.",
+        "en": "“{0}” was changed on disk by another application.",
+        "values": {
+          "{0}": "doc.displayName"
+        },
+        "text": ""
+      },
+      "“{0}” was deleted or moved. The text stays in the tab.": {
+        "ru": "Файл «{0}» удалён или перемещён. Текст остаётся во вкладке.",
+        "en": "“{0}” was deleted or moved. The text stays in the tab.",
+        "values": {
+          "{0}": "doc.displayName"
+        },
+        "text": ""
+      },
+      "∅ empty": {
+        "ru": "∅ пусто",
+        "en": "∅ empty",
+        "text": ""
+      },
+      "⚠︎ Invalid pattern.": {
+        "ru": "⚠︎ Выражение недопустимо.",
+        "en": "⚠︎ Invalid pattern.",
+        "text": ""
+      },
+      "⚠︎ No such date. Format: ": {
+        "ru": "⚠︎ Такой даты нет. Формат: ",
+        "en": "⚠︎ No such date. Format: ",
+        "text": ""
+      },
+      "⚠︎ Nothing is selected in the editor.": {
+        "ru": "⚠︎ В редакторе ничего не выделено.",
+        "en": "⚠︎ Nothing is selected in the editor.",
+        "text": ""
+      },
+      "⚠︎ Shortcut {0} of “{1}” is taken ({2})": {
+        "ru": "⚠︎ Сочетание {0} для «{1}» занято ({2})",
+        "en": "⚠︎ Shortcut {0} of “{1}” is taken ({2})",
+        "values": {
+          "{0}": "c.requestedShortcut!",
+          "{1}": "title",
+          "{2}": "who"
+        },
+        "text": ""
+      },
+      "⚠︎ The pattern is too complex for this text and the search broke off. The table shows what was found before that.": {
+        "ru": "⚠︎ Выражение слишком сложное для этого текста, поиск оборвался. В таблице — найденное до этого.",
+        "en": "⚠︎ The pattern is too complex for this text and the search broke off. The table shows what was found before that.",
+        "text": ""
+      },
+      "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions.": {
+        "ru": "⚠︎ Плагин скачан из интернета: znotes загрузит его код с вашими правами.",
+        "en": "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions.",
+        "text": ""
+      },
+      "⚠︎ The result is outside the years 1–9999.": {
+        "ru": "⚠︎ Результат вне лет 1–9999.",
+        "en": "⚠︎ The result is outside the years 1–9999.",
+        "text": ""
+      },
+      "⚠︎ The search was stopped after 2 s: the pattern is too slow. The table shows what was found before that.": {
+        "ru": "⚠︎ Поиск прерван через 2 с: выражение выполняется слишком долго. В таблице — найденное до прерывания.",
+        "en": "⚠︎ The search was stopped after 2 s: the pattern is too slow. The table shows what was found before that.",
+        "text": ""
+      },
+      "⚠︎ Years, months and days are whole numbers from zero.": {
+        "ru": "⚠︎ Годы, месяцы и дни — целые числа от нуля.",
+        "en": "⚠︎ Years, months and days are whole numbers from zero.",
+        "text": ""
+      },
+      "⚠︎ pattern too complex": {
+        "ru": "⚠︎ сложное выражение",
+        "en": "⚠︎ pattern too complex",
+        "text": ""
+      },
+      "⚠︎ search too slow": {
+        "ru": "⚠︎ поиск слишком долгий",
+        "en": "⚠︎ search too slow",
+        "text": ""
+      },
+      "⚠︎ {0} (line {1}, column {2})": {
+        "ru": "⚠︎ {0} (строка {1}, позиция {2})",
+        "en": "⚠︎ {0} (line {1}, column {2})",
+        "values": {
+          "{0}": "reason",
+          "{1}": "d.line",
+          "{2}": "d.column"
+        },
+        "text": ""
+      },
+      "⚠︎ {0} (position {1})": {
+        "ru": "⚠︎ {0} (позиция {1})",
+        "en": "⚠︎ {0} (position {1})",
+        "values": {
+          "{0}": "reason",
+          "{1}": "d.column"
+        },
+        "text": ""
+      }
+    },
+    "dev.znotes.markdown": {
+      "File not found: {}": {
+        "ru": "Файл не найден: {}",
+        "en": "File not found: {}",
+        "text": ""
+      },
+      "Go to Preview": {
+        "ru": "Перейти в рендер",
+        "en": "Go to Preview",
+        "text": ""
+      },
+      "Large document: the preview is updated by hand": {
+        "ru": "Большой документ: рендер обновляется по кнопке",
+        "en": "Large document: the preview is updated by hand",
+        "text": ""
+      },
+      "Load": {
+        "ru": "Загрузить",
+        "en": "Load",
+        "text": ""
+      },
+      "Load Images": {
+        "ru": "Загрузить картинки",
+        "en": "Load Images",
+        "text": ""
+      },
+      "Markdown Preview": {
+        "ru": "Рендер Markdown",
+        "en": "Markdown Preview",
+        "text": ""
+      },
+      "Next Mode": {
+        "ru": "Следующий режим",
+        "en": "Next Mode",
+        "text": ""
+      },
+      "Over 2 million characters: the preview is updated by hand.": {
+        "ru": "Документ больше 2 млн символов: рендер обновляется по кнопке.",
+        "en": "Over 2 million characters: the preview is updated by hand.",
+        "text": ""
+      },
+      "Part of the document is shown.": {
+        "ru": "Показана часть документа.",
+        "en": "Part of the document is shown.",
+        "text": ""
+      },
+      "Preview on the left of the source": {
+        "ru": "Рендер слева от исходника",
+        "en": "Preview on the left of the source",
+        "text": ""
+      },
+      "Refresh": {
+        "ru": "Обновить",
+        "en": "Refresh",
+        "text": ""
+      },
+      "Refresh Preview": {
+        "ru": "Обновить рендер",
+        "en": "Refresh Preview",
+        "text": ""
+      },
+      "Save the file to open links to other files": {
+        "ru": "Сохраните файл, чтобы открывать ссылки на другие файлы",
+        "en": "Save the file to open links to other files",
+        "text": ""
+      },
+      "Save the file to see the image": {
+        "ru": "Сохраните файл, чтобы увидеть картинку",
+        "en": "Save the file to see the image",
+        "text": ""
+      },
+      "Section not found: {}": {
+        "ru": "Раздел не найден: {}",
+        "en": "Section not found: {}",
+        "text": ""
+      },
+      "Source": {
+        "ru": "Исходник",
+        "en": "Source",
+        "note": "view mode: only the text of the document",
+        "text": ""
+      },
+      "Split": {
+        "ru": "Сплит",
+        "en": "Split",
+        "note": "view mode: the text and its preview side by side",
+        "text": ""
+      },
+      "Stop": {
+        "ru": "Остановить",
+        "en": "Stop",
+        "text": ""
+      },
+      "Stop Updating Preview": {
+        "ru": "Остановить обновление рендера",
+        "en": "Stop Updating Preview",
+        "text": ""
+      },
+      "Synchronized scrolling": {
+        "ru": "Синхронная прокрутка",
+        "en": "Synchronized scrolling",
+        "text": ""
+      },
+      "The document could not be rendered.": {
+        "ru": "Не удалось показать документ.",
+        "en": "The document could not be rendered.",
+        "text": ""
+      },
+      "The preview is not responding.": {
+        "ru": "Рендер не отвечает.",
+        "en": "The preview is not responding.",
+        "text": ""
+      },
+      "The preview quit unexpectedly.": {
+        "ru": "Рендер неожиданно завершился.",
+        "en": "The preview quit unexpectedly.",
+        "text": ""
+      },
+      "The rendered document next to its source: CommonMark and GFM.": {
+        "ru": "Готовый вид документа рядом с исходником: CommonMark и GFM.",
+        "en": "The rendered document next to its source: CommonMark and GFM.",
+        "text": ""
+      },
+      "Toggle Done": {
+        "ru": "Отметить пункт",
+        "en": "Toggle Done",
+        "text": ""
+      },
+      "Updating the preview…": {
+        "ru": "Рендер обновляется…",
+        "en": "Updating the preview…",
+        "text": ""
+      }
+    }
+  }
+}
