@@ -19,7 +19,8 @@ codesign -dv "$APP" 2>&1 | grep -q "flags=.*runtime" || fail "no hardened runtim
 
 TMP=$(mktemp -d)
 server=
-trap '[ -z "$server" ] || { kill "$server"; wait "$server"; } 2>/dev/null; rm -rf "$TMP"' EXIT
+# `wait` returns the code of the killed server, which must not become the code of the script.
+trap '[ -z "$server" ] || { kill "$server" || true; wait "$server" || true; } 2>/dev/null; rm -rf "$TMP"' EXIT
 mkdir "$TMP/Мои заметки" "$TMP/web"
 sips -s format png Resources/AppIcon.icns --resampleWidth 64 --out "$TMP/Мои заметки/a b.png" >/dev/null
 sips -s format png Resources/AppIcon.icns --resampleWidth 32 --out "$TMP/web/b.png" >/dev/null
@@ -61,5 +62,6 @@ while kill -0 "$pid" 2>/dev/null && [ $i -lt 450 ]; do sleep 0.1; i=$((i + 1)); 
 kill -0 "$pid" 2>/dev/null && { kill -9 "$pid"; fail "the app did not quit"; }
 [ -f "$TMP/state.json" ] || { tail -20 "$TMP/log" >&2; fail "no page or no image in the web view"; }
 grep -q '"enabled" : true' "$TMP/state.json" || fail "the plugin is off in a clean profile"
-[ "$(cat "$TMP/requests")" = /b.png ] || fail "one request was expected: $(cat "$TMP/requests")"
+# Other programs of this computer may look into any open port, so only the image counts.
+[ "$(grep -cx /b.png "$TMP/requests")" = 1 ] || fail "one request for the image was expected: $(cat "$TMP/requests")"
 echo "check-bundle-markdown: signed app shows Markdown, a local image and one from the web OK"
