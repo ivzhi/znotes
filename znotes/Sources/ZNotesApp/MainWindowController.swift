@@ -505,7 +505,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let doc = documents[index]
         // ⌘W on the only, empty tab closes the window.
         if documents.count == 1, doc.isEmptyUntitled { window?.performClose(nil); return }
-        guard doc.isDirty else { removeTab(at: index); return }
+        guard doc.asksToSaveOnClose else { removeTab(at: index); return }
         activate(index)
         let alert = NSAlert()
         alert.messageText = L("Сохранить изменения в «\(doc.displayName)»?", "Save changes to “\(doc.displayName)”?")
@@ -586,11 +586,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         closeSequentially(Array(documents[(index + 1)...]))
     }
 
-    /// Closes tabs one by one; dirty ones ask (via sheet) before the next is processed.
+    /// Closes tabs one by one; the ones with something to save ask (via sheet) before the next is processed.
     private func closeSequentially(_ docs: [Document]) {
         guard let first = docs.first else { return }
         guard let i = index(of: first) else { closeSequentially(Array(docs.dropFirst())); return }
-        if first.isDirty {
+        if first.asksToSaveOnClose {
             requestCloseTab(at: i)
             // Continue after the sheet is dismissed.
             DispatchQueue.main.async { [weak self] in self?.continueWhenNoSheet(Array(docs.dropFirst())) }

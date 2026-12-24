@@ -21,6 +21,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     let textView: ZTextView
     let lineIndex = LineIndex()
     let ruler: LineNumberRuler
+    /// Paragraphs TextKit has laid out for this editor (tests: an edit must not cost the whole text).
+    private(set) var paragraphsLaidOut = 0
     private var suppressChanges = false
     /// Undo or redo has changed the characters, and the text view has not reported it yet.
     private var unreportedHistoryChange = false
@@ -250,7 +252,6 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     private func applyTypography() {
-        textView.viewportWidth = 0
         typographyMonospaced = document.monospaced
         let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()
@@ -274,28 +275,38 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         ruler.font = NSFont.monospacedDigitSystemFont(ofSize: max(9, font.pointSize - 2), weight: .regular)
         ruler.invalidateThickness()
+        textView.forgetWidth()
     }
 
     private func applyWrap(_ wrap: Bool) {
         guard let container = textView.textContainer else { return }
-        textView.viewportWidth = 0
+        textView.forgetWidth()
         if wrap {
-            let clip = scrollView.contentView
-            clip.scroll(to: NSPoint(x: -clip.contentInsets.left, y: clip.bounds.minY))
+            scrollToLineStart()
             scrollView.hasHorizontalScroller = false
             textView.isHorizontallyResizable = false
             textView.autoresizingMask = [.width]
             container.widthTracksTextView = true
-            textView.frame.size.width = scrollView.contentSize.width
-            container.size = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
+            textView.frame.size.width = textView.visibleWidth
+            container.size = NSSize(width: textView.visibleWidth, height: .greatestFiniteMagnitude)
         } else {
             scrollView.hasHorizontalScroller = true
             container.widthTracksTextView = false
             container.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
             textView.isHorizontallyResizable = true
             textView.autoresizingMask = []
+            textView.frame.size.width = textView.visibleWidth
+            scrollToLineStart()
         }
         relayout()
+    }
+
+    /// The first characters of the lines, right of the line numbers. AppKit does not always put the text view at x = 0:
+    /// in the editor shown at the first launch it starts under the numbers, at minus their width.
+    private func scrollToLineStart() {
+        let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: textView.frame.minX - clip.contentInsets.left, y: clip.bounds.minY))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     func lineEndingChanged() {
@@ -352,7 +363,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             restoredY = scrollView.contentView.bounds.minY
             return
         }
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: scrollView.contentView.bounds.minY))
+        scrollToLineStart()
         applyRestoredScroll()
     }
 
@@ -443,6 +454,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             onTextEdited(old, textView.text.substring(with: r))
         }
         ruler.textDidChange()
+        textView.contentWidthChanged()
         if document.undoManager.isUndoing || document.undoManager.isRedoing { unreportedHistoryChange = true }
     }
 
@@ -621,6 +633,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         InvisiblesLayoutFragment.layouts += 1
         let f = InvisiblesLayoutFragment(textElement: textElement, range: textElement.elementRange)
         f.flag = invisiblesFlag
+        paragraphsLaidOut += 1
         f.matches = matchList
         return f
     }
