@@ -47,4 +47,20 @@ final class LanguageTagTests: XCTestCase {
         XCTAssertEqual(choose("zh-Hant-TW", "ru", from: all + [tag("zh-Hans")]), "ru")
         XCTAssertEqual(choose("zh-Hant-TW", "ru", from: all + [tag("zh-Hant")]), "zh-Hant")
     }
+
+    /// A region implies a script: Taiwan reads the traditional one.
+    func testScriptFollowsFromTheRegion() {
+        func match(_ wanted: String, _ available: String...) -> String? { tag(wanted).bestMatch(in: available.map(tag))?.code }
+        for order in [["zh-Hans", "zh-Hant"], ["zh-Hant", "zh-Hans"]] {
+            for (wanted, code) in ["zh-TW": "zh-Hant", "zh-HK": "zh-Hant", "zh-CN": "zh-Hans", "zh": "zh-Hans", "zh-Hant-CN": "zh-Hant"] {
+                XCTAssertEqual(match(wanted, order[0], order[1]), code, wanted)
+            }
+        }
+        XCTAssertNil(match("zh-TW", "zh-Hans"))
+        XCTAssertNil(match("zh-TW", "zh"), "plain Chinese is simplified")
+        XCTAssertEqual(match("zh-TW", "zh", "zh-HK"), "zh-HK")
+        XCTAssertEqual(match("zh-CN", "zh"), "zh")
+        XCTAssertEqual(match("sr-RS", "sr-Latn", "sr-Cyrl"), "sr-Cyrl")
+        XCTAssertEqual(match("de-AT", "de-CH", "de"), "de")
+    }
 }

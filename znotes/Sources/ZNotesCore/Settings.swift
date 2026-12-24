@@ -20,6 +20,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Version of the settings format. A file without it comes from a build before indent migration (see `migrate`).
     public static let currentVersion = 1
     public var settingsVersion = AppSettings.currentVersion
+    /// Language of the interface: a code such as "ru", or "system". The value stays as the user wrote it, also when
+    /// znotes has no such language (then it is "system"). See `InterfaceLanguage`.
+    public var language = InterfaceLanguage.system
     /// Ask "save changes?" on ⌘Q. Off by default: the session restores everything anyway.
     public var askToSaveOnQuit = false
     public var defaultEncoding: TextEncoding = .utf8
@@ -64,6 +67,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let d = AppSettings()
         let c = try decoder.container(keyedBy: CodingKeys.self)
         settingsVersion = (try? c.decodeIfPresent(Int.self, forKey: .settingsVersion)) ?? 0
+        language = (try? c.decodeIfPresent(String.self, forKey: .language)) ?? d.language
         askToSaveOnQuit = (try? c.decodeIfPresent(Bool.self, forKey: .askToSaveOnQuit)) ?? d.askToSaveOnQuit
         defaultEncoding = (try? c.decodeIfPresent(TextEncoding.self, forKey: .defaultEncoding)) ?? d.defaultEncoding
         defaultLineEnding = (try? c.decodeIfPresent(LineEnding.self, forKey: .defaultLineEnding)) ?? d.defaultLineEnding

@@ -125,7 +125,7 @@ final class EditorToolbarTests: XCTestCase {
             } }
             return nil
         }
-        XCTAssertEqual(ToolbarCommand.all.count, 13)
+        XCTAssertEqual(ToolbarCommand.all.count, 14)
         for c in ToolbarCommand.all {
             XCTAssertNotNil(find(c.action, menus), "\(c.id) has a menu command")
             let b = try XCTUnwrap(bar.button(c.id))
@@ -366,9 +366,9 @@ final class EditorToolbarTests: XCTestCase {
             }
         }
         layout(width: 420)
-        XCTAssertEqual(bar.hiddenCommandIDs, ["checklist", "bulleted", "numbered"], "at 420 the list group is in the menu")
-        layout(width: 480)
-        XCTAssertTrue(bar.overflowMenu().items.isEmpty, "at 480 all 13 buttons fit")
+        XCTAssertEqual(bar.hiddenCommandIDs, ["checklist", "bulleted", "numbered", "datecalc"], "at 420 the last two groups are in the menu")
+        layout(width: 520)
+        XCTAssertTrue(bar.overflowMenu().items.isEmpty, "at 520 all 14 buttons fit")
     }
 
     func testGroupsMoveIntoTheMenuWholeFromTheRight() {
@@ -377,7 +377,7 @@ final class EditorToolbarTests: XCTestCase {
         XCTAssertFalse(hidden.isEmpty)
         XCTAssertTrue(hidden.contains("zoomIn") && hidden.contains("zoomOut"), "the last group goes first")
         XCTAssertTrue(hidden.isDisjoint(with: ["wrap", "invisibles"]))
-        for g in [["wrap", "invisibles"], ["undo", "redo"], ["copy", "cut", "paste"], ["zoomIn", "zoomOut"], ["checklist", "bulleted", "numbered"]] {
+        for g in [["wrap", "invisibles"], ["undo", "redo"], ["copy", "cut", "paste"], ["zoomIn", "zoomOut"], ["checklist", "bulleted", "numbered"], ["datecalc"]] {
             XCTAssertTrue(Set(g).isSubset(of: hidden) || Set(g).isDisjoint(with: hidden), "group \(g) is not split")
         }
     }

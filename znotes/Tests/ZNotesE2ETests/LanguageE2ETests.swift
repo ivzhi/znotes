@@ -1,0 +1,178 @@
+import Foundation
+import XCTest
+
+/// End-to-end: the language of the interface at launch and after a restart that znotes does itself.
+final class LanguageE2ETests: XCTestCase {
+    var root: URL!
+    var launched: [Process] = []
+    var settings: URL { root.appendingPathComponent("support/settings.json") }
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("zn-l-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("support"), withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        for p in launched where p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func binary() throws -> URL {
+        let env = ProcessInfo.processInfo.environment
+        if let p = env["ZNOTES_BINARY"] { return URL(fileURLWithPath: p) }
+        let candidate = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("znotes")
+        if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
+        if env["ZNOTES_E2E_REQUIRED"] == "1" { XCTFail("znotes binary not found at \(candidate.path)") }
+        throw XCTSkip("znotes binary not built")
+    }
+
+    private func path(_ name: String) -> String { root.appendingPathComponent(name).path }
+
+    private func write(_ steps: [[String: Any]]) throws -> String {
+        let p = path("script-\(UUID().uuidString.prefix(6)).json")
+        try JSONSerialization.data(withJSONObject: steps).write(to: URL(fileURLWithPath: p))
+        return p
+    }
+
+    /// `system`: the list of languages in macOS. `restart`: the script of the run after the restart.
+    @discardableResult
+    private func launch(system: String, _ steps: [[String: Any]], restart: [[String: Any]]? = nil, env extra: [String: String] = [:]) throws -> Process {
+        let p = Process()
+        p.executableURL = try binary()
+        p.arguments = ["-AppleLanguages", "(\(system))"]
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ZNOTES_") }
+        env["ZNOTES_SUPPORT_DIR"] = path("support")
+        env["ZNOTES_TEST_SCRIPT"] = try write(steps)
+        if let restart { env["ZNOTES_TEST_RESTART_SCRIPT"] = try write(restart) }
+        extra.forEach { env[$0.key] = $0.value }
+        p.environment = env
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        launched.append(p)
+        return p
+    }
+
+    private func wait(_ timeout: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        return condition()
+    }
+
+    private func dump(_ name: String, file: StaticString = #filePath, line: UInt = #line) throws -> [String: Any] {
+        var json: [String: Any]?
+        let found = wait {
+            json = FileManager.default.contents(atPath: path(name)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            return json != nil
+        }
+        XCTAssertTrue(found, "no \(name)", file: file, line: line)
+        return try XCTUnwrap(json, file: file, line: line)
+    }
+
+    private func tabs(_ dump: [String: Any]) -> [[String: Any]] {
+        (dump["windows"] as? [[String: Any]] ?? []).flatMap { $0["tabs"] as? [[String: Any]] ?? [] }
+    }
+
+    /// Runs to the end and returns the language and the title of the first tab.
+    private func language(system: String, env: [String: String] = [:]) throws -> [String] {
+        let name = "d-\(UUID().uuidString.prefix(6)).json"
+        let app = try launch(system: system, [["op": "dump", "path": path(name)], ["op": "quit"]], env: env)
+        let d = try dump(name)
+        XCTAssertTrue(wait { !app.isRunning })
+        return [d["language"] as? String ?? "", tabs(d).first?["title"] as? String ?? ""]
+    }
+
+    private func save(_ json: String) throws { try Data(json.utf8).write(to: settings) }
+    private func storedLanguage() throws -> String? {
+        try (JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])?["language"] as? String
+    }
+
+    private let russian = ["ru", "Без имени 1"], english = ["en", "Untitled 1"]
+
+    /// AC-1.
+    func testLanguageOfMacOS() throws {
+        for (list, expected) in [("ru", russian), ("en-GB", english), ("de, ru", russian), ("de", english), ("zh-TW, ru", russian)] {
+            XCTAssertEqual(try language(system: "\"" + list.replacingOccurrences(of: ", ", with: "\", \"") + "\""), expected, list)
+        }
+    }
+
+    /// AC-4, AC-5, AC-6.
+    func testSettingAndVariable() throws {
+        try save(#"{"settingsVersion":1,"language":"en"}"#)
+        XCTAssertEqual(try language(system: "ru"), english)
+        XCTAssertEqual(try language(system: "en", env: ["ZNOTES_LANG": "ru"]), russian)
+        XCTAssertEqual(try language(system: "ru", env: ["ZNOTES_LANG": "xx"]), english)
+        try save(#"{"settingsVersion":1,"language":"xx"}"#)
+        let app = try launch(system: "ru", [["op": "action", "name": "toggleWrapLines:"], ["op": "dump", "path": path("d.json")], ["op": "quit"]])
+        XCTAssertEqual(try dump("d.json")["language"] as? String, "ru")
+        XCTAssertTrue(wait { !app.isRunning })
+        XCTAssertEqual(try storedLanguage(), "xx")
+        XCTAssertTrue(try String(contentsOf: settings, encoding: .utf8).contains("\"wrapLines\" : false"))
+    }
+
+    /// AC-2: "Later".
+    func testLaterKeepsTheLanguageUntilTheNextLaunch() throws {
+        let app = try launch(system: "en", [["op": "language", "name": "ru"], ["op": "new"], ["op": "dump", "path": path("d.json")], ["op": "quit"]],
+                             env: ["ZNOTES_TEST_ALERT_ANSWER": "second"])
+        let d = try dump("d.json")
+        XCTAssertTrue(wait { !app.isRunning })
+        XCTAssertEqual(d["alerts"] as? [String], ["restartForLanguage"])
+        XCTAssertEqual(d["language"] as? String, "en")
+        XCTAssertEqual(d["languageSetting"] as? String, "ru")
+        XCTAssertEqual(tabs(d).map { $0["title"] as? String }, ["Untitled 1", "Untitled 2"])
+        XCTAssertEqual(try language(system: "en"), russian)
+    }
+
+    /// AC-3: "Restart Now". The first script is not run again, and `LANG` of the console does not follow the interface.
+    func testRestartKeepsTabsAndUnsavedText() throws {
+        let lang = "echo L=$LANG=\n"
+        func console(_ name: String) -> [[String: Any]] {
+            [["op": "console-toggle"], ["op": "console-send", "text": lang], ["op": "console-wait-for", "text": "UTF-8="],
+             ["op": "dump", "path": path(name)]]
+        }
+        let app = try launch(system: "en", [["op": "type", "text": "не сохранено"], ["op": "new"], ["op": "type", "text": "second"]] + console("1.json")
+                                + [["op": "language", "name": "ru"]],
+                             restart: [["op": "console-send", "text": lang], ["op": "console-wait-for", "text": "UTF-8="],
+                                       ["op": "dump", "path": path("2.json")], ["op": "quit"], ["op": "wait", "ms": 60000]],
+                             env: ["ZNOTES_TEST_ALERT_ANSWER": "first"])
+        let first = try dump("1.json")
+        XCTAssertTrue(wait { !app.isRunning }, "the first copy ends")
+        XCTAssertEqual(app.terminationStatus, 0)
+        let second = try dump("2.json")
+        XCTAssertEqual([first, second].map { $0["language"] as? String }, ["en", "ru"])
+        XCTAssertEqual(tabs(second).map { $0["text"] as? String }, ["не сохранено", "second"])
+        XCTAssertEqual(tabs(second).map { $0["title"] as? String }, ["Без имени 1", "Без имени 2"])
+        func consoleLang(_ d: [String: Any]) throws -> String {
+            let text = try XCTUnwrap((d["console"] as? [String: Any])?["activeText"] as? String)
+            return String(text[try XCTUnwrap(text.range(of: "L=[^=$]+UTF-8=", options: .regularExpression), text)])
+        }
+        XCTAssertEqual(try consoleLang(first), try consoleLang(second))
+    }
+
+    /// AC-24: the questions of quitting; "Cancel" is the same as "Later".
+    func testCancelledRestart() throws {
+        try save(#"{"settingsVersion":1,"askToSaveOnQuit":true}"#)
+        let cases: [(steps: [[String: Any]], question: String)] = [
+            ([["op": "type", "text": "x"]], "quitWithUnsavedDocuments"),
+            ([["op": "console-toggle"], ["op": "console-send", "text": "sleep 1000\n"], ["op": "console-wait-busy"]], "quitWithRunningProcesses"),
+        ]
+        for (i, c) in cases.enumerated() {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("support/session"))
+            try save(#"{"settingsVersion":1,"askToSaveOnQuit":true}"#)
+            let app = try launch(system: "en", c.steps + [["op": "language", "name": "ru"], ["op": "wait", "ms": 300],
+                                                         ["op": "dump", "path": path("c\(i).json")], ["op": "wait", "ms": 60000]],
+                                 restart: [["op": "dump", "path": path("again\(i).json")], ["op": "quit"]],
+                                 env: ["ZNOTES_TEST_ALERT_ANSWER": "second,restartForLanguage=first"])
+            let d = try dump("c\(i).json")
+            XCTAssertEqual(d["alerts"] as? [String], ["restartForLanguage", c.question])
+            XCTAssertEqual(d["language"] as? String, "en")
+            XCTAssertTrue(app.isRunning)
+            XCTAssertEqual(try storedLanguage(), "ru")
+            // An ordinary end later is not the restart that was cancelled.
+            kill(app.processIdentifier, SIGTERM)
+            XCTAssertTrue(wait { !app.isRunning })
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: path("again\(i).json")))
+        }
+    }
+}

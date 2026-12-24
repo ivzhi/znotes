@@ -20,14 +20,11 @@ public struct L10nCatalog: Sendable {
 /// come from a catalog. A text that has no translation is shown in English.
 public enum L10n {
     /// Set before the first window: the interface never mixes languages.
-    nonisolated(unsafe) public static var language = systemLanguage
+    nonisolated(unsafe) public static var language = InterfaceLanguage.resolve(setting: InterfaceLanguage.system)
     nonisolated(unsafe) public static var catalog: L10nCatalog?
 
-    /// Russian when the user's first preferred language is Russian, English otherwise.
-    private static var systemLanguage: LanguageTag {
-        let code = ProcessInfo.processInfo.environment["ZNOTES_LANG"] ?? Locale.preferredLanguages.first ?? ""
-        return LanguageTag(code)?.language == LanguageTag.russian.code ? .russian : .english
-    }
+    /// How numbers and dates of the interface are written. Not for the user's documents.
+    public static var locale: Locale { InterfaceLanguage.locale(for: language, system: SystemLanguages.atLaunch.locale) }
 
     static func key(_ en: String, context: String?) -> String { context.map { "@\($0):\(en)" } ?? en }
 
