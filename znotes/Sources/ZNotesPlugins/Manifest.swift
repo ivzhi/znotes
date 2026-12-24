@@ -64,6 +64,9 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         public var title: LocalizedText?
     }
 
+    /// Set for a language plugin (`"type": "language"`): it has texts instead of a library, so everything about code
+    /// below (`apiVersion`, `library`, `permissions`, `activation`, `settings`) is empty.
+    public var language: LanguageTag?
     public var id: String
     public var name: LocalizedText
     public var version: String
@@ -76,14 +79,25 @@ public struct PluginManifest: Codable, Equatable, Sendable {
     public var settings: [Setting]
 
     enum CodingKeys: String, CodingKey {
-        case id, name, version, apiVersion = "api_version", library, description, authors, permissions, activation, settings
+        case type, language, id, name, version, apiVersion = "api_version", library, description, authors, permissions, activation, settings
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
         name = try c.decode(LocalizedText.self, forKey: .name)
         version = try c.decode(String.self, forKey: .version)
+        if let type = try c.decodeIfPresent(String.self, forKey: .type) {
+            guard type == Self.languageType else { throw PluginError.unknownType(type) }
+            let code = try c.decode(String.self, forKey: .language)
+            guard let tag = LanguageTag(code) else { throw PluginError.invalidLanguage(code) }
+            language = tag
+            id = try c.decodeIfPresent(String.self, forKey: .id) ?? "lang.\(tag.code.lowercased())"
+            description = try c.decodeIfPresent(LocalizedText.self, forKey: .description)
+            authors = try c.decodeIfPresent([String].self, forKey: .authors)
+            (apiVersion, library, permissions, activation, settings) = (0, "", [], .manual, [])
+            return
+        }
+        id = try c.decode(String.self, forKey: .id)
         apiVersion = try c.decode(Int.self, forKey: .apiVersion)
         library = try c.decode(String.self, forKey: .library)
         description = try c.decodeIfPresent(LocalizedText.self, forKey: .description)
@@ -108,10 +122,15 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         try c.encode(id, forKey: .id)
         try c.encode(name, forKey: .name)
         try c.encode(version, forKey: .version)
-        try c.encode(apiVersion, forKey: .apiVersion)
-        try c.encode(library, forKey: .library)
         try c.encodeIfPresent(description, forKey: .description)
         try c.encodeIfPresent(authors, forKey: .authors)
+        if let language {
+            try c.encode(Self.languageType, forKey: .type)
+            try c.encode(language.code, forKey: .language)
+            return
+        }
+        try c.encode(apiVersion, forKey: .apiVersion)
+        try c.encode(library, forKey: .library)
         try c.encode(permissions, forKey: .permissions)
         try c.encode(settings, forKey: .settings)
         switch activation {
@@ -120,6 +139,8 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         case .extensions(let e): try c.encode(["extensions": e], forKey: .activation)
         }
     }
+
+    static let languageType = "language"
 
     /// Settings with this prefix are answered by znotes itself (docs/plugins/api.md); a manifest may not declare them.
     public static let hostSettingPrefix = "host."
@@ -142,11 +163,17 @@ public enum PluginError: Error, Equatable, Sendable {
     case manifestInvalid(String)
     case manifestKeyMissing(String)
     case unknownActivation(String)
+    case unknownType(String)
+    case invalidLanguage(String)
     case invalidID(String)
     case invalidVersion(String)
     case invalidLibraryName(String)
     case reservedSettingKey(String)
     case libraryMissing(String)
+    case stringsMissing
+    case stringsInvalid(String)
+    case unknownStringsFormat(Int)
+    case fileTooLarge(String)
     case symlinkInPlugin(String)
     case libraryOutsideInstall
     case builtinConflict(String)
@@ -169,6 +196,11 @@ public enum PluginError: Error, Equatable, Sendable {
         case .manifestKeyMissing(let k): return LMessage("plugin.json не читается: нет ключа \(k)", "plugin.json is invalid: no key \(k)")
         case .unknownActivation(let a):
             return LMessage("plugin.json не читается: неизвестное значение activation «\(a)»", "plugin.json is invalid: unknown activation “\(a)”")
+        case .unknownType(let t):
+            return LMessage("Тип плагина «\(t)» неизвестен. Возможно, нужна более новая версия znotes.",
+                            "The plugin type “\(t)” is unknown. A newer version of znotes may be required.")
+        case .invalidLanguage(let l):
+            return LMessage("«\(l)» — не код языка (например de или pt-BR).", "“\(l)” is not a language code (e.g. de or pt-BR).")
         case .invalidID(let id):
             return LMessage("Недопустимый id «\(id)»: нужны строчные латинские буквы и цифры через точку, например dev.znotes.uppercase.",
                             "Invalid id “\(id)”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.")
@@ -179,6 +211,12 @@ public enum PluginError: Error, Equatable, Sendable {
             return LMessage("Настройка «\(k)»: ключи с «\(PluginManifest.hostSettingPrefix)» зарезервированы для znotes.",
                             "Setting “\(k)”: keys starting with “\(PluginManifest.hostSettingPrefix)” are reserved for znotes.")
         case .libraryMissing(let l): return LMessage("Библиотеки \(l) нет в папке плагина.", "The plugin folder has no \(l).")
+        case .stringsMissing: return LMessage("В папке нет strings.json.", "The folder has no strings.json.")
+        case .stringsInvalid(let e): return LMessage("strings.json не читается: \(e)", "strings.json is invalid: \(e)")
+        case .unknownStringsFormat(let f):
+            return LMessage("Формат strings.json \(f) неизвестен. Возможно, нужна более новая версия znotes.",
+                            "The strings.json format \(f) is unknown. A newer version of znotes may be required.")
+        case .fileTooLarge(let f): return LMessage("Файл \(f) слишком большой.", "The file \(f) is too large.")
         case .symlinkInPlugin(let p):
             return LMessage("В папке плагина есть символическая ссылка (\(p)); такие плагины не устанавливаются.",
                             "The plugin folder contains a symbolic link (\(p)); such plugins are not installed.")
@@ -218,6 +256,7 @@ public enum ManifestValidator {
         guard m.id.count <= 128, matches(m.id, "^[a-z0-9]+(\\.[a-z0-9-]+)+$") else { throw PluginError.invalidID(m.id) }
         let semver = "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
         guard m.version.count <= 64, matches(m.version, semver) else { throw PluginError.invalidVersion(m.version) }
+        if m.language != nil { return }
         guard m.library.count <= 255, matches(m.library, "^[A-Za-z0-9._-]+\\.dylib$"), !m.library.hasPrefix(".") else {
             throw PluginError.invalidLibraryName(m.library)
         }
@@ -242,9 +281,7 @@ public enum ManifestValidator {
 
     static func describe(_ e: Error) -> String {
         switch e {
-        case DecodingError.typeMismatch(_, let c), DecodingError.valueNotFound(_, let c), DecodingError.dataCorrupted(let c):
-            let path = c.codingPath.map(\.stringValue).joined(separator: ".")
-            return path.isEmpty ? c.debugDescription : "\(path): \(c.debugDescription)"
+        case let e as DecodingError: return e.place
         default: return e.localizedDescription
         }
     }

@@ -2,6 +2,7 @@
 """Checks the texts of the interface: every one must go through `L`, `LPlural` or `LMessage` (docs/localization.md).
 
   l10n.py check          what `make test` and CI run
+  l10n.py pseudo DIR     makes a language plugin for tests in DIR: every text is the English one, marked and 40% longer
 
 Fails when a call cannot be read, a Russian or English text is empty, the values in the two texts differ, a form of
 a number is missing, one English text has two Russian ones without a context, or a text bypasses these calls.
@@ -12,6 +13,7 @@ Exit code: 0 clean, 1 problems found.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from collections import defaultdict
@@ -435,13 +437,18 @@ def read_exceptions(text: str) -> list[tuple[str, str]]:
     return out
 
 
-def check() -> int:
+def read_sources() -> Checker:
     checker = Checker(read_exceptions(EXCEPTIONS.read_text(encoding="utf-8")))
     for file in sorted((ROOT / "Sources").rglob("*.swift")):
         path = file.relative_to(ROOT).as_posix()
         if not path.startswith(SKIPPED):
             checker.file(path, file.read_text(encoding="utf-8"))
     checker.finish()
+    return checker
+
+
+def check() -> int:
+    checker = read_sources()
     for p in checker.problems:
         print(f"l10n: {p}", file=sys.stderr)
     if checker.problems:
@@ -451,8 +458,35 @@ def check() -> int:
     return 0
 
 
+def marked(text: str) -> str:
+    return "⟦" + text + "~" * (len(PLACEHOLDER.sub("", text)) * 2 // 5 + 1) + "⟧"
+
+
+def pseudo(labels: list[Label]) -> dict:
+    """strings.json where a text that did not come from it is seen at once: it has no mark."""
+    strings = {}
+    for label in labels:
+        if isinstance(label.en, dict):
+            strings[label.key] = {"ru": label.ru, "forms": {c: marked(t) for c, t in label.en.items()}}
+        else:
+            strings[label.key] = {"ru": label.ru, "text": marked(label.en)}
+    return {"format": 1, "strings": {"znotes": dict(sorted(strings.items()))}}
+
+
+def write_pseudo(folder: Path) -> int:
+    folder.mkdir(parents=True, exist_ok=True)
+    # The forms of a number are the English ones.
+    manifest = {"type": "language", "language": "en-XA", "name": marked("Pseudo"), "version": "1.0.0"}
+    for name, content in (("plugin.json", manifest), ("strings.json", pseudo(read_sources().labels))):
+        (folder / name).write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["check"])
-    parser.parse_args()
-    sys.exit(check())
+    parser.add_argument("command", choices=["check", "pseudo"])
+    parser.add_argument("folder", nargs="?", type=Path)
+    args = parser.parse_args()
+    if (args.command == "pseudo") != (args.folder is not None):
+        parser.error("pseudo needs a folder, check takes none")
+    sys.exit(write_pseudo(args.folder) if args.command == "pseudo" else check())

@@ -101,9 +101,56 @@ final class L10nTests: XCTestCase {
         XCTAssertEqual(L("Потеря \(1)", "Lost \(1)"), "Lost 1")
         XCTAssertEqual(L("Лишнее \(1)", "Extra \(1)"), "Extra 1")
         XCTAssertEqual(L("Формы", "Forms"), "Forms")
-        XCTAssertEqual(files(1), "1 file", "no form for one")
-        XCTAssertEqual(files(3), "3 Dateien")
+        XCTAssertEqual([1, 3].map(files), ["1 file", "3 files"], "no form for one: never half in each language")
+        XCTAssertEqual(L10n.catalog?.untranslatedCount, 5)
         XCTAssertEqual(L("Хорошо", "Good"), "Gut")
+    }
+
+    // MARK: strings.json
+
+    private func read(_ json: String, _ language: String = "de") throws -> L10nCatalog {
+        try L10nCatalog(language: LanguageTag(language)!, strings: Data(json.utf8))
+    }
+
+    func testFileOfALanguagePlugin() throws {
+        let catalog = try read("""
+        {"format": 1, "later": true, "strings": {
+          "znotes": {
+            "Save": {"ru": "Сохранить", "text": "Sichern"}, "Number": 5, "Empty": {}, "Wrong": {"text": 7}, "New": {"text": ""},
+            "{0} files": {"ru": {"one": "{0} файл"}, "forms": {"one": "{0} Datei", "other": "{0} Dateien", "dozen": "?"}}},
+          "dev.znotes.x": {"Split": {"text": "Geteilt"}, "Lost {0}": {"text": "Verloren"}, "Forms": {"forms": {"other": "x"}}}}}
+        """)
+        XCTAssertEqual(catalog.entries["Save"], .text("Sichern"))
+        XCTAssertEqual(catalog.entries["{0} files"], .forms([.one: "{0} Datei", .other: "{0} Dateien"]))
+        XCTAssertEqual(["Number", "Empty", "Wrong"].map { catalog.entries[$0] }, [.unreadable, .unreadable, .unreadable])
+        XCTAssertEqual(catalog.untranslatedCount, 6)
+        XCTAssertEqual(catalog.text(plugin: "dev.znotes.x", "Split"), "Geteilt")
+        for key in ["Lost {0}", "Forms", "Nope"] { XCTAssertNil(catalog.text(plugin: "dev.znotes.x", key), key) }
+        XCTAssertNil(catalog.text(plugin: "dev.znotes.y", "Split"))
+    }
+
+    func testDamagedFile() {
+        for json in ["", "{", "[]", #"{"strings": {}}"#, #"{"format": 1}"#, #"{"format": 1, "strings": {"znotes": 5}}"#] {
+            XCTAssertThrowsError(try read(json), json) {
+                guard case L10nCatalog.FileError.invalid(let why) = $0 else { return XCTFail("\($0)") }
+                XCTAssertFalse(why.isEmpty)
+            }
+        }
+        XCTAssertThrowsError(try read(#"{"format": 2, "strings": 7}"#)) { XCTAssertEqual($0 as? L10nCatalog.FileError, .unknownFormat(2)) }
+    }
+
+    /// Forms that whole numbers never use are not asked for; every other one is.
+    func testFormsALanguageNeeds() {
+        for (code, needed) in ["de": "one other", "ru": "few many one", "pl": "few many one", "es": "many one other", "ja": "other",
+                               "ar": "few many one other two zero"] {
+            XCTAssertEqual(PluralCategory.ofWholeNumbers(LanguageTag(code)!).map(\.rawValue).sorted().joined(separator: " "), needed, code)
+        }
+        let forms: [PluralCategory: String] = [.one: "{0} plik", .few: "{0} pliki", .many: "{0} plików"]
+        let polish = L10nCatalog(language: LanguageTag("pl")!, entries: ["{0} files": .forms(forms)])
+        XCTAssertEqual(polish.untranslatedCount, 0)
+        L10n.language = polish.language
+        L10n.catalog = polish
+        XCTAssertEqual([1, 2, 5].map(files), ["1 plik", "2 pliki", "5 plików"])
     }
 
     // MARK: Stored messages

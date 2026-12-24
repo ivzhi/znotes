@@ -1,21 +1,5 @@
 import Foundation
 
-/// Texts of a language that is not in the code, by key: the English template, or `@context:` and the English template.
-public struct L10nCatalog: Sendable {
-    public enum Entry: Equatable, Sendable {
-        case text(String)
-        case forms([PluralCategory: String])
-    }
-
-    public var language: LanguageTag
-    public var entries: [String: Entry]
-
-    public init(language: LanguageTag, entries: [String: Entry]) {
-        self.language = language
-        self.entries = entries
-    }
-}
-
 /// The language of the interface. Russian and English are in the code, in the calls of `L`; the texts of other languages
 /// come from a catalog. A text that has no translation is shown in English.
 public enum L10n {
@@ -48,17 +32,16 @@ public enum L10n {
     /// The text of the catalog, or nil when it cannot be shown; the reason goes to the log.
     static func translation(_ key: String, values: [String], plural: PluralCategory? = nil, in language: LanguageTag) -> String? {
         guard let catalog, catalog.language == language else { return nil }
+        guard let entry = catalog.entries[key] else { return miss(key, "no translation") }
+        if let problem = catalog.problem(entry, key: key) { return miss(key, problem) }
         let template: String
-        switch (catalog.entries[key], plural) {
-        case (.text(let text)?, nil): template = text
-        case (.forms(let forms)?, let category?):
-            guard let form = forms[category] else { return miss(key, "no form “\(category.rawValue)”") }
+        switch (entry, plural) {
+        case (.text(let text), nil): template = text
+        case (.forms(let forms), let category?):
+            guard let form = forms[category] ?? forms[.other] else { return miss(key, "no form “\(category.rawValue)”") }
             template = form
-        case (nil, _): return miss(key, "no translation")
         default: return miss(key, plural == nil ? "forms instead of a text" : "a text instead of forms")
         }
-        guard !template.isEmpty else { return miss(key, "the translation is empty") }
-        guard LTemplate.placeholders(template) == Set(values.indices) else { return miss(key, "other placeholders") }
         return LTemplate.fill(template, values)
     }
 
