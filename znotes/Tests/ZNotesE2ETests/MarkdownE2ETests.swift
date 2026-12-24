@@ -238,12 +238,14 @@ final class MarkdownE2ETests: XCTestCase {
         let blocks = code.map { "```\($0.key)\n\($0.value)\n```" }.joined(separator: "\n\n")
         try launch([open(try file("code.md", blocks)), command("mode-split"), until("document.querySelectorAll('pre').length", "9"),
                     until("[...document.querySelectorAll('pre')].filter(p => p.querySelector('[class^=hljs-]')).length", "8"),
-                    open(try file("a.md", text)), until("document.querySelectorAll('table').length", "1"), eval("""
+                    open(try file("a.md", text)), until("document.querySelectorAll('table').length", "1"),
+                    // The image is looked for on the disk; its frame comes later than the text.
+                    until("document.querySelectorAll('.img').length", "1"), eval("""
                     (() => { const q = (s) => document.querySelectorAll(s).length;
                       return [q('h1'), q('h2'), q('ul ul ol'), q('del'), q('td[align=center] strong'), q('input:checked'),
                               q('input:not(:checked)'), q('input:not(:disabled)'), q('blockquote blockquote'), q('kbd'), q('.img')] })()
                     """, "counts"), eval("document.querySelector('pre').textContent", "yaml")])
-        XCTAssertEqual(try value("counts"), "[1,1,1,1,1,1,1,0,1,1,1]")
+        XCTAssertEqual(try value("counts"), "[1,1,1,1,1,1,1,2,1,1,1]")
         XCTAssertTrue(try value("yaml").contains("title: Reference"))
     }
 
@@ -292,9 +294,9 @@ final class MarkdownE2ETests: XCTestCase {
                     eval("[document.body.textContent.includes('text of the form'), getComputedStyle(document.body).display].join()", "form"),
                     pause(700), md("s")])
         let tags = Set(try value("tags").trimmingCharacters(in: ["\""]).split(separator: " ").map(String.init))
-        XCTAssertEqual(tags, ["a", "b", "code", "details", "div", "p", "span", "strong", "sub", "summary"])
+        XCTAssertEqual(tags, ["a", "b", "button", "code", "details", "div", "p", "span", "strong", "sub", "summary"])
         let attributes = Set(try value("attributes").trimmingCharacters(in: ["\""]).split(separator: " ").map(String.init))
-        XCTAssertEqual(attributes.subtracting(["aria-label", "class", "data-l", "data-n", "data-open", "href", "open", "role"]), [])
+        XCTAssertEqual(attributes.subtracting(["aria-label", "class", "data-l", "data-n", "data-open", "href", "open", "role", "tabindex", "type"]), [])
         XCTAssertEqual(try value("title"), "\"\"")
         XCTAssertEqual(try value("last"), "\"after unclosed\"", "an unclosed tag ends with its block")
         XCTAssertEqual(try value("form"), "\"true,block\"")
@@ -603,6 +605,268 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(Double(try value("page")) ?? -1, Double(source), accuracy: 1)
     }
 
+    // MARK: Images
+
+    private func png(_ name: String, _ width: Int, _ height: Int, noise: Bool = false) throws -> Data {
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+                                                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        if noise, let pixels = rep.bitmapData { arc4random_buf(pixels, rep.bytesPerRow * height) }
+        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        if !name.isEmpty {
+            let url = root.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url)
+        }
+        return data
+    }
+
+    /// Images on the page: natural size → size on the page. And the frames instead of images.
+    private let shown = "[...document.querySelectorAll('.pic img')].map(i => { const r = i.getBoundingClientRect(); return `${i.alt} ${i.naturalWidth}x${i.naturalHeight} ${Math.round(r.width)}x${Math.round(r.height)}` }).join()"
+    private let frames = "[...document.querySelectorAll('.img')].map(f => [...f.children].map(c => c.textContent).join('|')).join()"
+
+    // AC-S4, FR-S12, FR-S13, 35: paths from the folder of the file; what cannot be shown is a frame with the text and the path.
+    func testLocalImages() throws {
+        let folder = "Мои заметки/"
+        _ = try png(folder + "img/a.png", 200, 100)
+        _ = try png("b c.jpg", 60, 30)
+        _ = try png(folder + "wide.png", 3000, 300)
+        _ = try file(folder + "схема.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40'><rect width='80' height='40'/></svg>")
+        _ = try file(folder + "text.png", "not an image")
+        let pipe = path(folder + "pipe.png"), large = path(folder + "large.png")
+        XCTAssertEqual(mkfifo(pipe, 0o600), 0)
+        try png("", 10, 10).write(to: URL(fileURLWithPath: large))
+        XCTAssertEqual(truncate(large, 50 * 1024 * 1024 + 1), 0)
+        let text = """
+        ![a](img/a.png) ![b](../b%20c.jpg) ![c](схема.svg) ![d](<\(path("b c.jpg"))>)
+
+        ![wide](wide.png)
+
+        <img alt="half" src="img/a.png" width="100"> <img alt="larger" src="img/a.png" width="900" height="900"> [![link](img/a.png)](https://a.example)
+
+        ![none](img/none.png) ![zero](/dev/zero) ![pipe](pipe.png) ![large](large.png) ![folder](img) ![text](text.png) ![other](file:///a.png)
+        """
+        try launch([open(try file(folder + "a.md", text)), command("mode-split"), until("document.querySelectorAll('.pic img').length", "8"),
+                    until("document.querySelectorAll('.img').length", "7"), eval(shown, "shown"), eval(frames, "frames"),
+                    eval("document.documentElement.scrollWidth <= innerWidth", "fits"),
+                    // Typing next to an image does not load it again.
+                    eval("(globalThis.old = document.querySelector('.pic img'), 1)", "x"), ["op": "type", "text": "typed "],
+                    until("document.body.textContent", "typed"), eval("document.querySelector('.pic img') === old", "same"),
+                    ["op": "delete-file", "path": path(folder + "img/a.png")], command("refresh"),
+                    until("document.querySelectorAll('.img').length", "11"), eval(frames, "deleted")])
+        let images = try value("shown").trimmingCharacters(in: ["\""]).components(separatedBy: ",")
+        for want in ["a 200x100 200x100", "b 60x30 60x30", "c 80x40 80x40", "d 60x30 60x30", "half 200x100 100x50", "larger 200x100 200x100",
+                     "link 200x100 200x100"] {
+            XCTAssertTrue(images.contains(want), "\(want) in \(images)")
+        }
+        XCTAssertTrue(images.contains { $0.hasPrefix("wide 3000x300") })
+        XCTAssertEqual(try value("fits"), "true")
+        XCTAssertEqual(try value("frames"),
+                       "\"none|img/none.png,zero|/dev/zero,pipe|pipe.png,large|large.png,folder|img,text|text.png,other|file:///a.png\"")
+        XCTAssertEqual(try value("same"), "true")
+        XCTAssertTrue(try value("deleted").hasPrefix("\"a|img/a.png,"))
+    }
+
+    // AC-S5, FR-S14: a tab without a file asks to save it; then paths count from the folder of the file, wherever it is saved.
+    func testImagesOfAnUnnamedTab() throws {
+        _ = try png("img/a.png", 200, 100)
+        try FileManager.default.createDirectory(atPath: path("other"), withIntermediateDirectories: true)
+        try launch([["op": "new"], ["op": "attachPlugin", "name": id], command("mode-split"),
+                    ["op": "type", "text": "![x](img/a.png) [y](a.md)"], until(frames, "x|Сохраните файл, чтобы увидеть картинку"),
+                    eval("document.querySelector('a').click()", "x"), until("document.querySelector('#note')?.textContent", "Сохраните файл"),
+                    ["op": "save-as", "path": path("a.md")], until(shown, "x 200x100"), md("saved"),
+                    ["op": "save-as", "path": path("other/a.md")], until(frames, "x|img/a.png"),
+                    ["op": "save-as", "path": path("b.md")], until(shown, "x 200x100")])
+        XCTAssertEqual(try json("saved.md")["mode"] as? String, "split")
+    }
+
+    // AC-S6, NFR-4, 33: nothing goes to the web before "Load"; then all images of this tab are shown, and only of this one. The
+    // permission outlives the web view, but not the tab: ⌘⇧T and a restart ask again.
+    func testImagesFromTheWeb() throws {
+        let server = try CountingServer(answer: png("", 200, 100)), secure = try CountingServer()
+        let u = "http://127.0.0.1:\(server.port)", s = "https://127.0.0.1:\(secure.port)"
+        let a = try file("a.md", "![one](\(u)/1.png)\n\n[![two](\(u)/2.png)](https://a.example)\n\n<img alt=three src=\"\(s)/3.png\">\n\nfile a")
+        let b = try file("b.md", "![b](\(u)/b.png)\n\nfile b"), others = try (0..<4).map { try file("\($0).md", "file \($0)") }
+        let count = "document.querySelectorAll('.img button').length"
+        try launch([open(b), command("mode-split"), until(count, "1"), open(a), until(count, "3"), eval(frames, "frames"), pause(500),
+                    ["op": "mark", "path": path("load")], eval("setTimeout(() => document.querySelectorAll('.img button')[1].click(), 50)", "x"),
+                    until(shown, "one 200x100"), until(shown, "two 200x100"), until(frames, "three|"), eval(count, "left"), md("loaded")]
+            // The web view of the tab is made again.
+            + others.flatMap { [open($0), until("document.body.textContent", "file")] }
+            + [["op": "select-tab", "index": 1], until(shown, "two 200x100"),
+               ["op": "select-tab", "index": 0], until("document.body.textContent", "file b"), eval(count, "other tab"),
+               ["op": "select-tab", "index": 1], until(shown, "one 200x100"), pause(300),
+               ["op": "action", "name": "closeTab:"], pause(200), ["op": "mark", "path": path("closed")],
+               ["op": "action", "name": "reopenClosedTab:"], until("document.body.textContent", "file a"), until(count, "3"), pause(500)])
+        XCTAssertEqual(try value("frames"), "\"one|\(u)/1.png|Загрузить,two|\(u)/2.png|Загрузить,three|\(s)/3.png|Загрузить\"")
+        XCTAssertEqual(try value("left"), "0")
+        XCTAssertEqual(try json("loaded.md")["opened"] as? [String], [], "the button in a link is not the link")
+        XCTAssertEqual(try value("other tab"), "1")
+        try launch([until("document.body.textContent", "file a"), until(count, "3"), pause(500)])
+
+        let times = server.times + secure.times
+        let load = try XCTUnwrap(Double(String(contentsOfFile: path("load"), encoding: .utf8)))
+        let closed = try XCTUnwrap(Double(String(contentsOfFile: path("closed"), encoding: .utf8)))
+        XCTAssertGreaterThanOrEqual(server.stop(), 2)
+        XCTAssertGreaterThan(secure.stop(), 0, "https is allowed too; nobody trusts this server, so there is no image")
+        XCTAssertEqual(times.filter { $0 < load || $0 > closed }, [], "requests without the permission")
+    }
+
+    // FR-S11, 32: images that come later move neither side, whichever leads.
+    func testScrollingTogetherWithImages() throws {
+        let server = try CountingServer(answer: png("", 100, 300), delay: 0.02)
+        for i in 0..<10 { _ = try png("img/\(i).png", 100, 150 + 40 * i) }
+        let text = (0..<60).map { n in
+            "## Section \(n)\n\n![local](img/\(n % 10).png)\n\ntext\n\n![web](http://127.0.0.1:\(server.port)/\(n).png)\n\n"
+                + String(repeating: "word\n", count: 20) + "\n"
+        }.joined()
+        let a = try file("a.md", text)
+        let loaded = { (n: Int) in self.until("document.querySelectorAll('.pic img').length", "\(n)", timeout: 30) }
+        let top = { (n: Int) in "Math.round(\(self.heading(n)).getBoundingClientRect().top)" }
+        // The source leads.
+        try launch([open(a), command("mode-split"), until("document.querySelectorAll('h2').length", "60"), scrollSource(text, 40), onTop(40),
+                    loaded(60), onTop(40), command("load-images"), onTop(40), loaded(120), pause(300), onTop(40), sourceShows(40), md("source"),
+                    // The page leads: to a pixel, also when files are read again.
+                    scrollPage(20), sourceShows(20), eval("(scrollBy(0, 30), scrollY)", "x"), pause(300), md("before"), eval(top(20), "top-0"),
+                    ["op": "delete-file", "path": path("img/3.png")], command("refresh"),
+                    until("document.querySelectorAll('.img').length", "6"), pause(300), eval(top(20), "top-1"), md("after")])
+        XCTAssertEqual(try json("source.md")["leader"] as? String, "Source")
+        XCTAssertEqual(try json("after.md")["leader"] as? String, "Page")
+        for s in ["top-0", "top-1"] { XCTAssertEqual(try XCTUnwrap(Double(value(s))), -30, accuracy: 1, s) }
+        XCTAssertEqual(try json("after.md")["first"] as? String, try json("before.md")["first"] as? String)
+        // The page leads when "Load" is pressed.
+        try launch([until("document.querySelectorAll('h2').length", "60"), loaded(54), scrollPage(30), sourceShows(30), command("load-images"),
+                    loaded(114), pause(300), onTop(30), sourceShows(30)])
+        _ = server.stop()
+    }
+
+    // 35: the tab goes away while its images are still being read or loaded.
+    func testClosingATabWhileImagesLoad() throws {
+        let server = try CountingServer(answer: png("", 100, 100), delay: 5)
+        let noise = try png("", 2000, 2000, noise: true) // 16 MB
+        try FileManager.default.createDirectory(atPath: path("img"), withIntermediateDirectories: true)
+        for i in 0..<20 { try noise.write(to: root.appendingPathComponent("img/\(i).png")) }
+        let local = (0..<20).map { "![](img/\($0).png)" }.joined(separator: "\n\n")
+        let web = (0..<20).map { "![](http://127.0.0.1:\(server.port)/\($0).png)" }.joined(separator: "\n\n")
+        let a = try file("a.md", "# local\n\n" + local), b = try file("b.md", "# web\n\n" + web)
+        let close: [String: Any] = ["op": "action", "name": "closeTab:"]
+        try launch([open(try file("c.md", "last")), command("mode-split"),
+                    open(a), until("document.querySelectorAll('h1').length", "1"), close,
+                    open(a), command("refresh"), command("refresh"), close,
+                    open(b), until("document.querySelectorAll('.img button').length", "20"), command("load-images"),
+                    until("document.querySelectorAll('h1').length", "1"), eval("document.querySelectorAll('.pic img, .img').length", "ready"), close,
+                    open(a), until("document.querySelectorAll('h1').length", "1"), ["op": "disablePlugin", "name": id], pause(1000),
+                    ["op": "enablePlugin", "name": id], close, until("document.body.textContent", "last"), ui("s")])
+        XCTAssertEqual(try value("ready"), "0", "closed in the middle")
+        XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
+        _ = server.stop()
+    }
+
+    // The page is made again while the images of the old one are still being read: they do not take the places of others.
+    func testImagesReadForAPageThatIsGone() throws {
+        for (name, width) in [("a", 10), ("b", 20), ("new", 30)] { _ = try png(name + ".png", width, 5) }
+        let a = try file("a.md", "![a](a.png)\n\n![b](b.png)\n")
+        try launch([command("test-hold-images"), open(a), command("mode-split"), state("\"held\":2"),
+                    ["op": "select", "range": [0, 0]], ["op": "type", "text": "![new](new.png)\n\n"], state("\"held\":3"),
+                    command("load-images"), state("\"held\":6"), eval(shown, "held"), command("test-release-images"),
+                    until("document.querySelectorAll('.pic img').length", "3"), eval(shown, "shown")])
+        XCTAssertEqual(try value("held"), "\"\"")
+        XCTAssertEqual(try value("shown"), "\"new 30x5 30x5,a 10x5 10x5,b 20x5 20x5\"")
+    }
+
+    // MARK: Links and check boxes
+
+    // AC-S8, FR-S15: every kind of link.
+    func testLinks() throws {
+        let text = longDocument()
+        try FileManager.default.createDirectory(atPath: path("Tool.app/Contents"), withIntermediateDirectories: true)
+        _ = try file("notes.txt", "x")
+        let other = try file("другой.md", text)
+        let links = ["https://a.example/x", "mailto:a@b.c", "Tool.app", "notes.txt", "javascript:alert(1)", "x-other:y", "none.md", "#none",
+                     "#section-200", "%D0%B4%D1%80%D1%83%D0%B3%D0%BE%D0%B9.md#section-120", "другой.md#nothing", "a.md#section-30"]
+        let a = try file("a.md", links.enumerated().map { "[l\($0.offset)](<\($0.element)>)" }.joined(separator: " ") + "\n\n" + text)
+        let click = { (n: Int) in self.eval("[...document.querySelectorAll('a')].find(a => a.textContent === 'l\(n)')?.click()", "x") }
+        let note = { (want: String) in self.until("document.querySelector('#note')?.textContent", want) }
+        try launch([open(a), command("mode-split"), until("document.querySelectorAll('h2').length", "250")] + (0..<6).map(click)
+            + [pause(300), md("opened"), ui("opened"), click(6), note("Файл не найден: none.md"), click(7), note("Раздел не найден: none"),
+               click(8), sourceShows(200), onTop(200),
+               // Opens a tab at the heading; the tab is there already the second time.
+               click(9), sourceShows(120), until("document.querySelectorAll('a').length", "0"), onTop(120), ui("other"),
+               ["op": "select-tab", "index": 0], until("document.querySelectorAll('a').length > 5", "true"), click(10), note("Раздел не найден: nothing"),
+               ["op": "select-tab", "index": 0], until("document.querySelectorAll('a').length > 5", "true"), click(11), sourceShows(30), onTop(30),
+               // Without the synchronized scrolling both sides go to the heading too.
+               ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": false}"], click(8), sourceShows(200), onTop(200),
+               // The other tab shows only its source: the message is above the text.
+               ["op": "select-tab", "index": 1], command("mode-source"), ["op": "select-tab", "index": 0],
+               until("document.querySelectorAll('a').length > 5", "true"), click(10), pause(500), ui("above"), pause(5000), ui("later")])
+        XCTAssertEqual(try json("opened.md")["opened"] as? [String],
+                       ["https://a.example/x", "mailto:a@b.c", "reveal \(path("Tool.app"))", "reveal \(path("notes.txt"))"])
+        XCTAssertEqual(try json("other.ui")["text"] as? String, try String(contentsOf: other, encoding: .utf8))
+        let titles = { (s: String) in try XCTUnwrap(self.json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String } }
+        XCTAssertEqual(try titles("above"), ["Исходник", "Сплит", "Раздел не найден: nothing"])
+        XCTAssertEqual(try titles("later"), ["Исходник", "Сплит"])
+    }
+
+    // The heading of a link is forgotten if its file cannot be opened: later the file may be opened by hand.
+    func testLinkToAFileThatCannotBeRead() throws {
+        let locked = try file("b.md", longDocument())
+        XCTAssertEqual(chmod(locked.path, 0), 0)
+        try launch([open(try file("a.md", "[b](b.md#section-120)")), command("mode-split"), until("document.querySelectorAll('a').length", "1"),
+                    eval("document.querySelector('a').click()", "x"), pause(500), md("after"), ui("after")])
+        XCTAssertEqual(try json("after.md")["goal"] as? Bool, false)
+        XCTAssertEqual(try json("after.ui")["text"] as? String, "[b](b.md#section-120)")
+    }
+
+    // FR-S7, 18, 34: a click changes one character and nothing else; ⌘Z, pressed while the preview has the focus, takes it back.
+    func testCheckBoxes() throws {
+        let filler = (0..<100).map { "paragraph \($0)\n\n" }.joined()
+        let list = "- [ ] первый 😀\n- [X] second\n\n> 1. * [ ] deep\n\n<zn-check at=\"0 3\"></zn-check> forged\n\n"
+        let text = filler + list + filler
+        let boxes = "[...document.querySelectorAll('input')]", states = boxes + ".map(b => Number(b.checked)).join('')"
+        let click = { (n: Int) in self.eval("\(boxes)[\(n)].click()", "x") }
+        let caret = (text as NSString).range(of: "paragraph 98").location
+        try launch([open(try file("a.md", text.replacingOccurrences(of: "\n", with: "\r\n"))), command("mode-split"), until(states, "0100"), ["op": "select", "range": [caret, 4]],
+                    ["op": "scroll-text", "range": [(text as NSString).range(of: "- [ ]").location, 0]],
+                    until("\(boxes)[0].getBoundingClientRect().top < 100", "true"), pause(300), command("focus-render"), ui("0"), eval("scrollY", "y0"),
+                    click(0), until(states, "1100"), ui("1"), eval("scrollY", "y1"),
+                    ["op": "press", "name": "cmd+z"], until(states, "0100"), ui("2"),
+                    // Three at once: the page is older than the text for the last ones.
+                    click(0), click(1), click(2), until(states, "1010"), ui("3"), click(3), pause(300), ui("4")])
+        func changed(_ s: String) throws -> [String] {
+            let new = try XCTUnwrap(json(s + ".ui")["text"] as? String)
+            XCTAssertEqual(new.utf16.count, text.utf16.count)
+            return zip(text.components(separatedBy: "\n"), new.components(separatedBy: "\n")).filter { $0 != $1 }.map(\.1)
+        }
+        XCTAssertEqual(try changed("1"), ["- [x] первый 😀"])
+        XCTAssertEqual(try changed("2"), [])
+        XCTAssertEqual(try changed("3"), ["- [x] первый 😀", "- [ ] second", "> 1. * [x] deep"])
+        XCTAssertEqual(try changed("4"), try changed("3"), "a tag of the author is not a check box")
+        for s in ["0", "1"] {
+            XCTAssertTrue((try json(s + ".ui")["focus"] as? String ?? "").contains("WKWebView"))
+            XCTAssertEqual(try json(s + ".ui")["selection"] as? [Int], [caret, 4])
+        }
+        XCTAssertEqual(try json("1.ui")["visibleRange"] as? [Int], try json("0.ui")["visibleRange"] as? [Int])
+        XCTAssertEqual(try value("y1"), try value("y0"))
+        XCTAssertEqual(try json("2.ui")["canUndo"] as? Bool, false, "it was one step")
+    }
+
+    // 36: links, check boxes and "Load" with real key presses.
+    func testKeyboardInThePreview() throws {
+        let server = try CountingServer(answer: png("", 200, 100))
+        let text = "[link](https://a.example)\n\n- [ ] item\n\n![web](http://127.0.0.1:\(server.port)/1.png)\n"
+        let press = { (key: String) -> [String: Any] in ["op": "press", "name": key] }
+        let active = { (want: String) in self.until("document.activeElement.localName", want) }
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('button').length", "1"),
+                    command("focus-render"), press("tab"), active("a"), press("return"), pause(200), md("link"),
+                    press("tab"), active("input"), press("space"), until("document.querySelector('input').checked", "true"), active("input"),
+                    press("space"), until("document.querySelector('input').checked", "false"),
+                    press("tab"), active("button"), press("space"), until(shown, "web 200x100"), pause(200), ui("loaded"),
+                    press("tab"), active("a")])
+        XCTAssertEqual(try json("link.md")["opened"] as? [String], ["https://a.example"])
+        XCTAssertEqual(try json("loaded.ui")["text"] as? String, text)
+        XCTAssertTrue((try json("loaded.ui")["focus"] as? String ?? "").contains("WKWebView"), "the page was made again and has the keyboard")
+        _ = server.stop()
+    }
+
     // MARK: Failures
 
     // FR-S4, 17: the web process dies, the parser panics: a message, a button, and the button brings the page back.
@@ -693,7 +957,7 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(try json("split.md")["mode"] as? String, "split")
         XCTAssertEqual(try json("source.md")["mode"] as? String, "source")
         let titles = self.titles(try XCTUnwrap(json("split.ui")["menu"] as? [[String: Any]]))
-        for t in ["Исходник", "Сплит", "Следующий режим", "Обновить рендер", "Остановить обновление рендера", "Перейти в рендер"] {
+        for t in ["Исходник", "Сплит", "Следующий режим", "Обновить рендер", "Остановить обновление рендера", "Загрузить картинки", "Перейти в рендер"] {
             XCTAssertTrue(titles.contains(t), t)
         }
         let stopped = try json("stopped.md")
@@ -834,14 +1098,18 @@ final class MarkdownE2ETests: XCTestCase {
     }
 }
 
-/// Counts connections to a local port.
+/// Counts connections to a local port. With `answer`: a web server that has this PNG at every address.
 private final class CountingServer {
     let port: UInt16
     private let socket: Int32
-    private var count = 0
+    private var accepted: [Double] = []
+    private let lock = NSLock()
     private let done = DispatchSemaphore(value: 0)
 
-    init() throws {
+    /// When the connections came (Unix time).
+    var times: [Double] { lock.withLock { accepted } }
+
+    init(answer: Data? = nil, delay: Double = 0) throws {
         socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
@@ -857,8 +1125,19 @@ private final class CountingServer {
             while true {
                 let c = accept(socket, nil, nil)
                 if c < 0 { break }
-                count += 1
-                close(c)
+                lock.withLock { accepted.append(Date().timeIntervalSince1970) }
+                guard let answer else { close(c); continue }
+                Thread.detachNewThread {
+                    var on: Int32 = 1
+                    setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+                    var request = [UInt8](repeating: 0, count: 8192)
+                    _ = recv(c, &request, request.count, 0)
+                    Thread.sleep(forTimeInterval: delay)
+                    let head = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: \(answer.count)\r\nConnection: close\r\n\r\n"
+                    let all = Data(head.utf8) + answer
+                    _ = all.withUnsafeBytes { send(c, $0.baseAddress, $0.count, 0) }
+                    close(c)
+                }
             }
             done.signal()
         }
@@ -868,6 +1147,6 @@ private final class CountingServer {
         shutdown(socket, SHUT_RDWR)
         close(socket)
         _ = done.wait(timeout: .now() + 2)
-        return count
+        return times.count
     }
 }

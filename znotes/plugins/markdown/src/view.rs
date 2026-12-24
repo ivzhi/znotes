@@ -3,6 +3,8 @@
 //! AppKit and WebKit call `Bridge` directly, past the host. A panic there would end znotes, so every handler catches
 //! it, and none of them touches the plugin's state: they only put a `Msg` into the main queue.
 
+use crate::files::decode;
+use crate::images::Image;
 use crate::strings::{self, Text};
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -11,10 +13,12 @@ use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMark
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use znotes_plugin::Host;
 
 #[derive(Debug)]
@@ -28,22 +32,38 @@ pub enum Msg {
         result: Result<String, String>,
     },
     Script(String),
+    /// The page asks for a local image, with its path as in the document.
+    Image {
+        task: u64,
+        path: String,
+    },
     Refresh,
     Stop,
 }
 
 pub type Emit = Rc<dyn Fn(Msg)>;
 
-/// Tests: the next handler panics; the file behind `znotes-md://page/image`.
+/// Tests: the next handler panics.
 pub static PANIC_NEXT: AtomicBool = AtomicBool::new(false);
-pub static TEST_IMAGE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Numbers of image tasks are never used twice, by any web view: an image read for a page that is gone must not get into
+/// the next one.
+static LAST_TASK: AtomicU64 = AtomicU64::new(0);
 
 const SCHEME: &str = "znotes-md";
 const PAGE: &str = "znotes-md://page/";
+/// Then a number that changes when the file has to be read again, `?`, and the path.
+const IMAGE: &str = "znotes-md://page/image/";
+
+type Task = ProtocolObject<dyn WKURLSchemeTask>;
 
 struct Ivars {
     host: Host,
     emit: Emit,
+    /// Images from the web are allowed.
+    web_images: bool,
+    /// Images being read. A task WebKit has stopped must not be answered: that is an Objective-C exception.
+    tasks: RefCell<HashMap<u64, Retained<Task>>>,
 }
 
 impl Ivars {
@@ -121,43 +141,57 @@ define_class!(
     }
 
     unsafe impl WKURLSchemeHandler for Bridge {
-        /// Answers at once, so there is never a request to cancel.
+        /// The page is answered at once, an image when it has been read.
         #[unsafe(method(webView:startURLSchemeTask:))]
-        fn start(&self, _web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
+        fn start(&self, _web: &WKWebView, task: &Task) {
             self.ivars().guarded(|| {
-                let Some(url) = unsafe { task.request() }.URL() else { return };
-                let (mime, data) = match url.absoluteString().map(|u| u.to_string()).as_deref() {
-                    Some(PAGE) => ("text/html", include_bytes!("../assets/page.html").to_vec()),
-                    Some("znotes-md://page/page.css") => ("text/css", include_bytes!("../assets/page.css").to_vec()),
-                    Some("znotes-md://page/image") => {
-                        let path = TEST_IMAGE.lock().ok().and_then(|p| p.clone());
-                        ("image/png", path.and_then(|p| std::fs::read(p).ok()).unwrap_or_default())
+                let url = unsafe { task.request() }.URL().and_then(|u| u.absoluteString()).map(|u| u.to_string());
+                let url = url.unwrap_or_default();
+                if let Some((_, path)) = url.strip_prefix(IMAGE).and_then(|u| u.split_once('?')) {
+                    let id = LAST_TASK.fetch_add(1, Ordering::Relaxed) + 1;
+                    self.ivars().tasks.borrow_mut().insert(id, task.retain());
+                    (self.ivars().emit)(Msg::Image { task: id, path: decode(path) });
+                    return;
+                }
+                match url.as_str() {
+                    PAGE => {
+                        let web = if self.ivars().web_images { " http: https:" } else { "" };
+                        let page = include_str!("../assets/page.html").replace("{web}", web);
+                        answer(task, "text/html", page.as_bytes());
                     }
-                    _ => ("text/plain", Vec::new()),
-                };
-                unsafe {
-                    let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
-                        NSURLResponse::alloc(),
-                        &url,
-                        Some(&NSString::from_str(mime)),
-                        data.len() as isize,
-                        Some(ns_string!("utf-8")),
-                    );
-                    task.didReceiveResponse(&response);
-                    task.didReceiveData(&NSData::with_bytes(&data));
-                    task.didFinish();
+                    "znotes-md://page/page.css" => answer(task, "text/css", include_bytes!("../assets/page.css")),
+                    _ => answer(task, "text/plain", b""),
                 }
             });
         }
 
         #[unsafe(method(webView:stopURLSchemeTask:))]
-        fn stop_task(&self, _web: &WKWebView, _task: &ProtocolObject<dyn WKURLSchemeTask>) {}
+        fn stop_task(&self, _web: &WKWebView, task: &Task) {
+            self.ivars().guarded(|| self.ivars().tasks.borrow_mut().retain(|_, t| !std::ptr::eq(&**t, task)));
+        }
     }
 );
 
+/// Only for a task that WebKit has not stopped.
+fn answer(task: &Task, mime: &str, data: &[u8]) {
+    unsafe {
+        let Some(url) = task.request().URL() else { return };
+        let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
+            NSURLResponse::alloc(),
+            &url,
+            Some(&NSString::from_str(mime)),
+            data.len() as isize,
+            Some(ns_string!("utf-8")),
+        );
+        task.didReceiveResponse(&response);
+        task.didReceiveData(&NSData::with_bytes(data));
+        task.didFinish();
+    }
+}
+
 impl Bridge {
-    fn new(mtm: MainThreadMarker, host: Host, emit: Emit) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars { host, emit });
+    fn new(mtm: MainThreadMarker, host: Host, emit: Emit, web_images: bool) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars { host, emit, web_images, tasks: RefCell::default() });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -187,13 +221,15 @@ pub struct View {
     /// Target of the buttons, which do not retain it.
     _bridge: Retained<Bridge>,
     web: Option<Web>,
+    /// The page that was closed had the keyboard: the next one gets it.
+    refocus: bool,
     shown: Strip,
 }
 
 impl View {
     pub fn new(host: Host, container: &NSView, emit: Emit) -> Option<View> {
         let mtm = MainThreadMarker::new()?;
-        let bridge = Bridge::new(mtm, host, emit);
+        let bridge = Bridge::new(mtm, host, emit, false);
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
         let button = |title: &Text, action| {
             let target: &AnyObject = &bridge;
@@ -238,8 +274,9 @@ impl View {
         );
         root.addArrangedSubview(&strip);
         fill_width(&strip, &root);
+        let shown = Strip::default();
         let view =
-            View { host, mtm, root, strip, label, refresh, stop, _bridge: bridge, web: None, shown: Strip::default() };
+            View { host, mtm, root, strip, label, refresh, stop, _bridge: bridge, web: None, refocus: false, shown };
         view.move_to(container);
         Some(view)
     }
@@ -272,10 +309,10 @@ impl View {
     }
 
     /// Starts the web view. It stays hidden until `show_page`: an empty white page must not flash.
-    pub fn open_page(&mut self, title: &str, emit: Emit) {
+    pub fn open_page(&mut self, title: &str, web_images: bool, emit: Emit) {
         self.close_page();
         let mtm = self.mtm;
-        let bridge = Bridge::new(mtm, self.host, emit);
+        let bridge = Bridge::new(mtm, self.host, emit, web_images);
         let script = concat!(include_str!("../assets/highlight.min.js"), "\n", include_str!("../assets/page.js"));
         let web = unsafe {
             let world = WKContentWorld::worldWithName(ns_string!("znotes"), mtm);
@@ -320,14 +357,35 @@ impl View {
         self.web = Some(web);
     }
 
-    pub fn show_page(&self) {
-        if let Some(w) = &self.web {
-            w.web.setHidden(false);
+    pub fn show_page(&mut self) {
+        let Some(w) = &self.web else { return };
+        w.web.setHidden(false);
+        if std::mem::take(&mut self.refocus) {
+            // Unless the user has gone elsewhere meanwhile.
+            let nobody = w.web.window().is_some_and(|w| {
+                w.firstResponder().is_none_or(|r| std::ptr::addr_eq(&*r as *const NSResponder, &*w as *const NSWindow))
+            });
+            if nobody {
+                self.focus_page();
+            }
         }
+    }
+
+    /// `None`: there is nothing to show.
+    pub fn answer_image(&self, task: u64, image: Option<Image>) {
+        let Some(task) = self.web.as_ref().and_then(|w| w.bridge.ivars().tasks.borrow_mut().remove(&task)) else {
+            return;
+        };
+        let (mime, data) = image.unwrap_or(("image/png", Vec::new()));
+        answer(&task, mime, &data);
     }
 
     pub fn close_page(&mut self) {
         let Some(w) = self.web.take() else { return };
+        let focused = w.web.window().and_then(|w| w.firstResponder());
+        let focused = focused.as_ref().and_then(|r| r.downcast_ref::<NSView>());
+        self.refocus |= focused.is_some_and(|v| v.isDescendantOf(&w.web));
+        w.bridge.ivars().tasks.borrow_mut().clear();
         unsafe {
             w.web.setNavigationDelegate(None);
             w.web.configuration().userContentController().removeAllScriptMessageHandlers();
@@ -457,5 +515,25 @@ pub fn focus_text(container: &NSView) {
 pub fn open_link(url: &str) {
     if let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) {
         NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
+/// Opens a file in a tab of znotes. The host calls the plugin while it does that: not to be called from inside of it.
+pub fn open_file(path: &Path) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    if let (Some(delegate), Some(path)) = (app.delegate(), path.to_str()) {
+        if delegate.respondsToSelector(sel!(application:openURLs:)) {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+            delegate.application_openURLs(&app, &NSArray::from_retained_slice(&[url]));
+        }
+    }
+}
+
+/// Shows a file or a folder in the Finder.
+pub fn reveal(path: &Path) {
+    if let Some(path) = path.to_str() {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));
     }
 }

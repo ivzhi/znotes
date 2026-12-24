@@ -5,6 +5,7 @@
 //! worker, and an idle thread would never learn that. New work starts a new thread.
 
 use crate::html::{render, Section};
+use crate::parse::heading;
 use crate::sync::Lines;
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -29,6 +30,8 @@ pub enum Out {
     Due(Key),
     /// `None`: the parser panicked.
     Rendered { key: Key, job: u64, page: Option<(Vec<Section>, Lines)> },
+    /// Offset of the heading asked for in `find`.
+    Heading { key: Key, job: u64, at: Option<u32> },
     /// The time asked for in `call_later` has come.
     Later { key: Key, tag: u64 },
 }
@@ -41,6 +44,8 @@ struct State {
     touched: HashMap<Key, (Instant, Instant)>,
     later: Vec<(Instant, Key, u64)>,
     jobs: VecDeque<(Key, u64, String)>,
+    /// Text and the name of a heading in it.
+    searches: VecDeque<(Key, u64, String, String)>,
     running: bool,
     stop: bool,
 }
@@ -55,6 +60,7 @@ impl State {
         self.touched.remove(&key);
         self.later.retain(|l| l.1 != key);
         self.jobs.retain(|j| j.0 != key);
+        self.searches.retain(|s| s.0 != key);
     }
 
     fn due((first, last): (Instant, Instant)) -> Instant {
@@ -126,6 +132,14 @@ impl Worker {
         });
     }
 
+    /// Looks for a heading instead of the one asked for before.
+    pub fn find(&mut self, key: Key, job: u64, text: String, name: String) {
+        self.add(|s| {
+            s.searches.retain(|s| s.0 != key);
+            s.searches.push_back((key, job, text, name));
+        });
+    }
+
     pub fn call_later(&mut self, key: Key, tag: u64, after: Duration) {
         self.add(|s| s.later.push((Instant::now() + after, key, tag)));
     }
@@ -175,8 +189,8 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
         }
         let now = Instant::now();
         let mut work = s.ready(now);
-        let job = s.jobs.pop_front();
-        if work.is_empty() && job.is_none() {
+        let (job, search) = (s.jobs.pop_front(), s.searches.pop_front());
+        if work.is_empty() && job.is_none() && search.is_none() {
             let next = s.next();
             if next.is_none() && now >= last_work + idle {
                 break;
@@ -186,6 +200,10 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
             continue;
         }
         drop(s);
+        if let Some((key, job, text, name)) = search {
+            let at = catch_unwind(|| heading(&text, &name)).unwrap_or(None);
+            work.push(Out::Heading { key, job, at });
+        }
         if let Some((key, job, text)) = job {
             let panic_now = shared.panic_next.swap(false, Ordering::Relaxed);
             let page = catch_unwind(AssertUnwindSafe(|| {

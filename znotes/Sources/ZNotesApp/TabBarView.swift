@@ -166,6 +166,9 @@ private final class TabItemView: NSView {
             .withSymbolConfiguration(config)
         closeButton.contentTintColor = .secondaryLabelColor
         closeButton.isHidden = !(dirty || hovering || selected)
+        // ⌘W closes the active tab only. Assigned only when it changes: this also runs when the pointer enters the tab.
+        let close = selected ? L("Закрыть вкладку (⌘W)", "Close tab (⌘W)") : L("Закрыть вкладку", "Close tab")
+        if closeButton.toolTip != close { closeButton.toolTip = close }
         closeButton.setAccessibilityLabel(dirty ? L("Не сохранено. Закрыть", "Unsaved. Close") : L("Закрыть", "Close"))
     }
 

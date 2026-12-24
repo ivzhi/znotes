@@ -11,7 +11,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private let countLabel = NSTextField(labelWithString: "")
     let caseBox = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
     let wordBox = NSButton(checkboxWithTitle: L("Слово", "Word", note: "checkbox of the search bar: whole words only"), target: nil, action: nil)
-    let regexBox = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
+    let regexBox = NSButton(checkboxWithTitle: L("Регулярные", "Regex"), target: nil, action: nil)
     let selectionBox = NSButton(checkboxWithTitle: L("В выделении", "In Selection"), target: nil, action: nil)
     private var prevButton: NSButton!
     private var nextButton: NSButton!
@@ -37,14 +37,12 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
     private var refreshScheduled = false
 
-    var height: CGFloat { isHidden ? 0 : (replaceMode ? 2 * Self.rowHeight : Self.rowHeight) }
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         isHidden = true
         findField.placeholderString = L("Найти", "Find")
-        replaceField.placeholderString = L("Заменить на ($1, \\1 — группы)", "Replace with ($1, \\1 — groups)")
+        updateReplaceHint()
         for f in [findField, replaceField] {
             f.delegate = self
             f.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -59,7 +57,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
         addSubview(countLabel)
         caseBox.toolTip = L("Учитывать регистр", "Match case")
         wordBox.toolTip = L("Целое слово", "Whole word")
-        regexBox.toolTip = L("Регулярное выражение", "Regular expression")
+        regexBox.toolTip = L("Искать по регулярному выражению. Пример: \\d+ находит любое число",
+                             "Search with a regular expression. Example: \\d+ finds any number")
         selectionBox.toolTip = L("Искать только в выделенном фрагменте", "Search only in the selected text")
         for b in [caseBox, wordBox, regexBox, selectionBox] {
             b.target = self
@@ -78,8 +77,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
         }
         prevButton = button("◀︎", #selector(findPrevious(_:)), L("Найти ранее (⌘⇧G, ⇧↩)", "Find previous (⌘⇧G, ⇧↩)"))
         nextButton = button("▶︎", #selector(findNext(_:)), L("Найти далее (⌘G, ↩)", "Find next (⌘G, ↩)"))
-        replaceButton = button(L("Заменить", "Replace"), #selector(replaceOne(_:)), L("Заменить и найти далее", "Replace and find next"))
-        replaceAllButton = button(L("Заменить все", "Replace All"), #selector(replaceAll(_:)), L("Заменить все (одним шагом отмены)", "Replace all (one undo step)"))
+        replaceButton = button(L("Заменить", "Replace"), #selector(replaceOne(_:)), L("Заменить и найти далее (↩)", "Replace and find next (↩)"))
+        replaceAllButton = button(L("Заменить все", "Replace All"), #selector(replaceAll(_:)), L("Заменить все одним шагом отмены (⌥⌘G)", "Replace all in one undo step (⌥⌘G)"))
         closeButton = button("✕", #selector(close(_:)), L("Закрыть (Esc)", "Close (Esc)"))
         closeButton.isBordered = false
     }
@@ -88,6 +87,17 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
+    /// Groups work only in a regular expression, so only then the replacement field mentions them.
+    private func updateReplaceHint() {
+        let regex = regexBox.state == .on
+        let hint = regex ? L("Замена ($1 или \\1)", "Replace ($1 or \\1)") : L("Заменить на", "Replace with")
+        guard replaceField.placeholderString != hint else { return }
+        replaceField.placeholderString = hint
+        replaceField.toolTip = regex
+            ? L("$1 или \\1 — текст первой группы в скобках, $0 — всё совпадение", "$1 or \\1 is the text of the first group in parentheses, $0 is the whole match")
+            : nil
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         bounds.fill()
@@ -95,36 +105,79 @@ final class FindBar: NSView, NSTextFieldDelegate {
         NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
     }
 
+    /// A row holds the search field only as long as the field keeps this width; then the options go to rows of their own.
+    static let minFieldWidth: CGFloat = 180
+    private static let gap: CGFloat = 4
+    private static let pad: CGFloat = 6
+    private static let closeWidth: CGFloat = 22
+
+    private var optionBoxes: [NSButton] { [caseBox, wordBox, regexBox, selectionBox] }
+    /// The width the title needs in the current language.
+    private func titleWidth(_ b: NSButton) -> CGFloat { b.fittingSize.width.rounded(.up) + 2 }
+
+    /// Frames of all visible controls and the number of rows for a bar of this width.
+    private func arrange(width w: CGFloat) -> (frames: [(NSView, NSRect)], rows: Int) {
+        var frames: [(NSView, NSRect)] = []
+        var row = 0
+        let pad = Self.pad, gap = Self.gap
+        func place(_ v: NSView, _ x: CGFloat, _ width: CGFloat) {
+            frames.append((v, NSRect(x: x, y: CGFloat(row) * Self.rowHeight + (Self.rowHeight - 22) / 2, width: width, height: 22)))
+        }
+        /// Left to right from the next row on, as many rows as it takes.
+        func placeInOwnRows(_ buttons: [NSButton]) {
+            row += 1
+            var x = pad
+            for b in buttons {
+                let width = titleWidth(b)
+                if x > pad, x + width > w - pad { row += 1; x = pad }
+                place(b, x, width)
+                x += width + 2 * gap
+            }
+        }
+        /// Right to left; returns the right edge of what is left for the field.
+        func placeRight(_ views: [(NSView, CGFloat)], from right: CGFloat) -> CGFloat {
+            var x = right
+            for (v, width) in views { x -= width; place(v, x, width); x -= gap }
+            return x
+        }
+        let right = w - pad
+        let navigation: [(NSView, CGFloat)] = [nextButton, prevButton].map { ($0, max(30, titleWidth($0))) }
+        let options = optionBoxes.map { ($0 as NSView, titleWidth($0)) }
+        func total(_ v: [(NSView, CGFloat)]) -> CGFloat { v.reduce(0) { $0 + $1.1 + gap } }
+        let counterWidth: CGFloat = 150
+        let free = w - 2 * pad - Self.closeWidth - gap - total(navigation) - counterWidth - gap
+        let inline = free - total(options) >= Self.minFieldWidth
+        // The counter gives way to the field in a narrow bar; its tooltip has the whole text.
+        let counter = min(counterWidth, max(0, counterWidth + free - 150))
+        var x = placeRight([(closeButton, Self.closeWidth)] + (inline ? options.reversed() : []) + navigation + [(countLabel, counter)],
+                           from: right)
+        place(findField, pad, max(40, x - pad))
+        if !inline { placeInOwnRows(optionBoxes) }
+        if replaceMode {
+            row += 1
+            let buttons: [(NSView, CGFloat)] = [(replaceAllButton, titleWidth(replaceAllButton)), (replaceButton, titleWidth(replaceButton))]
+            if w - 2 * pad - total(buttons) >= Self.minFieldWidth {
+                x = placeRight(buttons, from: right)
+                place(replaceField, pad, x - pad)
+            } else {
+                place(replaceField, pad, max(40, w - 2 * pad))
+                placeInOwnRows([replaceButton, replaceAllButton])
+            }
+        }
+        return (frames, row + 1)
+    }
+
+    /// Height of the bar when it is `width` wide: a narrow one has more rows.
+    func height(forWidth width: CGFloat) -> CGFloat {
+        isHidden ? 0 : CGFloat(arrange(width: width).rows) * Self.rowHeight
+    }
+
     override func layout() {
         super.layout()
-        let h = Self.rowHeight
-        let w = bounds.width
-        let pad: CGFloat = 6
-        var x = w - pad
-        func right(_ v: NSView, _ width: CGFloat, row: Int) {
-            x -= width
-            v.frame = NSRect(x: x, y: CGFloat(row) * h + (h - 22) / 2, width: width, height: 22)
-            x -= 4
-        }
-        right(closeButton, 22, row: 0)
-        right(selectionBox, 96, row: 0)
-        right(regexBox, 38, row: 0)
-        right(wordBox, 62, row: 0)
-        right(caseBox, 40, row: 0)
-        right(nextButton, 30, row: 0)
-        right(prevButton, 30, row: 0)
-        right(countLabel, 150, row: 0)
-        let fieldW = max(80, x - pad)
-        findField.frame = NSRect(x: pad, y: (h - 22) / 2, width: fieldW, height: 22)
-        replaceField.isHidden = !replaceMode
-        replaceButton.isHidden = !replaceMode
-        replaceAllButton.isHidden = !replaceMode
-        if replaceMode {
-            x = w - pad - 26
-            right(replaceAllButton, 110, row: 1)
-            right(replaceButton, 90, row: 1)
-            replaceField.frame = NSRect(x: pad, y: h + (h - 22) / 2, width: max(80, x - pad), height: 22)
-        }
+        for v in [replaceField, replaceButton, replaceAllButton] as [NSView] { v.isHidden = !replaceMode }
+        for (v, frame) in arrange(width: bounds.width).frames { v.frame = frame }
+        // The window or the side panel changed the width, and with it the number of rows.
+        if !isHidden, bounds.height != height(forWidth: bounds.width) { onLayoutChange?() }
     }
 
     // MARK: Showing
@@ -319,6 +372,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     /// Re-highlights and re-counts (debounced to one pass per runloop turn).
     func refresh() {
+        updateReplaceHint()
         stopOutdatedJobs()
         guard !refreshScheduled else { return }
         refreshScheduled = true

@@ -2,7 +2,7 @@ import AppKit
 import ZNotesCore
 
 /// Tab strip of the console: tab titles with ×, "+" and a collapse button.
-final class ConsoleStrip: NSView {
+final class ConsoleStrip: NSView, NSViewToolTipOwner {
     static let height: CGFloat = 24
     var titles: [String] = [] { didSet { needsLayout = true; needsDisplay = true } }
     var selected = 0 { didSet { needsDisplay = true } }
@@ -53,6 +53,48 @@ final class ConsoleStrip: NSView {
     }
 
     override func resetCursorRects() {}
+
+    // MARK: Tooltips
+
+    /// The strip draws its buttons itself, so it also tells AppKit where they are.
+    private enum Spot: Equatable { case tab(Int), close(Int), new, collapse }
+    private var tips: [(tag: NSView.ToolTipTag, spot: Spot, rect: NSRect)] = []
+
+    override func layout() {
+        super.layout()
+        var spots: [(Spot, NSRect)] = titles.indices.flatMap { i -> [(Spot, NSRect)] in
+            let tab = tabRect(i), close = closeRect(i)
+            return [(.tab(i), NSRect(x: tab.minX, y: tab.minY, width: close.minX - tab.minX, height: tab.height)), (.close(i), close)]
+        }
+        spots.append((.new, plusRect))
+        // Many tabs reach under the collapse button, and a click there collapses.
+        spots.removeAll { $0.1.intersects(collapseRect) }
+        spots.append((.collapse, collapseRect))
+        // Registering again hides a tooltip on screen, and the titles change often.
+        guard !spots.elementsEqual(tips, by: { $0.0 == $1.spot && $0.1 == $1.rect }) else { return }
+        tips.forEach { removeToolTip($0.tag) }
+        tips = spots.map { (addToolTip($0.1, owner: self, userData: nil), $0.0, $0.1) }
+    }
+
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
+        tips.first { $0.tag == tag }.flatMap { text(for: $0.spot) } ?? ""
+    }
+
+    /// The tooltip registered at this point (tests).
+    func toolTip(at point: NSPoint) -> String? {
+        tips.first { $0.rect.contains(point) }.map { view(self, stringForToolTip: $0.tag, point: point, userData: nil) }
+    }
+
+    private func text(for spot: Spot) -> String? {
+        switch spot {
+        case .tab(let i): return titles.indices.contains(i) ? titles[i] : nil
+        case .close(let i):
+            // ⌘W closes the active tab only.
+            return i == selected ? L("Закрыть вкладку терминала (⌘W)", "Close terminal tab (⌘W)") : L("Закрыть вкладку терминала", "Close terminal tab")
+        case .new: return L("Новая вкладка терминала (⌃⇧`)", "New terminal tab (⌃⇧`)")
+        case .collapse: return L("Скрыть терминал (⌃`)", "Hide the terminal (⌃`)")
+        }
+    }
 }
 
 /// Bottom panel of one window: a strip of console tabs over the active terminal.

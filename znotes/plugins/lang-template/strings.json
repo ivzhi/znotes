@@ -2,6 +2,11 @@
   "format": 1,
   "strings": {
     "znotes": {
+      "$1 or \\1 is the text of the first group in parentheses, $0 is the whole match": {
+        "ru": "$1 или \\1 — текст первой группы в скобках, $0 — всё совпадение",
+        "en": "$1 or \\1 is the text of the first group in parentheses, $0 is the whole match",
+        "text": ""
+      },
       "(?x): whitespace is ignored, # starts a comment": {
         "ru": "(?x): пробелы не учитываются, # начинает комментарий",
         "en": "(?x): whitespace is ignored, # starts a comment",
@@ -222,6 +227,23 @@
         "en": "Change Case",
         "text": ""
       },
+      "Changed: {0} and {1} more. If you don't save, the files stay as they are and your edits stay in the tabs.": {
+        "ru": "Изменены: {0} и ещё {1}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
+        "en": "Changed: {0} and {1} more. If you don't save, the files stay as they are and your edits stay in the tabs.",
+        "values": {
+          "{0}": "names",
+          "{1}": "more"
+        },
+        "text": ""
+      },
+      "Changed: {0}. If you don't save, the files stay as they are and your edits stay in the tabs.": {
+        "ru": "Изменены: {0}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
+        "en": "Changed: {0}. If you don't save, the files stay as they are and your edits stay in the tabs.",
+        "values": {
+          "{0}": "names"
+        },
+        "text": ""
+      },
       "Cheat Sheet": {
         "ru": "Шпаргалка",
         "en": "Cheat Sheet",
@@ -272,23 +294,25 @@
         "en": "Close Window",
         "text": ""
       },
-      "Close the window with {0} unsaved documents?": {
-        "ru": {
-          "one": "Закрыть окно с {0} несохранённым документом?",
-          "few": "Закрыть окно с {0} несохранёнными документами?",
-          "many": "Закрыть окно с {0} несохранёнными документами?"
-        },
-        "en": {
-          "one": "Close the window with {0} unsaved document?",
-          "other": "Close the window with {0} unsaved documents?"
-        },
-        "values": {
-          "{0}": "count"
-        },
-        "forms": {
-          "one": "",
-          "other": ""
-        }
+      "Close tab": {
+        "ru": "Закрыть вкладку",
+        "en": "Close tab",
+        "text": ""
+      },
+      "Close tab (⌘W)": {
+        "ru": "Закрыть вкладку (⌘W)",
+        "en": "Close tab (⌘W)",
+        "text": ""
+      },
+      "Close terminal tab": {
+        "ru": "Закрыть вкладку терминала",
+        "en": "Close terminal tab",
+        "text": ""
+      },
+      "Close terminal tab (⌘W)": {
+        "ru": "Закрыть вкладку терминала (⌘W)",
+        "en": "Close terminal tab (⌘W)",
+        "text": ""
       },
       "Commands:": {
         "ru": "Команды:",
@@ -593,6 +617,11 @@
       "Hide Others": {
         "ru": "Скрыть остальные",
         "en": "Hide Others",
+        "text": ""
+      },
+      "Hide the terminal (⌃`)": {
+        "ru": "Скрыть терминал (⌃`)",
+        "en": "Hide the terminal (⌃`)",
         "text": ""
       },
       "Hide znotes": {
@@ -944,6 +973,14 @@
         "en": "More buttons",
         "text": ""
       },
+      "More files: {0}": {
+        "ru": "И ещё файлов: {0}",
+        "en": "More files: {0}",
+        "values": {
+          "{0}": "failures.count - listLimit"
+        },
+        "text": ""
+      },
       "Move Line": {
         "ru": "Переместить строку",
         "en": "Move Line",
@@ -982,6 +1019,11 @@
       "New Window": {
         "ru": "Новое окно",
         "en": "New Window",
+        "text": ""
+      },
+      "New terminal tab (⌃⇧`)": {
+        "ru": "Новая вкладка терминала (⌃⇧`)",
+        "en": "New terminal tab (⌃⇧`)",
         "text": ""
       },
       "Next Tab": {
@@ -1242,6 +1284,11 @@
         "en": "Reference to a group that does not exist.",
         "text": ""
       },
+      "Regex": {
+        "ru": "Регулярные",
+        "en": "Regex",
+        "text": ""
+      },
       "Regular Expression Editor": {
         "ru": "Редактор регулярных выражений",
         "en": "Regular Expression Editor",
@@ -1250,11 +1297,6 @@
       "Regular Expression Editor…": {
         "ru": "Редактор регулярных выражений…",
         "en": "Regular Expression Editor…",
-        "text": ""
-      },
-      "Regular expression": {
-        "ru": "Регулярное выражение",
-        "en": "Regular expression",
         "text": ""
       },
       "Reinstall from Folder": {
@@ -1323,24 +1365,29 @@
         "en": "Replace",
         "text": ""
       },
+      "Replace ($1 or \\1)": {
+        "ru": "Замена ($1 или \\1)",
+        "en": "Replace ($1 or \\1)",
+        "text": ""
+      },
       "Replace All": {
         "ru": "Заменить все",
         "en": "Replace All",
         "text": ""
       },
-      "Replace all (one undo step)": {
-        "ru": "Заменить все (одним шагом отмены)",
-        "en": "Replace all (one undo step)",
+      "Replace all in one undo step (⌥⌘G)": {
+        "ru": "Заменить все одним шагом отмены (⌥⌘G)",
+        "en": "Replace all in one undo step (⌥⌘G)",
         "text": ""
       },
-      "Replace and find next": {
-        "ru": "Заменить и найти далее",
-        "en": "Replace and find next",
+      "Replace and find next (↩)": {
+        "ru": "Заменить и найти далее (↩)",
+        "en": "Replace and find next (↩)",
         "text": ""
       },
-      "Replace with ($1, \\1 — groups)": {
-        "ru": "Заменить на ($1, \\1 — группы)",
-        "en": "Replace with ($1, \\1 — groups)",
+      "Replace with": {
+        "ru": "Заменить на",
+        "en": "Replace with",
         "text": ""
       },
       "Replacement": {
@@ -1421,6 +1468,11 @@
         "en": "Save as UTF-8",
         "text": ""
       },
+      "Save changes to open files?": {
+        "ru": "Сохранить изменения в открытых файлах?",
+        "en": "Save changes to open files?",
+        "text": ""
+      },
       "Save changes to “{0}”?": {
         "ru": "Сохранить изменения в «{0}»?",
         "en": "Save changes to “{0}”?",
@@ -1433,7 +1485,7 @@
         "ru": "Не удалось сохранить: {0}",
         "en": "Save failed: {0}",
         "values": {
-          "{0}": "error.localizedDescription"
+          "{0}": "failure.reason"
         },
         "text": ""
       },
@@ -1450,6 +1502,11 @@
       "Search only in the selected text": {
         "ru": "Искать только в выделенном фрагменте",
         "en": "Search only in the selected text",
+        "text": ""
+      },
+      "Search with a regular expression. Example: \\d+ finds any number": {
+        "ru": "Искать по регулярному выражению. Пример: \\d+ находит любое число",
+        "en": "Search with a regular expression. Example: \\d+ finds any number",
         "text": ""
       },
       "Searching…": {
@@ -1869,32 +1926,14 @@
         },
         "text": ""
       },
+      "The window was not closed: some files could not be saved": {
+        "ru": "Окно не закрыто: не все файлы удалось сохранить",
+        "en": "The window was not closed: some files could not be saved",
+        "text": ""
+      },
       "Theme": {
         "ru": "Тема",
         "en": "Theme",
-        "text": ""
-      },
-      "There are {0} unsaved documents. Quit?": {
-        "ru": {
-          "one": "Есть {0} несохранённый документ. Выйти?",
-          "few": "Есть {0} несохранённых документа. Выйти?",
-          "many": "Есть {0} несохранённых документов. Выйти?"
-        },
-        "en": {
-          "one": "There is {0} unsaved document. Quit?",
-          "other": "There are {0} unsaved documents. Quit?"
-        },
-        "values": {
-          "{0}": "count"
-        },
-        "forms": {
-          "one": "",
-          "other": ""
-        }
-      },
-      "They are kept in the session and will reopen next time.": {
-        "ru": "Они сохранены в сессии и откроются при следующем запуске.",
-        "en": "They are kept in the session and will reopen next time.",
         "text": ""
       },
       "They will be terminated on quit.": {
@@ -1997,11 +2036,6 @@
       "Unsaved changes will be lost.": {
         "ru": "Несохранённые изменения будут потеряны.",
         "en": "Unsaved changes will be lost.",
-        "text": ""
-      },
-      "Unsaved changes will be lost. Tabs can be reopened with ⌘⇧T until you quit.": {
-        "ru": "Несохранённые изменения будут потеряны. Вкладки можно вернуть по ⌘⇧T до выхода из программы.",
-        "en": "Unsaved changes will be lost. Tabs can be reopened with ⌘⇧T until you quit.",
         "text": ""
       },
       "Unsaved changes will be lost. You can reopen the tab with ⌘⇧T until you quit.": {
@@ -2107,6 +2141,11 @@
       "Your choice of the language is kept in the settings and works again when the plugin is back.": {
         "ru": "Выбор языка в настройках сохранится и снова начнёт действовать, когда плагин появится.",
         "en": "Your choice of the language is kept in the settings and works again when the plugin is back.",
+        "text": ""
+      },
+      "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.": {
+        "ru": "Ваши правки остались во вкладках. Сохраните эти файлы по ⌘S или выберите «Не сохранять».",
+        "en": "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.",
         "text": ""
       },
       "Your tabs and unsaved text will be kept.": {
@@ -2347,6 +2386,11 @@
         },
         "text": ""
       },
+      "the file was changed on disk by another application": {
+        "ru": "файл изменён на диске другой программой",
+        "en": "the file was changed on disk by another application",
+        "text": ""
+      },
       "the message of the plugin is not in UTF-8": {
         "ru": "сообщение плагина не в UTF-8",
         "en": "the message of the plugin is not in UTF-8",
@@ -2358,6 +2402,19 @@
         "values": {
           "{0}": "code"
         },
+        "text": ""
+      },
+      "the text has characters that {0} cannot represent": {
+        "ru": "в тексте есть символы, которых нет в {0}",
+        "en": "the text has characters that {0} cannot represent",
+        "values": {
+          "{0}": "encoding.displayName"
+        },
+        "text": ""
+      },
+      "there is a file on disk that znotes has not read": {
+        "ru": "на диске есть файл, которого znotes не читал",
+        "en": "there is a file on disk that znotes has not read",
         "text": ""
       },
       "this tab": {
@@ -2398,6 +2455,11 @@
       "znotes crashed while this plugin was running last time": {
         "ru": "в прошлый раз znotes аварийно завершился во время работы плагина",
         "en": "znotes crashed while this plugin was running last time",
+        "text": ""
+      },
+      "znotes did not quit: some files could not be saved": {
+        "ru": "znotes не закрыт: не все файлы удалось сохранить",
+        "en": "znotes did not quit: some files could not be saved",
         "text": ""
       },
       "znotes keyboard shortcuts": {
@@ -2609,6 +2671,11 @@
       }
     },
     "dev.znotes.markdown": {
+      "File not found: {}": {
+        "ru": "Файл не найден: {}",
+        "en": "File not found: {}",
+        "text": ""
+      },
       "Go to Preview": {
         "ru": "Перейти в рендер",
         "en": "Go to Preview",
@@ -2617,6 +2684,16 @@
       "Large document: the preview is updated by hand": {
         "ru": "Большой документ: рендер обновляется по кнопке",
         "en": "Large document: the preview is updated by hand",
+        "text": ""
+      },
+      "Load": {
+        "ru": "Загрузить",
+        "en": "Load",
+        "text": ""
+      },
+      "Load Images": {
+        "ru": "Загрузить картинки",
+        "en": "Load Images",
         "text": ""
       },
       "Markdown Preview": {
@@ -2652,6 +2729,21 @@
       "Refresh Preview": {
         "ru": "Обновить рендер",
         "en": "Refresh Preview",
+        "text": ""
+      },
+      "Save the file to open links to other files": {
+        "ru": "Сохраните файл, чтобы открывать ссылки на другие файлы",
+        "en": "Save the file to open links to other files",
+        "text": ""
+      },
+      "Save the file to see the image": {
+        "ru": "Сохраните файл, чтобы увидеть картинку",
+        "en": "Save the file to see the image",
+        "text": ""
+      },
+      "Section not found: {}": {
+        "ru": "Раздел не найден: {}",
+        "en": "Section not found: {}",
         "text": ""
       },
       "Source": {
@@ -2699,6 +2791,11 @@
       "The rendered document next to its source: CommonMark and GFM.": {
         "ru": "Готовый вид документа рядом с исходником: CommonMark и GFM.",
         "en": "The rendered document next to its source: CommonMark and GFM.",
+        "text": ""
+      },
+      "Toggle Done": {
+        "ru": "Отметить пункт",
+        "en": "Toggle Done",
         "text": ""
       },
       "Updating the preview…": {

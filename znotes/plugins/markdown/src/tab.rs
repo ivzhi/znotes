@@ -12,6 +12,7 @@ use crate::sync::{Lines, Place, Side, SourceText, Sync};
 use crate::view::{Strip, View};
 use std::collections::VecDeque;
 use std::fmt::Write;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use znotes_plugin::*;
 
@@ -50,7 +51,7 @@ pub struct Tab {
     /// `None`: not known before the tab is active, looks like the source.
     pub mode: Option<Mode>,
     pub panel: Panel,
-    pub toolbar: Option<(Mode, bool)>,
+    pub toolbar: Option<(Mode, bool, Option<String>)>,
     pub big: bool,
     pub on_screen: bool,
     /// Grows with every showing: the page shown longest ago goes first.
@@ -91,8 +92,23 @@ pub struct Tab {
     pub place: Place,
     /// Where to scroll a new page.
     restore: Option<Place>,
-    /// Selected text the page has to show.
+    /// Text the page has to show: selected, or the heading a link leads to.
     pub reveal: Option<Range16>,
+    /// It has to be at the top, not just visible.
+    pub reveal_at_top: bool,
+
+    /// The reader allowed images from the web. Never saved: the next time the tab is opened it asks again.
+    pub web_images: bool,
+    /// The folder paths start from, as the page knows it.
+    pub folder: Option<PathBuf>,
+    /// Grows when images have to be read from the disk again.
+    pub images: u64,
+    /// The heading being looked for: number of the search, revision of the text, name.
+    pub search: Option<(u64, u64, String)>,
+    /// A message for the page that is not loaded yet.
+    pub note: Option<String>,
+    /// A message above the text, when there is no page.
+    pub note_above: Option<(u64, String)>,
 }
 
 impl Tab {
@@ -129,6 +145,13 @@ impl Tab {
             place: Place::Top,
             restore: None,
             reveal: None,
+            reveal_at_top: false,
+            web_images: false,
+            folder: None,
+            images: 0,
+            search: None,
+            note: None,
+            note_above: None,
         }
     }
 
@@ -250,7 +273,7 @@ impl Tab {
     pub fn reveal_call(&mut self) -> Option<String> {
         let r = self.reveal?;
         let [from, to] = [r.start, r.end().max(r.start + 1) - 1].map(|o| self.on_page(Place::Line(self.text.line(o))));
-        let js = format!("zn.show({}, {})", from?, to?);
+        let js = if self.reveal_at_top { format!("zn.go({})", from?) } else { format!("zn.show({}, {})", from?, to?) };
         self.reveal = None;
         Some(js)
     }
@@ -270,6 +293,17 @@ impl Tab {
                 whole.then(|| format!("[{i}, {}]", (line - f64::from(self.page[i].1)).max(0.0)))
             }
         }
+    }
+
+    /// Where in the text the character of a check box is: section of the page, line in it, place on the line. The start of
+    /// the line and the character. `None`: the text has changed there.
+    pub fn check_box(&self, section: usize, line: u32, unit: u32) -> Option<(u32, u32)> {
+        if self.mixed {
+            return None;
+        }
+        let line = self.page.get(section)?.1.checked_add(line)?;
+        let (start, at) = (self.text.exact(line, 0)?, self.text.exact(line, unit)?);
+        (at.checked_sub(start) == Some(unit)).then_some((start, at))
     }
 
     /// The page says what it has at its top: `top`, `end` or `<section> <line in it>`.

@@ -43,6 +43,13 @@
 	<false/>
 	<key>NSQuitAlwaysKeepsWindows</key>
 	<false/>
+	<!-- Images of Markdown documents may have http addresses. Not NSAllowsArbitraryLoadsInWebContent, also not next to it:
+	     macOS ignores this one then. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>NSHumanReadableCopyright</key>
 	<string>znotes</string>
 	<key>CFBundleDocumentTypes</key>
