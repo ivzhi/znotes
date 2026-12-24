@@ -141,7 +141,7 @@ enum TestHooks {
                 var json: [String: Any] = ["status": bar.statusText, "replacing": bar.isReplacing,
                                            "length": wc.activeDocument?.editor?.textView.text.length ?? 0]
                 if let m = bar.lastMessage { json["message"] = m }
-                if let m = MainLatency.maxMs { json["mainLatencyMaxMs"] = m }
+                MainLatency.write(to: &json)
                 if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
                     FileManager.default.createFile(atPath: p, contents: data)
                 }
@@ -254,7 +254,13 @@ enum TestHooks {
             next(0.05)
         case "console-wait-for":
             let needle = step.text ?? ""
-            waitUntil(timeout: step.timeout ?? 10, app: app, what: "console text \(needle)") { wc.console?.activeTail(rows: 300).contains(needle) == true } done: { next(0) }
+            // The timeout is for silence: while the output goes on, a slow machine may take as long as it needs.
+            var last: String?
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "console text \(needle)", progress: {
+                let tail = wc.console?.activeTail(rows: 300)
+                defer { last = tail }
+                return tail != last
+            }) { last?.contains(needle) == true } done: { next(0) }
         case "console-wait-cwd":
             let want = step.path ?? ""
             waitUntil(timeout: step.timeout ?? 10, app: app, what: "console cwd \(want)") {
@@ -306,7 +312,7 @@ enum TestHooks {
                 ]
                 if case .interrupted = rw.evaluation { json["interrupted"] = true }
                 if case .tooComplex = rw.evaluation { json["tooComplex"] = true }
-                if let m = MainLatency.maxMs { json["mainLatencyMaxMs"] = m }
+                MainLatency.write(to: &json)
                 if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
                     FileManager.default.createFile(atPath: p, contents: data)
                 }
@@ -433,10 +439,13 @@ enum TestHooks {
     }
 
     /// Polls a condition every 50 ms. On timeout writes the dump (next to the script) and exits with code 3.
-    private static func waitUntil(timeout: Double, app: AppController, what: String, condition: @escaping () -> Bool,
+    /// `progress` is asked before each check; true starts the timeout anew.
+    private static func waitUntil(timeout: Double, app: AppController, what: String, progress: @escaping () -> Bool = { false },
+                                  condition: @escaping () -> Bool,
                                   done: @escaping () -> Void) {
-        let deadline = Date().addingTimeInterval(timeout)
+        var deadline = Date().addingTimeInterval(timeout)
         func poll() {
+            if progress() { deadline = Date().addingTimeInterval(timeout) }
             if condition() { done(); return }
             if Date() > deadline {
                 NSLog("znotes test: timed out waiting for \(what)")
@@ -480,7 +489,7 @@ enum TestHooks {
         var json: [String: Any] = ["windows": windows, "alerts": Alerts.shown, "alive": true,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }
-        if let m = MainLatency.maxMs { json["mainLatencyMaxMs"] = m }
+        MainLatency.write(to: &json)
         if let first = windows.first?["console"] { json["console"] = first }
         if let rt = app.plugins?.runtime {
             json["plugins"] = rt.store.records.map { r -> [String: Any] in
@@ -506,25 +515,90 @@ enum TestHooks {
     }
 }
 
-/// Largest delay of a 20 ms main-queue timer: how long the UI thread was blocked.
+/// How long the UI thread was blocked.
 enum MainLatency {
+    /// Largest delay of a 20 ms main-queue timer. On a loaded machine the timer itself comes late, by tens of
+    /// milliseconds, while the run loop keeps turning: good for finding long blocks only.
     private(set) static var maxMs: Double?
+    /// How long an event arriving at a random moment waits for the run loop, on average. The run loop takes events
+    /// between its turns, so a wait is the rest of the current turn: long turns count by their square, while a single
+    /// pause of a busy machine hardly matters. Sleeping and drawing are not counted (a frame costs nothing for a
+    /// covered window and tens of milliseconds without a GPU, whatever the app does in between).
+    static var meanWaitMs: Double? { stopped > started ? squares / 2 / (stopped - started) : nil }
+    /// Average time of a fixed piece of work done on the main thread in between: the speed of this machine, build and
+    /// moment. It slows down together with the app; `meanWaitMs / referenceMs` is comparable between machines.
+    static var referenceMs: Double? { ticks > 0 ? reference / ticks : nil }
+    private static var longestTurnMs = 0.0
+
     private static var running = false
+    private static var started = 0.0, stopped = 0.0, squares = 0.0, ticks = 0.0, reference = 0.0
+    private static var observers: [CFRunLoopObserver] = []
+    private static var sink: UInt64 = 0
 
     static func start() {
         maxMs = 0
+        (squares, ticks, reference, longestTurnMs) = (0, 0, 0, 0)
+        started = now()
+        stopped = started
         running = true
-        tick(expected: Date().timeIntervalSince1970 + 0.02)
+        measureTurns()
+        tick(expected: now() + 20)
     }
 
-    static func stop() { running = false }
+    static func stop() {
+        running = false
+        stopped = now()
+        observers.forEach(CFRunLoopObserverInvalidate)
+        observers = []
+    }
+
+    /// Work happens between two calls of the run loop's observers; AppKit draws in the observers, between ours.
+    private static func measureTurns() {
+        observers.forEach(CFRunLoopObserverInvalidate)
+        var turnStart = now(), asleep = false
+        let all = CFRunLoopActivity.allActivities.rawValue
+        observers = [
+            CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.min) { _, _ in
+                guard !asleep else { return }
+                let turn = now() - turnStart
+                squares += turn * turn
+                longestTurnMs = max(longestTurnMs, turn)
+            },
+            CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.max) { _, activity in
+                turnStart = now()
+                asleep = activity == .beforeWaiting
+            },
+        ]
+        observers.forEach { CFRunLoopAddObserver(CFRunLoopGetMain(), $0, .commonModes) }
+    }
+
+    private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
     private static func tick(expected: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
-            let now = Date().timeIntervalSince1970
-            maxMs = max(maxMs ?? 0, (now - expected) * 1000)
-            if running { tick(expected: now + 0.02) }
+            let fired = now()
+            maxMs = max(maxMs ?? 0, fired - expected)
+            work()
+            let done = now()
+            reference += done - fired
+            ticks += 1
+            if running { tick(expected: done + 20) }
         }
+    }
+
+    private static func work() {
+        var x = sink | 1
+        for _ in 0..<5_000 { x = x &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407 }
+        sink = x
+    }
+
+    /// Adds the measurements to a dump.
+    static func write(to json: inout [String: Any]) {
+        guard maxMs != nil else { return }
+        json["mainLatencyMaxMs"] = maxMs
+        json["mainLatencyMeanWaitMs"] = meanWaitMs
+        json["mainLatencyReferenceMs"] = referenceMs
+        json["mainLatencyLongestTurnMs"] = longestTurnMs
     }
 }
 

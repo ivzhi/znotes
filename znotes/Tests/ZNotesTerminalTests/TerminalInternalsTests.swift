@@ -1,5 +1,7 @@
+import AppKit
 import Darwin
 import XCTest
+import ZNotesCore
 @testable import ZNotesTerminal
 
 final class SignalDispositionsTests: XCTestCase {
@@ -64,5 +66,25 @@ final class InheritedDescriptorsTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(InheritedDescriptors.markCloseOnExec(), 1)
         XCTAssertNotEqual(fcntl(fd, F_GETFD) & FD_CLOEXEC, 0)
         XCTAssertFalse(InheritedDescriptors.open().contains(0), "0-2 stay inheritable")
+    }
+}
+
+final class ConsoleTextTests: XCTestCase {
+    /// Reading only the last rows gives the same rows as the whole text, before and after the scrollback overflows.
+    func testLastRowsMatchTheEndOfTheWholeText() {
+        var settings = TerminalSettings()
+        settings.scrollbackLines = 100
+        let session = ConsoleSession(cwd: "/", settings: settings, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+        defer { ConsoleRegistry.shared.remove(session) }
+        var printed = 0
+        for count in [3, 50, 500] {
+            for _ in 0..<count { printed += 1; session.view.feed(text: "line \(printed)\r\n") }
+            var all = session.text.components(separatedBy: "\n")
+            all.removeLast() // the text ends with a line break
+            XCTAssertTrue(all.contains("line \(printed)"))
+            for rows in [1, 40, 10_000] {
+                XCTAssertEqual(session.text(lastRows: rows).components(separatedBy: "\n"), Array(all.suffix(rows)), "\(printed) lines, \(rows) rows")
+            }
+        }
     }
 }
