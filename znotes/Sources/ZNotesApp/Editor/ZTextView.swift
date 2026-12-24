@@ -34,6 +34,89 @@ final class ZTextView: NSTextView {
 
     var viewportWidth: CGFloat = 0
 
+    /// Width of the text area on screen. The clip view reaches under the line numbers, which cover its left inset.
+    var visibleWidth: CGFloat {
+        guard let clip = enclosingScrollView?.contentView else { return frame.width }
+        return clip.bounds.width - clip.contentInsets.left - clip.contentInsets.right
+    }
+
+    /// The text changed: an unwrapped view may now be wider than its longest line needs.
+    func contentWidthChanged() {
+        guard isHorizontallyResizable else { return }
+        // A change that did not ask first (a reload) may have shortened any line.
+        if !editWasExamined { widestMayShorten = true }
+        editWasExamined = false
+        widthMayShrink = true
+        needsLayout = true
+    }
+
+    /// The whole text is laid out anew (font, wrapping): what TextKit knows about widths is true again.
+    func forgetWidth() {
+        viewportWidth = 0
+        usageIsStale = false
+        knownWidth = 0
+        widthMustRefit = true
+        widthMayShrink = isHorizontallyResizable
+        widestMayShorten = false
+        needsLayout = true
+    }
+
+    private var widthMayShrink = false
+    /// The layout is new: the view takes the width of the text once, even a narrower one.
+    private var widthMustRefit = false
+    /// The pending edit touches a line as wide as the widest known one.
+    private var widestMayShorten = false
+    private var editWasExamined = false
+    /// Paragraphs, or pieces of long lines, measured before edits (tests: a key must not walk the whole line).
+    private(set) var paragraphsMeasured = 0
+    /// TextKit's usage bounds keep the width of a line after it was shortened or deleted, and only a layout of the
+    /// whole text would correct them. From then on the widest line is `knownWidth`: what has been on screen since.
+    private var usageIsStale = false
+    private var knownWidth: CGFloat = 0
+
+    // Asked before the text changes: the only moment to see how wide the lines to be edited are.
+    override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        let allowed = super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
+        if allowed, replacementStrings != nil { examine(affectedRanges.map(\.rangeValue)) }
+        return allowed
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let marked = hasMarkedText() ? markedRange() : self.selectedRange()
+        examine([replacementRange.location == NSNotFound ? marked : replacementRange])
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
+    private func examine(_ ranges: [NSRange]) {
+        guard isHorizontallyResizable, let manager = textLayoutManager, let content = manager.textContentManager
+        else { return }
+        editWasExamined = true
+        let widest = widestWidth(manager)
+        guard !widestMayShorten, widest > visibleWidth else { return }
+        // Measuring a huge edit would cost a layout of its own.
+        guard ranges.count <= 1000, ranges.reduce(0, { $0 + $1.length }) <= 100_000 else {
+            widestMayShorten = true
+            return
+        }
+        // By layout fragments, not by the paragraphs of `text`: a very long line is one paragraph there, but TextKit
+        // has it in pieces, and only the edited ones matter.
+        for range in ranges {
+            guard let start = content.location(content.documentRange.location, offsetBy: range.location),
+                  let end = content.location(start, offsetBy: range.length) else { continue }
+            var first = true
+            manager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
+                // The fragment with the start of the range, then those that begin inside it.
+                guard first || fragment.rangeInElement.location.compare(end) == .orderedAscending else { return false }
+                first = false
+                self.paragraphsMeasured += 1
+                let width = self.textContainerInset.width + fragment.layoutFragmentFrame.maxX + self.lineEndingMargin
+                if width >= widest - 1 { self.widestMayShorten = true }
+                return !self.widestMayShorten
+            }
+            if widestMayShorten { return }
+        }
+    }
+
     /// The visible text was laid out: its lines may have moved although the scroll position is the same.
     var onLayout: (() -> Void)?
 
@@ -44,10 +127,40 @@ final class ZTextView: NSTextView {
     }
 
     func updateViewportWidth() {
-        guard isHorizontallyResizable, let manager = textLayoutManager,
-            let viewport = manager.textViewportLayoutController.viewportRange
-        else { return }
-        // Only inspect fragments TextKit already laid out for this viewport.
+        guard isHorizontallyResizable, let manager = textLayoutManager else { return }
+        let edited = widthMayShrink, shortened = widestMayShorten
+        widthMayShrink = false
+        if edited {
+            widestMayShorten = false
+            editWasExamined = false
+        }
+        guard let required = viewportTextWidth() else { return }
+        let available = visibleWidth
+        // Grow in small steps so typing into the widest line does not resize the view per key.
+        func steps(_ width: CGFloat) -> CGFloat { width > available ? ceil(width / 64) * 64 : 0 }
+        if edited, shortened, required < widestWidth(manager) {
+            usageIsStale = true
+            knownWidth = required
+        } else if usageIsStale {
+            knownWidth = max(knownWidth, required)
+        }
+        viewportWidth = steps(required)
+        // Narrowed only when a width is gone: while scrolling the widest known line changes and the text would jump,
+        // and AppKit would undo a narrowing it has no reason for, laying paragraphs out on every key.
+        var width = max(frame.width, viewportWidth)
+        if edited, widthMustRefit || shortened && usageIsStale {
+            width = max(available, viewportWidth, usageIsStale ? steps(knownWidth) : usedWidth(manager))
+        }
+        if edited { widthMustRefit = false }
+        if width != frame.width {
+            super.setFrameSize(NSSize(width: width, height: frame.height))
+        }
+    }
+
+    /// Width the lines on the screen need. Only inspects fragments TextKit already laid out for this viewport.
+    private func viewportTextWidth() -> CGFloat? {
+        guard let manager = textLayoutManager, let viewport = manager.textViewportLayoutController.viewportRange
+        else { return nil }
         var right: CGFloat = 0
         manager.enumerateTextLayoutFragments(from: viewport.location) { fragment in
             guard fragment.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending else {
@@ -56,22 +169,33 @@ final class ZTextView: NSTextView {
             right = max(right, fragment.layoutFragmentFrame.maxX)
             return true
         }
-        // Grow in small steps so typing into the widest line does not resize the view per key.
-        let required = textContainerInset.width + right + lineEndingMargin
-        let available = enclosingScrollView?.contentSize.width ?? frame.width
-        viewportWidth = required > available ? ceil(required / 64) * 64 : 0
-        if viewportWidth > frame.width {
-            super.setFrameSize(NSSize(width: viewportWidth, height: frame.height))
-        }
+        return textContainerInset.width + right + lineEndingMargin
+    }
+
+    private func usedWidth(_ manager: NSTextLayoutManager) -> CGFloat {
+        ceil(manager.usageBoundsForTextContainer.maxX + textContainerInset.width + lineEndingMargin)
+    }
+
+    private func widestWidth(_ manager: NSTextLayoutManager) -> CGFloat {
+        usageIsStale ? knownWidth : usedWidth(manager)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
-        if isHorizontallyResizable { size.width = max(size.width, viewportWidth) }
-        if lineEndingMargin > 0, isHorizontallyResizable, let manager = textLayoutManager {
-            // Derive the minimum from the text, never from a previously padded frame.
-            let width = manager.usageBoundsForTextContainer.maxX + textContainerInset.width
-            size.width = max(size.width, ceil(width + lineEndingMargin))
+        if isHorizontallyResizable {
+            if usageIsStale {
+                // AppKit sizes the view by the usage bounds.
+                let known = knownWidth > visibleWidth ? ceil(knownWidth / 64) * 64 : 0
+                size.width = max(visibleWidth, viewportWidth, known)
+            } else {
+                size.width = max(size.width, viewportWidth)
+                if let manager = textLayoutManager {
+                    // AppKit narrows to the lines on screen after a deletion, and a long line elsewhere loses its
+                    // scroll. Invisibles add a margin, derived from the text, never from a previously padded frame.
+                    let used = usedWidth(manager)
+                    size.width = max(size.width, lineEndingMargin > 0 ? used : min(used, frame.width))
+                }
+            }
         }
         super.setFrameSize(size)
     }
