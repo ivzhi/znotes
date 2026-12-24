@@ -47,6 +47,37 @@ final class EditorTests: XCTestCase {
         XCTAssertNotNil(tv.textLayoutManager, "the line-number ruler or other code must not downgrade the view to TextKit 1")
     }
 
+    // MARK: Undo is a change of the text
+
+    func testUndoAndRedoAreReportedOnce() {
+        make("on disk")
+        type(" edited")
+        var changes = 0
+        let token = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: tv, queue: nil) { _ in changes += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+        for (step, expected) in [(doc.undoManager.undo, "on disk"), (doc.undoManager.redo, "on disk edited")] as [(() -> Void, String)] {
+            changes = 0
+            doc.isDirty = false
+            let version = doc.contentVersion
+            step()
+            XCTAssertEqual(text, expected)
+            XCTAssertTrue(doc.isDirty)
+            XCTAssertEqual(doc.contentVersion, version + 1)
+            XCTAssertEqual(changes, 1)
+        }
+    }
+
+    func testUndoWithoutATextChangeLeavesTheTabUnchanged() {
+        make("on disk")
+        doc.undoManager.beginUndoGrouping()
+        doc.undoManager.registerUndo(withTarget: tv) { $0.setSelectedRange(NSRange(location: 0, length: 0)) }
+        doc.undoManager.endUndoGrouping()
+        let version = doc.contentVersion
+        undo()
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertEqual(doc.contentVersion, version)
+    }
+
     // MARK: Block selection
 
     func testTypingIntoBlockTypesOnEveryLine() {
@@ -792,5 +823,45 @@ extension EditorTests {
         window.display()
         XCTAssertLessThan(tv.frame.width, wide / 2)
         XCTAssertGreaterThan(tv.frame.width, clip.bounds.width - clip.contentInsets.left)
+    }
+}
+
+extension EditorTests {
+    /// ⌘Z brings the long line back with its scroll, ⇧⌘Z removes both again.
+    func testUndoAndRedoOfALongLineBringItsScrollBackAndRemoveIt() {
+        for invisibles in [false, true] {
+            var settings = AppSettings()
+            settings.wrapLines = false
+            settings.showInvisibles = invisibles
+            let long = String(repeating: "x", count: 300)
+            make("abc\n\(long)\nlast", settings: settings)
+            embedEditor()
+            window.display()
+            func settle() {
+                window.layoutIfNeeded()
+                window.display()
+            }
+            doc.undoManager.beginUndoGrouping()
+            tv.insertText("", replacementRange: NSRange(location: 4, length: 300))
+            doc.undoManager.endUndoGrouping()
+            settle()
+            tv.scroll(NSPoint(x: -10_000, y: 0))
+            assertNoHorizontalScroll("deleted, invisibles \(invisibles)")
+            for round in 1...2 {
+                doc.undoManager.undo()
+                settle()
+                XCTAssertEqual(tv.string, "abc\n\(long)\nlast")
+                let used = tv.textLayoutManager?.usageBoundsForTextContainer.maxX ?? 0
+                XCTAssertGreaterThanOrEqual(tv.frame.width, used + tv.textContainerInset.width, "undo \(round)")
+                XCTAssertGreaterThan(tv.frame.width, clip.bounds.width, "undo \(round)")
+                tv.scroll(NSPoint(x: 10_000, y: 0))
+                XCTAssertGreaterThan(clip.bounds.minX, 0, "undo \(round)")
+                doc.undoManager.redo()
+                settle()
+                XCTAssertEqual(tv.string, "abc\n\nlast")
+                assertNoHorizontalScroll("redo \(round), invisibles \(invisibles)")
+            }
+            window.close()
+        }
     }
 }

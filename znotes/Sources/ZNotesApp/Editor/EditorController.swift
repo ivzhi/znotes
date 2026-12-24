@@ -24,6 +24,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// Paragraphs TextKit has laid out for this editor (tests: an edit must not cost the whole text).
     private(set) var paragraphsLaidOut = 0
     private var suppressChanges = false
+    /// Undo or redo has changed the characters, and the text view has not reported it yet.
+    private var unreportedHistoryChange = false
     /// Font choice the text is currently laid out with (`Document.monospaced`).
     private var typographyMonospaced = true
     private(set) var settings: AppSettings
@@ -90,6 +92,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
         NotificationCenter.default.addObserver(self, selector: #selector(storageEdited(_:)),
                                                name: NSTextStorage.didProcessEditingNotification, object: textView.textStorage)
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(historyChanged), name: name, object: document.undoManager)
+        }
         applyColors()
         applyTypography()
         textView.string = text
@@ -386,6 +391,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         ruler.textDidChange()
         textView.contentWidthChanged()
+        if document.undoManager.isUndoing || document.undoManager.isRedoing { unreportedHistoryChange = true }
+    }
+
+    /// With TextKit 2, NSTextView changes the text on undo and redo but does not call `didChangeText`. Without it the
+    /// tab is not marked as changed and the session keeps the text from before the undo.
+    @objc private func historyChanged() {
+        if unreportedHistoryChange { textView.didChangeText() }
     }
 
     /// Undo and redo bring characters back together with the font, color and paragraph style they had when they
@@ -402,6 +414,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     func undoManager(for view: NSTextView) -> UndoManager? { document.undoManager }
 
     func textDidChange(_ notification: Notification) {
+        unreportedHistoryChange = false
         invalidateHighlights()
         guard !suppressChanges else { return }
         document.textDidChange()
