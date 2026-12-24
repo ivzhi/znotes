@@ -306,6 +306,28 @@ final class ViewportTests: XCTestCase {
     // MARK: Places the system asks for
 
     /// Input methods, VoiceOver and drops use screen coordinates: they must be those of the drawn text.
+    /// Plugins ask for the visible range while they hear of an edit. TextKit raises an exception when it has to lay text
+    /// out at that moment.
+    func testVisibleRangeIsReadDuringAnEditWithoutLayingOut() throws {
+        let e = add(Self.html)
+        jump(e, to: 0.5)
+        settle()
+        let old = e.onTextEdited
+        var asked = 0
+        e.onTextEdited = { range, text in
+            old?(range, text)
+            asked += 1
+            XCTAssertNotNil(e.document.pluginVisibleRange())
+        }
+        let storage = try XCTUnwrap(e.textView.textStorage), top = try XCTUnwrap(e.document.pluginVisibleRange())
+        storage.replaceCharacters(in: NSRange(location: top.location, length: 0), with: "one\ntwo\n")
+        storage.replaceCharacters(in: NSRange(location: top.location, length: 100_000), with: "")
+        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: "short")
+        XCTAssertEqual(asked, 3)
+        settle()
+        XCTAssertEqual(e.document.pluginVisibleRange(), NSRange(location: 0, length: 5))
+    }
+
     func testInputMethodsAccessibilityAndDropsUseTheDrawnPlaces() throws {
         for wrap in [true, false] {
             if !wrap { app.toggleWrapLines(nil) }

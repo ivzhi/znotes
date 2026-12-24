@@ -1,0 +1,366 @@
+//! One tab: its mode, and the page in its panel.
+//!
+//! The way of a change: read the text → parse it on the worker → compare with `page`, the list of sections the web view
+//! has now → send the differences in portions, each after the answer to the previous one. `page` changes only when the
+//! web view has answered, so a new text can replace the one being shown at any moment.
+
+use crate::diff::{diff, portions, Splice};
+use crate::html::Section;
+use crate::modes::Mode;
+use crate::strings::{self as s, Text};
+use crate::sync::{Lines, Place, Side, SourceText, Sync};
+use crate::view::{Strip, View};
+use std::collections::VecDeque;
+use std::fmt::Write;
+use std::time::{Duration, Instant};
+use znotes_plugin::*;
+
+/// One call to the web view.
+const PORTION_SECTIONS: usize = 1000;
+const PORTION_BYTES: usize = 512 * 1024;
+/// After this time the rest of a huge document is not shown.
+const LONGEST_SHOW: Duration = Duration::from_secs(30);
+
+/// Why there is no page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fail {
+    Crashed,
+    Hung,
+    /// The parser panicked. The next change of the text tries again.
+    Parser,
+}
+
+/// The text being read.
+pub struct Reading {
+    pub rev: u64,
+    pub total: u32,
+    pub at: u32,
+    pub text: String,
+}
+
+/// A call the web view has not answered yet.
+pub struct Waiting {
+    pub id: u64,
+    /// The tab left the screen meanwhile: the time does not count.
+    pub hidden: bool,
+}
+
+pub struct Tab {
+    pub doc: Doc,
+    /// `None`: not known before the tab is active, looks like the source.
+    pub mode: Option<Mode>,
+    pub panel: Panel,
+    pub toolbar: Option<(Mode, bool)>,
+    pub big: bool,
+    pub on_screen: bool,
+    /// Grows with every showing: the page shown longest ago goes first.
+    pub shown: u64,
+
+    pub view: Option<View>,
+    /// Messages of older web views are not for this one.
+    pub generation: u64,
+    pub loaded: bool,
+    pub fail: Option<Fail>,
+    /// The page is older than the text.
+    pub stale: bool,
+
+    /// Text being read or parsed; 0: none.
+    pub job: u64,
+    pub again: bool,
+    pub reading: Option<Reading>,
+    pub started: Instant,
+    /// Only a part of the text was read.
+    pub cut: bool,
+    pub partial: bool,
+
+    /// The text that is being parsed. Its lines are not known yet.
+    pub ahead: SourceText,
+    next: Option<(Vec<Section>, SourceText)>,
+    sections: Vec<Section>,
+    queue: VecDeque<Vec<Splice>>,
+    sent: Vec<Splice>,
+    pub waiting: Option<Waiting>,
+    /// Hash and first line of every section of the page.
+    page: Vec<(u64, u32)>,
+    /// The page has sections of two texts: some lines are wrong until the last portion.
+    mixed: bool,
+    /// The text of the page.
+    pub text: SourceText,
+    pub sync: Sync,
+    /// What the page shows at its top.
+    pub place: Place,
+    /// Where to scroll a new page.
+    restore: Option<Place>,
+    /// Selected text the page has to show.
+    pub reveal: Option<Range16>,
+}
+
+impl Tab {
+    pub fn new(doc: Doc, panel: Panel) -> Tab {
+        Tab {
+            doc,
+            mode: None,
+            panel,
+            toolbar: None,
+            big: false,
+            on_screen: false,
+            shown: 0,
+            view: None,
+            generation: 0,
+            loaded: false,
+            fail: None,
+            stale: true,
+            job: 0,
+            again: false,
+            reading: None,
+            started: Instant::now(),
+            cut: false,
+            partial: false,
+            ahead: SourceText::default(),
+            next: None,
+            sections: Vec::new(),
+            queue: VecDeque::new(),
+            sent: Vec::new(),
+            waiting: None,
+            page: Vec::new(),
+            mixed: false,
+            text: SourceText::default(),
+            sync: Sync::new(),
+            place: Place::Top,
+            restore: None,
+            reveal: None,
+        }
+    }
+
+    pub fn sections(&self) -> usize {
+        self.page.len()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job != 0 || self.waiting.is_some() || self.next.is_some() || !self.queue.is_empty()
+    }
+
+    /// Drops the web view and everything about its page.
+    pub fn close_page(&mut self) {
+        if let Some(v) = &mut self.view {
+            v.close_page();
+        }
+        self.generation += 1;
+        self.loaded = false;
+        self.stop();
+        self.waiting = None;
+        self.page.clear();
+        self.mixed = false;
+        self.partial = false;
+        self.restore = Some(self.place);
+        self.stale = true;
+    }
+
+    /// Forgets what is not on the page yet.
+    pub fn stop(&mut self) {
+        self.partial = self.busy();
+        self.stale |= self.job != 0;
+        self.job = 0;
+        self.again = false;
+        self.reading = None;
+        self.next = None;
+        self.queue.clear();
+    }
+
+    /// The parsed text. It replaces the one being shown.
+    pub fn show(&mut self, sections: Vec<Section>, lines: Lines) -> Option<String> {
+        let mut text = std::mem::take(&mut self.ahead);
+        text.lines = lines;
+        self.next = Some((sections, text));
+        self.next_call()
+    }
+
+    /// The web view has answered.
+    pub fn answered(&mut self) {
+        self.waiting = None;
+        for splice in std::mem::take(&mut self.sent) {
+            let new = self.sections[splice.insert].iter().map(|s| (s.hash, s.line));
+            self.page.splice(splice.at..splice.at + splice.remove, new);
+        }
+        if self.next.is_none() && self.queue.is_empty() {
+            self.complete();
+        }
+    }
+
+    fn complete(&mut self) {
+        if self.page.len() == self.sections.len() {
+            // Sections that stayed may have moved.
+            self.page.iter_mut().zip(&self.sections).for_each(|(p, s)| p.1 = s.line);
+            self.mixed = false;
+        }
+    }
+
+    /// JavaScript of the next portion; `None`: nothing to send now.
+    pub fn next_call(&mut self) -> Option<String> {
+        if !self.loaded || self.waiting.is_some() {
+            return None;
+        }
+        if let Some((sections, text)) = self.next.take() {
+            let hashes = |s: &[Section]| s.iter().map(|s| s.hash).collect::<Vec<_>>();
+            let page: Vec<u64> = self.page.iter().map(|p| p.0).collect();
+            let splices = diff(&page, &hashes(&sections));
+            self.queue = portions(splices, PORTION_SECTIONS, PORTION_BYTES, |i| sections[i].html.len());
+            self.sections = sections;
+            self.text = text;
+            self.mixed = !self.page.is_empty();
+            self.partial = self.cut;
+        }
+        if !self.queue.is_empty() && self.started.elapsed() > LONGEST_SHOW {
+            self.queue.clear();
+            self.partial = true;
+        }
+        let Some(portion) = self.queue.pop_front() else {
+            self.complete();
+            return None;
+        };
+        let js = patch(&portion, &self.sections);
+        self.sent = portion;
+        Some(js)
+    }
+
+    /// The user changed the text.
+    pub fn edited(&mut self, rev: u64, range: Range16, length: u32) {
+        for text in
+            [Some(&mut self.text), Some(&mut self.ahead), self.next.as_mut().map(|n| &mut n.1)].into_iter().flatten()
+        {
+            text.edited(rev, range, length);
+        }
+        self.sync.edited(range, length);
+        self.reveal = None;
+    }
+
+    /// JavaScript that scrolls the page to its place: next to the source, or where it was before it was made again.
+    /// `None`: nothing to do, or that part of the page is not there yet.
+    pub fn place_call(&mut self, synced: bool) -> Option<String> {
+        let follows = synced && self.sync.leader == Side::Source && (self.sync.owed || self.sync.at_end());
+        let place = if follows { self.sync.source_place(&self.text)? } else { self.restore? };
+        let to = self.on_page(place)?;
+        self.restore = None;
+        // Once more after the update that is on its way.
+        self.sync.owed &= !follows || self.stale || self.busy();
+        Some(format!("zn.go({to})"))
+    }
+
+    /// JavaScript that brings the selected text to the visible part of the page.
+    pub fn reveal_call(&mut self) -> Option<String> {
+        let r = self.reveal?;
+        let [from, to] = [r.start, r.end().max(r.start + 1) - 1].map(|o| self.on_page(Place::Line(self.text.line(o))));
+        let js = format!("zn.show({}, {})", from?, to?);
+        self.reveal = None;
+        Some(js)
+    }
+
+    /// A place as page.js takes it: section and line in it.
+    fn on_page(&self, place: Place) -> Option<String> {
+        let more = self.next.is_some() || !self.queue.is_empty();
+        if !self.loaded || self.waiting.is_some() || self.page.is_empty() || (more && self.mixed) {
+            return None;
+        }
+        match place {
+            Place::Top => Some("'top'".into()),
+            Place::End => (!more).then(|| "'end'".into()),
+            Place::Line(line) => {
+                let i = self.page.partition_point(|s| f64::from(s.1) <= line).saturating_sub(1);
+                let whole = i + 1 < self.page.len() || !more;
+                whole.then(|| format!("[{i}, {}]", (line - f64::from(self.page[i].1)).max(0.0)))
+            }
+        }
+    }
+
+    /// The page says what it has at its top: `top`, `end` or `<section> <line in it>`.
+    pub fn page_is_at(&mut self, place: &str, by_user: bool) {
+        if by_user {
+            self.restore = None;
+            self.reveal = None;
+            self.sync.page_scrolled();
+        }
+        if self.restore.is_some() {
+            return;
+        }
+        self.place = match place.split_once(' ') {
+            None if place == "top" => Place::Top,
+            None if place == "end" => Place::End,
+            Some((section, line)) => {
+                let first = section.parse().ok().and_then(|s: usize| self.page.get(s)).map_or(0, |s| s.1);
+                Place::Line(f64::from(first) + line.parse().ok().filter(|l: &f64| l.is_finite()).unwrap_or(0.0))
+            }
+            None => return,
+        };
+    }
+
+    pub fn strip(&self, text: impl Fn(&Text) -> String) -> Strip {
+        let refresh = |t: &Text| Strip { text: text(t), refresh: true, stop: false };
+        if let Some(f) = self.fail {
+            return refresh(match f {
+                Fail::Crashed => &s::CRASHED,
+                Fail::Hung => &s::HUNG,
+                Fail::Parser => &s::FAILED,
+            });
+        }
+        if self.busy() && (self.big || self.started.elapsed() > Duration::from_secs(1)) {
+            let done = self.sent.last().filter(|_| self.waiting.is_some()).map_or(0, |s| s.insert.end);
+            let percent = done * 100 / self.sections.len().max(1);
+            return Strip { text: format!("{} {percent} %", text(&s::WORKING)), refresh: false, stop: true };
+        }
+        match (self.partial, self.big) {
+            (true, _) => refresh(&s::PARTIAL),
+            (_, true) => refresh(&s::BIG),
+            _ => Strip::default(),
+        }
+    }
+}
+
+fn patch(portion: &[Splice], sections: &[Section]) -> String {
+    let mut js = String::from("return zn.patch([");
+    for p in portion {
+        let _ = write!(js, "[{},{},[", p.at, p.remove);
+        for s in &sections[p.insert.clone()] {
+            js.push('[');
+            quote(&s.html, &mut js);
+            let _ = write!(js, ",{}],", s.lines);
+        }
+        js.push_str("]],");
+    }
+    js.push_str("])");
+    js
+}
+
+/// A string literal of JavaScript (and JSON).
+pub fn quote(s: &str, out: &mut String) {
+    out.push('"');
+    let mut from = 0;
+    for (i, c) in s.bytes().enumerate() {
+        if c >= 0x20 && c != b'"' && c != b'\\' {
+            continue;
+        }
+        out.push_str(&s[from..i]);
+        let _ = write!(out, "\\u{c:04x}");
+        from = i + 1;
+    }
+    out.push_str(&s[from..]);
+    out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoting() {
+        let mut s = String::new();
+        quote("a\"b\\c\n\u{1}ё😀\u{2028}", &mut s);
+        assert_eq!(s, "\"a\\u0022b\\u005cc\\u000a\\u0001ё😀\u{2028}\"");
+    }
+
+    #[test]
+    fn a_patch_is_a_call() {
+        let section = |h: &str| Section { html: h.into(), hash: 0, line: 0, lines: 3 };
+        let js = patch(&[Splice { at: 1, remove: 2, insert: 0..2 }], &[section("a"), section("<b>")]);
+        assert_eq!(js, "return zn.patch([[1,2,[[\"a\",3],[\"<b>\",3],]],])");
+    }
+}

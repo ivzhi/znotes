@@ -65,7 +65,8 @@ fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
             self.panels.insert(doc, doc.create_panel(&desc)?); // скрыта; показать: panel.set_visible(true)
             Ok(())
         }
-        Event::Scroll(doc) => self.show_text(doc.text_range(doc.visible_range()?)?),
+        // Правка видимого текста не всегда меняет диапазон, поэтому нужны оба события.
+        Event::Scroll(doc) | Event::TextChanged { doc, .. } => self.show_text(doc.text_range(doc.visible_range()?)?),
         _ => Ok(()),
     }
 }
@@ -74,6 +75,15 @@ fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
 - `panel.view()` (с `appkit`) возвращает `Retained<NSView>` из `objc2-app-kit`; крейты `objc2` и `objc2_app_kit` той же версии доступны как `znotes_plugin::appkit`. Без `appkit` у SDK по-прежнему нет зависимостей, а `panel.native_view()` даёт указатель.
 - `doc.scroll_to(offset, center)` прокручивает текст и тоже вызывает `Event::Scroll`.
 - Полный пример — `examples/uppercase/src/panels.rs`: счётчик слов в боковой панели и сплит, который следует за прокруткой, справа и слева.
+
+## Языки
+
+```rust
+let title = host.text(&[("en", "Uppercase"), ("ru", "В верхний регистр"), ("es", "Mayúsculas")]);
+host.register_command(&Command::titled("upper", &title))?;
+```
+
+`host.text` выбирает текст на языке интерфейса; порядок описан в [api.md](api.md#языки). Результат подходит для команд, тулбара, панелей и своих окон. `Command::new(id, ru, en)` по-прежнему принимает пару: на других языках показывается английское название. Код языка возвращает `host.language()`.
 
 ## Паника
 

@@ -57,6 +57,12 @@ final class SyntaxEditorTests: XCTestCase {
         return [TokenKind.keyword, .string, .comment, .number, .tag, .attribute].first { Theme.color(for: $0) == color }
     }
 
+    /// Colors come in a later turn of the run loop, which a busy machine may not reach within one `spin`.
+    private func expect(_ want: [TokenKind?], at locations: [Int], file: StaticString = #filePath, line: UInt = #line) {
+        spin(until: 5) { locations.map { kind($0) } == want }
+        XCTAssertEqual(locations.map { kind($0) }, want, file: file, line: line)
+    }
+
     // MARK: Colors
 
     /// Up to 1 000 characters colors are rendering attributes, then a part of the paragraph; both follow an edit above.
@@ -65,9 +71,7 @@ final class SyntaxEditorTests: XCTestCase {
         make("x\nlet b\n\(long)\nlet c", name: "a.js")
         let starts = [2, 8, tv.text.length - 5]
         func wait(shift: Int, _ expected: TokenKind) {
-            let want = [TokenKind?](repeating: expected, count: 3)
-            spin(until: 5) { starts.map { kind($0 + shift) } == want }
-            XCTAssertEqual(starts.map { kind($0 + shift) }, want)
+            expect([TokenKind?](repeating: expected, count: 3), at: starts.map { $0 + shift })
         }
         wait(shift: 0, .keyword)
         type("/*", at: 1)
@@ -91,16 +95,14 @@ final class SyntaxEditorTests: XCTestCase {
 
     func testSwitchingHighlightingOffAndOnReachesLongLines() {
         make("let a = 1; " + String(repeating: "f(1); ", count: 1_000))
-        XCTAssertEqual(kind(0), .keyword)
+        expect([.keyword], at: [0])
         var s = AppSettings()
         s.syntaxHighlighting = false
         editor.apply(settings: s)
-        spin()
-        XCTAssertNil(kind(0))
+        expect([nil], at: [0])
         s.syntaxHighlighting = true
         editor.apply(settings: s)
-        spin()
-        XCTAssertEqual(kind(0), .keyword)
+        expect([.keyword], at: [0])
     }
 
     /// The end of a big file after the background scan (FR-13).
@@ -118,21 +120,18 @@ final class SyntaxEditorTests: XCTestCase {
     func testLanguageChoiceWinsOverTheExtension() {
         make("select if", name: "a.js")
         XCTAssertEqual(doc.language?.id, "javascript")
-        XCTAssertEqual([kind(0), kind(7)], [nil, .keyword])
+        expect([nil, .keyword], at: [0, 7])
         doc.languageOverride = .language("sql")
-        spin()
-        XCTAssertEqual(kind(0), .keyword)
+        expect([.keyword], at: [0])
         XCTAssertEqual(tv.options.language?.id, "sql")
         doc.fileURL = URL(fileURLWithPath: "/tmp/b.py")
         XCTAssertEqual(doc.language?.id, "sql", "still the user's choice")
         doc.languageOverride = .plainText
-        spin()
-        XCTAssertEqual([kind(0), kind(7)], [nil, nil])
+        expect([nil, nil], at: [0, 7])
         XCTAssertNil(tv.options.language)
         doc.languageOverride = nil
-        spin()
         XCTAssertEqual(doc.language?.id, "python")
-        XCTAssertEqual([kind(0), kind(7)], [nil, .keyword])
+        expect([nil, .keyword], at: [0, 7])
     }
 
     func testUntitledTabAndSaveAs() {

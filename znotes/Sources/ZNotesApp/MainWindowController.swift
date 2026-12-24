@@ -633,8 +633,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let dirty = documents.filter { $0.isDirty }
         guard !dirty.isEmpty else { return true }
         let alert = NSAlert()
-        alert.messageText = L("Закрыть окно с несохранёнными документами (\(dirty.count))?",
-                              "Close the window with \(dirty.count) unsaved document(s)?")
+        let count = dirty.count
+        alert.messageText = LPlural(count, ru: [
+            .one: "Закрыть окно с \(count) несохранённым документом?",
+            .few: "Закрыть окно с \(count) несохранёнными документами?",
+            .many: "Закрыть окно с \(count) несохранёнными документами?",
+        ], en: [
+            .one: "Close the window with \(count) unsaved document?",
+            .other: "Close the window with \(count) unsaved documents?",
+        ])
         alert.informativeText = L("Несохранённые изменения будут потеряны. Вкладки можно вернуть по ⌘⇧T до выхода из программы.",
                                   "Unsaved changes will be lost. Tabs can be reopened with ⌘⇧T until you quit.")
         alert.addButton(withTitle: L("Отмена", "Cancel"))
@@ -807,6 +814,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         case #selector(ZNotesActions.toggleMonospacedFont(_:)):
             item.state = doc?.monospaced == true ? .on : .off
             return doc != nil
+        case #selector(ZNotesListActions.toggleChecklist(_:)), #selector(ZNotesListActions.toggleBulletedList(_:)),
+             #selector(ZNotesListActions.toggleNumberedList(_:)), #selector(ZNotesListActions.toggleListItemDone(_:)):
+            return doc?.editor?.textView.isEditable == true
         case #selector(ZNotesActions.setLineEnding(_:)):
             item.state = (doc.map { LineEnding.allCases.indices.contains(item.tag) && LineEnding.allCases[item.tag] == $0.lineEnding } ?? false) ? .on : .off
             return doc != nil

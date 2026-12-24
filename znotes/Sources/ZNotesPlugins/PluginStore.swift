@@ -8,20 +8,30 @@ public struct PluginRecord: Codable, Equatable, Sendable {
     /// Directory relative to `plugins/` (installed) or absolute (built-in).
     public var directory: String
     public var enabled: Bool
-    /// Why the plugin was disabled by znotes (error, panic, crash); nil when the user turned it off.
+    /// Why the plugin was disabled by znotes (error, panic, crash); nil when the user turned it off. In the language of
+    /// that moment: older versions of znotes know only this text and write it without `disabledMessage`.
     public var disabledReason: String?
+    /// The same reason for any language.
+    public var disabledMessage: LMessage?
     /// Folder it was installed from ("Reinstall from Folder").
     public var source: String?
     public var builtin: Bool?
+    /// Code of the language for a language plugin. Kept here too: znotes knows what the plugin is even when its files are damaged.
+    public var language: String?
 
-    public init(id: String, directory: String, enabled: Bool, disabledReason: String? = nil, source: String? = nil, builtin: Bool? = nil) {
+    public init(id: String, directory: String, enabled: Bool, source: String? = nil, builtin: Bool? = nil, language: String? = nil) {
         self.id = id
         self.directory = directory
         self.enabled = enabled
-        self.disabledReason = disabledReason
         self.source = source
         self.builtin = builtin
+        self.language = language
     }
+
+    public var languageTag: LanguageTag? { language.flatMap { LanguageTag($0) } }
+
+    /// Why znotes disabled the plugin, to show in this language. A reason saved by an older version stays as it was written.
+    public func disabledReason(in language: LanguageTag) -> String? { disabledMessage?.text(in: language) ?? disabledReason }
 }
 
 /// A folder inspected before installation.
@@ -41,7 +51,7 @@ public struct PluginCandidate: Sendable {
 /// (a loaded image stays mapped until the process exits).
 public final class PluginStore {
     public let root: URL
-    /// Read-only plugins shipped in `znotes.app/Contents/PlugIns`.
+    /// Read-only plugins shipped in `znotes.app/Contents/Resources/Plugins`.
     public let builtinRoot: URL?
     private struct State: Codable {
         var nextSeq = 1
@@ -60,7 +70,8 @@ public final class PluginStore {
 
     public static var defaultBuiltinRoot: URL? {
         if let o = ProcessInfo.processInfo.environment["ZNOTES_BUILTIN_PLUGINS_DIR"], !o.isEmpty { return URL(fileURLWithPath: o) }
-        let u = Bundle.main.bundleURL.appendingPathComponent("Contents/PlugIns", isDirectory: true)
+        // Not Contents/PlugIns: codesign takes a folder there for a nested bundle and refuses to sign the app.
+        let u = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Plugins", isDirectory: true)
         return Bundle.main.bundleURL.pathExtension == "app" ? u : nil
     }
 
@@ -82,10 +93,15 @@ public final class PluginStore {
 
     /// Installed and built-in plugins, sorted by id (the load order).
     public var records: [PluginRecord] {
-        var all = state.plugins
-        for b in builtinRecords() where all[b.id] == nil || all[b.id]?.builtin == true {
+        // A built-in plugin this build does not have: its record stays in the state, but there is nothing to load.
+        var all = state.plugins.filter { $0.value.builtin != true }
+        for b in builtinRecords() where all[b.id] == nil {
             var r = b
-            if let saved = state.plugins[b.id] { r.enabled = saved.enabled; r.disabledReason = saved.disabledReason }
+            if let saved = state.plugins[b.id] {
+                r.enabled = saved.enabled
+                r.disabledReason = saved.disabledReason
+                r.disabledMessage = saved.disabledMessage
+            }
             all[b.id] = r
         }
         return all.values.sorted { $0.id < $1.id }
@@ -101,19 +117,20 @@ public final class PluginStore {
         guard let b = builtinRoot, let dirs = try? fm.contentsOfDirectory(at: b, includingPropertiesForKeys: nil) else { return [] }
         return dirs.compactMap { d in
             guard let m = try? ManifestValidator.read(folder: d) else { return nil }
-            return PluginRecord(id: m.id, directory: d.path, enabled: true, builtin: true)
+            return PluginRecord(id: m.id, directory: d.path, enabled: true, builtin: true, language: m.language?.code)
         }
     }
 
-    private var builtinIDs: Set<String> { Set(builtinRecords().map(\.id)) }
+    var builtinIDs: Set<String> { Set(builtinRecords().map(\.id)) }
 
     // MARK: State
 
-    public func setEnabled(_ id: String, _ enabled: Bool, reason: String? = nil) {
+    public func setEnabled(_ id: String, _ enabled: Bool, reason: LMessage? = nil) {
         var r = state.plugins[id] ?? record(id)
         guard r != nil else { return }
         r!.enabled = enabled
-        r!.disabledReason = enabled ? nil : reason
+        r!.disabledMessage = enabled ? nil : reason
+        r!.disabledReason = r!.disabledMessage?.text()
         state.plugins[id] = r
         save()
     }
@@ -125,14 +142,17 @@ public final class PluginStore {
     public func inspect(_ folder: URL) throws -> PluginCandidate {
         let folder = folder.standardizedFileURL
         let m = try ManifestValidator.read(folder: folder)
+        if m.language != nil { return try inspectLanguage(folder, m) }
         if let link = Self.firstSymlink(in: folder) { throw PluginError.symlinkInPlugin(link) }
         var isDir: ObjCBool = false
         let lib = folder.appendingPathComponent(m.library)
         guard fm.fileExists(atPath: lib.path, isDirectory: &isDir), !isDir.boolValue else { throw PluginError.libraryMissing(m.library) }
         if builtinIDs.contains(m.id) { throw PluginError.builtinConflict(m.id) }
         return PluginCandidate(folder: folder, manifest: m, quarantined: Self.isQuarantined(folder),
-                               replaces: state.plugins[m.id] != nil ? m.id : nil)
+                               replaces: installedID(m.id))
     }
+
+    func installedID(_ id: String) -> String? { state.plugins[id] != nil ? id : nil }
 
     /// Copies the folder into a fresh directory, removes the quarantine attribute from the copy when
     /// `stripQuarantine` (the source is never touched) and enables the plugin. Nothing is created outside
@@ -140,6 +160,7 @@ public final class PluginStore {
     @discardableResult
     public func install(_ candidate: PluginCandidate, stripQuarantine: Bool) throws -> PluginRecord {
         let m = candidate.manifest
+        if m.language != nil { return try installLanguage(candidate) }
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let staging = root.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
@@ -149,13 +170,19 @@ public final class PluginStore {
         let lib = staging.appendingPathComponent(m.library).resolvingSymlinksInPath().path
         guard lib.hasPrefix(staging.resolvingSymlinksInPath().path + "/") else { throw PluginError.libraryOutsideInstall }
         if stripQuarantine { Self.removeQuarantine(in: staging) }
+        return try adopt(staging, candidate)
+    }
+
+    /// Moves a checked copy to its place and records the plugin.
+    func adopt(_ staging: URL, _ candidate: PluginCandidate) throws -> PluginRecord {
+        let m = candidate.manifest
         let seq = state.nextSeq
         let rel = "\(m.id)/\(m.version)-\(seq)"
         let dest = root.appendingPathComponent(rel, isDirectory: true)
         try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         do { try fm.moveItem(at: staging, to: dest) } catch { throw PluginError.copyFailed(error.localizedDescription) }
         state.nextSeq = seq + 1
-        let r = PluginRecord(id: m.id, directory: rel, enabled: true, source: candidate.folder.path)
+        let r = PluginRecord(id: m.id, directory: rel, enabled: true, source: candidate.folder.path, language: m.language?.code)
         state.plugins[m.id] = r
         save()
         return r
@@ -163,10 +190,24 @@ public final class PluginStore {
 
     /// Forgets the plugin and removes all its installed directories.
     public func uninstall(_ id: String) {
-        guard state.plugins[id]?.builtin != true else { return }
+        guard record(id)?.builtin != true else { return }
         state.plugins[id] = nil
         save()
         try? fm.removeItem(at: root.appendingPathComponent(id, isDirectory: true))
+        try? fm.removeItem(at: dataDirectory(id))
+    }
+
+    // MARK: Plugin data
+
+    /// Files a plugin keeps for itself (`host.data_dir`). Outside `plugins/`: that folder is cleaned at every launch.
+    public func dataDirectory(_ id: String) -> URL {
+        root.deletingLastPathComponent().appendingPathComponent("plugin-data", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+    }
+
+    func makeDataDirectory(_ id: String) -> URL? {
+        let dir = dataDirectory(id)
+        do { try fm.createDirectory(at: dir, withIntermediateDirectories: true) } catch { return nil }
+        return dir
     }
 
     /// At launch: removes directories of older installations, unfinished copies and plugins no longer in the state.

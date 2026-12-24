@@ -7,6 +7,7 @@ public enum ZNotes {
 
     /// Entry point used by the `znotes` executable.
     public static func run() -> Never {
+        InterfaceLanguage.applyAtLaunch() // first: nothing may ask macOS for a text before
         LaunchMetrics.markProcessStart()
         TerminalModule.install()
         let app = NSApplication.shared
@@ -22,6 +23,8 @@ public enum ZNotes {
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
     private(set) var settings = AppSettings()
     private var fontSizeOverride: Double?
+    /// Font size the plugins know about.
+    private lazy var lastFontSize = effectiveSettings.fontSize
     private var recent = RecentFiles()
     private(set) var windowControllers: [MainWindowController] = []
     private var closedTabs: [Document] = []
@@ -61,6 +64,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         settings = AppSettings.load()
         Theme.apply(settings.theme)
         recent = RecentFiles.load(limit: settings.recentFilesLimit)
+        _ = lastFontSize
         plugins = PluginHost(app: self) // before the session: tabs carry plugin state
     }
 
@@ -69,6 +73,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var sigtermSource: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TestHooks.redirectPasteboard()
         restoreSession()
         didRestore = true
         // SIGTERM (logout, shutdown, `kill`) would end the process without AppKit's terminate path.
@@ -114,6 +119,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return files
     }
 
+    /// The `-Key Value` pairs that `filePaths` leaves out.
+    static func defaultsOverrides(in args: [String]) -> [String] {
+        var pairs: [String] = []
+        var i = 0
+        while i < args.count, args[i] != "--" {
+            if args[i].hasPrefix("-psn_") || !args[i].hasPrefix("-") { i += 1; continue }
+            if i + 1 < args.count { pairs += args[i...(i + 1)] }
+            i += 2
+        }
+        return pairs
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         if didRestore { open(urls, in: keyWindowController) } else { pendingOpenURLs.append(contentsOf: urls) }
     }
@@ -125,12 +142,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return true
     }
 
+    /// The quit in progress is a restart.
+    private var restarting = false
+
+    /// Quits with all the questions of quitting and starts again; "Cancel" in any of them keeps the app running.
+    func restart() {
+        settingsWindow?.window?.makeFirstResponder(nil) // a font size still being typed counts
+        restarting = true
+        NSApp.terminate(nil)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        defer { restarting = false }
         let dirty = windowControllers.flatMap { $0.documents }.filter { $0.isDirty }
         if settings.askToSaveOnQuit, !dirty.isEmpty {
             let alert = NSAlert()
-            alert.messageText = L("Есть несохранённые документы (\(dirty.count)). Выйти?",
-                                  "There are \(dirty.count) unsaved document(s). Quit?")
+            let count = dirty.count
+            alert.messageText = LPlural(count, ru: [
+                .one: "Есть \(count) несохранённый документ. Выйти?",
+                .few: "Есть \(count) несохранённых документа. Выйти?",
+                .many: "Есть \(count) несохранённых документов. Выйти?",
+            ], en: [
+                .one: "There is \(count) unsaved document. Quit?",
+                .other: "There are \(count) unsaved documents. Quit?",
+            ])
             alert.informativeText = L("Они сохранены в сессии и откроются при следующем запуске.",
                                       "They are kept in the session and will reopen next time.")
             alert.addButton(withTitle: L("Выйти", "Quit"))
@@ -142,6 +177,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         flushSession(synchronously: true)
         sessionSuspended = true // windows closing during termination must not overwrite the journal
         Console.backend?.terminateAll() // SIGHUP, then SIGKILL after a shared 0.5 s deadline
+        if restarting { AppRestart.startAgainAfterExit() }
         return .terminateNow
     }
 
@@ -338,7 +374,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func save(_ doc: Document, in wc: MainWindowController, saveAs: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard let window = wc.window else { completion?(false); return }
         if saveAs || doc.fileURL == nil {
-            let panel = NSSavePanel()
+            let panel = NSSavePanel.make()
             panel.nameFieldStringValue = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
             if let dir = doc.fileURL?.deletingLastPathComponent() { panel.directoryURL = dir }
             panel.beginSheetModal(for: window) { [weak self] response in
@@ -461,7 +497,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                                   "“\(doc.displayName)” changed on disk while znotes was closed.")
             alert.informativeText = L("Во вкладке — ваша несохранённая версия. Какую оставить?",
                                       "The tab holds your unsaved version. Which one do you want?")
-            alert.addButton(withTitle: L("Мою версию", "Keep Mine"))
+            alert.addButton(withTitle: L("Мою версию", "Keep Mine", context: "choice", note: "Answers the question “Which one to keep?”"))
             alert.addButton(withTitle: L("С диска", "Use Disk Version"))
         } else {
             alert.messageText = L("«\(doc.displayName)» изменён на диске.", "“\(doc.displayName)” changed on disk.")
@@ -630,6 +666,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func applyFontToAllEditors() {
         Theme.apply(settings.theme)
         for doc in allDocuments { doc.editor?.apply(settings: effectiveSettings) }
+        let size = effectiveSettings.fontSize
+        if size != lastFontSize {
+            lastFontSize = size
+            plugins?.runtime.hostSettingChanged("host.editor_font_size")
+        }
     }
 
     /// Changes one setting: writes only that key to settings.json (other keys stay; a file that cannot be parsed is left
@@ -649,12 +690,36 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return true
     }
 
+    // MARK: Language (settings window)
+
+    /// Takes effect at the next launch: the interface never mixes languages.
+    func setLanguage(_ value: String) {
+        guard updateSettings("language", value, { $0.language = value }) else {
+            settingsWindow?.sync()
+            return
+        }
+        reloadCleanSettingsTabs()
+        offerRestartForLanguage()
+    }
+
+    /// Asks when the next launch would be in another language than this one.
+    func offerRestartForLanguage() {
+        guard InterfaceLanguage.resolve(setting: settings.language) != L10n.language else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Перезапустить znotes, чтобы сменить язык?", "Restart znotes to change the language?")
+        alert.informativeText = L("Вкладки и несохранённый текст останутся на месте.", "Your tabs and unsaved text will be kept.")
+        alert.addButton(withTitle: L("Перезапустить сейчас", "Restart Now"))
+        alert.addButton(withTitle: L("Позже", "Later")).keyEquivalent = "\u{1b}"
+        if Alerts.present(id: "restartForLanguage", alert) == .alertFirstButtonReturn { restart() }
+    }
+
     // MARK: Fonts (settings window)
 
     private(set) var settingsWindow: SettingsWindowController?
 
     /// "Settings…": one window for the app, created when first asked for.
     @objc func showSettings(_ sender: Any?) {
+        plugins?.refreshLanguages()
         let controller = settingsWindow ?? SettingsWindowController(app: self)
         settingsWindow = controller
         controller.sync()

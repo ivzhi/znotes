@@ -110,8 +110,9 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let r = records[row]
-        let name = manifest(r)?.name.value(russian: host.russian) ?? r.id
-        let status = r.enabled ? (host.runtime.instances[r.id]?.alive == true ? L("включён", "enabled") : L("ошибка", "error"))
+        let name = manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id
+        let status = r.language != nil ? host.languageStatusText(r)
+            : r.enabled ? (host.runtime.instances[r.id]?.alive == true ? L("включён", "enabled") : L("ошибка", "error"))
                                : (r.disabledReason != nil ? L("выключен из-за ошибки", "disabled after an error") : L("выключен", "disabled"))
         let label = NSTextField(labelWithString: "\(name)\n\(status)")
         label.maximumNumberOfLines = 2
@@ -131,27 +132,36 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         }
         let m = manifest(r)
         var lines: [String] = []
-        lines.append(m?.name.value(russian: host.russian) ?? r.id)
+        lines.append(m.map { host.runtime.text($0.name, of: r) } ?? r.id)
         lines.append("id: \(r.id)")
-        if let m {
+        if r.language != nil {
+            if let v = m?.version { lines.append(L("Версия: \(v)", "Version: \(v)")) }
+            if let d = m?.description { lines.append(host.runtime.text(d, of: r)) }
+            if let a = m?.authors, !a.isEmpty { lines.append(authors(a)) }
+            lines += host.languageDetails(r)
+        } else if let m {
             lines.append(L("Версия: \(m.version), API v\(m.apiVersion)", "Version: \(m.version), API v\(m.apiVersion)"))
-            if let d = m.description { lines.append(d.value(russian: host.russian)) }
-            if let a = m.authors, !a.isEmpty { lines.append(L("Авторы: ", "Authors: ") + a.joined(separator: ", ")) }
-            let perms = m.permissions.map { PluginManifest.knownPermissions[$0]?.value(russian: host.russian) ?? $0 }
-            lines.append(L("Разрешения: ", "Permissions: ") + (perms.isEmpty ? "—" : perms.joined(separator: ", ")))
+            if let d = m.description { lines.append(host.runtime.text(d, of: r)) }
+            if let a = m.authors, !a.isEmpty { lines.append(authors(a)) }
+            let perms = m.permissions.map { PluginManifest.knownPermissions[$0]?.text(in: host.runtime.language) ?? $0 }
+            let list = perms.isEmpty ? "—" : perms.joined(separator: ", ")
+            lines.append(L("Разрешения: \(list)", "Permissions: \(list)"))
         }
         if r.builtin == true { lines.append(L("Встроенный плагин", "Built-in plugin")) }
-        if let s = r.source { lines.append(L("Источник: ", "Source: ") + s) }
-        if let reason = r.disabledReason ?? host.runtime.loadErrors[r.id] { lines.append(L("Причина выключения: ", "Disabled because: ") + reason) }
+        if let s = r.source { lines.append(L("Источник: \(s)", "Source: \(s)")) }
+        if let reason = r.disabledReason(in: host.runtime.language) ?? host.runtime.loadErrors[r.id] {
+            lines.append(L("Причина выключения: \(reason)", "Disabled because: \(reason)"))
+        }
         let cmds = host.runtime.commands.commands(of: r.id)
         if !cmds.isEmpty {
             lines.append(L("Команды:", "Commands:"))
-            for c in cmds { lines.append("  • \(c.title.value(russian: host.russian))" + (c.shortcut.map { "  \($0)" } ?? "")) }
+            for c in cmds { lines.append("  • \(host.runtime.text(c.title, of: r))" + (c.shortcut.map { "  \($0)" } ?? "")) }
         }
         for (c, owner) in host.runtime.commands.conflicts(of: r.id) {
             let who = owner == CommandRegistry.hostOwner ? "znotes" : owner
-            lines.append(L("⚠︎ Сочетание \(c.requestedShortcut!) для «\(c.title.ru)» занято (\(who))",
-                           "⚠︎ Shortcut \(c.requestedShortcut!) of “\(c.title.en)” is taken (\(who))"))
+            let title = host.runtime.text(c.title, of: r)
+            lines.append(L("⚠︎ Сочетание \(c.requestedShortcut!) для «\(title)» занято (\(who))",
+                           "⚠︎ Shortcut \(c.requestedShortcut!) of “\(title)” is taken (\(who))"))
         }
         details.string = lines.joined(separator: "\n")
         enabledBox.isEnabled = true
@@ -159,7 +169,7 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         reinstallButton.isEnabled = r.source != nil && r.builtin != true
         removeButton.isEnabled = r.builtin != true
         for s in m?.settings ?? [] {
-            let title = s.title?.value(russian: host.russian) ?? s.key
+            let title = s.title.map { host.runtime.text($0, of: r) } ?? s.key
             let current = host.app.settings.plugins?[r.id]?[s.key] ?? s.default
             let control: NSView
             switch s.type {
@@ -184,6 +194,11 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         }
         saveSettingsButton.isHidden = settingControls.isEmpty
         saveSettingsButton.isEnabled = !settingControls.isEmpty
+    }
+
+    private func authors(_ names: [String]) -> String {
+        let list = names.joined(separator: ", ")
+        return L("Авторы: \(list)", "Authors: \(list)")
     }
 
     @objc private func toggleEnabled(_ sender: NSButton) {
@@ -213,9 +228,12 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
     @objc private func remove(_ sender: Any?) {
         guard let r = selectedRecord, let window else { return }
         let a = NSAlert()
-        a.messageText = L("Удалить плагин «\(manifest(r)?.name.value(russian: host.russian) ?? r.id)»?",
-                          "Remove plugin “\(manifest(r)?.name.value(russian: host.russian) ?? r.id)”?")
-        a.informativeText = L("Будут удалены файлы плагина, его настройки в settings.json и его состояние во вкладках.",
+        a.messageText = L("Удалить плагин «\(manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id)»?",
+                          "Remove plugin “\(manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id)”?")
+        if r.language != nil { host.refreshLanguages() }
+        a.informativeText = r.language != nil
+            ? L("Будут удалены файлы плагина.", "The plugin files will be removed.") + (host.languageWarning(without: r).map { "\n\n" + $0 } ?? "")
+            : L("Будут удалены файлы плагина, его настройки в settings.json и его состояние во вкладках.",
                               "The plugin files, its settings in settings.json and its per-tab state will be removed.")
         a.addButton(withTitle: L("Удалить", "Remove"))
         a.addButton(withTitle: L("Отмена", "Cancel"))

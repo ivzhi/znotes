@@ -396,7 +396,7 @@ final class FontTests: XCTestCase {
         let content = try XCTUnwrap(settingsWindow.window?.contentView)
         content.layoutSubtreeIfNeeded()
         let grid = try XCTUnwrap(content.subviews.first as? NSGridView)
-        for row in [0, 2] {
+        for row in [0, 1, 3] {
             let label = try XCTUnwrap(grid.cell(atColumnIndex: 0, rowIndex: row).contentView)
             let popUp = try XCTUnwrap(grid.cell(atColumnIndex: 1, rowIndex: row).contentView)
             // Auto Layout aligns alignment rects, and the baseline offset counts from their bottom. The frame of a

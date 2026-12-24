@@ -74,7 +74,8 @@ final class ZTextView: NSTextView {
     /// and the text already drawn does not move with them.
     func visibleRows() -> ArraySlice<DrawnRow> {
         let visible = visibleRect
-        if !isLayingOut {
+        // During an edit TextKit must not lay anything out (it raises an exception): the rows are the ones before the edit.
+        if !isLayingOut, textStorage?.editedMask.isEmpty ?? true {
             if needsLayout { layoutSubtreeIfNeeded() }
             // Scrolled, and not drawn there yet.
             let top = drawnRows.first, bottom = drawnRows.last
@@ -176,8 +177,11 @@ final class ZTextView: NSTextView {
         let sorted = edits.sorted { $0.range.location < $1.range.location }
         guard !sorted.isEmpty, let storage = textStorage else { return false }
         breakUndoCoalescing()
+        let before = selectedRange()
         undoManager?.beginUndoGrouping()
         defer { undoManager?.endUndoGrouping() }
+        // Ahead of `shouldChangeText`, which registers the undo of the text: this entry has to run after it.
+        if isEditable { recordSelection(before, restoredBy: .undo) }
         guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.range) },
                                replacementStrings: sorted.map(\.replacement)) else { return false }
         let attrs = typingAttributes
@@ -191,9 +195,32 @@ final class ZTextView: NSTextView {
         if let actionName { undoManager?.setActionName(actionName) }
         if let selection, !selection.isEmpty {
             internalSelection(selection.map { NSValue(range: $0) })
-            scrollRangeToVisible(selection[0])
+            reveal(selection[0])
         }
+        recordSelection(selectedRange(), restoredBy: .redo)
         return true
+    }
+
+    /// Scrolls to a selection, unless it is so large that finding its place would lay out the whole of it (tens of
+    /// seconds for a 50 MB file). The view stays where it is then.
+    private func reveal(_ range: NSRange) {
+        if range.length <= Self.listBackgroundThreshold { scrollRangeToVisible(range) }
+    }
+
+    private enum HistoryStep { case undo, redo }
+
+    /// Keeps the selection in the undo history of an edit: ⌘Z brings back the one from before it, ⇧⌘Z the one after it.
+    /// Registered around the text change, so on undo the "before" entry runs after the text is restored, and on redo
+    /// the "after" entry runs after the text is changed again. Only the primary selection is kept.
+    private func recordSelection(_ range: NSRange, restoredBy step: HistoryStep) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            if let manager = view.undoManager, step == .undo ? manager.isUndoing : manager.isRedoing {
+                let location = min(range.location, view.text.length)
+                view.setSelectedRange(NSRange(location: location, length: min(range.length, view.text.length - location)))
+                view.reveal(view.selectedRange())
+            }
+            view.recordSelection(range, restoredBy: step)
+        }
     }
 
     private func internalSelection(_ ranges: [NSValue]) {
@@ -441,7 +468,7 @@ final class ZTextView: NSTextView {
         let edits = autoIndent.convertLeadingBlanks(to: target, unitWidth: unitWidth)
         guard !edits.isEmpty else { return false }
         collapseMultiSelection()
-        return apply(edits, actionName: L("Отступы", "Indentation"))
+        return apply(edits, actionName: L("Отступы", "Indentation", context: "undo"))
     }
 
     override func deleteBackward(_ sender: Any?) {
@@ -535,7 +562,7 @@ final class ZTextView: NSTextView {
         guard let s = pb.string(forType: .string) else { return }
         let clip = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         if let b = block {
-            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste"))
+            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste", context: "undo"))
             return
         }
         if !extraRanges.isEmpty {
@@ -553,9 +580,9 @@ final class ZTextView: NSTextView {
                     carets.append(r.location + shift + n)
                     shift += n - r.length
                 }
-                applyCarets((edits, carets), actionName: L("Вставка", "Paste"))
+                applyCarets((edits, carets), actionName: L("Вставка", "Paste", context: "undo"))
             } else {
-                applyCarets(MultiCursor.type(clip, ranges: ranges), actionName: L("Вставка", "Paste"))
+                applyCarets(MultiCursor.type(clip, ranges: ranges), actionName: L("Вставка", "Paste", context: "undo"))
             }
             return
         }
@@ -563,7 +590,7 @@ final class ZTextView: NSTextView {
         if pb.types?.contains(.znotesBlock) == true, clip.contains("\n"), selectedRange().length == 0 {
             let lc = lineColumn(of: selectedRange().location)
             let b = BlockSelection(lines: lc.line...lc.line, column: lc.column)
-            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste"))
+            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste", context: "undo"))
             collapseMultiSelection()
             return
         }
@@ -707,13 +734,13 @@ final class ZTextView: NSTextView {
     @objc func moveLineDown(_ sender: Any?) { applyLineOp(lineOps.moveDown(selectedRange()), L("Переместить строку", "Move Line")) }
 
     @objc func indentLines(_ sender: Any?) {
-        applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent"))
+        applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent", context: "undo"))
     }
 
     @objc func outdentLines(_ sender: Any?) {
         let r = lineOps.outdent(selectedRange(), tabWidth: options.indent.levelWidth(tabWidth: options.tabWidth))
         if r.edit.replacement == text.substring(with: r.edit.range) { return }
-        applyLineOp(r, L("Отступ", "Outdent"))
+        applyLineOp(r, L("Отступ", "Outdent", context: "undo"))
     }
 
     private func changeCase(_ mode: CaseChange) {

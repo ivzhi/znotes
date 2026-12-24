@@ -1,0 +1,17 @@
+//! Markdown for znotes: the rendered document next to its source.
+
+mod app;
+mod diff;
+mod html;
+mod links;
+mod modes;
+mod parse;
+mod read;
+mod strings;
+mod sync;
+mod tab;
+mod testing;
+mod view;
+mod worker;
+
+znotes_plugin::znotes_plugin!(app::Markdown);

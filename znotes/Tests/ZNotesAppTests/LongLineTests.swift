@@ -440,21 +440,29 @@ final class LongLineTests: XCTestCase {
         return found
     }
 
+    /// Colors are applied in a later turn of the run loop, which a slow machine may not reach within one `spin`.
+    private func waitForColor(_ location: Int, _ expected: Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        while hasColor(location) != expected, Date() < deadline { spin() }
+    }
+
     func testSyntaxColorsStopAtTheLimit() {
         let long = "let a = 1; " + String(repeating: "x", count: 9_989)
         XCTAssertEqual(long.count, 10_000)
         make("let b = 2\n" + long + "\n", name: "a.swift")
         let start = 10
         show(0)
-        spin()
+        waitForColor(start, true)
+        waitForColor(0, true)
         XCTAssertTrue(hasColor(0))
         XCTAssertTrue(hasColor(start), "10 000 characters still have colors")
         tv.insertText("y", replacementRange: NSRange(location: start + 11, length: 0))
-        spin()
+        waitForColor(start, false)
         XCTAssertFalse(hasColor(start), "a longer line has none")
+        waitForColor(0, true)
         XCTAssertTrue(hasColor(0), "a short line of the same file has")
         tv.insertText("", replacementRange: NSRange(location: start + 11, length: 1))
-        spin()
+        waitForColor(start, true)
         XCTAssertTrue(hasColor(start), "colors are back")
     }
 

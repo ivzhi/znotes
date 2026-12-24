@@ -216,6 +216,27 @@ class LeakCheckTests(unittest.TestCase):
         self.commit("Add", {"a.txt": text})
         self.assertFound(self.pull_request(), *(f"a.txt:{n}: " for n in range(1, 5)))
 
+    def test_copyright_line_of_a_license(self):
+        root = SCRIPT.parent.parent
+        texts = {name: (root / name).read_text("utf-8") for name in sorted(leak_check.LICENSE_FILES)}
+        license_name = next(name for name in texts if name.endswith(".LICENSE"))
+        line = next(s for s in texts[license_name].split("\n") if s.startswith("Copyright"))
+        word = line.split()[3]  # taken from the file: written here, it would be found in this one
+        terms = f"{word},{TERM}"
+        self.commit("Licenses", texts)
+        self.assertClean(self.pull_request(terms=terms))
+
+        # Only this line, only in these files, only for private words.
+        self.commit("Another file", {"other.LICENSE": "\n" + line + "\n"})
+        self.assertFound(self.pull_request(terms=terms), "other.LICENSE:2: private-term")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        for name, text in texts.items():
+            for extra, rule in ((line + " " + word, "private-term"), (word, "private-term"), (TERM, "private-term"),
+                                (EMAIL, "email"), (HOME, "home-path"), (TOKEN, "github-pat")):
+                self.commit("Change", {name: text + extra + "\n"})
+                self.assertFound(self.pull_request(terms=terms), f"{name}:{text.count(chr(10)) + 1}: {rule}")
+                self.git("reset", "-q", "--hard", "HEAD~1")
+
 
 class SpeedTests(unittest.TestCase):
     def test_long_runs_without_separators(self):

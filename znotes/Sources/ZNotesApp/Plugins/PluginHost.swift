@@ -90,13 +90,16 @@ final class PluginHost: PluginHostUI {
     let runtime: PluginRuntime
     /// Errors shown to the user (also for test dumps).
     private(set) var notifications: [String] = []
+    /// By plugin id, as of the last `refreshLanguages`.
+    var languageStatuses: [String: PluginStore.LanguageStatus] = [:]
 
     init(app: AppController) {
         self.app = app
         let store = PluginStore()
         store.removeUnusedDirectories()
         runtime = PluginRuntime(store: store)
-        runtime.russian = L("ru", "en") == "ru"
+        runtime.language = L10n.language
+        runtime.pluginTranslations = { id, en in L10n.catalog?.text(plugin: id, en) }
         runtime.ui = self
         runtime.onTabStateChange = { [weak app] in app?.markSessionChanged() }
         let rt = runtime
@@ -109,8 +112,6 @@ final class PluginHost: PluginHostUI {
         }
         Self.shared = self
     }
-
-    var russian: Bool { runtime.russian }
 
     /// Loads enabled plugins; called once the first window is on screen.
     func loadEnabledPlugins() {
@@ -146,6 +147,8 @@ final class PluginHost: PluginHostUI {
     func pluginRemovePanelSubviews(_ view: AnyObject) { (view as? NSView)?.subviews.forEach { $0.removeFromSuperview() } }
 
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue? { app.settings.plugins?[pluginID]?[key] }
+
+    func pluginEditorFontSize() -> Double { app.effectiveSettings.fontSize }
 
     /// The previous run crashed inside this plugin: it is already disabled; offer to turn it back on.
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {
@@ -248,7 +251,7 @@ final class PluginHost: PluginHostUI {
         let enabled = runtime.instances.values.filter(\.alive).sorted { $0.id < $1.id }
         if enabled.isEmpty {
             menu.addItem(.separator())
-            let none = NSMenuItem(title: runtime.store.records.isEmpty ? L("Плагины не установлены", "No plugins installed")
+            let none = NSMenuItem(title: runtime.store.records.allSatisfy { $0.language != nil } ? L("Плагины не установлены", "No plugins installed")
                                                                        : L("Нет включённых плагинов", "No plugins enabled"),
                                   action: nil, keyEquivalent: "")
             none.isEnabled = false
@@ -257,11 +260,11 @@ final class PluginHost: PluginHostUI {
         }
         menu.addItem(.separator())
         for inst in enabled {
-            let sub = NSMenu(title: inst.manifest.name.value(russian: russian))
+            let sub = NSMenu(title: runtime.text(inst.manifest.name, of: inst))
             sub.autoenablesItems = false
             let attached = doc.map { runtime.isAttachedForMenu(inst, $0) } ?? false
             for c in runtime.commands.commands(of: inst.id) {
-                let item = ClosureMenuItem(title: c.title.value(russian: russian)) { [weak self, weak wc] in
+                let item = ClosureMenuItem(title: runtime.text(c.title, of: inst)) { [weak self, weak wc] in
                     guard let self, let doc = wc?.activeDocument else { return }
                     self.runtime.runCommand(pluginID: c.pluginID, commandID: c.id, doc: doc)
                 }
@@ -301,6 +304,7 @@ final class PluginHost: PluginHostUI {
     func showManager() {
         let wc = PluginManagerWindowController.shared ?? PluginManagerWindowController(host: self)
         PluginManagerWindowController.shared = wc
+        refreshLanguages()
         wc.reload()
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
@@ -309,13 +313,23 @@ final class PluginHost: PluginHostUI {
     /// Text of the confirmation shown before installing: name, version, API, permissions, warnings.
     func installSummary(_ c: PluginCandidate) -> (title: String, text: String) {
         let m = c.manifest
+        if let language = m.language {
+            let name = m.name.value(language)
+            var lines = [L("Версия: \(m.version)", "Version: \(m.version)"), L("Код языка: \(language.code)", "Language code: \(language.code)"),
+                         "id: \(m.id)"]
+            if let d = m.description { lines.append(d.value(runtime.language)) }
+            lines.append(L("Это перевод интерфейса: в плагине только тексты, кода нет.",
+                           "This is a translation of the interface: the plugin has only texts and no code."))
+            if c.replaces != nil { lines.append(L("Установленная версия будет заменена.", "The installed version will be replaced.")) }
+            return (L("Установить язык «\(name)»?", "Install the language “\(name)”?"), lines.joined(separator: "\n\n"))
+        }
         var lines = [
             L("Версия: \(m.version)", "Version: \(m.version)"),
             L("API: v\(m.apiVersion)", "API: v\(m.apiVersion)"),
             "id: \(m.id)",
         ]
-        if let d = m.description { lines.append(d.value(russian: russian)) }
-        let perms = m.permissions.map { p in PluginManifest.knownPermissions[p].map { "• " + $0.value(russian: russian) } ?? "• \(p)" }
+        if let d = m.description { lines.append(d.value(runtime.language)) }
+        let perms = m.permissions.map { p in PluginManifest.knownPermissions[p].map { "• " + $0.text(in: runtime.language) } ?? "• \(p)" }
         if !perms.isEmpty { lines.append(L("Разрешения:", "Permissions:") + "\n" + perms.joined(separator: "\n")) }
         lines.append(L("Плагин работает с вашими правами, изоляции нет. Устанавливайте только плагины, которым доверяете.",
                        "The plugin runs with your permissions; there is no isolation. Install only plugins you trust."))
@@ -324,7 +338,7 @@ final class PluginHost: PluginHostUI {
                            "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions."))
         }
         if c.replaces != nil { lines.append(L("Установленная версия будет заменена.", "The installed version will be replaced.")) }
-        return (L("Установить плагин «\(m.name.value(russian: russian))»?", "Install plugin “\(m.name.value(russian: russian))”?"),
+        return (L("Установить плагин «\(m.name.value(runtime.language))»?", "Install plugin “\(m.name.value(runtime.language))”?"),
                 lines.joined(separator: "\n\n"))
     }
 
@@ -332,7 +346,7 @@ final class PluginHost: PluginHostUI {
     func install(from folder: URL, in window: NSWindow?, confirm: Bool? = nil, completion: ((String?) -> Void)? = nil) {
         let candidate: PluginCandidate
         do { candidate = try runtime.store.inspect(folder) } catch {
-            let msg = (error as? PluginError)?.message(russian: russian) ?? error.localizedDescription
+            let msg = (error as? PluginError)?.message.text(in: runtime.language) ?? error.localizedDescription
             report(msg, in: window)
             completion?(msg)
             return
@@ -342,13 +356,15 @@ final class PluginHost: PluginHostUI {
             guard ok else { completion?(nil); return }
             do {
                 if self.runtime.instances[candidate.manifest.id]?.alive == true { self.runtime.disable(candidate.manifest.id) }
-                try self.runtime.store.install(candidate, stripQuarantine: candidate.quarantined)
-                self.runtime.commands.reserved = self.reservedShortcuts()
-                try self.runtime.enable(candidate.manifest.id)
+                try self.changingPlugins { try self.runtime.store.install(candidate, stripQuarantine: candidate.quarantined) }
+                if candidate.manifest.language == nil {
+                    self.runtime.commands.reserved = self.reservedShortcuts()
+                    try self.runtime.enable(candidate.manifest.id)
+                }
                 self.app.flushSession(synchronously: true) // the session is safe before the first init
                 completion?(nil)
             } catch {
-                let msg = (error as? PluginError)?.message(russian: self.russian) ?? error.localizedDescription
+                let msg = (error as? PluginError)?.message.text(in: self.runtime.language) ?? error.localizedDescription
                 self.report(msg, in: window)
                 completion?(msg)
             }
@@ -367,11 +383,13 @@ final class PluginHost: PluginHostUI {
     }
 
     func setEnabled(_ id: String, _ on: Bool, in window: NSWindow?) {
-        if on {
+        if let r = store.record(id), r.language != nil {
+            guard setLanguageEnabled(r, on, in: window) else { return }
+        } else if on {
             runtime.commands.reserved = reservedShortcuts()
             app.flushSession(synchronously: true)
             do { try runtime.enable(id) } catch {
-                report((error as? PluginError)?.message(russian: russian) ?? error.localizedDescription, in: window)
+                report((error as? PluginError)?.message.text(in: runtime.language) ?? error.localizedDescription, in: window)
             }
         } else {
             runtime.disable(id)
@@ -380,7 +398,7 @@ final class PluginHost: PluginHostUI {
     }
 
     func uninstall(_ id: String) {
-        runtime.uninstall(id)
+        changingPlugins { runtime.uninstall(id) }
         try? SettingsFile.update(["plugins", id], to: nil)
         app.reloadPluginSettings()
         app.markSessionChanged() // doc_state of the plugin leaves the session at the next write
@@ -401,7 +419,7 @@ final class PluginHost: PluginHostUI {
         return true
     }
 
-    private func report(_ msg: String, in window: NSWindow?) {
+    func report(_ msg: String, in window: NSWindow?) {
         notifications.append(msg)
         if let window, window.isVisible, window.attachedSheet == nil, !TestHooks.isActive {
             let a = NSAlert()

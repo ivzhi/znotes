@@ -160,6 +160,33 @@ final class PanelE2ETests: XCTestCase {
         XCTAssertGreaterThan((s["visibleRange"] as? [Int])?[0] ?? 0, 500, "still scrolled")
     }
 
+    // The preview shows the lines the editor shows after typing, a paste-sized insertion, a deletion and undo.
+    func testRustExamplePreviewFollowsEdits() throws {
+        let example = try rustExample()
+        let text = try file("words.txt", (0..<300).map { "слово \($0)" }.joined(separator: "\n"))
+        let state = { (name: String) -> [[String: Any]] in
+            [["op": "wait", "ms": 300], ["op": "pluginState", "path": self.path("\(name).json")]]
+        }
+        let open: [[String: Any]] = [
+            ["op": "installPlugin", "path": example.path],
+            ["op": "open", "path": text.path],
+            command("split-right", plugin: "dev.znotes.uppercase"),
+        ]
+        let type: [[String: Any]] = [["op": "type", "text": "раз\nдва\nтри\n", "intervalMs": 20]]
+        let insert: [[String: Any]] = [["op": "type", "text": "четыре\nпять\n"]]
+        let undo: [[String: Any]] = [["op": "action", "name": "undo:"]]
+        let delete: [[String: Any]] = [["op": "select", "range": [0, 30]], ["op": "command", "name": "deleteBackward:"]]
+        try launch(open + state("before") + type + state("typing") + insert + state("insertion") + undo + state("undo")
+                    + delete + state("deletion"))
+        var previous = try json("before.json")["visibleRange"] as? [Int]
+        for name in ["typing", "insertion", "undo", "deletion"] {
+            let s = try json("\(name).json"), range = s["visibleRange"] as? [Int]
+            XCTAssertNotEqual(range, previous, "\(name) moved the lines")
+            try assertPreview(s, try panel("\(name).json")["text"] as? String ?? "", name)
+            previous = range
+        }
+    }
+
     private func assertPreview(_ s: [String: Any], _ shown: String, _ message: String) throws {
         let r = try XCTUnwrap(s["visibleRange"] as? [Int], message), text = try XCTUnwrap(s["text"] as? String)
         XCTAssertEqual(shown, (text as NSString).substring(with: NSRange(location: r[0], length: r[1])).uppercased(), message)

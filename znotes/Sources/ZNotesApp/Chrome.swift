@@ -282,8 +282,9 @@ final class StatusBarView: NSView {
     }
 
     func update(line: Int, column: Int, selected: Int, document: Document?) {
-        var s = L("Стр \(line), кол \(column)", "Ln \(line), Col \(column)")
-        if selected > 0 { s += L("  (выделено \(selected))", "  (\(selected) selected)") }
+        var s = selected > 0
+            ? L("Стр \(line), кол \(column)  (выделено \(selected))", "Ln \(line), Col \(column)  (\(selected) selected)")
+            : L("Стр \(line), кол \(column)", "Ln \(line), Col \(column)")
         if document?.editor?.caretLineHasNoColors == true { s += L("  · длинная строка без подсветки", "  · long line, no highlighting") }
         position.stringValue = s
         guard let doc = document else { return }
@@ -364,7 +365,7 @@ final class MainWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let (r, mods) = route(for: event)
         if r != .passThrough, perform(r) { return true }
-        if KeyRoute.menuMayHandleEquivalent(modifiers: mods, focusInTerminal: firstResponder is ConsoleFocusMarker),
+        if KeyRoute.menuMayHandleEquivalent(keyCode: event.keyCode, modifiers: mods, focusInTerminal: firstResponder is ConsoleFocusMarker),
            let menuBar, menuBar.handleKeyEquivalent(event) { return true }
         return super.performKeyEquivalent(with: event)
     }

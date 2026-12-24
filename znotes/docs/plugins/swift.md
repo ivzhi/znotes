@@ -57,7 +57,8 @@ func onEvent(_ event: ZNotesEvent) throws {
         panel = try doc.createPanel(id: "preview", title: "Просмотр", kind: ZN_PANEL_SPLIT, edge: ZN_EDGE_LEFT) // скрыта
     case .panelVisibility(let panel, visible: true):
         panel.view?.addSubview(label)
-    case .scroll(let doc):
+    // Правка видимого текста не всегда меняет диапазон, поэтому нужны оба события.
+    case .scroll(let doc), .textChanged(let doc, _, _, _):
         label.stringValue = try doc.text(doc.visibleRange())
     default: break
     }
@@ -65,6 +66,15 @@ func onEvent(_ event: ZNotesEvent) throws {
 ```
 
 `panel.setVisible(true)` показывает панель, `panel.destroy()` убирает, `doc.scroll(to:center:)` прокручивает текст.
+
+## Языки
+
+```swift
+let title = host.text(["en": "Uppercase", "ru": "В верхний регистр", "es": "Mayúsculas"])
+try host.registerCommand(id: "upper", title: title)
+```
+
+`host.text` выбирает текст на языке интерфейса; порядок описан в [api.md](api.md#языки). `registerCommand(id:titleRu:titleEn:)` по-прежнему принимает пару: на других языках показывается английское название. Код языка возвращает `host.language`.
 
 ## Правила
 
