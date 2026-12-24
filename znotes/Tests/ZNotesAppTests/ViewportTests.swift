@@ -138,6 +138,9 @@ final class ViewportTests: XCTestCase {
         }
         let keys = layouts { e.textView.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0)) }
         XCTAssertLessThanOrEqual(keys.max()!, 20, "\(keys)")
+        // A deletion makes AppKit ask for `textContainerOrigin`, which lays out the whole text in a stock text view.
+        let deletions = layouts { e.textView.deleteBackward(nil) }
+        XCTAssertLessThanOrEqual(deletions.max()!, 20, "\(deletions)")
         let steps = layouts { scroll(e, to: e.scrollView.contentView.bounds.minY + 48) }
         XCTAssertLessThanOrEqual(steps.max()!, 500, "\(steps)")
     }
