@@ -134,6 +134,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         let tabs = try restoredTabs()
         let texts = tabs.compactMap { $0["text"] as? String }
         XCTAssertEqual(tabs.count, 3, "all tabs restored: \(texts)")
+        XCTAssertEqual(tabs.map { $0["unsavedMark"] as? Bool }, [true, true, true], "the red dots are back")
         XCTAssertTrue(texts.contains("Безымянная вкладка 1"), "\(texts)")
         XCTAssertTrue(texts.contains("Вторая безымянная\nс двумя строками"), "\(texts)")
         let fileTab = try XCTUnwrap(tabs.first { ($0["path"] as? String) == file.path })

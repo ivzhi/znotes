@@ -749,7 +749,8 @@ enum TestHooks {
         var windows: [[String: Any]] = []
         for wc in app.windowControllers {
             var tabs: [[String: Any]] = []
-            for doc in wc.documents {
+            for (i, doc) in wc.documents.enumerated() {
+                let marked = wc.tabBar.items.indices.contains(i) && wc.tabBar.items[i].isDirty // what the tab strip shows
                 if doc.needsLoadFromDisk { app.loadFromDisk(doc, in: nil) }
                 var t: [String: Any] = [
                     "id": doc.id.uuidString,
@@ -757,6 +758,7 @@ enum TestHooks {
                     "scrollY": doc.scrollY,
                     "text": doc.text,
                     "dirty": doc.isDirty,
+                    "unsavedMark": marked,
                     "encoding": doc.encoding.rawValue,
                     "lineEnding": doc.lineEnding.rawValue,
                     "selection": [doc.selection.location, doc.selection.length],
