@@ -436,12 +436,13 @@ final class RegexEditorTests: XCTestCase {
         }
     }
 
-    /// A background jump is dropped if the request changed or the caret was moved meanwhile.
+    /// A background jump is dropped if the request changed or the caret was moved meanwhile. The result is applied on
+    /// the main actor, so a change made before the first `await` always comes first, however fast the search is.
     func testNavigationAfterRequestOrCaretChangeIsDropped() async throws {
-        let big = String(repeating: "ab ", count: 1_000_000) + "ab1"
+        let text = String(repeating: "ab ", count: 10) + "ab1"
         let start = NSRange(location: 0, length: 0)
         let moved = NSRange(location: 9, length: 0)
-        let match = NSRange(location: 3_000_000, length: 3)
+        let match = NSRange(location: 30, length: 3)
         let changes: [(String, NSRange, (FindBar, ZTextView) -> Void)] = [
             ("unchanged", match, { _, _ in }),
             ("replacement does not matter", match, { bar, _ in bar.replaceField.stringValue = "Y" }),
@@ -450,8 +451,9 @@ final class RegexEditorTests: XCTestCase {
             ("caret moved", moved, { _, tv in tv.setSelectedRange(moved) }),
         ]
         for (name, expected, change) in changes {
-            let (_, editor) = makeEditor(big)
+            let (_, editor) = makeEditor(text)
             let bar = makeBar(editor, pattern: #"\w+\d"#)
+            bar.skipsInPlaceSearch = true
             editor.textView.setSelectedRange(start)
             let task = try XCTUnwrap(bar.find(forward: true), name)
             change(bar, editor.textView)

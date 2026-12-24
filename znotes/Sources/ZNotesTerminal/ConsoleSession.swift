@@ -128,14 +128,22 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
         view.process.send(data: Array(text.utf8)[...])
     }
 
-    /// Scrollback plus screen as text (rows wrapped at the terminal width stay separate lines), or only its last `rows` rows.
-    func text(lastRows: Int? = nil) -> String {
-        let all = String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self)
-        guard let n = lastRows else { return all }
-        return all.split(separator: "\n", omittingEmptySubsequences: false).suffix(n).joined(separator: "\n")
-    }
+    /// Scrollback plus screen as text (rows wrapped at the terminal width stay separate lines).
+    var text: String { String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self) }
 
-    var text: String { text() }
+    /// The last `rows` rows of `text`. Reads only those rows: converting the whole scrollback takes long enough to
+    /// block the main thread noticeably.
+    func text(lastRows rows: Int) -> String {
+        let terminal = view.getTerminal()
+        let first = terminal.buffer.totalLinesTrimmed
+        // Rows are addressed from the first one ever printed; the number of rows is not public.
+        var end = first + terminal.buffer.yDisp + terminal.rows
+        while end > first, terminal.getScrollInvariantLine(row: end - 1) == nil { end -= 1 }
+        while terminal.getScrollInvariantLine(row: end) != nil { end += 1 }
+        return (max(first, end - rows)..<end)
+            .compactMap { terminal.getScrollInvariantLine(row: $0)?.translateToString(trimRight: true) }
+            .joined(separator: "\n")
+    }
 
     /// Reads the shell's real current directory. Returns whether it changed.
     @discardableResult
