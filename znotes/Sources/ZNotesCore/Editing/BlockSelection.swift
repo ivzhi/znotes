@@ -42,11 +42,14 @@ public struct BlockEditor {
     public let text: NSString
     public let lines: LineIndex
     public let columns: Columns
+    /// The break for the rows the editor puts together itself: the copied ones and the lines it adds.
+    public let lineEnding: LineEnding
 
-    public init(text: NSString, lines: LineIndex, columns: Columns) {
+    public init(text: NSString, lines: LineIndex, columns: Columns, lineEnding: LineEnding = .lf) {
         self.text = text
         self.lines = lines
         self.columns = columns
+        self.lineEnding = lineEnding
     }
 
     public func segments(_ b: BlockSelection) -> [BlockSegment] {
@@ -62,7 +65,7 @@ public struct BlockEditor {
 
     /// Text of the block: one line per block row, without padding past line ends.
     public func copyText(_ b: BlockSelection) -> String {
-        segments(b).map { text.substring(with: $0.range) }.joined(separator: "\n")
+        segments(b).map { text.substring(with: $0.range) }.joined(separator: lineEnding.sequence)
     }
 
     /// Types `string` (no line breaks) into every row, replacing the covered text.
@@ -73,7 +76,8 @@ public struct BlockEditor {
     /// Pastes `clipboard`: N lines into an N-row block go one per row; a single line goes into every row; any
     /// other count is laid out as a new block starting at the block's top-left corner, adding lines if needed.
     public func paste(_ clipboard: String, into b: BlockSelection) -> (edits: [TextEdit], selection: BlockSelection) {
-        var pieces = clipboard.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var pieces = clipboard.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
         if pieces.count > 1, pieces.last == "" { pieces.removeLast() }
         if pieces.count == 1 { return replace(b, rows: Array(repeating: pieces[0], count: b.lineCount)) }
         if pieces.count == b.lineCount { return replace(b, rows: pieces) }
@@ -111,7 +115,7 @@ public struct BlockEditor {
         }
         if rows.count > segs.count {
             var tail = ""
-            for piece in rows[segs.count...] { tail += "\n" + .spaces(startColumn) + piece }
+            for piece in rows[segs.count...] { tail += lineEnding.sequence + .spaces(startColumn) + piece }
             if let last = edits.last, NSMaxRange(last.range) == text.length, segs.last?.line == lines.lineCount - 1 {
                 edits[edits.count - 1].replacement += tail
             } else {
@@ -182,15 +186,23 @@ public enum MultiCursor {
         delete(ranges: ranges, in: s, forward: true)
     }
 
+    /// The character that a Delete key removes at `i`; a CRLF is one.
+    private static func character(at i: Int, in s: NSString) -> NSRange {
+        let c = s.character(at: i)
+        if c == 0x0D, i + 1 < s.length, s.character(at: i + 1) == 0x0A { return NSRange(location: i, length: 2) }
+        if c == 0x0A, i > 0, s.character(at: i - 1) == 0x0D { return NSRange(location: i - 1, length: 2) }
+        return s.rangeOfComposedCharacterSequence(at: i)
+    }
+
     private static func delete(ranges: [NSRange], in s: NSString, forward: Bool) -> (edits: [TextEdit], carets: [Int]) {
         let rs = normalize(ranges.map { r -> NSRange in
             if r.length > 0 { return r }
             if forward {
                 guard r.location < s.length else { return r }
-                return s.rangeOfComposedCharacterSequence(at: r.location)
+                return character(at: r.location, in: s)
             }
             guard r.location > 0 else { return r }
-            return s.rangeOfComposedCharacterSequence(at: r.location - 1)
+            return character(at: r.location - 1, in: s)
         })
         var edits: [TextEdit] = []
         var carets: [Int] = []

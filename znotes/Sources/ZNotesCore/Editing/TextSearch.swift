@@ -185,10 +185,16 @@ public struct TextSearch {
         let maxScan = 1 << 16
         var a = range.location
         let aLimit = max(0, a - maxScan)
-        while a > aLimit, s.character(at: a - 1) != 0x0A { a -= 1 }
+        func isBreak(_ c: unichar) -> Bool { c <= 0x0D && (c == 0x0A || c == 0x0D) }
+        func insideCRLF(_ i: Int) -> Bool {
+            i > 0 && i < s.length && s.character(at: i) == 0x0A && s.character(at: i - 1) == 0x0D
+        }
+        while a > aLimit, !isBreak(s.character(at: a - 1)) || insideCRLF(a) { a -= 1 }
+        if insideCRLF(a) { a -= 1 }
         var b = NSMaxRange(range)
         let bLimit = min(s.length, b + maxScan)
-        while b < bLimit, s.character(at: b) != 0x0A { b += 1 }
+        while b < bLimit, !isBreak(s.character(at: b)) { b += 1 }
+        if insideCRLF(b) { b += 1 }
         let str = s.substring(with: NSRange(location: a, length: b - a))
         return (str, a, NSRange(location: range.location - a, length: range.length))
     }
