@@ -44,12 +44,14 @@ static NSUInteger findNewline(NSString *s, NSUInteger a, NSUInteger b, BOOL back
         if (backwards) {
             for (NSUInteger k = n; k > 0; k--) {
                 unichar c = buffer[k - 1];
+                if (c > '\r') continue; // one comparison for nearly every character: this loop is hot
                 if (c == '\n' || (c == '\r' && !insideCRLF(s, start + k))) return start + k - 1;
             }
             b = start;
         } else {
             for (NSUInteger k = 0; k < n; k++) {
                 unichar c = buffer[k];
+                if (c > '\r') continue; // one comparison for nearly every character: this loop is hot
                 if (c == '\n' || (c == '\r' && !insideCRLF(s, start + k + 1))) return start + k;
             }
             a += n;

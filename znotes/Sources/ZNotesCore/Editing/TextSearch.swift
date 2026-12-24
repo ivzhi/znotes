@@ -185,7 +185,7 @@ public struct TextSearch {
         let maxScan = 1 << 16
         var a = range.location
         let aLimit = max(0, a - maxScan)
-        func isBreak(_ c: unichar) -> Bool { c == 0x0A || c == 0x0D }
+        func isBreak(_ c: unichar) -> Bool { c <= 0x0D && (c == 0x0A || c == 0x0D) }
         func insideCRLF(_ i: Int) -> Bool {
             i > 0 && i < s.length && s.character(at: i) == 0x0A && s.character(at: i - 1) == 0x0D
         }

@@ -131,6 +131,10 @@ public final class LineIndex {
                 s.getCharacters(buf.baseAddress!, range: NSRange(location: pos, length: n))
                 for k in 0..<n {
                     let c = buf[k]
+                    if c > 0x0D {
+                        afterCR = false
+                        continue
+                    }
                     if c == 0x0A {
                         found(pos + k + 1, afterCR ? crlf : lf)
                     } else if c == 0x0D, (k + 1 < n ? buf[k + 1] : next) != 0x0A {
