@@ -652,7 +652,7 @@
       },
       "Look-behind must have a bounded length.": {
         "ru": "Просмотр назад должен иметь ограниченную длину.",
-        "text": "A procura para trás tem de ter um comprimento limitado."
+        "text": "O olhar para trás tem de ter um comprimento limitado."
       },
       "Main font": {
         "ru": "Основной шрифт",
@@ -1248,7 +1248,7 @@
       },
       "Text changed. Result discarded.": {
         "ru": "Текст изменился. Результат не применён.",
-        "text": "O texto mudou. O resultado foi rejeitado."
+        "text": "O texto mudou. O resultado foi descartado."
       },
       "The file cannot be read as {0}": {
         "ru": "Не удалось прочитать файл в кодировке {0}",

@@ -652,7 +652,7 @@
       },
       "Look-behind must have a bounded length.": {
         "ru": "Просмотр назад должен иметь ограниченную длину.",
-        "text": "A busca para trás deve ter um comprimento limitado."
+        "text": "O olhar para trás deve ter um comprimento limitado."
       },
       "Main font": {
         "ru": "Основной шрифт",
@@ -1404,7 +1404,7 @@
       },
       "Title Case": {
         "ru": "Каждое Слово С Заглавной",
-        "text": "Cada Palavra com Maiúscula"
+        "text": "Cada Palavra Com Maiúscula"
       },
       "To": {
         "ru": "Дата до",
