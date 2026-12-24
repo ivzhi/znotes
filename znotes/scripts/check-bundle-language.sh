@@ -1,5 +1,5 @@
 #!/bin/sh
-# On the signed build/znotes.app: texts of macOS inside znotes (open and save panels, "Undo", errors) are in the language
+# On the signed build/znotes.app: the built-in languages are there, and texts of macOS inside znotes (open and save panels, "Undo", errors) are in the language
 # chosen in the settings, not in the language of macOS; a restart from the settings window opens the app in the new one.
 # A language that Info.plist does not declare comes from the plugin in Tests/Fixtures/lang-de: its panels save and open.
 # An executable without a bundle has no Info.plist, so the E2E tests cannot check this.
@@ -45,12 +45,20 @@ expect() {
 run ru-on-en '("en")' ru "$(texts_and_lang ru-on-en)"
 run en-on-ru '("ru")' en "$(texts_and_lang en-on-ru)"
 run en-on-en '("en")' en "$(texts_and_lang en-on-en)"
+run es-on-en '("en")' es "$(texts es-on-en)"
+run es-on-ru '("ru")' es "$(texts es-on-ru)"
+run system-es '("es-MX")' system "$(texts system-es)"
 run system-de '("de")' system "$(texts system-de)"
 run system-de-ru '("de", "ru")' system "$(texts system-de-ru)"
 # The likely script of zh-TW is looked up before the language is set.
 run system-zh-ru '("zh-TW", "ru")' system "$(texts system-zh-ru)"
 expect ru-on-en ru Открыть Сохранить Отменить "Не удалось"
 expect en-on-ru en Open Save Undo "couldn"
+# A language that comes with znotes: the usual panels of macOS, not those that znotes draws for the other ones.
+for name in es-on-en es-on-ru system-es; do
+  expect $name es Abrir Guardar Deshacer "no ha podido"
+  [ "$(plutil -extract panelInProcess raw "$TMP/$name.json")" = false ] || fail "$name: znotes draws the panel itself"
+done
 expect system-de en Open Save Undo "couldn"
 expect system-de-ru ru Открыть Сохранить Отменить "Не удалось"
 expect system-zh-ru ru Открыть Сохранить Отменить "Не удалось"
@@ -111,6 +119,11 @@ grep -q '"Cancel"' "$TMP/ka.save" || fail "ka: no “Cancel” in the save panel
 wait
 
 LANGUAGES=$(plutil -extract CFBundleLocalizations json -o - "$APP/Contents/Info.plist")
-[ "$LANGUAGES" = '["ru","en"]' ] || fail "Info.plist declares $LANGUAGES: only languages that znotes has"
+[ "$LANGUAGES" = '["ru","en","es"]' ] || fail "Info.plist declares $LANGUAGES: only languages that znotes has"
+for code in es; do
+  folder=$APP/Contents/Resources/Plugins/dev.znotes.lang.$code
+  [ "$(cd "$folder" && find . -type f | sort | tr '\n' ' ')" = "./plugin.json ./strings.json " ] || fail "$folder must have two files"
+  [ -z "$(find "$folder" -type f -perm +111)" ] || fail "$folder has an executable file"
+done
 codesign --verify --strict "$APP" || fail "the signature is broken after the runs"
 echo "check-bundle-language: texts of macOS follow the language of znotes OK"

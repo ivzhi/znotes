@@ -22,6 +22,8 @@ import ZNotesPlugins
 /// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
 ///   answers in this process, for scripts/check-bundle-language.sh), `removePlugin` (name; the answer to the question is yes),
 ///   `ui-open` (opens every window of znotes), `ui-texts` (path: every text in the windows and menus),
+///   `ui-clipped` (path: the texts that do not fit, in the usual and in the smallest size of every window),
+///   `ui-snapshots` (path: a folder for a picture of every window),
 ///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`).
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
 ///   script is not run again.
@@ -267,6 +269,19 @@ enum TestHooks {
                 FileManager.default.createFile(atPath: p, contents: data)
             }
             if let w = wc.window, let sheet = w.attachedSheet { w.endSheet(sheet) } // znotes does not quit with a sheet
+            next(0)
+        case "ui-clipped":
+            if let p = step.path, let data = try? JSONSerialization.data(withJSONObject: UITexts.clipped(), options: [.prettyPrinted, .sortedKeys]) {
+                FileManager.default.createFile(atPath: p, contents: data)
+            }
+            next(0)
+        case "ui-snapshots":
+            // path: a folder; every window as a picture.
+            if let p = step.path {
+                for (n, w) in NSApp.windows.enumerated() where w.isVisible {
+                    if let view = w.contentView { snapshot(view, to: "\(p)/\(n)-\(type(of: w)).png") }
+                }
+            }
             next(0)
         case "file-panel":
             // Chooses the file like a person does: the panel is the real one of "Open…" or "Save As…".
@@ -621,6 +636,10 @@ enum TestHooks {
                     ctx.draw(img, in: CGRect(origin: .zero, size: r.size))
                     ctx.restoreGState()
                 }
+                // The window draws its background itself, under the views.
+                ctx.setBlendMode(.destinationOver)
+                view.effectiveAppearance.performAsCurrentDrawingAppearance { ctx.setFillColor(NSColor.windowBackgroundColor.cgColor) }
+                ctx.fill(view.bounds)
                 if let img = ctx.makeImage(), let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
                     FileManager.default.createFile(atPath: path, contents: png)
                     return

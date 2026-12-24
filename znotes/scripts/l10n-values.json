@@ -1,0 +1,346 @@
+{
+  "znotes": {
+    "A built-in plugin with id {0} already exists.": [
+      "id of the plugin"
+    ],
+    "API: v{0}": [
+      "version number"
+    ],
+    "After a restart znotes will be in another language: {0}.": [
+      "name of the language, in that language"
+    ],
+    "Authors: {0}": [
+      "names, separated by commas"
+    ],
+    "Cannot copy the plugin: {0}": [
+      "what went wrong"
+    ],
+    "Cannot open {0}: {1}": [
+      "name of the file",
+      "what went wrong"
+    ],
+    "Cannot read settings.json: {0}": [
+      "what went wrong"
+    ],
+    "Cannot read {0}: {1}": [
+      "path of the file",
+      "what went wrong"
+    ],
+    "Cannot save in {0}": [
+      "name of the encoding"
+    ],
+    "Changed: {0} and {1} more. If you don't save, the files stay as they are and your edits stay in the tabs.": [
+      "names of files, separated by commas",
+      "how many files are not named"
+    ],
+    "Changed: {0}. If you don't save, the files stay as they are and your edits stay in the tabs.": [
+      "names of files, separated by commas"
+    ],
+    "Could not open {0}: {1}": [
+      "name of the app",
+      "what went wrong"
+    ],
+    "Decode {0}": [
+      "name of the format, such as Base64"
+    ],
+    "Disable the language plugin “{0}”?": [
+      "name of the plugin"
+    ],
+    "Disabled because: {0}": [
+      "the reason, a sentence"
+    ],
+    "Encode {0}": [
+      "name of the format, such as Base64"
+    ],
+    "Error: {0}": [
+      "what went wrong, a sentence"
+    ],
+    "File not found: {0}": [
+      "path of the file"
+    ],
+    "Font “{0}” was not found; the system font is used.": [
+      "name of the font"
+    ],
+    "Group {0}": [
+      "number of the group"
+    ],
+    "Install plugin “{0}”?": [
+      "name of the plugin"
+    ],
+    "Install the language “{0}”?": [
+      "name of the language, in that language"
+    ],
+    "Invalid id “{0}”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.": [
+      "id from plugin.json"
+    ],
+    "Language code: {0}": [
+      "code, such as pt-BR"
+    ],
+    "Line 1–{0}. A column may follow: 120:5": [
+      "number of the last line"
+    ],
+    "Ln {0}, Col {1}": [
+      "line number",
+      "column number"
+    ],
+    "Ln {0}, Col {1}  ({2} selected)": [
+      "line number",
+      "column number",
+      "how many characters are selected"
+    ],
+    "Matches: {0}": [
+      "how many"
+    ],
+    "More files: {0}": [
+      "how many files are not listed"
+    ],
+    "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.": [
+      "name of the other plugin",
+      "its id"
+    ],
+    "Permissions: {0}": [
+      "what the plugin may do, separated by commas"
+    ],
+    "Plugin {0} is not installed.": [
+      "id of the plugin"
+    ],
+    "Plugin “{0}” was disabled because of an error: {1}": [
+      "name of the plugin",
+      "what went wrong"
+    ],
+    "Plugin “{0}” was disabled: znotes crashed twice in a row while handling its request. The error may not be in the plugin.": [
+      "name of the plugin"
+    ],
+    "Plugin “{0}” was disabled: znotes crashed while it was running last time.": [
+      "name of the plugin"
+    ],
+    "Processes are running in the terminal ({0}). Quit?": [
+      "how many"
+    ],
+    "Reload “{0}” from disk?": [
+      "name of the document"
+    ],
+    "Remove plugin “{0}”?": [
+      "name of the plugin"
+    ],
+    "Restore failed. Original saved at {0}": [
+      "path of the copy"
+    ],
+    "Save changes to “{0}”?": [
+      "name of the document"
+    ],
+    "Save failed: {0}": [
+      "what went wrong"
+    ],
+    "Setting “{0}”: keys starting with “{1}” are reserved for znotes.": [
+      "key of the setting",
+      "the reserved beginning"
+    ],
+    "Showing the first {0} of {1}": [
+      "how many matches are in the table",
+      "how many matches there are"
+    ],
+    "Source: {0}": [
+      "path of the folder the plugin was installed from"
+    ],
+    "Spaces: {0}": [
+      "width of the indentation"
+    ],
+    "Suggested: read as {0}, really {1}.": [
+      "name of an encoding",
+      "name of an encoding"
+    ],
+    "System ({0})": [
+      "path of the shell"
+    ],
+    "Tab {0}": [
+      "number of the tab"
+    ],
+    "The file cannot be read as {0}": [
+      "name of the encoding"
+    ],
+    "The file had mixed line endings; saving converts them to {0}": [
+      "LF, CRLF or CR"
+    ],
+    "The file {0} is too large.": [
+      "name of the file"
+    ],
+    "The library does not export {0}.": [
+      "name of a function"
+    ],
+    "The library failed to load: {0}": [
+      "what went wrong"
+    ],
+    "The library is built for API v{0}, but plugin.json says v{1}.": [
+      "version number",
+      "version number"
+    ],
+    "The plugin failed to initialize (code {0}).": [
+      "error number"
+    ],
+    "The plugin folder contains a symbolic link ({0}); such plugins are not installed.": [
+      "path of the link inside the folder"
+    ],
+    "The plugin folder has no {0}.": [
+      "name of the library file"
+    ],
+    "The plugin function table is too small, size in bytes: {0}.": [
+      "how many bytes"
+    ],
+    "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.": [
+      "revision the plugin has",
+      "revision znotes needs"
+    ],
+    "The plugin refused to start (code {0}).": [
+      "error number"
+    ],
+    "The plugin requires API v{0}, znotes supports v{1}. Update znotes or the plugin.": [
+      "version the plugin needs",
+      "version znotes has"
+    ],
+    "The plugin type “{0}” is unknown. A newer version of znotes may be required.": [
+      "type from plugin.json"
+    ],
+    "The search was stopped: no new matches in {0} s.": [
+      "how many seconds"
+    ],
+    "The strings.json format {0} is unknown. A newer version of znotes may be required.": [
+      "number of the format"
+    ],
+    "The text contains characters that {0} cannot represent": [
+      "name of the encoding"
+    ],
+    "The text contains characters that {0} cannot represent.": [
+      "name of the encoding"
+    ],
+    "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:": [
+      "how many are translated",
+      "how many there are",
+      "the same in percent"
+    ],
+    "Unknown external terminal “{0}”. Choose one in View › Terminal › External Terminal.": [
+      "id of the app"
+    ],
+    "Unrecoverable characters: {0}. They become “�”.": [
+      "how many"
+    ],
+    "Untitled {0}": [
+      "number of the new document"
+    ],
+    "Version “{0}” is not semver (e.g. 1.2.3).": [
+      "version from plugin.json"
+    ],
+    "Version: {0}": [
+      "version of the plugin"
+    ],
+    "Version: {0}, API v{1}": [
+      "version of the plugin",
+      "version number"
+    ],
+    "cannot start the shell: {0}": [
+      "what went wrong"
+    ],
+    "cannot start {0}: forkpty failed": [
+      "path of the shell"
+    ],
+    "cannot start {0}: the file does not exist or is not executable": [
+      "path of the shell"
+    ],
+    "library “{0}” must be a .dylib file name without a path.": [
+      "value of library in plugin.json"
+    ],
+    "plugin.json is invalid: no key {0}": [
+      "name of the key"
+    ],
+    "plugin.json is invalid: unknown activation “{0}”": [
+      "value of activation in plugin.json"
+    ],
+    "plugin.json is invalid: {0}": [
+      "what went wrong"
+    ],
+    "replaced: {0}": [
+      "how many"
+    ],
+    "strings.json is invalid: {0}": [
+      "what went wrong"
+    ],
+    "the process exited with code {0}": [
+      "exit code of the program"
+    ],
+    "the text has characters that {0} cannot represent": [
+      "name of the encoding"
+    ],
+    "unexpected return code {0}": [
+      "number the plugin returned"
+    ],
+    "{0} (not available)": [
+      "name of the language, in that language"
+    ],
+    "{0} (not found)": [
+      "name of the font"
+    ],
+    "{0} is not in {1}: line {2}, column {3}.": [
+      "code of the character, such as U+0416",
+      "name of the encoding",
+      "line number",
+      "column number"
+    ],
+    "{0} was not found. Choose another in View › Terminal › External Terminal": [
+      "name of the app"
+    ],
+    "{0} {1} {2}": [
+      "day of the month",
+      "name of the month",
+      "year"
+    ],
+    "{0} {1}, {2}": [
+      "name of the month",
+      "day of the month",
+      "year"
+    ],
+    "“{0}” ({1}) is not in {2}: line {3}, column {4}.": [
+      "the character",
+      "its code, such as U+0416",
+      "name of the encoding",
+      "line number",
+      "column number"
+    ],
+    "“{0}” changed on disk while znotes was closed.": [
+      "name of the document"
+    ],
+    "“{0}” changed on disk.": [
+      "name of the document"
+    ],
+    "“{0}” is not a language code (e.g. de or pt-BR).": [
+      "language from plugin.json"
+    ],
+    "“{0}” was changed on disk by another application.": [
+      "name of the document"
+    ],
+    "“{0}” was deleted or moved. The text stays in the tab.": [
+      "name of the document"
+    ],
+    "⚠︎ Shortcut {0} of “{1}” is taken ({2})": [
+      "keys, such as ⌘K",
+      "name of the command",
+      "the command that has these keys"
+    ],
+    "⚠︎ {0} (line {1}, column {2})": [
+      "what is wrong in the pattern",
+      "line number",
+      "column number"
+    ],
+    "⚠︎ {0} (position {1})": [
+      "what is wrong in the pattern",
+      "position in the pattern"
+    ]
+  },
+  "dev.znotes.markdown": {
+    "File not found: {}": [
+      "path of the file"
+    ],
+    "Section not found: {}": [
+      "name of the section"
+    ]
+  }
+}

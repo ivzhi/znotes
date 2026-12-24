@@ -250,6 +250,7 @@ final class StatusBarView: NSView {
         languageButton.toolTip = L("Язык этой вкладки", "Language of this tab")
         languageButton.setAccessibilityLabel(L("Язык", "Language"))
         position.lineBreakMode = .byTruncatingTail
+        position.allowsExpansionToolTips = true // the whole text when a narrow window cuts it off
     }
 
     required init?(coder: NSCoder) { fatalError() }

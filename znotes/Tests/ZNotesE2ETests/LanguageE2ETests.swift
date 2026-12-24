@@ -26,6 +26,25 @@ class LanguageE2ECase: XCTestCase {
         throw XCTSkip("znotes binary not built")
     }
 
+    /// The plugins that come with znotes, put where the app looks for them. The languages, and the Markdown plugin when `markdown`.
+    func builtinPlugins(markdown: Bool = false) throws -> String {
+        let plugins = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("plugins")
+        let out = root.appendingPathComponent("shipped")
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for name in try FileManager.default.contentsOfDirectory(atPath: plugins.path) where name.hasPrefix("lang-") && name != "lang-template" {
+            try FileManager.default.copyItem(at: plugins.appendingPathComponent(name), to: out.appendingPathComponent(name))
+        }
+        guard markdown else { return out.path }
+        let dist = plugins.appendingPathComponent("markdown/dist/dev.znotes.markdown")
+        guard FileManager.default.fileExists(atPath: dist.path) else {
+            if ProcessInfo.processInfo.environment["ZNOTES_RUST_REQUIRED"] == "1" { XCTFail("the Markdown plugin is not built") }
+            throw XCTSkip("the Markdown plugin is not built (plugins/markdown/build.sh)")
+        }
+        try FileManager.default.copyItem(at: dist, to: out.appendingPathComponent("dev.znotes.markdown"))
+        return out.path
+    }
+
     func path(_ name: String) -> String { root.appendingPathComponent(name).path }
 
     func write(_ steps: [[String: Any]]) throws -> String {
@@ -34,12 +53,13 @@ class LanguageE2ECase: XCTestCase {
         return p
     }
 
-    /// `system`: the list of languages in macOS. `restart`: the script of the run after the restart.
+    /// `system`: the list of languages in macOS, `region`: its region settings, such as `ru_RU`. `restart`: the script of the run after the restart.
     @discardableResult
-    func launch(system: String, _ steps: [[String: Any]], restart: [[String: Any]]? = nil, env extra: [String: String] = [:]) throws -> Process {
+    func launch(system: String, _ steps: [[String: Any]], restart: [[String: Any]]? = nil, env extra: [String: String] = [:],
+                region: String? = nil) throws -> Process {
         let p = Process()
         p.executableURL = try binary()
-        p.arguments = ["-AppleLanguages", "(\(system))"]
+        p.arguments = ["-AppleLanguages", "(\(system))"] + (region.map { ["-AppleLocale", $0] } ?? [])
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ZNOTES_") }
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_TEST_SCRIPT"] = try write(steps)
