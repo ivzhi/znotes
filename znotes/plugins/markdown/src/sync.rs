@@ -64,6 +64,8 @@ pub struct SourceText {
     pub rev: u64,
     /// Start of the replacement, its end in the parsed text and its end now.
     changed: Option<(u32, u32, u32)>,
+    /// Some change put more or less units than it took: places inside the replacement are a guess.
+    shifted: bool,
 }
 
 impl SourceText {
@@ -76,6 +78,7 @@ impl SourceText {
         if rev <= self.rev {
             return; // the event was still on its way when the text was read
         }
+        self.shifted |= range.len != length;
         let (start, old, now) = self.changed.unwrap_or((range.start, range.start, range.start));
         let end = now.max(range.end());
         self.changed = Some((start.min(range.start), old + (end - now), end - range.len + length));
@@ -87,6 +90,18 @@ impl SourceText {
             Some((start, old, _)) if offset > start => offset.min(old),
             _ => offset,
         })
+    }
+
+    /// Offset of the `unit`-th unit of a parsed line in the text as it is now. `None`: changed since, or no such place.
+    pub fn exact(&self, line: u32, unit: u32) -> Option<u32> {
+        let start = *self.lines.starts.get(line as usize)?;
+        let offset = start.checked_add(unit).filter(|o| *o < self.lines.length)?;
+        match self.changed {
+            Some((start, old, _)) if self.shifted && offset >= start && offset < old => None,
+            // An insertion right before it moves it.
+            Some((_, old, now)) if offset >= old => Some(offset - old + now),
+            _ => Some(offset),
+        }
     }
 
     pub fn offset(&self, line: f64) -> u32 {
@@ -265,7 +280,7 @@ mod tests {
     #[test]
     fn changes_since_the_page_was_made() {
         let mut text: Vec<char> = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n".chars().collect();
-        let mut s = SourceText { lines: Lines::new(&text.iter().collect::<String>()), rev: 5, changed: None };
+        let mut s = SourceText { lines: Lines::new(&text.iter().collect::<String>()), rev: 5, ..SourceText::default() };
         let mut edit = |s: &mut SourceText, rev, start: u32, len: u32, new: &str| {
             text.splice(start as usize..(start + len) as usize, new.chars());
             s.edited(rev, Range16::new(start, len), new.len() as u32);
@@ -280,16 +295,29 @@ mod tests {
         for digit in ["0", "1", "5", "6", "9"] {
             let offset = now.find(digit).unwrap() as u32;
             let line: f64 = digit.parse().unwrap();
+            assert_eq!(s.exact(line as u32, 0), Some(offset), "{digit}");
             assert_eq!((s.line(offset), s.offset(line)), (line, offset), "{digit}");
         }
+        assert_eq!([2, 3, 4, 99].map(|line| s.exact(line, 0)), [None; 4], "changed, or not there");
         for offset in 4..16 {
             assert!((2.0..=5.0).contains(&s.line(offset)), "{offset}");
         }
     }
 
+    /// Several check boxes before the page is updated: their lines stay where they are.
+    #[test]
+    fn replacements_of_the_same_length_move_nothing() {
+        let mut s = SourceText { lines: Lines::new("- [ ] a\n- [ ] b\n- [ ] c\n"), ..SourceText::default() };
+        s.edited(1, Range16::new(3, 1), 1);
+        s.edited(2, Range16::new(19, 1), 1);
+        assert_eq!([0, 1, 2].map(|line| s.exact(line, 3)), [Some(3), Some(11), Some(19)]);
+        s.edited(3, Range16::new(0, 0), 2);
+        assert_eq!([0, 1, 2].map(|line| s.exact(line, 3)), [None, None, None]);
+    }
+
     #[test]
     fn an_insertion_moves_what_follows() {
-        let mut s = SourceText { lines: Lines::new("a\nb\n"), rev: 0, changed: None };
+        let mut s = SourceText { lines: Lines::new("a\nb\n"), ..SourceText::default() };
         s.edited(1, Range16::new(0, 0), 3);
         assert_eq!((s.offset(0.0), s.offset(1.0), s.line(5)), (0, 5, 1.0));
     }

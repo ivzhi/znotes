@@ -15,6 +15,10 @@ import ZNotesPlugins
 ///   `window-grow` (size: points added to the height of the window),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+/// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
+///   `write-file` (path, text) and `remove-file` (path) as another program, `answer` (name: first, second or third button of
+///   the sheet on the screen; without `ZNOTES_TEST_ALERT_ANSWER` sheets are real). These and `open`, `new`, `dump`, `mark`, `wait`, `quit`
+///   also work while no window is open.
 /// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
 ///   answers in this process, for scripts/check-bundle-language.sh), `removePlugin` (name; the answer to the question is yes),
 ///   `ui-open` (opens every window of znotes), `ui-texts` (path: every text in the windows and menus),
@@ -75,6 +79,7 @@ enum TestHooks {
         let next = { (delay: Double) in
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { run(rest, app) }
         }
+        if performWithoutWindow(step, app, next) { return }
         let chosen = step.window.flatMap { app.windowControllers.indices.contains($0) ? app.windowControllers[$0] : nil }
         guard let wc = chosen ?? app.keyWindowController ?? app.windowControllers.last else { return }
         wc.window?.ignoresMouseEvents = true // of the person at this computer
@@ -238,6 +243,9 @@ enum TestHooks {
         case "mark":
             if let p = step.path { FileManager.default.createFile(atPath: p, contents: Data("\(Date().timeIntervalSince1970)".utf8)) }
             next(0)
+        case "delete-file":
+            if let p = step.path { try? FileManager.default.removeItem(atPath: p) }
+            next(0)
         case "snapshot":
             if let p = step.path, let view = wc.window?.contentView { snapshot(view, to: p) }
             next(0)
@@ -286,11 +294,13 @@ enum TestHooks {
         case "press":
             if let n = step.name, let w = wc.window {
                 // A key without modifiers is not a shortcut.
-                let (chars, mods) = Shortcut(parsing: n).map(PluginHost.keyEquivalent) ?? (n == "return" ? "\r" : n, [])
+                let named: [String: (String, UInt16)] = ["return": ("\r", 36), "tab": ("\t", 48), "space": (" ", 49)]
+                let (plain, code) = named[n] ?? (n, 0)
+                let (chars, mods) = Shortcut(parsing: n).map(PluginHost.keyEquivalent) ?? (plain, [])
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                                 windowNumber: w.windowNumber, context: nil, characters: chars,
-                                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 0) {
+                                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
                         // The app is not active in tests and drops keys: do what it does for the key window.
                         if type == .keyDown, mods.contains(.command) {
                             let restore = aimMenus(at: w)
@@ -488,6 +498,53 @@ enum TestHooks {
         default:
             next(0)
         }
+    }
+
+    /// Steps that need no window, or mean something else while none is open.
+    private static func performWithoutWindow(_ step: Step, _ app: AppController, _ next: @escaping (Double) -> Void) -> Bool {
+        switch step.op {
+        case "reopen":
+            _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: !app.windowControllers.isEmpty)
+            next(0.3)
+        case "write-file":
+            if let p = step.path { try? Data((step.text ?? "").utf8).write(to: URL(fileURLWithPath: p)) }
+            next(0)
+        case "remove-file":
+            if let p = step.path { try? FileManager.default.removeItem(atPath: p) }
+            next(0)
+        case "answer":
+            let button = ["first", "second", "third"].firstIndex(of: step.name ?? "") ?? -1
+            if !Alerts.click(button) { Alerts.note(id: "no sheet to answer") }
+            next(0.5)
+        case "main-menu-key":
+            if let sc = step.name.flatMap(Shortcut.init(parsing:)) {
+                let (chars, mods) = PluginHost.keyEquivalent(sc)
+                if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0,
+                                            context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 0) {
+                    _ = NSApp.mainMenu?.performKeyEquivalent(with: e)
+                }
+            }
+            next(0.3)
+        case "open" where app.windowControllers.isEmpty:
+            if let p = step.path { app.open([URL(fileURLWithPath: p)], in: nil) }
+            next(0.05)
+        case "new" where app.windowControllers.isEmpty:
+            app.newDocument(nil)
+            next(0.05)
+        case "dump" where app.windowControllers.isEmpty:
+            if let p = step.path { writeDump(app, to: p) }
+            next(0)
+        case "mark" where app.windowControllers.isEmpty:
+            if let p = step.path { FileManager.default.createFile(atPath: p, contents: Data("\(Date().timeIntervalSince1970)".utf8)) }
+            next(0)
+        case "wait" where app.windowControllers.isEmpty:
+            next(Double(step.ms ?? 0) / 1000)
+        case "quit" where app.windowControllers.isEmpty:
+            NSApp.terminate(nil)
+            next(0.2)
+        default: return false
+        }
+        return true
     }
 
     /// A step stands for an action of the user, which is an event. AppKit closes the undo group of an event only when it
@@ -743,7 +800,9 @@ enum TestHooks {
             for doc in wc.documents {
                 if doc.needsLoadFromDisk { app.loadFromDisk(doc, in: nil) }
                 var t: [String: Any] = [
+                    "id": doc.id.uuidString,
                     "title": doc.displayName,
+                    "scrollY": doc.scrollY,
                     "text": doc.text,
                     "dirty": doc.isDirty,
                     "encoding": doc.encoding.rawValue,
@@ -764,9 +823,11 @@ enum TestHooks {
                                       "undoEnabled": wc.editorToolbar.state(of: "undo")?.enabled ?? false,
                                       "undoButtonEnabled": wc.editorToolbar.button("undo")?.isEnabled ?? false]
             windows.append(["tabs": tabs, "activeTab": wc.activeIndex, "console": wc.consoleDump(), "toolbar": bar,
-                            "panel": wc.panelDump()])
+                            "panel": wc.panelDump(), "frame": wc.sessionState().frame ?? []])
         }
-        var json: [String: Any] = ["windows": windows, "alerts": Alerts.shown, "alive": true,
+        var json: [String: Any] = ["windows": windows,
+                                   "windowsOnScreen": NSApp.windows.filter { $0 is MainWindow && $0.isVisible }.count,
+                                   "alerts": Alerts.shown, "alive": true,
                                    "language": L10n.language.code, "languageSetting": app.settings.language,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }

@@ -65,6 +65,28 @@ final class PanelE2ETests: XCTestCase {
         XCTAssertEqual(Double(after[0]), Double(before[0]), accuracy: 90, "the same place")
     }
 
+    /// A closed window that comes back: its tabs are detached and attached once, and the panel is where it was.
+    func testPanelComesBackWithAClosedWindow() throws {
+        let long = try file("long.txt", (0..<400).map { "line \($0)" }.joined(separator: "\n"))
+        try launch([
+            ["op": "installPlugin", "path": try fixture(panels: true).path],
+            ["op": "open", "path": long.path], ["op": "new"], ["op": "type", "text": "x"], ["op": "select-tab", "index": 0],
+            command("panel-split-left"), ["op": "panel-drag", "size": 333], ["op": "scroll", "at": 0.5], ["op": "wait", "ms": 200],
+            ["op": "pluginState", "path": path("before.json")], ["op": "mark", "path": path("events.log")],
+            ["op": "action", "name": "closeWindow:"], ["op": "reopen"], ["op": "wait", "ms": 300],
+            ["op": "pluginState", "path": path("after.json")],
+        ], env: ["FIXTURE_EVENT_LOG": path("events.log")])
+        let before = try panel("before.json"), after = try panel("after.json")
+        XCTAssertEqual(after["id"] as? String, "split")
+        XCTAssertEqual(after["edge"] as? String, "left")
+        XCTAssertEqual(try XCTUnwrap(after["width"] as? Double), 333, accuracy: 1)
+        XCTAssertEqual(before["width"] as? Double, after["width"] as? Double)
+        XCTAssertEqual(try json("after.json")["visibleRange"] as? [Int], try json("before.json")["visibleRange"] as? [Int])
+        let events = try String(contentsOfFile: path("events.log"), encoding: .utf8).split(separator: "\n")
+        let types = events.compactMap { Int($0.prefix { $0 != " " }) }.prefix { $0 != 13 }
+        XCTAssertEqual(types.filter { $0 == 1 || $0 == 2 }, [2, 2, 1, 1], events.joined(separator: "\n"))
+    }
+
     // Criterion 2: a hidden panel stays hidden.
     func testHiddenPanelStaysHiddenAfterRestart() throws {
         try launch([
