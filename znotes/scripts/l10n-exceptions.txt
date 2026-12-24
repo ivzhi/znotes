@@ -1,0 +1,15 @@
+# Texts that deliberately bypass L (scripts/l10n.py): file | text | reason. `*` as the file or the text matches any.
+# An entry nothing uses is an error.
+* | OK | the same in every language
+Sources/ZNotesApp/Editor/FindBar.swift | Aa | a sign, not a word; the tooltip explains it
+Sources/ZNotesApp/Menus.swift | znotes | name of the app
+Sources/ZNotesCore/MojibakeRepair.swift | АЕЁИОУЫЭЮЯ | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | оеаинтсрвл | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | а | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | я | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | ё | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | А | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | Я | letters to recognise Russian text by
+Sources/ZNotesCore/TextCodec.swift | Ё | letters to recognise Russian text by
+Sources/ZNotesPlugins/PluginRuntime.swift | LText | the runtime's own L, in the language of the runtime
+Sources/ZNotesPlugins/PluginRuntime.swift | L10n.text | the runtime's own L, in the language of the runtime
