@@ -118,7 +118,7 @@ final class PluginHost: PluginHostUI {
         let store = PluginStore()
         store.removeUnusedDirectories()
         runtime = PluginRuntime(store: store)
-        runtime.russian = L("ru", "en") == "ru"
+        runtime.language = L10n.isRussian ? .russian : .english
         runtime.ui = self
         runtime.onTabStateChange = { [weak app] in app?.markSessionChanged() }
         let rt = runtime
@@ -281,11 +281,11 @@ final class PluginHost: PluginHostUI {
         }
         menu.addItem(.separator())
         for inst in enabled {
-            let sub = NSMenu(title: inst.manifest.name.value(russian: russian))
+            let sub = NSMenu(title: runtime.text(inst.manifest.name, of: inst))
             sub.autoenablesItems = false
             let attached = doc.map { runtime.isAttachedForMenu(inst, $0) } ?? false
             for c in runtime.commands.commands(of: inst.id) {
-                let item = ClosureMenuItem(title: c.title.value(russian: russian)) { [weak self, weak wc] in
+                let item = ClosureMenuItem(title: runtime.text(c.title, of: inst)) { [weak self, weak wc] in
                     guard let self, let doc = wc?.activeDocument else { return }
                     self.runtime.runCommand(pluginID: c.pluginID, commandID: c.id, doc: doc)
                 }
@@ -338,8 +338,8 @@ final class PluginHost: PluginHostUI {
             L("API: v\(m.apiVersion)", "API: v\(m.apiVersion)"),
             "id: \(m.id)",
         ]
-        if let d = m.description { lines.append(d.value(russian: russian)) }
-        let perms = m.permissions.map { p in PluginManifest.knownPermissions[p].map { "• " + $0.value(russian: russian) } ?? "• \(p)" }
+        if let d = m.description { lines.append(d.value(runtime.language)) }
+        let perms = m.permissions.map { p in PluginManifest.knownPermissions[p].map { "• " + $0.value(runtime.language) } ?? "• \(p)" }
         if !perms.isEmpty { lines.append(L("Разрешения:", "Permissions:") + "\n" + perms.joined(separator: "\n")) }
         lines.append(L("Плагин работает с вашими правами, изоляции нет. Устанавливайте только плагины, которым доверяете.",
                        "The plugin runs with your permissions; there is no isolation. Install only plugins you trust."))
@@ -348,7 +348,7 @@ final class PluginHost: PluginHostUI {
                            "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions."))
         }
         if c.replaces != nil { lines.append(L("Установленная версия будет заменена.", "The installed version will be replaced.")) }
-        return (L("Установить плагин «\(m.name.value(russian: russian))»?", "Install plugin “\(m.name.value(russian: russian))”?"),
+        return (L("Установить плагин «\(m.name.value(runtime.language))»?", "Install plugin “\(m.name.value(runtime.language))”?"),
                 lines.joined(separator: "\n\n"))
     }
 

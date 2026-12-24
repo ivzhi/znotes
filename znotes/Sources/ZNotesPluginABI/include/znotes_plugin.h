@@ -125,8 +125,8 @@ typedef struct ZnCommandDesc {
     uint32_t struct_size;
     uint32_t flags;    /* reserved, 0 */
     ZnStr id;          /* unique within the plugin, e.g. "uppercase" */
-    ZnStr title_ru;
-    ZnStr title_en;    /* may be empty: title_ru is used */
+    ZnStr title_ru;    /* may be empty: title_en is used for every language */
+    ZnStr title_en;    /* may be empty: title_ru is used for every language */
     ZnStr shortcut;    /* e.g. "ctrl+cmd+u", "cmd+shift+k"; empty = none */
 } ZnCommandDesc;
 
@@ -299,6 +299,11 @@ typedef struct ZnHostApiV1 {
     ZnStatus (*setting_int)(ZnPlugin self, ZnStr key, int64_t *out);
     ZnStatus (*setting_double)(ZnPlugin self, ZnStr key, double *out);
     ZnStatus (*setting_string)(ZnPlugin self, ZnStr key, ZnBuf *out);
+
+    /* Added without a new draft revision: check that struct_size covers it.
+     * The text of a built-in plugin, given in English, in the interface language (from the active language plugin).
+     * ZN_ERR_NOT_FOUND: no translation, or the plugin is not built in; use your own. See api.md, "Languages". */
+    ZnStatus (*translate)(ZnPlugin self, ZnStr en, ZnBuf *out);
 } ZnHostApiV1;
 
 /* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */

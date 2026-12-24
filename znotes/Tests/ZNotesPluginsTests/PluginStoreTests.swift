@@ -253,6 +253,7 @@ final class PluginStoreTests: PluginTestCase {
             "ZnHostApiV1.panel_create": MemoryLayout<ZnHostApiV1>.offset(of: \.panel_create)!,
             "ZnHostApiV1.set_decorations": MemoryLayout<ZnHostApiV1>.offset(of: \.set_decorations)!,
             "ZnHostApiV1.setting_string": MemoryLayout<ZnHostApiV1>.offset(of: \.setting_string)!,
+            "ZnHostApiV1.translate": MemoryLayout<ZnHostApiV1>.offset(of: \.translate)!,
             "ZnPluginApiV1": size(ZnPluginApiV1.self), "ZnPluginApiV1.ctx": MemoryLayout<ZnPluginApiV1>.offset(of: \.ctx)!,
             "ZnPluginApiV1.on_command": MemoryLayout<ZnPluginApiV1>.offset(of: \.on_command)!,
             "ZnPluginApiV1.will_release_widget_view": MemoryLayout<ZnPluginApiV1>.offset(of: \.will_release_widget_view)!,
