@@ -27,12 +27,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// Font choice the text is currently laid out with (`Document.monospaced`).
     private var typographyMonospaced = true
     private(set) var settings: AppSettings
-    private var highlighter: SyntaxHighlighter?
+    private(set) var highlighter: SyntaxHighlighter?
     /// Find-bar matches to highlight (set by the find bar; nil when it is closed).
     var searchHighlight: TextSearch? { didSet { invalidateHighlights() } }
     private var bracketPair: (Int, Int)?
     /// Shared with this editor's layout fragments: they draw invisibles only while it is on.
     private let invisiblesFlag = InvisiblesFlag()
+    /// Shared with the layout fragments, too: they draw the background of the matches.
+    private let matchList = MatchList()
     var invisiblesShown: Bool { invisiblesFlag.on }
     /// Indent in effect for this tab (see `Document.effectiveIndent`).
     private(set) var indent: IndentStyle = .spaces(4)
@@ -62,6 +64,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         ruler = LineNumberRuler(scrollView: scrollView, orientation: .verticalRuler)
         super.init()
         layoutManager.delegate = self
+        contentStorage.delegate = self
 
         textView.autoresizingMask = [.width]
         textView.isVerticallyResizable = true
@@ -127,7 +130,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let old = settings
         settings = s
         indent = document.effectiveIndent(settings: s, text: textView.text)
-        textView.options = EditorOptions(tabWidth: s.tabWidth, indent: indent, language: indentLanguage(),
+        textView.options = EditorOptions(tabWidth: s.tabWidth, indent: indent, language: document.language,
                                          highlightCurrentLine: s.highlightCurrentLine)
         invisiblesFlag.on = s.showInvisibles
         invisiblesFlag.lineEnding = document.lineEnding
@@ -162,13 +165,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.needsDisplay = true
     }
 
-    /// Language by file extension; tells the indent rules whether brackets open a block.
-    private func indentLanguage() -> SyntaxLanguage? {
-        SyntaxLanguage.forExtension(document.fileURL?.pathExtension ?? "")
-    }
-
     /// Re-reads the indent of the tab (after a menu choice or a reload) and tells the text view.
     func refreshIndent() { apply(settings: settings) }
+
+    /// The user chose another language, or the file got another extension.
+    func languageChanged() { apply(settings: settings) }
 
     /// The tab switched between the two fonts.
     func fontChoiceChanged() { apply(settings: settings) }
@@ -263,9 +264,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.needsDisplay = true
     }
 
-    func updateLanguage() {
-        let ext = document.fileURL?.pathExtension ?? ""
-        highlighter = settings.syntaxHighlighting ? SyntaxLanguage.forExtension(ext).map(SyntaxHighlighter.init) : nil
+    /// The highlighter knows states along the whole text, so it is replaced only together with the language.
+    private func updateLanguage() {
+        let language = settings.syntaxHighlighting ? document.language : nil
+        guard language?.id != highlighter?.language.id else { return }
+        highlighter = language.map(SyntaxHighlighter.init)
+        highlighter?.onFilled = { [weak self] in self?.invalidateHighlights() }
+        highlighter?.source = { [weak textView] in textView?.text ?? "" }
     }
 
     /// Replaces the whole text without marking the document dirty (reload from disk).
@@ -374,6 +379,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         guard let storage = n.object as? ZSoftTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
         let r = storage.editedCharacterRange
         lineIndex.update(textView.text, editedRange: r, changeInLength: storage.changeInLength)
+        highlighter?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)
+        matchList.textEdited(r, changeInLength: storage.changeInLength)
+        attributedParts = attributedParts.map { $0.shifted(byEdit: r, changeInLength: storage.changeInLength) }
         if let onTextEdited {
             let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
             onTextEdited(old, textView.text.substring(with: r))
@@ -422,13 +430,20 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     // MARK: Highlighting
     //
-    // Syntax colors, find matches and the bracket pair are TextKit 2 rendering attributes (they do not touch the
-    // text storage or undo). Only the visible part of the text (plus a margin) is processed, once per runloop
-    // turn after a scroll, edit or selection change, so the cost does not depend on the file size.
+    // Syntax colors and the bracket pair are TextKit 2 rendering attributes (they do not touch the text storage or
+    // undo). Only the visible part of the text (plus a margin) is processed, once per runloop turn after a scroll,
+    // edit or selection change, so the cost does not depend on the file size.
+    //
+    // Drawing rendering attributes takes time proportional to the length of the paragraph for each of them. So the
+    // colors of lines from `paragraphColors` characters on are a part of the paragraph given to TextKit
+    // (`textContentStorage(_:textParagraphWith:)`), and layout fragments draw the matches themselves (`MatchList`).
+
+    static let paragraphColors = 1_000
 
     private var highlightScheduled = false
-    /// Range that currently carries our rendering attributes.
-    private var highlightedRange: NSRange?
+    /// Where our rendering attributes are now. Changing them draws the whole paragraph again, so lines that have none
+    /// are left alone: drawing a line of 10 000 characters twice for every key would make typing uneven.
+    private var attributedParts: [NSRange] = []
 
     func invalidateHighlights() {
         guard !highlightScheduled else { return }
@@ -439,16 +454,20 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
     }
 
-    /// Characters currently on screen, extended by a margin.
+    /// Characters currently on screen, extended by a margin. Right after an edit TextKit knows places only down to the
+    /// changed paragraph, so the text is laid out from the top of the screen to its bottom.
     func visibleCharacterRange(margin: Int = 3000) -> NSRange? {
         guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager else { return nil }
         let rect = textView.visibleRect
         let origin = textView.textContainerOrigin
-        let top = tlm.textLayoutFragment(for: NSPoint(x: 0, y: max(0, rect.minY - origin.y)))
-        let bottom = tlm.textLayoutFragment(for: NSPoint(x: 0, y: rect.maxY - origin.y))
         let vp = tlm.textViewportLayoutController.viewportRange
+        let top = tlm.textLayoutFragment(for: NSPoint(x: 0, y: max(0, rect.minY - origin.y)))
         guard let startLoc = top?.rangeInElement.location ?? vp?.location else { return nil }
-        let endLoc = bottom?.rangeInElement.endLocation ?? vp?.endLocation ?? tcm.documentRange.endLocation
+        var endLoc = startLoc
+        tlm.enumerateTextLayoutFragments(from: startLoc, options: [.ensuresLayout]) { fragment in
+            endLoc = fragment.rangeInElement.endLocation
+            return fragment.layoutFragmentFrame.maxY <= rect.maxY - origin.y
+        }
         let length = textView.text.length
         let a = max(0, tcm.offset(from: tcm.documentRange.location, to: startLoc) - margin)
         let b = min(length, tcm.offset(from: tcm.documentRange.location, to: endLoc) + margin)
@@ -464,32 +483,80 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     private func highlightVisibleText() {
         guard let tlm = textView.textLayoutManager else { return }
+        // The view lays out the place it was scrolled to first. When we lay text out there before it, macOS 15 sometimes
+        // makes the view as low as the window for a moment, and the scroll position jumps to the top.
+        textView.layoutSubtreeIfNeeded()
         let ns = textView.text
-        if let old = highlightedRange, let tr = textRange(NSIntersectionRange(old, NSRange(location: 0, length: ns.length))) {
+        for part in attributedParts {
+            guard let tr = textRange(NSIntersectionRange(part, NSRange(location: 0, length: ns.length))), !tr.isEmpty else { continue }
             tlm.removeRenderingAttribute(.foregroundColor, for: tr)
             tlm.removeRenderingAttribute(.backgroundColor, for: tr)
         }
-        highlightedRange = nil
+        attributedParts = []
         guard let r = visibleCharacterRange(), r.length > 0 else { return }
-        highlightedRange = r
         if let highlighter {
-            for part in lineIndex.ranges(in: r, withoutLinesLongerThan: ZSoftLongLine) {
+            for part in lineIndex.ranges(in: r, withoutLinesLongerThan: Self.paragraphColors) {
+                attributedParts.append(part)
                 for t in highlighter.tokens(in: ns, range: part) {
                     if let tr = textRange(t.range) { tlm.addRenderingAttribute(.foregroundColor, value: Theme.color(for: t.kind), for: tr) }
                 }
             }
         }
-        if let search = searchHighlight {
-            for m in search.matches(in: ns, range: r, limit: 5000) {
-                if let tr = textRange(m) { tlm.addRenderingAttribute(.backgroundColor, value: Theme.searchMatch, for: tr) }
-            }
-        }
+        updateParagraphColors(in: r)
+        matchList.ranges = searchHighlight?.matches(in: ns, range: r, limit: 5000).filter { $0.length > 0 } ?? []
+        redrawMatches(in: r)
         if let (a, b) = bracketPair {
             for p in [a, b] where NSLocationInRange(p, r) {
                 if let tr = textRange(NSRange(location: p, length: 1)) {
+                    attributedParts.append(NSRange(location: p, length: 1))
                     tlm.addRenderingAttribute(.backgroundColor, value: Theme.bracket, for: tr)
                 }
             }
+        }
+    }
+
+    /// An edit above (an opened comment) can change the colors of a line TextKit already has: it asks for the paragraph again.
+    private func updateParagraphColors(in r: NSRange) {
+        guard let tlm = textView.textLayoutManager, let storage = textView.textStorage else { return }
+        for l in lineIndex.line(at: r.location)...lineIndex.line(at: NSMaxRange(r)) {
+            let line = lineIndex.contentRange(ofLine: l)
+            guard line.length > Self.paragraphColors, line.length <= SyntaxHighlighter.longestLine,
+                  let at = textRange(NSRange(location: line.location, length: 0))?.location,
+                  let paragraph = tlm.textLayoutFragment(for: at)?.textElement as? NSTextParagraph else { continue }
+            let shown = (paragraph as? ColoredParagraph)?.tokens ?? []
+            guard shown != paragraphTokens(line) else { continue }
+            storage.beginEditing()
+            storage.edited(.editedAttributes, range: line, changeInLength: 0)
+            storage.endEditing()
+        }
+    }
+
+    /// Tokens of a line relative to its start.
+    private func paragraphTokens(_ line: NSRange) -> [Token] {
+        var tokens = highlighter?.tokens(in: textView.text, range: line) ?? []
+        for i in tokens.indices { tokens[i].range.location -= line.location }
+        return tokens
+    }
+
+    /// Fragments that show other matches than the current ones draw again.
+    private func redrawMatches(in r: NSRange) {
+        guard let tlm = textView.textLayoutManager, let start = textRange(NSRange(location: r.location, length: 0))?.location else { return }
+        var outdated: [InvisiblesLayoutFragment] = []
+        tlm.enumerateTextLayoutFragments(from: start, options: []) { fragment in
+            guard let f = fragment as? InvisiblesLayoutFragment, let range = f.characterRange, range.location < NSMaxRange(r) else { return false }
+            if let shown = f.shownMatches, shown != matchList.inside(range) { outdated.append(f) }
+            return true
+        }
+        guard !outdated.isEmpty else { return }
+        // Every fragment is drawn into a view of its own, and nothing in TextKit asks for drawing without a new layout.
+        // A new layout is the way out if a later macOS has no such views; for long lines it is slow.
+        let views = textView.subviews.flatMap { $0.subviews.isEmpty ? [$0] : $0.subviews }
+        let origin = textView.textContainerOrigin
+        for f in outdated {
+            let frame = f.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
+            let center = NSPoint(x: frame.midX, y: frame.midY)
+            let own = views.filter { textView.convert($0.bounds, from: $0).insetBy(dx: -1, dy: -1).contains(center) && $0.frame.height < frame.height + 40 }
+            if own.isEmpty { tlm.invalidateLayout(for: f.rangeInElement) } else { own.forEach { $0.needsDisplay = true } }
         }
     }
 
@@ -509,6 +576,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                            in textElement: NSTextElement) -> NSTextLayoutFragment {
         let f = InvisiblesLayoutFragment(textElement: textElement, range: textElement.elementRange)
         f.flag = invisiblesFlag
+        f.matches = matchList
         return f
     }
 
@@ -523,6 +591,12 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         return (line + 1, loc - lineIndex.start(ofLine: line) + 1, selected)
     }
 
+    /// The caret is in a line that is too long for syntax colors, in a tab that has them.
+    var caretLineHasNoColors: Bool {
+        highlighter != nil && lineIndex.contentRange(ofLine: lineIndex.line(at: textView.selectedRange().location)).length
+            > SyntaxHighlighter.longestLine
+    }
+
     /// Moves the caret to a 1-based line (and optional column) and scrolls there.
     func goTo(line: Int, column: Int = 1) {
         let l = min(max(1, line), lineIndex.lineCount) - 1
@@ -534,6 +608,35 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 }
 
+/// Paragraph with syntax colors, for lines too long for rendering attributes.
+final class ColoredParagraph: NSTextParagraph {
+    /// Relative to the start of the paragraph.
+    let tokens: [Token]
+
+    init(_ text: NSAttributedString, tokens: [Token]) {
+        self.tokens = tokens
+        super.init(attributedString: text)
+    }
+}
+
+extension EditorController: NSTextContentStorageDelegate {
+    /// `range` may be a piece of a very long line; those have no colors.
+    func textContentStorage(_ storage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
+        guard highlighter != nil, range.length > Self.paragraphColors, range.length <= SyntaxHighlighter.longestLine + 1,
+              let text = storage.textStorage else { return nil }
+        let endsLine = textView.text.character(at: NSMaxRange(range) - 1) == 0x0A
+        let line = NSRange(location: range.location, length: range.length - (endsLine ? 1 : 0))
+        guard line.length > Self.paragraphColors else { return nil }
+        let tokens = paragraphTokens(line)
+        guard !tokens.isEmpty else { return nil }
+        let colored = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
+        colored.beginEditing()
+        for t in tokens { colored.addAttribute(.foregroundColor, value: Theme.color(for: t.kind), range: t.range) }
+        colored.endEditing()
+        return ColoredParagraph(colored, tokens: tokens)
+    }
+}
+
 /// Colors of the editor; dynamic system colors follow the light/dark appearance.
 enum Theme {
     static func color(for kind: TokenKind) -> NSColor {
@@ -542,6 +645,8 @@ enum Theme {
         case .string: return string
         case .comment: return comment
         case .number: return number
+        case .tag: return tag
+        case .attribute: return attribute
         }
     }
 
@@ -550,6 +655,8 @@ enum Theme {
     private static let string = dynamic(light: .systemRed, dark: color(0xFF9A85))
     private static let comment = dynamic(light: .systemGray, dark: color(0x9AA5BA))
     private static let number = dynamic(light: .systemBlue, dark: color(0x8EC2FF))
+    private static let tag = dynamic(light: color(0x00727A), dark: color(0x6FD6C9))
+    private static let attribute = dynamic(light: color(0x8A5A00), dark: color(0xE5C07B))
     static let searchMatch = dynamic(light: .systemYellow.withAlphaComponent(0.35), dark: .systemYellow.withAlphaComponent(0.25))
     static let bracket = NSColor.systemTeal.withAlphaComponent(0.35)
     static let invisible = dynamic(light: color(0x9A00E6), dark: color(0xD58CFF))

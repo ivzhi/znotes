@@ -735,6 +735,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         if ts.selection.count == 2 { doc.restoredSelection = NSRange(location: ts.selection[0], length: ts.selection[1]) }
         doc.restoredScrollY = ts.scrollY
         doc.monospaced = ts.monospaced ?? true
+        doc.languageOverride = ts.language.flatMap(LanguageChoice.init(token:))
         plugins?.runtime.restoreTabState(doc.id, ts.plugins)
     }
 
@@ -974,7 +975,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             guard windowControllers.isEmpty, NSApp.modalWindow == nil else { return false }
             return item.action != #selector(reopenClosedTab(_:)) || hasClosedTabs
         }
-        if let valid = validateIndentItem(item) { return valid }
+        if let valid = validateIndentItem(item) ?? validateLanguageItem(item) { return valid }
         let s = settings
         let toggles: [Selector: Bool] = [
             #selector(toggleInvisibles(_:)): s.showInvisibles, #selector(toggleToolbar(_:)): s.showToolbar, #selector(toggleWrapLines(_:)): s.wrapLines,

@@ -5,7 +5,7 @@ import QuartzCore
 /// redrawn (status bar included), plus main-thread stalls (a 4 ms heartbeat that reports how late it fired) during the whole run.
 enum TypingBench {
     static func run(_ tv: NSTextView, window: NSWindow?, count: Int, at: Double, intervalMs: Int,
-                    command: String? = nil, output: String?, done: @escaping () -> Void) {
+                    command: String? = nil, text: String? = nil, output: String?, done: @escaping () -> Void) {
         let len = tv.textStorage?.length ?? 0
         if at >= 0 { // a negative position keeps the current selection (e.g. a block)
             let caret = max(0, min(len, Int(Double(len) * at)))
@@ -16,18 +16,21 @@ enum TypingBench {
 
         var latencies: [Double] = []
         var stalls: [Double] = []
+        /// Stalls longer than a frame: the number of the keystroke before them and the length.
+        var slow: [[Double]] = []
         var last = CACurrentMediaTime()
         let heartbeat = Timer(timeInterval: 0.004, repeats: true) { _ in
             let now = CACurrentMediaTime()
             stalls.append((now - last) * 1000)
+            if now - last > 0.016 { slow.append([Double(latencies.count), (now - last) * 1000]) }
             last = now
         }
         RunLoop.main.add(heartbeat, forMode: .common)
-        let chars = Array("the quick brown fox jumps over the lazy dog ")
+        let chars = Array(text ?? "the quick brown fox jumps over the lazy dog ")
         func step(_ i: Int) {
             guard i < count else {
                 heartbeat.invalidate()
-                report(latencies, stalls, len: len, output: output)
+                report(latencies, stalls, slow, len: len, output: output)
                 done()
                 return
             }
@@ -47,7 +50,7 @@ enum TypingBench {
         step(0)
     }
 
-    private static func report(_ lat: [Double], _ stalls: [Double], len: Int, output: String?) {
+    private static func report(_ lat: [Double], _ stalls: [Double], _ slow: [[Double]], len: Int, output: String?) {
         func pct(_ a: [Double], _ p: Double) -> Double {
             guard !a.isEmpty else { return 0 }
             let s = a.sorted()
@@ -58,6 +61,7 @@ enum TypingBench {
             "keystrokes": lat.count,
             "latencyMedianMs": pct(lat, 0.5), "latencyP95Ms": pct(lat, 0.95), "latencyMaxMs": lat.max() ?? 0,
             "heartbeatMaxGapMs": stalls.max() ?? 0, "heartbeatP99GapMs": pct(stalls, 0.99),
+            "stallsOver16Ms": slow,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         if let output { FileManager.default.createFile(atPath: output, contents: data) }

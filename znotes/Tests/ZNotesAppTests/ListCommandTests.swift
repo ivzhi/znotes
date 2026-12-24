@@ -167,8 +167,8 @@ final class ListCommandTests: XCTestCase {
     func testListButtonsAreOnTheBarOrInTheMenuAtMinimumWidth() {
         open("a")
         let bar = wc.editorToolbar
-        XCTAssertEqual(bar.commandIDs.count, 14)
-        XCTAssertEqual(Array(bar.commandIDs.suffix(4)), ["checklist", "bulleted", "numbered", "datecalc"])
+        XCTAssertEqual(bar.commandIDs.count, 15)
+        XCTAssertEqual(Array(bar.commandIDs.suffix(5)), ["checklist", "bulleted", "numbered", "datecalc", "regex"])
         bar.frame = NSRect(x: 0, y: 0, width: 420, height: EditorToolbarView.height)
         bar.layout()
         let overflow = Set(bar.overflowMenu().items.compactMap { $0.representedObject as? String })

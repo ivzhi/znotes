@@ -427,6 +427,11 @@ final class LongLineTests: XCTestCase {
 
     private func hasColor(_ location: Int) -> Bool {
         guard let tlm = tv.textLayoutManager, let loc = tlm.location(tlm.documentRange.location, offsetBy: location) else { return false }
+        // From `paragraphColors` characters on, colors are a part of the paragraph.
+        if let p = tlm.textLayoutFragment(for: loc)?.textElement as? ColoredParagraph, let start = p.elementRange?.location {
+            let i = tlm.offset(from: start, to: loc)
+            return p.tokens.contains { NSLocationInRange(i, $0.range) }
+        }
         var found = false
         tlm.enumerateRenderingAttributes(from: loc, reverse: false) { _, attributes, range in
             found = range.contains(loc) && attributes[.foregroundColor] != nil
@@ -448,11 +453,13 @@ final class LongLineTests: XCTestCase {
         let start = 10
         show(0)
         waitForColor(start, true)
+        waitForColor(0, true)
         XCTAssertTrue(hasColor(0))
         XCTAssertTrue(hasColor(start), "10 000 characters still have colors")
         tv.insertText("y", replacementRange: NSRange(location: start + 11, length: 0))
         waitForColor(start, false)
         XCTAssertFalse(hasColor(start), "a longer line has none")
+        waitForColor(0, true)
         XCTAssertTrue(hasColor(0), "a short line of the same file has")
         tv.insertText("", replacementRange: NSRange(location: start + 11, length: 1))
         waitForColor(start, true)

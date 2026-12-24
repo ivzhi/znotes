@@ -231,6 +231,7 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
             #"^(UTF-(8|16 [LB]E)|Windows-125[12]|KOI8-R|CP866|Mac Cyrillic|ISO-8859-[15]|LF|CRLF|CR)( BOM)?$"#, // names of encodings
             #"^(znotes|OK|Aa|Base64|Tab|/.*|id: .*|https?:.*)$"#,
             #"^(Русский|English)$"#, // languages are written in themselves
+            #"^(C / C\+\+ / Objective-C|Go|HTML|JSON|Java / Kotlin|JavaScript|Python|Rust|SQL|Shell|Swift|TypeScript|YAML / TOML)$"#, // programming languages
             #"^(РџСЂРёРІРµС‚|Привет)$"#, // the document and its preview
         ].map { try! NSRegularExpression(pattern: $0) }
         // What macOS adds to the menus, fonts and other programs.

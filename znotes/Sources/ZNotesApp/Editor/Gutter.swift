@@ -14,10 +14,114 @@ final class InvisiblesFlag {
     }
 }
 
+extension NSRange {
+    /// The same characters after `edited` (in the new text) replaced `edited.length - delta` others.
+    func shifted(byEdit edited: NSRange, changeInLength delta: Int) -> NSRange {
+        let oldEnd = NSMaxRange(edited) - delta, end = NSMaxRange(self)
+        let a = location <= edited.location ? location : location >= oldEnd ? location + delta : edited.location
+        let b = end <= edited.location ? end : end >= oldEnd ? end + delta : NSMaxRange(edited)
+        return NSRange(location: a, length: max(0, b - a))
+    }
+}
+
+/// Matches of the find bar around the visible text, in order. The editor finds them; layout fragments only draw.
+final class MatchList {
+    var ranges: [NSRange] = []
+
+    /// Moves the matches at once: until they are found again, the text must not show them in other places.
+    func textEdited(_ range: NSRange, changeInLength delta: Int) {
+        guard !ranges.isEmpty else { return }
+        let oldEnd = NSMaxRange(range) - delta
+        ranges = ranges.compactMap { m in
+            if NSMaxRange(m) <= range.location { return m }
+            return m.location >= oldEnd ? NSRange(location: m.location + delta, length: m.length) : nil
+        }
+    }
+
+    /// Parts of the matches inside `r`, relative to its start.
+    func inside(_ r: NSRange) -> [NSRange] {
+        var lo = 0, hi = ranges.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if NSMaxRange(ranges[mid]) <= r.location { lo = mid + 1 } else { hi = mid }
+        }
+        var out: [NSRange] = []
+        while lo < ranges.count, ranges[lo].location < NSMaxRange(r) {
+            let m = NSIntersectionRange(ranges[lo], r)
+            out.append(NSRange(location: m.location - r.location, length: m.length))
+            lo += 1
+        }
+        return out
+    }
+}
+
 final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     var flag: InvisiblesFlag?
+    var matches: MatchList?
+    /// What the last drawing showed, relative to the fragment; nil before the first one.
+    private(set) var shownMatches: [NSRange]?
+
+    /// Place of the fragment in the text.
+    var characterRange: NSRange? {
+        guard let content = textLayoutManager?.textContentManager else { return nil }
+        let start = content.offset(from: content.documentRange.location, to: rangeInElement.location)
+        return NSRange(location: start, length: content.offset(from: rangeInElement.location, to: rangeInElement.endLocation))
+    }
+
+    /// Backgrounds of the matches; the text, the bracket pair and the invisibles are drawn over them.
+    func drawMatches(at point: CGPoint, in context: CGContext) {
+        let shown = characterRange.flatMap { matches?.inside($0) } ?? []
+        shownMatches = shown
+        guard !shown.isEmpty, let manager = textLayoutManager, let content = manager.textContentManager else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setFillColor(Theme.searchMatch.cgColor)
+        let edge = layoutFragmentFrame.minX
+        var i = 0
+        for line in textLineFragments {
+            let r = line.characterRange
+            while i < shown.count, NSMaxRange(shown[i]) <= r.location { i += 1 }
+            guard i < shown.count, shown[i].location < NSMaxRange(r),
+                  let start = content.location(rangeInElement.location, offsetBy: r.location) else { continue }
+            // The places of all characters in one pass: asked for one by one, they take a pass each.
+            var left = [CGFloat](repeating: .nan, count: r.length), right = left
+            // They are measured from the edge of the container.
+            manager.enumerateCaretOffsetsInLineFragment(at: start) { x, location, leading, _ in
+                let k = content.offset(from: start, to: location)
+                guard k >= 0, k < r.length else { return }
+                if leading { left[k] = x - edge } else { right[k] = x - edge }
+            }
+            // A character of several units (an emoji, a letter with a separate accent) has its leading edge at the first
+            // one and its trailing edge at the last one: all of them get both.
+            var first: Int?
+            for c in 0..<r.length {
+                if !left[c].isNaN { first = c }
+                guard !right[c].isNaN, let f = first else { continue }
+                for u in f...c { (left[u], right[u]) = (left[f], right[c]) }
+                first = nil
+            }
+            let box = line.typographicBounds
+            var k = i
+            while k < shown.count, shown[k].location < NSMaxRange(r) {
+                let m = NSIntersectionRange(shown[k], r)
+                k += 1
+                // Runs of one direction are one rectangle.
+                var rect = CGRect.null
+                for c in m.location - r.location..<NSMaxRange(m) - r.location where !left[c].isNaN && !right[c].isNaN {
+                    let part = CGRect(x: min(left[c], right[c]), y: box.minY, width: abs(right[c] - left[c]), height: box.height)
+                    if rect.isNull || rect.contains(part) || abs(part.minX - rect.maxX) < 0.5 || abs(part.maxX - rect.minX) < 0.5 { rect = rect.union(part) }
+                    else {
+                        context.fill(rect.offsetBy(dx: point.x, dy: point.y))
+                        rect = part
+                    }
+                }
+                if !rect.isNull { context.fill(rect.offsetBy(dx: point.x, dy: point.y)) }
+            }
+        }
+    }
 
     override func draw(at point: CGPoint, in context: CGContext) {
+        drawMatches(at: point, in: context)
         super.draw(at: point, in: context)
         guard let flag, flag.on, let paragraph = textElement as? NSTextParagraph else { return }
         let str = paragraph.attributedString.string as NSString

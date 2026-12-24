@@ -11,6 +11,7 @@ import ZNotesPlugins
 /// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
 ///   the answer fits), `pluginState` (path).
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
+///   `tab-language` (name: a language of the text, as chosen in the status bar; none: by extension),
 ///   `window-grow` (size: points added to the height of the window),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
@@ -110,7 +111,7 @@ enum TestHooks {
         case "bench":
             if let tv = wc.activeDocument?.editor?.textView {
                 TypingBench.run(tv, window: wc.window, count: step.count ?? 200, at: step.at ?? 0.5,
-                                intervalMs: step.intervalMs ?? 30, command: step.name, output: step.path) { next(0) }
+                                intervalMs: step.intervalMs ?? 30, command: step.name, text: step.text, output: step.path) { next(0) }
             } else { next(0) }
         case "replace-all":
             // The whole text becomes the contents of the file `path`, as one edit; `name` gets the time in ms.
@@ -227,6 +228,12 @@ enum TestHooks {
             let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             item.tag = step.index ?? 4
             app.setIndentStyle(item)
+            next(0.05)
+        case "tab-language":
+            // Same code path as the status bar menu; `name` is a `LanguageChoice` token, none: by extension.
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.representedObject = step.name
+            app.setLanguage(item)
             next(0.05)
         case "wait":
             next(Double(step.ms ?? 0) / 1000)
@@ -768,6 +775,7 @@ enum TestHooks {
                     "monospaced": doc.monospaced,
                     "indent": doc.effectiveIndent(settings: app.effectiveSettings, text: doc.text as NSString).token,
                 ]
+                if let l = doc.language { t["language"] = l.id }
                 if let p = doc.fileURL?.path { t["path"] = p }
                 if let font = doc.editor?.textView.font { t["font"] = font.fontName }
                 tabs.append(t)
