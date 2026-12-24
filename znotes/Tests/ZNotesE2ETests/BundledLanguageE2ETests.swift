@@ -12,6 +12,8 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
 
     private let languages = [
         Language(code: "es", name: "Español", untitled: "Sin título 1", system: ["es", "es-MX", "es-419"]),
+        Language(code: "pt-BR", name: "Português (Brasil)", untitled: "Sem título 1", system: ["pt-BR", "pt"]),
+        Language(code: "pt-PT", name: "Português (Portugal)", untitled: "Sem título 1", system: ["pt-PT", "pt-AO"]),
     ]
     private let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
@@ -23,8 +25,10 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
     private func windows(_ op: String, in codes: [String]) throws -> [String: [[String: String]]] {
         let plugins = try builtinPlugins(markdown: true)
         try Data("# x".utf8).write(to: root.appendingPathComponent("a.md"))
+        // The hint of the replacement field is longer in the search with regular expressions.
+        let find: [[String: Any]] = op == "ui-clipped" ? [["op": "find", "path": "x", "text": "", "flags": ["regex"]]] : []
         let apps = try codes.map { code in
-            try launch(system: "en", [["op": "open", "path": path("a.md")], ["op": "new"], ["op": "type", "text": "РџСЂРёРІРµС‚"], ["op": "ui-open"],
+            try launch(system: "en", [["op": "open", "path": path("a.md")], ["op": "new"], ["op": "type", "text": "РџСЂРёРІРµС‚"]] + find + [["op": "ui-open"],
                                       ["op": "ui-texts", "path": path("all-\(code)")], ["op": op, "path": path("ui-\(code)")], ["op": "quit"]],
                        env: ["ZNOTES_LANG": code, "ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("support-\(code)")])
         }
@@ -55,6 +59,17 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
             XCTAssertFalse(r.languages.contains { $0.last == l.name })
             r = try plugin("again-\(l.code)", [["op": "enablePlugin", "name": id]])
             XCTAssertEqual(r.record["enabled"] as? Bool, true)
+        }
+    }
+
+    /// The Portuguese that macOS asks for is off: the other one, not the next language of macOS.
+    func testOnePortugueseInsteadOfTheOther() throws {
+        let plugins = try builtinPlugins()
+        for (off, other) in [("pt-PT", "pt-BR"), ("pt-BR", "pt-PT")] {
+            let env = ["ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("without-\(off)"), "ZNOTES_TEST_ALERT_ANSWER": "first,restartForLanguage=second"]
+            let app = try launch(system: "en", [["op": "disablePlugin", "name": "dev.znotes.lang.\(off.lowercased())"], ["op": "quit"]], env: env)
+            XCTAssertTrue(wait { !app.isRunning })
+            XCTAssertEqual(try language(system: "\"\(off)\", \"ru\"", env: env), [other, "Sem título 1"], "without \(off)")
         }
     }
 
@@ -104,7 +119,7 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
         let text = "iIıİ ß straße ÑANDÚ 1234,5 Ёж\n" + String(repeating: "a", count: 12_345)
         let plugins = try builtinPlugins()
         var texts: [String: String] = [:], statuses: [String: String] = [:]
-        for code in ["ru", "es"] {
+        for code in ["ru"] + languages.map(\.code) {
             let app = try launch(system: "ru", [["op": "type", "text": text], ["op": "select", "range": [0, 29]], ["op": "action", "name": "makeUpperCase:"],
                                                 ["op": "find", "path": "1234,5", "text": "5,4321"], ["op": "action", "name": "replaceAllMatches:"], ["op": "wait", "ms": 300],
                                                 ["op": "regex", "text": String(repeating: "a", count: 12_345), "pattern": "a"], ["op": "wait", "ms": 1500],
@@ -115,8 +130,9 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
             XCTAssertTrue(wait { !app.isRunning })
         }
         XCTAssertNotNil(texts["ru"])
-        XCTAssertEqual(texts["es"], texts["ru"])
-        XCTAssertTrue(statuses["es"]?.contains("12.345") == true, statuses["es"] ?? "")
-        XCTAssertTrue(statuses["ru"]?.contains("12\u{a0}345") == true, statuses["ru"] ?? "")
+        for (code, number) in ["ru": "12\u{a0}345", "es": "12.345", "pt-BR": "12.345", "pt-PT": "12\u{a0}345"] {
+            XCTAssertEqual(texts[code], texts["ru"], code)
+            XCTAssertTrue(statuses[code]?.contains(number) == true, "\(code): \(statuses[code] ?? "")")
+        }
     }
 }

@@ -265,6 +265,15 @@ class Bundled(unittest.TestCase):
             with self.assertRaises(ValueError):
                 l10n.confirm(self.strings, self.texts, "es", section, key)
 
+    def test_the_same_as_in_english(self):
+        # “No: {}” is right in Spanish; the others would be copies.
+        self.assertEqual(l10n.same_as_english(self.strings, self.texts), [("p", "No: {}")])
+        app = self.strings["znotes"]
+        app["Yes"]["text"] = "Yes"
+        app["{0} files"]["forms"]["other"] = "{0} files"
+        app["No file {0}"]["text"] = ""
+        self.assertEqual(l10n.same_as_english(self.strings, self.texts), [("znotes", "Yes"), ("znotes", "{0} files"), ("p", "No: {}")])
+
     def test_the_languages_of_the_repository(self):
         texts, _ = l10n.read_texts()
         self.assertEqual(l10n.bundled_problems(texts), [])

@@ -5,7 +5,7 @@
                          come with znotes (BUNDLED) have every text
   l10n.py template       writes the translation template, plugins/lang-template/, and adds the new texts, empty, to the
                          languages that come with znotes (`make l10n`)
-  l10n.py status         what is not translated and what is not confirmed, by language
+  l10n.py status         what is not translated, what is not confirmed and what is the same as in English, by language
   l10n.py confirm --lang CODE [--plugin ID] KEY
                          the translation was reviewed after the Russian or English text had changed
   l10n.py reword [--plugin ID] OLD NEW
@@ -51,9 +51,9 @@ RUST_TEXT = re.compile(r'((?:^[ \t]*//[^\n]*\n)*)^[ \t]*[A-Z_0-9]+:[ \t]*("(?:[^
 SKIPPED = ("Sources/ZNotesCore/Localization/", "Sources/ZNotesPluginKit/")
 
 # The languages that come with znotes besides Russian and English, in plugins/lang-<code>/. All of them must be complete.
-BUNDLED = ("es",)
+BUNDLED = ("es", "pt-BR", "pt-PT")
 # Forms whole numbers need, by CLDR.
-FORMS = {"ru": {"one", "few", "many"}, "en": {"one", "other"}, "es": {"one", "many", "other"}}
+FORMS = {"ru": {"one", "few", "many"}, "en": {"one", "other"}, **{code: {"one", "many", "other"} for code in BUNDLED}}
 
 CYRILLIC = re.compile(r"[\u0400-\u04FF]")
 WORD = re.compile(r"[^\W\d_]{2}")
@@ -636,6 +636,19 @@ def language_status(code: str, strings: dict[str, dict], texts: dict[str, dict[s
     return out
 
 
+def same_as_english(strings: dict[str, dict], texts: dict[str, dict[str, Label]]) -> list[tuple[str, str]]:
+    """Translations equal to the English text: `Terminal`, or a text that was copied and never translated."""
+    out = []
+    for section, labels in texts.items():
+        for key, label in labels.items():
+            entry = strings.get(section, {}).get(key, {})
+            forms = entry.get("forms") or {"other": entry.get("text")}
+            english = set(label.en.values()) if isinstance(label.en, dict) else {label.en}
+            if any(WORD.search(ANY_PLACEHOLDER.sub("", text or "")) and text in english for text in forms.values()):
+                out.append((section, key))
+    return out
+
+
 def language_problems(code: str, strings: dict[str, dict], texts: dict[str, dict[str, Label]]) -> list[str]:
     status = language_status(code, strings, texts)
     hint = f"; review the translation and run: l10n.py confirm --lang {code} [--plugin ID] KEY"
@@ -828,6 +841,10 @@ def print_status() -> int:
             print(f"  {title}: {len({f[:2] for f in found})}")
             for section, key, why in found:
                 print(f"    “{key}” ({section}): {why}")
+        same = same_as_english(read_language(code), texts)
+        print(f"  the same as in English, not an error: {len(same)}")
+        for section, key in same:
+            print(f"    “{key}” ({section})")
     return 0
 
 
