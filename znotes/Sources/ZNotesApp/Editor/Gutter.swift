@@ -135,6 +135,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         let str = paragraph.attributedString.string as NSString
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
+        struct SymbolKey: Hashable { let kind: Invisibles.Kind; let font: NSFont }
+        var symbols: [SymbolKey: CTLine] = [:]
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1) // the view is flipped
         for line in textLineFragments {
             let r = line.characterRange
             guard r.length > 0, NSMaxRange(r) <= str.length else { continue }
@@ -146,8 +149,6 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 let p = line.locationForCharacter(at: i)
                 let color = Invisibles.isSuspicious(kind) ? Theme.suspiciousInvisible : Theme.invisible
                 let symbolFont = kind == .lineBreak ? flag.labelFont : font
-                let attrs: [NSAttributedString.Key: Any] = [.font: symbolFont, .foregroundColor: color]
-                let sym = Invisibles.symbol(for: kind, lineEnding: flag.lineEnding) as NSString
                 let x = point.x + origin.x + p.x + (kind == .lineBreak ? 2 : 0)
                 // Baseline of the line: typographic origin + ascent.
                 let y = point.y + origin.y + line.glyphOrigin.y - symbolFont.ascender
@@ -156,7 +157,14 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                     NSRect(x: x - 0.75, y: point.y + origin.y, width: 1.5, height: line.typographicBounds.height).fill()
                     continue
                 }
-                sym.draw(at: NSPoint(x: x, y: y), withAttributes: attrs)
+                // A paragraph has many symbols of a few kinds: each is typeset once, that takes longer than drawing it.
+                let key = SymbolKey(kind: kind, font: symbolFont)
+                let symbol = symbols[key] ?? CTLineCreateWithAttributedString(NSAttributedString(
+                    string: Invisibles.symbol(for: kind, lineEnding: flag.lineEnding), attributes: [.font: symbolFont, .foregroundColor: color]))
+                symbols[key] = symbol
+                // AppKit puts the baseline of a string at the rounded ascender.
+                context.textPosition = CGPoint(x: x, y: y + symbolFont.ascender.rounded())
+                CTLineDraw(symbol, context)
             }
         }
     }
@@ -232,8 +240,9 @@ final class LineNumberRuler: NSRulerView {
     private func lines(in rows: ArraySlice<DrawnRow>) -> [(line: Int, row: NSRect)] {
         guard let tv = clientView as? ZTextView, let lines = lineIndex else { return [] }
         return rows.compactMap { row in
-            // Neither a wrapped row nor a further piece of a very long line.
-            guard row.range.location <= tv.text.length, tv.text.startsLine(at: row.range.location) else { return nil }
+            // Neither a wrapped row (the empty one after the last line break counts as one) nor a further piece of a very
+            // long line.
+            guard row.range.location == row.paragraph.location, row.range.location <= tv.text.length, tv.text.startsLine(at: row.range.location) else { return nil }
             let p = convert(NSPoint(x: 0, y: row.minY), from: tv)
             return (lines.line(at: row.range.location), NSRect(x: 0, y: p.y, width: ruleThickness, height: row.height))
         }

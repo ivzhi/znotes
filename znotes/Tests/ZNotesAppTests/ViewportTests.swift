@@ -128,15 +128,36 @@ final class ViewportTests: XCTestCase {
         settle()
         e.textView.setSelectedRange(NSRange(location: e.lineIndex.start(ofLine: topLine(e) + 3), length: 0))
         settle()
-        var counts: [Int] = []
-        for i in 0..<20 {
-            let before = InvisiblesLayoutFragment.layouts
-            if i % 2 == 0 { e.textView.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0)) }
-            else { scroll(e, to: e.scrollView.contentView.bounds.minY + 48) }
-            settle(0.01)
-            counts.append(InvisiblesLayoutFragment.layouts - before)
+        func layouts(_ action: () -> Void) -> [Int] {
+            (0..<20).map { _ in
+                let before = InvisiblesLayoutFragment.layouts
+                action()
+                settle(0.01)
+                return InvisiblesLayoutFragment.layouts - before
+            }
         }
-        XCTAssertLessThanOrEqual(median(counts), 500, "\(counts)")
+        let keys = layouts { e.textView.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        XCTAssertLessThanOrEqual(keys.max()!, 20, "\(keys)")
+        let steps = layouts { scroll(e, to: e.scrollView.contentView.bounds.minY + 48) }
+        XCTAssertLessThanOrEqual(steps.max()!, 500, "\(steps)")
+    }
+
+    func testFontAndInvisiblesLayOutOnlyTheVisiblePart() {
+        for wrap in [true, false] {
+            if !wrap { app.toggleWrapLines(nil) }
+            let e = add(Self.big)
+            jump(e, to: 0.5)
+            settle()
+            let actions: [() -> Void] = [{ self.app.toggleInvisibles(nil) }, { self.app.changeFontSize(by: 1) },
+                                         { self.app.changeFontSize(by: -1) }, { self.app.toggleInvisibles(nil) }]
+            let counts = actions.map { action -> Int in
+                let before = InvisiblesLayoutFragment.layouts
+                action()
+                settle()
+                return InvisiblesLayoutFragment.layouts - before
+            }
+            XCTAssertLessThanOrEqual(counts.max()!, 2_000, "wrap \(wrap): \(counts)")
+        }
     }
 
     // MARK: Hidden tabs
@@ -157,6 +178,29 @@ final class ViewportTests: XCTestCase {
         XCTAssertTrue(hidden.textView.isHorizontallyResizable)
         settle()
         checkNumbers(hidden, "after the return")
+    }
+
+    func testHiddenTabKeepsPendingSettingsWhenItsOwnChange() {
+        let changes: [(String, (Document) -> Void)] = [
+            ("indent", { $0.indentOverride = .tabs }), ("language", { $0.languageOverride = .language("sql") }),
+            ("font kind", { $0.monospaced = false }), ("line ending", { $0.lineEnding = .crlf }),
+        ]
+        for (name, change) in changes {
+            let hidden = add("select 1\nsecond\nthird"), doc = wc.activeDocument!, index = wc.activeIndex
+            add("abc")
+            app.changeFontSize(by: 1)
+            app.toggleWrapLines(nil)
+            change(doc)
+            wc.activate(index)
+            XCTAssertEqual(hidden.textView.font!.pointSize, CGFloat(app.effectiveSettings.fontSize), name)
+            XCTAssertEqual(hidden.textView.isHorizontallyResizable, !app.effectiveSettings.wrapLines, name)
+            switch name {
+            case "indent": XCTAssertEqual(hidden.textView.options.indent, .tabs)
+            case "language": XCTAssertEqual(hidden.textView.options.language?.id, "sql")
+            case "font kind": XCTAssertEqual(hidden.textView.font!.fontName, EditorController.font(app.effectiveSettings, monospaced: false).fontName)
+            default: break
+            }
+        }
     }
 
     func testTabVisibleInAnotherWindowChangesAtOnce() {
@@ -180,6 +224,8 @@ final class ViewportTests: XCTestCase {
             ("no wrap", { self.app.toggleWrapLines(nil) }), ("larger font", { self.app.changeFontSize(by: 3) }),
             ("wrap", { self.app.toggleWrapLines(nil) }), ("smaller font", { self.app.changeFontSize(by: -5) }),
             ("invisibles", { self.app.toggleInvisibles(nil) }),
+            ("no wrap with invisibles", { self.app.toggleWrapLines(nil) }), ("invisibles off, no wrap", { self.app.toggleInvisibles(nil) }),
+            ("invisibles, no wrap", { self.app.toggleInvisibles(nil) }), ("wrap with invisibles", { self.app.toggleWrapLines(nil) }),
             ("tab width", { let i = NSMenuItem(); i.tag = 8; self.app.setTabWidth(i) }),
         ]
         // The first row on the screen may belong to a line that starts above it: compare the text of that row.
@@ -250,6 +296,45 @@ final class ViewportTests: XCTestCase {
         e.goTo(line: 3)
         settle()
         checkNumbers(e, "after the long line")
+    }
+
+    func testNoNumberAfterTheLastLineBreak() {
+        let e = add("first\nsecond\n")
+        XCTAssertEqual(e.ruler.visibleLines().map(\.line), [0, 1])
+    }
+
+    // MARK: Places the system asks for
+
+    /// Input methods, VoiceOver and drops use screen coordinates: they must be those of the drawn text.
+    func testInputMethodsAccessibilityAndDropsUseTheDrawnPlaces() throws {
+        for wrap in [true, false] {
+            if !wrap { app.toggleWrapLines(nil) }
+            let e = add(Self.big), tv = e.textView
+            jump(e, to: 0.6)
+            settle()
+            let lines = TestHooks.linesOnScreen(e), (line, y) = lines[lines.count / 2]
+            let start = e.lineIndex.start(ofLine: line)
+            func onScreen(_ y: Double) -> CGFloat { tv.window!.convertPoint(toScreen: tv.convert(NSPoint(x: 0, y: y), to: nil)).y }
+
+            tv.setSelectedRange(NSRange(location: start, length: 0))
+            tv.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            settle()
+            XCTAssertEqual(tv.markedRange(), NSRange(location: start, length: 2), "wrap \(wrap)")
+            let candidate = tv.firstRect(forCharacterRange: tv.markedRange(), actualRange: nil)
+            XCTAssertEqual(candidate.maxY, onScreen(y), accuracy: 3, "the candidate window, wrap \(wrap)")
+            tv.insertText("仮名", replacementRange: NSRange(location: NSNotFound, length: 0))
+            XCTAssertFalse(tv.hasMarkedText())
+            XCTAssertEqual(tv.text.substring(with: NSRange(location: start, length: 7)), "仮名line ")
+            settle()
+
+            let frame = tv.accessibilityFrame(for: NSRange(location: start, length: 2))
+            XCTAssertEqual(frame.maxY, onScreen(y), accuracy: 3, "VoiceOver cursor, wrap \(wrap)")
+            let visible = tv.accessibilityVisibleCharacterRange()
+            XCTAssertTrue(NSLocationInRange(start, visible), "wrap \(wrap): \(visible)")
+
+            let drop = tv.characterIndexForInsertion(at: NSPoint(x: 5, y: y + 8))
+            XCTAssertEqual(e.lineIndex.line(at: drop), line, "wrap \(wrap)")
+        }
     }
 
     // MARK: Width without wrapping
