@@ -47,6 +47,37 @@ final class EditorTests: XCTestCase {
         XCTAssertNotNil(tv.textLayoutManager, "the line-number ruler or other code must not downgrade the view to TextKit 1")
     }
 
+    // MARK: Undo is a change of the text
+
+    func testUndoAndRedoAreReportedOnce() {
+        make("on disk")
+        type(" edited")
+        var changes = 0
+        let token = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: tv, queue: nil) { _ in changes += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+        for (step, expected) in [(doc.undoManager.undo, "on disk"), (doc.undoManager.redo, "on disk edited")] as [(() -> Void, String)] {
+            changes = 0
+            doc.isDirty = false
+            let version = doc.contentVersion
+            step()
+            XCTAssertEqual(text, expected)
+            XCTAssertTrue(doc.isDirty)
+            XCTAssertEqual(doc.contentVersion, version + 1)
+            XCTAssertEqual(changes, 1)
+        }
+    }
+
+    func testUndoWithoutATextChangeLeavesTheTabUnchanged() {
+        make("on disk")
+        doc.undoManager.beginUndoGrouping()
+        doc.undoManager.registerUndo(withTarget: tv) { $0.setSelectedRange(NSRange(location: 0, length: 0)) }
+        doc.undoManager.endUndoGrouping()
+        let version = doc.contentVersion
+        undo()
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertEqual(doc.contentVersion, version)
+    }
+
     // MARK: Block selection
 
     func testTypingIntoBlockTypesOnEveryLine() {
