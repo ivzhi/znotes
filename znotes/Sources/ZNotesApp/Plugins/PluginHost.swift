@@ -118,7 +118,7 @@ final class PluginHost: PluginHostUI {
         let store = PluginStore()
         store.removeUnusedDirectories()
         runtime = PluginRuntime(store: store)
-        runtime.language = L10n.isRussian ? .russian : .english
+        runtime.language = L10n.language
         runtime.ui = self
         runtime.onTabStateChange = { [weak app] in app?.markSessionChanged() }
         let rt = runtime
@@ -131,8 +131,6 @@ final class PluginHost: PluginHostUI {
         }
         Self.shared = self
     }
-
-    var russian: Bool { runtime.russian }
 
     /// Loads enabled plugins; called once the first window is on screen.
     func loadEnabledPlugins() {
@@ -339,7 +337,7 @@ final class PluginHost: PluginHostUI {
             "id: \(m.id)",
         ]
         if let d = m.description { lines.append(d.value(runtime.language)) }
-        let perms = m.permissions.map { p in PluginManifest.knownPermissions[p].map { "• " + $0.value(runtime.language) } ?? "• \(p)" }
+        let perms = m.permissions.map { p in PluginManifest.knownPermissions[p].map { "• " + $0.text(in: runtime.language) } ?? "• \(p)" }
         if !perms.isEmpty { lines.append(L("Разрешения:", "Permissions:") + "\n" + perms.joined(separator: "\n")) }
         lines.append(L("Плагин работает с вашими правами, изоляции нет. Устанавливайте только плагины, которым доверяете.",
                        "The plugin runs with your permissions; there is no isolation. Install only plugins you trust."))
@@ -356,7 +354,7 @@ final class PluginHost: PluginHostUI {
     func install(from folder: URL, in window: NSWindow?, confirm: Bool? = nil, completion: ((String?) -> Void)? = nil) {
         let candidate: PluginCandidate
         do { candidate = try runtime.store.inspect(folder) } catch {
-            let msg = (error as? PluginError)?.message(russian: russian) ?? error.localizedDescription
+            let msg = (error as? PluginError)?.message.text(in: runtime.language) ?? error.localizedDescription
             report(msg, in: window)
             completion?(msg)
             return
@@ -372,7 +370,7 @@ final class PluginHost: PluginHostUI {
                 self.app.flushSession(synchronously: true) // the session is safe before the first init
                 completion?(nil)
             } catch {
-                let msg = (error as? PluginError)?.message(russian: self.russian) ?? error.localizedDescription
+                let msg = (error as? PluginError)?.message.text(in: self.runtime.language) ?? error.localizedDescription
                 self.report(msg, in: window)
                 completion?(msg)
             }
@@ -395,7 +393,7 @@ final class PluginHost: PluginHostUI {
             runtime.commands.reserved = reservedShortcuts()
             app.flushSession(synchronously: true)
             do { try runtime.enable(id) } catch {
-                report((error as? PluginError)?.message(russian: russian) ?? error.localizedDescription, in: window)
+                report((error as? PluginError)?.message.text(in: runtime.language) ?? error.localizedDescription, in: window)
             }
         } else {
             runtime.disable(id)

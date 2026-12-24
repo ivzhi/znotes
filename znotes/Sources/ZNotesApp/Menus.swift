@@ -138,7 +138,7 @@ enum MenuBuilder {
         m.addItem(.separator())
         m.addItem(item(L("Закрыть вкладку", "Close Tab"), "closeTab:", "w"))
         m.addItem(item(L("Закрыть окно", "Close Window"), "closeWindow:", "w", [.command, .shift]))
-        m.addItem(item(L("Выход", "Quit"), "terminate:", "q"))
+        m.addItem(item(L("Выход", "Quit", context: "menu"), "terminate:", "q"))
         return m
     }
 

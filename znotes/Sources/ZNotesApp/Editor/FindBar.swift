@@ -508,7 +508,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
                 if let rep {
                     let n = (rep as NSString).length
                     tv.apply([TextEdit(sel, rep)], selection: [NSRange(location: sel.location + n, length: 0)],
-                             actionName: L("Замена", "Replace"))
+                             actionName: L("Замена", "Replace", context: "undo"))
                     if let s = self.scope { self.scope = NSRange(location: s.location, length: max(0, s.length + n - sel.length)) }
                 }
                 self.find(forward: true)

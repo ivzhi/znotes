@@ -5,13 +5,17 @@ import ZNotesCore
 enum DateText {
     /// The date with the month as a word, so a mistake in the order of day and month is seen at once.
     static func long(_ date: CivilDate, order: DateInputStyle.Order) -> String {
-        let ru = ["января", "февраля", "марта", "апреля", "мая", "июня",
-                  "июля", "августа", "сентября", "октября", "ноября", "декабря"]
-        let en = ["January", "February", "March", "April", "May", "June",
-                  "July", "August", "September", "October", "November", "December"]
-        let month = L(ru[date.month - 1], en[date.month - 1])
-        if L10n.isRussian { return "\(date.day) \(month) \(date.year)" }
-        return order == .monthDayYear ? "\(month) \(date.day), \(date.year)" : "\(date.day) \(month) \(date.year)"
+        let months = [
+            L("января", "January"), L("февраля", "February"), L("марта", "March"), L("апреля", "April"),
+            L("мая", "May"), L("июня", "June"), L("июля", "July"), L("августа", "August"),
+            L("сентября", "September"), L("октября", "October"), L("ноября", "November"), L("декабря", "December"),
+        ]
+        let month = months[date.month - 1]
+        // Russian always puts the day first; English follows the region.
+        if order == .monthDayYear {
+            return L("\(date.day) \(month) \(date.year)", "\(month) \(date.day), \(date.year)")
+        }
+        return L("\(date.day) \(month) \(date.year)", "\(date.day) \(month) \(date.year)")
     }
 
     static func placeholder(_ style: DateInputStyle) -> String {

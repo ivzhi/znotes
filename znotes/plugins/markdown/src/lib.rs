@@ -8,6 +8,7 @@ mod modes;
 mod parse;
 mod read;
 mod strings;
+mod sync;
 mod tab;
 mod testing;
 mod view;

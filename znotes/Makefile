@@ -2,6 +2,7 @@
 #
 #   make build     debug build of the `znotes` executable
 #   make test      unit + end-to-end tests (E2E launches the real binary and kills it with SIGKILL)
+#   make l10n      check the texts of the interface (a part of make test, docs/localization.md)
 #   make app       release znotes.app in build/
 #   make run       build the app and open it
 #   make measure   launch time and memory of the release app (median of several runs)
@@ -21,13 +22,18 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test app run measure bench-typing markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check ci clean
+.PHONY: build test l10n app run measure bench-typing markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check ci clean
 
 build:
 	@$(ENV) swift build --arch arm64
 
-test: build
+test: l10n build
 	@$(ENV) swift test --arch arm64
+
+# Every text of the interface goes through L and has Russian and English.
+l10n:
+	@python3 -B scripts/test_l10n.py --quiet
+	@python3 -B scripts/l10n.py check
 
 app:
 	@scripts/bundle.sh release

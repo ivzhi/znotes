@@ -136,13 +136,19 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
         if let m {
             lines.append(L("Версия: \(m.version), API v\(m.apiVersion)", "Version: \(m.version), API v\(m.apiVersion)"))
             if let d = m.description { lines.append(host.runtime.text(d, of: r)) }
-            if let a = m.authors, !a.isEmpty { lines.append(L("Авторы: ", "Authors: ") + a.joined(separator: ", ")) }
-            let perms = m.permissions.map { PluginManifest.knownPermissions[$0]?.value(host.runtime.language) ?? $0 }
-            lines.append(L("Разрешения: ", "Permissions: ") + (perms.isEmpty ? "—" : perms.joined(separator: ", ")))
+            if let a = m.authors, !a.isEmpty {
+                let list = a.joined(separator: ", ")
+                lines.append(L("Авторы: \(list)", "Authors: \(list)"))
+            }
+            let perms = m.permissions.map { PluginManifest.knownPermissions[$0]?.text(in: host.runtime.language) ?? $0 }
+            let list = perms.isEmpty ? "—" : perms.joined(separator: ", ")
+            lines.append(L("Разрешения: \(list)", "Permissions: \(list)"))
         }
         if r.builtin == true { lines.append(L("Встроенный плагин", "Built-in plugin")) }
-        if let s = r.source { lines.append(L("Источник: ", "Source: ") + s) }
-        if let reason = r.disabledReason ?? host.runtime.loadErrors[r.id] { lines.append(L("Причина выключения: ", "Disabled because: ") + reason) }
+        if let s = r.source { lines.append(L("Источник: \(s)", "Source: \(s)")) }
+        if let reason = r.disabledReason(in: host.runtime.language) ?? host.runtime.loadErrors[r.id] {
+            lines.append(L("Причина выключения: \(reason)", "Disabled because: \(reason)"))
+        }
         let cmds = host.runtime.commands.commands(of: r.id)
         if !cmds.isEmpty {
             lines.append(L("Команды:", "Commands:"))

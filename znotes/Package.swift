@@ -17,7 +17,7 @@ let package = Package(
     ],
     targets: [
         // Platform-independent core: encodings, line endings, atomic files, session journal.
-        // System ICU (libicucore, shipped with macOS, not copied into the app): regex error reasons and positions.
+        // System ICU (libicucore, shipped with macOS, not copied into the app): regex error reasons and positions, plural rules.
         .systemLibrary(name: "CICU", path: "Sources/CICU"),
         .target(name: "ZNotesCore", dependencies: ["CICU"]),
         // Plugin ABI: znotes_plugin.h is the single source of truth for host, Rust SDK and Swift kit.
