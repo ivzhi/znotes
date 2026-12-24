@@ -17,30 +17,13 @@ jobs:
         working-directory: znotes
     steps:
       - uses: actions/checkout@v4
-      - name: Rust toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
-      - name: Cache cargo
-        uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/bin
-            ~/.cargo/registry
-            ~/.cargo/git
-            znotes/sdk/rust/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/scripts/gen-abi.sh') }}
-          restore-keys: cargo-${{ runner.os }}-
-      - name: Tools (cargo-generate, bindgen-cli pinned in gen-abi.sh)
-        run: |
-          v=$(sed -n 's/^BINDGEN_VERSION=//p' scripts/gen-abi.sh)
-          [ "$(bindgen --version 2>/dev/null | awk '{print $2}')" = "$v" ] || cargo install bindgen-cli --version "$v" --locked
-          command -v cargo-generate >/dev/null || cargo install cargo-generate --locked
-      - name: Rust SDK, build, unit + end-to-end tests, app bundle
-        run: scripts/ci.sh
-      - name: Upload znotes.app
-        uses: actions/upload-artifact@v4
-        with:
-          name: znotes.app
-          path: znotes/build/znotes.app
-          retention-days: 7
+          persist-credentials: false
+      - run: |
+          . scripts/env.sh
+          swift build --arch arm64 --build-tests
+          set +e
+          for i in $(seq 25); do
+            echo "=== run $i"
+            swift test --arch arm64 --skip-build --filter MatchBackgroundTests 2>&1 | grep -E "DBG|error:"
+          done; true

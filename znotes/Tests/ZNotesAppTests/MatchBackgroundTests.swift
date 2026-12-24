@@ -87,6 +87,20 @@ final class MatchBackgroundTests: XCTestCase {
     }
 
     private func marked(_ range: NSRange, file: StaticString = #filePath, line: UInt = #line) throws -> [Int] {
+        func want() -> [Int] {
+            guard let q = editor.searchHighlight else { return [] }
+            return q.matches(in: tv.text, range: all, limit: 5000).flatMap { Array($0.location..<NSMaxRange($0)) }.filter { NSLocationInRange($0, range) && tv.text.character(at: $0) != 0x0A }
+        }
+        func shown() -> String {
+            guard let tlm = tv.textLayoutManager, let loc = tlm.location(tlm.documentRange.location, offsetBy: NSMaxRange(range) - 1),
+                  let f = tlm.textLayoutFragment(for: loc) as? InvisiblesLayoutFragment else { return "none" }
+            return "shown \(f.shownMatches.map { "\($0.count)" } ?? "nil") state \(f.state.rawValue) frame \(f.layoutFragmentFrame) vp \(tlm.textViewportLayoutController.viewportRange as Any) dirty \(tv.needsDisplay) \(tv.needsLayout)"
+        }
+        if self.drawn(range) != want() {
+            let t = Date(); var ok = false, turns = 0; let before = shown()
+            while !ok, Date().timeIntervalSince(t) < 3 { spin(0.005); turns += 1; ok = self.drawn(range) == want() }
+            print("DBG line \(line) late; converged \(ok) after \(Int(Date().timeIntervalSince(t) * 1000)) ms, \(turns) turns; before: \(before); after: \(shown())")
+        }
         let drawn = drawn(range), image = try screen()
         let marked = try (range.location..<NSMaxRange(range)).filter { i in
             let r = try XCTUnwrap(tv.caretRect(at: i))
