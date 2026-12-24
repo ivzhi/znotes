@@ -74,6 +74,8 @@ public struct TabState: Codable, Equatable, Sendable {
     public var fingerprint: FileFingerprint?
     /// Indent chosen by the user for this tab; nil while it follows the file and the default.
     public var indent: IndentStyle?
+    /// `LanguageChoice.token` of the language chosen by the user for this tab; nil while it follows the extension.
+    public var language: String?
     /// "Monospaced Font" of the tab; nil (sessions written before the two fonts) means on.
     public var monospaced: Bool?
     /// Plugin state of this tab, keyed by plugin id (optional: older sessions have none).
@@ -83,7 +85,8 @@ public struct TabState: Codable, Equatable, Sendable {
                 hasContent: Bool = false, encoding: TextEncoding = .utf8, hasBOM: Bool = false,
                 lineEnding: LineEnding = .lf, selection: [Int] = [0, 0], scrollY: Double = 0,
                 fingerprint: FileFingerprint? = nil, indent: IndentStyle? = nil, plugins: [String: TabPluginState]? = nil,
-                monospaced: Bool? = nil) {
+                monospaced: Bool? = nil, language: String? = nil) {
+        self.language = language
         self.monospaced = monospaced
         self.indent = indent
         self.plugins = plugins

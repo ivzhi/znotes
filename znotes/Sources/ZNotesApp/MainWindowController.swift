@@ -504,7 +504,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let doc = documents[index]
         // ⌘W on the only, empty tab closes the window.
         if documents.count == 1, doc.isEmptyUntitled { window?.performClose(nil); return }
-        guard doc.isDirty else { removeTab(at: index); return }
+        guard doc.asksToSaveOnClose else { removeTab(at: index); return }
         activate(index)
         let alert = NSAlert()
         alert.messageText = L("Сохранить изменения в «\(doc.displayName)»?", "Save changes to “\(doc.displayName)”?")
@@ -585,11 +585,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         closeSequentially(Array(documents[(index + 1)...]))
     }
 
-    /// Closes tabs one by one; dirty ones ask (via sheet) before the next is processed.
+    /// Closes tabs one by one; the ones with something to save ask (via sheet) before the next is processed.
     private func closeSequentially(_ docs: [Document]) {
         guard let first = docs.first else { return }
         guard let i = index(of: first) else { closeSequentially(Array(docs.dropFirst())); return }
-        if first.isDirty {
+        if first.asksToSaveOnClose {
             requestCloseTab(at: i)
             // Continue after the sheet is dismissed.
             DispatchQueue.main.async { [weak self] in self?.continueWhenNoSheet(Array(docs.dropFirst())) }
@@ -629,7 +629,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
                             fingerprint: d.fingerprint, indent: d.indentOverride,
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
-                            monospaced: d.monospaced)
+                            monospaced: d.monospaced, language: d.languageOverride?.token)
         }
     }
 
@@ -809,7 +809,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         field.placeholderString = L("Номер строки", "Line number")
         alert.accessoryView = field
-        alert.addButton(withTitle: L("Перейти", "Go"))
+        alert.addButton(withTitle: L("Перейти", "Go", note: "button: go to the line"))
         alert.addButton(withTitle: L("Отмена", "Cancel"))
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { response in

@@ -4,6 +4,7 @@ import XCTest
 /// End-to-end: a language that is not in znotes comes from a folder with two files.
 final class LanguagePluginE2ETests: LanguageE2ECase {
     private let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private var template: URL { packageRoot.appendingPathComponent("plugins/lang-template") }
     private var german: String { packageRoot.appendingPathComponent("Tests/Fixtures/lang-de").path }
 
     /// Runs the steps to the end; returns what `pluginState` and `dump` say after them.
@@ -11,7 +12,8 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
                      file: StaticString = #filePath, line: UInt = #line) throws -> (state: [String: Any], dump: [String: Any]) {
         let id = UUID().uuidString.prefix(6)
         let app = try launch(system: system, steps + [["op": "pluginState", "path": path("s-\(id)")], ["op": "dump", "path": path("d-\(id)")], ["op": "quit"]],
-                             env: ["ZNOTES_TEST_ALERT_ANSWER": answer, "ZNOTES_BUILTIN_PLUGINS_DIR": path("builtin")].merging(env) { $1 })
+                             env: ["ZNOTES_TEST_ALERT_ANSWER": answer, "ZNOTES_BUILTIN_PLUGINS_DIR": path("builtin"),
+                                   "ZNOTES_LANG_TEMPLATE_DIR": template.path].merging(env) { $1 })
         let result = try (dump("s-\(id)", file: file, line: line), dump("d-\(id)", file: file, line: line))
         XCTAssertTrue(wait { !app.isRunning }, file: file, line: line)
         return result
@@ -133,10 +135,42 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
     /// AC-10: no translation, an empty one, one without the value, and one znotes has no text for.
     func testIncompleteTranslation() throws {
         let r = try run(system: "en", [["op": "installPlugin", "path": german], ["op": "language", "name": "de"]])
-        XCTAssertTrue(details(r, "lang.de").contains("mistake: 2."), details(r, "lang.de"))
+        XCTAssertTrue(details(r, "lang.de").contains("The translation is incomplete"), details(r, "lang.de"))
+        XCTAssertTrue(details(r, "lang.de").contains("  • File not found: {0}"), details(r, "lang.de"))
         let shown = Set(try texts([["op": "open", "path": path("no such file")]], env: [:]).compactMap { $0["text"] })
         for text in ["Datei", "Einstellungen", "Wie im System", "Edit", "Plugins"] { XCTAssertTrue(shown.contains(text), text) }
         for text in ["File", "Überflüssig", "Datei nicht gefunden"] { XCTAssertFalse(shown.contains(text), text) }
+    }
+
+    /// AC-28: the template saved from the manager, with the code, the name and two texts filled in.
+    func testSavedTemplateBecomesALanguage() throws {
+        _ = try run(system: "en", [["op": "saveTemplate", "path": path("mine")]])
+        let manifest = root.appendingPathComponent("mine/plugin.json"), strings = root.appendingPathComponent("mine/strings.json")
+        XCTAssertEqual(try Data(contentsOf: strings), try Data(contentsOf: template.appendingPathComponent("strings.json")))
+        func edit(_ file: URL, _ replacements: [(String, String)]) throws {
+            var text = try String(contentsOf: file, encoding: .utf8)
+            for (old, new) in replacements {
+                let range = try XCTUnwrap(text.range(of: old), old)
+                text.replaceSubrange(range, with: new)
+            }
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        }
+        try edit(manifest, [(#""xx""#, #""nl""#), ("Language name", "Nederlands")])
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: strings)) as? [String: Any])
+        var sections = try XCTUnwrap(json["strings"] as? [String: [String: [String: Any]]])
+        for (key, text) in ["Untitled {0}": "Naamloos {0}", "Settings…": "Instellingen…"] {
+            XCTAssertNotNil(sections["znotes"]?[key], key)
+            sections["znotes"]?[key]?["text"] = text
+        }
+        json["strings"] = sections
+        try JSONSerialization.data(withJSONObject: json).write(to: strings)
+
+        _ = try run(system: "en", [["op": "installPlugin", "path": path("mine")], ["op": "language", "name": "nl"]])
+        let r = try run(system: "en", [])
+        XCTAssertEqual(shown(r), ["nl", "Naamloos 1"])
+        XCTAssertEqual(languages(r), ["Русский", "English", "Nederlands"])
+        XCTAssertTrue(details(r, "lang.nl").contains("texts translated: 2 of "), details(r, "lang.nl"))
+        XCTAssertFalse(details(r, "lang.nl").contains("• Settings…"))
     }
 
     /// AC-11.
@@ -197,6 +231,7 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
             #"^(UTF-(8|16 [LB]E)|Windows-125[12]|KOI8-R|CP866|Mac Cyrillic|ISO-8859-[15]|LF|CRLF|CR)( BOM)?$"#, // names of encodings
             #"^(znotes|OK|Aa|Base64|Tab|/.*|id: .*|https?:.*)$"#,
             #"^(Русский|English)$"#, // languages are written in themselves
+            #"^(C / C\+\+ / Objective-C|Go|HTML|JSON|Java / Kotlin|JavaScript|Python|Rust|SQL|Shell|Swift|TypeScript|YAML / TOML)$"#, // programming languages
             #"^(РџСЂРёРІРµС‚|Привет)$"#, // the document and its preview
         ].map { try! NSRegularExpression(pattern: $0) }
         // What macOS adds to the menus, fonts and other programs.

@@ -88,7 +88,33 @@ extension PluginStore {
     public func catalog(of r: PluginRecord) throws(PluginError) -> L10nCatalog {
         let (manifest, catalog) = try Self.readLanguage(directory(of: r))
         guard manifest.language == r.languageTag else { throw .invalidLanguage(manifest.language?.code ?? "") }
-        return catalog
+        // The plugins that come with znotes are updated with it and get no help from former keys.
+        return r.builtin == true ? catalog : catalog.withFormerKeys()
+    }
+
+    // MARK: Translation template
+
+    /// The template of a translation: every text of znotes and of the built-in plugins (`make l10n`).
+    /// Shipped in `znotes.app/Contents/Resources/lang-template`; nil: not the app.
+    public static var templateDirectory: URL? {
+        if let o = ProcessInfo.processInfo.environment["ZNOTES_LANG_TEMPLATE_DIR"], !o.isEmpty { return URL(fileURLWithPath: o) }
+        let u = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/lang-template", isDirectory: true)
+        return Bundle.main.bundleURL.pathExtension == "app" ? u : nil
+    }
+
+    public static func readTemplate() -> L10nCatalog? {
+        templateDirectory.flatMap { try? readLanguage($0).1 }
+    }
+
+    /// Writes the two files of the template into `folder`, which is created when it is not there.
+    public static func saveTemplate(to folder: URL) throws(PluginError) {
+        guard let source = templateDirectory else { throw .manifestMissing }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for name in [manifestFile, stringsFile] {
+                try data(name, in: source).write(to: folder.appendingPathComponent(name), options: .atomic)
+            }
+        } catch let e as PluginError { throw e } catch { throw .copyFailed(error.localizedDescription) }
     }
 
     static func readLanguage(_ folder: URL) throws(PluginError) -> (PluginManifest, L10nCatalog) {

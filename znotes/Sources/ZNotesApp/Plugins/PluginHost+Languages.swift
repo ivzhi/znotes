@@ -112,10 +112,42 @@ extension PluginHost {
             }
         case .off?, nil: break
         }
-        if let n = try? store.catalog(of: r).untranslatedCount, n > 0 {
-            lines.append(L("Перевод неполный: без перевода или с ошибкой меток в файле — \(n), они показываются на английском.",
-                           "The translation is incomplete: texts in the file without a translation or with a mistake: \(n). They are shown in English."))
-        }
         return lines
+    }
+
+    /// How much of znotes the plugin translates, and what it does not. Empty: everything.
+    func translationDetails(_ r: PluginRecord) -> [String] {
+        guard r.language != nil, let template = PluginStore.readTemplate(), let catalog = try? store.catalog(of: r) else { return [] }
+        let (total, missing) = catalog.untranslated(of: template)
+        guard !missing.isEmpty else { return [] }
+        let done = total - missing.count
+        let percent = done * 100 / total
+        return [L("Перевод неполный: переведено меток \(done) из \(total) (\(percent)%). Остальные показываются на английском:",
+                  "The translation is incomplete: texts translated: \(done) of \(total) (\(percent)%). The others are shown in English:")]
+            + missing.map { m in
+                let key = m.key.replacingOccurrences(of: "\n", with: "\\n")
+                return "  • " + (m.plugin.map { "\($0): " } ?? "") + key
+            }
+    }
+
+    /// "Save Translation Template…" of the plugin manager.
+    func saveTranslationTemplate(in window: NSWindow?) {
+        guard let window else { return }
+        let panel = NSSavePanel.make()
+        panel.nameFieldStringValue = "znotes-translation"
+        panel.prompt = L("Сохранить", "Save")
+        panel.message = L("В этой папке будут plugin.json и strings.json", "plugin.json and strings.json will be put into this folder")
+        panel.beginSheetModal(for: window) { [weak self] resp in
+            guard resp == .OK, let url = panel.url else { return }
+            self?.saveTranslationTemplate(to: url, in: window)
+        }
+    }
+
+    func saveTranslationTemplate(to folder: URL, in window: NSWindow?) {
+        do {
+            try PluginStore.saveTemplate(to: folder)
+        } catch {
+            report(error.message.text(in: runtime.language), in: window)
+        }
     }
 }

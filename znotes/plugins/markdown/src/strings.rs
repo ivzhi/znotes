@@ -30,7 +30,9 @@ macro_rules! texts {
 }
 
 texts! {
+    // note: view mode: only the text of the document
     SOURCE: "Исходник", "Source";
+    // note: view mode: the text and its preview side by side
     SPLIT: "Сплит", "Split";
     NEXT_MODE: "Следующий режим", "Next Mode";
     REFRESH_PREVIEW: "Обновить рендер", "Refresh Preview";
