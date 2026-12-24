@@ -2,7 +2,8 @@
 //!
 //! A section is a top-level block, or several of them when a raw HTML tag opened in one block is closed in another
 //! (`<details>` with blank lines inside). Line numbers in a section (`data-l`) count from its first line, so a new line
-//! at the top of the document does not change the sections below. The HTML may contain anything the author wrote:
+//! at the top of the document does not change the sections below. A block of several lines says how many (`data-n`): blank
+//! lines after it take no place on the page. The HTML may contain anything the author wrote:
 //! `page.js` lets only known tags and attributes through.
 
 use crate::parse::options;
@@ -18,6 +19,8 @@ pub struct Section {
     pub hash: u64,
     /// First source line, from 0.
     pub line: u32,
+    /// Source lines from the first block to the end of the last one.
+    pub lines: u32,
 }
 
 pub fn render(text: &str) -> Vec<Section> {
@@ -32,9 +35,10 @@ pub fn render(text: &str) -> Vec<Section> {
         for b in &blocks[i..end] {
             block(b, line, &mut html);
         }
+        let lines = blocks[end - 1].data.borrow().sourcepos.end.line.saturating_sub(line).max(1) as u32;
         let mut h = std::hash::DefaultHasher::new();
-        html.hash(&mut h);
-        out.push(Section { hash: h.finish(), html, line: line as u32 });
+        (&html, lines).hash(&mut h);
+        out.push(Section { hash: h.finish(), html, line: line as u32, lines });
         i = end;
     }
     out
@@ -42,6 +46,16 @@ pub fn render(text: &str) -> Vec<Section> {
 
 fn line_of(n: Node) -> usize {
     n.data.borrow().sourcepos.start.line.saturating_sub(1)
+}
+
+fn lines_of(n: Node) -> usize {
+    let p = n.data.borrow().sourcepos;
+    (p.end.line + 1).saturating_sub(p.start.line).max(1)
+}
+
+/// Lines of an item itself, without what is nested in it.
+fn item_lines(item: Node) -> usize {
+    item.first_child().filter(|c| matches!(c.data.borrow().value, NodeValue::Paragraph)).map_or(1, lines_of)
 }
 
 // ---- Sections ----------------------------------------------------------------------------------------------
@@ -195,11 +209,15 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
                     out.push('\n');
                 }
             }
-            NodeValue::Paragraph => tag("p", l, enter, out),
-            NodeValue::Heading(h) => {
-                tag(["h1", "h2", "h3", "h4", "h5", "h6"][h.level.clamp(1, 6) as usize - 1], l, enter, out)
-            }
-            NodeValue::BlockQuote => tag("blockquote", l, enter, out),
+            NodeValue::Paragraph => tag("p", l, lines_of(node), enter, out),
+            NodeValue::Heading(h) => tag(
+                ["h1", "h2", "h3", "h4", "h5", "h6"][h.level.clamp(1, 6) as usize - 1],
+                l,
+                lines_of(node),
+                enter,
+                out,
+            ),
+            NodeValue::BlockQuote => tag("blockquote", l, 1, enter, out),
             NodeValue::List(list) => {
                 let ordered = list.list_type == ListType::Ordered;
                 if enter {
@@ -219,11 +237,11 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
             }
             NodeValue::Item(_) => {
                 next_piece(node, enter, &mut items, out);
-                tag("li", l, enter, out);
+                tag("li", l, item_lines(node), enter, out);
             }
             NodeValue::TaskItem(t) => {
                 next_piece(node, enter, &mut items, out);
-                tag("li", l, enter, out);
+                tag("li", l, item_lines(node), enter, out);
                 if enter {
                     out.push_str(if t.symbol.is_some() {
                         "<zn-check done></zn-check> "
@@ -233,9 +251,9 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
                 }
             }
             NodeValue::CodeBlock(c) if enter => {
-                code(c.info.split_whitespace().next().unwrap_or(""), &c.literal, l, out);
+                code(c.info.split_whitespace().next().unwrap_or(""), &c.literal, (l, lines_of(node)), out);
             }
-            NodeValue::FrontMatter(s) if enter => code("yaml", s.trim_end(), l, out),
+            NodeValue::FrontMatter(s) if enter => code("yaml", s.trim_end(), (l, lines_of(node)), out),
             NodeValue::HtmlBlock(h) if enter => out.push_str(&h.literal),
             NodeValue::ThematicBreak(_) if enter => {
                 let _ = writeln!(out, "<hr data-l=\"{l}\">");
@@ -246,7 +264,7 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
                 if enter && r.header {
                     out.push_str("<thead>");
                 }
-                tag("tr", l, enter, out);
+                tag("tr", l, 1, enter, out);
                 if !enter && r.header {
                     out.push_str("</thead><tbody>\n");
                 }
@@ -302,8 +320,22 @@ fn next_piece(item: Node, enter: bool, items: &mut [usize], out: &mut String) {
     }
 }
 
-fn tag(name: &str, line: usize, enter: bool, out: &mut String) {
-    let _ = if enter { write!(out, "<{name} data-l=\"{line}\">") } else { writeln!(out, "</{name}>") };
+fn tag(name: &str, line: usize, lines: usize, enter: bool, out: &mut String) {
+    if !enter {
+        let _ = writeln!(out, "</{name}>");
+        return;
+    }
+    let _ = write!(out, "<{name}");
+    place((line, lines), out);
+    out.push('>');
+}
+
+/// First line and number of lines.
+fn place((line, lines): (usize, usize), out: &mut String) {
+    let _ = write!(out, " data-l=\"{line}\"");
+    if lines > 1 {
+        let _ = write!(out, " data-n=\"{lines}\"");
+    }
 }
 
 fn attr(name: &str, value: &str, out: &mut String) {
@@ -314,8 +346,10 @@ fn attr(name: &str, value: &str, out: &mut String) {
     }
 }
 
-fn code(language: &str, text: &str, line: usize, out: &mut String) {
-    let _ = write!(out, "<pre data-l=\"{line}\"><code");
+fn code(language: &str, text: &str, lines: (usize, usize), out: &mut String) {
+    out.push_str("<pre");
+    place(lines, out);
+    out.push_str("><code");
     if !language.is_empty() {
         out.push_str(" class=\"language-");
         escape(language, out);
@@ -381,6 +415,24 @@ mod tests {
         let (a, b) = (below("one\n\n- x\n- y\n"), below("new\n\none\n\n- x\n- y\n"));
         assert_eq!(a.html, "<ul>\n<li data-l=\"0\">x</li>\n<li data-l=\"1\">y</li>\n</ul>\n");
         assert_eq!((a.hash, a.line, b.line), (b.hash, 2, 4));
+    }
+
+    /// Without the blank lines after a block, with the fences of the code.
+    #[test]
+    fn numbers_of_lines() {
+        let text = "one\ntwo\n\n\n```\na\n\nb\n```\n\n- x\n  y\n\n  z\n- w\n\n<b>\n\n<div>\n\nin\n\n</div>\n";
+        let s = render(text);
+        assert_eq!(
+            s.iter().map(|s| (s.line, s.lines)).collect::<Vec<_>>(),
+            [(0, 2), (4, 5), (10, 5), (16, 1), (18, 5)]
+        );
+        assert!(s[0].html.starts_with("<p data-l=\"0\" data-n=\"2\">"), "{}", s[0].html);
+        assert!(s[1].html.starts_with("<pre data-l=\"0\" data-n=\"5\">"), "{}", s[1].html);
+        assert!(s[2].html.contains("<li data-l=\"0\" data-n=\"2\">") && s[2].html.contains("<li data-l=\"4\">"));
+        // Lines after a YAML block, and with the line breaks of old files.
+        for text in ["---\na: 1\n---\n\nx\n", "---\r\na: 1\r\n---\r\n\r\nx\r\n", "a\rb\r\r\rx\r"] {
+            assert_eq!(render(text).last().unwrap().line, 4, "{text:?}");
+        }
     }
 
     #[test]

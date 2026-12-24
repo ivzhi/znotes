@@ -428,17 +428,28 @@ pub fn geometry(container: &NSView) -> Option<(bool, f64, f64)> {
     Some((side.frame().origin.x < 1.0, side.frame().size.width, split.bounds().size.width))
 }
 
-/// Gives the keyboard back to the text next to the panel.
-pub fn focus_text(container: &NSView) {
-    fn text_view(v: &NSView) -> Option<Retained<NSTextView>> {
+/// The text next to the panel.
+fn text_view(container: &NSView) -> Option<Retained<NSTextView>> {
+    fn find(v: &NSView) -> Option<Retained<NSTextView>> {
         if let Some(t) = v.downcast_ref::<NSTextView>() {
             return Some(t.retain());
         }
-        v.subviews().iter().find_map(|v| text_view(&v))
+        v.subviews().iter().find_map(|v| find(&v))
     }
-    let Some((side, split)) = neighbours(container) else { return };
-    let text = split.subviews().iter().filter(|v| **v != *side).find_map(|v| text_view(&v));
-    if let (Some(text), Some(window)) = (text, container.window()) {
+    let (side, split) = neighbours(container)?;
+    let text = split.subviews().iter().filter(|v| **v != *side).find_map(|v| find(&v));
+    text
+}
+
+/// Scroll position of the text, width and height of its visible part.
+pub fn text_stand(container: &NSView) -> Option<(f64, f64, f64)> {
+    let visible = text_view(container)?.enclosingScrollView()?.contentView().bounds();
+    Some((visible.origin.y, visible.size.width, visible.size.height))
+}
+
+/// Gives the keyboard back to the text next to the panel.
+pub fn focus_text(container: &NSView) {
+    if let (Some(text), Some(window)) = (text_view(container), container.window()) {
         window.makeFirstResponder(Some(&text));
     }
 }
