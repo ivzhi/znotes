@@ -9,7 +9,7 @@
     "en": "The rendered document next to its source: CommonMark and GFM."
   },
   "authors": ["znotes"],
-  "permissions": ["editor.read", "ui"],
+  "permissions": ["editor.read", "editor.write", "ui", "files.read", "network"],
   "activation": { "extensions": ["md", "markdown"] },
   "settings": [
     {

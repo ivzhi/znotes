@@ -2,7 +2,9 @@
 
 mod app;
 mod diff;
+mod files;
 mod html;
+mod images;
 mod links;
 mod modes;
 mod parse;

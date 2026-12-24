@@ -228,6 +228,9 @@ enum TestHooks {
         case "mark":
             if let p = step.path { FileManager.default.createFile(atPath: p, contents: Data("\(Date().timeIntervalSince1970)".utf8)) }
             next(0)
+        case "delete-file":
+            if let p = step.path { try? FileManager.default.removeItem(atPath: p) }
+            next(0)
         case "snapshot":
             if let p = step.path, let view = wc.window?.contentView { snapshot(view, to: p) }
             next(0)
@@ -276,11 +279,13 @@ enum TestHooks {
         case "press":
             if let n = step.name, let w = wc.window {
                 // A key without modifiers is not a shortcut.
-                let (chars, mods) = Shortcut(parsing: n).map(PluginHost.keyEquivalent) ?? (n == "return" ? "\r" : n, [])
+                let named: [String: (String, UInt16)] = ["return": ("\r", 36), "tab": ("\t", 48), "space": (" ", 49)]
+                let (plain, code) = named[n] ?? (n, 0)
+                let (chars, mods) = Shortcut(parsing: n).map(PluginHost.keyEquivalent) ?? (plain, [])
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                                 windowNumber: w.windowNumber, context: nil, characters: chars,
-                                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 0) {
+                                                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
                         // The app is not active in tests and drops keys: do what it does for the key window.
                         if type == .keyDown, mods.contains(.command) {
                             let restore = aimMenus(at: w)
