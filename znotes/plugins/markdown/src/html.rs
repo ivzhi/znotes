@@ -170,6 +170,10 @@ pub fn escape(s: &str, out: &mut String) {
 /// WebKit lays out a list in quadratic time: 125 000 items would take minutes. A long one goes out in pieces.
 const LIST_PIECE: usize = 500;
 
+/// WebKit keeps 512 levels of elements and puts deeper ones side by side, but on macOS 15 it takes seconds to read tens
+/// of thousands of nested tags, longer than a page may be silent. Tags below this level are left out, their text is not.
+const DEEPEST: usize = 500;
+
 /// One block. The tree is walked without recursion: its depth is up to the author of the document.
 fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
     use comrak::arena_tree::NodeEdge;
@@ -178,6 +182,7 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
     let mut column = 0;
     // Items so far in every open list.
     let mut items: Vec<usize> = Vec::new();
+    let mut depth = 0;
     for edge in root.traverse() {
         let (node, enter) = match edge {
             NodeEdge::Start(n) => (n, true),
@@ -200,6 +205,13 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
                 _ => {}
             }
             continue;
+        }
+        if nests(&data.value) {
+            depth = if enter { depth + 1 } else { depth - 1 };
+            // On the way out the element is not counted any more.
+            if depth + !enter as usize > DEEPEST {
+                continue;
+            }
         }
         let l = data.sourcepos.start.line.saturating_sub(1).saturating_sub(first_line);
         match &data.value {
@@ -306,6 +318,12 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
             _ => {}
         }
     }
+}
+
+/// Elements that can be inside one another without end.
+fn nests(v: &NodeValue) -> bool {
+    use NodeValue::*;
+    matches!(v, BlockQuote | List(_) | Item(_) | TaskItem(_) | Emph(_) | Strong(_) | Strikethrough(_))
 }
 
 /// Before an item: ends the piece of the list if it is full, and starts the next one.
@@ -475,12 +493,25 @@ mod tests {
             .stack_size(crate::worker::STACK)
             .spawn(|| {
                 let html = page(&(">".repeat(50_000) + " x"));
-                assert_eq!(html.matches("<blockquote").count(), html.matches("</blockquote").count());
-                assert!(html.matches("<blockquote").count() >= 50_000);
+                assert_eq!(html.matches("<blockquote").count(), DEEPEST);
+                assert_eq!(html.matches("</blockquote").count(), DEEPEST);
+                assert!(html.contains("<p data-l=\"0\">x</p>"));
             })
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// Quotes in lists (the parser itself stops lists at 100 levels) and what comes after them.
+    #[test]
+    fn tags_below_the_limit_are_left_out_in_pairs() {
+        let html = page(&("- ".repeat(40) + &">".repeat(600) + " *deep*\n\nafter\n\n- *x*\n"));
+        for (name, count) in [("ul", 41), ("li", 41), ("blockquote", DEEPEST - 80), ("em", 1)] {
+            assert_eq!(html.matches(&format!("<{name}")).count(), count, "{name}");
+            assert_eq!(html.matches(&format!("</{name}>")).count(), count, "{name}");
+        }
+        assert!(html.contains("<p data-l=\"0\">deep</p>"));
+        assert!(html.ends_with("<p data-l=\"0\">after</p>\n<ul>\n<li data-l=\"0\"><em>x</em></li>\n</ul>\n"));
     }
 
     #[test]
