@@ -259,7 +259,7 @@ final class RegexEditorTests: XCTestCase {
         wc.moveToFind(nil)
         let search = try XCTUnwrap(bar.makeSearch())
         XCTAssertEqual(search.matches(in: editor.textView.text), r.ranges)
-        bar.find(forward: true)
+        await bar.find(forward: true)?.value
         XCTAssertEqual(editor.textView.selectedRange(), r.ranges[0])
     }
 

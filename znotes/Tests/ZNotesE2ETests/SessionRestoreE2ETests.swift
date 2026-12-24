@@ -223,7 +223,9 @@ final class SessionRestoreE2ETests: XCTestCase {
         let file = root.appendingPathComponent("big.txt")
         try Data((0..<120_000).map { "line \($0) of an ordinary file, not a long one\n" }.joined().utf8).write(to: file)
         let before = root.appendingPathComponent("before.json"), after = root.appendingPathComponent("after.json")
-        let caret = 2_700_000 // the middle of the text is about 10 % farther
+        // The middle of the scroll bar is TextKit's estimate, from 2 797 000 to 2 842 000 so far: about 10 % farther than
+        // the caret, which is within the 15 % that count as "near" for a file with a long line.
+        let caret = 2_550_000
         try runToEnd([
             ["op": "open", "path": file.path], ["op": "select", "range": [caret, 0]], ["op": "scroll", "at": 0.5],
             ["op": "wait", "ms": 300], ["op": "pluginState", "path": before.path],
