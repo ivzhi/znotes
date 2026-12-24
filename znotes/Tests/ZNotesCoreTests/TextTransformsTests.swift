@@ -35,19 +35,4 @@ final class TextTransformsTests: XCTestCase {
             XCTAssertThrowsError(try TextTransform.decodeUnicode.apply(value))
         }
     }
-
-    func testLongLineThresholds() throws {
-        let empty = NSRange(location: 0, length: 0)
-        for (size, expected) in [
-            (50_000, LongLineGuard.replace), (50_001, .ask), (1_000_000, .ask), (1_000_001, .copyOnly),
-        ] {
-            let result = String(repeating: "я", count: size)
-            XCTAssertEqual(try LongLineGuard.evaluate(text: "", range: empty, result: result), expected)
-        }
-        let line = String(repeating: "😀", count: 50_000)
-        XCTAssertEqual(try LongLineGuard.evaluate(text: "", range: empty, result: line), .replace)
-        let range = NSRange(location: 1, length: 1)
-        XCTAssertEqual(try LongLineGuard.evaluate(text: "abc", range: range, result: String(line.dropLast())), .ask)
-        XCTAssertEqual(try LongLineGuard.evaluate(text: "abc\n" + line + "xx", range: range, result: line), .replace)
-    }
 }

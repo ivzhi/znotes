@@ -11,7 +11,7 @@ import ZNotesPlugins
 /// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
 ///   the answer fits), `pluginState` (path).
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
-///   `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
+///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
 enum TestHooks {
@@ -91,8 +91,27 @@ enum TestHooks {
         case "bench":
             if let tv = wc.activeDocument?.editor?.textView {
                 TypingBench.run(tv, window: wc.window, count: step.count ?? 200, at: step.at ?? 0.5,
-                                intervalMs: step.intervalMs ?? 30, output: step.path) { next(0) }
+                                intervalMs: step.intervalMs ?? 30, command: step.name, output: step.path) { next(0) }
             } else { next(0) }
+        case "replace-all":
+            // The whole text becomes the contents of the file `path`, as one edit; `name` gets the time in ms.
+            if let p = step.path, let data = FileManager.default.contents(atPath: p), let tv = wc.activeDocument?.editor?.textView {
+                let new = String(decoding: data, as: UTF8.self)
+                let started = Date()
+                tv.apply([TextEdit(NSRange(location: 0, length: tv.text.length), new)], selection: [NSRange(location: 0, length: 0)])
+                wc.window?.displayIfNeeded()
+                if let n = step.name {
+                    FileManager.default.createFile(atPath: n, contents: Data("\(Date().timeIntervalSince(started) * 1000)".utf8))
+                }
+            }
+            next(0.05)
+        case "memory":
+            // Largest memory footprint of the process so far, MB.
+            if let p = step.path { FileManager.default.createFile(atPath: p, contents: Data("\(LaunchMetrics.footprintMB(peak: true))".utf8)) }
+            next(0)
+        case "view-state":
+            if let p = step.path { writeViewState(wc, to: p) }
+            next(0)
         case "action":
             // The app is not activated in test mode (no key window): start at the window's first responder.
             if let n = step.name, wc.window?.firstResponder?.tryToPerform(Selector(n), with: nil) != true {
@@ -445,6 +464,22 @@ enum TestHooks {
         }
     }
 
+    /// Caret and scroll position of the active tab, without its text: `dump` is slow for a 50 MB file.
+    private static func writeViewState(_ wc: MainWindowController, to path: String) {
+        guard let editor = wc.activeDocument?.editor else { return }
+        let tv = editor.textView, sel = tv.selectedRange()
+        let around = NSRange(location: max(0, sel.location - 40), length: min(40, sel.location))
+        let json: [String: Any] = [
+            "length": tv.text.length, "selection": [sel.location, sel.length], "before": tv.text.substring(with: around),
+            "scrollY": editor.scrollView.contentView.bounds.minY, "height": tv.frame.height, "width": tv.frame.width,
+            "caretY": tv.caretRect(at: sel.location).map { Double($0.minY) } ?? -1,
+            "caretVisible": tv.caretRect(at: sel.location).map { tv.visibleRect.contains(NSPoint(x: tv.visibleRect.minX, y: $0.midY)) } ?? false,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+
     private static func expandEscapes(_ s: String) -> String {
         s.replacingOccurrences(of: "\\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
             .replacingOccurrences(of: "\\e", with: "\u{1b}")
@@ -567,7 +602,7 @@ enum LaunchMetrics {
         return Double(tv.tv_sec) + Double(tv.tv_usec) / 1e6
     }
 
-    static func footprintMB() -> Double {
+    static func footprintMB(peak: Bool = false) -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let kr = withUnsafeMutablePointer(to: &info) {
@@ -575,7 +610,7 @@ enum LaunchMetrics {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
+        return kr == KERN_SUCCESS ? Double(peak ? UInt64(info.ledger_phys_footprint_peak) : info.phys_footprint) / 1_048_576 : -1
     }
 
     /// When the first window became ready for input (unix time); shells of a restored console start after it.

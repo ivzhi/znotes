@@ -172,6 +172,85 @@ final class SessionRestoreE2ETests: XCTestCase {
                                     "everything typed more than ~1 s before the crash is restored")
     }
 
+    /// Runs steps in a new process until it quits.
+    private func runToEnd(_ steps: [[String: Any]], file: StaticString = #filePath, line: UInt = #line) throws {
+        let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript(steps + [["op": "quit"]])])
+        let deadline = Date().addingTimeInterval(60)
+        while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if app.isRunning { killHard(app); return XCTFail("the script did not finish", file: file, line: line) }
+        XCTAssertEqual(app.terminationStatus, 0, file: file, line: line)
+    }
+
+    private func json(_ url: URL) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    /// A 50 MB file of one line: the caret in its middle is on the screen after a restart, and typing goes there.
+    func testOneLineFileRestoresCaretInTheMiddle() throws {
+        let file = root.appendingPathComponent("line.txt")
+        let words = Data("the quick brown fox jumps over the lazy dog, ".utf8)
+        var data = Data(capacity: 51 << 20)
+        while data.count < 50 << 20 { data.append(words) }
+        try data.write(to: file)
+        let caret = 25_000_000
+        let before = root.appendingPathComponent("before.json"), after = root.appendingPathComponent("after.json")
+        let typed = root.appendingPathComponent("typed.json")
+        try runToEnd([
+            ["op": "open", "path": file.path], ["op": "select", "range": [caret - 1, 0]],
+            ["op": "command", "name": "moveRight:"], // scrolls to the caret
+            ["op": "wait", "ms": 300], ["op": "view-state", "path": before.path],
+        ])
+        try runToEnd([
+            ["op": "wait", "ms": 1000], ["op": "view-state", "path": after.path],
+            ["op": "type", "text": "МЕТКА"], ["op": "wait", "ms": 300], ["op": "view-state", "path": typed.path],
+        ])
+        let start = try json(before)
+        XCTAssertEqual(start["caretVisible"] as? Bool, true)
+        let state = try json(after)
+        XCTAssertEqual(state["length"] as? Int, data.count)
+        XCTAssertEqual(state["selection"] as? [Int], [caret, 0])
+        XCTAssertEqual(state["caretVisible"] as? Bool, true, "before: \(start), after: \(state)")
+        let end = try json(typed)
+        XCTAssertEqual(end["selection"] as? [Int], [caret + 5, 0])
+        XCTAssertEqual(end["before"] as? String, String(decoding: data[(caret - 35)..<caret], as: UTF8.self) + "МЕТКА")
+        XCTAssertEqual(end["caretVisible"] as? Bool, true)
+        XCTAssertEqual(try Data(contentsOf: file), data, "the file changes only on the user's command")
+    }
+
+    /// An ordinary big file scrolled away from the caret stays about there after a restart: the caret is near by the
+    /// measure of the file, but the view does not go to it.
+    func testBigFileDoesNotJumpToTheCaret() throws {
+        let file = root.appendingPathComponent("big.txt")
+        try Data((0..<120_000).map { "line \($0) of an ordinary file, not a long one\n" }.joined().utf8).write(to: file)
+        let before = root.appendingPathComponent("before.json"), after = root.appendingPathComponent("after.json")
+        let caret = 2_700_000 // the middle of the text is about 10 % farther
+        try runToEnd([
+            ["op": "open", "path": file.path], ["op": "select", "range": [caret, 0]], ["op": "scroll", "at": 0.5],
+            ["op": "wait", "ms": 300], ["op": "pluginState", "path": before.path],
+        ])
+        try runToEnd([["op": "wait", "ms": 1000], ["op": "pluginState", "path": after.path]])
+        let start = try XCTUnwrap(json(before)["visibleRange"] as? [Int])[0]
+        let end = try XCTUnwrap(json(after)["visibleRange"] as? [Int])[0]
+        XCTAssertGreaterThan(start, caret + 100_000)
+        XCTAssertEqual(Double(end), Double(start), accuracy: Double(start) * 0.03, "caret at \(caret)")
+    }
+
+    /// The way the editor divides a long line never gets into the file or the session.
+    func testOneLineFileIsSavedByteForByte() throws {
+        let file = root.appendingPathComponent("line.json")
+        let original = "[" + String(repeating: #"{"имя":"значение","n":[1,2,3],"e":"😀"},"#, count: 60_000) + "0]"
+        try Data(original.utf8).write(to: file)
+        try runToEnd([["op": "open", "path": file.path], ["op": "wait", "ms": 200]])
+        XCTAssertEqual(try Data(contentsOf: file), Data(original.utf8))
+        XCTAssertTrue(try restoredTabs().first { $0["path"] as? String == file.path }?["text"] as? String == original)
+
+        let caret = 1_000_000
+        try runToEnd([["op": "select", "range": [caret, 0]], ["op": "type", "text": "правка", "intervalMs": 2], ["op": "save"]])
+        let expected = (original as NSString).replacingCharacters(in: NSRange(location: caret, length: 0), with: "правка")
+        XCTAssertTrue(try Data(contentsOf: file) == Data(expected.utf8))
+        XCTAssertTrue(try restoredTabs().first { $0["path"] as? String == file.path }?["text"] as? String == expected)
+    }
+
     func testNormalQuitRestoresWithoutAsking() throws {
         let done = root.appendingPathComponent("done").path
         let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript([

@@ -244,3 +244,37 @@ final class MiscEditingTests: XCTestCase {
         XCTAssertEqual(AppSettings.load(from: url), s)
     }
 }
+
+final class LongLineCoreTests: XCTestCase {
+    /// Columns are read in blocks: tabs and surrogate pairs at the edge of a block count as before.
+    func testColumnsAcrossBlocks() {
+        let c = Columns(tabWidth: 4)
+        for prefix in 16_380...16_386 {
+            let s = String(repeating: "a", count: prefix) + "\t😀b\t" as NSString
+            let tab = prefix + 4 - prefix % 4
+            XCTAssertEqual(c.column(of: prefix + 1, lineStart: 0, in: s), tab)
+            XCTAssertEqual(c.column(of: prefix + 3, lineStart: 0, in: s), tab + 1)
+            XCTAssertEqual(c.location(forColumn: tab, lineStart: 0, lineEnd: s.length, in: s).location, prefix + 1)
+            XCTAssertEqual(c.location(forColumn: tab + 1, lineStart: 0, lineEnd: s.length, in: s).location, prefix + 3)
+            let end = c.column(of: s.length, lineStart: 0, in: s)
+            let past = c.location(forColumn: end + 5, lineStart: 0, lineEnd: s.length, in: s)
+            XCTAssertEqual(past.location, s.length)
+            XCTAssertEqual(past.virtual, 5)
+        }
+    }
+
+    func testRangesWithoutLongLines() {
+        let text = "ab\ncd\n" + String(repeating: "x", count: 11) + "\nef\n" as NSString
+        let index = LineIndex(text)
+        let all = NSRange(location: 0, length: text.length)
+        XCTAssertEqual(index.ranges(in: all, withoutLinesLongerThan: 11), [all])
+        XCTAssertEqual(index.ranges(in: all, withoutLinesLongerThan: 10), [NSRange(location: 0, length: 6), NSRange(location: 17, length: 4)])
+        XCTAssertEqual(index.ranges(in: NSRange(location: 8, length: 4), withoutLinesLongerThan: 10), [])
+        XCTAssertEqual(index.ranges(in: NSRange(location: 4, length: 5), withoutLinesLongerThan: 10), [NSRange(location: 4, length: 2)])
+    }
+
+    func testStartsLine() {
+        let s = "ab\ncd" as NSString
+        XCTAssertEqual((0...5).map { s.startsLine(at: $0) }, [true, false, false, true, false, false])
+    }
+}
