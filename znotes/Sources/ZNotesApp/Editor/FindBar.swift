@@ -141,14 +141,14 @@ final class FindBar: NSView, NSTextFieldDelegate {
             return x
         }
         let right = w - pad
-        let navigation: [(NSView, CGFloat)] = [(nextButton, 30), (prevButton, 30)]
+        let navigation: [(NSView, CGFloat)] = [nextButton, prevButton].map { ($0, max(30, titleWidth($0))) }
         let options = optionBoxes.map { ($0 as NSView, titleWidth($0)) }
         func total(_ v: [(NSView, CGFloat)]) -> CGFloat { v.reduce(0) { $0 + $1.1 + gap } }
         let counterWidth: CGFloat = 150
         let free = w - 2 * pad - Self.closeWidth - gap - total(navigation) - counterWidth - gap
         let inline = free - total(options) >= Self.minFieldWidth
-        // The counter gives way to the field in a very narrow bar; its tooltip has the whole text.
-        let counter = min(counterWidth, max(0, counterWidth + free - 100))
+        // The counter gives way to the field in a narrow bar; its tooltip has the whole text.
+        let counter = min(counterWidth, max(0, counterWidth + free - 150))
         var x = placeRight([(closeButton, Self.closeWidth)] + (inline ? options.reversed() : []) + navigation + [(countLabel, counter)],
                            from: right)
         place(findField, pad, max(40, x - pad))
