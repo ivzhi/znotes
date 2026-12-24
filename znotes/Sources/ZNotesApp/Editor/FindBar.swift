@@ -175,6 +175,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     static let highlightLimit: TimeInterval = 0.1
     /// A search first runs in place with this much time; only a slower one copies the text and goes to the background.
     static let inPlaceLimit: TimeInterval = 0.03
+    /// Tests: go to the background at once, so that no large text is needed to get there.
+    var skipsInPlaceSearch = false
 
     var options: SearchOptions {
         SearchOptions(caseSensitive: caseBox.state == .on, wholeWord: wordBox.state == .on, regex: regexBox.state == .on)
@@ -271,7 +273,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
                         done: @escaping @MainActor (Outcome<T>) -> Void) -> Task<Void, Never>? {
         cancel(job)
         guard let editor else { return nil }
-        if delay == 0 {
+        if delay == 0, !skipsInPlaceSearch {
             var quick = search
             let budget = SearchBudget(seconds: Self.inPlaceLimit)
             quick.budget = budget
