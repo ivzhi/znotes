@@ -7,7 +7,10 @@ final class Document {
     var fileURL: URL? {
         didSet {
             notifyChange()
-            if oldValue?.path != fileURL?.path { Self.onPathChange?(self) }
+            if oldValue?.path != fileURL?.path {
+                Self.onPathChange?(self)
+                editor?.languageChanged()
+            }
         }
     }
     var untitledNumber: Int?
@@ -51,6 +54,20 @@ final class Document {
     /// Style found in the file when it was opened; nil when it showed none.
     private var detectedIndent: IndentStyle?
     private var needsIndentDetection = true
+
+    /// Language the user chose for this tab (status bar, menu, session); nil follows the extension of the file.
+    var languageOverride: LanguageChoice? {
+        didSet {
+            guard oldValue != languageOverride else { return }
+            editor?.languageChanged()
+            notifyChange()
+        }
+    }
+    /// Language in effect; nil for plain text.
+    var language: SyntaxLanguage? {
+        guard let languageOverride else { return SyntaxLanguage.forExtension(fileURL?.pathExtension ?? "") }
+        return languageOverride.language
+    }
 
     /// Selection and scroll to apply when the editor is first created (restored session).
     var restoredSelection = NSRange(location: 0, length: 0)

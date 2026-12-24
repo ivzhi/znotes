@@ -224,6 +224,7 @@ final class StatusBarView: NSView {
     let encodingButton = NSPopUpButton(frame: .zero, pullsDown: true)
     let lineEndingButton = NSPopUpButton(frame: .zero, pullsDown: true)
     let indentButton = NSPopUpButton(frame: .zero, pullsDown: true)
+    let languageButton = NSPopUpButton(frame: .zero, pullsDown: true)
     /// Right edge belongs to the terminal stage: shows or hides the console. Plugins get a segment left of the encoding.
     let consoleButton = NSButton(title: L("Терминал", "Terminal"), target: nil, action: #selector(ZNotesActions.toggleConsole(_:)))
 
@@ -232,7 +233,7 @@ final class StatusBarView: NSView {
         position.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         position.textColor = .secondaryLabelColor
         addSubview(position)
-        for b in [encodingButton, lineEndingButton, indentButton] {
+        for b in [encodingButton, lineEndingButton, indentButton, languageButton] {
             b.isBordered = false
             b.font = .systemFont(ofSize: 11)
             (b.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
@@ -246,6 +247,9 @@ final class StatusBarView: NSView {
         lineEndingButton.toolTip = L("Переводы строк", "Line endings")
         indentButton.toolTip = L("Отступ в этой вкладке", "Indentation of this tab")
         indentButton.setAccessibilityLabel(L("Отступ", "Indentation"))
+        languageButton.toolTip = L("Язык этой вкладки", "Language of this tab")
+        languageButton.setAccessibilityLabel(L("Язык", "Language"))
+        position.lineBreakMode = .byTruncatingTail
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -262,7 +266,6 @@ final class StatusBarView: NSView {
     override func layout() {
         super.layout()
         let h = bounds.height
-        position.frame = NSRect(x: 10, y: (h - 15) / 2, width: 320, height: 15)
         let leW: CGFloat = 60, encW: CGFloat = 130
         let conW: CGFloat = 70
         consoleButton.frame = NSRect(x: bounds.width - conW - 6, y: 1, width: conW, height: h - 2)
@@ -270,13 +273,26 @@ final class StatusBarView: NSView {
         encodingButton.frame = NSRect(x: bounds.width - conW - leW - encW - 14, y: 1, width: encW, height: h - 2)
         let indW: CGFloat = 96
         indentButton.frame = NSRect(x: encodingButton.frame.minX - indW - 4, y: 1, width: indW, height: h - 2)
+        let langW: CGFloat = 150
+        languageButton.frame = NSRect(x: indentButton.frame.minX - langW - 4, y: 1, width: langW, height: h - 2)
+        // In a narrow window the caret position is more important than the language.
+        languageButton.isHidden = languageButton.frame.minX < 140
+        let right = languageButton.isHidden ? indentButton.frame.minX : languageButton.frame.minX
+        position.frame = NSRect(x: 10, y: (h - 15) / 2, width: max(0, min(420, right - 14)), height: 15)
     }
 
     func update(line: Int, column: Int, selected: Int, document: Document?) {
         var s = L("Стр \(line), кол \(column)", "Ln \(line), Col \(column)")
         if selected > 0 { s += L("  (выделено \(selected))", "  (\(selected) selected)") }
+        if document?.editor?.caretLineHasNoColors == true { s += L("  · длинная строка без подсветки", "  · long line, no highlighting") }
         position.stringValue = s
         guard let doc = document else { return }
+        let language = doc.language?.name ?? LanguageMenu.plainTitle
+        if languageButton.title != language { // the same items every time: checkmarks are set when the menu opens
+            let menu = NSMenu()
+            LanguageMenu.items().forEach(menu.addItem)
+            setPullDownTitle(languageButton, language, menu: menu)
+        }
         let enc = doc.encoding.displayName + (doc.hasBOM && doc.encoding.bom != nil ? " BOM" : "")
         setPullDownTitle(encodingButton, enc, menu: encodingMenu())
         let menu = NSMenu()

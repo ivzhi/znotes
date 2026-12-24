@@ -9,7 +9,7 @@ import ZNotesPlugins
 ///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
 ///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
-///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
+///   `language` (name), `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document). Every step takes `window` (index; default: the key window).
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
 enum TestHooks {
@@ -87,7 +87,7 @@ enum TestHooks {
         case "bench":
             if let tv = wc.activeDocument?.editor?.textView {
                 TypingBench.run(tv, window: wc.window, count: step.count ?? 200, at: step.at ?? 0.5,
-                                intervalMs: step.intervalMs ?? 30, command: step.name, output: step.path) { next(0) }
+                                intervalMs: step.intervalMs ?? 30, command: step.name, text: step.text, output: step.path) { next(0) }
             } else { next(0) }
         case "replace-all":
             // The whole text becomes the contents of the file `path`, as one edit; `name` gets the time in ms.
@@ -182,6 +182,12 @@ enum TestHooks {
             let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             item.tag = step.index ?? 4
             app.setIndentStyle(item)
+            next(0.05)
+        case "language":
+            // Same code path as the status bar menu; `name` is a `LanguageChoice` token, none: by extension.
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.representedObject = step.name
+            app.setLanguage(item)
             next(0.05)
         case "wait":
             next(Double(step.ms ?? 0) / 1000)
@@ -464,6 +470,7 @@ enum TestHooks {
                     "monospaced": doc.monospaced,
                     "indent": doc.effectiveIndent(settings: app.effectiveSettings, text: doc.text as NSString).token,
                 ]
+                if let l = doc.language { t["language"] = l.id }
                 if let p = doc.fileURL?.path { t["path"] = p }
                 if let font = doc.editor?.textView.font { t["font"] = font.fontName }
                 tabs.append(t)

@@ -427,6 +427,11 @@ final class LongLineTests: XCTestCase {
 
     private func hasColor(_ location: Int) -> Bool {
         guard let tlm = tv.textLayoutManager, let loc = tlm.location(tlm.documentRange.location, offsetBy: location) else { return false }
+        // From `paragraphColors` characters on, colors are a part of the paragraph.
+        if let p = tlm.textLayoutFragment(for: loc)?.textElement as? ColoredParagraph, let start = p.elementRange?.location {
+            let i = tlm.offset(from: start, to: loc)
+            return p.tokens.contains { NSLocationInRange(i, $0.range) }
+        }
         var found = false
         tlm.enumerateRenderingAttributes(from: loc, reverse: false) { _, attributes, range in
             found = range.contains(loc) && attributes[.foregroundColor] != nil

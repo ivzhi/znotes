@@ -14,6 +14,16 @@ final class InvisiblesFlag {
     }
 }
 
+extension NSRange {
+    /// The same characters after `edited` (in the new text) replaced `edited.length - delta` others.
+    func shifted(byEdit edited: NSRange, changeInLength delta: Int) -> NSRange {
+        let oldEnd = NSMaxRange(edited) - delta, end = NSMaxRange(self)
+        let a = location <= edited.location ? location : location >= oldEnd ? location + delta : edited.location
+        let b = end <= edited.location ? end : end >= oldEnd ? end + delta : NSMaxRange(edited)
+        return NSRange(location: a, length: max(0, b - a))
+    }
+}
+
 final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     var flag: InvisiblesFlag?
 

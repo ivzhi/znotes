@@ -619,7 +619,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
                             fingerprint: d.fingerprint, indent: d.indentOverride,
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
-                            monospaced: d.monospaced)
+                            monospaced: d.monospaced, language: d.languageOverride?.token)
         }
         return WindowState(frame: [f.origin.x, f.origin.y, f.width, f.height].map(Double.init), tabs: tabs,
                            activeTabIndex: activeIndex, bottomPanel: bottomSplit.state, sidePanel: sidePanelDefaults,
