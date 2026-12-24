@@ -9,12 +9,29 @@ if [ -n "${CI:-}" ]; then defaults write com.apple.CrashReporter DialogType none
 # Texts of the interface: every one goes through L (docs/localization.md).
 python3 -B scripts/test_l10n.py --quiet
 python3 -B scripts/l10n.py check
-# Rust SDK first: the E2E tests install the example plugin it builds.
-scripts/sdk.sh
-scripts/markdown.sh
-swift build --arch arm64
+# Everything is built first, at the same time: Rust (the E2E tests install the example plugin), the tests, the release app.
+# The release build has its own folder: SwiftPM allows one build at a time in a folder.
+RELEASE_BUILD=.build/ci-release
+logs=$(mktemp -d)
+rust() { scripts/sdk.sh && scripts/markdown.sh; }
+debug() { swift build --arch arm64 && swift build --arch arm64 --build-tests; }
+release() { swift build -c release --arch arm64 --product znotes --scratch-path "$RELEASE_BUILD"; }
+rust >"$logs/rust" 2>&1 & rust_pid=$!
+debug >"$logs/debug" 2>&1 & debug_pid=$!
+release >"$logs/release" 2>&1 & release_pid=$!
+failed=
+wait $rust_pid || failed="$failed rust"
+wait $debug_pid || failed="$failed debug"
+wait $release_pid || failed="$failed release"
+for name in rust debug release; do
+  echo "=== build: $name"
+  cat "$logs/$name"
+done
+rm -rf "$logs"
+if [ -n "$failed" ]; then echo "ci.sh: build failed:$failed" >&2; exit 1; fi
+# The tests run alone: some of them measure delays.
 ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 swift test --arch arm64
-scripts/bundle.sh release
+SCRATCH_PATH="$RELEASE_BUILD" scripts/bundle.sh release
 plutil -lint build/znotes.app/Contents/Info.plist
 test "$(plutil -extract CFBundleIconFile raw build/znotes.app/Contents/Info.plist)" = AppIcon
 cmp Resources/AppIcon.icns build/znotes.app/Contents/Resources/AppIcon.icns
