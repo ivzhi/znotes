@@ -629,7 +629,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
                             fingerprint: d.fingerprint, indent: d.indentOverride,
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
-                            monospaced: d.monospaced)
+                            monospaced: d.monospaced, language: d.languageOverride?.token)
         }
     }
 
