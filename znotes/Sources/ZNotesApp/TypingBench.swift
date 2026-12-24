@@ -2,10 +2,10 @@ import AppKit
 import QuartzCore
 
 /// Measures typing latency: for every keystroke, the time from the key reaching the text view to the window being
-/// redrawn, plus main-thread stalls (a 4 ms heartbeat that reports how late it fired) during the whole run.
+/// redrawn (status bar included), plus main-thread stalls (a 4 ms heartbeat that reports how late it fired) during the whole run.
 enum TypingBench {
     static func run(_ tv: NSTextView, window: NSWindow?, count: Int, at: Double, intervalMs: Int,
-                    output: String?, done: @escaping () -> Void) {
+                    command: String? = nil, output: String?, done: @escaping () -> Void) {
         let len = tv.textStorage?.length ?? 0
         if at >= 0 { // a negative position keeps the current selection (e.g. a block)
             let caret = max(0, min(len, Int(Double(len) * at)))
@@ -33,7 +33,9 @@ enum TypingBench {
             }
             let t0 = CACurrentMediaTime()
             let key = String(chars[i % chars.count])
-            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            if let command { // e.g. insertTab: instead of a character
+                tv.doCommand(by: Selector(command))
+            } else if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                             windowNumber: window?.windowNumber ?? 0, context: nil, characters: key,
                                             charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0) {
                 tv.keyDown(with: event)

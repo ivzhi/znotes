@@ -1,5 +1,18 @@
 import AppKit
+import CSoftText
 import ZNotesCore
+
+/// Tells TextKit exactly which characters an edit replaced. The storage's edited range also covers the moved boundaries
+/// of a very long line, and TextKit puts the caret at the end of the edited range: thousands of characters away.
+final class SoftContentStorage: NSTextContentStorage {
+    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions, range newCharRange: NSRange,
+                                 changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange) {
+        var exact = newCharRange
+        if editMask.contains(.editedCharacters), let soft = textStorage as? ZSoftTextStorage { exact = soft.editedCharacterRange }
+        super.processEditing(for: textStorage, edited: editMask, range: exact, changeInLength: delta,
+                             invalidatedRange: NSUnionRange(newCharRange, invalidatedCharRange))
+    }
+}
 
 /// One tab's editor: TextKit 2 text view, line-number gutter, invisibles, syntax/bracket/match highlighting.
 final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate, NSTextStorageDelegate {
@@ -7,7 +20,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     let scrollView: NSScrollView
     let textView: ZTextView
     let lineIndex = LineIndex()
-    private let ruler: LineNumberRuler
+    let ruler: LineNumberRuler
     private var suppressChanges = false
     /// Font choice the text is currently laid out with (`Document.monospaced`).
     private var typographyMonospaced = true
@@ -36,7 +49,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         scrollView.drawsBackground = true
 
         // TextKit 2 stack.
-        let contentStorage = NSTextContentStorage()
+        let contentStorage = SoftContentStorage()
+        contentStorage.textStorage = ZSoftTextStorage() // divides very long lines for TextKit
         let layoutManager = NSTextLayoutManager()
         contentStorage.addTextLayoutManager(layoutManager)
         let container = NSTextContainer(size: NSSize(width: 800, height: CGFloat.greatestFiniteMagnitude))
@@ -260,35 +274,104 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     /// Restores selection and scroll position from the session once the view is in a window.
     func restoreViewState() {
+        // At launch the views have no size yet, and heights depend on the width.
+        textView.window?.layoutIfNeeded()
         let len = textView.text.length
         let sel = document.restoredSelection
         let loc = min(max(0, sel.location), len)
         let selLen = min(max(0, sel.length), len - loc)
         textView.setSelectedRange(NSRange(location: loc, length: selLen))
-        let y = document.restoredScrollY
-        guard y > 0 else { textView.scrollRangeToVisible(textView.selectedRange()); return }
-        if let tlm = textView.textLayoutManager {
-            if len < 2_000_000 {
-                tlm.ensureLayout(for: tlm.documentRange)
-            } else if let end = tlm.location(tlm.documentRange.location, offsetBy: min(len, 400_000)),
-                      let range = NSTextRange(location: tlm.documentRange.location, end: end) {
-                tlm.ensureLayout(for: range)
-            }
+        guard document.restoredScrollY > 0 else {
+            textView.scrollRangeToVisible(textView.selectedRange())
+            restoredY = scrollView.contentView.bounds.minY
+            return
         }
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: scrollView.contentView.bounds.minY))
+        applyRestoredScroll()
+    }
+
+    /// Scrolls to the vertical position saved in the session. After a jump to the middle of a file (⌘L, search, the
+    /// scroller) that position is TextKit's estimate: the exact height of the text above is not known. In a text of up
+    /// to 2 million characters the same estimates put it at the same line again. A larger one is laid out down to
+    /// that place, but not longer than `restoreLayoutLimit`. When the caret should be on the screen, it decides.
+    func applyRestoredScroll() {
+        let clip = scrollView.contentView, y = document.restoredScrollY
+        let caret = textView.selectedRange().location
+        let estimate = textView.caretRect(at: caret)
+        restores += 1
+        // Estimates differ a little between launches, and by several percent in a big text with a very long line. Then
+        // the place itself is off by hundreds of screens, and the caret is the better guess even if it was not that near.
+        let isEstimate = textView.text.length >= 2_000_000 && !layoutText(downTo: y + clip.bounds.height)
+        let hasLongLine = (textView.textStorage as? ZSoftTextStorage)?.boundaries.isEmpty == false
+        let error = y * (isEstimate && hasLongLine ? 0.15 : 0.005)
         textView.sizeToFit()
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        scroll(toY: y)
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        restoredY = clip.bounds.minY
+        if let estimate, estimate.maxY > y - error, estimate.minY < y + clip.bounds.height + error {
+            showRestoredCaret(at: caret, checks: 4)
+        }
+    }
+
+    /// TextKit corrects its estimates while the window is being drawn, so the check is repeated a few times unless
+    /// the user has scrolled or moved the caret.
+    private func showRestoredCaret(at caret: Int, checks: Int) {
+        guard let controller = textView.textLayoutManager?.textViewportLayoutController else { return }
+        let clip = scrollView.contentView
+        for _ in 0..<8 {
+            controller.layoutViewport()
+            if let r = visibleCharacterRange(margin: 0), NSLocationInRange(caret, r) { break }
+            guard let rect = textView.caretRect(at: caret) else { break }
+            scroll(toY: max(0, rect.midY - clip.bounds.height / 2))
+        }
+        let y = clip.bounds.minY, version = document.contentVersion, restore = restores
+        restoredY = y
+        guard checks > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak document] in
+            // The tab may be closed by then; `self.document` does not keep it alive.
+            guard let self, let document, document.contentVersion == version,
+                  self.textView.selectedRange().location == caret, self.restores == restore, self.isAtRestoredScroll else { return }
+            self.showRestoredCaret(at: caret, checks: checks - 1)
+        }
+    }
+
+    /// Where the restored position put the text; nil in a tab without one.
+    private var restoredY: CGFloat?
+    private var restores = 0
+    /// The user has not scrolled since the position was restored.
+    var isAtRestoredScroll: Bool { restoredY.map { abs(scrollView.contentView.bounds.minY - $0) < 0.5 } ?? false }
+
+    private static let restoreLayoutLimit: TimeInterval = 0.2
+
+    /// Lays the text out from the start to `y`, or as far as the time allows. False when it did not get there.
+    private func layoutText(downTo y: CGFloat) -> Bool {
+        guard let tlm = textView.textLayoutManager else { return false }
+        var reached = true
+        let deadline = Date().addingTimeInterval(Self.restoreLayoutLimit)
+        let bottom = y - textView.textContainerOrigin.y
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
+            guard fragment.layoutFragmentFrame.maxY < bottom else { return false }
+            reached = Date() < deadline
+            return reached
+        }
+        return reached
+    }
+
+    private func scroll(toY y: CGFloat) {
+        let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     // MARK: Text changes
 
     @objc private func storageEdited(_ n: Notification) {
-        guard let storage = n.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
-        lineIndex.update(storage.mutableString, editedRange: storage.editedRange, changeInLength: storage.changeInLength)
+        guard let storage = n.object as? ZSoftTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
+        let r = storage.editedCharacterRange
+        lineIndex.update(textView.text, editedRange: r, changeInLength: storage.changeInLength)
         if let onTextEdited {
-            let r = storage.editedRange
             let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
-            onTextEdited(old, storage.mutableString.substring(with: r))
+            onTextEdited(old, textView.text.substring(with: r))
         }
         ruler.textDidChange()
     }
@@ -377,8 +460,10 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         guard let r = visibleCharacterRange(), r.length > 0 else { return }
         highlightedRange = r
         if let highlighter {
-            for t in highlighter.tokens(in: ns, range: r) {
-                if let tr = textRange(t.range) { tlm.addRenderingAttribute(.foregroundColor, value: Theme.color(for: t.kind), for: tr) }
+            for part in lineIndex.ranges(in: r, withoutLinesLongerThan: ZSoftLongLine) {
+                for t in highlighter.tokens(in: ns, range: part) {
+                    if let tr = textRange(t.range) { tlm.addRenderingAttribute(.foregroundColor, value: Theme.color(for: t.kind), for: tr) }
+                }
             }
         }
         if let search = searchHighlight {

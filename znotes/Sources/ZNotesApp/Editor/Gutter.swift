@@ -99,27 +99,36 @@ final class LineNumberRuler: NSRulerView {
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
-        guard let tv = clientView as? ZTextView, let lines = lineIndex, let tlm = tv.textLayoutManager,
-              let tcm = tlm.textContentManager else { return }
-        let visible = tv.visibleRect
-        let caretLine = lines.line(at: tv.selectedRange().location)
-        let start = tlm.textLayoutFragment(for: NSPoint(x: 0, y: visible.minY - tv.textContainerOrigin.y))?.rangeInElement.location
-            ?? tlm.documentRange.location
+        let caretLine = (clientView as? ZTextView).flatMap { tv in lineIndex?.line(at: tv.selectedRange().location) }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
         let current: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        for (line, row) in visibleLines() {
+            let label = "\(line + 1)" as NSString
+            let a = line == caretLine ? current : attrs
+            let size = label.size(withAttributes: a)
+            label.draw(at: NSPoint(x: ruleThickness - 8 - size.width, y: row.minY + (row.height - size.height) / 2), withAttributes: a)
+        }
+    }
+
+    /// Lines that start on the screen (0-based), with the first row of each in the ruler's coordinates.
+    func visibleLines() -> [(line: Int, row: NSRect)] {
+        guard let tv = clientView as? ZTextView, let lines = lineIndex, let tlm = tv.textLayoutManager,
+              let tcm = tlm.textContentManager else { return [] }
+        let visible = tv.visibleRect
+        let start = tlm.textLayoutFragment(for: NSPoint(x: 0, y: visible.minY - tv.textContainerOrigin.y))?.rangeInElement.location
+            ?? tlm.documentRange.location
+        var out: [(line: Int, row: NSRect)] = []
         tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
             let frame = fragment.layoutFragmentFrame
             let yView = frame.minY + tv.textContainerOrigin.y
             if yView > visible.maxY { return false }
             let offset = tcm.offset(from: tcm.documentRange.location, to: fragment.rangeInElement.location)
-            let line = lines.line(at: offset)
-            let label = "\(line + 1)" as NSString
-            let a = line == caretLine ? current : attrs
-            let size = label.size(withAttributes: a)
-            let firstLineHeight = fragment.textLineFragments.first?.typographicBounds.height ?? frame.height
+            guard tv.text.startsLine(at: offset) else { return true } // a further piece of a very long line
+            let height = fragment.textLineFragments.first?.typographicBounds.height ?? frame.height
             let p = convert(NSPoint(x: 0, y: yView), from: tv)
-            label.draw(at: NSPoint(x: ruleThickness - 8 - size.width, y: p.y + (firstLineHeight - size.height) / 2), withAttributes: a)
+            out.append((lines.line(at: offset), NSRect(x: 0, y: p.y, width: ruleThickness, height: height)))
             return true
         }
+        return out
     }
 }

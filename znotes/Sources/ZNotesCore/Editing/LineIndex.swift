@@ -42,6 +42,20 @@ public final class LineIndex {
         return NSRange(location: s, length: contentEnd(ofLine: line) - s)
     }
 
+    /// Parts of `range` outside the lines longer than `limit`, in order; neighboring short lines stay together.
+    public func ranges(in range: NSRange, withoutLinesLongerThan limit: Int) -> [NSRange] {
+        var out: [NSRange] = []
+        var from = range.location
+        let end = NSMaxRange(range)
+        func add(_ to: Int) { if to > from { out.append(NSRange(location: from, length: to - from)) } }
+        for l in line(at: range.location)...line(at: end) where contentRange(ofLine: l).length > limit {
+            add(min(end, start(ofLine: l)))
+            from = min(end, contentEnd(ofLine: l))
+        }
+        add(end)
+        return out
+    }
+
     /// Keeps the index in sync after `s` was edited: `editedRange` is in the new text.
     public func update(_ s: NSString, editedRange: NSRange, changeInLength delta: Int) {
         let loc = editedRange.location
@@ -84,4 +98,10 @@ public final class LineIndex {
             pos += n
         }
     }
+}
+
+public extension NSString {
+    /// A real line starts at `location`. TextKit gets a very long line in several paragraphs, so the start of a
+    /// paragraph does not have to be the start of a line: line numbers and replaced paragraphs check it here.
+    func startsLine(at location: Int) -> Bool { location == 0 || character(at: location - 1) == 0x0A }
 }

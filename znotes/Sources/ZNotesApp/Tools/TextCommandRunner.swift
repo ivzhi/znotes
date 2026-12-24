@@ -17,14 +17,10 @@ final class TextCommandRunner {
     private var progress: NSView?
     private var generation = 0
     private var cancelWorker: (() -> Void)?
-    private let choose: @MainActor (NSAlert, NSWindow) async -> NSApplication.ModalResponse
     private let report: @MainActor (NSWindow, String) -> Void
 
     init(
         document: Document,
-        choose: @escaping @MainActor (NSAlert, NSWindow) async -> NSApplication.ModalResponse = { alert, window in
-            await alert.beginSheetModal(for: window)
-        },
         report: @escaping @MainActor (NSWindow, String) -> Void = { window, message in
             let alert = NSAlert()
             alert.messageText = message
@@ -33,7 +29,6 @@ final class TextCommandRunner {
     ) {
         self.document = document
         self.report = report
-        self.choose = choose
     }
 
     @discardableResult
@@ -50,12 +45,11 @@ final class TextCommandRunner {
         let snapshot = view.string
         let worker = Task.detached(priority: .userInitiated) {
             let source = snapshot as NSString
-            let edits = try ranges.map { range in
+            return try ranges.map { range in
                 try Task.checkCancellation()
                 let result = try work(source.substring(with: range))
                 return TextEdit(range, TextCodec.normalizeLineEndings(result))
             }
-            return (edits, try LongLineGuard.evaluate(text: snapshot, edits: edits))
         }
         cancelWorker = { worker.cancel() }
         let timer = Task {
@@ -70,21 +64,8 @@ final class TextCommandRunner {
             progress?.removeFromSuperview()
             guard isCurrent(version), let view else { return }
             switch result {
-            case .success(let (edits, policy)):
+            case .success(let edits):
                 guard let first = edits.first else { return }
-                if policy != .replace {
-                    guard let window = view.window else { return }
-                    let response = await choose(prompt(policy), window)
-                    guard invocation == generation, isCurrent(version) else { return }
-                    let copy =
-                        policy == .ask ? NSApplication.ModalResponse.alertSecondButtonReturn : .alertFirstButtonReturn
-                    if response == copy {
-                        view.pasteboard.clearContents()
-                        view.pasteboard.setString(edits.map(\.replacement).joined(separator: "\n"), forType: .string)
-                        return
-                    }
-                    guard policy == .ask, response == .alertFirstButtonReturn else { return }
-                }
                 let selection = NSRange(location: first.range.location, length: first.replacement.utf16.count)
                 view.setBlock(nil)
                 view.apply(edits, selection: [selection], actionName: actionName)
@@ -100,24 +81,6 @@ final class TextCommandRunner {
             return false
         }
         return true
-    }
-
-    private func prompt(_ policy: LongLineGuard) -> NSAlert {
-        let alert = NSAlert()
-        alert.messageText = L("Результат содержит длинную строку", "The result contains a long line")
-        if policy == .ask {
-            alert.informativeText = L(
-                "После замены ввод и восстановление сессии могут замедлиться.",
-                "Replacing the text may slow typing and session restore.")
-            alert.addButton(withTitle: L("Заменить", "Replace"))
-        } else {
-            alert.informativeText = L(
-                "Строка длиннее миллиона символов может вызвать зависание редактора. Доступно только копирование.",
-                "A line over one million characters may freeze the editor. Only copying is available.")
-        }
-        alert.addButton(withTitle: L("Скопировать в буфер", "Copy to Clipboard"))
-        alert.addButton(withTitle: L("Отмена", "Cancel")).keyEquivalent = "\u{1b}"
-        return alert
     }
 
     @objc func cancel() {

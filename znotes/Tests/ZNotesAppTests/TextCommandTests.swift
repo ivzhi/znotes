@@ -131,58 +131,22 @@ final class TextCommandTests: XCTestCase {
         }
     }
 
+    /// A result in one long line replaces the text at once, without a question; one undo returns the original.
     @MainActor
-    func testLongBase64Choices() async {
+    func testLongBase64ReplacesWithoutAQuestion() async {
         for size in [200_000, 2_000_000] {
             let source = String(repeating: String(repeating: "a", count: 74) + "\n", count: size / 100)
             let expected = Data(source.utf8).base64EncodedString()
             XCTAssertEqual(expected.count, size)
-            let canReplace = size == 200_000
-            let buttons = canReplace ? 3 : 2
             await withEditor(source) { document, view in
-                view.pasteboard = NSPasteboard(name: .init(UUID().uuidString))
-                defer { view.pasteboard.releaseGlobally() }
-                for index in 0..<buttons {
-                    view.pasteboard.clearContents()
-                    view.setSelectedRange(NSRange(location: 0, length: 0))
-                    var prompted = false
-                    let runner = TextCommandRunner(
-                        document: document,
-                        choose: { alert, _ in
-                            prompted = true
-                            XCTAssertEqual(view.string, source)
-                            XCTAssertEqual(alert.buttons.count, buttons)
-                            XCTAssertEqual(alert.buttons.first?.title == L("Заменить", "Replace"), canReplace)
-                            return [.alertFirstButtonReturn, .alertSecondButtonReturn, .alertThirdButtonReturn][index]
-                        })
-                    await view.transformSelection(.encodeBase64, runner: runner).value
-                    XCTAssertTrue(prompted)
-                    if canReplace && index == 0 {
-                        XCTAssertEqual(view.string, expected)
-                        document.undoManager.undo()
-                    }
-                    XCTAssertEqual(view.string, source)
-                    XCTAssertEqual(view.pasteboard.string(forType: .string), index == buttons - 2 ? expected : nil)
-                }
+                let runner = TextCommandRunner(document: document, report: { _, text in XCTFail(text) })
+                await view.transformSelection(.encodeBase64, runner: runner).value
+                XCTAssertNil(view.window?.attachedSheet)
+                XCTAssertTrue(view.string == expected) // no diff of millions of characters in the log
+                document.undoManager.undo()
+                XCTAssertTrue(view.string == source)
+                XCTAssertFalse(document.undoManager.canUndo)
             }
-        }
-    }
-
-    @MainActor
-    func testEditDuringChoice() async {
-        let source = String(repeating: "ab\n", count: 13_000)
-        await withEditor(source) { document, view in
-            var message = ""
-            let runner = TextCommandRunner(
-                document: document,
-                choose: { _, _ in
-                    document.text = "edited"
-                    return .alertFirstButtonReturn
-                },
-                report: { _, text in message = text })
-            await view.transformSelection(.encodeBase64, runner: runner).value
-            XCTAssertEqual(view.string, "edited")
-            XCTAssertFalse(message.isEmpty)
         }
     }
 }
