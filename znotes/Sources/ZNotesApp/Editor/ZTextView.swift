@@ -67,6 +67,8 @@ final class ZTextView: NSTextView {
     /// The pending edit touches a line as wide as the widest known one.
     private var widestMayShorten = false
     private var editWasExamined = false
+    /// Paragraphs, or pieces of long lines, measured before edits (tests: a key must not walk the whole line).
+    private(set) var paragraphsMeasured = 0
     /// TextKit's usage bounds keep the width of a line after it was shortened or deleted, and only a layout of the
     /// whole text would correct them. From then on the widest line is `knownWidth`: what has been on screen since.
     private var usageIsStale = false
@@ -96,13 +98,17 @@ final class ZTextView: NSTextView {
             widestMayShorten = true
             return
         }
-        let text = self.text
-        for range in ranges where NSMaxRange(range) <= text.length {
-            let lines = text.paragraphRange(for: range)
-            guard let start = content.location(content.documentRange.location, offsetBy: lines.location),
-                  let end = content.location(start, offsetBy: lines.length) else { continue }
+        // By layout fragments, not by the paragraphs of `text`: a very long line is one paragraph there, but TextKit
+        // has it in pieces, and only the edited ones matter.
+        for range in ranges {
+            guard let start = content.location(content.documentRange.location, offsetBy: range.location),
+                  let end = content.location(start, offsetBy: range.length) else { continue }
+            var first = true
             manager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-                guard fragment.rangeInElement.location.compare(end) == .orderedAscending else { return false }
+                // The fragment with the start of the range, then those that begin inside it.
+                guard first || fragment.rangeInElement.location.compare(end) == .orderedAscending else { return false }
+                first = false
+                self.paragraphsMeasured += 1
                 let width = self.textContainerInset.width + fragment.layoutFragmentFrame.maxX + self.lineEndingMargin
                 if width >= widest - 1 { self.widestMayShorten = true }
                 return !self.widestMayShorten

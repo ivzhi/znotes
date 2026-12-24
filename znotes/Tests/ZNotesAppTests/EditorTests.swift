@@ -709,13 +709,14 @@ extension EditorTests {
         window.layoutIfNeeded()
         window.display()
         func edit(_ step: String, _ change: () -> Void) {
-            let before = editor.paragraphsLaidOut
+            let before = editor.paragraphsLaidOut, measured = tv.paragraphsMeasured
             doc.undoManager.beginUndoGrouping()
             change()
             doc.undoManager.endUndoGrouping()
             window.layoutIfNeeded()
             window.display()
             XCTAssertLessThanOrEqual(editor.paragraphsLaidOut - before, 200, "\(name), \(step)", file: file, line: line)
+            XCTAssertLessThanOrEqual(tv.paragraphsMeasured - measured, 4, "measured: \(name), \(step)", file: file, line: line)
         }
         let here = NSRange(location: NSNotFound, length: 0)
         for i in 0..<4 { edit("type \(i)") { tv.insertText("a", replacementRange: here) } }
@@ -737,6 +738,7 @@ extension EditorTests {
                 assertEditsLayOutFewParagraphs(at: location, name)
             }
         }
+        XCTAssertGreaterThan(tv.paragraphsMeasured, 0, "the lines to be edited are measured")
     }
 
     /// A long line that was on screen must not make edits elsewhere lay the whole text out again.
