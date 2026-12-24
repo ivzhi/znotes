@@ -23,6 +23,8 @@ make example-plugin  # собрать пример плагина в sdk/rust/ex
 make ci        # то же, что запускает CI
 ```
 
+Замеры скорости в `make ci` не входят. На GitHub их каждую ночь и по ручному запуску делает отдельный workflow `znotes-bench`.
+
 `make app` требует `cargo` (stable, [rustup.rs](https://rustup.rs)): встроенный плагин Markdown написан на Rust. Приложение вместе с ним не больше 15 МБ, иначе `scripts/bundle.sh` завершается с ошибкой. E2E-тестам плагина нужен собранный `plugins/markdown/dist` (`make markdown`), без него они пропускаются.
 
 Для Rust SDK нужен ещё `cargo-generate`; для `make gen-abi` — `bindgen-cli` версии из `scripts/gen-abi.sh`.

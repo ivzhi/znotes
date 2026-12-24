@@ -20,11 +20,3 @@ codesign --verify build/znotes.app
 scripts/check-bundle-plugin.sh
 # The built-in Markdown plugin in the same signed app: the web view works, a local image is shown.
 scripts/check-bundle-markdown.sh
-# Informational: launch time and memory of the release build (not a gate; CI runners are noisy).
-scripts/measure.sh 5 || true
-scripts/measure.sh --with-plugin 5 || true
-scripts/measure.sh --markdown off 5 || true
-scripts/measure.sh --markdown source 5 || true
-# Informational: typing latency in a 50 MB file.
-scripts/bench-typing.sh || true
-scripts/bench-markdown.sh 1 || true
