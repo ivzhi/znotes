@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "strings": {
+    "znotes": {
+      "Untitled {0}": { "ru": "Без имени {0}", "text": "Unbenannt {0}" },
+      "File": { "ru": "Файл", "text": "Datei" },
+      "Settings": { "ru": "Настройки", "text": "Einstellungen" },
+      "Same as System": { "ru": "Как в системе", "text": "Wie im System" },
+      "Plugins": { "ru": "Плагины", "text": "" },
+      "File not found: {0}": { "ru": "Файл не найден: {0}", "text": "Datei nicht gefunden" },
+      "A text znotes does not have": { "ru": "Лишняя метка", "text": "Überflüssig" },
+      "There are {0} unsaved documents. Quit?": {
+        "ru": { "one": "Есть {0} несохранённый документ. Выйти?", "few": "Есть {0} несохранённых документа. Выйти?", "many": "Есть {0} несохранённых документов. Выйти?" },
+        "forms": { "one": "Es gibt {0} ungesichertes Dokument. Beenden?", "other": "Es gibt {0} ungesicherte Dokumente. Beenden?" }
+      }
+    },
+    "dev.znotes.markdown": {
+      "Split": { "ru": "Сплит", "text": "Geteilt" },
+      "Source": { "ru": "Исходник", "text": "Quelltext" }
+    }
+  }
+}
