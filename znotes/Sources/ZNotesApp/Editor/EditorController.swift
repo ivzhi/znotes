@@ -299,10 +299,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let caret = textView.selectedRange().location
         let estimate = textView.caretRect(at: caret)
         restores += 1
-        // Between launches estimates in a small text differ a little, and in a big one by several percent. Then the
-        // place itself is off by hundreds of screens, and the caret is the better guess even if it was not that near.
+        // Estimates differ a little between launches, and by several percent in a big text with a very long line. Then
+        // the place itself is off by hundreds of screens, and the caret is the better guess even if it was not that near.
         let isEstimate = textView.text.length >= 2_000_000 && !layoutText(downTo: y + clip.bounds.height)
-        let error = y * (isEstimate ? 0.15 : 0.005)
+        let hasLongLine = (textView.textStorage as? ZSoftTextStorage)?.boundaries.isEmpty == false
+        let error = y * (isEstimate && hasLongLine ? 0.15 : 0.005)
         textView.sizeToFit()
         scroll(toY: y)
         textView.textLayoutManager?.textViewportLayoutController.layoutViewport()

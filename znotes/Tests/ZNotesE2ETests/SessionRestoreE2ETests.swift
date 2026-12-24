@@ -217,6 +217,24 @@ final class SessionRestoreE2ETests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), data, "the file changes only on the user's command")
     }
 
+    /// An ordinary big file scrolled away from the caret stays about there after a restart: the caret is near by the
+    /// measure of the file, but the view does not go to it.
+    func testBigFileDoesNotJumpToTheCaret() throws {
+        let file = root.appendingPathComponent("big.txt")
+        try Data((0..<120_000).map { "line \($0) of an ordinary file, not a long one\n" }.joined().utf8).write(to: file)
+        let before = root.appendingPathComponent("before.json"), after = root.appendingPathComponent("after.json")
+        let caret = 2_700_000 // the middle of the text is about 10 % farther
+        try runToEnd([
+            ["op": "open", "path": file.path], ["op": "select", "range": [caret, 0]], ["op": "scroll", "at": 0.5],
+            ["op": "wait", "ms": 300], ["op": "pluginState", "path": before.path],
+        ])
+        try runToEnd([["op": "wait", "ms": 1000], ["op": "pluginState", "path": after.path]])
+        let start = try XCTUnwrap(json(before)["visibleRange"] as? [Int])[0]
+        let end = try XCTUnwrap(json(after)["visibleRange"] as? [Int])[0]
+        XCTAssertGreaterThan(start, caret + 100_000)
+        XCTAssertEqual(Double(end), Double(start), accuracy: Double(start) * 0.03, "caret at \(caret)")
+    }
+
     /// The way the editor divides a long line never gets into the file or the session.
     func testOneLineFileIsSavedByteForByte() throws {
         let file = root.appendingPathComponent("line.json")
