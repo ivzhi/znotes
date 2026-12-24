@@ -116,6 +116,13 @@ final class Document {
         }
     }
 
+    /// The tab is marked as unsaved. An untitled one is when it has text: an empty one has nothing to save, even after edits.
+    var showsUnsaved: Bool {
+        guard isUntitled else { return isDirty }
+        // Not `text`: this runs on every typed character, and that one may copy the whole text.
+        return (editor?.textView.textStorage?.length ?? (pendingText as NSString).length) > 0
+    }
+
     var isEmptyUntitled: Bool { isUntitled && !isDirty && text.isEmpty }
 
     func makeEditorIfNeeded(settings: AppSettings) -> EditorController {

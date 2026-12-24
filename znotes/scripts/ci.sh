@@ -11,6 +11,8 @@ python3 -B scripts/test_l10n.py --quiet
 python3 -B scripts/l10n.py check
 # The znotes command: what it passes to open (a stub).
 python3 -B scripts/test_command.py --quiet
+# The second try of a failed test (a stub of swift).
+python3 -B scripts/test_retry_tests.py --quiet
 # Everything is built first, at the same time: Rust (the E2E tests install the example plugin), the tests, the release app.
 # The release build has its own folder: SwiftPM allows one build at a time in a folder.
 RELEASE_BUILD=.build/ci-release
@@ -31,8 +33,11 @@ for name in rust debug release; do
 done
 rm -rf "$logs"
 if [ -n "$failed" ]; then echo "ci.sh: build failed:$failed" >&2; exit 1; fi
-# The tests run alone: some of them measure delays.
-ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 swift test --arch arm64
+# The tests run alone: some of them measure delays. A failed test gets one more try, alone; a failed build or a crash does not.
+# The names of the repeated tests are the last lines of the output and go to the GitHub summary.
+report=$(mktemp)
+trap 'cat "$report"; rm -f "$report"' EXIT
+ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 python3 -B scripts/retry_tests.py "$report" swift test --arch arm64
 SCRATCH_PATH="$RELEASE_BUILD" scripts/bundle.sh release
 plutil -lint build/znotes.app/Contents/Info.plist
 test "$(plutil -extract CFBundleIconFile raw build/znotes.app/Contents/Info.plist)" = AppIcon

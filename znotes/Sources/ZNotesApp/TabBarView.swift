@@ -69,8 +69,11 @@ final class TabBarView: NSView {
         }
     }
 
+    /// The strip itself, also behind the tabs that are not active.
+    static var stripColor: NSColor { NSColor.windowBackgroundColor.blended(withFraction: 0.04, of: .black) ?? .windowBackgroundColor }
+
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.blended(withFraction: 0.04, of: .black)?.setFill()
+        Self.stripColor.setFill()
         bounds.fill()
         NSColor.separatorColor.setFill()
         NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
@@ -119,15 +122,17 @@ final class TabBarView: NSView {
     }
 }
 
-private final class TabItemView: NSView {
+/// One tab: the red dot of unsaved changes, the title, × for the active tab and the one under the pointer.
+final class TabItemView: NSView {
     weak var bar: TabBarView?
-    var index = 0
-    var isDragging = false
+    fileprivate(set) var index = 0
+    fileprivate(set) var isDragging = false
     private var selected = false
-    private var dirty = false
+    /// Has unsaved changes: shows the dot.
+    private(set) var dirty = false
     private var hovering = false
-    private let label = NSTextField(labelWithString: "")
-    private let closeButton = NSButton()
+    let label = NSTextField(labelWithString: "")
+    let closeButton = NSButton()
     private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {
@@ -141,7 +146,15 @@ private final class TabItemView: NSView {
         closeButton.imagePosition = .imageOnly
         closeButton.target = self
         closeButton.action = #selector(closeClicked)
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L("Закрыть", "Close"))?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        closeButton.contentTintColor = .secondaryLabelColor
         addSubview(closeButton)
+        // VoiceOver reads the tab as one element with its state; × stays inside it.
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioButton)
+        setAccessibilitySubrole(.tabButtonSubrole)
+        label.cell?.setAccessibilityElement(false)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -150,22 +163,21 @@ private final class TabItemView: NSView {
 
     func configure(_ item: TabItem, selected: Bool) {
         label.stringValue = item.title
-        toolTip = item.tooltip ?? item.title
         self.selected = selected
         dirty = item.isDirty
+        let tip = item.tooltip ?? item.title, unsaved = L("Не сохранено", "Unsaved")
+        // Assigned only when it changes: this runs on every typed character.
+        let fullTip = dirty ? tip + "\n" + unsaved : tip
+        if toolTip != fullTip { toolTip = fullTip }
+        setAccessibilityLabel(dirty ? item.title + ", " + unsaved : item.title)
+        setAccessibilityValue(selected)
         label.textColor = selected ? .labelColor : .secondaryLabelColor
         updateCloseButton()
         needsDisplay = true
     }
 
     private func updateCloseButton() {
-        // Dirty tabs show a dot that turns into × on hover.
-        let symbol = (dirty && !hovering) ? "circle.fill" : "xmark"
-        let config = NSImage.SymbolConfiguration(pointSize: dirty && !hovering ? 7 : 9, weight: .semibold)
-        closeButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: L("Закрыть", "Close"))?
-            .withSymbolConfiguration(config)
-        closeButton.contentTintColor = .secondaryLabelColor
-        closeButton.isHidden = !(dirty || hovering || selected)
+        closeButton.isHidden = !(hovering || selected)
         // ⌘W closes the active tab only. Assigned only when it changes: this also runs when the pointer enters the tab.
         let close = selected ? L("Закрыть вкладку (⌘W)", "Close tab (⌘W)") : L("Закрыть вкладку", "Close tab")
         if closeButton.toolTip != close { closeButton.toolTip = close }
@@ -175,8 +187,29 @@ private final class TabItemView: NSView {
     override func layout() {
         super.layout()
         let h = bounds.height
-        label.frame = NSRect(x: 10, y: (h - 16) / 2, width: max(0, bounds.width - 34), height: 16)
+        // The place of the dot is always kept: the title does not move when it appears.
+        label.frame = NSRect(x: 16, y: (h - 16) / 2, width: max(0, bounds.width - 40), height: 16)
         closeButton.frame = NSRect(x: bounds.width - 22, y: (h - 16) / 2, width: 16, height: 16)
+    }
+
+    var dotRect: NSRect { NSRect(x: 6, y: (bounds.height - 8) / 2, width: 8, height: 8) }
+
+    /// Red that stands out from the background (3.5:1; 3:1 is the least that reads). The active tab has the editor's color, which the user
+    /// may set to anything, so the red gets darker or lighter until it does.
+    static func dotColor(on background: NSColor) -> NSColor {
+        func hex(_ c: NSColor) -> HexColor? {
+            c.usingColorSpace(.sRGB).map {
+                func byte(_ v: CGFloat) -> UInt32 { UInt32((max(0, min(1, v)) * 255).rounded()) }
+                return HexColor(rgb: byte($0.redComponent) << 16 | byte($0.greenComponent) << 8 | byte($0.blueComponent))
+            }
+        }
+        guard let red = NSColor.systemRed.usingColorSpace(.sRGB), let back = hex(background) else { return .systemRed }
+        for step in 0...20 {
+            for other in [NSColor.black, .white] {
+                if let c = red.blended(withFraction: CGFloat(step) / 20, of: other), let h = hex(c), h.contrast(with: back) >= 3.5 { return c }
+            }
+        }
+        return red
     }
 
     override func updateTrackingAreas() {
@@ -192,9 +225,11 @@ private final class TabItemView: NSView {
     override func mouseExited(with event: NSEvent) { hovering = false; updateCloseButton(); needsDisplay = true }
 
     override func draw(_ dirtyRect: NSRect) {
+        var background = TabBarView.stripColor
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 0).offsetBy(dx: 0, dy: 2), xRadius: 6, yRadius: 6)
         if selected {
-            (bar?.activeTabColor ?? .textBackgroundColor).setFill()
+            background = bar?.activeTabColor ?? .textBackgroundColor
+            background.setFill()
             path.fill()
             NSColor.separatorColor.setStroke()
             path.lineWidth = 0.5
@@ -202,7 +237,17 @@ private final class TabItemView: NSView {
         } else if hovering {
             NSColor.labelColor.withAlphaComponent(0.06).setFill()
             path.fill()
+            background = background.blended(withFraction: 0.06, of: .labelColor) ?? background
         }
+        if dirty {
+            Self.dotColor(on: background).setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        bar?.select(index)
+        return true
     }
 
     @objc private func closeClicked() { bar?.close(index) }

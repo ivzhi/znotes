@@ -433,7 +433,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     func refreshTabs() {
         tabBar.update(items: documents.map {
-            TabItem(title: $0.displayName, tooltip: $0.fileURL?.path, isDirty: $0.isDirty)
+            TabItem(title: $0.displayName, tooltip: $0.fileURL?.path, isDirty: $0.showsUnsaved)
         }, selected: activeIndex)
     }
 
