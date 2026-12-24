@@ -49,7 +49,13 @@ enum UITexts {
         /// The size the text needs and whether it is shown in full in another way when it does not get it.
         func needs(_ view: NSView) -> (text: String, size: NSSize, hasWayOut: Bool)? {
             switch view {
-            case let v as NSTextField where !v.isEditable && !v.stringValue.trimmingCharacters(in: .whitespaces).isEmpty:
+            // The hint counts also while the field has a text: it is there again when the text is deleted.
+            case let v as NSTextField where v.isEditable:
+                guard let hint = v.placeholderString, !hint.isEmpty, let cell = v.cell?.copy() as? NSTextFieldCell else { return nil }
+                cell.stringValue = hint
+                let width = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 100_000, height: 100_000)).width
+                return (hint, NSSize(width: width, height: 0), v.toolTip?.contains(hint) == true)
+            case let v as NSTextField where !v.stringValue.trimmingCharacters(in: .whitespaces).isEmpty:
                 let wraps = v.cell?.wraps == true && v.maximumNumberOfLines != 1
                 let room = NSRect(x: 0, y: 0, width: wraps ? v.bounds.width : 100_000, height: 100_000)
                 let truncates = [.byTruncatingTail, .byTruncatingMiddle, .byTruncatingHead].contains(v.lineBreakMode)
