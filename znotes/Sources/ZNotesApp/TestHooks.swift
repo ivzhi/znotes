@@ -15,7 +15,9 @@ import ZNotesPlugins
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
 /// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
-///   answers in this process, for scripts/check-bundle-language.sh).
+///   answers in this process, for scripts/check-bundle-language.sh), `removePlugin` (name; the answer to the question is yes),
+///   `ui-open` (opens every window of znotes), `ui-texts` (path: every text in the windows and menus),
+///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`).
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
 ///   script is not run again.
 /// - `ZNOTES_TEST_PASTEBOARD=<name>`: with a script, this pasteboard is used instead of the clipboard.
@@ -239,6 +241,41 @@ enum TestHooks {
         case "enablePlugin", "disablePlugin":
             if let id = step.name { app.plugins?.setEnabled(id, step.op == "enablePlugin", in: wc.window) }
             next(0.05)
+        case "removePlugin":
+            if let id = step.name { app.plugins?.uninstall(id) }
+            next(0.05)
+        case "ui-open":
+            UITexts.openEverything(app, wc)
+            next(1) // the preview of the encodings is computed in the background
+        case "ui-texts":
+            if let p = step.path, let data = try? JSONSerialization.data(withJSONObject: UITexts.all(), options: [.prettyPrinted, .sortedKeys]) {
+                FileManager.default.createFile(atPath: p, contents: data)
+            }
+            if let w = wc.window, let sheet = w.attachedSheet { w.endSheet(sheet) } // znotes does not quit with a sheet
+            next(0)
+        case "file-panel":
+            // Chooses the file like a person does: the panel is the real one of "Open…" or "Save As…".
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            if step.name == "save" { wc.saveDocumentAs(nil) } else { app.openDocument(nil) }
+            let url = URL(fileURLWithPath: step.path ?? "")
+            var panel: NSWindow?
+            waitUntil(timeout: 10, app: app, what: "a file panel") {
+                panel = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.responds(to: NSSelectorFromString("directoryURL")) }
+                return panel != nil
+            } done: {
+                guard let panel else { return next(0) }
+                // Another process draws the usual panel: it can only be cancelled from here.
+                guard !(panel is NSSavePanel) else { panel.perform(NSSelectorFromString("cancel:"), with: nil); return next(1) }
+                panel.setValue(step.name == "save" ? url.deletingLastPathComponent() : url, forKey: "directoryURL")
+                if step.name == "save" { panel.setValue(url.lastPathComponent, forKey: "nameFieldStringValue") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if let p = step.text, let data = try? JSONSerialization.data(withJSONObject: UITexts.of(panel), options: [.prettyPrinted, .sortedKeys]) {
+                        FileManager.default.createFile(atPath: p, contents: data)
+                    }
+                    panel.perform(NSSelectorFromString("ok:"), with: nil)
+                    next(1)
+                }
+            }
         case "press":
             if let n = step.name, let w = wc.window {
                 // A key without modifiers is not a shortcut.
@@ -340,7 +377,9 @@ enum TestHooks {
             if let p = step.path {
                 let missing = URL(fileURLWithPath: "/nonexistent/file")
                 var texts: [String: Any] = ["language": L10n.language.code, "applied": InterfaceLanguage.applied,
-                                            "open": NSOpenPanel().prompt ?? "", "save": NSSavePanel().prompt ?? "",
+                                            "open": NSOpenPanel().prompt ?? "", "save": NSSavePanel.make().prompt ?? "",
+                                            // The class that draws the panel here does not inherit from NSSavePanel.
+                                            "panelInProcess": !(NSSavePanel.make() as AnyObject).isKind(of: NSSavePanel.self),
                                             "undo": UndoManager().undoMenuItemTitle]
                 do { _ = try Data(contentsOf: missing) } catch { texts["error"] = error.localizedDescription }
                 if let data = try? JSONSerialization.data(withJSONObject: texts, options: [.prettyPrinted, .sortedKeys]) {
@@ -559,10 +598,16 @@ enum TestHooks {
     /// Plugins, their menu and toolbar as the user sees them, and the active tab's text.
     static func writePluginState(_ app: AppController, _ wc: MainWindowController, to path: String) {
         guard let host = app.plugins else { return }
+        host.refreshLanguages() // as opening the manager does
         let rt = host.runtime
         let plugins: [[String: Any]] = rt.store.records.map { r in
             var d: [String: Any] = ["id": r.id, "enabled": r.enabled, "loaded": rt.instances[r.id]?.alive == true]
             if let reason = r.disabledReason(in: rt.language) { d["disabledReason"] = reason }
+            if let language = r.language {
+                d["language"] = language
+                d["status"] = host.languageStatusText(r)
+                d["details"] = host.languageDetails(r)
+            }
             if let e = rt.loadErrors[r.id] { d["loadError"] = e }
             d["conflicts"] = rt.commands.conflicts(of: r.id).map { "\($0.command.id):\($0.owner)" }
             return d
@@ -593,6 +638,7 @@ enum TestHooks {
             if let r = doc.pluginVisibleRange() { json["visibleRange"] = [r.location, r.length] }
         }
         json["panel"] = wc.panelDump()
+        json["languages"] = InterfaceLanguage.available.map { [$0.code, InterfaceLanguage.name($0)] }
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             FileManager.default.createFile(atPath: path, contents: data)
         }

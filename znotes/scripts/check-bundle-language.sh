@@ -1,6 +1,7 @@
 #!/bin/sh
 # On the signed build/znotes.app: texts of macOS inside znotes (open and save panels, "Undo", errors) are in the language
 # chosen in the settings, not in the language of macOS; a restart from the settings window opens the app in the new one.
+# A language that Info.plist does not declare comes from the plugin in Tests/Fixtures/lang-de: its panels save and open.
 # An executable without a bundle has no Info.plist, so the E2E tests cannot check this.
 # Usage: scripts/check-bundle-language.sh   (after `make app`)
 set -eu
@@ -61,6 +62,52 @@ texts restarted > "$TMP/restarted.script"
 export ZNOTES_TEST_RESTART_SCRIPT="$TMP/restarted.script" ZNOTES_TEST_ALERT_ANSWER=first
 run restart '("en")' en '[{"op": "language", "name": "ru"}, {"op": "wait", "ms": 30000}, {"op": "quit"}]'
 expect restarted ru Открыть Сохранить Отменить "Не удалось"
+wait
+
+# Languages from plugins: German is in macOS, Georgian is not.
+mkdir -p "$TMP/lang-ka" "$TMP/files"
+printf '{"type": "language", "language": "ka", "name": "ქართული", "version": "1.0.0"}' > "$TMP/lang-ka/plugin.json"
+printf '{"format": 1, "strings": {"znotes": {}}}' > "$TMP/lang-ka/strings.json"
+printf 'from a file' > "$TMP/files/in.txt"
+for name in de ka de-remote; do
+  code=${name%-remote}
+  plugin=$(pwd)/Tests/Fixtures/lang-de
+  [ "$code" = de ] || plugin=$TMP/lang-$code
+  run "$name" '("en")' system "[{\"op\": \"installPlugin\", \"path\": \"$plugin\"}, {\"op\": \"quit\"}]"
+done
+wait
+# panels <name> <arguments>: `system-texts`, then the text of a tab is saved and a file is opened through the panels.
+panels() {
+  name=$1
+  shift
+  cat > "$TMP/$name.script" <<JSON
+[{"op": "system-texts", "path": "$TMP/$name.json"}, {"op": "type", "text": "from a tab"},
+ {"op": "file-panel", "name": "save", "path": "$TMP/files/$name.txt", "text": "$TMP/$name.save"},
+ {"op": "file-panel", "name": "open", "path": "$TMP/files/in.txt", "text": "$TMP/$name.open"},
+ {"op": "dump", "path": "$TMP/$name.state"}, {"op": "quit"}]
+JSON
+  ZNOTES_LANG=${name%-remote} ZNOTES_SUPPORT_DIR="$TMP/$name" ZNOTES_TEST_SCRIPT="$TMP/$name.script" \
+    "$APP/Contents/MacOS/znotes" -AppleLanguages '("en")' "$@" 2>"$TMP/$name.log" &
+}
+panels de
+panels ka
+# The way back to the panels that another process draws: they are in the language of macOS, and the app still works.
+panels de-remote -NSUseRemoteSavePanel YES
+expect de de Öffnen Sichern Widerrufen "konnte nicht"
+expect ka ka Open Save Undo "couldn"
+for name in de ka de-remote; do
+  wait_for "$TMP/$name.state"
+  drawn=$(plutil -extract panelInProcess raw "$TMP/$name.json")
+  if [ "$name" = de-remote ]; then
+    [ "$drawn" = false ] || fail "$name: NSUseRemoteSavePanel does not bring the usual panel back"
+  else
+    [ "$drawn" = true ] || fail "$name: another process draws the panel"
+    [ "$(cat "$TMP/files/$name.txt")" = "from a tab" ] || fail "$name: the save panel did not save the file"
+    grep -q "from a file" "$TMP/$name.state" || fail "$name: the open panel did not open the file"
+  fi
+done
+grep -q '"Abbrechen"' "$TMP/de.save" && grep -q '"Abbrechen"' "$TMP/de.open" || fail "de: no “Abbrechen” in the panels"
+grep -q '"Cancel"' "$TMP/ka.save" || fail "ka: no “Cancel” in the save panel"
 wait
 
 LANGUAGES=$(plutil -extract CFBundleLocalizations json -o - "$APP/Contents/Info.plist")

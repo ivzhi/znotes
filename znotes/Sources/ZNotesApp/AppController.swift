@@ -374,7 +374,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func save(_ doc: Document, in wc: MainWindowController, saveAs: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard let window = wc.window else { completion?(false); return }
         if saveAs || doc.fileURL == nil {
-            let panel = NSSavePanel()
+            let panel = NSSavePanel.make()
             panel.nameFieldStringValue = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
             if let dir = doc.fileURL?.deletingLastPathComponent() { panel.directoryURL = dir }
             panel.beginSheetModal(for: window) { [weak self] response in
@@ -698,7 +698,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             return
         }
         reloadCleanSettingsTabs()
-        guard InterfaceLanguage.resolve(setting: value) != L10n.language else { return }
+        offerRestartForLanguage()
+    }
+
+    /// Asks when the next launch would be in another language than this one.
+    func offerRestartForLanguage() {
+        guard InterfaceLanguage.resolve(setting: settings.language) != L10n.language else { return }
         let alert = NSAlert()
         alert.messageText = L("Перезапустить znotes, чтобы сменить язык?", "Restart znotes to change the language?")
         alert.informativeText = L("Вкладки и несохранённый текст останутся на месте.", "Your tabs and unsaved text will be kept.")
@@ -713,6 +718,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// "Settings…": one window for the app, created when first asked for.
     @objc func showSettings(_ sender: Any?) {
+        plugins?.refreshLanguages()
         let controller = settingsWindow ?? SettingsWindowController(app: self)
         settingsWindow = controller
         controller.sync()

@@ -242,6 +242,7 @@ final class ConsolePanelController: NSObject, ConsolePanel {
             s.view.font = font()
             s.view.optionAsMetaKey = new.settings.optionAsMeta
             s.view.colors = new.colors
+            s.view.allowClipboardWrite = new.settings.allowClipboardWrite
         }
     }
 

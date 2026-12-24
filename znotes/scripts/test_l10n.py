@@ -130,5 +130,15 @@ class Bypasses(unittest.TestCase):
         self.assertIn("A.swift:2", run('let a = 1\nlet b = "x')[0][0])
 
 
+class Pseudo(unittest.TestCase):
+    def test_every_text_is_marked_and_keeps_its_values(self):
+        _, labels = run('L("Из \\(a) в \\(b)", "From \\(a) to \\(b)", context: "x")\n'
+                        'LPlural(n, ru: [.one: "\\(n) файл", .few: "\\(n) файла", .many: "\\(n) файлов"],'
+                        ' en: [.one: "\\(n) file", .other: "\\(n) files"])')
+        strings = l10n.pseudo(labels)["strings"]["znotes"]
+        self.assertEqual(strings["@x:From {0} to {1}"]["text"], "⟦From {0} to {1}~~~~⟧")
+        self.assertEqual(strings["{0} files"]["forms"], {"one": "⟦{0} file~~~⟧", "other": "⟦{0} files~~~⟧"})
+
+
 if __name__ == "__main__":
     unittest.main()

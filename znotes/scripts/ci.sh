@@ -9,6 +9,8 @@ if [ -n "${CI:-}" ]; then defaults write com.apple.CrashReporter DialogType none
 # Texts of the interface: every one goes through L (docs/localization.md).
 python3 -B scripts/test_l10n.py --quiet
 python3 -B scripts/l10n.py check
+# The znotes command: what it passes to open (a stub).
+python3 -B scripts/test_command.py --quiet
 # Rust SDK first: the E2E tests install the example plugin it builds.
 scripts/sdk.sh
 scripts/markdown.sh

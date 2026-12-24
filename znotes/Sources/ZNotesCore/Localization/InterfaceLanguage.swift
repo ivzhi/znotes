@@ -28,7 +28,17 @@ public enum InterfaceLanguage {
     /// The setting "as in macOS".
     public static let system = "system"
 
-    public static let available: [LanguageTag] = [.russian, .english]
+    /// The languages in the code: they are always there, and a language plugin does not replace them.
+    public static let base: [LanguageTag] = [.russian, .english]
+
+    /// Languages of the enabled language plugins with the names the plugins give them. Kept up to date by the plugin host.
+    nonisolated(unsafe) public static var fromPlugins: [LanguageTag: String] = [:]
+
+    /// What the user can choose now; what a plugin adds takes effect at the next launch.
+    public static var available: [LanguageTag] { base + fromPlugins.keys.sorted { $0.code < $1.code } }
+
+    /// The name to show for a language, in that language.
+    public static func name(_ language: LanguageTag) -> String { fromPlugins[language] ?? ownName(language) }
 
     /// A code that znotes does not have counts as not set. No region rules here: they are for the list of macOS.
     public static func resolve(setting: String?, environment: String? = ProcessInfo.processInfo.environment["ZNOTES_LANG"],
