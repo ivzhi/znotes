@@ -2033,6 +2033,11 @@
         },
         "text": ""
       },
+      "Unsaved": {
+        "ru": "Не сохранено",
+        "en": "Unsaved",
+        "text": ""
+      },
       "Unsaved changes will be lost.": {
         "ru": "Несохранённые изменения будут потеряны.",
         "en": "Unsaved changes will be lost.",
