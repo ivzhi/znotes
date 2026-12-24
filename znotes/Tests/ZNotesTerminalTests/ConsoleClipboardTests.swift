@@ -15,13 +15,15 @@ final class ConsoleClipboardTests: XCTestCase {
     private var view: RecordingConsoleView!
     private var pasteboard: NSPasteboard!
 
-    override func setUp() {
+    override func setUpWithError() throws {
         _ = NSApplication.shared
         view = RecordingConsoleView(frame: NSRect(x: 0, y: 0, width: 600, height: 200),
                                     font: .monospacedSystemFont(ofSize: 13, weight: .regular), options: TerminalOptions())
         pasteboard = NSPasteboard(name: NSPasteboard.Name("znotes-test-\(UUID().uuidString)"))
         view.pasteboard = pasteboard
         put("kept")
+        // Without its own delegate the view would work with the system clipboard: do not run a test then.
+        _ = try XCTUnwrap(view.terminalDelegate as? ConsoleViewDelegate)
     }
 
     override func tearDown() { pasteboard.releaseGlobally() }
