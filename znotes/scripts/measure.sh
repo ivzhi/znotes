@@ -6,6 +6,8 @@
 #        scripts/measure.sh --console [runs]   memory with one open console tab (median of the runs; not a gate).
 #        scripts/measure.sh --markdown off|source [runs]   the built-in Markdown plugin is off, or on with three .md tabs in
 #                  "Source". With BASELINE=<another znotes.app>, runs of both apps alternate and both medians are printed.
+#        scripts/measure.sh --language CODE [runs]   the interface in this language next to the English one of the same app,
+#                  or of BASELINE=<another znotes.app>; the runs alternate.
 set -eu
 cd "$(dirname "$0")/.."
 CONSOLE=0
@@ -13,6 +15,8 @@ WITH_PLUGIN=0
 if [ "${1:-}" = "--console" ]; then CONSOLE=1; shift; fi
 MARKDOWN=
 if [ "${1:-}" = "--markdown" ]; then MARKDOWN="$2"; shift 2; fi
+LANGUAGE=
+if [ "${1:-}" = "--language" ]; then LANGUAGE="$2"; shift 2; BASELINE="${BASELINE:-build/znotes.app}"; fi
 if [ "${1:-}" = "--with-plugin" ]; then WITH_PLUGIN=1; shift; fi
 RUNS="${1:-7}"
 APP=build/znotes.app/Contents/MacOS/znotes
@@ -43,8 +47,9 @@ JSON
   exit 0
 fi
 
-if [ -n "$MARKDOWN" ]; then
+if [ -n "$MARKDOWN$LANGUAGE" ]; then
   case "$MARKDOWN" in
+    "") steps='{"op": "wait", "ms": 100}' ;;
     off) steps='{"op": "disablePlugin", "name": "dev.znotes.markdown"}' ;;
     source)
       steps=
@@ -73,12 +78,16 @@ if [ -n "$MARKDOWN" ]; then
         [ -n "${BASELINE:-}" ] || continue
         app="$BASELINE/Contents/MacOS/znotes"
       fi
-      ZNOTES_SUPPORT_DIR="$TMP/$name" ZNOTES_LAUNCH_METRICS="$TMP/m.json" ZNOTES_EXIT_AFTER_METRICS=1 "$app" >/dev/null 2>&1
+      # An unknown code, such as the empty one, counts as not set.
+      language="$LANGUAGE"
+      if [ -n "$LANGUAGE" ] && [ "$name" = baseline ]; then language=en; fi
+      ZNOTES_LANG="$language" \
+        ZNOTES_SUPPORT_DIR="$TMP/$name" ZNOTES_LAUNCH_METRICS="$TMP/m.json" ZNOTES_EXIT_AFTER_METRICS=1 "$app" >/dev/null 2>&1
       if [ "$i" -gt 0 ]; then cat "$TMP/m.json" >> "$TMP/$name.txt"; fi
     done
     i=$((i + 1))
   done
-  echo "Markdown plugin: $MARKDOWN; $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion), runs: $RUNS"
+  echo "${MARKDOWN:+Markdown plugin: $MARKDOWN}${LANGUAGE:+language: $LANGUAGE, baseline: en}; $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion), runs: $RUNS"
   for name in znotes baseline; do
     [ -f "$TMP/$name.txt" ] || continue
     for key in launchMs footprintMB; do
