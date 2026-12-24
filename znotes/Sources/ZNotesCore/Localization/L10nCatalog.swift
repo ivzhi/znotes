@@ -21,9 +21,9 @@ public struct L10nCatalog: Sendable {
     static let appSection = "znotes"
 
     public let language: LanguageTag
-    public let entries: [String: Entry]
+    public private(set) var entries: [String: Entry]
     /// Texts of built-in plugins: by plugin id and English text.
-    public let plugins: [String: [String: Entry]]
+    public private(set) var plugins: [String: [String: Entry]]
     /// The forms a number needs in this language.
     private let categories: Set<PluralCategory>
 
@@ -80,14 +80,58 @@ public struct L10nCatalog: Sendable {
             if let missing = PluralCategory.allCases.first(where: { categories.contains($0) && forms[$0] == nil }) {
                 return "no form “\(missing.rawValue)”"
             }
-            return forms.values.lazy.compactMap(problem).first
+            // An empty form the language has no use for, left from the template, does not count.
+            return forms.lazy.filter { categories.contains($0.key) || !$0.value.isEmpty }.compactMap { problem($0.value) }.first
         }
     }
 
-    /// How many texts of the file are shown in English: not translated yet or with a mistake.
-    public var untranslatedCount: Int {
-        entries.count { problem($0.value, key: $0.key) != nil }
-            + plugins.reduce(0) { n, plugin in n + plugin.value.keys.count { text(plugin: plugin.key, $0) == nil } }
+    /// A text of the translation template: of znotes itself (`plugin` is nil) or of a built-in plugin.
+    public struct Key: Equatable, Sendable {
+        public var plugin: String?
+        public var key: String
+    }
+
+    /// The texts of the template that are shown in English in this translation: absent, empty or with a mistake.
+    /// What the file has on top of the template does not count.
+    public func untranslated(of template: L10nCatalog) -> (total: Int, missing: [Key]) {
+        var total = template.entries.count
+        var missing = template.entries.keys.sorted().filter { key in
+            guard let entry = entries[key], let wanted = template.entries[key] else { return true }
+            return !fits(entry, wanted, key: key)
+        }.map { Key(plugin: nil, key: $0) }
+        for (id, texts) in template.plugins.sorted(by: { $0.key < $1.key }) {
+            total += texts.count
+            missing += texts.keys.sorted().filter { text(plugin: id, $0) == nil }.map { Key(plugin: id, key: $0) }
+        }
+        return (total, missing)
+    }
+
+    /// The entry can be shown where the template has `wanted`: a text for a text, forms for forms.
+    private func fits(_ entry: Entry, _ wanted: Entry, key: String) -> Bool {
+        if case .forms = entry, case .text = wanted { return false }
+        if case .text = entry, case .forms = wanted { return false }
+        return problem(entry, key: key) == nil
+    }
+
+    /// The same translation, where a text whose key has changed is also found by a former one.
+    /// - former: section (`znotes` or a plugin id) → key now → keys before, the latest first.
+    public func withFormerKeys(_ former: [String: [String: [String]]] = FormerKeys.table) -> L10nCatalog {
+        var out = self
+        func take(_ keys: [String: [String]], into texts: inout [String: Entry]) {
+            for (now, before) in keys {
+                if let own = texts[now], problem(own, key: now) == nil { continue }
+                if let old = before.compactMap({ texts[$0] }).first(where: { problem($0, key: now) == nil }) { texts[now] = old }
+            }
+        }
+        for (section, keys) in former {
+            if section == Self.appSection {
+                take(keys, into: &out.entries)
+            } else if var texts = out.plugins[section] {
+                take(keys, into: &texts)
+                out.plugins[section] = texts
+            }
+        }
+        return out
     }
 
     /// The translation of a text of a built-in plugin.
