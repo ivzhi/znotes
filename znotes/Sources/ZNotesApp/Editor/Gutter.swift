@@ -69,7 +69,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     }
 
     /// Backgrounds of the matches; the text, the bracket pair and the invisibles are drawn over them.
-    private func drawMatches(at point: CGPoint, in context: CGContext) {
+    func drawMatches(at point: CGPoint, in context: CGContext) {
         let shown = characterRange.flatMap { matches?.inside($0) } ?? []
         shownMatches = shown
         guard !shown.isEmpty, let manager = textLayoutManager, let content = manager.textContentManager else { return }
@@ -91,6 +91,15 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 guard k >= 0, k < r.length else { return }
                 if leading { left[k] = x - edge } else { right[k] = x - edge }
             }
+            // A character of several units (an emoji, a letter with a separate accent) has its leading edge at the first
+            // one and its trailing edge at the last one: all of them get both.
+            var first: Int?
+            for c in 0..<r.length {
+                if !left[c].isNaN { first = c }
+                guard !right[c].isNaN, let f = first else { continue }
+                for u in f...c { (left[u], right[u]) = (left[f], right[c]) }
+                first = nil
+            }
             let box = line.typographicBounds
             var k = i
             while k < shown.count, shown[k].location < NSMaxRange(r) {
@@ -100,7 +109,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 var rect = CGRect.null
                 for c in m.location - r.location..<NSMaxRange(m) - r.location where !left[c].isNaN && !right[c].isNaN {
                     let part = CGRect(x: min(left[c], right[c]), y: box.minY, width: abs(right[c] - left[c]), height: box.height)
-                    if rect.isNull || abs(part.minX - rect.maxX) < 0.5 || abs(part.maxX - rect.minX) < 0.5 { rect = rect.union(part) }
+                    if rect.isNull || rect.contains(part) || abs(part.minX - rect.maxX) < 0.5 || abs(part.maxX - rect.minX) < 0.5 { rect = rect.union(part) }
                     else {
                         context.fill(rect.offsetBy(dx: point.x, dy: point.y))
                         rect = part

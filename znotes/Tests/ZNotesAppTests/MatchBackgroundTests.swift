@@ -169,6 +169,33 @@ final class MatchBackgroundTests: XCTestCase {
         XCTAssertEqual(try marked(all), [])
     }
 
+    /// Characters of several UTF-16 units have the background from edge to edge, painted once, and their neighbors do not.
+    func testMatchesOfComposedCharacters() throws {
+        for query in ["😀", "❤️", "b😀c", "👨‍👩‍👧", "🇫🇷", "и\u{306}", "xи\u{306}y", "e\u{301}\u{323}"] {
+            make("ab \(query) cd", name: "a.txt")
+            try find(query)
+            spin()
+            let start = try XCTUnwrap(tv.caretRect(at: 3)).minX - tv.textContainerOrigin.x
+            let end = try XCTUnwrap(tv.caretRect(at: 3 + (query as NSString).length)).minX - tv.textContainerOrigin.x
+            XCTAssertGreaterThan(end, start + 5)
+            // Only the background: the picture of an emoji covers most of it.
+            let tlm = try XCTUnwrap(tv.textLayoutManager)
+            let fragment = try XCTUnwrap(tlm.textLayoutFragment(for: tlm.documentRange.location) as? InvisiblesLayoutFragment)
+            let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 10, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            fragment.drawMatches(at: fragment.layoutFragmentFrame.origin, in: context)
+            let image = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            func opacity(_ x: CGFloat) throws -> CGFloat { try XCTUnwrap(image.colorAt(x: Int(x), y: 5)).alphaComponent }
+            let once = Theme.searchMatch.cgColor.alpha
+            for x in stride(from: start + 1.5, to: end - 1.5, by: 1) {
+                XCTAssertEqual(try opacity(x), once, accuracy: 0.02, "\(query) at \(x - start)")
+            }
+            XCTAssertEqual(try opacity(start - 3), 0, "before \(query)")
+            XCTAssertEqual(try opacity(end + 3), 0, "after \(query)")
+            window.close()
+        }
+    }
+
     /// Matches in a line with colors in the paragraph and in the pieces of a very long one.
     func testMatchesInLongLines() throws {
         for count in [500, 5_000] {
