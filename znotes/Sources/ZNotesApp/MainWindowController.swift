@@ -806,6 +806,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         case #selector(ZNotesActions.toggleMonospacedFont(_:)):
             item.state = doc?.monospaced == true ? .on : .off
             return doc != nil
+        case #selector(ZNotesListActions.toggleChecklist(_:)), #selector(ZNotesListActions.toggleBulletedList(_:)),
+             #selector(ZNotesListActions.toggleNumberedList(_:)), #selector(ZNotesListActions.toggleListItemDone(_:)):
+            return doc?.editor?.textView.isEditable == true
         case #selector(ZNotesActions.setLineEnding(_:)):
             item.state = (doc.map { LineEnding.allCases.indices.contains(item.tag) && LineEnding.allCases[item.tag] == $0.lineEnding } ?? false) ? .on : .off
             return doc != nil

@@ -52,8 +52,17 @@ public enum KeyRoute {
         return .passThrough
     }
 
-    /// Whether the in-window menu may try its key equivalents for this key: with focus in a terminal only ⌘-based ones.
-    public static func menuMayHandleEquivalent(modifiers: KeyModifiers, focusInTerminal: Bool) -> Bool {
-        !focusInTerminal || modifiers.contains(.command)
+    /// Keys 7, 8 and 9 of the digit row and of the numeric pad (⇧⌘: the list commands).
+    static let listDigitKeyCodes: Set<UInt16> = [26, 28, 25, 89, 91, 92]
+    static let returnKeyCodes: Set<UInt16> = [36, 76]
+
+    /// Whether the in-window menu may try its key equivalents for this key: with focus in a terminal only ⌘-based ones,
+    /// and not those of the list commands, which must not change the document from there.
+    public static func menuMayHandleEquivalent(keyCode: UInt16, modifiers: KeyModifiers, focusInTerminal: Bool) -> Bool {
+        guard focusInTerminal else { return true }
+        let mods = modifiers.subtracting(.function)
+        if mods == [.command, .shift], listDigitKeyCodes.contains(keyCode) { return false }
+        if mods == [.command], returnKeyCodes.contains(keyCode) { return false }
+        return mods.contains(.command)
     }
 }
