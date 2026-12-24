@@ -76,6 +76,15 @@ fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
 - `doc.scroll_to(offset, center)` прокручивает текст и тоже вызывает `Event::Scroll`.
 - Полный пример — `examples/uppercase/src/panels.rs`: счётчик слов в боковой панели и сплит, который следует за прокруткой, справа и слева.
 
+## Языки
+
+```rust
+let title = host.text(&[("en", "Uppercase"), ("ru", "В верхний регистр"), ("es", "Mayúsculas")]);
+host.register_command(&Command::titled("upper", &title))?;
+```
+
+`host.text` выбирает текст на языке интерфейса; порядок описан в [api.md](api.md#языки). Результат подходит для команд, тулбара, панелей и своих окон. `Command::new(id, ru, en)` по-прежнему принимает пару: на других языках показывается английское название. Код языка возвращает `host.language()`.
+
 ## Паника
 
 Каждый экспортируемый вход обёрнут в `catch_unwind`. Паника превращается в `report_error("panic: <текст>")` и `ZN_ERR_PANIC`: хост выключает плагин без `deinit` и показывает ошибку. Объект плагина после паники не трогается, даже `Drop` не выполняется.

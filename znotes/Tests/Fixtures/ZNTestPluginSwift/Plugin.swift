@@ -14,8 +14,8 @@ final class SwiftFixture: ZNotesPlugin {
         try host.registerCommand(id: "upper", titleRu: "В верхний регистр (Swift)", titleEn: "Uppercase (Swift)",
                                  shortcut: "ctrl+option+cmd+s")
         try host.registerCommand(id: "nothing", titleRu: "Ничего")
-        try host.registerCommand(id: "panel", titleRu: "Панель")
-        try host.setToolbar([.init(id: "upper-button", title: "AA", symbol: "textformat", command: "upper")])
+        try host.registerCommand(id: "panel", title: host.text(["ru": "Панель", "en": "Panel", "es": "Panel lateral"]))
+        try host.setToolbar([.init(id: "upper-button", title: host.text(["ru": "АА", "en": "AA", "es": "AA (es)"]), symbol: "textformat", command: "upper")])
     }
 
     func onCommand(_ id: String, doc: ZNotesDoc?) throws {
