@@ -612,7 +612,8 @@ pub enum Event<'a> {
     SelectionChanged(Doc),
     DidSave(Doc),
     ActiveDocChanged(Option<Doc>),
-    /// The text was scrolled (at most once per frame); ask [`Doc::visible_range`].
+    /// A scroll, a resize of the visible part or an edit that moved the visible lines (at most once per frame);
+    /// ask [`Doc::visible_range`].
     Scroll(Doc),
     /// The panel got a new width in points.
     PanelResized {
