@@ -375,7 +375,7 @@ final class PluginPanelTests: XCTestCase {
         let (log, clear) = try fixtureLog()
         try recordRanges(true)
         let lines = (0..<300).map { "line \($0)" }.joined(separator: "\n")
-        let pasteboard = NSPasteboard(name: NSPasteboard.Name("znotes-visible-range-test"))
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("znotes-visible-range-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
         pasteboard.clearContents()
         pasteboard.setString("a\nb\nc\n", forType: .string)
@@ -402,6 +402,12 @@ final class PluginPanelTests: XCTestCase {
                 let name = "\(name) at \(top)", before = visibleRange()
                 clear()
                 edit()
+                // The SCROLL comes a few turns of the run loop after the edit, later than `settle` on a loaded machine.
+                // The wait does not read the range as a plugin does: that would make the runtime send one more SCROLL.
+                waitUntil {
+                    guard let now = doc.pluginVisibleRange(), now != before else { return false }
+                    return log().split(separator: " ").last { $0.contains(":") } == "7:\(now.location)+\(now.length)"
+                }
                 settle()
                 let after = visibleRange(), told = log().split(separator: " ").filter { $0.contains(":") }
                 XCTAssertNotEqual(after, before, name)
@@ -451,6 +457,12 @@ final class PluginPanelTests: XCTestCase {
         let lib = runtime.instances[id]!.directory.appendingPathComponent("libfixture.dylib").path
         let h = try XCTUnwrap(dlopen(lib, RTLD_NOW | RTLD_NOLOAD))
         unsafeBitCast(dlsym(h, "fixture_record_ranges"), to: Record.self)(on)
+    }
+
+    /// Runs the run loop until `done`. The deadline only stops a hung test: the assertions after it report what is wrong.
+    private func waitUntil(_ done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(10)
+        while !done() && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
     private func settle() { layout(); RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
