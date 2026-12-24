@@ -685,3 +685,57 @@ extension EditorTests {
         XCTAssertGreaterThan(tv.frame.width, editor.scrollView.contentView.bounds.width)
     }
 }
+
+extension EditorTests {
+    /// A long line that was on screen must not make every edit elsewhere lay the whole text out again.
+    func testEditsAwayFromALongLineDoNotLayTheWholeTextOutAgain() {
+        for longLineFirst in [true, false] {
+            var settings = AppSettings()
+            settings.wrapLines = false
+            let long = String(repeating: "x", count: 300)
+            let rows = String(repeating: "row\n", count: 2000)
+            make(longLineFirst ? long + "\n" + rows : rows + long, settings: settings)
+            window.isReleasedWhenClosed = false
+            embedEditor()
+            window.display()
+            editor.goTo(line: longLineFirst ? 1 : 2001)
+            window.layoutIfNeeded()
+            window.display()
+            editor.goTo(line: 1000)
+            window.layoutIfNeeded()
+            window.display()
+            let width = tv.frame.width, resets = tv.widthResets
+            XCTAssertGreaterThan(width, clip.bounds.width)
+            func edit(_ change: () -> Void) {
+                doc.undoManager.beginUndoGrouping()
+                change()
+                doc.undoManager.endUndoGrouping()
+                window.layoutIfNeeded()
+                window.display()
+            }
+            let here = NSRange(location: NSNotFound, length: 0)
+            for text in ["a", "b", "c", "\n", "d"] { edit { tv.insertText(text, replacementRange: here) } }
+            for _ in 0..<3 { edit { tv.deleteBackward(nil) } }
+            tv.setBlock(BlockSelection(lines: 999...1002, column: 1))
+            for text in ["e", "f"] { edit { tv.insertText(text, replacementRange: here) } }
+            XCTAssertEqual(tv.widthResets, resets, "long line first \(longLineFirst)")
+            // Still wide enough for the long line.
+            let used = tv.textLayoutManager?.usageBoundsForTextContainer.maxX ?? 0
+            XCTAssertGreaterThanOrEqual(tv.frame.width, used + tv.textContainerInset.width)
+            XCTAssertEqual(tv.frame.width, width, accuracy: 64)
+            // Deleting the long line later, while it is off the screen, still removes its scroll.
+            tv.collapseMultiSelection()
+            let range = (tv.string as NSString).range(of: long)
+            edit { tv.insertText("", replacementRange: range) }
+            XCTAssertEqual(tv.widthResets, resets + 1)
+            XCTAssertLessThanOrEqual(tv.frame.width, clip.bounds.width - clip.contentInsets.left)
+            // Undo brings the line back; it is off the screen, so the width returns when it is shown.
+            doc.undoManager.undo()
+            editor.goTo(line: longLineFirst ? 1 : 2001)
+            window.layoutIfNeeded()
+            window.display()
+            XCTAssertGreaterThan(tv.frame.width, clip.bounds.width)
+            window.close()
+        }
+    }
+}
