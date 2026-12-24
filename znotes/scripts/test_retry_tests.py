@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Tests of retry_tests.py with a stub of swift: python3 scripts/test_retry_tests.py"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = pathlib.Path(__file__).resolve().parent / "retry_tests.py"
+# Call N prints the output N and exits with the code N.
+STUB = """import json, pathlib, sys
+root = pathlib.Path(__file__).parent
+calls = json.loads((root / "calls").read_text())
+(root / "calls").write_text(json.dumps(calls + [sys.argv[1:]]))
+output, code = json.loads((root / "runs").read_text())[len(calls)]
+print(output, end="")
+sys.exit(code)
+"""
+
+
+def log(results: dict[str, str], suite: str = "All", outside: int = 0) -> str:
+    """The output of XCTest; `outside`: failures that belong to no test."""
+    lines = [f"Test Suite '{suite} tests' started at 2026-01-01 00:00:00.000."]
+    for test, result in results.items():
+        name = "-[" + test.replace("/", " ") + "]"
+        lines.append(f"Test Case '{name}' started.")
+        if result == "failed":
+            lines.append(f"/x/a.swift:1: error: {name} : XCTAssertTrue failed")
+        lines.append(f"Test Case '{name}' {result} (0.001 seconds).")
+    lines += ["/x/a.swift:2: error: BTests : failed - class"] * outside
+    failures = list(results.values()).count("failed") + outside
+    skipped = list(results.values()).count("skipped")
+    lines.append(f"Test Suite '{suite} tests' {'failed' if failures else 'passed'} at 2026-01-01 00:00:00.000.")
+    lines.append(f"\t Executed {len(results)} test{'s' * (len(results) != 1)}, with "
+                 + (f"{skipped} test{'s' * (skipped != 1)} skipped and " if skipped else "")
+                 + f"{failures} failure{'s' * (failures != 1)} (0 unexpected) in 0.1 (0.1) seconds")
+    return "\n".join(lines) + "\n"
+
+
+def again(test: str, result: str) -> tuple[str, int]:
+    return log({test: result}, "Selected"), int(result == "failed")
+
+
+A, B, C = "M.ATests/testA", "M.ATests/testB", "M.BTests/testC"
+ONE_FAILED = log({A: "passed", B: "failed", C: "skipped"})
+
+
+class Retry(unittest.TestCase):
+    def run_script(self, *runs: tuple[str, int]) -> tuple[int, list[list[str]], str]:
+        """Returns the exit code, the calls of swift and the report."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "swift.py").write_text(STUB)
+            (root / "runs").write_text(json.dumps(runs))
+            (root / "calls").write_text("[]")
+            report, summary = root / "report", root / "summary"
+            report.touch()
+            summary.touch()
+            result = subprocess.run([sys.executable, str(SCRIPT), str(report), sys.executable, str(root / "swift.py"), "test"],
+                                    env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), capture_output=True, text=True)
+            self.assertEqual(report.read_text(), summary.read_text())
+            return result.returncode, json.loads((root / "calls").read_text()), report.read_text()
+
+    def assert_not_repeated(self, output: str, code: int = 1) -> None:
+        returned, calls, report = self.run_script((output, code))
+        self.assertNotEqual(returned, 0)
+        self.assertEqual(calls, [["test"]])
+        self.assertEqual(report, "")
+
+    def test_green_run(self):
+        self.assertEqual(self.run_script((log({A: "passed"}), 0)), (0, [["test"]], ""))
+
+    def test_second_try_passes(self):
+        code, calls, report = self.run_script((ONE_FAILED, 1), again(B, "passed"))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [["test"], ["test", "--skip-build", "--filter", r"^M\.ATests/testB$"]])
+        self.assertIn("second try", report)
+        self.assertIn(B, report)
+        self.assertNotIn(A, report)
+
+    def test_second_try_fails(self):
+        code, calls, report = self.run_script((ONE_FAILED, 1), again(B, "failed"))
+        self.assertEqual((code, len(calls)), (1, 2))
+        self.assertIn("failed twice", report)
+        self.assertNotIn("second try", report)
+
+    def test_every_failed_test_is_repeated_once(self):
+        first = log({A: "failed", B: "passed", C: "failed"})
+        code, calls, report = self.run_script((first, 1), again(A, "failed"), again(C, "passed"))
+        self.assertEqual((code, len(calls)), (1, 3))
+        self.assertLess(report.index(A), report.index("second try"))
+        self.assertLess(report.index("second try"), report.index(C))
+
+    def test_second_try_has_to_run_the_test(self):
+        crash = f"Test Case '-[{B.replace('/', ' ')}]' started.\nerror: Exited with unexpected signal code 5\n"
+        for second in [again(B, "skipped"), ("warning: No matching test cases were run\n", 0), again(A, "passed"),
+                       (crash, 1)]:
+            with self.subTest(second):
+                self.assertEqual(self.run_script((ONE_FAILED, 1), second)[0], 1)
+
+    def test_a_total_for_every_test_target(self):
+        """SwiftPM of Xcode 26 runs the targets one by one, also those without the repeated test."""
+        first = log({A: "passed"}) + log({B: "failed"}) + log({C: "passed"})
+        empty = log({}, "Selected")
+        second = empty + log({B: "passed"}, "Selected") + empty
+        self.assertEqual(self.run_script((first, 1), (second, 0))[0], 0)
+        self.assert_not_repeated(first + "Test Suite 'All tests' started at 2026-01-01 00:00:00.000.\n")
+
+    def test_output_of_the_app_before_a_line(self):
+        output = ONE_FAILED.replace("Test Case", "app: textTest Case")
+        self.assertEqual(self.run_script((output, 1), again(B, "passed"))[0], 0)
+
+    def test_failed_build(self):
+        self.assert_not_repeated("/x/a.swift:1:1: error: cannot find 'x' in scope\nerror: fatalError\n")
+
+    def test_crash_in_a_test(self):
+        unfinished = ONE_FAILED.split("Test Suite 'All tests' failed")[0] + "Test Case '-[M.CTests testD]' started.\n"
+        self.assert_not_repeated(unfinished + "error: Exited with unexpected signal code 11\n")
+        self.assert_not_repeated(unfinished)
+
+    def test_crash_after_the_tests(self):
+        self.assert_not_repeated(ONE_FAILED + "error: Process 'xctest' exited with unexpected signal code 6\n")
+
+    def test_failure_outside_a_test(self):
+        self.assert_not_repeated(log({A: "passed"}, outside=1))
+        self.assert_not_repeated(log({A: "passed", B: "failed"}, outside=1))
+
+    def test_failure_of_swift_testing(self):
+        self.assert_not_repeated(ONE_FAILED + "✘ Test run with 1 test in 0 suites failed after 0.001 seconds with 1 issue.\n")
+
+    def test_error_without_failed_tests(self):
+        self.assert_not_repeated(log({A: "passed"}))
+
+    def test_killed_by_a_signal(self):
+        self.assert_not_repeated("", 137)
+
+
+if __name__ == "__main__":
+    unittest.main()

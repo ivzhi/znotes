@@ -29,6 +29,7 @@ build:
 
 test: l10n-check build
 	@python3 -B scripts/test_command.py --quiet
+	@python3 -B scripts/test_retry_tests.py --quiet
 	@$(ENV) swift test --arch arm64
 
 l10n:
