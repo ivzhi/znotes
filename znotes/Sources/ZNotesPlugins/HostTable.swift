@@ -308,11 +308,16 @@ extension PluginRuntime {
         return t
     }()
 
-    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels"]
+    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in
             guard let k = string(key) else { return ZnStatus(ZN_ERR_INVALID_UTF8) }
+            if k.hasPrefix(PluginManifest.hostSettingPrefix) {
+                guard let v = rt.hostSetting(k, for: inst) else { return ZnStatus(ZN_ERR_NOT_FOUND) }
+                guard kind == v.kind else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                return body(v.value)
+            }
             guard let decl = inst.manifest.settings.first(where: { $0.key == k }) else { return ZnStatus(ZN_ERR_NOT_FOUND) }
             guard decl.type == kind || (decl.type == .int && kind == .double) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
             let user = rt.ui?.pluginSettingValue(pluginID: inst.id, key: k)
@@ -326,6 +331,16 @@ extension PluginRuntime {
             }()
             guard let v = typed ?? decl.default else { return ZnStatus(ZN_ERR_NOT_FOUND) }
             return body(v)
+        }
+    }
+
+    /// Keys every plugin may read (capability "host.settings"): what znotes knows and a manifest cannot declare.
+    func hostSetting(_ key: String, for inst: PluginInstance) -> (kind: PluginManifest.Setting.Kind, value: JSONValue)? {
+        switch key {
+        case "host.editor_font_size": return ui.map { (.double, .number($0.pluginEditorFontSize())) }
+        case "host.language": return (.string, .string(russian ? "ru" : "en"))
+        case "host.data_dir": return store.makeDataDirectory(inst.id).map { (.string, .string($0.path)) }
+        default: return nil
         }
     }
 

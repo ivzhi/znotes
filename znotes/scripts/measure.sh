@@ -4,11 +4,15 @@
 #        scripts/measure.sh --with-plugin [runs]   the Rust example (make example-plugin) is installed and enabled;
 #                  also reports the time until enabled plugins are loaded (pluginsReadyMs; they load after the window).
 #        scripts/measure.sh --console [runs]   memory with one open console tab (median of the runs; not a gate).
+#        scripts/measure.sh --markdown off|source [runs]   the built-in Markdown plugin is off, or on with three .md tabs in
+#                  "Source". With BASELINE=<another znotes.app>, runs of both apps alternate and both medians are printed.
 set -eu
 cd "$(dirname "$0")/.."
 CONSOLE=0
 WITH_PLUGIN=0
 if [ "${1:-}" = "--console" ]; then CONSOLE=1; shift; fi
+MARKDOWN=
+if [ "${1:-}" = "--markdown" ]; then MARKDOWN="$2"; shift 2; fi
 if [ "${1:-}" = "--with-plugin" ]; then WITH_PLUGIN=1; shift; fi
 RUNS="${1:-7}"
 APP=build/znotes.app/Contents/MacOS/znotes
@@ -36,6 +40,52 @@ JSON
   grep -h '"footprintMB"' "$TMP"/d*.json | sed -E 's/.*: ([0-9.]+).*/\1/' | sort -n | awk '
     { v[NR] = $1 }
     END { printf "memory with one console tab: median %.1f MB (min %.1f, max %.1f, runs %d)\n", v[int((NR + 1) / 2)], v[1], v[NR], NR }'
+  exit 0
+fi
+
+if [ -n "$MARKDOWN" ]; then
+  case "$MARKDOWN" in
+    off) steps='{"op": "disablePlugin", "name": "dev.znotes.markdown"}' ;;
+    source)
+      steps=
+      for n in 1 2 3; do
+        printf '# File %s\n\nSome *text*.\n' "$n" > "$TMP/$n.md"
+        steps="$steps{\"op\": \"open\", \"path\": \"$TMP/$n.md\"},"
+      done
+      steps="$steps{\"op\": \"wait\", \"ms\": 300}" ;;
+    *) echo "usage: measure.sh --markdown off|source [runs]" >&2; exit 1 ;;
+  esac
+  echo "[$steps, {\"op\": \"quit\"}]" > "$TMP/seed.json"
+  # One support directory for each app: the profile is not new at every launch.
+  for name in znotes baseline; do
+    app="$APP"
+    if [ "$name" = baseline ]; then
+      [ -n "${BASELINE:-}" ] || continue
+      app="$BASELINE/Contents/MacOS/znotes"
+    fi
+    ZNOTES_SUPPORT_DIR="$TMP/$name" ZNOTES_TEST_SCRIPT="$TMP/seed.json" "$app" >/dev/null 2>&1
+  done
+  i=0 # the first round is not counted: macOS checks a new binary then
+  while [ "$i" -le "$RUNS" ]; do
+    for name in znotes baseline; do
+      app="$APP"
+      if [ "$name" = baseline ]; then
+        [ -n "${BASELINE:-}" ] || continue
+        app="$BASELINE/Contents/MacOS/znotes"
+      fi
+      ZNOTES_SUPPORT_DIR="$TMP/$name" ZNOTES_LAUNCH_METRICS="$TMP/m.json" ZNOTES_EXIT_AFTER_METRICS=1 "$app" >/dev/null 2>&1
+      if [ "$i" -gt 0 ]; then cat "$TMP/m.json" >> "$TMP/$name.txt"; fi
+    done
+    i=$((i + 1))
+  done
+  echo "Markdown plugin: $MARKDOWN; $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion), runs: $RUNS"
+  for name in znotes baseline; do
+    [ -f "$TMP/$name.txt" ] || continue
+    for key in launchMs footprintMB; do
+      sed -E "s/.*\"$key\": ([0-9.]+).*/\1/" "$TMP/$name.txt" | sort -n |
+        awk -v n="$name" -v k="$key" '{ v[NR] = $1 } END { printf "%-9s %-12s median %.1f (min %.1f, max %.1f)\n", n, k, v[int((NR + 1) / 2)], v[1], v[NR] }'
+    done
+  done
   exit 0
 fi
 

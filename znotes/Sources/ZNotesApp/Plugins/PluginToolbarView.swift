@@ -54,6 +54,11 @@ final class PluginToolbarView: NSView {
         needsLayout = true
     }
 
+    /// The button of an item (tests).
+    func button(_ id: String) -> NSButton? {
+        zip(items, controls).first { $0.0.id == id }?.1 as? NSButton
+    }
+
     override func layout() {
         super.layout()
         var x: CGFloat = 6
@@ -73,7 +78,10 @@ final class PluginToolbarView: NSView {
 
     @objc private func click(_ sender: NSButton) {
         guard items.indices.contains(sender.tag) else { return }
-        onRun?(items[sender.tag], nil)
+        let item = items[sender.tag]
+        // NSButton flips itself on a click; whether the toggle is on is the plugin's decision (`update`).
+        if item.kind == .toggle { sender.state = item.isOn ? .on : .off }
+        onRun?(item, nil)
     }
 
     @objc private func choose(_ sender: NSPopUpButton) {

@@ -1,0 +1,646 @@
+//! The plugin: tabs, their modes, events of the host.
+
+use crate::modes::{self, Mode, Opening};
+use crate::read;
+use crate::strings::{self, Text};
+use crate::tab::{Fail, Reading, Tab, Waiting};
+use crate::view::{self, Msg, View};
+use crate::worker::{Out, Worker};
+use crate::{links, testing};
+use objc2::rc::Retained;
+use objc2_app_kit::NSView;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use znotes_plugin::*;
+
+/// Web views kept for tabs that are not on the screen now, and those that are. Others are made again when needed.
+const LIVE_PAGES: usize = 4;
+/// Without an answer for so long, the web view is closed.
+const HUNG: Duration = Duration::from_secs(10);
+/// A call whose answer nobody waits for.
+const NO_ANSWER: u64 = 0;
+
+const PANEL_ID: &str = "preview";
+
+thread_local! {
+    /// Plugin instances by handle: what comes through the main queue finds its instance here, or nothing.
+    static APPS: RefCell<HashMap<u64, Weak<RefCell<App>>>> = RefCell::default();
+}
+
+/// Runs `f` in the main queue, on the instance it was made for.
+fn later(host: Host, f: impl FnOnce(&mut App) + Send + 'static) -> bool {
+    host.post_to_main(move |h| {
+        let app = APPS.with_borrow(|a| a.get(&h.raw().1).and_then(Weak::upgrade));
+        if let Some(app) = app {
+            f(&mut app.borrow_mut());
+        }
+    })
+    .is_ok()
+}
+
+pub struct Markdown(Rc<RefCell<App>>);
+
+impl Plugin for Markdown {
+    fn init(host: Host) -> Result<Self> {
+        let app = Rc::new(RefCell::new(App::new(host)?));
+        APPS.with_borrow_mut(|a| a.insert(host.raw().1, Rc::downgrade(&app)));
+        Ok(Markdown(app))
+    }
+
+    fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
+        self.0.borrow_mut().event(event)
+    }
+
+    fn on_command(&mut self, _host: Host, id: &str, doc: Option<Doc>) -> Result<()> {
+        self.0.borrow_mut().command(id, doc)
+    }
+
+    fn deinit(&mut self, host: Host) {
+        APPS.with_borrow_mut(|a| a.remove(&host.raw().1));
+    }
+}
+
+pub struct App {
+    pub host: Host,
+    russian: bool,
+    pub testing: bool,
+    pub last: modes::LastChosen,
+    render_left: bool,
+    font: f64,
+    /// Tabs the user has already seen, with or without the plugin.
+    seen: HashSet<u64>,
+    pub tabs: HashMap<u64, Tab>,
+    pub worker: Worker,
+    ids: u64,
+    /// Tests: links that would have been opened, and how many times a text was read.
+    pub opened: Vec<String>,
+    pub reads: u32,
+    /// Tests: files for the answers of `test-eval`.
+    pub evals: HashMap<u64, String>,
+}
+
+impl App {
+    fn new(host: Host) -> Result<App> {
+        let russian = host.setting_string("host.language").is_ok_and(|l| l == "ru");
+        let data_dir = host.setting_string("host.data_dir").ok().map(Into::into);
+        for (id, title, shortcut) in [
+            ("mode-source", &strings::SOURCE, None),
+            ("mode-split", &strings::SPLIT, None),
+            ("mode-next", &strings::NEXT_MODE, Some("shift+cmd+m")),
+            ("refresh", &strings::REFRESH_PREVIEW, None),
+            ("stop", &strings::STOP_PREVIEW, None),
+            ("focus-render", &strings::GO_TO_PREVIEW, None),
+        ] {
+            host.register_command(&Command { shortcut, ..Command::new(id, title.ru, title.en) })?;
+        }
+        Ok(App {
+            host,
+            russian,
+            testing: std::env::var_os("ZNOTES_TEST_SCRIPT").is_some(),
+            last: modes::LastChosen::load(data_dir),
+            render_left: host.setting_bool("render_left").unwrap_or(false),
+            font: font_size(host),
+            seen: HashSet::new(),
+            tabs: HashMap::new(),
+            worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
+            ids: 0,
+            opened: Vec::new(),
+            reads: 0,
+            evals: HashMap::new(),
+        })
+    }
+
+    fn text(&self) -> impl Fn(&Text) -> &'static str {
+        let russian = self.russian;
+        move |t| if russian { t.ru } else { t.en }
+    }
+
+    pub fn id(&mut self) -> u64 {
+        self.ids += 1;
+        self.ids
+    }
+
+    fn event(&mut self, event: Event<'_>) -> Result<()> {
+        match event {
+            Event::DocAttached(doc) => self.attach(doc)?,
+            Event::DocDetached(doc) => {
+                self.worker.forget(doc.handle());
+                self.tabs.remove(&doc.handle());
+            }
+            Event::ActiveDocChanged(doc) => {
+                if let Some(doc) = doc {
+                    self.seen.insert(doc.handle());
+                    if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
+                        self.decide(doc, false)?;
+                    }
+                    self.measure(doc.handle());
+                    self.set_toolbar(doc.handle())?;
+                }
+                self.look_at_screen();
+            }
+            Event::TextChanged { doc, .. } => self.text_changed(doc)?,
+            Event::PanelVisibility { doc, panel, visible } => {
+                let taken = !visible
+                    && self.tabs.get(&doc.handle()).is_some_and(|t| t.panel == panel && t.mode == Some(Mode::Split))
+                    // Old news when the panel has been shown again since.
+                    && !panel.view().is_some_and(|v| view::on_screen(&v));
+                if taken {
+                    // Closed with the divider, or another plugin needed the place. Not a choice for other tabs.
+                    self.set_mode(doc.handle(), Mode::Source)?;
+                }
+                self.look_at_screen();
+            }
+            Event::PanelResized { .. } => self.look_at_screen(),
+            Event::SettingsChanged { key } => {
+                if key.is_empty() || key == "render_left" {
+                    self.render_left = self.host.setting_bool("render_left").unwrap_or(false);
+                    self.look_at_screen();
+                }
+                if key.is_empty() || key == "host.editor_font_size" {
+                    self.font = font_size(self.host);
+                    let js = self.font_call();
+                    for v in self.tabs.values().filter(|t| t.loaded).filter_map(|t| t.view.as_ref()) {
+                        v.call(NO_ANSWER, &js);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn command(&mut self, id: &str, doc: Option<Doc>) -> Result<()> {
+        if self.testing && id.starts_with("test-") {
+            return testing::command(self, id, doc);
+        }
+        let Some(key) = doc.map(|d| d.handle()).filter(|k| self.tabs.contains_key(k)) else { return Ok(()) };
+        match id {
+            "mode-source" => self.choose(key, Mode::Source),
+            "mode-split" => self.choose(key, Mode::Split),
+            "mode-next" => self.choose(key, self.tabs[&key].mode.unwrap_or(Mode::Source).next()),
+            "refresh" => {
+                self.refresh(key);
+                Ok(())
+            }
+            "stop" => {
+                self.stop(key);
+                Ok(())
+            }
+            "focus-render" => {
+                if let Some(v) = &self.tabs[&key].view {
+                    v.focus_page();
+                }
+                Ok(())
+            }
+            _ => Err(Error::NOT_FOUND),
+        }
+    }
+
+    // ---- Modes ---------------------------------------------------------------------------------------------
+
+    /// Nothing here reads the text or even its length: the tab may not have been read from the disk yet.
+    fn attach(&mut self, doc: Doc) -> Result<()> {
+        let title = self.text()(&strings::PREVIEW);
+        let edge = if self.render_left { Edge::Left } else { Edge::Right };
+        // Shown at once if the session remembers it.
+        let panel = doc.create_panel(&PanelDesc::split(PANEL_ID, title).edge(edge))?;
+        let mut tab = Tab::new(doc, panel);
+        let was_active = self.seen.contains(&doc.handle());
+        if !was_active {
+            let saved = modes::decode(&doc.state()?);
+            tab.mode = saved.or((self.last.mode == Mode::Source).then_some(Mode::Source));
+        }
+        let mode = tab.mode;
+        self.tabs.insert(doc.handle(), tab);
+        match mode {
+            None if was_active => self.decide(doc, true),
+            None => {
+                panel.set_visible(false)?;
+                self.set_toolbar(doc.handle())
+            }
+            Some(m) => self.set_mode(doc.handle(), m),
+        }
+    }
+
+    /// The tab is read from the disk by now: its name and length are known.
+    fn decide(&mut self, doc: Doc, was_active: bool) -> Result<()> {
+        let info = doc.info()?;
+        let mode = modes::opening_mode(Opening {
+            was_active,
+            markdown_name: modes::is_markdown(info.path.as_deref()),
+            saved: modes::decode(&doc.state()?),
+            big: info.length > modes::BIG,
+            last_chosen: self.last.mode,
+        });
+        self.set_mode(doc.handle(), mode)
+    }
+
+    /// The user's choice: files opened later start with it.
+    fn choose(&mut self, key: u64, mode: Mode) -> Result<()> {
+        if self.last.mode != mode {
+            if let Err(e) = self.last.set(mode) {
+                self.host.log(LogLevel::Warn, &format!("the last mode is not saved: {e}"));
+            }
+        }
+        if self.tabs[&key].mode == Some(mode) {
+            return Ok(());
+        }
+        self.set_mode(key, mode)
+    }
+
+    fn set_mode(&mut self, key: u64, mode: Mode) -> Result<()> {
+        let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
+        let (doc, panel) = (tab.doc, tab.panel);
+        tab.mode = Some(mode);
+        doc.set_state(&modes::encode(mode))?;
+        // The text gets another width. The host keeps its first line; the caret's line is better if it is in sight.
+        let in_sight = |at: u32| doc.visible_range().is_ok_and(|v| v.start <= at && at <= v.end());
+        let caret = || doc.selection().ok().and_then(|s| s.ranges.last().map(Range16::end));
+        let caret = if self.seen.contains(&key) { caret().filter(|c| in_sight(*c)) } else { None };
+        panel.set_visible(mode == Mode::Split)?;
+        if let Some(c) = caret.filter(|c| !in_sight(*c)) {
+            doc.scroll_to(c, true)?;
+        }
+        self.set_toolbar(key)?;
+        self.look_at_screen();
+        Ok(())
+    }
+
+    fn set_toolbar(&mut self, key: u64) -> Result<()> {
+        let text = self.text();
+        let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
+        let now = (tab.mode.unwrap_or(Mode::Source), tab.big);
+        if tab.toolbar == Some(now) {
+            return Ok(());
+        }
+        tab.toolbar = Some(now);
+        let mut items = vec![
+            ToolbarItem::toggle("source", text(&strings::SOURCE), "mode-source", now.0 == Mode::Source),
+            ToolbarItem::toggle("split", text(&strings::SPLIT), "mode-split", now.0 == Mode::Split),
+        ];
+        if tab.big {
+            items.push(ToolbarItem { disabled: true, ..ToolbarItem::button("big", text(&strings::BIG_SHORT), "") });
+        }
+        self.host.set_toolbar(Some(tab.doc), &items)
+    }
+
+    fn text_changed(&mut self, doc: Doc) -> Result<()> {
+        let key = doc.handle();
+        self.measure(key);
+        let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
+        tab.stale = true;
+        if tab.on_screen && !tab.big {
+            self.worker.touch(key);
+        }
+        self.set_toolbar(key)
+    }
+
+    /// Is the document big? Only for tabs that are read already.
+    fn measure(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let big = tab.doc.info().is_ok_and(|i| i.length > modes::BIG);
+        if tab.big != big {
+            tab.big = big;
+            self.set_strip(key);
+        }
+    }
+
+    // ---- The panel -----------------------------------------------------------------------------------------
+
+    fn container(&self, key: u64) -> Option<Retained<NSView>> {
+        let tab = self.tabs.get(&key)?;
+        (tab.mode == Some(Mode::Split)).then(|| tab.panel.view()).flatten().filter(|c| view::on_screen(c))
+    }
+
+    /// Something may have come to the screen or left it. A switch between windows sends no event of its own, so all
+    /// tabs are looked at.
+    fn look_at_screen(&mut self) {
+        for key in self.tabs.keys().copied().collect::<Vec<_>>() {
+            let container = self.container(key);
+            let id = self.id();
+            let Some(tab) = self.tabs.get_mut(&key) else { continue };
+            let came = container.is_some() && !tab.on_screen;
+            tab.on_screen = container.is_some();
+            match container {
+                None => {
+                    if let Some(w) = &mut tab.waiting {
+                        w.hidden = true;
+                    }
+                }
+                Some(c) => {
+                    let c = self.fix_edge(key, &c).unwrap_or(c);
+                    if came {
+                        self.came(key, &c, id);
+                    }
+                }
+            }
+        }
+        self.drop_old_pages();
+    }
+
+    fn came(&mut self, key: u64, container: &NSView, shown: u64) {
+        let text = self.text();
+        let (host, emit) = (self.host, self.emit(key, 0));
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        tab.shown = shown;
+        if tab.view.is_none() {
+            tab.view = View::new(host, container, text, emit);
+        }
+        self.measure(key);
+        if let Err(e) = self.set_toolbar(key) {
+            self.host.log(LogLevel::Warn, &format!("no buttons: {e}"));
+        }
+        let tab = &self.tabs[&key];
+        if tab.stale && !tab.big && tab.fail.is_none() {
+            self.update(key);
+        }
+        self.set_strip(key);
+    }
+
+    /// The side is fixed when a panel is made: after a change of the setting the panel is replaced.
+    fn fix_edge(&mut self, key: u64, container: &NSView) -> Option<Retained<NSView>> {
+        let (left, width, whole) = view::geometry(container)?;
+        if left == self.render_left {
+            return None;
+        }
+        let title = self.text()(&strings::PREVIEW);
+        let tab = self.tabs.get_mut(&key)?;
+        // `destroy` forgets the width. Half stays "half", also when the window changes its size.
+        let size = if (width - whole / 2.0).abs() < 4.0 { 0.0 } else { width };
+        let edge = if self.render_left { Edge::Left } else { Edge::Right };
+        tab.panel.destroy().ok()?;
+        match tab.doc.create_panel(&PanelDesc::split(PANEL_ID, title).edge(edge).size(size)) {
+            Ok(p) => tab.panel = p,
+            Err(e) => {
+                self.host.log(LogLevel::Error, &format!("the panel was not made again: {e}"));
+                return None;
+            }
+        }
+        let new = tab.panel.view()?;
+        if let Some(v) = &tab.view {
+            v.move_to(&new);
+        }
+        let _ = tab.panel.set_visible(true);
+        Some(new)
+    }
+
+    fn drop_old_pages(&mut self) {
+        let mut pages: Vec<(bool, u64, u64)> = self
+            .tabs
+            .iter()
+            .filter(|(_, t)| t.view.as_ref().is_some_and(View::has_web))
+            .map(|(k, t)| (t.on_screen, t.shown, *k))
+            .collect();
+        pages.sort_unstable_by(|a, b| b.cmp(a));
+        for (on_screen, _, key) in pages.into_iter().skip(LIVE_PAGES) {
+            if let (false, Some(tab)) = (on_screen, self.tabs.get_mut(&key)) {
+                tab.close_page();
+                tab.view = None;
+            }
+        }
+    }
+
+    pub fn set_strip(&mut self, key: u64) {
+        let text = self.text();
+        if let Some(tab) = self.tabs.get_mut(&key) {
+            let strip = tab.strip(text);
+            if let Some(v) = &mut tab.view {
+                v.set_strip(strip);
+            }
+        }
+    }
+
+    // ---- The page ------------------------------------------------------------------------------------------
+
+    fn font_call(&self) -> String {
+        format!("zn.font({})", self.font)
+    }
+
+    fn emit(&self, key: u64, generation: u64) -> view::Emit {
+        let host = self.host;
+        Rc::new(move |msg| {
+            later(host, move |a| a.view_says(key, generation, msg));
+        })
+    }
+
+    pub fn refresh(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
+        tab.fail = None;
+        self.update(key);
+        self.set_strip(key);
+    }
+
+    pub fn stop(&mut self, key: u64) {
+        if let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.busy() && t.fail.is_none()) {
+            tab.stop();
+            self.set_strip(key);
+        }
+    }
+
+    /// Brings the page up to date with the text.
+    fn update(&mut self, key: u64) {
+        let id = self.id();
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
+        if tab.job != 0 {
+            tab.again = true;
+            return;
+        }
+        if !tab.view.as_ref().is_some_and(View::has_web) {
+            self.open_page(key);
+        }
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        tab.job = id;
+        tab.stale = false;
+        tab.started = Instant::now();
+        tab.reading = None;
+        self.reads += 1;
+        self.read(key, id);
+    }
+
+    fn open_page(&mut self, key: u64) {
+        let title = self.text()(&strings::PREVIEW);
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        tab.close_page();
+        let emit = self.emit(key, self.tabs[&key].generation);
+        let id = self.id();
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        if let Some(v) = &mut tab.view {
+            v.open_page(title, emit);
+            tab.waiting = Some(Waiting { id, hidden: false });
+            self.worker.call_later(key, id, HUNG);
+        }
+        self.drop_old_pages();
+    }
+
+    /// One chunk of the text; the next one in another turn of the main loop.
+    fn read(&mut self, key: u64, job: u64) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.job == job) else { return };
+        let doc = tab.doc;
+        let mut step = || -> Result<Option<String>> {
+            let info = doc.info()?;
+            let r = match &mut tab.reading {
+                Some(r) if r.rev == info.rev => r,
+                other => other.insert(Reading { rev: info.rev, total: info.length, at: 0, text: String::new() }),
+            };
+            let size = read::CHUNK.min(read::LIMIT.saturating_sub(r.at));
+            let (text, at) = read::chunk(r.at, size, r.total, |range| doc.text_range(range))?;
+            r.at = at;
+            r.text += &text;
+            tab.cut = r.at >= read::LIMIT && r.at < r.total;
+            Ok((r.at >= r.total || tab.cut).then(|| std::mem::take(&mut r.text)))
+        };
+        match step() {
+            Ok(None) => {
+                later(self.host, move |a| a.read(key, job));
+            }
+            Ok(Some(text)) => {
+                tab.reading = None;
+                self.worker.parse(key, job, text);
+            }
+            Err(e) => {
+                tab.stop();
+                self.host.log(LogLevel::Warn, &format!("the text cannot be read: {e}"));
+            }
+        }
+    }
+
+    fn worker_says(&mut self, out: Out) {
+        match out {
+            Out::Due(key) => {
+                if self.tabs.get(&key).is_some_and(|t| t.stale && !t.big && may_retry(t.fail)) {
+                    self.update(key);
+                }
+            }
+            Out::Rendered { key, job, sections } => {
+                let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.job == job) else { return };
+                tab.job = 0;
+                match sections {
+                    Some(s) => {
+                        tab.fail = None;
+                        let js = tab.show(s);
+                        self.send(key, js);
+                    }
+                    None => tab.fail = Some(Fail::Parser),
+                }
+                if self.tabs.get_mut(&key).is_some_and(|t| std::mem::take(&mut t.again)) {
+                    self.update(key);
+                }
+                self.set_strip(key);
+            }
+            Out::Later { key, tag } => {
+                let Some(tab) = self.tabs.get_mut(&key) else { return };
+                let on_screen = tab.on_screen;
+                let Some(w) = tab.waiting.as_mut().filter(|w| w.id == tag) else { return };
+                if on_screen && !w.hidden {
+                    self.lost_page(key, Fail::Hung);
+                } else {
+                    w.hidden = !on_screen;
+                    self.worker.call_later(key, tag, HUNG);
+                }
+            }
+        }
+    }
+
+    /// Sends a portion and starts the watch.
+    pub fn send(&mut self, key: u64, js: Option<String>) {
+        let id = self.id();
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let (Some(js), Some(v)) = (js, &tab.view) else {
+            self.page_ready(key);
+            return;
+        };
+        v.call(id, &js);
+        tab.waiting = Some(Waiting { id, hidden: !tab.on_screen });
+        self.worker.call_later(key, id, HUNG);
+    }
+
+    /// There is something to see, even if it is an empty document.
+    fn page_ready(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.loaded && t.waiting.is_none() && t.job == 0) else {
+            return;
+        };
+        if let Some(v) = &tab.view {
+            v.show_page();
+        }
+    }
+
+    fn lost_page(&mut self, key: u64, fail: Fail) {
+        if let Some(tab) = self.tabs.get_mut(&key) {
+            tab.close_page();
+            tab.fail = Some(fail);
+            self.set_strip(key);
+        }
+    }
+
+    fn view_says(&mut self, key: u64, generation: u64, msg: Msg) {
+        match msg {
+            Msg::Refresh => return self.refresh(key),
+            Msg::Stop => return self.stop(key),
+            _ => {}
+        }
+        let font = self.font_call();
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.generation == generation) else { return };
+        match msg {
+            Msg::Loaded => {
+                tab.loaded = true;
+                tab.waiting = None;
+                if let Some(v) = &tab.view {
+                    v.call(NO_ANSWER, &font);
+                }
+                let js = tab.next_call();
+                self.send(key, js);
+            }
+            Msg::Dead => self.lost_page(key, Fail::Crashed),
+            Msg::Returned { call, result } => {
+                if tab.waiting.as_ref().is_none_or(|w| w.id != call) {
+                    if let Some(file) = self.evals.remove(&call) {
+                        let _ = testing::write(&file, &result.unwrap_or_else(|e| format!("error: {e}")));
+                    }
+                    return;
+                }
+                if let Err(e) = result {
+                    self.host.log(LogLevel::Error, &format!("the preview failed: {e}"));
+                    return self.lost_page(key, Fail::Crashed);
+                }
+                tab.answered();
+                let go = tab.restore_call();
+                if let Some(v) = &tab.view {
+                    if let Some(js) = go {
+                        v.call(NO_ANSWER, &js);
+                    }
+                    v.show_page();
+                }
+                let js = tab.next_call();
+                self.send(key, js);
+                self.set_strip(key);
+            }
+            Msg::Script(m) => match m.split_once(' ') {
+                Some(("scroll", place)) => tab.scrolled(place),
+                Some(("link", href)) => match links::action(href) {
+                    links::Action::Open(url) if self.testing => self.opened.push(url),
+                    links::Action::Open(url) => view::open_link(&url),
+                    links::Action::Nothing => {}
+                },
+                _ if m == "escape" => {
+                    if let Some(c) = self.container(key) {
+                        view::focus_text(&c);
+                    }
+                }
+                _ => {}
+            },
+            Msg::Refresh | Msg::Stop => {}
+        }
+    }
+}
+
+/// After a crash or a hang only the button starts the page again: the text that caused it is still there.
+fn may_retry(fail: Option<Fail>) -> bool {
+    matches!(fail, None | Some(Fail::Parser))
+}
+
+fn font_size(host: Host) -> f64 {
+    host.setting_double("host.editor_font_size").ok().filter(|s| (1.0..1000.0).contains(s)).unwrap_or(13.0)
+}

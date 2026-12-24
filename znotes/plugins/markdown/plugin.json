@@ -1,0 +1,22 @@
+{
+  "id": "dev.znotes.markdown",
+  "name": "Markdown",
+  "version": "0.1.0",
+  "api_version": 1,
+  "library": "libznotes_markdown.dylib",
+  "description": {
+    "ru": "Готовый вид документа рядом с исходником: CommonMark и GFM.",
+    "en": "The rendered document next to its source: CommonMark and GFM."
+  },
+  "authors": ["znotes"],
+  "permissions": ["editor.read", "ui"],
+  "activation": { "extensions": ["md", "markdown"] },
+  "settings": [
+    {
+      "key": "render_left",
+      "type": "bool",
+      "default": false,
+      "title": { "ru": "Рендер слева от исходника", "en": "Preview on the left of the source" }
+    }
+  ]
+}

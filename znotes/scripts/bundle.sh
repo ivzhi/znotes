@@ -1,10 +1,13 @@
 #!/bin/sh
-# Builds znotes.app (arm64, release) into build/. Usage: scripts/bundle.sh [debug|release]
+# Builds znotes.app (arm64, release) with the built-in plugins into build/. Usage: scripts/bundle.sh [debug|release]
+# Needs cargo: the Markdown plugin is written in Rust.
 set -eu
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
 . scripts/env.sh
 
+# First: without cargo it stops here, not after the long build.
+plugins/markdown/build.sh
 swift build -c "$CONFIG" --arch arm64 --product znotes
 BIN="$(swift build -c "$CONFIG" --arch arm64 --show-bin-path)/znotes"
 
@@ -16,7 +19,19 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp bin/znotes "$APP/Contents/Resources/bin/znotes"
 if [ "$CONFIG" = release ]; then strip -rSTx "$APP/Contents/MacOS/znotes" 2>/dev/null || strip -x "$APP/Contents/MacOS/znotes"; fi
+# Built-in plugins. Not in Contents/PlugIns: codesign takes every folder there for a bundle and refuses to sign the app.
+# Their libraries are signed by their build scripts, before the app that seals them.
+mkdir -p "$APP/Contents/Resources/Plugins"
+cp -R plugins/markdown/dist/dev.znotes.markdown "$APP/Contents/Resources/Plugins/"
+cp THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 # Ad-hoc signature so the app runs locally; notarized signing comes with the DMG stage.
 # Hardened runtime (ready for notarization) + disable-library-validation: plugins are signed by their authors.
 codesign --force --options runtime --entitlements Resources/znotes.entitlements --sign - "$APP" >/dev/null
+codesign --verify --deep --strict "$APP"
+# The promise of README: the app stays small.
+SIZE_KB=$(du -sk "$APP" | cut -f1)
+if [ "$CONFIG" = release ] && [ "$SIZE_KB" -gt 15360 ]; then
+  echo "bundle.sh: $APP takes $SIZE_KB KB, the limit is 15 MB" >&2
+  exit 1
+fi
 echo "built $APP ($(du -sh "$APP" | cut -f1))"
