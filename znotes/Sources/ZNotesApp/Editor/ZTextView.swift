@@ -34,6 +34,21 @@ final class ZTextView: NSTextView {
 
     var viewportWidth: CGFloat = 0
 
+    /// Width of the text area on screen. The clip view reaches under the line numbers, which cover its left inset.
+    var visibleWidth: CGFloat {
+        guard let clip = enclosingScrollView?.contentView else { return frame.width }
+        return clip.bounds.width - clip.contentInsets.left - clip.contentInsets.right
+    }
+
+    /// The text or its font changed: an unwrapped view may now be wider than its longest line needs.
+    func contentWidthChanged() {
+        guard isHorizontallyResizable else { return }
+        widthMayShrink = true
+        needsLayout = true
+    }
+
+    private var widthMayShrink = false
+
     /// The visible text was laid out: its lines may have moved although the scroll position is the same.
     var onLayout: (() -> Void)?
 
@@ -44,10 +59,34 @@ final class ZTextView: NSTextView {
     }
 
     func updateViewportWidth() {
-        guard isHorizontallyResizable, let manager = textLayoutManager,
-            let viewport = manager.textViewportLayoutController.viewportRange
-        else { return }
-        // Only inspect fragments TextKit already laid out for this viewport.
+        guard isHorizontallyResizable, let manager = textLayoutManager else { return }
+        // Right after an edit the viewport still holds the old lines.
+        let edited = widthMayShrink
+        widthMayShrink = false
+        if edited { manager.textViewportLayoutController.layoutViewport() }
+        guard var required = viewportTextWidth() else { return }
+        let available = visibleWidth
+        // Grow in small steps so typing into the widest line does not resize the view per key.
+        func steps(_ width: CGFloat) -> CGFloat { width > available ? ceil(width / 64) * 64 : 0 }
+        // TextKit's usage bounds keep the width of a line after it was shortened or deleted; only a new layout forgets
+        // it. Done after edits only: while scrolling, the widest known line changes and the text would jump.
+        if edited, usedWidth(manager) > max(available, steps(required)) {
+            manager.invalidateLayout(for: manager.documentRange)
+            manager.textViewportLayoutController.layoutViewport()
+            required = viewportTextWidth() ?? required
+        }
+        viewportWidth = steps(required)
+        var width = max(frame.width, viewportWidth)
+        if edited { width = max(available, viewportWidth, usedWidth(manager)) }
+        if width != frame.width {
+            super.setFrameSize(NSSize(width: width, height: frame.height))
+        }
+    }
+
+    /// Width the lines on the screen need. Only inspects fragments TextKit already laid out for this viewport.
+    private func viewportTextWidth() -> CGFloat? {
+        guard let manager = textLayoutManager, let viewport = manager.textViewportLayoutController.viewportRange
+        else { return nil }
         var right: CGFloat = 0
         manager.enumerateTextLayoutFragments(from: viewport.location) { fragment in
             guard fragment.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending else {
@@ -56,13 +95,12 @@ final class ZTextView: NSTextView {
             right = max(right, fragment.layoutFragmentFrame.maxX)
             return true
         }
-        // Grow in small steps so typing into the widest line does not resize the view per key.
-        let required = textContainerInset.width + right + lineEndingMargin
-        let available = enclosingScrollView?.contentSize.width ?? frame.width
-        viewportWidth = required > available ? ceil(required / 64) * 64 : 0
-        if viewportWidth > frame.width {
-            super.setFrameSize(NSSize(width: viewportWidth, height: frame.height))
-        }
+        return textContainerInset.width + right + lineEndingMargin
+    }
+
+    /// Width of the widest line TextKit knows about.
+    private func usedWidth(_ manager: NSTextLayoutManager) -> CGFloat {
+        ceil(manager.usageBoundsForTextContainer.maxX + textContainerInset.width + lineEndingMargin)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
