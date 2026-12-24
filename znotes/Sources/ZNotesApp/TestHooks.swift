@@ -14,6 +14,10 @@ import ZNotesPlugins
 ///   `window-grow` (size: points added to the height of the window),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+/// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
+///   answers in this process, for scripts/check-bundle-language.sh).
+/// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
+///   script is not run again.
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
 enum TestHooks {
@@ -310,6 +314,28 @@ enum TestHooks {
         case "pluginState":
             if let p = step.path { writePluginState(app, wc, to: p) }
             next(0)
+        case "language":
+            if let n = step.name {
+                app.showSettings(nil)
+                if let popUp = app.settingsWindow?.languagePopUp,
+                   let i = popUp.itemArray.firstIndex(where: { $0.representedObject as? String == n }) {
+                    popUp.selectItem(at: i)
+                    popUp.sendAction(popUp.action, to: popUp.target)
+                }
+            }
+            next(0.05)
+        case "system-texts":
+            if let p = step.path {
+                let missing = URL(fileURLWithPath: "/nonexistent/file")
+                var texts: [String: Any] = ["language": L10n.language.code, "applied": InterfaceLanguage.applied,
+                                            "open": NSOpenPanel().prompt ?? "", "save": NSSavePanel().prompt ?? "",
+                                            "undo": UndoManager().undoMenuItemTitle]
+                do { _ = try Data(contentsOf: missing) } catch { texts["error"] = error.localizedDescription }
+                if let data = try? JSONSerialization.data(withJSONObject: texts, options: [.prettyPrinted, .sortedKeys]) {
+                    FileManager.default.createFile(atPath: p, contents: data)
+                }
+            }
+            next(0)
         case "quit":
             NSApp.terminate(nil)
             next(0.2) // reached only when quitting was cancelled (e.g. the running-process confirmation)
@@ -598,6 +624,7 @@ enum TestHooks {
                             "panel": wc.panelDump()])
         }
         var json: [String: Any] = ["windows": windows, "alerts": Alerts.shown, "alive": true,
+                                   "language": L10n.language.code, "languageSetting": app.settings.language,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }
         MainLatency.write(to: &json)

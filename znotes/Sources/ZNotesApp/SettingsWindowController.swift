@@ -41,10 +41,11 @@ final class SettingsPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
-/// "Settings…" (⌘,): the two fonts and their size. Every change is written to settings.json first and applied only
+/// "Settings…" (⌘,): the language, the two fonts and their size. Every change is written to settings.json first and applied only
 /// when the write succeeded; the rest of the settings is edited in the file.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private unowned let app: AppController
+    let languagePopUp = NSPopUpButton()
     let textFontPopUp = NSPopUpButton()
     let monoFontPopUp = NSPopUpButton()
     let sizeField = NSTextField()
@@ -78,16 +79,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             l.alignment = .right
             return l
         }
+        let languageTitle = L("Язык", "Language")
         let textTitle = L("Основной шрифт", "Main font")
         let monoTitle = L("Моноширинный шрифт", "Monospaced font")
         let sizeTitle = L("Размер", "Size")
+        languagePopUp.setAccessibilityLabel(languageTitle)
         textFontPopUp.setAccessibilityLabel(textTitle)
         monoFontPopUp.setAccessibilityLabel(monoTitle)
         sizeField.setAccessibilityLabel(sizeTitle)
         sizeStepper.setAccessibilityLabel(sizeTitle)
-        for popUp in [textFontPopUp, monoFontPopUp] {
+        for popUp in [languagePopUp, textFontPopUp, monoFontPopUp] {
             popUp.target = self
-            popUp.action = #selector(fontChosen(_:))
+            popUp.action = popUp === languagePopUp ? #selector(languageChosen(_:)) : #selector(fontChosen(_:))
             popUp.widthAnchor.constraint(equalToConstant: 250).isActive = true
         }
         sizeField.alignment = .right
@@ -114,6 +117,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         let size = NSStackView(views: [sizeField, sizeStepper])
         size.spacing = 4
         let grid = NSGridView(views: [
+            [label(languageTitle), languagePopUp],
             [label(textTitle), textFontPopUp],
             [NSGridCell.emptyContentView, textFontWarning],
             [label(monoTitle), monoFontPopUp],
@@ -124,9 +128,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         grid.rowSpacing = 8
         grid.columnSpacing = 10
         grid.column(at: 0).xPlacement = .trailing
-        for row in [0, 2] { grid.row(at: row).rowAlignment = .firstBaseline }
-        grid.row(at: 4).yPlacement = .center
-        grid.row(at: 5).topPadding = 12
+        for row in [0, 1, 3] { grid.row(at: row).rowAlignment = .firstBaseline }
+        grid.row(at: 5).yPlacement = .center
+        grid.row(at: 6).topPadding = 12
         grid.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(grid)
@@ -142,6 +146,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     /// Brings the controls to the settings in effect (also after the file was edited or a write failed).
     func sync() {
         let s = app.settings
+        fillLanguages(current: s.language)
         fill(textFontPopUp, textFonts, current: s.textFontName, system: L("Системный", "System", context: "font"), warning: textFontWarning)
         fill(monoFontPopUp, monoFonts, current: s.fontName, system: L("Системный моноширинный", "System Monospaced"),
              warning: monoFontWarning)
@@ -149,6 +154,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         sizeStepper.doubleValue = s.fontSize
         window?.contentView?.layoutSubtreeIfNeeded()
         if let size = window?.contentView?.fittingSize { window?.setContentSize(size) }
+    }
+
+    /// Each language is written in itself. A chosen language that znotes does not have stays in the list, marked.
+    private func fillLanguages(current: String) {
+        var choices = [(value: InterfaceLanguage.system, title: L("Как в системе", "Same as System"))]
+        choices += InterfaceLanguage.available.map { ($0.code, InterfaceLanguage.ownName($0)) }
+        var selected = 0
+        if let tag = LanguageTag(current) {
+            if let i = choices.firstIndex(where: { $0.value == tag.code }) {
+                selected = i
+            } else {
+                let name = InterfaceLanguage.ownName(tag)
+                selected = choices.count
+                choices.append((current, L("\(name) (недоступен)", "\(name) (not available)", note: "A language")))
+            }
+        }
+        languagePopUp.removeAllItems()
+        for choice in choices {
+            let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
+            item.representedObject = choice.value
+            languagePopUp.menu?.addItem(item)
+        }
+        languagePopUp.selectItem(at: selected)
     }
 
     private func fill(_ popUp: NSPopUpButton, _ fonts: [FontChoice], current: String?, system: String, warning: NSTextField) {
@@ -187,7 +215,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private static func format(_ size: Double) -> String {
         // The file may hold any number: `Int(size)` would trap on a huge one.
-        Int(exactly: size).map(String.init) ?? String(size)
+        Int(exactly: size).map(String.init)
+            ?? String(size).replacingOccurrences(of: ".", with: L10n.locale.decimalSeparator ?? ".")
+    }
+
+    @objc private func languageChosen(_ sender: NSPopUpButton) {
+        guard let value = sender.selectedItem?.representedObject as? String, value != app.settings.language else { return }
+        app.setLanguage(value)
     }
 
     @objc private func fontChosen(_ sender: NSPopUpButton) {
@@ -198,9 +232,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func sizeTyped(_ sender: NSTextField) {
-        let text = sender.stringValue.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        let text = sender.stringValue.trimmingCharacters(in: .whitespaces)
         // Unchanged text is not a choice: a size out of range in a hand-edited file stays as written.
-        guard text != Self.format(app.settings.fontSize), let size = Double(text), size.isFinite else { sync(); return }
+        guard text != Self.format(app.settings.fontSize), let size = Double(text.replacingOccurrences(of: ",", with: ".")), size.isFinite else { sync(); return }
         app.setBaseFontSize(size)
         sync()
     }

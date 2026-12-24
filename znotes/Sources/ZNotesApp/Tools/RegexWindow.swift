@@ -280,7 +280,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
     private static func number(_ n: Int) -> String {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        f.locale = Locale(identifier: L10n.language == .russian ? "ru_RU" : "en_US")
+        f.locale = L10n.locale
         return f.string(from: NSNumber(value: n)) ?? "\(n)"
     }
 

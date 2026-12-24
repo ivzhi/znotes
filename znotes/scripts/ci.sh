@@ -23,6 +23,8 @@ codesign --verify build/znotes.app
 scripts/check-bundle-plugin.sh
 # The built-in Markdown plugin in the same signed app: the web view works, a local image is shown.
 scripts/check-bundle-markdown.sh
+# Texts of macOS in the signed app follow the language chosen in znotes, not the one of macOS.
+scripts/check-bundle-language.sh
 # Informational: launch time and memory of the release build (not a gate; CI runners are noisy).
 scripts/measure.sh 5 || true
 scripts/measure.sh --with-plugin 5 || true
