@@ -273,9 +273,9 @@ final class StatusBarView: NSView {
     }
 
     func update(line: Int, column: Int, selected: Int, document: Document?) {
-        var s = L("Стр \(line), кол \(column)", "Ln \(line), Col \(column)")
-        if selected > 0 { s += L("  (выделено \(selected))", "  (\(selected) selected)") }
-        position.stringValue = s
+        position.stringValue = selected > 0
+            ? L("Стр \(line), кол \(column)  (выделено \(selected))", "Ln \(line), Col \(column)  (\(selected) selected)")
+            : L("Стр \(line), кол \(column)", "Ln \(line), Col \(column)")
         guard let doc = document else { return }
         let enc = doc.encoding.displayName + (doc.hasBOM && doc.encoding.bom != nil ? " BOM" : "")
         setPullDownTitle(encodingButton, enc, menu: encodingMenu())

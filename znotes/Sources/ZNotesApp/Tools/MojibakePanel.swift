@@ -266,10 +266,13 @@ extension UnencodableCharacter {
     /// «Символа «и» (U+0438) нет в Windows-1252: строка 1, столбец 6.»
     func message(for encoding: TextEncoding) -> String {
         let code = String(format: "U+%04X", scalar.value)
-        let shown = scalar.properties.generalCategory == .control || scalar.properties.isWhitespace ? code : "«\(scalar)» (\(code))"
-        let shownEn = scalar.properties.generalCategory == .control || scalar.properties.isWhitespace ? code : "“\(scalar)” (\(code))"
+        if scalar.properties.generalCategory == .control || scalar.properties.isWhitespace {
+            return L(
+                "Символа \(code) нет в \(encoding.displayName): строка \(line), столбец \(column).",
+                "\(code) is not in \(encoding.displayName): line \(line), column \(column).")
+        }
         return L(
-            "Символа \(shown) нет в \(encoding.displayName): строка \(line), столбец \(column).",
-            "\(shownEn) is not in \(encoding.displayName): line \(line), column \(column).")
+            "Символа «\(scalar)» (\(code)) нет в \(encoding.displayName): строка \(line), столбец \(column).",
+            "“\(scalar)” (\(code)) is not in \(encoding.displayName): line \(line), column \(column).")
     }
 }

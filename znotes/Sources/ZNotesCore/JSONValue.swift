@@ -113,11 +113,12 @@ public enum SettingsFile {
         } catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoSuchFileError {
             return .object([:])
         } catch {
-            throw UpdateError.notParsable("cannot read settings.json: \(error.localizedDescription)")
+            throw UpdateError.notParsable(L("Не удалось прочитать settings.json: \(error.localizedDescription)",
+                                            "Cannot read settings.json: \(error.localizedDescription)"))
         }
         if data.isEmpty { return .object([:]) }
         guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: data), case .object = decoded else {
-            throw UpdateError.notParsable("settings.json is not a valid JSON object")
+            throw UpdateError.notParsable(L("В settings.json должен быть корректный объект JSON", "settings.json is not a valid JSON object"))
         }
         return decoded
     }

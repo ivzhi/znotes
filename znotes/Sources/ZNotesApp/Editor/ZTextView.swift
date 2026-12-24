@@ -418,7 +418,7 @@ final class ZTextView: NSTextView {
         let edits = autoIndent.convertLeadingBlanks(to: target, unitWidth: unitWidth)
         guard !edits.isEmpty else { return false }
         collapseMultiSelection()
-        return apply(edits, actionName: L("Отступы", "Indentation"))
+        return apply(edits, actionName: L("Отступы", "Indentation", context: "undo"))
     }
 
     override func deleteBackward(_ sender: Any?) {
@@ -512,7 +512,7 @@ final class ZTextView: NSTextView {
         guard let s = pb.string(forType: .string) else { return }
         let clip = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         if let b = block {
-            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste"))
+            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste", context: "undo"))
             return
         }
         if !extraRanges.isEmpty {
@@ -530,9 +530,9 @@ final class ZTextView: NSTextView {
                     carets.append(r.location + shift + n)
                     shift += n - r.length
                 }
-                applyCarets((edits, carets), actionName: L("Вставка", "Paste"))
+                applyCarets((edits, carets), actionName: L("Вставка", "Paste", context: "undo"))
             } else {
-                applyCarets(MultiCursor.type(clip, ranges: ranges), actionName: L("Вставка", "Paste"))
+                applyCarets(MultiCursor.type(clip, ranges: ranges), actionName: L("Вставка", "Paste", context: "undo"))
             }
             return
         }
@@ -540,7 +540,7 @@ final class ZTextView: NSTextView {
         if pb.types?.contains(.znotesBlock) == true, clip.contains("\n"), selectedRange().length == 0 {
             let lc = lineColumn(of: selectedRange().location)
             let b = BlockSelection(lines: lc.line...lc.line, column: lc.column)
-            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste"))
+            applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste", context: "undo"))
             collapseMultiSelection()
             return
         }
@@ -684,13 +684,13 @@ final class ZTextView: NSTextView {
     @objc func moveLineDown(_ sender: Any?) { applyLineOp(lineOps.moveDown(selectedRange()), L("Переместить строку", "Move Line")) }
 
     @objc func indentLines(_ sender: Any?) {
-        applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent"))
+        applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent", context: "undo"))
     }
 
     @objc func outdentLines(_ sender: Any?) {
         let r = lineOps.outdent(selectedRange(), tabWidth: options.indent.levelWidth(tabWidth: options.tabWidth))
         if r.edit.replacement == text.substring(with: r.edit.range) { return }
-        applyLineOp(r, L("Отступ", "Outdent"))
+        applyLineOp(r, L("Отступ", "Outdent", context: "undo"))
     }
 
     private func changeCase(_ mode: CaseChange) {

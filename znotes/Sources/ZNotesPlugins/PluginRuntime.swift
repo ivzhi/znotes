@@ -101,7 +101,7 @@ public final class PluginInstance {
     var apiSize = 0
     public internal(set) var alive = true
     /// Set by report_error / a panic during a call; applied when the outermost call returns.
-    var pendingError: String?
+    var pendingError: LMessage?
     var pendingPanic = false
     var pendingPosts: [UInt64: (fn: @convention(c) (UnsafeMutableRawPointer?) -> Void, data: UnsafeMutableRawPointer?,
                                 drop: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?)] = [:]
@@ -142,8 +142,6 @@ public final class PluginRuntime {
     /// Texts of built-in plugins from the active language plugin, by plugin id and English text. Installed plugins bring
     /// their own translations and never get here.
     public var pluginTranslations: ((_ pluginID: String, _ en: String) -> String?)?
-    /// Messages of znotes itself exist in two languages.
-    public var russian: Bool { language.language == LanguageTag.russian.code }
     /// Called when per-tab plugin state changes (the session must be written).
     public var onTabStateChange: (() -> Void)?
     /// Plugin disabled at this launch because the previous run crashed in it.
@@ -282,11 +280,11 @@ public final class PluginRuntime {
         guard !CrashGuard.isLive else { return }
         guard let culprit = CrashGuard.start(pluginsDirectory: store.root), let r = store.record(culprit.id), r.enabled else { return }
         let id = culprit.id
-        let reason = switch culprit.kind {
-        case .plugin: L("в прошлый раз znotes аварийно завершился во время работы плагина",
-                        "znotes crashed while this plugin was running last time")
-        case .hostTwice: L("znotes дважды подряд аварийно завершился, когда выполнял запрос этого плагина. Возможно, ошибка не в плагине",
-                           "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin")
+        let reason: LMessage = switch culprit.kind {
+        case .plugin: LMessage("в прошлый раз znotes аварийно завершился во время работы плагина",
+                               "znotes crashed while this plugin was running last time")
+        case .hostTwice: LMessage("znotes дважды подряд аварийно завершился, когда выполнял запрос этого плагина. Возможно, ошибка не в плагине",
+                                  "znotes crashed twice in a row while handling a request from this plugin. The error may not be in the plugin")
         }
         store.setEnabled(id, false, reason: reason)
         let name = (try? ManifestValidator.read(folder: store.directory(of: r))).map { text($0.name, of: r) } ?? id
@@ -331,7 +329,7 @@ public final class PluginRuntime {
             loadErrors[id] = nil
             let initRC = callPlugin(inst) { api.`init`!(api.ctx, inst.handle) }
             if initRC != ZN_OK || !inst.alive {
-                if inst.alive { finishDisable(inst, reason: PluginError.initFailed(initRC).message(russian: russian), callDeinit: false) }
+                if inst.alive { finishDisable(inst, reason: PluginError.initFailed(initRC).message, callDeinit: false) }
                 throw PluginError.initFailed(initRC)
             }
             if persist { store.setEnabled(id, true) }
@@ -340,8 +338,8 @@ public final class PluginRuntime {
             ui?.pluginUIChanged()
             return inst
         } catch let e as PluginError {
-            loadErrors[id] = e.message(russian: russian)
-            if persist { store.setEnabled(id, false, reason: loadErrors[id]) }
+            loadErrors[id] = e.message.text(in: language)
+            if persist { store.setEnabled(id, false, reason: e.message) }
             ui?.pluginUIChanged()
             throw e
         }
@@ -366,7 +364,7 @@ public final class PluginRuntime {
         ui?.pluginUIChanged()
     }
 
-    private func finishDisable(_ inst: PluginInstance, reason: String?, callDeinit: Bool) {
+    private func finishDisable(_ inst: PluginInstance, reason: LMessage?, callDeinit: Bool) {
         guard inst.alive else { return }
         if callDeinit, let deinitFn = inst.api.deinit {
             inst.stopping = true
@@ -388,7 +386,7 @@ public final class PluginRuntime {
         for p in posts.values { CrashGuard.plugin(inst.slot) { p.drop?(p.data) } }
         if let reason {
             store.setEnabled(inst.id, false, reason: reason)
-            ui?.pluginWasDisabled(id: inst.id, name: text(inst.manifest.name, of: inst), reason: reason)
+            ui?.pluginWasDisabled(id: inst.id, name: text(inst.manifest.name, of: inst), reason: reason.text(in: language))
         }
         ui?.pluginUIChanged()
     }
@@ -404,10 +402,10 @@ public final class PluginRuntime {
         inst.callDepth -= 1
         if checkResult, inst.alive {
             if rc == ZN_ERR_PANIC {
-                inst.pendingError = inst.pendingError ?? L("паника без сообщения", "panic without a message")
+                inst.pendingError = inst.pendingError ?? LMessage("паника без сообщения", "panic without a message")
                 inst.pendingPanic = true
             } else if !Self.isSafe(rc) {
-                inst.pendingError = inst.pendingError ?? L("неожиданный код возврата \(rc)", "unexpected return code \(rc)")
+                inst.pendingError = inst.pendingError ?? LMessage("неожиданный код возврата \(rc)", "unexpected return code \(rc)")
             }
         }
         if inst.callDepth == 0, inst.alive, let err = inst.pendingError {
@@ -423,7 +421,7 @@ public final class PluginRuntime {
     /// Codes that do not disable a plugin: OK, "nothing to do" and host errors passed back.
     static func isSafe(_ rc: ZnStatus) -> Bool { rc == ZN_OK || rc == ZN_ERR_PLUGIN || (rc < 0 && rc >= -99) }
 
-    func L(_ ru: String, _ en: String) -> String { russian ? ru : en }
+    func L(_ ru: LText, _ en: LText) -> String { L10n.text(ru, en, in: language) }
 
     // MARK: Languages
 

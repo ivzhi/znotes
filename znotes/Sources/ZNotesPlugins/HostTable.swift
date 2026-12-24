@@ -74,10 +74,11 @@ extension PluginRuntime {
             }
         }
         h.report_error = { self_, msg in
-            let text = string(msg) ?? "<invalid UTF-8>"
+            let message = string(msg).map { LMessage(verbatim: $0) }
+                ?? LMessage("сообщение плагина не в UTF-8", "the message of the plugin is not in UTF-8")
             let apply = {
                 guard let inst = instance(self_), inst.alive else { return }
-                inst.pendingError = text
+                inst.pendingError = message
                 // Outside a call (e.g. from a timer the plugin owns) disable right away.
                 if inst.callDepth == 0, let rt = inst.runtime { rt.callPlugin(inst) { ZnStatus(ZN_OK) } }
             }
