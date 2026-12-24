@@ -25,6 +25,7 @@ final class UnsavedTabTests: XCTestCase {
     override func tearDown() {
         for w in app.windowControllers { w.window?.close() }
         unsetenv("ZNOTES_SUPPORT_DIR")
+        unsetenv("ZNOTES_TEST_ALERT_ANSWER")
         try? FileManager.default.removeItem(at: support)
         super.tearDown()
     }
@@ -162,5 +163,77 @@ final class UnsavedTabTests: XCTestCase {
         let inside = tab.accessibilityChildren() ?? []
         XCTAssertEqual(inside.count, 1, "the title is not read twice: \(inside)")
         XCTAssertEqual((inside.first as? NSAccessibilityProtocol)?.accessibilityLabel(), L("Закрыть", "Close"), "× is reachable")
+    }
+
+    // MARK: Closing
+
+    /// Types a text into the tab and, with `erased`, deletes all of it.
+    @discardableResult
+    private func addEdited(_ doc: Document, erased: Bool) -> Document {
+        add(doc)
+        let view = doc.editor!.textView
+        view.insertText("abc", replacementRange: NSRange(location: 0, length: 0))
+        if erased { view.insertText("", replacementRange: NSRange(location: 0, length: (view.string as NSString).length)) }
+        XCTAssertTrue(doc.isDirty)
+        XCTAssertEqual(doc.text.isEmpty, erased)
+        return doc
+    }
+
+    private func file(_ name: String) throws -> Document {
+        let url = support.appendingPathComponent(name)
+        try Data("text".utf8).write(to: url)
+        return Document(text: "text", fileURL: url)
+    }
+
+    private func chooseInTabMenu(_ title: String, at index: Int) throws {
+        let menu = try XCTUnwrap(wc.tabBar(wc.tabBar, menuFor: index))
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+    }
+
+    /// Runs `close` and returns how many times it asked about saving. Every question is answered with "Cancel".
+    private func questions(untilOnly left: [Document], _ close: () throws -> Void) rethrows -> Int {
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "second", 1)
+        let before = Alerts.shown.count
+        try close()
+        let deadline = Date().addingTimeInterval(2)
+        while wc.documents.map(\.id) != left.map(\.id), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05)) // the answers come later
+        XCTAssertEqual(wc.documents.map(\.displayName), left.map(\.displayName))
+        return Alerts.shown[before...].filter { $0 == "closeUnsavedTab" }.count
+    }
+
+    func testErasedUntitledTabClosesWithoutAQuestion() throws {
+        let keep = add(app.makeUntitledDocument())
+        addEdited(app.makeUntitledDocument(), erased: true)
+        XCTAssertEqual(questions(untilOnly: [keep]) { tabs[1].closeButton.performClick(nil) }, 0, "×")
+        addEdited(app.makeUntitledDocument(), erased: true)
+        XCTAssertEqual(questions(untilOnly: [keep]) { wc.closeTab(nil) }, 0, "⌘W")
+        for _ in 0..<2 { addEdited(app.makeUntitledDocument(), erased: true) }
+        XCTAssertEqual(try questions(untilOnly: [keep]) { try chooseInTabMenu(L("Закрыть другие", "Close Others"), at: 0) }, 0)
+        for _ in 0..<2 { addEdited(app.makeUntitledDocument(), erased: true) }
+        XCTAssertEqual(try questions(untilOnly: [keep]) { try chooseInTabMenu(L("Закрыть справа", "Close Tabs to the Right"), at: 0) }, 0)
+    }
+
+    func testTabsWithSomethingToSaveStillAsk() throws {
+        let keep = add(app.makeUntitledDocument())
+        let text = addEdited(app.makeUntitledDocument(), erased: false)
+        let erasedFile = addEdited(try file("erased.txt"), erased: true)
+        let all = [keep, text, erasedFile]
+        for i in 1...2 {
+            XCTAssertEqual(questions(untilOnly: all) { tabs[i].closeButton.performClick(nil) }, 1, "×, tab \(i)")
+            wc.activate(i)
+            XCTAssertEqual(questions(untilOnly: all) { wc.closeTab(nil) }, 1, "⌘W, tab \(i)")
+        }
+        // Between them, an erased untitled tab goes away and does not stop the rest.
+        for title in [L("Закрыть другие", "Close Others"), L("Закрыть справа", "Close Tabs to the Right")] {
+            addEdited(app.makeUntitledDocument(), erased: true)
+            XCTAssertEqual(try questions(untilOnly: all) { try chooseInTabMenu(title, at: 0) }, 2, title)
+        }
+    }
+
+    func testUntitledTabWithATextNobodyEditedClosesWithoutAQuestion() {
+        let keep = add(app.makeUntitledDocument())
+        add(app.makeUntitledDocument(text: "keyboard shortcuts"))
+        XCTAssertEqual(questions(untilOnly: [keep]) { wc.closeTab(nil) }, 0)
     }
 }

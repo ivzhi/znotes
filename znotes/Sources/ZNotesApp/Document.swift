@@ -123,6 +123,9 @@ final class Document {
         return (editor?.textView.textStorage?.length ?? (pendingText as NSString).length) > 0
     }
 
+    /// Closing the tab asks whether to save it. Not `showsUnsaved` alone: an untitled tab opened with a text nobody edited is not asked about.
+    var asksToSaveOnClose: Bool { isDirty && showsUnsaved }
+
     var isEmptyUntitled: Bool { isUntitled && !isDirty && text.isEmpty }
 
     func makeEditorIfNeeded(settings: AppSettings) -> EditorController {
