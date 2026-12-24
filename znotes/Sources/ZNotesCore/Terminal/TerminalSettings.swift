@@ -13,6 +13,8 @@ public struct TerminalSettings: Codable, Equatable, Sendable {
     public var scrollbackLines = 5000
     /// ⌥ acts as Meta (⌥B = back one word). Off by default so ⌥-characters can still be typed.
     public var optionAsMeta = false
+    /// Programs in the terminal may put text on the clipboard (OSC 52). Off by default.
+    public var allowClipboardWrite = false
     /// nil: the editor's monospaced font.
     public var fontName: String?
     public var fontSize: Double?
@@ -34,6 +36,7 @@ public struct TerminalSettings: Codable, Equatable, Sendable {
             scrollbackLines = min(100_000, max(0, n.intValue))
         }
         if let b = d["optionAsMeta"] as? Bool { optionAsMeta = b }
+        if let b = d["allowClipboardWrite"] as? Bool { allowClipboardWrite = b }
         if let s = d["fontName"] as? String, !s.isEmpty { fontName = s }
         if let n = d["fontSize"] as? NSNumber, !(d["fontSize"] is Bool), n.doubleValue >= 6 { fontSize = min(72, n.doubleValue) }
     }
@@ -55,6 +58,7 @@ public struct TerminalSettings: Codable, Equatable, Sendable {
             "externalTerminal": externalTerminal as Any? ?? NSNull(),
             "scrollbackLines": scrollbackLines,
             "optionAsMeta": optionAsMeta,
+            "allowClipboardWrite": allowClipboardWrite,
             "fontName": fontName as Any? ?? NSNull(),
             "fontSize": fontSize as Any? ?? NSNull(),
         ]

@@ -183,6 +183,14 @@ final class TerminalSettingsTests: XCTestCase {
         XCTAssertNil(d.shell)
         XCTAssertEqual(d.scrollbackLines, 5000)
         XCTAssertFalse(d.optionAsMeta)
+        XCTAssertFalse(d.allowClipboardWrite)
+    }
+
+    func testClipboardWriteKey() {
+        XCTAssertFalse(TerminalSettings(json: ["allowClipboardWrite": "yes"]).allowClipboardWrite)
+        let on = TerminalSettings(json: ["allowClipboardWrite": true])
+        XCTAssertTrue(on.allowClipboardWrite)
+        XCTAssertEqual(TerminalSettings(json: on.json), on)
     }
 
     func testWrongTypeOfOneKeyOnlyResetsThatKey() {
