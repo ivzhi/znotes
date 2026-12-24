@@ -7,6 +7,11 @@ on:
   pull_request:
     paths: ["znotes/**", ".github/workflows/znotes.yml"]
 
+# A new commit in a pull request cancels its older run. Every push to main has its own group: those runs always finish.
+concurrency:
+  group: znotes-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-test:
     # Apple Silicon runner: znotes is arm64-only, macOS 14+.
@@ -15,6 +20,10 @@ jobs:
     defaults:
       run:
         working-directory: znotes
+    env:
+      CARGO_GENERATE_VERSION: 0.26.1
+      # cargo-generate-v<version>-aarch64-apple-darwin.tar.gz of the GitHub release. Update together with the version.
+      CARGO_GENERATE_SHA256: 9bf357ae5014762b9901dabd159256ce0a5f9a1164baafa4a61b7975b5d6e879
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain
@@ -24,19 +33,49 @@ jobs:
       - name: Cache cargo
         uses: actions/cache@v4
         with:
+          # Not ~/.cargo/bin: rustup keeps its own files there.
           path: |
-            ~/.cargo/bin
             ~/.cargo/registry
             ~/.cargo/git
             znotes/sdk/rust/target
             znotes/plugins/markdown/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock', 'znotes/scripts/gen-abi.sh') }}
+          key: cargo-${{ runner.os }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - name: Tools (cargo-generate, bindgen-cli pinned in gen-abi.sh)
+      - name: Tool versions
+        id: tools
         run: |
-          v=$(sed -n 's/^BINDGEN_VERSION=//p' scripts/gen-abi.sh)
-          [ "$(bindgen --version 2>/dev/null | awk '{print $2}')" = "$v" ] || cargo install bindgen-cli --version "$v" --locked
-          command -v cargo-generate >/dev/null || cargo install cargo-generate --locked
+          bindgen=$(sed -n 's/^BINDGEN_VERSION=//p' scripts/gen-abi.sh)
+          test -n "$bindgen"
+          echo "bindgen=$bindgen" >> "$GITHUB_OUTPUT"
+          echo "key=tools-$RUNNER_OS-$RUNNER_ARCH-bindgen-$bindgen-cargo-generate-$CARGO_GENERATE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "$HOME/.znotes-ci-tools/bin" >> "$GITHUB_PATH"
+      - name: Restore tools
+        id: tools-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.znotes-ci-tools
+          key: ${{ steps.tools.outputs.key }}
+      - name: Install tools (cargo-generate, bindgen-cli pinned in gen-abi.sh)
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        env:
+          BINDGEN_VERSION: ${{ steps.tools.outputs.bindgen }}
+        run: |
+          root="$HOME/.znotes-ci-tools"
+          mkdir -p "$root/bin"
+          name="cargo-generate-v$CARGO_GENERATE_VERSION-aarch64-apple-darwin.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name" \
+            "https://github.com/cargo-generate/cargo-generate/releases/download/v$CARGO_GENERATE_VERSION/$name"
+          echo "$CARGO_GENERATE_SHA256  $RUNNER_TEMP/$name" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$name" -C "$root/bin" cargo-generate
+          # No prebuilt binaries for this version of bindgen-cli.
+          cargo install bindgen-cli --version "$BINDGEN_VERSION" --locked --root "$root"
+      # Right after the install, not at the end of the job: a run with failed tests keeps the tools too.
+      - name: Save tools
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.znotes-ci-tools
+          key: ${{ steps.tools.outputs.key }}
       - name: Rust SDK, build, unit + end-to-end tests, app bundle
         run: scripts/ci.sh
       - name: Upload znotes.app

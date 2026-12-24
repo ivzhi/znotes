@@ -276,21 +276,21 @@ final class FontTests: XCTestCase {
     }
 
     func testCleanSettingsTabIsRereadSilently() throws {
-        let tab = openSettingsTab()
+        let tab = openSettingsTab(), asked = Alerts.shown.count
         try choose(settingsWindow.monoFontPopUp, "Monaco")
         spin(0.8) // the file watcher fires after 0.25 s
-        XCTAssertNil(wc.window?.attachedSheet, "no question")
+        XCTAssertEqual(Array(Alerts.shown.dropFirst(asked)), [], "no question")
         XCTAssertTrue(tab.text.contains("Monaco"), tab.text)
         XCTAssertFalse(tab.isDirty)
     }
 
     func testEditedSettingsTabStillAsks() throws {
-        let tab = openSettingsTab()
+        let tab = openSettingsTab(), asked = Alerts.shown.count
         tab.undoManager.groupsByEvent = true
         tv.insertText(" ", replacementRange: NSRange(location: 0, length: 0))
         try choose(settingsWindow.monoFontPopUp, "Monaco")
         spin(0.8)
-        XCTAssertNotNil(wc.window?.attachedSheet, "changed on disk, reload?")
+        XCTAssertEqual(Array(Alerts.shown.dropFirst(asked)), ["changedOnDisk"])
         XCTAssertFalse(tab.text.contains("Monaco"), "the edits are still there")
     }
 

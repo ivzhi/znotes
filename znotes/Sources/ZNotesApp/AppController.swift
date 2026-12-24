@@ -27,7 +27,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private lazy var lastFontSize = effectiveSettings.fontSize
     private var recent = RecentFiles()
     private(set) var windowControllers: [MainWindowController] = []
-    private var closedTabs: [Document] = []
+    private var closed = ClosedItems()
     private var watchers: [UUID: FileWatcher] = [:]
     private var pendingOpenURLs: [URL] = []
     private var didRestore = false
@@ -41,6 +41,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var sessionTimer: Timer?
     private var writtenVersions: [UUID: Int] = [:]
     private var sessionSuspended = false
+    /// Tabs are on their way from closed windows to open ones: the last written session is right, a new one would not be.
+    private var movingTabs = false
     /// Delay between the first unsaved change and its write: bounds data loss on a crash to ~1 s.
     static let sessionWriteDelay: TimeInterval = 1.0
 
@@ -50,14 +52,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return s
     }
 
-    var hasClosedTabs: Bool { !closedTabs.isEmpty }
+    var hasClosedTabs: Bool { !closed.isEmpty }
     private var testMode: Bool { TestHooks.isActive }
 
     // MARK: Lifecycle
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
-        NSApp.mainMenu = MenuBuilder.systemMainMenu()
+        NSApp.mainMenu = MenuBuilder.systemMainMenu(withoutWindows: self)
         AppSettings.migrate()
         AppSettings.ensureFile()
         AppSettings.addColorsSection()
@@ -138,7 +140,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if windowControllers.isEmpty { newWindow(nil) }
+        if windowControllers.isEmpty, !restoreClosedWindows() { newWindow(nil) }
         return true
     }
 
@@ -154,24 +156,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         defer { restarting = false }
-        let dirty = windowControllers.flatMap { $0.documents }.filter { $0.isDirty }
-        if settings.askToSaveOnQuit, !dirty.isEmpty {
-            let alert = NSAlert()
-            let count = dirty.count
-            alert.messageText = LPlural(count, ru: [
-                .one: "Есть \(count) несохранённый документ. Выйти?",
-                .few: "Есть \(count) несохранённых документа. Выйти?",
-                .many: "Есть \(count) несохранённых документов. Выйти?",
-            ], en: [
-                .one: "There is \(count) unsaved document. Quit?",
-                .other: "There are \(count) unsaved documents. Quit?",
-            ])
-            alert.informativeText = L("Они сохранены в сессии и откроются при следующем запуске.",
-                                      "They are kept in the session and will reopen next time.")
-            alert.addButton(withTitle: L("Выйти", "Quit"))
-            alert.addButton(withTitle: L("Отмена", "Cancel"))
-            if Alerts.present(id: "quitWithUnsavedDocuments", alert) != .alertFirstButtonReturn { return .terminateCancel }
-        }
+        if settings.askToSaveOnQuit, !confirmQuitWithChangedFiles() { return .terminateCancel }
         if !confirmQuitWithRunningConsoleProcesses() { return .terminateCancel }
         plugins?.runtime.appWillTerminate()
         flushSession(synchronously: true)
@@ -179,6 +164,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         Console.backend?.terminateAll() // SIGHUP, then SIGKILL after a shared 0.5 s deadline
         if restarting { AppRestart.startAgainAfterExit() }
         return .terminateNow
+    }
+
+    /// The question of closing a window, for all open ones. False: the user cancelled, or a file could not be saved.
+    private func confirmQuitWithChangedFiles() -> Bool {
+        let changed = allDocuments.filter(\.hasUnsavedFile)
+        guard !changed.isEmpty else { return true }
+        switch Alerts.present(id: "quitWithUnsavedDocuments", UnsavedFiles.question(changed)) {
+        case .alertFirstButtonReturn:
+            let failures = saveFiles(changed)
+            guard let first = failures.first else { return true }
+            if let wc = windowControllers.first(where: { $0.index(of: first.doc) != nil }), let i = wc.index(of: first.doc) {
+                wc.activate(i)
+                wc.showWindow(nil)
+            }
+            // Later: quitting is cancelled first.
+            DispatchQueue.main.async {
+                Alerts.present(id: "saveFailed", UnsavedFiles.report(failures, title: L("znotes не закрыт: не все файлы удалось сохранить",
+                                                                                       "znotes did not quit: some files could not be saved")))
+            }
+            return false
+        case .alertThirdButtonReturn: return true
+        default: return false
+        }
     }
 
     func applicationWillResignActive(_ notification: Notification) { flushSession() }
@@ -212,9 +220,41 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return wc
     }
 
-    func windowClosed(_ wc: MainWindowController) {
+    /// The window's tabs stay in the session. They change their owner in one go, before anything else runs: a session
+    /// written in between would delete their texts.
+    func windowClosed(_ wc: MainWindowController, state: WindowState, documents: [Document]) {
+        documents.forEach { $0.keepViewState() }
         windowControllers.removeAll { $0 === wc }
-        markSessionChanged()
+        closed.add(ClosedWindow(state: state, documents: documents))
+        documents.forEach(detach)
+        flushSession()
+    }
+
+    /// Brings back all closed windows, the last closed one in front. False when there are none.
+    @discardableResult
+    func restoreClosedWindows() -> Bool {
+        guard !closed.windows.isEmpty else { return false }
+        // First every tab gets into a window, without a session written in between: it would miss some of them.
+        movingTabs = true
+        let restored = closed.takeWindows().map { window in
+            let state = window.sessionState, wc = makeWindow(state)
+            window.documents.forEach { wc.addDocument($0, activate: false) }
+            return (wc: wc, active: state.activeTabIndex)
+        }
+        movingTabs = false
+        for (wc, active) in restored {
+            wc.documents.forEach { catchUpWithDisk($0, in: wc) }
+            wc.activate(active)
+            wc.showWindow(nil)
+            wc.documents.forEach { askAboutDisk($0, in: wc) }
+            DispatchQueue.main.async { wc.startRestoredConsole() }
+        }
+        return true
+    }
+
+    private func makeWindow(_ state: WindowState) -> MainWindowController {
+        let frame = state.frame.flatMap { f in f.count == 4 ? NSRect(x: f[0], y: f[1], width: f[2], height: f[3]) : nil }
+        return makeWindow(frame: frame, bottomPanel: state.bottomPanel, sidePanel: state.sidePanel, console: state.console)
     }
 
     @objc func newWindow(_ sender: Any?) {
@@ -224,12 +264,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     /// Reached only when no window handles it (no windows open).
-    @objc func newDocument(_ sender: Any?) { newWindow(sender) }
+    @objc func newDocument(_ sender: Any?) {
+        if windowControllers.isEmpty, restoreClosedWindows(), let wc = keyWindowController {
+            wc.newDocument(sender)
+        } else {
+            newWindow(sender)
+        }
+    }
+
+    /// ⌘⇧T without windows.
+    @objc func reopenClosedTab(_ sender: Any?) {
+        guard windowControllers.isEmpty, !restoreClosedWindows(), hasClosedTabs else { return }
+        let wc = makeWindow()
+        reopenClosedTab(in: wc)
+        wc.showWindow(nil)
+    }
 
     // MARK: Documents
 
     func makeUntitledDocument(text: String = "") -> Document {
-        let used = Set(allDocuments.compactMap { $0.isUntitled ? $0.untitledNumber : nil })
+        let used = Set((allDocuments + closed.windows.flatMap(\.documents)).compactMap { $0.isUntitled ? $0.untitledNumber : nil })
         var n = 1
         while used.contains(n) { n += 1 }
         return Document(text: text, untitledNumber: n, encoding: settings.defaultEncoding,
@@ -239,34 +293,60 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var allDocuments: [Document] { windowControllers.flatMap { $0.documents } }
 
     func documentClosed(_ doc: Document) {
-        plugins?.runtime.documentClosed(doc)
-        watchers.removeValue(forKey: doc.id)?.cancel()
-        if !(doc.isEmptyUntitled) {
-            closedTabs.append(doc)
-            if closedTabs.count > 30 { closedTabs.removeFirst() }
-        }
+        doc.keepViewState()
+        detach(doc)
+        closed.add(doc)
         markSessionChanged()
     }
 
+    /// A tab leaves its window: plugins and the file watcher let it go.
+    private func detach(_ doc: Document) {
+        plugins?.runtime.documentClosed(doc)
+        watchers.removeValue(forKey: doc.id)?.cancel()
+    }
+
+    /// Before a closed tab is shown again: without edits it follows its file.
+    private func catchUpWithDisk(_ doc: Document, in wc: MainWindowController) {
+        watch(doc)
+        guard let url = doc.fileURL, !doc.isDirty, !doc.needsLoadFromDisk, let known = doc.fingerprint,
+              let current = FileFingerprint.of(url), !current.sameVersion(as: known) else { return }
+        reloadKeepingSelection(doc, in: wc)
+    }
+
+    /// Once it is on the screen: with edits, the user decides about a changed file; the text of a deleted one stays, unsaved.
+    private func askAboutDisk(_ doc: Document, in wc: MainWindowController) {
+        if !doc.needsDiskCheckOnShow { checkDisk(doc, in: wc) }
+    }
+
     func reopenClosedTab(in wc: MainWindowController) {
-        guard let doc = closedTabs.popLast() else { return }
-        if let url = doc.fileURL, let (owner, i) = find(url) {
+        guard let doc = closed.popTab() else { return }
+        if let url = doc.fileURL, let (owner, i) = find(url), !doc.isDirty || !owner.documents[i].isDirty {
             owner.activate(i)
             owner.showWindow(nil)
+            guard doc.isDirty else { return }
+            // The open tab only shows the file: the one with edits takes its place.
+            watchers.removeValue(forKey: owner.documents[i].id)?.cancel()
+            catchUpWithDisk(doc, in: owner)
+            owner.replaceActive(with: doc)
+            askAboutDisk(doc, in: owner)
             return
         }
+        // Also when the file is open and both tabs have edits: neither can be dropped.
+        catchUpWithDisk(doc, in: wc)
         wc.addDocument(doc)
-        watch(doc)
+        askAboutDisk(doc, in: wc)
     }
 
     private func find(_ url: URL) -> (MainWindowController, Int)? {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         for wc in windowControllers {
-            if let i = wc.documents.firstIndex(where: { $0.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == path }) {
-                return (wc, i)
-            }
+            if let i = wc.documents.firstIndex(where: Self.shows(url)) { return (wc, i) }
         }
         return nil
+    }
+
+    private static func shows(_ url: URL) -> (Document) -> Bool {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return { $0.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == path }
     }
 
     @objc func openDocument(_ sender: Any?) {
@@ -280,8 +360,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    /// Opens files as tabs. An already open file switches to its tab.
+    /// Opens files as tabs. An already open file switches to its tab; a tab of a closed window comes with its edits.
     func open(_ urls: [URL], in target: MainWindowController?) {
+        if windowControllers.isEmpty { restoreClosedWindows() }
         var wc = target ?? keyWindowController
         for raw in urls {
             let url = raw.standardizedFileURL
@@ -299,13 +380,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 continue
             }
             do {
-                let doc = try readDocument(url)
+                let returned = closed.takeFromWindow(where: Self.shows(url))
+                let doc = try returned ?? readDocument(url)
                 if wc == nil { wc = makeWindow() }
                 guard let wc else { continue }
+                catchUpWithDisk(doc, in: wc)
                 if let active = wc.activeDocument, active.isEmptyUntitled { wc.replaceActive(with: doc) } else { wc.addDocument(doc) }
                 wc.showWindow(nil)
                 noteRecent(url)
-                watch(doc)
+                if returned != nil { askAboutDisk(doc, in: wc) }
             } catch {
                 showError(L("Не удалось открыть \(url.lastPathComponent): \(error.localizedDescription)",
                             "Cannot open \(url.lastPathComponent): \(error.localizedDescription)"), in: wc)
@@ -411,29 +494,34 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     @discardableResult
     private func write(_ doc: Document, to url: URL, in wc: MainWindowController) -> Bool {
+        guard let failure = write(doc, to: url) else { return true }
+        guard case .unencodable(_, let character) = failure else {
+            showError(L("Не удалось сохранить: \(failure.reason)", "Save failed: \(failure.reason)"), in: wc)
+            return false
+        }
+        let alert = NSAlert()
+        alert.messageText = L("Текст нельзя сохранить в \(doc.encoding.displayName)", "Cannot save in \(doc.encoding.displayName)")
+        let place = character?.message(for: doc.encoding) ?? ""
+        alert.informativeText = place + (place.isEmpty ? "" : "\n")
+            + L("В тексте есть символы, которых нет в этой кодировке. Сохранить в UTF-8?",
+                "The text contains characters this encoding cannot represent. Save as UTF-8?")
+        alert.addButton(withTitle: L("Сохранить в UTF-8", "Save as UTF-8"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        doc.encoding = .utf8
+        doc.hasBOM = false
+        return write(doc, to: url, in: wc)
+    }
+
+    /// Writes the file without questions. Nil: saved.
+    private func write(_ doc: Document, to url: URL) -> SaveFailure? {
         let data: Data
         do {
             data = try TextCodec.encode(doc.text, encoding: doc.encoding, hasBOM: doc.hasBOM, lineEnding: doc.lineEnding)
         } catch {
-            let alert = NSAlert()
-            alert.messageText = L("Текст нельзя сохранить в \(doc.encoding.displayName)", "Cannot save in \(doc.encoding.displayName)")
-            let place = TextCodec.firstUnencodable(in: doc.text, as: doc.encoding)?.message(for: doc.encoding) ?? ""
-            alert.informativeText = place + (place.isEmpty ? "" : "\n")
-                + L("В тексте есть символы, которых нет в этой кодировке. Сохранить в UTF-8?",
-                    "The text contains characters this encoding cannot represent. Save as UTF-8?")
-            alert.addButton(withTitle: L("Сохранить в UTF-8", "Save as UTF-8"))
-            alert.addButton(withTitle: L("Отмена", "Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return false }
-            doc.encoding = .utf8
-            doc.hasBOM = false
-            return write(doc, to: url, in: wc)
+            return .unencodable(doc.encoding, TextCodec.firstUnencodable(in: doc.text, as: doc.encoding))
         }
-        do {
-            try AtomicFile.write(data, to: url)
-        } catch {
-            showError(L("Не удалось сохранить: \(error.localizedDescription)", "Save failed: \(error.localizedDescription)"), in: wc)
-            return false
-        }
+        do { try AtomicFile.write(data, to: url) } catch { return .failed(error) }
         let wasUntitled = doc.isUntitled
         doc.fileURL = url
         if wasUntitled { doc.untitledNumber = nil }
@@ -443,12 +531,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         noteRecent(url)
         watch(doc)
         plugins?.runtime.didSave(doc)
-        wc.refreshTabs()
-        wc.refreshTitle()
-        wc.scheduleStatusUpdate()
+        if let wc = windowControllers.first(where: { $0.index(of: doc) != nil }) {
+            wc.refreshTabs()
+            wc.refreshTitle()
+            wc.scheduleStatusUpdate()
+        }
         markSessionChanged()
         if url.standardizedFileURL.path == AppPaths.settingsFile.standardizedFileURL.path { reloadSettings() }
-        return true
+        return nil
+    }
+
+    /// Saves changed files before their window or the app closes. One failure does not stop the others.
+    func saveFiles(_ docs: [Document]) -> [(doc: Document, failure: SaveFailure)] {
+        docs.compactMap { doc in
+            guard let url = doc.fileURL else { return nil }
+            if let current = FileFingerprint.of(url) {
+                guard let known = doc.fingerprint else { return (doc, .unknownVersion) }
+                guard current.sameVersion(as: known) else { return (doc, .changedOnDisk) }
+            }
+            return write(doc, to: url).map { (doc, $0) }
+        }
     }
 
     func saveAll(in wc: MainWindowController) {
@@ -480,6 +582,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func checkDisk(_ doc: Document, in wc: MainWindowController, restoredSession: Bool = false) {
         guard let url = doc.fileURL, !doc.needsLoadFromDisk, let known = doc.fingerprint,
               !promptingDocs.contains(doc.id), let window = wc.window else { return }
+        if wc.isAskingToClose { // the window checks its files again if it stays open
+            if restoredSession { doc.needsDiskCheckOnShow = true }
+            return
+        }
         guard let current = FileFingerprint.of(url) else {
             // Deleted or moved away: keep the text and mark it unsaved.
             doc.fingerprint = nil
@@ -507,7 +613,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             alert.addButton(withTitle: L("Оставить мою версию", "Keep Mine"))
             alert.addButton(withTitle: L("Перечитать", "Reload"))
         }
-        alert.beginSheetModal(for: window) { [weak self] response in
+        Alerts.presentSheet(id: "changedOnDisk", alert, for: window) { [weak self] response in
             guard let self else { return }
             self.promptingDocs.remove(doc.id)
             if response == .alertSecondButtonReturn {
@@ -533,15 +639,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     func flushSession(synchronously: Bool = false) {
-        guard didRestore, !sessionSuspended else { return }
+        guard didRestore, !sessionSuspended, !movingTabs else { return }
         sessionTimer?.invalidate()
         sessionTimer = nil
         let ordered = orderedWindowControllers()
-        let state = SessionState(windows: ordered.map { $0.sessionState() },
-                                 activeWindowIndex: keyWindowController.flatMap { k in ordered.firstIndex { $0 === k } })
+        // Closed windows are ordinary ones in the file: all of them come back at the next launch.
+        let closedWindows = closed.windows
+        let active = keyWindowController.flatMap { k in ordered.firstIndex { $0 === k } }
+        let state = SessionState(windows: closedWindows.map(\.sessionState) + ordered.map { $0.sessionState() },
+                                 activeWindowIndex: active.map { $0 + closedWindows.count })
         var changed: [UUID: String] = [:]
         var live = Set<UUID>()
-        for doc in ordered.flatMap({ $0.documents }) where doc.isUntitled || doc.isDirty {
+        for doc in closedWindows.flatMap(\.documents) + ordered.flatMap({ $0.documents }) where doc.isUntitled || doc.isDirty {
             live.insert(doc.id)
             if writtenVersions[doc.id] != doc.contentVersion {
                 changed[doc.id] = doc.text
@@ -572,8 +681,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         for ws in loaded.state.windows {
             let docs = ws.tabs.compactMap { restoreDocument($0, content: loaded.contents[$0.id]) }
             guard !docs.isEmpty else { continue }
-            let frame = ws.frame.flatMap { f in f.count == 4 ? NSRect(x: f[0], y: f[1], width: f[2], height: f[3]) : nil }
-            let wc = makeWindow(frame: frame, bottomPanel: ws.bottomPanel, sidePanel: ws.sidePanel, console: ws.console)
+            let wc = makeWindow(ws)
             for d in docs { wc.addDocument(d, activate: false) }
             wc.activate(min(max(0, ws.activeTabIndex), docs.count - 1))
         }
@@ -765,15 +873,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         for wc in windowControllers {
             for doc in wc.documents where !doc.isDirty && !doc.needsLoadFromDisk
                 && doc.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == path {
-                // The reread replaces the whole text, which would move the cursor to the end.
-                let textView = doc.editor?.textView
-                let old = textView.map { ($0.string, $0.selectedRange()) }
-                reload(doc, in: wc, encoding: doc.encoding, confirm: false)
-                if let textView, let (text, selection) = old {
-                    textView.setSelectedRange(Self.selection(selection, movedFrom: text, to: textView.string))
-                }
+                reloadKeepingSelection(doc, in: wc)
             }
         }
+    }
+
+    /// The reread replaces the whole text, which would move the cursor to the end.
+    private func reloadKeepingSelection(_ doc: Document, in wc: MainWindowController) {
+        let old = doc.text, selection = doc.selection
+        reload(doc, in: wc, encoding: doc.encoding, confirm: false)
+        let new = Self.selection(selection, movedFrom: old, to: doc.text)
+        if doc.wasShown { doc.editor?.textView.setSelectedRange(new) } else { doc.restoredSelection = new }
     }
 
     /// Where `selection` of the old text is in the new one: what follows the changed part moves with its text,
@@ -859,6 +969,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.identifier == MenuIDs.withoutWindows {
+            // A window has these commands in its own menu. Without one they work, but not under an open question.
+            guard windowControllers.isEmpty, NSApp.modalWindow == nil else { return false }
+            return item.action != #selector(reopenClosedTab(_:)) || hasClosedTabs
+        }
         if let valid = validateIndentItem(item) { return valid }
         let s = settings
         let toggles: [Selector: Bool] = [

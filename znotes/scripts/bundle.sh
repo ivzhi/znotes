@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds znotes.app (arm64, release) with the built-in plugins into build/. Usage: scripts/bundle.sh [debug|release]
-# Needs cargo: the Markdown plugin is written in Rust.
+# Needs cargo: the Markdown plugin is written in Rust. SCRATCH_PATH: the SwiftPM build folder (default .build).
 set -eu
 cd "$(dirname "$0")/.."
 CONFIG="${1:-release}"
@@ -8,8 +8,9 @@ CONFIG="${1:-release}"
 
 # First: without cargo it stops here, not after the long build.
 plugins/markdown/build.sh
-swift build -c "$CONFIG" --arch arm64 --product znotes
-BIN="$(swift build -c "$CONFIG" --arch arm64 --show-bin-path)/znotes"
+SCRATCH="${SCRATCH_PATH:-.build}"
+swift build -c "$CONFIG" --arch arm64 --product znotes --scratch-path "$SCRATCH"
+BIN="$(swift build -c "$CONFIG" --arch arm64 --scratch-path "$SCRATCH" --show-bin-path)/znotes"
 
 APP=build/znotes.app
 rm -rf "$APP"
