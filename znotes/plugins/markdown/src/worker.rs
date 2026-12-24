@@ -5,6 +5,7 @@
 //! worker, and an idle thread would never learn that. New work starts a new thread.
 
 use crate::html::{render, Section};
+use crate::sync::Lines;
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +28,7 @@ pub enum Out {
     /// Typing paused: read the text.
     Due(Key),
     /// `None`: the parser panicked.
-    Rendered { key: Key, job: u64, sections: Option<Vec<Section>> },
+    Rendered { key: Key, job: u64, page: Option<(Vec<Section>, Lines)> },
     /// The time asked for in `call_later` has come.
     Later { key: Key, tag: u64 },
 }
@@ -187,11 +188,11 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
         drop(s);
         if let Some((key, job, text)) = job {
             let panic_now = shared.panic_next.swap(false, Ordering::Relaxed);
-            let sections = catch_unwind(AssertUnwindSafe(|| {
+            let page = catch_unwind(AssertUnwindSafe(|| {
                 assert!(!panic_now, "asked for by a test");
-                render(&text)
+                (render(&text), Lines::new(&text))
             }));
-            work.push(Out::Rendered { key, job, sections: sections.ok() });
+            work.push(Out::Rendered { key, job, page: page.ok() });
         }
         let alive = work.into_iter().all(|w| sink(w));
         s = shared.lock();
@@ -256,9 +257,9 @@ mod tests {
         let (mut w, rx) = worker();
         w.panic_next();
         w.parse(1, 1, "a".into());
-        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 1, sections: None, .. })));
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 1, page: None, .. })));
         w.parse(1, 2, "a".into());
-        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 2, sections: Some(s), .. }) if s.len() == 1));
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 2, page: Some((s, _)), .. }) if s.len() == 1));
     }
 
     #[test]

@@ -17,6 +17,12 @@
       "type": "bool",
       "default": false,
       "title": { "ru": "Рендер слева от исходника", "en": "Preview on the left of the source" }
+    },
+    {
+      "key": "sync_scroll",
+      "type": "bool",
+      "default": true,
+      "title": { "ru": "Синхронная прокрутка", "en": "Synchronized scrolling" }
     }
   ]
 }
