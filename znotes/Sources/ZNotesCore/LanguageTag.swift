@@ -34,8 +34,14 @@ public struct LanguageTag: Hashable, Sendable, CustomStringConvertible {
     /// The language alone: `pt` of `pt-BR`.
     public var language: String { String(code.prefix { $0 != "-" }) }
 
-    private var script: Substring? {
-        code.split(separator: "-").dropFirst().first { $0.utf8.count == 4 && $0.utf8.allSatisfy(Self.isLetter) }
+    private static func script(in code: String) -> String? {
+        code.split(separator: "-").dropFirst().first { $0.utf8.count == 4 && $0.utf8.allSatisfy(isLetter) }.map(String.init)
+    }
+
+    /// The script in the code or, without one, the usual script of the language in that region: `Hant` for `zh-TW`.
+    /// nil: not known.
+    private var script: String? {
+        Self.script(in: code) ?? Self.script(in: Locale.Language(identifier: code).maximalIdentifier)
     }
 
     /// Where a text for this language may come from, the best first: the code itself, then without its last parts
@@ -51,7 +57,7 @@ public struct LanguageTag: Hashable, Sendable, CustomStringConvertible {
     }
 
     /// The interface language to use when the user wants this one: the same code, then the same language with another
-    /// region. Portuguese has two: `pt` is Brazilian, every other region is European; without the right one, the other.
+    /// region but in the same script. Portuguese has two: `pt` is Brazilian, every other region is European; without the right one, the other.
     public func bestMatch(in available: some Collection<LanguageTag>) -> LanguageTag? {
         if available.contains(self) { return self }
         if language == "pt" {
@@ -59,9 +65,11 @@ public struct LanguageTag: Hashable, Sendable, CustomStringConvertible {
             let order = code == "pt" || self == brazilian ? [brazilian, european] : [european, brazilian]
             if let found = order.first(where: available.contains) { return found }
         }
-        if let found = withParents.first(where: available.contains) { return found }
-        return available.filter { $0.language == language && ($0.script == nil || script == nil || $0.script == script) }
-            .min { $0.code < $1.code }
+        let sameLanguage = available.filter { $0.language == language }
+        guard !sameLanguage.isEmpty else { return nil }
+        let script = script
+        let readable = sameLanguage.filter { $0.script == nil || script == nil || $0.script == script }
+        return withParents.first(where: readable.contains) ?? readable.min { $0.code < $1.code }
     }
 
     /// The first of the user's languages that is available, or English.

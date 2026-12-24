@@ -7,6 +7,7 @@ public enum ZNotes {
 
     /// Entry point used by the `znotes` executable.
     public static func run() -> Never {
+        InterfaceLanguage.applyAtLaunch() // first: nothing may ask macOS for a text before
         LaunchMetrics.markProcessStart()
         TerminalModule.install()
         let app = NSApplication.shared
@@ -118,6 +119,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return files
     }
 
+    /// The `-Key Value` pairs that `filePaths` leaves out.
+    static func defaultsOverrides(in args: [String]) -> [String] {
+        var pairs: [String] = []
+        var i = 0
+        while i < args.count, args[i] != "--" {
+            if args[i].hasPrefix("-psn_") || !args[i].hasPrefix("-") { i += 1; continue }
+            if i + 1 < args.count { pairs += args[i...(i + 1)] }
+            i += 2
+        }
+        return pairs
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         if didRestore { open(urls, in: keyWindowController) } else { pendingOpenURLs.append(contentsOf: urls) }
     }
@@ -129,7 +142,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return true
     }
 
+    /// The quit in progress is a restart.
+    private var restarting = false
+
+    /// Quits with all the questions of quitting and starts again; "Cancel" in any of them keeps the app running.
+    func restart() {
+        settingsWindow?.window?.makeFirstResponder(nil) // a font size still being typed counts
+        restarting = true
+        NSApp.terminate(nil)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        defer { restarting = false }
         let dirty = windowControllers.flatMap { $0.documents }.filter { $0.isDirty }
         if settings.askToSaveOnQuit, !dirty.isEmpty {
             let alert = NSAlert()
@@ -153,6 +177,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         flushSession(synchronously: true)
         sessionSuspended = true // windows closing during termination must not overwrite the journal
         Console.backend?.terminateAll() // SIGHUP, then SIGKILL after a shared 0.5 s deadline
+        if restarting { AppRestart.startAgainAfterExit() }
         return .terminateNow
     }
 
@@ -662,6 +687,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         windowControllers.forEach { $0.settingsDidChange() }
         settingsWindow?.sync()
         return true
+    }
+
+    // MARK: Language (settings window)
+
+    /// Takes effect at the next launch: the interface never mixes languages.
+    func setLanguage(_ value: String) {
+        guard updateSettings("language", value, { $0.language = value }) else {
+            settingsWindow?.sync()
+            return
+        }
+        reloadCleanSettingsTabs()
+        guard InterfaceLanguage.resolve(setting: value) != L10n.language else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Перезапустить znotes, чтобы сменить язык?", "Restart znotes to change the language?")
+        alert.informativeText = L("Вкладки и несохранённый текст останутся на месте.", "Your tabs and unsaved text will be kept.")
+        alert.addButton(withTitle: L("Перезапустить сейчас", "Restart Now"))
+        alert.addButton(withTitle: L("Позже", "Later")).keyEquivalent = "\u{1b}"
+        if Alerts.present(id: "restartForLanguage", alert) == .alertFirstButtonReturn { restart() }
     }
 
     // MARK: Fonts (settings window)

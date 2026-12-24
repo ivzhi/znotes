@@ -45,6 +45,8 @@ struct ToolbarCommand: Equatable {
                        title: L("Маркированный список", "Bulleted List"), group: 4, isToggle: false, scope: nil),
         ToolbarCommand(id: "numbered", action: Selector(("toggleNumberedList:")), symbol: "list.number",
                        title: L("Нумерованный список", "Numbered List"), group: 4, isToggle: false, scope: nil),
+        ToolbarCommand(id: "datecalc", action: Selector(("showDateCalculator:")), symbol: "calendar",
+                       title: L("Калькулятор дат", "Date Calculator"), group: 5, isToggle: false, scope: nil),
     ]
 }
 
