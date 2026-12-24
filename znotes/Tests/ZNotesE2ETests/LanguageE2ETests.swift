@@ -152,8 +152,9 @@ final class LanguageE2ETests: XCTestCase {
     /// AC-24: the questions of quitting; "Cancel" is the same as "Later".
     func testCancelledRestart() throws {
         try save(#"{"settingsVersion":1,"askToSaveOnQuit":true}"#)
+        try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
         let cases: [(steps: [[String: Any]], question: String)] = [
-            ([["op": "type", "text": "x"]], "quitWithUnsavedDocuments"),
+            ([["op": "open", "path": path("a.txt")], ["op": "type", "text": "x"]], "quitWithUnsavedDocuments"),
             ([["op": "console-toggle"], ["op": "console-send", "text": "sleep 1000\n"], ["op": "console-wait-busy"]], "quitWithRunningProcesses"),
         ]
         for (i, c) in cases.enumerated() {

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Single entry for blocking alerts. In tests `ZNOTES_TEST_ALERT_ANSWER=first|second` answers without a window
+/// Single entry for blocking alerts. In tests `ZNOTES_TEST_ALERT_ANSWER=first|second|third` answers without a window
 /// (`first,quitWithRunningProcesses=second`: another answer for that alert) and every alert id is recorded for the dump.
 enum Alerts {
     private(set) static var shown: [String] = []
@@ -12,10 +12,26 @@ enum Alerts {
     @discardableResult
     static func present(id: String, _ alert: NSAlert) -> NSApplication.ModalResponse {
         shown.append(id)
+        return testResponse(id) ?? alert.runModal()
+    }
+
+    /// The same as a sheet. The answer of a test comes later too, as a user's does.
+    static func presentSheet(id: String, _ alert: NSAlert, for window: NSWindow,
+                             completion: @escaping (NSApplication.ModalResponse) -> Void = { _ in }) {
+        shown.append(id)
+        if let response = testResponse(id) {
+            DispatchQueue.main.async { completion(response) }
+        } else {
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        }
+    }
+
+    private static func testResponse(_ id: String) -> NSApplication.ModalResponse? {
         switch testAnswer(id) {
-        case "first": return .alertFirstButtonReturn
-        case "second": return .alertSecondButtonReturn
-        default: return alert.runModal()
+        case "first": .alertFirstButtonReturn
+        case "second": .alertSecondButtonReturn
+        case "third": .alertThirdButtonReturn
+        default: nil
         }
     }
 

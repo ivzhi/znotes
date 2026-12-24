@@ -232,7 +232,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// Restored console tabs, kept until the panel exists so they are written back to the session unchanged.
     var pendingConsoleState: ConsoleState?
     private var statusUpdateScheduled = false
-    private var isClosingWindow = false
 
     init(app: AppController, frame: NSRect?, bottomPanel: PanelState = PanelState(), sidePanel: PanelState = PanelState(),
          console restoredConsole: ConsoleState? = nil) {
@@ -384,6 +383,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         // Not `doc.editor == nil`: a plugin edit in a background tab may have created the editor already.
         let firstTime = !doc.wasShown
         doc.wasShown = true
+        // The editor of a closed tab missed the settings changed since.
+        if firstTime { doc.editor?.apply(settings: app.effectiveSettings) }
         let editor = doc.makeEditorIfNeeded(settings: app.effectiveSettings)
         if shownEditor !== editor {
             shownEditor?.scrollView.removeFromSuperview()
@@ -462,7 +463,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         }
     }
 
-    /// Replaces the active tab (used when an empty untitled tab is replaced by an opened file).
+    /// Replaces the active tab (an empty untitled one by an opened file, an unchanged one by the same file with edits).
     func replaceActive(with doc: Document) {
         guard let old = activeDocument else { addDocument(doc); return }
         if shownEditor === old.editor { shownEditor?.scrollView.removeFromSuperview(); shownEditor = nil }
@@ -488,7 +489,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         doc.onChange = nil
         app.documentClosed(doc)
         if documents.isEmpty {
-            if isClosingWindow { return }
             addDocument(app.makeUntitledDocument())
             return
         }
@@ -510,7 +510,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         alert.addButton(withTitle: L("Сохранить", "Save"))
         alert.addButton(withTitle: L("Отмена", "Cancel"))
         alert.addButton(withTitle: L("Не сохранять", "Don't Save"))
-        alert.beginSheetModal(for: window!) { [weak self] response in
+        Alerts.presentSheet(id: "closeUnsavedTab", alert, for: window!) { [weak self] response in
             guard let self else { return }
             switch response {
             case .alertFirstButtonReturn:
@@ -613,7 +613,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     func sessionState() -> WindowState {
         let f = window?.frame ?? .zero
-        let tabs = documents.map { d -> TabState in
+        return WindowState(frame: [f.origin.x, f.origin.y, f.width, f.height].map(Double.init), tabs: Self.tabStates(documents),
+                           activeTabIndex: activeIndex, bottomPanel: bottomSplit.state, sidePanel: sidePanelDefaults,
+                           console: consoleSessionState())
+    }
+
+    static func tabStates(_ documents: [Document]) -> [TabState] {
+        documents.map { d -> TabState in
             let sel = d.selection
             return TabState(id: d.id, filePath: d.fileURL?.path, untitledNumber: d.untitledNumber, isDirty: d.isDirty,
                             hasContent: d.isUntitled || d.isDirty, encoding: d.encoding, hasBOM: d.hasBOM,
@@ -622,49 +628,45 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
                             monospaced: d.monospaced)
         }
-        return WindowState(frame: [f.origin.x, f.origin.y, f.width, f.height].map(Double.init), tabs: tabs,
-                           activeTabIndex: activeIndex, bottomPanel: bottomSplit.state, sidePanel: sidePanelDefaults,
-                           console: consoleSessionState())
     }
 
     // MARK: NSWindowDelegate
 
+    /// Closing keeps every tab, so the only question is about files: write the changes into them or not.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        let dirty = documents.filter { $0.isDirty }
-        guard !dirty.isEmpty else { return true }
-        let alert = NSAlert()
-        let count = dirty.count
-        alert.messageText = LPlural(count, ru: [
-            .one: "Закрыть окно с \(count) несохранённым документом?",
-            .few: "Закрыть окно с \(count) несохранёнными документами?",
-            .many: "Закрыть окно с \(count) несохранёнными документами?",
-        ], en: [
-            .one: "Close the window with \(count) unsaved document?",
-            .other: "Close the window with \(count) unsaved documents?",
-        ])
-        alert.informativeText = L("Несохранённые изменения будут потеряны. Вкладки можно вернуть по ⌘⇧T до выхода из программы.",
-                                  "Unsaved changes will be lost. Tabs can be reopened with ⌘⇧T until you quit.")
-        alert.addButton(withTitle: L("Отмена", "Cancel"))
-        alert.addButton(withTitle: L("Закрыть", "Close"))
-        alert.beginSheetModal(for: sender) { [weak self] response in
-            guard response == .alertSecondButtonReturn, let self else { return }
-            self.forceClose()
+        guard sender.attachedSheet == nil else { return false } // another question is open
+        let changed = documents.filter(\.hasUnsavedFile)
+        guard !changed.isEmpty else { return true }
+        Alerts.presentSheet(id: "closeWindowWithChangedFiles", UnsavedFiles.question(changed), for: sender) { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                let failures = self.app.saveFiles(self.documents.filter(\.hasUnsavedFile))
+                guard let first = failures.first else { self.window?.close(); return }
+                if let i = self.index(of: first.doc) { self.activate(i) }
+                // Later: the question is still closing.
+                DispatchQueue.main.async {
+                    let alert = UnsavedFiles.report(failures, title: L("Окно не закрыто: не все файлы удалось сохранить",
+                                                                       "The window was not closed: some files could not be saved"))
+                    Alerts.presentSheet(id: "saveFailed", alert, for: sender)
+                }
+            case .alertThirdButtonReturn: self.window?.close()
+            default: break
+            }
         }
         return false
     }
 
-    func forceClose() {
-        isClosingWindow = true
-        window?.close()
-    }
-
     func windowWillClose(_ notification: Notification) {
-        isClosingWindow = true
-        console?.terminateAll()
-        console = nil
-        for doc in documents.reversed() { app.documentClosed(doc) }
+        console?.pollCwd() // the last folders, while the shells are alive
+        let state = sessionState(), docs = documents, panel = console
+        shownEditor?.scrollView.removeFromSuperview()
+        shownEditor = nil
+        docs.forEach { $0.onChange = nil }
         documents.removeAll()
-        app.windowClosed(self)
+        console = nil
+        app.windowClosed(self, state: state, documents: docs)
+        panel?.terminateAll()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {

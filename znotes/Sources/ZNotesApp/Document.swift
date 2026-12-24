@@ -133,6 +133,13 @@ final class Document {
         wasShown ? editor.map { Double($0.scrollView.contentView.bounds.origin.y) } ?? restoredScrollY : restoredScrollY
     }
 
+    /// The tab leaves the screen with its window or alone. Selection and scroll are kept as after a restart: the editor may
+    /// get another size, or another text from the disk, before it is shown again.
+    func keepViewState() {
+        (restoredSelection, restoredScrollY) = (selection, scrollY)
+        wasShown = false
+    }
+
     /// Indent in effect: the user's choice, else what the file shows, else the default from the settings.
     func effectiveIndent(settings: AppSettings, text: NSString) -> IndentStyle {
         if needsIndentDetection {
