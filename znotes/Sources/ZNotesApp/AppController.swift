@@ -582,6 +582,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func checkDisk(_ doc: Document, in wc: MainWindowController, restoredSession: Bool = false) {
         guard let url = doc.fileURL, !doc.needsLoadFromDisk, let known = doc.fingerprint,
               !promptingDocs.contains(doc.id), let window = wc.window else { return }
+        if wc.isAskingToClose { // the window checks its files again if it stays open
+            if restoredSession { doc.needsDiskCheckOnShow = true }
+            return
+        }
         guard let current = FileFingerprint.of(url) else {
             // Deleted or moved away: keep the text and mark it unsaved.
             doc.fingerprint = nil

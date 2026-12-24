@@ -632,11 +632,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     // MARK: NSWindowDelegate
 
+    /// The question about closing is open, or the message that it failed. Meanwhile files are not compared with the disk:
+    /// a second sheet would wait for its turn and keep a closed window on the screen.
+    private(set) var isAskingToClose = false
+
+    /// The window stays open: the checks put off by the question.
+    private func finishAskingToClose() {
+        // Later: the sheet is still closing.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isAskingToClose = false
+            for doc in self.documents {
+                // A restored tab nobody has looked at yet is checked when it is shown.
+                let restored = doc.needsDiskCheckOnShow
+                if restored, doc !== self.activeDocument { continue }
+                doc.needsDiskCheckOnShow = false
+                self.app.checkDisk(doc, in: self, restoredSession: restored)
+            }
+        }
+    }
+
     /// Closing keeps every tab, so the only question is about files: write the changes into them or not.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender.attachedSheet == nil else { return false } // another question is open
         let changed = documents.filter(\.hasUnsavedFile)
         guard !changed.isEmpty else { return true }
+        isAskingToClose = true
         Alerts.presentSheet(id: "closeWindowWithChangedFiles", UnsavedFiles.question(changed), for: sender) { [weak self] response in
             guard let self else { return }
             switch response {
@@ -648,10 +669,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                 DispatchQueue.main.async {
                     let alert = UnsavedFiles.report(failures, title: L("Окно не закрыто: не все файлы удалось сохранить",
                                                                        "The window was not closed: some files could not be saved"))
-                    Alerts.presentSheet(id: "saveFailed", alert, for: sender)
+                    Alerts.presentSheet(id: "saveFailed", alert, for: sender) { [weak self] _ in self?.finishAskingToClose() }
                 }
             case .alertThirdButtonReturn: self.window?.close()
-            default: break
+            default: self.finishAskingToClose()
             }
         }
         return false

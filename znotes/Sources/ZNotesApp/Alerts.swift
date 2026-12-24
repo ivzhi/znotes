@@ -4,6 +4,8 @@ import AppKit
 /// (`first,quitWithRunningProcesses=second`: another answer for that alert) and every alert id is recorded for the dump.
 enum Alerts {
     private(set) static var shown: [String] = []
+    /// Sheets on the screen and the ones waiting for their turn.
+    private static var sheets: [NSAlert] = []
     private static func testAnswer(_ id: String) -> String? {
         let answers = ProcessInfo.processInfo.environment["ZNOTES_TEST_ALERT_ANSWER"]?.split(separator: ",").map(String.init) ?? []
         return answers.first { $0.hasPrefix(id + "=") }.map { String($0.dropFirst(id.count + 1)) } ?? answers.first { !$0.contains("=") }
@@ -22,7 +24,11 @@ enum Alerts {
         if let response = testResponse(id) {
             DispatchQueue.main.async { completion(response) }
         } else {
-            alert.beginSheetModal(for: window, completionHandler: completion)
+            sheets.append(alert)
+            alert.beginSheetModal(for: window) { response in
+                sheets.removeAll { $0 === alert }
+                completion(response)
+            }
         }
     }
 
@@ -33,6 +39,14 @@ enum Alerts {
         case "third": .alertThirdButtonReturn
         default: nil
         }
+    }
+
+    /// Clicks a button of the sheet that is on the screen now, for tests of real sheets.
+    static func click(_ button: Int) -> Bool {
+        guard let alert = sheets.first(where: { $0.window.sheetParent?.attachedSheet === $0.window }),
+              alert.buttons.indices.contains(button) else { return false }
+        alert.buttons[button].performClick(nil)
+        return true
     }
 
     /// Record-only variant for alerts shown as sheets or logged in test mode.

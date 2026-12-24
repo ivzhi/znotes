@@ -207,6 +207,48 @@ final class ClosedWindowE2ETests: XCTestCase {
         XCTAssertEqual(try [good, changed, locked].map { try String(contentsOfFile: $0, encoding: .utf8) }, ["edit good", "theirs", "locked"])
     }
 
+    /// Real sheets, no ready answers: another program changes a file while the question about closing is open.
+    func testFileChangedDuringTheQuestion() throws {
+        let question = "closeWindowWithChangedFiles", wait: [String: Any] = ["op": "wait", "ms": 800] // the file watcher is done
+        let answer = { (name: String) -> [String: Any] in ["op": "answer", "name": name] }
+        let onScreen = { (name: String) in try XCTUnwrap(self.json(name)["windowsOnScreen"] as? Int, name) }
+        func start(_ theirs: String) throws -> [[String: Any]] {
+            try? FileManager.default.removeItem(atPath: path("support/session"))
+            let a = try file("a.txt", "a"), b = try file("b.txt", "b")
+            return [["op": "open", "path": b], ["op": "open", "path": a], ["op": "type", "text": "edit "], close, wait,
+                    ["op": "write-file", "path": path(theirs), "text": "theirs"], wait, dump("asked")]
+        }
+
+        // Don't Save: the window goes away at once, the clean tab comes back with the new text.
+        try run(try start("b.txt") + [answer("third"), wait, dump("closed"), reopen, settle, dump("back")])
+        XCTAssertEqual(try alerts("asked"), [question])
+        XCTAssertEqual(try windows("closed").count, 0)
+        XCTAssertEqual(try onScreen("closed"), 0)
+        XCTAssertEqual(try texts("back"), [["theirs", "edit a"]])
+        XCTAssertEqual(try onScreen("back"), 1)
+        XCTAssertEqual(try alerts("back"), [question])
+
+        // Save: the same.
+        try run(try start("b.txt") + [answer("first"), wait, dump("closed"), reopen, settle, dump("back")])
+        XCTAssertEqual(try onScreen("closed"), 0)
+        XCTAssertEqual(try texts("back"), [["theirs", "edit a"]])
+        XCTAssertEqual(try String(contentsOfFile: path("a.txt"), encoding: .utf8), "edit a")
+
+        // Cancel: the question about the changed file comes now.
+        try run(try start("b.txt") + [answer("second"), dump("open"), answer("second"), dump("reloaded")])
+        XCTAssertEqual(try alerts("open"), [question, "changedOnDisk"])
+        XCTAssertEqual(try onScreen("open"), 1)
+        XCTAssertEqual(try texts("reloaded"), [["theirs", "edit a"]])
+
+        // The edited file itself changed: Save fails, and then the user chooses the version.
+        try run(try start("a.txt") + [answer("first"), dump("failed"), answer("first"), dump("open"), answer("second"), dump("reloaded")])
+        XCTAssertEqual(try alerts("failed"), [question, "saveFailed"])
+        XCTAssertEqual(try alerts("open"), [question, "saveFailed", "changedOnDisk"])
+        XCTAssertEqual(try texts("open"), [["b", "edit a"]])
+        XCTAssertEqual(try texts("reloaded"), [["b", "theirs"]])
+        XCTAssertEqual(try String(contentsOfFile: path("a.txt"), encoding: .utf8), "theirs")
+    }
+
     func testQuitQuestionWhenTurnedOn() throws {
         for (answer, quits, content) in [("first", true, "edit a"), ("second", false, "a"), ("third", true, "a")] {
             try? FileManager.default.removeItem(atPath: path("support/session"))

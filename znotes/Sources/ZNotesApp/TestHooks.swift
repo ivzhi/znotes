@@ -15,7 +15,8 @@ import ZNotesPlugins
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
-///   `write-file` (path, text) and `remove-file` (path) as another program. These and `open`, `new`, `dump`, `mark`, `wait`, `quit`
+///   `write-file` (path, text) and `remove-file` (path) as another program, `answer` (name: first, second or third button of
+///   the sheet on the screen; without `ZNOTES_TEST_ALERT_ANSWER` sheets are real). These and `open`, `new`, `dump`, `mark`, `wait`, `quit`
 ///   also work while no window is open.
 /// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
 ///   answers in this process, for scripts/check-bundle-language.sh), `removePlugin` (name; the answer to the question is yes),
@@ -496,6 +497,10 @@ enum TestHooks {
         case "remove-file":
             if let p = step.path { try? FileManager.default.removeItem(atPath: p) }
             next(0)
+        case "answer":
+            let button = ["first", "second", "third"].firstIndex(of: step.name ?? "") ?? -1
+            if !Alerts.click(button) { Alerts.note(id: "no sheet to answer") }
+            next(0.5)
         case "main-menu-key":
             if let sc = step.name.flatMap(Shortcut.init(parsing:)) {
                 let (chars, mods) = PluginHost.keyEquivalent(sc)
@@ -766,7 +771,9 @@ enum TestHooks {
             windows.append(["tabs": tabs, "activeTab": wc.activeIndex, "console": wc.consoleDump(), "toolbar": bar,
                             "panel": wc.panelDump(), "frame": wc.sessionState().frame ?? []])
         }
-        var json: [String: Any] = ["windows": windows, "alerts": Alerts.shown, "alive": true,
+        var json: [String: Any] = ["windows": windows,
+                                   "windowsOnScreen": NSApp.windows.filter { $0 is MainWindow && $0.isVisible }.count,
+                                   "alerts": Alerts.shown, "alive": true,
                                    "language": L10n.language.code, "languageSetting": app.settings.language,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }
