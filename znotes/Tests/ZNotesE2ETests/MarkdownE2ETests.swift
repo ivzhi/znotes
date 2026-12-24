@@ -947,6 +947,16 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(try json("s.md")["fail"] as? String, "")
     }
 
+    // 18: the same with tags the author wrote. Without the limit (nesting.rs) macOS 15 reads them longer than a page may be
+    // silent. With 50 000 tags it is about 10 s, so a fast machine would be in time; the time grows as the square.
+    func testDeepRawHTML() throws {
+        let n = 150_000
+        let divs = try file("divs.md", String(repeating: "<div>", count: n) + "bottom" + String(repeating: "</div>", count: n) + "\n\nafter")
+        try launch([open(divs), command("mode-split"), until("document.body.textContent", "after", timeout: 30),
+                    until("document.body.textContent", "bottom"), md("s")])
+        XCTAssertEqual(try json("s.md")["fail"] as? String, "")
+    }
+
     // 24, 25: the menu has every action, ⇧⌘M goes through the modes, "Stop" ends a long update.
     func testMenuShortcutAndStop() throws {
         let big = try file("big.md", String(repeating: "paragraph\n\n", count: 250_000)) // 2.75M, 250 000 blocks

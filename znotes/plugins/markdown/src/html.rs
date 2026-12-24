@@ -6,6 +6,7 @@
 //! lines after it take no place on the page. The HTML may contain anything the author wrote:
 //! `page.js` lets only known tags and attributes through.
 
+use crate::nesting;
 use crate::parse::options;
 use comrak::nodes::{ListType, Node, NodeValue, TableAlignment};
 use comrak::{parse_document, Arena};
@@ -35,6 +36,7 @@ pub fn render(text: &str) -> Vec<Section> {
         for b in &blocks[i..end] {
             block(b, line, &mut html);
         }
+        let html = nesting::limit(html, nesting::DEEPEST);
         let lines = blocks[end - 1].data.borrow().sourcepos.end.line.saturating_sub(line).max(1) as u32;
         let mut h = std::hash::DefaultHasher::new();
         (&html, lines).hash(&mut h);
@@ -170,8 +172,8 @@ pub fn escape(s: &str, out: &mut String) {
 /// WebKit lays out a list in quadratic time: 125 000 items would take minutes. A long one goes out in pieces.
 const LIST_PIECE: usize = 500;
 
-/// WebKit keeps 512 levels of elements and puts deeper ones side by side, but on macOS 15 it takes seconds to read tens
-/// of thousands of nested tags, longer than a page may be silent. Tags below this level are left out, their text is not.
+/// Tags of Markdown below this level are left out, their text is not. A little less than the limit for the whole section
+/// (nesting.rs): the paragraph in the last of them stays, and it knows its lines.
 const DEEPEST: usize = 500;
 
 /// One block. The tree is walked without recursion: its depth is up to the author of the document.
@@ -512,6 +514,24 @@ mod tests {
         }
         assert!(html.contains("<p data-l=\"0\">deep</p>"));
         assert!(html.ends_with("<p data-l=\"0\">after</p>\n<ul>\n<li data-l=\"0\"><em>x</em></li>\n</ul>\n"));
+    }
+
+    /// Tags the author wrote, in a block and in a line, also closed in another block, and together with Markdown.
+    #[test]
+    fn deep_raw_html_is_limited() {
+        let many = 50_000;
+        let (open, close) = ("<div>".repeat(many), "</div>".repeat(many));
+        for text in [
+            format!("{open}bottom{close}\n\nafter\n"),
+            format!("{open}\n\nbottom\n\n{close}\n\nafter\n"),
+            format!("a {open}bottom\n\nafter\n"),
+            format!("{} {open}bottom\n\nafter\n", ">".repeat(300)),
+        ] {
+            let html = page(&text);
+            let tags = html.matches("<div>").count() + html.matches("<blockquote").count();
+            assert!((nesting::DEEPEST - 1..=nesting::DEEPEST).contains(&tags), "{tags}: {}", &text[..20]);
+            assert!(html.contains("bottom") && html.ends_with("<p data-l=\"0\">after</p>\n"));
+        }
     }
 
     #[test]
