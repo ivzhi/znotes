@@ -31,7 +31,7 @@ class FakeGitHub:
             "workflow_id": 1, "event": "pull_request", "head_sha": "aaa", "head_branch": "feature",
             "head_repository": {"full_name": "owner/repo"},
         }
-        self.jobs = [{"id": 10, "conclusion": "cancelled", "runner_id": 0, "runner_name": "", "steps": []}]
+        self.jobs = [{"id": 10, "name": "build-and-test", "conclusion": "cancelled", "runner_id": 0, "runner_name": "", "steps": []}]
         self.annotations = [{"message": NOT_ACQUIRED}]
         self.pulls = [{"head": {"sha": "aaa", "ref": "feature", "repo": {"full_name": "owner/repo"}}}]
         self.branch_sha = "aaa"
@@ -79,12 +79,48 @@ class RerunUnacquiredTests(unittest.TestCase):
         self.assertEqual(len(self.reruns()), 1)
 
     def test_failed_tests(self):
-        self.github.jobs = [{"id": 10, "conclusion": "failure", "runner_id": 3, "runner_name": "r", "steps": [{}]}]
+        self.github.jobs = [{"id": 10, "name": "build-and-test", "conclusion": "failure", "runner_id": 3, "runner_name": "r", "steps": [{}]}]
         self.assertEqual(self.reruns(), [])
 
     def test_failed_tests_next_to_a_job_without_runner(self):
-        self.github.jobs.append({"id": 11, "conclusion": "failure", "runner_id": 3, "runner_name": "r", "steps": [{}]})
+        self.github.jobs.append({"id": 11, "name": "other", "conclusion": "failure", "runner_id": 3, "runner_name": "r", "steps": [{}]})
         self.assertEqual(self.reruns(), [])
+
+    def intel(self, conclusion, runner="r"):
+        self.github.jobs += [
+            {"id": 12, "name": "intel-needed", "conclusion": "success", "runner_id": 4, "runner_name": "l", "steps": [{}]},
+            {"id": 13, "name": "build-and-test-intel", "conclusion": conclusion, "runner_id": 5 if runner else 0,
+             "runner_name": runner, "steps": [{}] if runner else []},
+        ]
+
+    def test_pull_request_that_passed_on_intel(self):
+        self.intel("success")
+        self.assertEqual(self.reruns(), [])
+
+    def test_push_that_passed_on_intel_still_needs_arm64(self):
+        self.intel("success")
+        self.github.run.update(event="push", head_branch="main")
+        self.assertEqual(len(self.reruns()), 1)
+
+    def test_failure_on_intel_stays(self):
+        self.intel("failure")
+        self.assertEqual(self.reruns(), [])
+        self.github.run.update(event="push", head_branch="main")
+        self.assertEqual(self.reruns(), [])
+
+    def test_no_runner_on_intel_either(self):
+        self.intel("cancelled", runner="")
+        self.assertEqual(len(self.reruns()), 1)
+
+    def test_intel_skipped_because_it_ran_in_an_earlier_attempt(self):
+        self.intel("skipped", runner="")
+        self.github.run.update(event="push", head_branch="main", run_attempt=2)
+        self.assertEqual(len(self.reruns()), 1)
+
+    def test_broken_choice_of_intel_does_not_stop_the_rerun(self):
+        self.github.jobs.append({"id": 12, "name": "intel-needed", "conclusion": "failure", "runner_id": 4,
+                                 "runner_name": "l", "steps": [{}]})
+        self.assertEqual(len(self.reruns()), 1)
 
     def test_manual_cancel_before_a_runner(self):
         self.github.annotations = [{"message": "The operation was canceled."}]

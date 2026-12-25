@@ -12,6 +12,9 @@ concurrency:
   group: znotes-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_GENERATE_VERSION: 0.26.1
+
 jobs:
   build-and-test:
     # Apple Silicon runner: znotes is arm64-only, macOS 14+.
@@ -21,10 +24,10 @@ jobs:
       run:
         working-directory: znotes
     env:
-      CARGO_GENERATE_VERSION: 0.26.1
-      # cargo-generate-v<version>-aarch64-apple-darwin.tar.gz of the GitHub release. Update together with the version.
+      # cargo-generate-v<version>-<target>.tar.gz of the GitHub release. Update together with the version, here and for Intel.
+      CARGO_GENERATE_TARGET: aarch64-apple-darwin
       CARGO_GENERATE_SHA256: 9bf357ae5014762b9901dabd159256ce0a5f9a1164baafa4a61b7975b5d6e879
-    steps:
+    steps: &steps
       - uses: actions/checkout@v4
       - name: Rust toolchain
         run: |
@@ -39,8 +42,8 @@ jobs:
             ~/.cargo/git
             znotes/sdk/rust/target
             znotes/plugins/markdown/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Tool versions
         id: tools
         run: |
@@ -62,7 +65,7 @@ jobs:
         run: |
           root="$HOME/.znotes-ci-tools"
           mkdir -p "$root/bin"
-          name="cargo-generate-v$CARGO_GENERATE_VERSION-aarch64-apple-darwin.tar.gz"
+          name="cargo-generate-v$CARGO_GENERATE_VERSION-$CARGO_GENERATE_TARGET.tar.gz"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name" \
             "https://github.com/cargo-generate/cargo-generate/releases/download/v$CARGO_GENERATE_VERSION/$name"
           echo "$CARGO_GENERATE_SHA256  $RUNNER_TEMP/$name" | shasum -a 256 -c -
@@ -78,9 +81,56 @@ jobs:
           key: ${{ steps.tools.outputs.key }}
       - name: Rust SDK, build, unit + end-to-end tests, app bundle
         run: scripts/ci.sh
+      # Only the arm64 app: znotes is not released for Intel.
       - name: Upload znotes.app
+        if: runner.arch == 'ARM64'
         uses: actions/upload-artifact@v4
         with:
           name: znotes.app
           path: znotes/build/znotes.app
           retention-days: 7
+
+  # Temporary: GitHub often has no free macos-15 runner, then the same commit is checked on Intel.
+  # GitHub keeps macos-15-intel until August 2027. To remove: these two jobs, scripts/intel_fallback.py with its test,
+  # the Intel rules in rerun-unacquired.yml, ZNOTES_ARCH in znotes/scripts and the x86_64 branch in crashguard.c.
+  intel-needed:
+    needs: build-and-test
+    # Not `result == 'cancelled'`: the API shows that for a job without a runner, but here it does not hold.
+    # So failed tests get here too, and the script tells them apart.
+    if: ${{ !cancelled() && needs.build-and-test.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+    outputs:
+      intel: ${{ steps.decide.outputs.intel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Was no runner acquired
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: python3 scripts/intel_fallback.py
+
+  build-and-test-intel:
+    needs: intel-needed
+    if: ${{ !cancelled() && needs.intel-needed.outputs.intel == 'true' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: znotes
+    env:
+      ZNOTES_ARCH: x86_64
+      CARGO_GENERATE_TARGET: x86_64-apple-darwin
+      CARGO_GENERATE_SHA256: 027a67edcc5d5978940ed1fe34ba057adbae71e46ecb49d603bc4eed0876eaf1
+    steps: *steps
