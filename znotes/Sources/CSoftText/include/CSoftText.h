@@ -30,4 +30,10 @@ static const NSInteger ZSoftMaxPiece = 4000;
 
 @end
 
+/// NSTextView implements this method of NSTextCheckingClient, but its header does not say so. Declared here to be
+/// overridden in Swift.
+@interface NSTextView (ZTextCheckingClient)
+- (nullable NSAttributedString *)annotatedSubstringForProposedRange:(NSRange)range actualRange:(nullable NSRangePointer)actualRange;
+@end
+
 NS_ASSUME_NONNULL_END

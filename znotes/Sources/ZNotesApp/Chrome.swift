@@ -290,18 +290,23 @@ final class StatusBarView: NSView {
         position.stringValue = s
         guard let doc = document else { return }
         let language = doc.language?.name ?? LanguageMenu.plainTitle
-        if languageButton.title != language { // the same items every time: checkmarks are set when the menu opens
+        // The menus have the same items every time, and checkmarks are set when a menu opens. This runs on every key, so a
+        // menu is made again only together with its title.
+        if languageButton.title != language {
             let menu = NSMenu()
             LanguageMenu.items().forEach(menu.addItem)
             setPullDownTitle(languageButton, language, menu: menu)
         }
         let enc = doc.encoding.displayName + (doc.hasBOM && doc.encoding.bom != nil ? " BOM" : "")
-        setPullDownTitle(encodingButton, enc, menu: encodingMenu())
-        let menu = NSMenu()
-        IndentMenu.items().forEach(menu.addItem)
-        setPullDownTitle(indentButton, (doc.editor?.indent ?? .spaces(4)).statusTitle, menu: menu)
+        if encodingButton.title != enc { setPullDownTitle(encodingButton, enc, menu: encodingMenu()) }
+        let indent = (doc.editor?.indent ?? .spaces(4)).statusTitle
+        if indentButton.title != indent {
+            let menu = NSMenu()
+            IndentMenu.items().forEach(menu.addItem)
+            setPullDownTitle(indentButton, indent, menu: menu)
+        }
         let le = doc.lineEnding.displayName + (doc.mixedLineEndings ? "*" : "")
-        setPullDownTitle(lineEndingButton, le, menu: lineEndingMenu())
+        if lineEndingButton.title != le { setPullDownTitle(lineEndingButton, le, menu: lineEndingMenu()) }
         lineEndingButton.toolTip = doc.mixedLineEndings
             ? L("В файле были смешанные переводы строк; при сохранении будут приведены к \(doc.lineEnding.displayName)",
                 "The file had mixed line endings; saving converts them to \(doc.lineEnding.displayName)")
