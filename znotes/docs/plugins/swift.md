@@ -67,6 +67,26 @@ func onEvent(_ event: ZNotesEvent) throws {
 
 `panel.setVisible(true)` показывает панель, `panel.destroy()` убирает, `doc.scroll(to:center:)` прокручивает текст.
 
+## Оформление текста и команды znotes
+
+**Пока не работает:** `doc.setDecorations`, `doc.clearDecorations` и `doc.runHostCommand` бросают `ZNotesError.unsupported`. Правила — в [api.md](api.md#декорации).
+
+```swift
+do {
+    let range = ZNotesRange(start: 0, length: 2)
+    try doc.setDecorations([ZNotesDecoration(id: 1, range: range, kind: .hide(.onCaretLine))], layer: 0, revision: rev)
+    try doc.runHostCommand(.saveFile, baseRevision: rev) // затем .hostCommandDone
+} catch ZNotesError.unsupported {
+    // Эта версия znotes так не умеет.
+}
+```
+
+- `setDecorations` заменяет слой целиком. Виды: `.style`, `.hide`, `.block`, `.widget`. Когда виден исходный текст, задаёт `Reveal`: `.never`, `.onCaretLine` или `.inside(range)`.
+- `runHostCommand` без `target` работает с текущим выделением. Если вызов не бросил ошибку, команда принята, и после `.saveFile` ровно один раз придёт `.hostCommandDone(doc, command:done:)`. Если бросил, события не будет.
+- Действие с виджетом приходит как `.widget(doc, id:action:payload:)`, `id` — из `ZNotesDecoration`.
+
+Выбранный пункт списка задаёт `host.setToolbarItemState(id:selected:)`; znotes его пока не показывает. Вызов заменяет состояние целиком, `on` и `disabled` тоже.
+
 ## Языки
 
 ```swift
