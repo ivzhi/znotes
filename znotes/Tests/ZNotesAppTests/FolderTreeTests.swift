@@ -367,6 +367,23 @@ final class FolderTreeTests: XCTestCase {
 
     // MARK: Opening and marks
 
+    /// The end of a long name is on the screen: the name gets shorter in the middle.
+    func testLongNamesEndInThePanel() throws {
+        let path = try file("a rather long name of a file that does not fit in the panel 10.txt")
+        open(path)
+        wc.toggleTree(nil)
+        waitUntil("the row") { self.outline.selectedRow >= 0 }
+        for width in [220, 300, 180] as [CGFloat] { // in 140 there is no room at all so many folders deep
+            wc.treeSplit.setPosition(width, ofDividerAt: 0)
+            wc.rootView.layoutSubtreeIfNeeded()
+            let clip = tree.view.scrollView.contentView
+            let cell = try XCTUnwrap(outline.view(atColumn: 0, row: outline.selectedRow, makeIfNecessary: true) as? TreeEntryView)
+            cell.layoutSubtreeIfNeeded()
+            XCTAssertLessThanOrEqual(cell.label.convert(cell.label.bounds, to: clip).maxX, clip.bounds.maxX, "\(width)")
+            XCTAssertLessThanOrEqual(outline.frame.width, clip.bounds.width + 0.5, "\(width)")
+        }
+    }
+
     /// AC-12, FR-20.
     func testDoubleClickGoesToTheTabInAnotherWindow() throws {
         let a = try file("a"), b = try file("b")

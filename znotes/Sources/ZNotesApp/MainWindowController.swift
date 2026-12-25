@@ -168,10 +168,23 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
         resizing = false
     }
 
+    /// A side panel that is not on the screen has no divider: the text begins at the edge of the window. NSSplitView would
+    /// take the clicks there and pull out an empty panel.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let view = super.hitTest(point)
+        guard view === self, isVertical, !isPanelShown else { return view }
+        return primary.hitTest(convert(point, from: superview))
+    }
+
+    override func resetCursorRects() {
+        if !isVertical || isPanelShown { super.resetCursorRects() }
+    }
+
     /// NSSplitView tracks the whole drag inside `mouseDown`. Whether the panel is closed is decided at its end: until
     /// then the user may drag the divider back.
     override func mouseDown(with event: NSEvent) {
-        guard isVertical, isPanelShown else { return super.mouseDown(with: event) }
+        guard isVertical else { return super.mouseDown(with: event) }
+        guard isPanelShown else { return }
         if let aroundDrag { aroundDrag { drag(event) } } else { drag(event) }
     }
 

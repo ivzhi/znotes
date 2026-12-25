@@ -56,6 +56,8 @@ final class FolderTree: NSObject {
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
+        // Otherwise the column is as wide as the longest name, and the end of the names is behind the edge of the panel.
+        outline.autoresizesOutlineColumn = false
         outline.headerView = nil
         outline.style = .fullWidth
         outline.rowHeight = 21

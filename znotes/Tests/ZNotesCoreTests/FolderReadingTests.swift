@@ -152,10 +152,10 @@ final class FolderReadingTests: XCTestCase {
         monitor.onListing = { seen.insert($0.path) }
         monitor.show(paths)
         waitUntil("all are read") { seen.count == 70 }
-        XCTAssertEqual(monitor.watchedPaths, Set(paths.suffix(FolderMonitor.watchLimit)))
+        XCTAssertEqual(monitor.watchedPaths, Set(paths.suffix(FolderWatches.limit)))
         // One of the watched ones is collapsed: its place is taken by one that has not been watched.
         monitor.show(paths.dropLast())
-        waitUntil("the place is taken") { monitor.watchedPaths == Set(paths.dropLast().suffix(FolderMonitor.watchLimit)) }
+        waitUntil("the place is taken") { monitor.watchedPaths == Set(paths.dropLast().suffix(FolderWatches.limit)) }
         // The others: when the user comes back to znotes.
         try file("d0/x")
         seen = []
@@ -165,6 +165,33 @@ final class FolderReadingTests: XCTestCase {
         monitor.refresh()
         waitUntil("the new file") { files == 1 }
         monitor.stop()
+    }
+
+    /// The limit is for the whole app: with one for each window, the file descriptors run out and nothing can be saved.
+    func testWindowsShareTheLimit() throws {
+        let paths = try (0..<200).map { i in try folder("d\(i)"); return root + "/d\(i)" }
+        let common = Array(paths.suffix(10)), watches = FolderWatches()
+        func descriptors() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
+        let before = descriptors()
+        var windows = (0..<4).map { _ in FolderMonitor(watches: watches) }
+        var seen = Array(repeating: Set<String>(), count: 4)
+        for (i, w) in windows.enumerated() {
+            w.onListing = { seen[i].insert($0.path) }
+            w.show(Array(paths[i * 45..<i * 45 + 45]) + common)
+        }
+        waitUntil("all are read") { seen.allSatisfy { $0.count == 55 } && watches.paths.count == FolderWatches.limit }
+        XCTAssertEqual(windows[3].watchedPaths, Set(paths[135..<180] + common), "the last expanded ones, each once")
+        waitUntil("no more descriptors than watches") { descriptors() - before <= FolderWatches.limit + 5 }
+        // A folder of two windows: both see the change.
+        seen = Array(repeating: [], count: 4)
+        try file("d199/x")
+        waitUntil("every window") { seen.allSatisfy { $0.contains(common[9]) } }
+        // A closed window gives its places to the others.
+        windows[3].stop()
+        windows.removeLast()
+        waitUntil("the places are taken") { watches.paths == Set(paths[81..<135] + common) }
+        windows = []
+        waitUntil("nothing is watched") { watches.paths.isEmpty && descriptors() - before <= 5 }
     }
 
     /// A disk that does not answer: other folders are read, its own ones are not asked one after another.

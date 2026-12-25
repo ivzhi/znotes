@@ -632,6 +632,41 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertTrue(NSLocationInRange(narrow, visibleRange()))
     }
 
+    /// The text begins at the edge of the window then: a selection from there must not pull out an empty panel.
+    func testTreeThatIsNotThereCannotBePulledOut() throws {
+        func drag(from x: CGFloat, to end: CGFloat) throws {
+            let window = wc.window!, y = wc.treeSplit.convert(NSPoint(x: 0, y: wc.treeSplit.bounds.midY), to: nil).y
+            func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            // Whoever tracks the mouse takes these from the queue.
+            for e in [try event(.leftMouseDragged, end), try event(.leftMouseUp, end)] { NSApp.postEvent(e, atStart: false) }
+            window.sendEvent(try event(.leftMouseDown, x))
+            while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil {}
+            layout()
+        }
+        show("one two three")
+        for x in [0, 1, 2.5] as [CGFloat] {
+            try drag(from: x, to: 200)
+            XCTAssertTrue(wc.treeSplit.panel.isHidden, "\(x)")
+            XCTAssertEqual(wc.treeSplit.primary.frame, wc.treeSplit.bounds, "\(x)")
+        }
+        XCTAssertNil(wc.folderTree)
+        // Open, but there is no room for it.
+        wc.toggleTree(nil)
+        run("panel-split-right")
+        resizeWindow(420)
+        XCTAssertFalse(wc.treeSplit.isPanelShown)
+        try drag(from: 1, to: 200)
+        XCTAssertTrue(wc.treeSplit.panel.isHidden)
+        XCTAssertEqual(wc.treeSplit.primary.frame, wc.treeSplit.bounds)
+        // On the screen it has its divider.
+        resizeWindow(900)
+        try drag(from: 220, to: 300)
+        XCTAssertEqual(widths[0], 300, accuracy: 4) // the divider is taken a little beside its middle
+    }
+
     func testTreeClosedWithTheDividerKeepsItsWidth() {
         wc.toggleTree(nil)
         wc.treeSplit.setPosition(300, ofDividerAt: 0)

@@ -46,6 +46,7 @@ final class TreePanelView: NSView {
         showCurrent.frame = NSRect(x: bounds.width - 30, y: 0, width: 24, height: h)
         title.frame = NSRect(x: 10, y: ((h - text) / 2).rounded(), width: max(0, bounds.width - 44), height: text)
         scrollView.frame = NSRect(x: 0, y: Self.headerHeight, width: bounds.width, height: max(0, bounds.height - Self.headerHeight))
+        (scrollView.documentView as? NSOutlineView)?.sizeLastColumnToFit()
         needsDisplay = true
     }
 }
