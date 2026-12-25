@@ -25,20 +25,22 @@ mkdir "$TMP/Мои заметки" "$TMP/web"
 sips -s format png Resources/AppIcon.icns --resampleWidth 64 --out "$TMP/Мои заметки/a b.png" >/dev/null
 sips -s format png Resources/AppIcon.icns --resampleWidth 32 --out "$TMP/web/b.png" >/dev/null
 cat > "$TMP/server.py" <<'PY'
-import functools, http.server, os, sys
+import functools, http.server, os, socketserver, sys
 class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a):
         with open(sys.argv[1] + "/requests", "a") as f: f.write(self.path + "\n")
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=sys.argv[1] + "/web"))
-with open(sys.argv[1] + "/port.tmp", "w") as f: f.write(str(server.server_port))
+# Not http.server.ThreadingHTTPServer: it looks up the name of the computer at the start, which can take many seconds.
+socketserver.ThreadingTCPServer.daemon_threads = True
+server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Handler, directory=sys.argv[1] + "/web"))
+with open(sys.argv[1] + "/port.tmp", "w") as f: f.write(str(server.server_address[1]))
 os.rename(sys.argv[1] + "/port.tmp", sys.argv[1] + "/port")
 server.serve_forever()
 PY
-python3 "$TMP/server.py" "$TMP" 2>/dev/null &
+python3 "$TMP/server.py" "$TMP" 2>"$TMP/server.log" &
 server=$!
 i=0
-while [ ! -f "$TMP/port" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-[ -f "$TMP/port" ] || fail "no local web server"
+while [ ! -f "$TMP/port" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+[ -f "$TMP/port" ] || { cat "$TMP/server.log" >&2; fail "no local web server"; }
 printf '# Signed\n\n**it works**\n\n![local](Мои%%20заметки/a%%20b.png)\n\n![web](http://127.0.0.1:%s/b.png)\n' "$(cat "$TMP/port")" > "$TMP/a.md"
 P=dev.znotes.markdown
 cat > "$TMP/script.json" <<JSON
