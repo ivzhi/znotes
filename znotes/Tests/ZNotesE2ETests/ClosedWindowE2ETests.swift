@@ -42,7 +42,7 @@ final class ClosedWindowE2ETests: XCTestCase {
 
         let first = try state("0")
         XCTAssertEqual(first.tabs.map(\.text).dropFirst(), ["edit on disk", "no name"])
-        XCTAssertGreaterThan(first.tabs[0].scrollY, 1000)
+        XCTAssertGreaterThan(first.tabs[0].top.first ?? 0, 100)
         XCTAssertEqual(first.tabs[0].selection, [1500, 4])
         XCTAssertEqual(first.panelHeight, 170, accuracy: 1)
         XCTAssertEqual(try windows("closed").count, 0)
@@ -301,7 +301,9 @@ final class ClosedWindowE2ETests: XCTestCase {
     }
 
     private struct Tab: Equatable {
-        var id = "", title = "", text = "", dirty = false, selection: [Int] = [], scrollY = 0.0
+        var id = "", title = "", text = "", dirty = false, selection: [Int] = []
+        /// Line and column of the first row on the screen (only of the shown tab). Not the height: it is an estimate.
+        var top: [Int] = []
     }
 
     private struct Window {
@@ -312,7 +314,7 @@ final class ClosedWindowE2ETests: XCTestCase {
         try XCTUnwrap(json(name)["windows"] as? [[String: Any]]).map { w in
             let tabs = (w["tabs"] as? [[String: Any]] ?? []).map { t in
                 Tab(id: t["id"] as? String ?? "", title: t["title"] as? String ?? "", text: t["text"] as? String ?? "",
-                    dirty: t["dirty"] as? Bool ?? false, selection: t["selection"] as? [Int] ?? [], scrollY: t["scrollY"] as? Double ?? -1)
+                    dirty: t["dirty"] as? Bool ?? false, selection: t["selection"] as? [Int] ?? [], top: t["top"] as? [Int] ?? [])
             }
             let console = w["console"] as? [String: Any] ?? [:]
             return Window(tabs: tabs, activeTab: w["activeTab"] as? Int ?? -1, frame: w["frame"] as? [Double] ?? [],

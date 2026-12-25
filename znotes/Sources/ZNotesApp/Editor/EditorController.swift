@@ -108,6 +108,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        forgetRestoredScrollWhenUserScrolls()
         textView.onMultiSelectionChange = { [weak self] in self?.onSelectionChange?() }
         apply(settings: settings, initial: true)
         invalidateHighlights()
@@ -201,7 +202,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     /// Puts the row that shows the character at `offset` to the top of the screen, `dy` of it above the edge.
-    private func scrollRow(at offset: Int, by dy: CGFloat) {
+    func scrollRow(at offset: Int, by dy: CGFloat) {
         scrollRow(at: offset) { $0.minY + min(dy, $0.height - 1) }
     }
 
@@ -213,7 +214,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             guard let line = ScreenLine.containing(offset, in: textView) else { return }
             let bottom = max(textView.frame.height, line.rect.maxY + textView.textContainerInset.height)
             if bottom > textView.frame.height { textView.setFrameSize(NSSize(width: textView.frame.width, height: bottom)) }
-            let y = max(0, min(wanted(line.rect), bottom - clip.bounds.height))
+            // AppKit scrolls past the end of the text by the inset it adds next to the rounded corners of a window.
+            let y = max(0, min(wanted(line.rect), bottom + clip.contentInsets.bottom - clip.bounds.height))
             if abs(clip.bounds.minY - y) < 0.25 { break }
             scroll(toY: y) // x stays: long unwrapped lines keep their position
             textView.layoutViewport()
@@ -308,7 +310,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     /// The first characters of the lines, right of the line numbers. AppKit does not always put the text view at x = 0:
     /// in the editor shown at the first launch it starts under the numbers, at minus their width.
-    private func scrollToLineStart() {
+    func scrollToLineStart() {
         let clip = scrollView.contentView
         clip.scroll(to: NSPoint(x: textView.frame.minX - clip.contentInsets.left, y: clip.bounds.minY))
         scrollView.reflectScrolledClipView(clip)
@@ -365,91 +367,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if scrollView.window == nil { textView.layoutViewport() }
     }
 
-    /// Restores selection and scroll position from the session once the view is in a window.
-    func restoreViewState() {
-        // At launch the views have no size yet, and heights depend on the width.
-        textView.window?.layoutIfNeeded()
-        let len = textView.text.length
-        let sel = document.restoredSelection
-        let loc = min(max(0, sel.location), len)
-        let selLen = min(max(0, sel.length), len - loc)
-        textView.setSelectedRange(NSRange(location: loc, length: selLen))
-        guard document.restoredScrollY > 0 else {
-            textView.scrollRangeToVisible(textView.selectedRange())
-            restoredY = scrollView.contentView.bounds.minY
-            return
-        }
-        scrollToLineStart()
-        applyRestoredScroll()
-    }
+    /// The position restored from the session, until the user scrolls (see `EditorController+Restore`).
+    var restored: RestoredScroll?
+    var restores = 0
 
-    /// Scrolls to the vertical position saved in the session. After a jump to the middle of a file (⌘L, search, the
-    /// scroller) that position is TextKit's estimate: the exact height of the text above is not known. In a text of up
-    /// to 2 million characters the same estimates put it at the same line again. A larger one is laid out down to
-    /// that place, but not longer than `restoreLayoutLimit`. When the caret should be on the screen, it decides.
-    func applyRestoredScroll() {
-        let clip = scrollView.contentView, y = document.restoredScrollY
-        let caret = textView.selectedRange().location
-        let estimate = textView.caretRect(at: caret)
-        restores += 1
-        // Estimates differ between launches: in a big text the same height may be thousands of lines away. With a very
-        // long line they differ by several percent, and the caret is the better guess even if it was not that near.
-        let isEstimate = textView.text.length >= 2_000_000 && !layoutText(downTo: y + clip.bounds.height)
-        let hasLongLine = (textView.textStorage as? ZSoftTextStorage)?.boundaries.isEmpty == false
-        let error = y * (isEstimate && hasLongLine ? 0.15 : 0.005)
-        textView.sizeToFit()
-        scroll(toY: y)
-        textView.layoutViewport()
-        restoredY = clip.bounds.minY
-        if let estimate, estimate.maxY > y - error, estimate.minY < y + clip.bounds.height + error {
-            showRestoredCaret(at: caret, checks: 4)
-        }
-    }
-
-    /// TextKit corrects its estimates while the window is being drawn, so the check is repeated a few times unless
-    /// the user has scrolled or moved the caret.
-    private func showRestoredCaret(at caret: Int, checks: Int) {
-        let clip = scrollView.contentView
-        for _ in 0..<8 {
-            textView.layoutViewport()
-            if let r = visibleCharacterRange(margin: 0), NSLocationInRange(caret, r) { break }
-            guard let rect = textView.caretRect(at: caret) else { break }
-            scroll(toY: max(0, rect.midY - clip.bounds.height / 2))
-        }
-        let y = clip.bounds.minY, version = document.contentVersion, restore = restores
-        restoredY = y
-        guard checks > 0 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak document] in
-            // The tab may be closed by then; `self.document` does not keep it alive.
-            guard let self, let document, document.contentVersion == version,
-                  self.textView.selectedRange().location == caret, self.restores == restore, self.isAtRestoredScroll else { return }
-            self.showRestoredCaret(at: caret, checks: checks - 1)
-        }
-    }
-
-    /// Where the restored position put the text; nil in a tab without one.
-    private var restoredY: CGFloat?
-    private var restores = 0
-    /// The user has not scrolled since the position was restored.
-    var isAtRestoredScroll: Bool { restoredY.map { abs(scrollView.contentView.bounds.minY - $0) < 0.5 } ?? false }
-
-    private static let restoreLayoutLimit: TimeInterval = 0.2
-
-    /// Lays the text out from the start to `y`, or as far as the time allows. False when it did not get there.
-    private func layoutText(downTo y: CGFloat) -> Bool {
-        guard let tlm = textView.textLayoutManager else { return false }
-        var reached = true
-        let deadline = Date().addingTimeInterval(Self.restoreLayoutLimit)
-        let bottom = y - textView.textContainerOrigin.y
-        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
-            guard fragment.layoutFragmentFrame.maxY < bottom else { return false }
-            reached = Date() < deadline
-            return reached
-        }
-        return reached
-    }
-
-    private func scroll(toY y: CGFloat) {
+    func scroll(toY y: CGFloat) {
         let clip = scrollView.contentView
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
         scrollView.reflectScrolledClipView(clip)

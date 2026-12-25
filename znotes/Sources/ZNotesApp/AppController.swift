@@ -957,6 +957,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func applyViewState(_ ts: TabState, to doc: Document) {
         if ts.selection.count == 2 { doc.restoredSelection = NSRange(location: ts.selection[0], length: ts.selection[1]) }
         doc.restoredScrollY = ts.scrollY
+        doc.restoredTop = ts.top
         doc.monospaced = ts.monospaced ?? true
         doc.languageOverride = ts.language.flatMap(LanguageChoice.init(token:))
         plugins?.runtime.restoreTabState(doc.id, ts.plugins)

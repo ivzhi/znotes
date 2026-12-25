@@ -81,6 +81,8 @@ final class Document {
     /// Selection and scroll to apply when the editor is first created (restored session).
     var restoredSelection = NSRange(location: 0, length: 0)
     var restoredScrollY: Double = 0
+    /// The same place by its line; nil in a session of an older version and in a file opened just now.
+    var restoredTop: ScrollAnchor?
     /// The file on disk has not been read yet (tab restored from the session): the tab must not be saved over it.
     var needsLoadFromDisk = false
     /// Reading it failed: tried again when the file changes or the tab is shown, without repeating the message.
@@ -203,10 +205,12 @@ final class Document {
         wasShown ? editor.map { Double($0.scrollView.contentView.bounds.origin.y) } ?? restoredScrollY : restoredScrollY
     }
 
+    var top: ScrollAnchor? { wasShown ? editor?.topAnchor() ?? restoredTop : restoredTop }
+
     /// The tab leaves the screen with its window or alone. Selection and scroll are kept as after a restart: the editor may
     /// get another size, or another text from the disk, before it is shown again.
     func keepViewState() {
-        (restoredSelection, restoredScrollY) = (selection, scrollY)
+        (restoredSelection, restoredScrollY, restoredTop) = (selection, scrollY, top)
         wasShown = false
     }
 

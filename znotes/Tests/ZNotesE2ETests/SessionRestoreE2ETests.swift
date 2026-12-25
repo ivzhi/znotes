@@ -308,18 +308,19 @@ final class SessionRestoreE2ETests: XCTestCase {
         let file = root.appendingPathComponent("big.txt")
         try Data((0..<120_000).map { "line \($0) of an ordinary file, not a long one\n" }.joined().utf8).write(to: file)
         let before = root.appendingPathComponent("before.json"), after = root.appendingPathComponent("after.json")
+        let top = { (n: Int) in self.root.appendingPathComponent("top-\(n).json") }
         // The middle of the scroll bar is TextKit's estimate, from 2 797 000 to 2 842 000 so far: about 10 % farther than
         // the caret, which is within the 15 % that count as "near" for a file with a long line.
         let caret = 2_550_000
         try runToEnd([
             ["op": "open", "path": file.path], ["op": "select", "range": [caret, 0]], ["op": "scroll", "at": 0.5],
-            ["op": "wait", "ms": 300], ["op": "view-state", "path": before.path],
+            ["op": "wait", "ms": 300], ["op": "view-state", "path": before.path], ["op": "top-state", "path": top(0).path],
         ])
-        try runToEnd([["op": "wait", "ms": 1000], ["op": "view-state", "path": after.path]])
+        try runToEnd([["op": "wait", "ms": 1000], ["op": "view-state", "path": after.path], ["op": "top-state", "path": top(1).path]])
         let start = try XCTUnwrap(json(before)["drawn"] as? [Int]), end = try XCTUnwrap(json(after)["drawn"] as? [Int])
         XCTAssertGreaterThan(try XCTUnwrap(start.first), caret + 100_000)
-        // The line itself may be another one, thousands of lines away: the session keeps a height, which TextKit estimates.
-        XCTAssertGreaterThan(try XCTUnwrap(end.first), caret + 100_000, "before: \(start), after: \(end)")
+        let rows = try (0...1).map { try XCTUnwrap(json(top($0))["top"] as? [Double]) }
+        XCTAssertEqual(rows[1].prefix(2), rows[0].prefix(2), "the same row at the top; before: \(start), after: \(end)")
     }
 
     /// IVZH-84: the numbers belong to the lines next to them right after a restart and after scrolling from there.

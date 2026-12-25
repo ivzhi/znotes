@@ -28,6 +28,34 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertFalse(loaded.recoveredFromCorruption)
     }
 
+    /// A tab without the place or with a damaged one keeps the session; a good one comes back as it was.
+    func testTopOfATab() throws {
+        let store = SessionStore(directory: dir, fullSync: false)
+        let top = ScrollAnchor(line: 14_529, column: 160, dy: 7.5)
+        let tab = TabState(untitledNumber: 1, isDirty: true, hasContent: true, scrollY: 120, top: top)
+        try store.write(SessionSnapshot(state: SessionState(windows: [WindowState(tabs: [tab])]), changedContents: [tab.id: "text"], liveContentIDs: [tab.id]))
+        XCTAssertEqual(store.load().state.windows.first?.tabs, [tab])
+        let journal = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.journalURL)) as? [String: Any])
+        let wrong: [Any?] = [nil, NSNull(), "x", 5, [1, 2], [:] as [String: Any], ["line": 1, "column": 2], ["line": "1", "column": 2, "dy": 0],
+                             ["line": -1, "column": 0, "dy": 0], ["line": 1, "column": -2, "dy": 0], ["line": 1.5, "column": 0, "dy": 0],
+                             ["line": 1, "column": 0, "dy": 1e300]]
+        for value in wrong {
+            var changed = journal
+            var window = (journal["windows"] as! [[String: Any]])[0]
+            var tabs = window["tabs"] as! [[String: Any]]
+            tabs[0]["top"] = value
+            window["tabs"] = tabs
+            changed["windows"] = [window]
+            try JSONSerialization.data(withJSONObject: changed).write(to: store.journalURL)
+            let loaded = store.load()
+            var expected = tab
+            expected.top = nil
+            XCTAssertFalse(loaded.recoveredFromCorruption, "\(String(describing: value))")
+            XCTAssertEqual(loaded.state.windows.first?.tabs, [expected], "\(String(describing: value))")
+            XCTAssertEqual(loaded.contents[tab.id], "text")
+        }
+    }
+
     /// A session without the tree or with a damaged one opens with all its tabs (criterion of the folder tree).
     func testTreeOfAWindow() throws {
         let store = SessionStore(directory: dir, fullSync: false)
