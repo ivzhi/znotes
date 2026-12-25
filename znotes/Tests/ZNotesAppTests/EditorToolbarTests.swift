@@ -45,7 +45,12 @@ final class FakeConsolePanel: ConsolePanel {
 /// The button bar next to the real window controller, editor, menu validation and settings file.
 final class EditorToolbarTests: XCTestCase {
     /// Window controllers hold their app `unowned` and AppKit still notifies closed windows later: apps outlive the test.
-    static var keepAlive: [Any] = []
+    static var keepAlive: [Any] = {
+        // Without a running app the animation of a new window never ends and keeps a background thread. After 64 windows
+        // there are none left: files are not read and spelling is not checked.
+        UserDefaults.standard.register(defaults: ["NSAutomaticWindowAnimationsEnabled": false])
+        return []
+    }()
     var support: URL!
     var app: AppController!
     var wc: MainWindowController!
