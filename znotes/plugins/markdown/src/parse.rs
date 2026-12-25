@@ -2,6 +2,7 @@
 
 use comrak::nodes::{NodeValue, Sourcepos};
 use comrak::{parse_document, Anchorizer, Arena, Options};
+use core::ops::Range;
 use znotes_plugin::{Range16, TextIndex};
 
 /// CommonMark with tables, task lists, strikethrough, autolinks and a YAML block at the top of the file.
@@ -53,23 +54,26 @@ pub fn toggled(line: &str, done: bool) -> Option<&'static str> {
 
 /// Converts positions of the parser (1-based lines, 1-based UTF-8 columns) into UTF-16 ranges of the document.
 pub struct SourceMap {
-    index: TextIndex,
-    /// Byte offset of every line.
-    lines: Vec<usize>,
+    pub index: TextIndex,
+    /// Byte offset of every line. As for the parser, a line ends with LF, CRLF or CR.
+    pub lines: Vec<usize>,
 }
 
 impl SourceMap {
     pub fn new(text: &str) -> Self {
-        let lines =
-            core::iter::once(0).chain(text.bytes().enumerate().filter(|b| b.1 == b'\n').map(|b| b.0 + 1)).collect();
+        let bytes = text.as_bytes();
+        let ends = |i: &usize| bytes[*i] == b'\n' || bytes[*i] == b'\r' && bytes.get(i + 1) != Some(&b'\n');
+        let lines = core::iter::once(0).chain((0..bytes.len()).filter(ends).map(|i| i + 1)).collect();
         SourceMap { index: TextIndex::new(text), lines }
     }
 
     /// The end of a position is the first byte of its last character.
     pub fn range(&self, p: Sourcepos) -> Range16 {
-        let start = self.index.to_utf16(self.byte(p.start.line, p.start.column.max(1) - 1));
-        let end = self.index.to_utf16(self.byte(p.end.line, p.end.column));
-        Range16::new(start, end.saturating_sub(start))
+        self.index.range16(self.bytes(p))
+    }
+
+    pub fn bytes(&self, p: Sourcepos) -> Range<usize> {
+        self.byte(p.start.line, p.start.column.max(1) - 1)..self.byte(p.end.line, p.end.column)
     }
 
     fn byte(&self, line: usize, column: usize) -> usize {
@@ -103,6 +107,23 @@ mod tests {
         assert_eq!(sources(text, |v| matches!(v, NodeValue::Code(_))), ["`код`"]);
         assert_eq!(sources(text, |v| matches!(v, NodeValue::Emph(_))), ["*г😀*"]);
         assert_eq!(sources(text, |v| matches!(v, NodeValue::Paragraph))[0], "Привет 😀 **мир 👋🏽** и `код`");
+    }
+
+    /// The same nodes in the same places with every kind of line break, and with all of them in one text.
+    #[test]
+    fn positions_with_every_line_break() {
+        let text = "---\na: б\n---\n# 😀 **мир**\n\nя **b**\n  и *к\nд*\n\n> - **x**\n>\n>   `ё`\n\n|a|**я**|\n|-|-|\n|1|*2*|\n\n**я**\n";
+        let marked = |v: &NodeValue| matches!(v, NodeValue::Strong(_) | NodeValue::Emph(_) | NodeValue::Code(_));
+        let want = ["**мир**", "**b**", "*к\nд*", "**x**", "`ё`", "**я**", "*2*", "**я**"];
+        assert_eq!(sources(text, marked), want);
+        for eol in ["\r", "\r\n"] {
+            assert_eq!(sources(&text.replace('\n', eol), marked), want.map(|w| w.replace('\n', eol)), "{eol:?}");
+        }
+        let mut breaks = ["\r", "\n", "\r\n"].into_iter().cycle();
+        let mixed: String = text.split_inclusive('\n').map(|l| l.replace('\n', breaks.next().unwrap())).collect();
+        let got: Vec<_> = sources(&mixed, marked).iter().map(|s| s.replace("\r\n", "\n").replace('\r', "\n")).collect();
+        assert_eq!(got, want);
+        assert_eq!(SourceMap::new("a\r\r\nb\n\rc\r").lines, [0, 2, 4, 6, 7, 9]);
     }
 
     /// FR-S15: names of headings as on GitHub.
