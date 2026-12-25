@@ -365,6 +365,31 @@ final class HighlightUpdateTests: XCTestCase {
         XCTAssertLessThanOrEqual(counts.max()!, 5, "\(counts)")
     }
 
+    // MARK: Spelling
+
+    /// AppKit read all of the visible text and its colors after every key, with every check off.
+    func testTheSystemGetsTheTextToCheckOnlyWhenACheckIsOn() throws {
+        make("let wrongg = 1; // hte wordd\n" + Self.code)
+        XCTAssertEqual(tv.visibleTextsToCheck, 0)
+        for i in 0..<5 { replace(NSRange(location: 20 + i, length: 0), "a"); settle(); scroll(by: 48); settle() }
+        XCTAssertEqual(tv.visibleTextsToCheck, 0, "typing and scrolling")
+        scroll(by: -1_000)
+        settle()
+
+        // The commands of the context menu work without the checks while typing.
+        var actual = NSRange()
+        let text = try XCTUnwrap(tv.annotatedSubstring(forProposedRange: NSRange(location: 4, length: 6), actualRange: &actual))
+        XCTAssertEqual(text.string, tv.text.substring(with: actual))
+        XCTAssertTrue(actual.contains(NSRange(location: 4, length: 6)))
+
+        // Switched on in the context menu, the check gets the text again.
+        let before = tv.visibleTextsToCheck
+        tv.isContinuousSpellCheckingEnabled = true
+        replace(NSRange(location: 0, length: 0), " ")
+        settle()
+        XCTAssertGreaterThan(tv.visibleTextsToCheck, before)
+    }
+
     // MARK: Changes
 
     func testChangesBetweenLists() {

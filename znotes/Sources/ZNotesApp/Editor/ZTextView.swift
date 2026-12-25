@@ -146,8 +146,28 @@ final class ZTextView: NSTextView {
 
     /// Draws the text at the current scroll position now.
     func layoutViewport() {
+        let nested = isLayingOut
+        isLayingOut = true
+        defer { isLayingOut = nested }
         textLayoutManager?.textViewportLayoutController.layoutViewport()
         recordDrawnRows()
+    }
+
+    /// How many times the system got all of the visible text to check it (tests).
+    private(set) var visibleTextsToCheck = 0
+
+    /// After every layout of the visible text AppKit asks for all of it with all of its attributes, to check spelling and
+    /// the like. It does so also when nothing is to be checked, and with syntax colors that took two thirds of the work
+    /// from a key to the letter on the screen. Without checks the answer is that there is no text. Outside of the layout
+    /// AppKit asks for the paragraph of the caret, or for a command of the context menu, and gets it.
+    override func annotatedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        // Finding the language of the text is always on, but only the other checks use it.
+        let checks = enabledTextCheckingTypes & ~NSTextCheckingResult.CheckingType.orthography.rawValue
+        if isLayingOut {
+            if checks == 0 { return nil }
+            visibleTextsToCheck += 1
+        }
+        return super.annotatedSubstring(forProposedRange: range, actualRange: actualRange)
     }
 
     private func recordDrawnRows() {
