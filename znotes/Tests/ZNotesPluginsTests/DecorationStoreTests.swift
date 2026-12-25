@@ -1,0 +1,615 @@
+import Foundation
+import XCTest
+import ZNotesCore
+@testable import ZNotesPlugins
+
+/// Layers of decorations: replacing, moving with edits, what shows its source, arrows. No editor here.
+final class DecorationStoreTests: XCTestCase {
+    private typealias LayerID = DecorationStore.LayerID
+    private let main = LayerID(plugin: "a", layer: 0)
+
+    /// A text with its store: edits go to both.
+    private final class Page {
+        let text: NSMutableString
+        let lines: LineIndex
+        let store = DecorationStore(revision: 1)
+
+        init(_ text: String) {
+            self.text = NSMutableString(string: text)
+            lines = LineIndex(self.text)
+        }
+
+        @discardableResult
+        func put(_ decorations: [Decoration], _ id: LayerID = LayerID(plugin: "a", layer: 0), revision: UInt64? = nil) throws -> DecorationStore.Change {
+            try store.replace(id, with: decorations, revision: revision ?? store.revision, lines: lines)
+        }
+
+        /// Returns the changed lines as texts.
+        @discardableResult
+        func edit(_ range: NSRange, _ new: String) -> [String] {
+            text.replaceCharacters(in: range, with: new)
+            let length = (new as NSString).length
+            lines.update(text, editedRange: NSRange(location: range.location, length: length), changeInLength: length - range.length)
+            return texts(store.edit(range, length: length, revision: store.revision + 1, lines: lines))
+        }
+
+        @discardableResult
+        func select(_ kind: PluginSelection.Kind = .linear, _ ranges: NSRange...) -> [String] {
+            texts(store.select(PluginSelection(kind: kind, ranges: ranges), lines: lines))
+        }
+
+        func texts(_ ranges: [NSRange]) -> [String] { ranges.map(text.substring) }
+        func range(_ s: String) -> NSRange { text.range(of: s) }
+        func start(_ line: Int) -> NSRange { NSRange(location: lines.start(ofLine: line - 1), length: 0) }
+        var all: [DecorationStore.Placed] { store.decorations(in: NSRange(location: 0, length: text.length)) }
+        /// Texts of the decorations, in order.
+        var shown: [String] { texts(all.map(\.decoration.range)) }
+        var revealed: [String] { texts(all.filter(\.isRevealed).map(\.decoration.range)) }
+    }
+
+    private func bold(_ r: NSRange) -> Decoration {
+        var d = Decoration(.style, r)
+        d.styleFlags = 1
+        return d
+    }
+
+    private func widget(_ id: UInt64, _ r: NSRange, _ kind: Decoration.WidgetKind = .custom, reveal: Decoration.Reveal = .onItsLines) -> Decoration {
+        var d = Decoration(id: id, .widget, r, reveal: reveal)
+        d.widgetKind = kind
+        return d
+    }
+
+    // MARK: Layers
+
+    func testLayerIsReplacedAsAWhole() throws {
+        let p = Page("one\ntwo\nthree\n"), other = LayerID(plugin: "b", layer: 0)
+        XCTAssertEqual(p.texts(try p.put([bold(p.range("one")), bold(p.range("two"))]).lines), ["one\ntwo\n"])
+        try p.put([bold(p.range("three"))], other)
+        try p.put([bold(p.range("two"))])
+        XCTAssertEqual(p.shown, ["two", "three"])
+        XCTAssertEqual(p.texts(p.store.clear(main, lines: p.lines).lines), ["two\n"])
+        XCTAssertEqual(p.shown, ["three"])
+    }
+
+    func testLayersOfAPluginAreRemovedTogether() throws {
+        let p = Page("one\ntwo\nthree")
+        try p.put([bold(p.range("one"))], LayerID(plugin: "a", layer: 1))
+        try p.put([widget(7, p.range("three"))], LayerID(plugin: "a", layer: 2))
+        try p.put([bold(p.range("two"))], LayerID(plugin: "b", layer: 1))
+        let change = p.store.removeLayers(of: "a", lines: p.lines)
+        XCTAssertEqual(p.texts(change.lines), ["one\n", "three"])
+        XCTAssertEqual(change.releasedWidgets, [.init(layer: LayerID(plugin: "a", layer: 2), id: 7)])
+        XCTAssertEqual(p.shown, ["two"])
+        _ = p.store.removeLayers(of: "b", lines: p.lines)
+        XCTAssertTrue(p.store.isEmpty)
+    }
+
+    func testLayersAreDrawnInTheirOrder() throws {
+        let p = Page("one two")
+        try p.put([bold(p.range("one"))], LayerID(plugin: "b", layer: 0))
+        try p.put([bold(p.range("two"))], LayerID(plugin: "a", layer: 2))
+        // Not sorted by the plugin; the same start keeps the order of the plugin.
+        try p.put([bold(p.range("two")), bold(p.range("one two")), bold(p.range("one"))], LayerID(plugin: "a", layer: 1))
+        XCTAssertEqual(p.shown, ["one two", "one", "two", "two", "one"])
+    }
+
+    func testLayerForAnotherRevisionIsRefused() throws {
+        let p = Page("one two")
+        try p.put([bold(p.range("one"))])
+        p.edit(NSRange(location: 7, length: 0), "!")
+        for revision: UInt64 in [1, 3] {
+            XCTAssertThrowsError(try p.put([bold(p.range("two"))], revision: revision)) {
+                XCTAssertEqual($0 as? DecorationStore.Refusal, .stale)
+            }
+        }
+        XCTAssertEqual(p.shown, ["one"])
+        try p.put([bold(p.range("two"))], revision: 2)
+        XCTAssertEqual(p.shown, ["two"])
+    }
+
+    func testUnknownKindsAreSkippedAndOthersStay() throws {
+        let p = Page("one two three four")
+        let change = try p.put([bold(p.range("one")), Decoration(Decoration.Kind(rawValue: 9), p.range("two")),
+                                widget(1, p.range("three"), Decoration.WidgetKind(rawValue: 4)),
+                                widget(2, p.range("four")), widget(2, p.range("one")), bold(NSRange(location: 3, length: 0))])
+        XCTAssertEqual(p.shown, ["one", "four"])
+        XCTAssertEqual(change.skipped, 3, "two unknown kinds and an id that is taken; an empty range is nothing to draw")
+    }
+
+    func testLayerOutsideTheTextIsRefused() throws {
+        let p = Page("one two")
+        try p.put([bold(p.range("one"))])
+        let bad = [NSRange(location: 5, length: 3), NSRange(location: 8, length: 0), NSRange(location: -1, length: 2),
+                   NSRange(location: 2, length: .max), NSRange(location: 2, length: -1)]
+        for r in bad {
+            for d in [bold(r), Decoration(.hide, p.range("two"), reveal: .inside(r))] {
+                XCTAssertThrowsError(try p.put([d])) { XCTAssertEqual($0 as? DecorationStore.Refusal, .outOfRange) }
+            }
+        }
+        XCTAssertEqual(p.shown, ["one"])
+    }
+
+    func testOnlyLinesThatLookDifferentAreReported() throws {
+        let p = Page("one\ntwo\r\nthree\nfour\nfive")
+        try p.put([bold(p.range("one")), bold(p.range("two")), bold(p.range("four")), bold(p.range("five"))])
+        var layer = [bold(p.range("one")), Decoration(.hide, p.range("two")), bold(p.range("four")), bold(p.range("five"))]
+        XCTAssertEqual(p.texts(try p.put(layer).lines), ["two\r\n"])
+        for i in layer.indices { layer[i].id += 100 }
+        XCTAssertEqual(try p.put(layer).lines, [], "other ids of the same decorations")
+        layer.remove(at: 0)
+        layer[2].fontScale = 2
+        XCTAssertEqual(p.texts(try p.put(layer).lines), ["one\n", "five"])
+    }
+
+    func testLayerMadeAfterAnEditChangesNothingWhenThePositionsWereMovedRight() throws {
+        let p = Page("# title\n\nsome **bold** text\n> quote\n")
+        func layer(_ quote: String) -> [Decoration] {
+            [Decoration(.hide, p.range("# "), reveal: .onItsLines), Decoration(.hide, p.range("**"), reveal: .onItsLines),
+             bold(p.range("bold")), Decoration(.block, p.range(quote))]
+        }
+        try p.put(layer("> quote"))
+        XCTAssertEqual(p.edit(p.range("me"), "xyz"), [])
+        XCTAssertEqual(p.edit(NSRange(location: p.range("ote").location, length: 0), "x"), [])
+        XCTAssertEqual(p.edit(NSRange(location: 0, length: 0), "\n"), [])
+        XCTAssertEqual(try p.put(layer("> quxote")).lines, [])
+        XCTAssertEqual(p.shown, ["# ", "**", "bold", "> quxote"])
+    }
+
+    // MARK: Edits (addition 6)
+
+    func testEditInsideStyleOrBlockExtendsIt() throws {
+        for kind in [Decoration.Kind.style, .block] {
+            let p = Page("ab cdef gh")
+            func check(_ range: NSRange, _ new: String, _ expected: [String], line: UInt = #line) throws {
+                p.edit(NSRange(location: 0, length: p.text.length), "ab cdef gh")
+                try p.put([Decoration(kind, p.range("cdef"))])
+                XCTAssertEqual(p.edit(range, new), [], line: line)
+                XCTAssertEqual(p.shown, expected, line: line)
+            }
+            try check(NSRange(location: 5, length: 0), "X", ["cdXef"])
+            try check(NSRange(location: 4, length: 2), "XYZ", ["cXYZf"])
+            try check(NSRange(location: 4, length: 2), "", ["cf"])
+            try check(NSRange(location: 3, length: 4), "XY", ["XY"]) // exactly the word
+            // At the edges.
+            try check(NSRange(location: 3, length: 0), "X", ["cdef"])
+            try check(NSRange(location: 7, length: 0), "X", ["cdef"])
+            // Over an edge: the rest stays.
+            try check(NSRange(location: 1, length: 4), "XY", ["ef"])
+            try check(NSRange(location: 5, length: 4), "XY", ["cd"])
+            // Nothing is left.
+            try check(NSRange(location: 3, length: 4), "", [])
+            try check(NSRange(location: 2, length: 5), "XY", [])
+        }
+    }
+
+    func testEditInsideHiddenOrWidgetTakesItOff() throws {
+        for kind in [Decoration.Kind.hide, .widget] {
+            let p = Page("")
+            func check(_ range: NSRange, _ new: String, _ expected: [String], changed: [String] = [], line: UInt = #line) throws {
+                p.edit(NSRange(location: 0, length: p.text.length), "ab\ncd\nef\ngh")
+                try p.put([Decoration(id: 1, kind, NSRange(location: 3, length: 5))]) // "cd\nef"
+                XCTAssertEqual(p.edit(range, new), changed, line: line)
+                XCTAssertEqual(p.shown, expected, line: line)
+            }
+            try check(NSRange(location: 4, length: 0), "X", [], changed: ["cXd\nef\n"])
+            try check(NSRange(location: 4, length: 1), "", [], changed: ["c\nef\n"])
+            try check(NSRange(location: 1, length: 3), "X", [], changed: ["aXd\nef\n"])
+            try check(NSRange(location: 7, length: 3), "X", [], changed: ["cd\neXh"])
+            try check(NSRange(location: 0, length: 11), "", [], changed: [""])
+            // Next to it.
+            try check(NSRange(location: 3, length: 0), "X", ["cd\nef"])
+            try check(NSRange(location: 8, length: 0), "X", ["cd\nef"])
+            try check(NSRange(location: 0, length: 3), "", ["cd\nef"])
+        }
+    }
+
+    // MARK: What shows its source (additions 1, 2, 3 and 13)
+
+    private let fenced = "text\n```\none\ntwo\n```\nend"
+
+    private func fences(_ p: Page) -> [Decoration] {
+        let first = p.range("```"), last = p.text.range(of: "```", options: .backwards)
+        let block = NSUnionRange(first, last)
+        return [Decoration(.hide, first, reveal: .inside(block)), Decoration(.hide, last, reveal: .inside(block))]
+    }
+
+    func testCursorInRevealRangeShowsBothFences() throws {
+        let p = Page(fenced)
+        try p.put(fences(p))
+        XCTAssertEqual(p.select(.linear, p.start(4)), ["```\n", "```\n"])
+        XCTAssertEqual(p.revealed, ["```", "```"])
+        XCTAssertEqual(p.select(.linear, p.start(3)), [], "still inside")
+        XCTAssertEqual(p.select(.linear, p.start(6)), ["```\n", "```\n"])
+        XCTAssertEqual(p.revealed, [])
+        // The ends are a part of the range.
+        p.select(.linear, p.start(2))
+        XCTAssertEqual(p.revealed.count, 2)
+        p.select(.linear, NSRange(location: p.start(6).location - 1, length: 0))
+        XCTAssertEqual(p.revealed.count, 2)
+        p.select(.linear, NSRange(location: p.start(2).location - 1, length: 0))
+        XCTAssertEqual(p.revealed, [])
+    }
+
+    func testRevealRangeGrowsWithTheTextInIt() throws {
+        let p = Page(fenced)
+        try p.put(fences(p))
+        p.select(.linear, NSRange(location: p.start(6).location - 1, length: 0))
+        p.edit(NSRange(location: p.start(6).location - 1, length: 0), " x")
+        p.edit(p.start(4), "new\n")
+        XCTAssertEqual(p.select(.linear, NSRange(location: p.start(7).location - 1, length: 0)), [])
+        XCTAssertEqual(p.revealed.count, 2)
+        p.select(.linear, p.start(7))
+        XCTAssertEqual(p.revealed, [])
+    }
+
+    func testBlockAndSeveralCursorsShowEverythingOnTheirLines() throws {
+        let p = Page("*1\n*2\n*3\n*4\n*5\n*6")
+        try p.put((1...6).map { line in
+            let r = NSRange(location: p.start(line).location, length: 1)
+            return line % 2 == 0 ? Decoration(.hide, r) : widget(UInt64(line), r, reveal: .never)
+        } + [bold(p.range("2"))])
+        let end = { (line: Int) in NSRange(location: p.start(line).location + 2, length: 0) }
+        XCTAssertEqual(p.select(.block, end(2), end(3), end(4)), ["*2\n*3\n*4\n"])
+        XCTAssertEqual(p.revealed.count, 3, "without the style")
+        XCTAssertEqual(p.select(.multi, end(1), end(3), end(6)), ["*1\n*2\n", "*4\n", "*6"])
+        XCTAssertEqual(p.revealed.count, 3)
+        // One of several selections covers lines 2–4.
+        p.select(.multi, NSUnionRange(end(2), end(4)), end(6))
+        XCTAssertEqual(p.revealed.count, 4)
+        p.select(.linear, end(2))
+        XCTAssertEqual(p.revealed, [], "one cursor shows only what asks for it")
+    }
+
+    func testSeveralCursorsShowFencesToo() throws {
+        let p = Page(fenced)
+        try p.put(fences(p))
+        p.select(.multi, p.start(1), p.start(4))
+        XCTAssertEqual(p.revealed.count, 2)
+    }
+
+    func testWidgetShowsItsSourceOnTheLineOfTheCursor() throws {
+        let p = Page("a\n---\nb\n![\n](x)\nc")
+        try p.put([widget(1, p.range("---"), .rule), widget(2, p.range("![\n](x)"))])
+        XCTAssertEqual(p.select(.linear, p.start(2)), ["---\n"])
+        XCTAssertEqual(p.revealed, ["---"])
+        // Any line of a widget of several lines; all of them are drawn again.
+        XCTAssertEqual(p.select(.linear, p.start(5)), ["---\n", "![\n](x)\n"])
+        XCTAssertEqual(p.revealed, ["![\n](x)"])
+        p.select(.linear, p.start(6))
+        XCTAssertEqual(p.revealed, [])
+    }
+
+    func testBothEndsOfASelectionShowTheirLines() throws {
+        let p = Page("*1\n*2\n*3\n*4\n*5\n*6")
+        try p.put((1...6).map { Decoration(.hide, NSRange(location: p.start($0).location, length: 1), reveal: .onItsLines) })
+        let from = p.range("2").location, to = p.range("5").location
+        XCTAssertEqual(p.select(.linear, NSRange(location: from, length: to - from)), ["*2\n", "*5\n"])
+        // A match of the search is a selection.
+        XCTAssertEqual(p.select(.linear, p.range("3")), ["*2\n*3\n", "*5\n"])
+        XCTAssertEqual(p.texts(p.all.filter(\.isRevealed).map { p.lines.contentRange(ofLine: p.lines.line(at: $0.decoration.range.location)) }), ["*3"])
+    }
+
+    func testNewLayerIsRevealedForTheCursorMovedByTheEdit() throws {
+        let p = Page("a\nb")
+        p.select(.linear, NSRange(location: 1, length: 0))
+        // The plugin answers before the editor tells the new selection.
+        p.edit(NSRange(location: 1, length: 0), "\n*")
+        try p.put([Decoration(.hide, p.range("*"), reveal: .onItsLines)])
+        XCTAssertEqual(p.revealed, ["*"])
+        XCTAssertEqual(p.select(.linear, NSRange(location: 3, length: 0)), [])
+    }
+
+    // MARK: Arrows (addition 4)
+
+    func testArrowsGoOverWhatIsHidden() throws {
+        let p = Page("ab****cd\n![\n](x)\nef")
+        try p.put([Decoration(.hide, NSRange(location: 2, length: 3)), Decoration(.hide, NSRange(location: 4, length: 2)),
+                   widget(1, p.range("![\n](x)")), bold(p.range("cd"))])
+        XCTAssertEqual(p.store.arrowStop(from: 2, to: 3), 6, "two that overlap, at once")
+        XCTAssertEqual(p.store.arrowStop(from: 6, to: 5), 2)
+        XCTAssertEqual(p.store.arrowStop(from: 1, to: 2), 2)
+        XCTAssertEqual(p.store.arrowStop(from: 6, to: 7), 7, "a style is not hidden")
+        let image = p.range("![\n](x)")
+        XCTAssertEqual(p.store.arrowStop(from: 1, to: image.location + 1), NSMaxRange(image))
+        XCTAssertEqual(p.store.arrowStop(from: p.text.length, to: NSMaxRange(image) - 1), image.location)
+        // Its source is shown: nothing to go over.
+        p.select(.linear, NSRange(location: image.location, length: 0))
+        XCTAssertEqual(p.store.arrowStop(from: image.location, to: image.location + 1), image.location + 1)
+    }
+
+    func testSelectionInsideHiddenIsTakenAsItIs() throws {
+        let p = Page("a****b")
+        try p.put([Decoration(.hide, NSRange(location: 1, length: 4), reveal: .inside(NSRange(location: 3, length: 0)))])
+        // Only the exact place reveals it: a cursor moved to an edge would not.
+        p.select(.linear, NSRange(location: 3, length: 0))
+        XCTAssertEqual(p.revealed, ["****"])
+        p.select(.linear, NSRange(location: 2, length: 0))
+        XCTAssertEqual(p.revealed, [])
+        XCTAssertEqual(p.store.arrowStop(from: 2, to: 3), 5, "arrows go on from inside")
+    }
+
+    // MARK: Views of widgets (addition 7)
+
+    func testWidgetKeepsItsViewWhileItsIdIsTheSame() throws {
+        let p = Page("[1] [2] [3]")
+        let id = { (n: UInt64) in DecorationStore.WidgetID(layer: LayerID(plugin: "a", layer: 0), id: n) }
+        // What the editor will do: a view for a widget it has not seen, released when the store says so.
+        final class View {}
+        var views: [DecorationStore.WidgetID: View] = [:], made = 0
+        func update(_ layer: [Decoration]) throws {
+            let change = try p.put(layer)
+            for w in change.releasedWidgets { XCTAssertNotNil(views.removeValue(forKey: w)) }
+            for d in p.all where d.decoration.kind == .widget && views[.init(layer: d.layer, id: d.decoration.id)] == nil {
+                views[.init(layer: d.layer, id: d.decoration.id)] = View()
+                made += 1
+            }
+        }
+        try update([widget(1, p.range("[1]")), widget(2, p.range("[2]")), widget(3, p.range("[3]"))])
+        let first = views[id(1)], second = views[id(2)]
+        XCTAssertEqual(made, 3)
+        // Another place and another size, one is gone.
+        var wide = widget(1, p.range("[3]"))
+        wide.widgetWidth = 50
+        try update([widget(2, p.range("[2]")), wide])
+        XCTAssertTrue(views[id(1)] === first && views[id(2)] === second)
+        XCTAssertNil(views[id(3)])
+        // Taken off by an edit, back in the next layer.
+        p.edit(NSRange(location: 5, length: 1), "two")
+        XCTAssertEqual(p.shown, ["[3]"])
+        try update([widget(1, p.range("[3]")), widget(2, p.range("[two]"))])
+        XCTAssertTrue(views[id(2)] === second)
+        XCTAssertEqual(made, 3)
+        // Taken off and not back.
+        p.edit(p.range("two"), "")
+        try update([widget(1, p.range("[3]"))])
+        XCTAssertEqual(Set(views.keys), [id(1)])
+        // The same id for another kind of widget is another view.
+        try update([widget(1, p.range("[3]"), .checkbox)])
+        XCTAssertEqual(made, 4)
+        XCTAssertFalse(views[id(1)] === first)
+        XCTAssertEqual(p.store.clear(main, lines: p.lines).releasedWidgets, [id(1)])
+    }
+
+    // MARK: Random operations
+
+    private struct Random: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// The simple model: every character has a number of its own, and a decoration is a set of characters.
+    private struct Model {
+        struct Entry {
+            var decoration: Decoration
+            var characters: Set<Int>
+            /// Characters of `reveal`.
+            var reveal: Set<Int>?
+        }
+
+        var characters: [Int]
+        var next: Int
+        var layers: [LayerID: [Entry]] = [:]
+
+        init(length: Int) {
+            characters = Array(0..<length)
+            next = length
+        }
+
+        mutating func put(_ id: LayerID, _ decorations: [Decoration]) {
+            let ordered = decorations.enumerated().sorted { ($0.element.range.location, $0.offset) < ($1.element.range.location, $1.offset) }
+            layers[id] = ordered.map(\.element).map { d in
+                var reveal: Set<Int>?
+                if case .inside(let r) = d.reveal { reveal = Set(characters[r.location..<NSMaxRange(r)]) }
+                return Entry(decoration: d, characters: Set(characters[d.range.location..<NSMaxRange(d.range)]), reveal: reveal)
+            }
+        }
+
+        mutating func edit(_ range: NSRange, length: Int) {
+            let new = Array(next..<next + length)
+            next += length
+            let removed = Set(characters[range.location..<NSMaxRange(range)])
+            let before = range.location > 0 ? characters[range.location - 1] : nil
+            let after = NSMaxRange(range) < characters.count ? characters[NSMaxRange(range)] : nil
+            func has(_ set: Set<Int>, _ c: Int?) -> Bool { c.map(set.contains) ?? false }
+            characters.replaceSubrange(range.location..<NSMaxRange(range), with: new)
+            for id in layers.keys {
+                layers[id] = layers[id]!.compactMap { entry in
+                    var e = entry
+                    // Inserted between two of its characters, or in place of only its characters.
+                    let isInside = removed.isEmpty ? has(e.characters, before) && has(e.characters, after) : removed.isSubset(of: e.characters)
+                    let isHit = removed.isEmpty ? isInside : !removed.isDisjoint(with: e.characters)
+                    if isHit, e.decoration.kind == .hide || e.decoration.kind == .widget { return nil }
+                    e.characters.subtract(removed)
+                    if isInside { e.characters.formUnion(new) }
+                    if let r = e.reveal, has(r, before) || has(r, after) || !removed.isDisjoint(with: r) {
+                        e.reveal = r.subtracting(removed).union(new)
+                    }
+                    return e.characters.isEmpty ? nil : e
+                }
+            }
+        }
+
+        /// The decorations with their ranges now, as the store should give them.
+        func decorations() -> [(LayerID, Decoration)] {
+            var place: [Int: Int] = [:]
+            for (i, c) in characters.enumerated() { place[c] = i }
+            func range(_ set: Set<Int>) -> NSRange {
+                let places = set.map { place[$0]! }.sorted()
+                XCTAssertEqual(places.last! - places[0] + 1, places.count, "one piece")
+                return NSRange(location: places[0], length: places.count)
+            }
+            return layers.keys.sorted().flatMap { id in
+                layers[id]!.map { e in
+                    var d = e.decoration
+                    d.range = range(e.characters)
+                    if let r = e.reveal { d.reveal = .inside(range(r)) }
+                    return (id, d)
+                }
+            }
+        }
+    }
+
+    /// Whether the source is shown, by the text of the rules.
+    private func isRevealed(_ d: Decoration, _ s: PluginSelection, _ lines: LineIndex) -> Bool {
+        guard d.kind == .hide || d.kind == .widget else { return false }
+        let own = lines.line(at: d.range.location)...lines.line(at: NSMaxRange(d.range) - 1)
+        let cursors = s.kind == .linear ? s.ranges.flatMap { [$0.location...$0.location, NSMaxRange($0)...NSMaxRange($0)] }
+            : s.ranges.map { $0.location...NSMaxRange($0) }
+        let isOnLine = cursors.contains { own.overlaps(lines.line(at: $0.lowerBound)...lines.line(at: $0.upperBound)) }
+        if s.kind != .linear, isOnLine { return true }
+        switch d.reveal {
+        case .never: return false
+        case .onItsLines: return isOnLine
+        case .inside(let r): return cursors.contains { $0.overlaps(r.location...NSMaxRange(r)) }
+        }
+    }
+
+    func testRandomOperationsMatchTheSimpleModel() throws {
+        let seed = UInt64.random(in: 0...UInt64.max)
+        var random = Random(state: seed)
+        let ids = [LayerID(plugin: "a", layer: 0), LayerID(plugin: "a", layer: 1), LayerID(plugin: "b", layer: 0)]
+        let pieces = ["a", "b", "cd", "\n", "\r\n", "\r", ""]
+        func text(_ n: Int) -> String { (0..<n).map { _ in pieces.randomElement(using: &random)! }.joined() }
+
+        for round in 0..<100 {
+            // Some texts have several chunks in a layer.
+            let count = round % 20 == 0 ? 400 : 12
+            let p = Page(text(count))
+            var model = Model(length: p.text.length), selection = PluginSelection(kind: .linear, ranges: [])
+            func randomRange(_ most: Int) -> NSRange {
+                let from = Int.random(in: 0...p.text.length, using: &random)
+                return NSRange(location: from, length: Int.random(in: 0...min(most, p.text.length - from), using: &random))
+            }
+            func randomLayer() -> [Decoration] {
+                (0..<Int.random(in: 0...count, using: &random)).compactMap { n in
+                    let r = randomRange(6)
+                    guard r.length > 0 else { return nil }
+                    var d = Decoration(id: UInt64(n), Decoration.Kind(rawValue: UInt32.random(in: 0...3, using: &random)), r)
+                    switch Int.random(in: 0...3, using: &random) {
+                    case 0: d.reveal = .onItsLines
+                    case 1:
+                        let from = max(0, r.location - Int.random(in: 0...9, using: &random))
+                        let to = min(p.text.length, NSMaxRange(r) + Int.random(in: 0...9, using: &random))
+                        // With at least the decoration in it: the model has no place for an empty range.
+                        if d.kind == .hide || d.kind == .widget { d.reveal = .inside(NSRange(location: from, length: to - from)) }
+                    default: break
+                    }
+                    return d
+                }
+            }
+            /// What is drawn on every line. The id of a decoration that is not a widget is not seen.
+            func look() -> [[DecorationStore.Placed]] {
+                var out = [[DecorationStore.Placed]](repeating: [], count: p.lines.lineCount)
+                for var d in p.all {
+                    if d.decoration.kind != .widget { d.decoration.id = 0 }
+                    for l in p.lines.line(at: d.decoration.range.location)...p.lines.line(at: NSMaxRange(d.decoration.range) - 1) {
+                        out[l].append(d)
+                    }
+                }
+                return out
+            }
+            func check(_ message: String) {
+                let expected = model.decorations().map {
+                    DecorationStore.Placed(layer: $0, decoration: $1, isRevealed: isRevealed($1, selection, p.lines))
+                }
+                let all = p.all
+                guard all != expected else { return }
+                let at = zip(all, expected).enumerated().first { $0.element.0 != $0.element.1 }?.offset ?? min(all.count, expected.count)
+                XCTFail("""
+                \(message), seed \(seed), round \(round), \(all.count) instead of \(expected.count), the first other one is \(at):
+                \(all.dropFirst(at).prefix(2))
+                \(expected.dropFirst(at).prefix(2))
+                """)
+            }
+
+            for _ in 0..<20 {
+                switch Int.random(in: 0...3, using: &random) {
+                case 0:
+                    let id = ids.randomElement(using: &random)!
+                    // Often a small change of what is there.
+                    var layer = randomLayer()
+                    if Bool.random(using: &random) {
+                        layer = p.all.filter { $0.layer == id }.map(\.decoration)
+                        if !layer.isEmpty { layer.remove(at: Int.random(in: 0..<layer.count, using: &random)) }
+                    }
+                    let before = look()
+                    let changed = try p.put(layer, id).lines
+                    model.put(id, layer)
+                    check("layer")
+                    for (l, (a, b)) in zip(before, look()).enumerated() where a != b {
+                        let start = p.lines.start(ofLine: l)
+                        XCTAssertTrue(changed.contains { NSLocationInRange(start, $0) }, "line \(l) looks different, seed \(seed), round \(round)")
+                    }
+                case 1, 2:
+                    let r = randomRange(Bool.random(using: &random) ? 0 : 8), new = text(Int.random(in: 0...3, using: &random))
+                    p.edit(r, new)
+                    model.edit(r, length: (new as NSString).length)
+                    // The editor tells the new selection after every edit.
+                    fallthrough
+                default:
+                    let kind = [PluginSelection.Kind.linear, .multi, .block].randomElement(using: &random)!
+                    let ranges = (0..<(kind == .linear ? 1 : 3)).map { _ in randomRange(12) }.sorted { $0.location < $1.location }
+                    selection = PluginSelection(kind: kind, ranges: ranges)
+                    let before = look()
+                    let changed = p.store.select(selection, lines: p.lines)
+                    check("selection")
+                    // Exactly the lines of what was switched.
+                    for (l, (a, b)) in zip(before, look()).enumerated() where p.lines.start(ofLine: l) < p.text.length {
+                        let isReported = changed.contains { NSLocationInRange(p.lines.start(ofLine: l), $0) }
+                        XCTAssertEqual(isReported, a != b, "line \(l), seed \(seed), round \(round)")
+                    }
+                    let from = randomRange(0).location, to = randomRange(0).location
+                    let hidden = p.all.filter { !$0.isRevealed && ($0.decoration.kind == .hide || $0.decoration.kind == .widget) }.map(\.decoration.range)
+                    var expected = to
+                    while hidden.contains(where: { $0.location < expected && NSMaxRange($0) > expected }) { expected += to >= from ? 1 : -1 }
+                    XCTAssertEqual(p.store.arrowStop(from: from, to: to), expected, "arrow, seed \(seed), round \(round)")
+                    let part = randomRange(30)
+                    if part.length > 0 {
+                        XCTAssertEqual(p.store.decorations(in: part), p.all.filter { NSIntersectionRange($0.decoration.range, part).length > 0 },
+                                       "part, seed \(seed), round \(round)")
+                    }
+                }
+                if let run = testRun, run.totalFailureCount > 0 { return }
+            }
+        }
+    }
+
+    // MARK: Large documents
+
+    func testWorkDoesNotGrowWithTheNumberOfDecorations() throws {
+        let p = Page(String(repeating: "some **bold** text\n", count: 5_000)), width = 19
+        // 15 000 in all; the first one is a block with the whole text.
+        try p.put([Decoration(.block, NSRange(location: 0, length: p.text.length))] + (0..<5_000).flatMap { line -> [Decoration] in
+            let at = line * width
+            let all = [Decoration(.hide, NSRange(location: at + 5, length: 2), reveal: .onItsLines),
+                       bold(NSRange(location: at + 7, length: 4)),
+                       Decoration(.hide, NSRange(location: at + 11, length: 2), reveal: .onItsLines)]
+            return line == 0 ? Array(all.dropLast()) : all
+        })
+        XCTAssertEqual(p.all.count, 15_000)
+        func examined(_ work: () -> Void) -> Int {
+            let before = p.store.examined
+            work()
+            return p.store.examined - before
+        }
+        var random = Random(state: 1)
+        for place in [0, p.text.length, p.text.length / 2] + (0..<50).map({ _ in Int.random(in: 0...p.text.length, using: &random) }) {
+            // 118 chunks and the decorations of a few of them.
+            let at = min(place, p.text.length)
+            XCTAssertLessThan(examined { p.edit(NSRange(location: at, length: 0), "x") }, 700, "typing")
+            XCTAssertLessThan(examined { p.select(.linear, NSRange(location: at + 1, length: 0)) }, 700, "cursor")
+            let screen = NSRange(location: at, length: min(60 * width, p.text.length - at))
+            var found = 0
+            XCTAssertLessThan(examined { found = p.store.decorations(in: screen).count }, 1_000, "screen")
+            XCTAssertLessThan(found, 190)
+            XCTAssertLessThan(examined { _ = p.store.arrowStop(from: at, to: at + 1) }, 1_000, "arrow")
+        }
+        XCTAssertGreaterThan(examined { _ = p.all }, 14_000, "the counter counts")
+    }
+}

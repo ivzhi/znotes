@@ -1,0 +1,497 @@
+import Foundation
+import ZNotesCore
+
+/// How a plugin wants a part of the text to look. The text itself never changes.
+public struct Decoration: Equatable, Sendable {
+    /// Open like the enums of the ABI: a newer plugin can send a kind this version does not know.
+    public struct Kind: RawRepresentable, Hashable, Sendable {
+        public var rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let style = Kind(rawValue: 0)
+        /// Takes no place on the screen.
+        public static let hide = Kind(rawValue: 1)
+        public static let block = Kind(rawValue: 2)
+        /// Stands in place of its range, also of several lines.
+        public static let widget = Kind(rawValue: 3)
+    }
+
+    public struct WidgetKind: RawRepresentable, Hashable, Sendable {
+        public var rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let checkbox = WidgetKind(rawValue: 0)
+        public static let rule = WidgetKind(rawValue: 1)
+        public static let custom = WidgetKind(rawValue: 2)
+    }
+
+    /// When a `hide` or a `widget` shows its source. With a block selection or several cursors it does on every line
+    /// they touch, whatever is set here.
+    public enum Reveal: Equatable, Sendable {
+        case never
+        /// The cursor is on a line of the decoration.
+        case onItsLines
+        /// The cursor is in this range, its ends included.
+        case inside(NSRange)
+    }
+
+    /// Unique among the widgets of a layer. A widget that keeps its id keeps its view.
+    public var id: UInt64
+    public var range: NSRange
+    public var kind: Kind
+    public var reveal: Reveal
+    /// Bits and color tokens of the ABI.
+    public var styleFlags: UInt32 = 0
+    public var fontScale: Float = 0
+    public var foreground: UInt32 = 0
+    public var background: UInt32 = 0
+    public var bar: UInt32 = 0
+    public var widgetKind = WidgetKind.checkbox
+    public var widgetFlags: UInt32 = 0
+    public var widgetWidth: Float = 0
+    public var widgetHeight: Float = 0
+
+    public init(id: UInt64 = 0, _ kind: Kind, _ range: NSRange, reveal: Reveal = .never) {
+        self.id = id
+        self.kind = kind
+        self.range = range
+        self.reveal = reveal
+    }
+
+    /// Stands in place of the source, so it can be revealed and the cursor goes over it.
+    var replacesSource: Bool { kind == .hide || kind == .widget }
+
+    var isKnown: Bool {
+        switch kind {
+        case .style, .hide, .block: return true
+        case .widget: return [.checkbox, .rule, .custom].contains(widgetKind)
+        default: return false
+        }
+    }
+
+    /// Ids matter only for widgets: a plugin may number everything else anew every time.
+    func looksLike(_ other: Decoration) -> Bool {
+        var other = other
+        if kind != .widget { other.id = id }
+        return self == other
+    }
+}
+
+/// Decorations of one document, in layers of plugins: keeps them in place while the text is edited and decides which of
+/// them show their source. It draws nothing and does not hold the text.
+///
+/// The order of the calls is: the text and its `LineIndex` change, `edit`, then `select` with the new selection. A layer
+/// can come at any time in between. Everything that returns ranges returns whole lines to draw again: sorted, not
+/// overlapping, neighbors joined.
+///
+/// Decorations are kept in chunks, and the positions in a chunk are relative to it. An edit moves the chunks after it and
+/// looks only into those around it.
+public final class DecorationStore {
+    public struct LayerID: Hashable, Comparable, Sendable {
+        public var plugin: String
+        public var layer: UInt32
+
+        public init(plugin: String, layer: UInt32) {
+            self.plugin = plugin
+            self.layer = layer
+        }
+
+        public static func < (a: LayerID, b: LayerID) -> Bool { (a.plugin, a.layer) < (b.plugin, b.layer) }
+    }
+
+    public struct WidgetID: Hashable, Sendable {
+        public var layer: LayerID
+        public var id: UInt64
+
+        public init(layer: LayerID, id: UInt64) {
+            self.layer = layer
+            self.id = id
+        }
+    }
+
+    /// The layer was not taken; the previous one stays.
+    public enum Refusal: Error, Equatable {
+        /// Made for another revision of the text.
+        case stale
+        /// A decoration is not inside the text.
+        case outOfRange
+    }
+
+    public struct Change: Equatable {
+        /// Lines that look different now.
+        public var lines: [NSRange] = []
+        /// Widgets whose views are not needed any more. All others keep theirs, also those an edit took off before.
+        public var releasedWidgets: [WidgetID] = []
+        /// Decorations left out: of an unknown kind, or a widget with an id that is already taken.
+        public var skipped = 0
+    }
+
+    public struct Placed: Equatable {
+        public var layer: LayerID
+        public var decoration: Decoration
+        /// The source is shown instead of the decoration.
+        public var isRevealed: Bool
+    }
+
+    private struct Item {
+        var decoration: Decoration
+        var isRevealed: Bool
+
+        /// The decoration together with the range that reveals it.
+        var extent: NSRange {
+            guard case .inside(let r) = decoration.reveal else { return decoration.range }
+            // Not NSUnionRange: positions in a chunk can be negative, and it takes them as unsigned.
+            let from = min(start, r.location)
+            return NSRange(location: from, length: max(NSMaxRange(decoration.range), NSMaxRange(r)) - from)
+        }
+
+        var start: Int { decoration.range.location }
+    }
+
+    private struct Chunk {
+        /// Added to every position in `items`, `low` and `high`.
+        var base = 0
+        /// In the order of their starts.
+        var items: [Item]
+        /// Ends of what the extents of the items cover.
+        var low = 0, high = 0
+        var revealed = 0
+
+        init(_ items: ArraySlice<Item>) {
+            self.items = Array(items)
+            measure()
+        }
+
+        var extent: NSRange { NSRange(location: base + low, length: high - low) }
+
+        mutating func measure() {
+            low = .max
+            high = .min
+            revealed = 0
+            for item in items {
+                let e = item.extent
+                low = min(low, e.location)
+                high = max(high, NSMaxRange(e))
+                revealed += item.isRevealed ? 1 : 0
+            }
+        }
+    }
+
+    private struct Layer {
+        var id: LayerID
+        var chunks: [Chunk]
+        /// Widgets of the last taken layer, also those an edit took off: the next layer can bring them back.
+        var widgets: [UInt64: Decoration.WidgetKind]
+
+        /// With positions in the text.
+        var items: [Item] {
+            chunks.flatMap { chunk in chunk.items.map { Item(decoration: $0.decoration.moved(by: chunk.base), isRevealed: $0.isRevealed) } }
+        }
+    }
+
+    /// Where the source is shown.
+    private struct Focus {
+        /// The cursor; both ends of an ordinary selection; all of a block and of several selections.
+        var places: [NSRange] = []
+        /// Whole lines with `places`.
+        var lines: [NSRange] = []
+        /// A block or several cursors.
+        var isMultiple = false
+
+        func reveals(_ d: Decoration) -> Bool {
+            guard d.replacesSource else { return false }
+            if isMultiple, DecorationStore.overlaps(lines, d.range) { return true }
+            switch d.reveal {
+            case .never: return false
+            case .onItsLines: return DecorationStore.overlaps(lines, d.range)
+            case .inside(let r): return DecorationStore.touches(places, r)
+            }
+        }
+    }
+
+    static let chunkSize = 128
+
+    /// Revision of the text the positions belong to.
+    public private(set) var revision: UInt64
+    /// In the order they are drawn: later ones are above.
+    private var layers: [Layer] = []
+    private var places: [NSRange] = []
+    private var isMultiple = false
+    /// Chunks and decorations looked at so far. For tests: the work does not grow with the document.
+    private(set) var examined = 0
+
+    public init(revision: UInt64) { self.revision = revision }
+
+    public var isEmpty: Bool { layers.allSatisfy { $0.chunks.isEmpty } }
+
+    // MARK: Layers
+
+    /// Puts `decorations` in place of everything the layer had. Those with the same start keep their order.
+    /// Ranges are checked against the length of the text only: whether one splits a surrogate pair is up to the caller.
+    public func replace(_ id: LayerID, with decorations: [Decoration], revision: UInt64, lines: LineIndex) throws -> Change {
+        guard revision == self.revision else { throw Refusal.stale }
+        let focus = focus(in: lines)
+        var change = Change(), items: [Item] = [], widgets: [UInt64: Decoration.WidgetKind] = [:]
+        items.reserveCapacity(decorations.count)
+        for d in decorations {
+            guard d.isKnown, d.kind != .widget || widgets[d.id] == nil else { change.skipped += 1; continue }
+            guard Self.isValid(d.range, length: lines.length) else { throw Refusal.outOfRange }
+            if case .inside(let r) = d.reveal, !Self.isValid(r, length: lines.length) { throw Refusal.outOfRange }
+            guard d.range.length > 0 else { continue }
+            if d.kind == .widget { widgets[d.id] = d.widgetKind }
+            items.append(Item(decoration: d, isRevealed: focus.reveals(d)))
+        }
+        if !zip(items, items.dropFirst()).allSatisfy({ $0.start <= $1.start }) {
+            items = items.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
+        }
+
+        let at = layers.firstIndex { $0.id >= id } ?? layers.count
+        let old = at < layers.count && layers[at].id == id ? layers.remove(at: at) : nil
+        change.lines = Self.wholeLines(Self.differences(old?.items ?? [], items), lines)
+        change.releasedWidgets = (old?.widgets ?? [:]).filter { widgets[$0.key] != $0.value }.keys.sorted().map { WidgetID(layer: id, id: $0) }
+        if !items.isEmpty {
+            let chunks = stride(from: 0, to: items.count, by: Self.chunkSize).map { Chunk(items[$0..<min($0 + Self.chunkSize, items.count)]) }
+            layers.insert(Layer(id: id, chunks: chunks, widgets: widgets), at: at)
+        }
+        return change
+    }
+
+    /// Unlike an empty layer in `replace`, it does not depend on the revision.
+    public func clear(_ id: LayerID, lines: LineIndex) -> Change { remove(lines) { $0 == id } }
+
+    /// The plugin is disabled.
+    public func removeLayers(of plugin: String, lines: LineIndex) -> Change { remove(lines) { $0.plugin == plugin } }
+
+    private func remove(_ lines: LineIndex, where isRemoved: (LayerID) -> Bool) -> Change {
+        let gone = layers.filter { isRemoved($0.id) }
+        layers.removeAll { isRemoved($0.id) }
+        return Change(lines: Self.wholeLines(gone.flatMap { $0.items.map(\.decoration.range) }, lines),
+                      releasedWidgets: gone.flatMap { layer in layer.widgets.keys.sorted().map { WidgetID(layer: layer.id, id: $0) } })
+    }
+
+    // MARK: Edits
+
+    /// `range` of the previous text was replaced with `length` characters; `lines` are those of the new text.
+    ///
+    /// An edit inside a style or a block makes it longer or shorter; at its edge the new text stays outside. A `hide` or a
+    /// `widget` goes away when the edit changes something inside it. The lines returned are those of the ones that went away.
+    public func edit(_ range: NSRange, length: Int, revision: UInt64, lines: LineIndex) -> [NSRange] {
+        self.revision = revision
+        let edit = Edit(start: range.location, end: NSMaxRange(range), length: length)
+        places = places.map(edit.moveSelection)
+        var gone: [NSRange] = []
+        for l in layers.indices {
+            for c in layers[l].chunks.indices {
+                examined += 1
+                let extent = layers[l].chunks[c].extent
+                if NSMaxRange(extent) < edit.start { continue }
+                if extent.location > edit.end {
+                    layers[l].chunks[c].base += edit.delta
+                    continue
+                }
+                let base = layers[l].chunks[c].base
+                examined += layers[l].chunks[c].items.count
+                layers[l].chunks[c].items = layers[l].chunks[c].items.compactMap { item in
+                    var d = item.decoration.moved(by: base)
+                    guard let moved = edit.move(d) else {
+                        if d.replacesSource { gone.append(edit.stretch(d.range)) }
+                        return nil
+                    }
+                    d.range = moved
+                    if case .inside(let r) = d.reveal { d.reveal = .inside(edit.stretch(r)) }
+                    return Item(decoration: d.moved(by: -base), isRevealed: item.isRevealed)
+                }
+                layers[l].chunks[c].measure()
+            }
+            layers[l].chunks.removeAll { $0.items.isEmpty }
+        }
+        return Self.wholeLines(gone, lines)
+    }
+
+    /// One replacement: [start, end) of the old text became `length` characters.
+    private struct Edit {
+        let start, end, length: Int
+        var delta: Int { length - (end - start) }
+
+        /// Where the range of a decoration is now; nil: the decoration is gone.
+        func move(_ d: Decoration) -> NSRange? {
+            let from = d.range.location, to = NSMaxRange(d.range)
+            if to <= start { return d.range }
+            if from >= end { return NSRange(location: from + delta, length: d.range.length) }
+            // Something inside is changed.
+            if d.replacesSource { return nil }
+            let newFrom = from <= start && (to >= end || from < start) ? from : start + length
+            let newTo = to >= end ? to + delta : start
+            return newTo > newFrom ? NSRange(location: newFrom, length: newTo - newFrom) : nil
+        }
+
+        /// Takes in all the new text, also at its edges: the cursor stays in the range that reveals a decoration.
+        func stretch(_ r: NSRange) -> NSRange {
+            let from = r.location, to = NSMaxRange(r)
+            let newFrom = from < start ? from : from > end ? from + delta : start
+            let newTo = to < start ? to : to > end ? to + delta : start + length
+            return NSRange(location: newFrom, length: newTo - newFrom)
+        }
+
+        /// The cursor goes after what was typed.
+        func moveSelection(_ r: NSRange) -> NSRange {
+            func move(_ at: Int) -> Int { at < start ? at : at >= end ? at + delta : start + length }
+            let from = move(r.location)
+            return NSRange(location: from, length: move(NSMaxRange(r)) - from)
+        }
+    }
+
+    // MARK: Selection
+
+    /// The selection changed: returns the lines where a source is shown or hidden now. The selection is taken as it is,
+    /// also inside something hidden. While the mouse button is down the editor does not call it.
+    public func select(_ selection: PluginSelection, lines: LineIndex) -> [NSRange] {
+        isMultiple = selection.kind != .linear
+        places = isMultiple ? selection.ranges : selection.ranges.flatMap { r in
+            // Only the ends of an ordinary selection count.
+            [NSRange(location: r.location, length: 0), NSRange(location: NSMaxRange(r), length: 0)]
+        }
+        let focus = focus(in: lines)
+        var changed: [NSRange] = []
+        for l in layers.indices {
+            for c in layers[l].chunks.indices {
+                examined += 1
+                let chunk = layers[l].chunks[c]
+                guard chunk.revealed > 0 || Self.touches(focus.places, chunk.extent) || Self.overlaps(focus.lines, chunk.extent) else { continue }
+                for i in chunk.items.indices {
+                    examined += 1
+                    let d = chunk.items[i].decoration.moved(by: chunk.base), isRevealed = focus.reveals(d)
+                    guard isRevealed != chunk.items[i].isRevealed else { continue }
+                    layers[l].chunks[c].items[i].isRevealed = isRevealed
+                    layers[l].chunks[c].revealed += isRevealed ? 1 : -1
+                    changed.append(d.range)
+                }
+            }
+        }
+        return Self.wholeLines(changed, lines)
+    }
+
+    /// Where an arrow key puts the cursor that goes from `from` to `target`: never inside something hidden, but at its far
+    /// edge. Only for arrows: a search, a line number and `set_selection` go exactly where they were told.
+    public func arrowStop(from: Int, to target: Int) -> Int {
+        var at = target
+        while true {
+            var next = at
+            visit(NSRange(location: at, length: 0)) { _, item in
+                let r = item.decoration.range
+                guard item.decoration.replacesSource, !item.isRevealed, r.location < at, NSMaxRange(r) > at else { return }
+                next = target >= from ? max(next, NSMaxRange(r)) : min(next, r.location)
+            }
+            if next == at { return at }
+            at = next
+        }
+    }
+
+    private func focus(in lines: LineIndex) -> Focus {
+        Focus(places: Self.joined(places),
+              lines: Self.joined(places.map { Self.lines(from: $0.location, to: NSMaxRange($0), lines) }), isMultiple: isMultiple)
+    }
+
+    // MARK: Drawing
+
+    /// What to draw in `range`: layer by layer, inside a layer by the start.
+    public func decorations(in range: NSRange) -> [Placed] {
+        var out: [Placed] = []
+        visit(range) { layer, item in
+            let r = item.decoration.range
+            guard r.location < NSMaxRange(range), NSMaxRange(r) > range.location else { return }
+            out.append(Placed(layer: layer, decoration: item.decoration, isRevealed: item.isRevealed))
+        }
+        return out
+    }
+
+    /// Items of the chunks near `range`, with positions in the text.
+    private func visit(_ range: NSRange, _ body: (LayerID, Item) -> Void) {
+        for layer in layers {
+            for chunk in layer.chunks {
+                examined += 1
+                guard Self.touches([range], chunk.extent) else { continue }
+                examined += chunk.items.count
+                for item in chunk.items {
+                    body(layer.id, Item(decoration: item.decoration.moved(by: chunk.base), isRevealed: item.isRevealed))
+                }
+            }
+        }
+    }
+
+    // MARK: Ranges
+
+    private static func isValid(_ r: NSRange, length: Int) -> Bool {
+        r.location >= 0 && r.length >= 0 && r.location <= length && r.length <= length - r.location
+    }
+
+    /// Ranges of what is only in one of the lists or looks different. Both are in the order of their starts.
+    private static func differences(_ old: [Item], _ new: [Item]) -> [NSRange] {
+        var out: [NSRange] = [], i = 0, j = 0
+        while i < old.count || j < new.count {
+            if i < old.count, j < new.count, old[i].isRevealed == new[j].isRevealed, old[i].decoration.looksLike(new[j].decoration) {
+                i += 1
+                j += 1
+            } else if j == new.count || (i < old.count && old[i].start <= new[j].start) {
+                out.append(old[i].decoration.range)
+                i += 1
+            } else {
+                out.append(new[j].decoration.range)
+                j += 1
+            }
+        }
+        return out
+    }
+
+    /// The lines the characters of `ranges` are on.
+    private static func wholeLines(_ ranges: [NSRange], _ index: LineIndex) -> [NSRange] {
+        joined(ranges.map { lines(from: $0.location, to: max($0.location, NSMaxRange($0) - 1), index) })
+    }
+
+    /// Whole lines, with their breaks, from the one with `first` to the one with `last`.
+    private static func lines(from first: Int, to last: Int, _ index: LineIndex) -> NSRange {
+        let start = index.start(ofLine: index.line(at: first)), next = index.line(at: last) + 1
+        return NSRange(location: start, length: (next < index.lineCount ? index.start(ofLine: next) : index.length) - start)
+    }
+
+    /// Sorted, with those that overlap or touch joined.
+    private static func joined(_ ranges: [NSRange]) -> [NSRange] {
+        var out: [NSRange] = []
+        for r in ranges.sorted(by: { $0.location < $1.location }) {
+            if let last = out.last, r.location <= NSMaxRange(last) {
+                out[out.count - 1].length = max(NSMaxRange(last), NSMaxRange(r)) - last.location
+            } else {
+                out.append(r)
+            }
+        }
+        return out
+    }
+
+    /// One of the `joined` ranges has a common character with `r`.
+    private static func overlaps(_ ranges: [NSRange], _ r: NSRange) -> Bool {
+        guard let first = first(ranges, endingAtOrAfter: r.location + 1) else { return false }
+        return first.location < NSMaxRange(r)
+    }
+
+    /// The same, but a common edge is enough.
+    private static func touches(_ ranges: [NSRange], _ r: NSRange) -> Bool {
+        guard let first = first(ranges, endingAtOrAfter: r.location) else { return false }
+        return first.location <= NSMaxRange(r)
+    }
+
+    private static func first(_ ranges: [NSRange], endingAtOrAfter at: Int) -> NSRange? {
+        var low = 0, high = ranges.count
+        while low < high {
+            let middle = (low + high) / 2
+            if NSMaxRange(ranges[middle]) < at { low = middle + 1 } else { high = middle }
+        }
+        return low < ranges.count ? ranges[low] : nil
+    }
+}
+
+private extension Decoration {
+    func moved(by offset: Int) -> Decoration {
+        var d = self
+        d.range.location += offset
+        if case .inside(let r) = reveal { d.reveal = .inside(NSRange(location: r.location + offset, length: r.length)) }
+        return d
+    }
+}
