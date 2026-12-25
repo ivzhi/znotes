@@ -578,7 +578,9 @@ impl<'a> Page<'a> {
                 !lines.is_empty() && lines.iter().all(|l| self.level(*l) == level)
             }
             Button::Quote => {
-                let mut lines = self.touched().filter(|l| !self.blank(*l)).peekable();
+                // The YAML block cannot be in a quote.
+                let front = |l: usize| self.block(l).is_some_and(|b| matches!(b.kind, BlockKind::Front));
+                let mut lines = self.touched().filter(|l| !self.blank(*l) && !front(*l)).peekable();
                 lines.peek().is_some() && self.blocks_allowed() && lines.all(|l| self.prefix(l).quote.is_some())
             }
             Button::CodeBlock => self.all_in(Block::code),
@@ -1057,12 +1059,23 @@ impl<'a> Page<'a> {
                 Target::Pair(_) | Target::On(_) => {}
             }
         }
-        for (spans, ranges) in ranges {
+        for (spans, ranges) in &ranges {
             if remove {
-                self.remove(style, spans, ranges, &mut ops);
+                self.remove(style, spans, ranges.clone(), &mut ops);
             } else {
-                self.add(style, spans, ranges, &mut ops);
+                self.add(style, spans, ranges.clone(), &mut ops);
             }
+        }
+        let change = ops.finish(self, &selection);
+        if change.is_some() || !remove {
+            return change;
+        }
+        // In `*a (*b*) c*` the marks around the rest are the same as before: the style goes away from the whole node.
+        let mut ops = Ops::default();
+        for (spans, ranges) in ranges {
+            let hit = |s: &&Span| s.is(style) && ranges.iter().any(|r| overlap(&s.outer, r));
+            let whole = spans.iter().filter(hit).map(|s| s.outer.clone()).collect();
+            self.remove(style, spans, whole, &mut ops);
         }
         ops.finish(self, &selection)
     }
@@ -1163,6 +1176,9 @@ impl<'a> Page<'a> {
 
     /// Puts marks around the text of a range. A node that the range crosses is not broken: its marks stay outside.
     fn wrap(&self, style: Style, spans: &[Span], gone: &[&Span], r: Bytes, ops: &mut Ops) {
+        let in_code = |at: usize| gone.iter().any(|s| s.is(Style::Code) && strictly(&s.inner, at));
+        // What is left of a code after its part before `r`: a backslash there was a plain character.
+        let literal = in_code(r.start);
         let gone: Vec<Bytes> = gone.iter().flat_map(|s| s.marks()).filter(|m| !m.is_empty()).collect();
         let cut = |s: &&Span| s.crosses(&r) && !gone.contains(&s.marks()[0]);
         let mut cuts: Vec<Bytes> = spans.iter().filter(cut).flat_map(Span::marks).filter(|m| overlap(m, &r)).collect();
@@ -1171,13 +1187,14 @@ impl<'a> Page<'a> {
         let mut from = r.start;
         for cut in cuts {
             if from < cut.start {
-                self.wrap_piece(style, &gone, from..cut.start, ops);
+                self.wrap_piece(style, &gone, from..cut.start, literal && from == r.start, ops);
             }
             from = from.max(cut.end);
         }
     }
 
-    fn wrap_piece(&self, style: Style, gone: &[Bytes], piece: Bytes, ops: &mut Ops) {
+    /// `literal`: a backslash before the piece does not belong to its first character.
+    fn wrap_piece(&self, style: Style, gone: &[Bytes], piece: Bytes, literal: bool, ops: &mut Ops) {
         let mut r = piece.clone();
         loop {
             let mut next = self.trim(r.clone());
@@ -1200,8 +1217,13 @@ impl<'a> Page<'a> {
         if r.is_empty() {
             return;
         }
-        if self.text[r.start..].starts_with(|c: char| c.is_ascii_punctuation()) && escaped(self.text, r.start) {
-            r.start -= 1;
+        // The backslash would take away the meaning of the new mark.
+        if escaped(self.text, r.start) {
+            if literal {
+                ops.insert(r.start - 1, Side::Close, "\\");
+            } else {
+                r.start -= 1;
+            }
         }
         let mut mark = Self::mark(style).to_string();
         let (mut before, mut after) = ("", "");
@@ -2195,6 +2217,51 @@ mod tests {
         press(BOLD, "‹а **б› в**", "**‹а б› в**");
         press(BOLD, "**а**б¦", "**аб¦**");
         press(ITALIC, "‹а _б_›", "*‹а б›*");
+    }
+
+    /// In code a backslash is a plain character: it leaves the code alone and does not break the mark after it.
+    #[test]
+    fn backslash_in_code() {
+        // Found by `random_texts`: the button was available and did nothing.
+        press(CODE, "\\``‹\\›*`", "\\`\\‹\\›`*`");
+        press(CODE, "`‹а\\›*`", "‹а\\\\›`*`");
+        press(CODE, "`‹а\\›б`", "‹а\\\\›`б`");
+        press(CODE, "`‹а\\\\›б`", "‹а\\\\›`б`");
+        press(CODE, "`а\\‹б›`", "`а\\`‹б›");
+        for text in ["\\``‹\\›*`", "`‹а\\›*`", "`‹а\\›б`"] {
+            assert!(!is_pressed(CODE, &changed(text, |p| p.press(CODE)).unwrap()), "{text}");
+        }
+    }
+
+    /// Found by `random_texts`: the marks around the rest would be the old ones, and nothing would change.
+    #[test]
+    fn style_inside_the_same_style() {
+        press(ITALIC, "**а# ``*‹---›*~~~~    >*", "*а# ``‹---›~~~~    >");
+        press(ITALIC, "**а*‹б›*в*", "*а‹б›в");
+        press(ITALIC, "*а (*‹б›*) в*", "а (‹б›) в");
+        press(BOLD, "**а (**‹б›**) в**", "а (‹б›) в");
+        // Where the rest can keep the style, it does.
+        press(ITALIC, "*а *‹б›* в*", "*а* ‹б› *в*");
+    }
+
+    /// Found by `random_texts`: the YAML block stays out of the quote, and the button is about the other lines.
+    #[test]
+    fn quote_after_front_matter() {
+        toggle(Quote, "-‹--\n---\nа›", "-‹--\n---\n> а›");
+        press(Quote, "---\n\n---¦\n> б ‹в›", "---\n\n---¦\nб ‹в›");
+        assert!(!is_pressed(Quote, "-‹--\n---›\n> а") && !is_enabled(Quote, "-‹--\n---›\n> а"));
+    }
+
+    /// Outside code a mark after a backslash would not be a mark.
+    #[test]
+    fn style_after_backslash() {
+        for (button, m) in STYLES {
+            for c in ["б", "*"] {
+                let after = changed(&format!("\\‹{c}›"), |p| p.press(button)).unwrap();
+                assert_eq!(after, format!("{m}\\‹{c}›{m}"));
+                assert!(is_pressed(button, &after), "{after}");
+            }
+        }
     }
 
     /// Other nodes stay whole.
