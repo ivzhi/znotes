@@ -50,6 +50,72 @@ extension ZTextView {
             })
     }
 
+    // MARK: Typing
+
+    /// The rules of lists. Nil where they do not act: in a tab with code and while an input method composes.
+    private var listRules: ListEditing? {
+        guard isEditable, options.language == nil, !hasMarkedText() else { return nil }
+        return ListEditing(text: text, lines: lineIndex)
+    }
+
+    /// Runs a rule for a key or a command on lines at once, whatever the size of the list. False when no rule applies, as
+    /// with a block or several carets: the key does what it does elsewhere.
+    func typeInList(_ rule: (ListEditing) -> ListTyping?, actionName: String) -> Bool {
+        guard !hasMultiSelection, let typing = listRules.flatMap(rule) else { return false }
+        // A key that is handled but changes nothing, like Tab on the first item.
+        if let edit = typing.edit { apply([edit], selection: [typing.selection], actionName: actionName) }
+        return true
+    }
+
+    /// Enter and ⇧Enter in an item.
+    func continueList(_ sel: NSRange) -> Bool {
+        let ending = autoIndent.lineEnding, name = L("Ввод", "Typing")
+        if keyModifiers().contains(.shift) {
+            return typeInList({ $0.softNewline(replacing: sel, lineEnding: ending) }, actionName: name)
+        }
+        return options.continueLists && typeInList({ $0.newline(replacing: sel, lineEnding: ending) }, actionName: name)
+    }
+
+    /// A command on lines that also changes numbers or indents of a list. False when the plain command is enough.
+    func performInList(_ command: ListLineCommand, actionName: String) -> Bool {
+        typeInList({ $0.perform(command, on: selectedRange(), lineEnding: lineOps.lineEnding) }, actionName: actionName)
+    }
+
+    // MARK: Check boxes
+
+    /// The box of a checklist item under the pointer. With a block or several carets, too: a click leaves them as they are.
+    private func checkbox(at point: NSPoint) -> NSRange? {
+        guard let list = listRules else { return nil }
+        let near = characterIndexForInsertion(at: point)
+        // Right of the middle of a character the nearest place is after it.
+        guard let box = list.checkbox(at: near) ?? list.checkbox(at: near - 1),
+              let start = caretRect(at: box.location), let end = caretRect(at: NSMaxRange(box)) else { return nil }
+        return start.union(end).contains(point) ? box : nil
+    }
+
+    /// A click on `[ ]` checks the item and a click on `[x]` unchecks it, the second one of a double click as well; the
+    /// caret, the selection and the scroll position stay (FR-32). Dragging from the box selects as anywhere else.
+    /// Returns when the button is released or the drag begins; true when the event is used up.
+    func trackCheckbox(from event: NSEvent, at point: NSPoint) -> Bool {
+        guard let window, let box = checkbox(at: point) else { return false }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { break }
+            let moved = convert(next.locationInWindow, from: nil)
+            if hypot(moved.x - point.x, moved.y - point.y) > 3 {
+                // The system starts from the first event and has to see this one, too.
+                window.postEvent(next, atStart: true)
+                return false
+            }
+        }
+        // The text may have changed while the button was down.
+        guard let list = listRules, list.checkbox(at: box.location) == box else { return true }
+        window.makeFirstResponder(self)
+        let mark = NSRange(location: box.location + 1, length: 1)
+        replaceInPlace(TextEdit(mark, text.character(at: mark.location) == 0x20 ? "x" : " "),
+                       actionName: Self.listActionName(.toggleDone))
+        return true
+    }
+
     private static func listActionName(_ command: ListCommand) -> String {
         switch command {
         case .toggle(.checklist): return L("Чеклист", "Checklist")
@@ -65,7 +131,8 @@ extension ZTextView {
         if var block {
             // The columns move with the marker of the top line.
             let top = lineIndex.contentRange(ofLine: block.lines.lowerBound)
-            let delta = change.markers.first { $0.range.location >= top.location && $0.range.location <= NSMaxRange(top) }?.delta ?? 0
+            let delta = change.markers.prefix { $0.range.location <= NSMaxRange(top) }
+                .reduce(0) { $0 + ($1.range.location >= top.location ? $1.delta : 0) }
             block.anchorColumn = max(0, block.anchorColumn + delta)
             block.headColumn = max(0, block.headColumn + delta)
             let caret = NSRange(location: change.map(selectedRange().location), length: 0)
