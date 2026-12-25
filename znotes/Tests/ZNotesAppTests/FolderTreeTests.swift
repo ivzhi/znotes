@@ -16,7 +16,9 @@ final class FolderTreeTests: XCTestCase {
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-tree-\(UUID().uuidString.prefix(8))")
+        // The tree goes here through the temporary folder, where other programs make folders all the time, and it shows a
+        // hundred of them on a page. With "!" the name sorts before theirs and stays on the first one.
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-tree-\(UUID().uuidString.prefix(8))")
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         root = files.standardizedFileURL.path
@@ -734,6 +736,9 @@ final class FolderTreeTests: XCTestCase {
         choose(sort: .modified)
         let clip = tree.view.scrollView.contentView
         func top() -> String { tree.node(at: outline.row(at: NSPoint(x: 1, y: clip.bounds.minY + 1)))?.key ?? "" }
+        // Folders above `root` come and go, so places are counted from its row.
+        func offset() -> CGFloat { clip.bounds.minY - outline.rect(ofRow: row(root)!).minY }
+        func index(_ path: String) -> Int { row(path)! - row(root)! }
         func scroll(to path: String) {
             clip.scroll(to: NSPoint(x: 0, y: outline.rect(ofRow: row(path)!).minY))
             tree.view.scrollView.reflectScrolledClipView(clip)
@@ -742,23 +747,28 @@ final class FolderTreeTests: XCTestCase {
 
         // The row at the top moves away: the ones under it stay where they are.
         scroll(to: root + "/f45")
-        var y = clip.bounds.minY, before = row(root + "/f45")!
+        var y = offset(), before = index(root + "/f45")
+        // One more folder above all of this.
+        let above = row(root)!
+        try FileManager.default.createDirectory(at: support.appendingPathComponent("above"), withIntermediateDirectories: false)
+        waitUntil("the folder above", 4) { row(root)! > above }
+        XCTAssertEqual(offset(), y, accuracy: 1)
         try setDate(root + "/f45", 200_000)
-        waitUntil("moved", 4) { row(root + "/f45")! < before }
-        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+        waitUntil("moved", 4) { index(root + "/f45") < before }
+        XCTAssertEqual(offset(), y, accuracy: 1)
         // The one that was above comes into the place the moved one has left.
         XCTAssertEqual(top(), root + "/f44")
-        XCTAssertEqual(row(root + "/f46"), before + 1)
+        XCTAssertEqual(index(root + "/f46"), before + 1)
 
         // Every row on the screen has changed: the offset stays.
         scroll(to: root + "/f60")
-        y = clip.bounds.minY
-        before = row(root + "/f60")!
+        y = offset()
+        before = index(root + "/f60")
         let visible = outline.rows(in: outline.visibleRect)
         let paths = (visible.location..<NSMaxRange(visible)).compactMap { tree.node(at: $0)?.entry?.path }
         for (i, path) in paths.enumerated() { try setDate(path, Double(300_000 - i)) }
-        waitUntil("moved", 4) { paths.allSatisfy { row($0)! < before } }
-        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+        waitUntil("moved", 4) { paths.allSatisfy { index($0) < before } }
+        XCTAssertEqual(offset(), y, accuracy: 1)
     }
 
     // MARK: Opening and marks
@@ -773,6 +783,9 @@ final class FolderTreeTests: XCTestCase {
             wc.treeSplit.setPosition(width, ofDividerAt: 0)
             wc.rootView.layoutSubtreeIfNeeded()
             let clip = tree.view.scrollView.contentView
+            // The outline takes its new width in the next drawing of the window, and there is none while nobody sees it, as
+            // with a locked screen.
+            outline.tile()
             let cell = try XCTUnwrap(outline.view(atColumn: 0, row: outline.selectedRow, makeIfNecessary: true) as? TreeEntryView)
             cell.layoutSubtreeIfNeeded()
             XCTAssertLessThanOrEqual(cell.label.convert(cell.label.bounds, to: clip).maxX, clip.bounds.maxX, "\(width)")
