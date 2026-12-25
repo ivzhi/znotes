@@ -12,6 +12,9 @@
 # For every keystroke it measures key → text view → window redrawn, plus how late a 4 ms main-thread heartbeat fires
 # (stalls). Usage: scripts/bench-typing.sh [size_mb] (default 50).
 #
+# At the end, and alone with scripts/bench-typing.sh --breaks [size_mb]: files with LF, CRLF, CR and mixed line breaks
+# (scripts/bench-breaks.py).
+#
 # scripts/bench-typing.sh --one-line [size_mb] [txt|json|swift|emoji]   the whole file is one line. Median of 3 runs
 # (RUNS=n): opening, typing at the start, in the middle and at the end, Tab at the end, a 20-line block that includes the
 # long line, session restore (process start → tab ready), replacing the whole text as one edit. Peak memory is
@@ -26,6 +29,7 @@ cd "$(dirname "$0")/.."
 ONE_LINE=0
 LISTS=0
 if [ "${1:-}" = "--lists" ]; then LISTS=1; shift; fi
+if [ "${1:-}" = "--breaks" ]; then shift; exec python3 -B scripts/bench-breaks.py "$@"; fi
 if [ "${1:-}" = "--one-line" ]; then ONE_LINE=1; shift; fi
 SIZE_MB="${1:-50}"
 KIND="${2:-txt}"
@@ -226,3 +230,5 @@ for f in middle end block comment words jsline-middle jsline-end json50k-middle 
   sed -nE 's/.*"((latency|heartbeat)[A-Za-z0-9]*)" : ([0-9.]+).*/\1=\3/p' "$TMP/$f.json" |
     awk -F= '{ printf "%s %.1f ms  ", $1, $2 } END { print "" }'
 done
+echo
+python3 -B scripts/bench-breaks.py "$SIZE_MB"

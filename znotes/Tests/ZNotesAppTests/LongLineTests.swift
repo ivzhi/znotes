@@ -491,7 +491,7 @@ final class LongLineTests: XCTestCase {
         }
     }
 
-    func testPasteNormalizesLineEndings() {
+    func testPastedBreaksGetTheKindOfTheTab() {
         make(Self.words)
         pasteboard.clearContents()
         pasteboard.setString("a\r\nb\rc", forType: .string)

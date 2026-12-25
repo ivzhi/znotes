@@ -86,6 +86,7 @@ final class SessionRestoreE2ETests: XCTestCase {
             let script = try writeScript([
                 ["op": "open", "path": file.path],
                 ["op": "lineEnding", "index": index],
+                ["op": "convertLineEndings", "index": index],
                 ["op": "save"],
                 ["op": "quit"]
             ])
@@ -138,7 +139,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         XCTAssertTrue(texts.contains("Безымянная вкладка 1"), "\(texts)")
         XCTAssertTrue(texts.contains("Вторая безымянная\nс двумя строками"), "\(texts)")
         let fileTab = try XCTUnwrap(tabs.first { ($0["path"] as? String) == file.path })
-        XCTAssertEqual(fileTab["text"] as? String, "ПРАВКА первая строка\nвторая строка\n")
+        XCTAssertEqual(fileTab["text"] as? String, "ПРАВКА первая строка\r\nвторая строка\r\n")
         XCTAssertEqual(fileTab["dirty"] as? Bool, true, "restored edits stay unsaved")
         XCTAssertEqual(fileTab["encoding"] as? String, "windows1251")
         XCTAssertEqual(fileTab["lineEnding"] as? String, "crlf")

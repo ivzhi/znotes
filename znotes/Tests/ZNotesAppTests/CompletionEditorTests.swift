@@ -162,6 +162,21 @@ final class CompletionEditorTests: XCTestCase {
         XCTAssertEqual(completion.items, [])
     }
 
+    func testTheWordOfTheListKeepsTheLineBreaksOfTheFile() {
+        for ending in ["\r\n", "\r", "\n"] {
+            let before = ["customer = 1", "cu", "tail", ""].joined(separator: ending)
+            // At the end of the second line, before its break.
+            open(["customer = 1", "|", "tail", ""].joined(separator: ending))
+            type("cu")
+            XCTAssertEqual(completion.items, ["customer"])
+            enter()
+            let after = ["customer = 1", "customer", "tail", ""].joined(separator: ending)
+            XCTAssertEqual(Array(view.string.utf8), Array(after.utf8))
+            document.undoManager.undo()
+            XCTAssertEqual(Array(view.string.utf8), Array(before.utf8))
+        }
+    }
+
     func testEscapeClosesAndTheWordStaysWithoutTheList() {
         open("customer\n|")
         type("cu")

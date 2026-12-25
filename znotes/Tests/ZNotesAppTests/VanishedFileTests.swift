@@ -211,7 +211,7 @@ final class VanishedFileTests: XCTestCase {
 
     /// Edits, also those of the status bar, stay unsaved; the file is known, so saving does not ask.
     func testSameFileComesBackToATabWithEdits() throws {
-        let edits: [(Document) throws -> Void] = [{ try self.type("more ", in: $0) }, { $0.lineEnding = .crlf }]
+        let edits: [(Document) throws -> Void] = [{ try self.type("more ", in: $0) }, { $0.encoding = .utf16LE }]
         for (i, edit) in edits.enumerated() {
             let doc = try open("\(i).txt"), shown = alerts()
             let away = try moveAway(doc)

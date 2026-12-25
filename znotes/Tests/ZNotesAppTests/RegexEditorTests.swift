@@ -263,6 +263,49 @@ final class RegexEditorTests: XCTestCase {
         XCTAssertEqual(editor.textView.selectedRange(), r.ranges[0])
     }
 
+    // MARK: Line breaks
+
+    /// A regular expression may find one half of a CRLF. "Replace" changes that half and nothing else.
+    func testReplaceOneHalfOfALineBreak() async throws {
+        for (pattern, replacement, first, all) in [
+            (#"\r"#, "", "a\nb\r\nc\n\rd", "a\nb\nc\nd"),
+            (#"\n"#, "", "a\rb\r\nc\n\rd", "a\rb\rc\rd"),
+            (#"\r\n"#, #"\n"#, "a\nb\r\nc\n\rd", "a\nb\nc\n\rd"),
+            (#"\n"#, "|", "a\r|b\r\nc\n\rd", "a\r|b\r|c|\rd"),
+        ] {
+            let text = "a\r\nb\r\nc\n\rd", note = "\(pattern) → \(replacement)"
+            let (doc, editor) = makeEditor(text), tv = editor.textView
+            let bar = makeBar(editor, pattern: pattern, replacement: replacement.isEmpty ? "x" : replacement)
+            bar.replaceField.stringValue = replacement
+            await bar.find(forward: true)?.value
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: pattern == #"\n"# ? 2 : 1, length: pattern == #"\r\n"# ? 2 : 1), note)
+            doc.undoManager.beginUndoGrouping()
+            await bar.replaceCurrent()?.value
+            doc.undoManager.endUndoGrouping()
+            XCTAssertEqual((tv.text as String).debugDescription, first.debugDescription, note)
+            doc.undoManager.undo()
+            XCTAssertEqual((tv.text as String).debugDescription, text.debugDescription, note)
+            doc.undoManager.beginUndoGrouping()
+            await bar.startReplaceAll()?.value
+            doc.undoManager.endUndoGrouping()
+            XCTAssertEqual((tv.text as String).debugDescription, all.debugDescription, note)
+        }
+    }
+
+    /// A selection with any line break is where to search, not what to search for.
+    func testSelectedLinesBecomeTheScopeOfTheSearch() {
+        for (text, multiLine) in [("a\rb", true), ("a\r\nb", true), ("a\nb", true), ("a b", false)] {
+            let (_, editor) = makeEditor(text)
+            editor.textView.setSelectedRange(NSRange(location: 0, length: (text as NSString).length))
+            let bar = FindBar(frame: .zero)
+            bar.isHidden = true
+            bar.editor = editor
+            bar.findField.stringValue = "old"
+            bar.show(replace: false)
+            XCTAssertEqual(bar.findField.stringValue, multiLine ? "old" : text, text.debugDescription)
+        }
+    }
+
     // MARK: Find bar limits
 
     private let catastrophic = String(repeating: "a", count: 40) + "b"

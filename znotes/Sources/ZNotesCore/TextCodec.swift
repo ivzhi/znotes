@@ -305,6 +305,26 @@ public enum TextCodec {
 
     static let conversionStep = 64 * 1024
 
+    /// Turns every lone LF into `ending`; CR and CRLF stay. For text of a plugin, where a LF means "a new line".
+    public static func convertLoneFeeds(_ text: String, to ending: LineEnding) -> String {
+        guard ending != .lf, text.utf8.contains(0x0A) else { return text }
+        let replacement = Array(ending.sequence.utf8)
+        var result: [UInt8] = []
+        result.reserveCapacity(text.utf8.count)
+        var afterCR = false
+        for byte in text.utf8 {
+            if byte == 0x0A, !afterCR { result.append(contentsOf: replacement) } else { result.append(byte) }
+            afterCR = byte == 0x0D
+        }
+        return String(decoding: result, as: UTF8.self)
+    }
+
+    /// `text.contains("\n")` does not see a CRLF, which is one `Character`, nor a CR.
+    public static func hasLineBreak(_ text: String) -> Bool { text.utf8.contains { $0 == 0x0A || $0 == 0x0D } }
+
+    /// The lines of `text` without their breaks.
+    public static func lines(of text: String) -> [String] { normalizeLineEndings(text).components(separatedBy: "\n") }
+
     /// Where a selection made in the LF-normalized form of `text` is in `text` itself: there a CRLF takes two
     /// UTF-16 units instead of one. `selection` is `[location, length]`; anything else is returned as it is.
     public static func selection(_ selection: [Int], fromLFTo text: String) -> [Int] {

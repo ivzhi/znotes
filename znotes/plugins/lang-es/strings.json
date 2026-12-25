@@ -58,6 +58,10 @@
         "ru": "Отступы",
         "text": "Sangrías"
       },
+      "@undo:Line Endings": {
+        "ru": "Переводы строк",
+        "text": "Saltos de línea"
+      },
       "@undo:Outdent": {
         "ru": "Отступ",
         "text": "Reducción de sangría"
@@ -289,6 +293,10 @@
       "Completions": {
         "ru": "Варианты дополнения",
         "text": "Sugerencias"
+      },
+      "Convert Whole File to {0}": {
+        "ru": "Привести весь файл к {0}",
+        "text": "Convertir todo el archivo a {0}"
       },
       "Copy": {
         "ru": "Копировать",
@@ -598,6 +606,10 @@
         "ru": "В диапазоне [x-y] x больше y.",
         "text": "En el rango [x-y], x es mayor que y."
       },
+      "In the text: {0}.": {
+        "ru": "В тексте: {0}.",
+        "text": "En el texto: {0}."
+      },
       "In {min,max} the maximum is less than the minimum.": {
         "ru": "В {min,max} максимум меньше минимума.",
         "text": "En {min,max} el máximo es menor que el mínimo."
@@ -745,6 +757,10 @@
       "Line endings": {
         "ru": "Переводы строк",
         "text": "Saltos de línea"
+      },
+      "Line endings. New lines: {0}.": {
+        "ru": "Переводы строк. Новые строки: {0}.",
+        "text": "Saltos de línea. Líneas nuevas: {0}."
       },
       "Line number": {
         "ru": "Номер строки",
@@ -1422,10 +1438,6 @@
         "ru": "Не удалось прочитать файл в кодировке {0}",
         "text": "El archivo no se puede leer como {0}"
       },
-      "The file had mixed line endings; saving converts them to {0}": {
-        "ru": "В файле были смешанные переводы строк; при сохранении будут приведены к {0}",
-        "text": "El archivo tenía saltos de línea mezclados; al guardar se convertirán a {0}"
-      },
       "The file {0} is too large.": {
         "ru": "Файл {0} слишком большой.",
         "text": "El archivo {0} es demasiado grande."
@@ -1565,6 +1577,10 @@
       "The text contains characters this encoding cannot represent. Save as UTF-8?": {
         "ru": "В тексте есть символы, которых нет в этой кодировке. Сохранить в UTF-8?",
         "text": "El texto contiene caracteres que esta codificación no puede representar. ¿Guardar como UTF-8?"
+      },
+      "The text has no line breaks.": {
+        "ru": "В тексте переводов строк нет.",
+        "text": "El texto no tiene saltos de línea."
       },
       "The text is still in the tab.": {
         "ru": "Текст остался во вкладке.",

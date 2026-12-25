@@ -76,6 +76,11 @@
         "en": "Indentation",
         "text": ""
       },
+      "@undo:Line Endings": {
+        "ru": "Переводы строк",
+        "en": "Line Endings",
+        "text": ""
+      },
       "@undo:Outdent": {
         "ru": "Отступ",
         "en": "Outdent",
@@ -374,6 +379,14 @@
       "Completions": {
         "ru": "Варианты дополнения",
         "en": "Completions",
+        "text": ""
+      },
+      "Convert Whole File to {0}": {
+        "ru": "Привести весь файл к {0}",
+        "en": "Convert Whole File to {0}",
+        "values": {
+          "{0}": "LF, CRLF or CR"
+        },
         "text": ""
       },
       "Copy": {
@@ -798,6 +811,14 @@
         "en": "In the range [x-y], x is greater than y.",
         "text": ""
       },
+      "In the text: {0}.": {
+        "ru": "В тексте: {0}.",
+        "en": "In the text: {0}.",
+        "values": {
+          "{0}": "counts of line endings, like “CRLF — 3, LF — 1”"
+        },
+        "text": ""
+      },
       "In {min,max} the maximum is less than the minimum.": {
         "ru": "В {min,max} максимум меньше минимума.",
         "en": "In {min,max} the maximum is less than the minimum.",
@@ -986,6 +1007,14 @@
       "Line endings": {
         "ru": "Переводы строк",
         "en": "Line endings",
+        "text": ""
+      },
+      "Line endings. New lines: {0}.": {
+        "ru": "Переводы строк. Новые строки: {0}.",
+        "en": "Line endings. New lines: {0}.",
+        "values": {
+          "{0}": "LF, CRLF or CR"
+        },
         "text": ""
       },
       "Line number": {
@@ -1870,14 +1899,6 @@
         },
         "text": ""
       },
-      "The file had mixed line endings; saving converts them to {0}": {
-        "ru": "В файле были смешанные переводы строк; при сохранении будут приведены к {0}",
-        "en": "The file had mixed line endings; saving converts them to {0}",
-        "values": {
-          "{0}": "LF, CRLF or CR"
-        },
-        "text": ""
-      },
       "The file {0} is too large.": {
         "ru": "Файл {0} слишком большой.",
         "en": "The file {0} is too large.",
@@ -2086,6 +2107,11 @@
       "The text contains characters this encoding cannot represent. Save as UTF-8?": {
         "ru": "В тексте есть символы, которых нет в этой кодировке. Сохранить в UTF-8?",
         "en": "The text contains characters this encoding cannot represent. Save as UTF-8?",
+        "text": ""
+      },
+      "The text has no line breaks.": {
+        "ru": "В тексте переводов строк нет.",
+        "en": "The text has no line breaks.",
         "text": ""
       },
       "The text is still in the tab.": {

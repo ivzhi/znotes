@@ -47,7 +47,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var externalTerminalHostOverride: ExternalTerminalHost?
 
     // Session journal
-    private let store = SessionStore(directory: AppPaths.sessionDirectory)
+    private let store = SessionStore(directory: AppPaths.sessionDirectory, preservesLineEndings: true)
     private let sessionQueue = DispatchQueue(label: "znotes.session", qos: .utility)
     private var sessionTimer: Timer?
     private var writtenVersions: [UUID: Int] = [:]
@@ -490,10 +490,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let data = try Self.contents(of: url)
         let fp = FileFingerprint.of(url)
         let decoded = try TextCodec.decode(data, forced: encoding, defaultEncoding: settings.defaultEncoding,
-                                           defaultLineEnding: settings.defaultLineEnding)
+                                           defaultLineEnding: settings.defaultLineEnding, preservingLineEndings: true)
         let doc = Document(text: decoded.text, fileURL: url, encoding: decoded.encoding, hasBOM: decoded.hasBOM,
                            lineEnding: decoded.lineEnding)
-        doc.mixedLineEndings = decoded.mixedLineEndings
         doc.fingerprint = fp
         return doc
     }
@@ -510,11 +509,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             // With edits the encoding is the one chosen for them, not the one the file had.
             let decoded = try TextCodec.decode(data, forced: doc.isDirty ? nil : doc.encoding,
                                                defaultEncoding: settings.defaultEncoding,
-                                               defaultLineEnding: settings.defaultLineEnding)
+                                               defaultLineEnding: settings.defaultLineEnding, preservingLineEndings: true)
             if typed {
                 guard let wc, let i = wc.index(of: doc) else { return false }
                 let kept = makeUntitledDocument(text: doc.text)
-                (kept.encoding, kept.hasBOM, kept.lineEnding) = (doc.encoding, doc.hasBOM, doc.lineEnding)
+                (kept.encoding, kept.hasBOM) = (doc.encoding, doc.hasBOM)
+                kept.copyLineEnding(from: doc)
                 (kept.monospaced, kept.indentOverride) = (doc.monospaced, doc.indentOverride)
                 // Without the name of the file nothing else tells the language.
                 kept.languageOverride = doc.languageOverride ?? doc.language.map { .language($0.id) }
@@ -555,7 +555,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             do {
                 let data = try Self.contents(of: url)
                 let decoded = try TextCodec.decode(data, forced: encoding, defaultEncoding: self.settings.defaultEncoding,
-                                                   defaultLineEnding: self.settings.defaultLineEnding)
+                                                   defaultLineEnding: self.settings.defaultLineEnding, preservingLineEndings: true)
                 doc.apply(decoded)
                 doc.fingerprint = FileFingerprint.of(url)
                 doc.isDirty = false
@@ -670,7 +670,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         if doc.needsLoadFromDisk, Self.shows(url)(doc), FileFingerprint.of(url) != nil { return .unknownVersion }
         let data: Data
         do {
-            data = try TextCodec.encode(doc.text, encoding: doc.encoding, hasBOM: doc.hasBOM, lineEnding: doc.lineEnding)
+            data = try TextCodec.encode(doc.text, encoding: doc.encoding, hasBOM: doc.hasBOM, lineEnding: doc.lineEnding,
+                                        preservingLineEndings: true)
         } catch {
             return .unencodable(doc.encoding, TextCodec.firstUnencodable(in: doc.text, as: doc.encoding))
         }
@@ -680,7 +681,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         if wasUntitled { doc.untitledNumber = nil }
         doc.fingerprint = FileFingerprint.of(url)
         doc.needsLoadFromDisk = false
-        doc.mixedLineEndings = false
         doc.isDirty = false
         dropNotice(about: doc)
         noteRecent(url)
@@ -907,13 +907,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             let wc = windowControllers.first ?? makeWindow()
             for (id, text) in loaded.orphans.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
                 let doc = makeUntitledDocument(text: text)
+                let ending = TextCodec.detectLineEnding(text)?.0 ?? doc.lineEnding
                 let restored = Document(id: id, text: text, untitledNumber: doc.untitledNumber, encoding: doc.encoding,
-                                        lineEnding: doc.lineEnding, isDirty: true)
+                                        lineEnding: ending, isDirty: true)
                 wc.addDocument(restored, activate: false)
-                writtenVersions[id] = restored.contentVersion
+                if !loaded.unwritten.contains(id) { writtenVersions[id] = restored.contentVersion }
             }
             if wc.activeDocument == nil { wc.activate(0) }
         }
+        for id in loaded.unwritten { writtenVersions[id] = nil }
         if windowControllers.isEmpty {
             let wc = makeWindow()
             wc.addDocument(makeUntitledDocument())
@@ -934,7 +936,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 report(MissingFile(id: ts.id, name: url.lastPathComponent, path: url.path, textIsInTab: false))
                 return nil
             }
-            let doc = Document(id: ts.id, fileURL: url, encoding: ts.encoding, hasBOM: ts.hasBOM, lineEnding: ts.lineEnding)
+            let doc = Document(id: ts.id, fileURL: url, encoding: ts.encoding, hasBOM: ts.hasBOM, lineEnding: ts.lineEnding,
+                               lineEndingChosen: ts.lineEndingChosen ?? false)
             doc.needsLoadFromDisk = true
             doc.indentOverride = ts.indent
             applyViewState(ts, to: doc)
@@ -942,7 +945,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
         let doc = Document(id: ts.id, text: content ?? "", fileURL: url, untitledNumber: url == nil ? (ts.untitledNumber ?? 1) : nil,
                            encoding: ts.encoding, hasBOM: ts.hasBOM, lineEnding: ts.lineEnding,
-                           isDirty: ts.isDirty || (url != nil))
+                           lineEndingChosen: ts.lineEndingChosen ?? false, isDirty: ts.isDirty || (url != nil))
         doc.fingerprint = ts.fingerprint
         // Without a known version the text was typed while the file could not be read, or the file was gone: ⌘S asks before it
         // replaces a file. Without a text there is nothing to ask about: the tab reads its file.
@@ -956,6 +959,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     private func applyViewState(_ ts: TabState, to doc: Document) {
         if ts.selection.count == 2 { doc.restoredSelection = NSRange(location: ts.selection[0], length: ts.selection[1]) }
+        doc.restoredSelectionCountsLF = ts.rawOffsets != true
         doc.restoredScrollY = ts.scrollY
         doc.restoredTop = ts.top
         doc.monospaced = ts.monospaced ?? true

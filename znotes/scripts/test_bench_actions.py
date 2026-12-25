@@ -53,6 +53,9 @@ class BenchActions(unittest.TestCase):
         for mode in ("HTML", "HTML, no wrap", "50 MB", "50 MB, no wrap"):
             for action in ("font size", "invisibles", "typing", "scrolling"):
                 self.assertIn(f"{mode}: {action}", rows)
+        for kind in ("LF", "CRLF", "CR", "mixed"):
+            for action in ("open the file", "typing"):
+                self.assertIn(f"50 MB, {kind}: {action}", rows)
         for title, row in rows.items():
             self.assertEqual((row[3], row[5]), ("ok", "2.5"), title)
         self.assertIn("Load average:", result.stdout)

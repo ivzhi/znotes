@@ -204,6 +204,8 @@ public struct LoadedSession: Sendable {
     public var orphans: [UUID: String]
     /// The journal was unreadable and has been moved aside.
     public var recoveredFromCorruption: Bool
+    /// Tabs whose text could not be put into a file of its own (a full disk): it has to be written again.
+    public var unwritten: Set<UUID> = []
 }
 
 /// A consistent picture of the session to persist.
@@ -228,14 +230,16 @@ public struct SessionSnapshot: Sendable {
 /// The name of a content file tells what is in it, so it stays right whatever journal lies next to it:
 /// - `tabs/<uuid>.txt`: LF-normalized text, the line ending is `TabState.lineEnding`;
 /// - `tabs/<uuid>.text`: the text with its own line breaks. Written when `preservesLineEndings` is on,
-///   and then it wins over a `.txt` of the same tab.
+///   and then it wins over a `.txt` of the same tab, unless that one is newer: then an older version of the app ran
+///   in between, and both texts are kept (`separateOlderVersionEdits`).
 ///
 /// Write order keeps the store consistent at every instant:
 /// 1. changed content files (atomic each), 2. `session.json` (atomic), 3. removal of content files no tab uses.
 public final class SessionStore: @unchecked Sendable {
     public let directory: URL
     public var fullSync: Bool
-    /// Off: contents are LF-normalized `.txt` files. On: `.text` files, and `.txt` sessions are upgraded.
+    /// On in the app: contents are `.text` files, and `.txt` sessions are upgraded. Off: LF-normalized `.txt` files, as
+    /// the versions before it wrote them (tests play such a version).
     public let preservesLineEndings: Bool
     private let fm = FileManager.default
     /// Called after every change on disk; tests throw from it to stop a write halfway.
@@ -280,8 +284,66 @@ public final class SessionStore: @unchecked Sendable {
         for (id, text) in readContents(tabs: tabs) {
             if tabs[id]?.hasContent == true { contents[id] = text } else { orphans[id] = text }
         }
-        if preservesLineEndings { moveSelections(in: &state, to: contents) }
-        return LoadedSession(state: state, contents: contents, orphans: orphans, recoveredFromCorruption: corrupted)
+        var unwritten = Set<UUID>()
+        if preservesLineEndings {
+            unwritten = separateOlderVersionEdits(tabs: tabs, contents: &contents, orphans: &orphans)
+            moveSelections(in: &state, to: contents)
+        }
+        return LoadedSession(state: state, contents: contents, orphans: orphans, recoveredFromCorruption: corrupted,
+                             unwritten: unwritten)
+    }
+
+    /// An older version does not see `.text`: it leaves the file alone and writes its own `.txt` for the same tab.
+    /// Both texts are kept, and no text shares its id with a tab it does not belong to. Returns `LoadedSession.unwritten`.
+    private func separateOlderVersionEdits(tabs: [UUID: TabState], contents: inout [UUID: String],
+                                           orphans: inout [UUID: String]) -> Set<UUID> {
+        var unwritten = Set<UUID>()
+        func detach(_ text: String, of tab: UUID, from file: URL) {
+            // Killed after the copy, before the original was removed: the copy is already there.
+            if orphans.contains(where: { tabs[$0.key] == nil && $0.value.utf8.elementsEqual(text.utf8) }), remove(file) { return }
+            let id = UUID()
+            orphans[id] = text
+            if !move(text, from: file, to: id) { unwritten.formUnion([tab, id]) }
+        }
+        for (id, tab) in tabs {
+            let raw = contentURL(for: id, extension: Self.rawExtension), lf = contentURL(for: id, extension: Self.lfExtension)
+            var file = modified(raw) != nil ? raw : lf
+            // An interrupted upgrade leaves a `.txt` older than the `.text` made from it.
+            if let rawDate = modified(raw), let lfDate = modified(lf), lfDate > rawDate,
+               let rawText = try? String(decoding: Data(contentsOf: raw), as: UTF8.self),
+               let lfText = try? Self.upgraded(String(decoding: Data(contentsOf: lf), as: UTF8.self), tab) {
+                // The journal tells whose tab it is: its fingerprint and selection belong to that text.
+                let tabHasRaw = tab.rawOffsets == true
+                let own = tabHasRaw ? rawText : lfText
+                if tab.hasContent { contents[id] = own } else { orphans[id] = own }
+                file = tabHasRaw ? raw : lf
+                detach(tabHasRaw ? lfText : rawText, of: id, from: tabHasRaw ? lf : raw)
+            }
+            // The older version read the file of the tab again and made it clean: the text is not the tab's any more.
+            if let text = orphans.removeValue(forKey: id) {
+                detach(text, of: id, from: file)
+            }
+        }
+        return unwritten
+    }
+
+    private func modified(_ url: URL) -> Date? {
+        (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    private func remove(_ file: URL) -> Bool { (try? fm.removeItem(at: file)) != nil }
+
+    /// The copy is written before the original is removed: a crash in between leaves two, never none.
+    private func move(_ text: String, from file: URL, to id: UUID) -> Bool {
+        do {
+            try writeContent(text, for: id)
+            try fm.removeItem(at: file)
+            try didChangeDisk()
+            return true
+        } catch {
+            NSLog("znotes: cannot separate the texts of a tab: \(error.localizedDescription)")
+            return false
+        }
     }
 
     private static func tabsByID(_ state: SessionState) -> [UUID: TabState] {

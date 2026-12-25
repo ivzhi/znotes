@@ -4,7 +4,7 @@ import XCTest
 @testable import ZNotesApp
 @testable import ZNotesCore
 
-/// The editor over a text with mixed line breaks. Files still open with LF only; the breaks are put in directly.
+/// The storage and the line index over a text with mixed line breaks, whatever edit it gets.
 final class LineEndingEditorTests: XCTestCase {
     private var documents: [Document] = []
 
