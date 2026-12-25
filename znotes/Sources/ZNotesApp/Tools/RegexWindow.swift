@@ -99,6 +99,8 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
     private(set) var pendingEvaluation: Task<Void, Never>?
     private var generation = 0
     private var evaluationScheduled = false
+    /// The fields the latest evaluation took.
+    private var evaluatedState = RegexEditorState()
     private var saveTask: Task<Void, Never>?
     private var rows: [RegexMatch] = []
     private var groupNames: [Int: String] = [:]
@@ -120,6 +122,11 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
         apply(RegexEditorState.load(from: stateURL))
         NotificationCenter.default.addObserver(
             self, selector: #selector(appWillTerminate), name: NSApplication.willTerminateNotification, object: nil)
+        // TextKit 2 changes the text on undo and redo without `textDidChange`. The test text and the field editors
+        // have different undo managers, so every one is observed.
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(historyChanged), name: name, object: nil)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -153,6 +160,11 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
     private func fieldsChanged(save: Bool = true) {
         scheduleEvaluation()
         if save { scheduleSave() }
+    }
+
+    /// An undo or redo anywhere in the app: only one that changed the fields counts.
+    @objc private func historyChanged() {
+        if state != evaluatedState { fieldsChanged() }
     }
 
     private func scheduleSave() {
@@ -208,6 +220,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
         cancelEvaluation()
         let invocation = generation
         let s = state
+        evaluatedState = s
         let worker = Task.detached(priority: .userInitiated) {
             RegexEvaluator.evaluate(pattern: s.pattern, flags: s.flags, text: s.testText, replacement: s.replacement,
                                     isCancelled: { Task.isCancelled })

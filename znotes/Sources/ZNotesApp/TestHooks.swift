@@ -4,7 +4,9 @@ import ZNotesPlugins
 
 /// Hooks for end-to-end tests and measurements, enabled only by environment variables:
 /// - `ZNOTES_TEST_SCRIPT=<json>`: run steps after launch (`new`, `open`, `type`, `wait`, `mark`, `snapshot`, `quit`;
-///   `regex` opens the regex editor and sets its fields, `regex-dump` writes its state).
+///   `regex` opens the regex editor and sets its fields, `regex-type` (text; name: pattern,
+///   replacement or none for the test text) types into it,
+///   `regex-action` (name: selector) acts as its menu command, `regex-dump` writes its state).
 /// Console steps: `console-toggle`, `console-new`, `console-select` (index), `console-send` (text; `\n` and `\e` expand),
 ///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
 ///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
@@ -498,13 +500,28 @@ enum TestHooks {
                 rw.saveNow()
             }
             next(0.05)
+        case "regex-type":
+            // Types `text` at the end of a field of the open regex editor, as the keyboard does.
+            // name: "pattern" or "replacement"; none: the test text.
+            if let rw = RegexWindowController.current, let t = step.text {
+                let field = ["pattern": rw.patternField, "replacement": rw.replacementField][step.name ?? ""]
+                rw.window?.makeFirstResponder(field ?? rw.testView)
+                if let tv = (field?.currentEditor() as? NSTextView) ?? (field == nil ? rw.testView : nil) {
+                    tv.insertText(t, replacementRange: NSRange(location: (tv.string as NSString).length, length: 0))
+                }
+            }
+            next(0.05)
+        case "regex-action":
+            // name: selector sent along the responder chain of the regex editor (e.g. "undo:").
+            if let n = step.name { _ = RegexWindowController.current?.window?.firstResponder?.tryToPerform(Selector(n), with: nil) }
+            next(0.05)
         case "regex-dump":
             if let p = step.path, let rw = RegexWindowController.current {
                 let s = rw.state
                 var json: [String: Any] = [
                     "pattern": s.pattern, "replacement": s.replacement, "testText": s.testText,
                     "flags": ["ignoreCase": s.ignoreCase, "multiline": s.multiline, "dotAll": s.dotAll, "extended": s.extended],
-                    "status": rw.statusLabel.stringValue, "rows": rw.table.numberOfRows, "visible": rw.window?.isVisible == true,
+                    "status": rw.statusLabel.stringValue, "rows": rw.table.numberOfRows, "preview": rw.previewView.string, "visible": rw.window?.isVisible == true,
                 ]
                 if case .interrupted = rw.evaluation { json["interrupted"] = true }
                 if case .tooComplex = rw.evaluation { json["tooComplex"] = true }
