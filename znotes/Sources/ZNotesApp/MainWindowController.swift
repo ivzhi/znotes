@@ -102,9 +102,11 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
     /// Both at once: the text is laid out anew only one time.
     func arrange(minPrimarySize: CGFloat, yielding: Bool) {
         guard minPrimarySize != self.minPrimarySize || yielding != isYielding else { return }
+        let wasShown = isPanelShown
         self.minPrimarySize = minPrimarySize
         isYielding = yielding
-        applyState()
+        // Off the screen before and after: laying it out would make the text narrower for a moment and move it.
+        if wasShown || isPanelShown { applyState() }
     }
 
     private var extent: CGFloat { isVertical ? bounds.width : bounds.height }
@@ -114,8 +116,9 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
         defer { applying = false }
         if !isPanelShown {
             panel.isHidden = true
-            adjustSubviews()
-            if isVertical { primary.frame = bounds } // adjustSubviews leaves room for the divider
+            // `adjustSubviews` leaves room for the divider: the text would get narrower and wider again at every size of the
+            // window, and lose its place.
+            if isVertical { primary.frame = bounds } else { adjustSubviews() }
             return
         }
         // NSSplitView keeps its own "collapsed" bookkeeping and re-hides a panel it had collapsed when the divider is

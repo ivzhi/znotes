@@ -8,7 +8,8 @@ final class TreeEntryView: NSTableCellView {
     private let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
     let marker = MarkerView()
-    private var text = ""
+    /// "open", "not saved", "link": what is not the name.
+    private(set) var stateWords: [String] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -34,16 +35,17 @@ final class TreeEntryView: NSTableCellView {
         label.font = state == .closed ? .systemFont(ofSize: 12) : .boldSystemFont(ofSize: 12)
         marker.isHidden = state != .unsaved
         marker.seed = path
-        var words = [entry.name]
+        var words: [String] = []
         if state != .closed { words.append(L("открыт", "open", note: "state of a file in the folder tree, read by VoiceOver")) }
         if state == .unsaved { words.append(L("не сохранено", "not saved", note: "state of a file in the folder tree, read by VoiceOver")) }
         if entry.isLink { words.append(L("ссылка", "link", note: "a symbolic link in the folder tree, read by VoiceOver")) }
-        text = words.joined(separator: ", ")
+        stateWords = words
+        let text = ([entry.name] + words).joined(separator: ", ")
         setAccessibilityLabel(text)
         setAccessibilityValue(text)
         var tip = entry.name
         if let target = entry.linkTarget { tip += " → " + target }
-        if words.count > 1 { tip += "\n" + words.dropFirst().joined(separator: ", ") }
+        if !words.isEmpty { tip += "\n" + words.joined(separator: ", ") }
         toolTip = tip
         color()
         needsLayout = true
