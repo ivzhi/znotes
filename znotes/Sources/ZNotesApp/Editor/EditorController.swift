@@ -21,8 +21,6 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     let textView: ZTextView
     let lineIndex = LineIndex()
     let ruler: LineNumberRuler
-    /// Paragraphs TextKit has laid out for this editor (tests: an edit must not cost the whole text).
-    private(set) var paragraphsLaidOut = 0
     private var suppressChanges = false
     /// Undo or redo has changed the characters, and the text view has not reported it yet.
     private var unreportedHistoryChange = false
@@ -128,7 +126,35 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     // MARK: Settings
 
+    /// Settings that came while the tab was hidden: laying out text nobody sees makes the visible tab slow.
+    private var pendingSettings: AppSettings?
+
+    /// A tab in no window only remembers the settings; `willShow` applies the last ones when it is shown.
     func apply(settings s: AppSettings, initial: Bool = false) {
+        if !initial, wasInWindow, scrollView.window == nil {
+            pendingSettings = s
+            // Cheap, and edits of a background tab use it.
+            indent = document.effectiveIndent(settings: s, text: textView.text)
+            textView.options.indent = indent
+            textView.options.tabWidth = s.tabWidth
+            return
+        }
+        pendingSettings = nil
+        let top = initial ? nil : topRow()
+        let layoutChanged = applyNow(s, initial: initial)
+        if layoutChanged, let top { scrollRow(at: top.offset, by: top.dy) }
+    }
+
+    /// Called when the tab appears in a window, at its final size: applies what was put off while it was hidden.
+    func willShow() {
+        wasInWindow = true
+        if let s = pendingSettings { apply(settings: s) } else { invalidateHighlights() }
+    }
+
+    private var wasInWindow = false
+
+    /// Returns true when the rows of the text may have got other places.
+    private func applyNow(_ s: AppSettings, initial: Bool) -> Bool {
         let old = settings
         settings = s
         indent = document.effectiveIndent(settings: s, text: textView.text)
@@ -138,11 +164,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         invisiblesFlag.lineEnding = document.lineEnding
         let recolored = old.colors != s.colors
         if recolored { applyColors() }
-        if initial || recolored || old.showInvisibles != s.showInvisibles
-            || old.fontName != s.fontName || old.textFontName != s.textFontName || old.fontSize != s.fontSize
-            || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced {
-            applyTypography()
-        }
+        let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
+            || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced
+        if initial || recolored || rowsMove { applyTypography() }
         let previousMargin = textView.lineEndingMargin
         textView.lineEndingMargin = s.showInvisibles && !s.wrapLines ? invisiblesFlag.labelWidth : 0
         if initial || old.wrapLines != s.wrapLines { applyWrap(s.wrapLines) }
@@ -165,19 +189,50 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if !initial, old.showInvisibles != s.showInvisibles { redrawFragments() }
         if !initial { invalidateHighlights() }
         textView.needsDisplay = true
+        // New attributes for the whole text, colors too, turn the heights of the rows into estimates again.
+        return recolored || rowsMove || old.wrapLines != s.wrapLines
+    }
+
+    /// The row at the top of the screen and how far it is scrolled above the edge; nil at the start of the text.
+    private func topRow() -> (offset: Int, dy: CGFloat)? {
+        let y = scrollView.contentView.bounds.minY
+        guard y > 0, let row = textView.rows(in: scrollView.contentView.bounds).first else { return nil }
+        return (row.range.location, y - row.minY)
+    }
+
+    /// Puts the row that shows the character at `offset` to the top of the screen, `dy` of it above the edge.
+    private func scrollRow(at offset: Int, by dy: CGFloat) {
+        scrollRow(at: offset) { $0.minY + min(dy, $0.height - 1) }
+    }
+
+    /// Scrolls to the place `y` returns for the row with the character at `offset`. Heights above it are estimates
+    /// until TextKit has laid the text out there: scrolling lays it out and may move the row, so repeat until it stays.
+    func scrollRow(at offset: Int, to wanted: (NSRect) -> CGFloat) {
+        let clip = scrollView.contentView
+        for _ in 0..<8 {
+            guard let line = ScreenLine.containing(offset, in: textView) else { return }
+            let bottom = max(textView.frame.height, line.rect.maxY + textView.textContainerInset.height)
+            if bottom > textView.frame.height { textView.setFrameSize(NSSize(width: textView.frame.width, height: bottom)) }
+            let y = max(0, min(wanted(line.rect), bottom - clip.bounds.height))
+            if abs(clip.bounds.minY - y) < 0.25 { break }
+            scroll(toY: y) // x stays: long unwrapped lines keep their position
+            textView.layoutViewport()
+        }
     }
 
     /// Re-reads the indent of the tab (after a menu choice or a reload) and tells the text view.
-    func refreshIndent() { apply(settings: settings) }
+    func refreshIndent() { apply(settings: latestSettings) }
 
     /// The user chose another language, or the file got another extension.
-    func languageChanged() { apply(settings: settings) }
+    func languageChanged() { apply(settings: latestSettings) }
 
     /// The tab switched between the two fonts.
-    func fontChoiceChanged() { apply(settings: settings) }
+    func fontChoiceChanged() { apply(settings: latestSettings) }
+
+    private var latestSettings: AppSettings { pendingSettings ?? settings }
 
     func setFontSize(_ size: CGFloat) {
-        var s = settings
+        var s = latestSettings
         s.fontSize = Double(size)
         apply(settings: s)
     }
@@ -263,7 +318,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         guard let tlm = textView.textLayoutManager else { return }
         if let r = visibleCharacterRange(margin: 0), let tr = textRange(r) { tlm.invalidateLayout(for: tr) }
         else { tlm.invalidateLayout(for: tlm.documentRange) }
-        tlm.textViewportLayoutController.layoutViewport()
+        textView.layoutViewport()
         textView.updateViewportWidth()
         textView.needsDisplay = true
     }
@@ -286,11 +341,21 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     /// Replaces the whole text without marking the document dirty (reload from disk).
     func replaceAllText(_ text: String) {
+        // The top of the screen stays at the same place of the same line: offsets mean nothing in another text.
+        let top = topRow().map { row -> (line: Int, column: Int, dy: CGFloat) in
+            let line = lineIndex.line(at: row.offset)
+            return (line, row.offset - lineIndex.start(ofLine: line), row.dy)
+        }
         suppressChanges = true
         textView.collapseMultiSelection()
         textView.string = text
         document.undoManager.removeAllActions()
         suppressChanges = false
+        guard let top else { return }
+        let line = lineIndex.contentRange(ofLine: min(top.line, lineIndex.lineCount - 1))
+        scrollRow(at: line.location + min(top.column, line.length), by: top.dy)
+        // A hidden tab gets no layout of its own, and the next change needs the rows of this text.
+        if scrollView.window == nil { textView.layoutViewport() }
     }
 
     /// Restores selection and scroll position from the session once the view is in a window.
@@ -327,7 +392,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let error = y * (isEstimate && hasLongLine ? 0.15 : 0.005)
         textView.sizeToFit()
         scroll(toY: y)
-        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        textView.layoutViewport()
         restoredY = clip.bounds.minY
         if let estimate, estimate.maxY > y - error, estimate.minY < y + clip.bounds.height + error {
             showRestoredCaret(at: caret, checks: 4)
@@ -337,10 +402,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// TextKit corrects its estimates while the window is being drawn, so the check is repeated a few times unless
     /// the user has scrolled or moved the caret.
     private func showRestoredCaret(at caret: Int, checks: Int) {
-        guard let controller = textView.textLayoutManager?.textViewportLayoutController else { return }
         let clip = scrollView.contentView
         for _ in 0..<8 {
-            controller.layoutViewport()
+            textView.layoutViewport()
             if let r = visibleCharacterRange(margin: 0), NSLocationInRange(caret, r) { break }
             guard let rect = textView.caretRect(at: caret) else { break }
             scroll(toY: max(0, rect.midY - clip.bounds.height / 2))
@@ -392,6 +456,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         lineIndex.update(textView.text, editedRange: r, changeInLength: storage.changeInLength)
         highlighter?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)
         matchList.textEdited(r, changeInLength: storage.changeInLength)
+        textView.moveDrawnRows(byEdit: r, changeInLength: storage.changeInLength)
         attributedParts = attributedParts.map { $0.shifted(byEdit: r, changeInLength: storage.changeInLength) }
         if let onTextEdited {
             let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
@@ -466,23 +531,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
     }
 
-    /// Characters currently on screen, extended by a margin. Right after an edit TextKit knows places only down to the
-    /// changed paragraph, so the text is laid out from the top of the screen to its bottom.
+    /// Paragraphs currently on screen, extended by a margin.
     func visibleCharacterRange(margin: Int = 3000) -> NSRange? {
-        guard let tlm = textView.textLayoutManager, let tcm = tlm.textContentManager else { return nil }
-        let rect = textView.visibleRect
-        let origin = textView.textContainerOrigin
-        let vp = tlm.textViewportLayoutController.viewportRange
-        let top = tlm.textLayoutFragment(for: NSPoint(x: 0, y: max(0, rect.minY - origin.y)))
-        guard let startLoc = top?.rangeInElement.location ?? vp?.location else { return nil }
-        var endLoc = startLoc
-        tlm.enumerateTextLayoutFragments(from: startLoc, options: [.ensuresLayout]) { fragment in
-            endLoc = fragment.rangeInElement.endLocation
-            return fragment.layoutFragmentFrame.maxY <= rect.maxY - origin.y
-        }
-        let length = textView.text.length
-        let a = max(0, tcm.offset(from: tcm.documentRange.location, to: startLoc) - margin)
-        let b = min(length, tcm.offset(from: tcm.documentRange.location, to: endLoc) + margin)
+        let rows = textView.visibleRows()
+        guard let first = rows.first, let last = rows.last else { return nil }
+        let a = max(0, first.paragraph.location - margin), b = min(textView.text.length, NSMaxRange(last.paragraph) + margin)
         return b >= a ? NSRange(location: a, length: b - a) : nil
     }
 
@@ -494,7 +547,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     private func highlightVisibleText() {
-        guard let tlm = textView.textLayoutManager else { return }
+        guard scrollView.window != nil || !wasInWindow, let tlm = textView.textLayoutManager else { return }
         // The view lays out the place it was scrolled to first. When we lay text out there before it, macOS 15 sometimes
         // makes the view as low as the window for a moment, and the scroll position jumps to the top.
         textView.layoutSubtreeIfNeeded()
@@ -586,9 +639,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     func textLayoutManager(_ textLayoutManager: NSTextLayoutManager, textLayoutFragmentFor location: NSTextLocation,
                            in textElement: NSTextElement) -> NSTextLayoutFragment {
+        InvisiblesLayoutFragment.layouts += 1
         let f = InvisiblesLayoutFragment(textElement: textElement, range: textElement.elementRange)
         f.flag = invisiblesFlag
-        paragraphsLaidOut += 1
         f.matches = matchList
         return f
     }

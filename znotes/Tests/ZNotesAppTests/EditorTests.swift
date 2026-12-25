@@ -718,20 +718,6 @@ extension EditorTests {
 }
 
 extension EditorTests {
-    /// Lays out what `body` needs as the app will once `textContainerOrigin` no longer lays out the whole text
-    /// (IVZH-120): until then deleting a character does that on its own, whatever the width calculation does.
-    private func withoutOriginLayout(_ body: () -> Void) {
-        let selector = #selector(getter: NSTextView.textContainerOrigin)
-        let original = method_getImplementation(class_getInstanceMethod(NSTextView.self, selector)!)
-        let types = method_getTypeEncoding(class_getInstanceMethod(NSTextView.self, selector)!)
-        let inset: @convention(block) (NSTextView) -> NSPoint = {
-            NSPoint(x: $0.textContainerInset.width, y: $0.textContainerInset.height)
-        }
-        class_replaceMethod(ZTextView.self, selector, imp_implementationWithBlock(inset), types)
-        defer { class_replaceMethod(ZTextView.self, selector, original, types) }
-        body()
-    }
-
     /// Typing and deleting at `location` lays out a few paragraphs per key, not the text.
     private func assertEditsLayOutFewParagraphs(at location: Int, _ name: String,
                                                 file: StaticString = #filePath, line: UInt = #line) {
@@ -740,13 +726,13 @@ extension EditorTests {
         window.layoutIfNeeded()
         window.display()
         func edit(_ step: String, _ change: () -> Void) {
-            let before = editor.paragraphsLaidOut, measured = tv.paragraphsMeasured
+            let before = InvisiblesLayoutFragment.layouts, measured = tv.paragraphsMeasured
             doc.undoManager.beginUndoGrouping()
             change()
             doc.undoManager.endUndoGrouping()
             window.layoutIfNeeded()
             window.display()
-            XCTAssertLessThanOrEqual(editor.paragraphsLaidOut - before, 200, "\(name), \(step)", file: file, line: line)
+            XCTAssertLessThanOrEqual(InvisiblesLayoutFragment.layouts - before, 200, "\(name), \(step)", file: file, line: line)
             XCTAssertLessThanOrEqual(tv.paragraphsMeasured - measured, 4, "measured: \(name), \(step)", file: file, line: line)
         }
         let here = NSRange(location: NSNotFound, length: 0)
@@ -764,10 +750,8 @@ extension EditorTests {
         window.display()
         XCTAssertGreaterThan(tv.frame.width, clip.bounds.width)
         let length = (line as NSString).length
-        withoutOriginLayout {
-            for (name, location) in [("start", 20), ("middle", length / 2), ("end", length - 20)] {
-                assertEditsLayOutFewParagraphs(at: location, name)
-            }
+        for (name, location) in [("start", 20), ("middle", length / 2), ("end", length - 20)] {
+            assertEditsLayOutFewParagraphs(at: location, name)
         }
         XCTAssertGreaterThan(tv.paragraphsMeasured, 0, "the lines to be edited are measured")
     }
@@ -789,7 +773,7 @@ extension EditorTests {
             let width = tv.frame.width
             XCTAssertGreaterThan(width, clip.bounds.width)
             let middle = (tv.string as NSString).length / 2
-            withoutOriginLayout { assertEditsLayOutFewParagraphs(at: middle, "long line first \(longLineFirst)") }
+            assertEditsLayOutFewParagraphs(at: middle, "long line first \(longLineFirst)")
             // Its scroll stays while it is off the screen.
             XCTAssertEqual(tv.frame.width, width, accuracy: 64)
             // Deleting it later, while it is off the screen, removes the scroll.
@@ -862,6 +846,70 @@ extension EditorTests {
                 assertNoHorizontalScroll("redo \(round), invisibles \(invisibles)")
             }
             window.close()
+        }
+    }
+}
+
+extension EditorTests {
+    /// Repeats the same "random" edits on every run.
+    private struct FixedRandom: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state ^ (state >> 29)
+        }
+    }
+
+    /// Whatever is edited without wrapping, the text on the screen is laid out and fits the view, and the view is not
+    /// wider than the longest line.
+    func testRandomUnwrappedEditsKeepTheTextOnScreenAndTheWidthRight() {
+        for seed in 1...4 {
+            var random = FixedRandom(state: UInt64(seed) &* 0x9E37_79B9_7F4A_7C15)
+            func number(_ range: Range<Int>) -> Int { Int.random(in: range, using: &random) }
+            var settings = AppSettings()
+            settings.wrapLines = false
+            settings.showInvisibles = seed % 2 == 0
+            let lines = (0..<400).map { _ in String(repeating: "x", count: number(0..<20) == 0 ? number(100..<500) : number(0..<30)) }
+            make(lines.joined(separator: "\n"), settings: settings)
+            window.isReleasedWhenClosed = false
+            embedEditor()
+            window.display()
+            defer { window.close() }
+            for step in 0..<150 {
+                let length = tv.text.length, at = number(0..<length + 1), caret = NSRange(location: at, length: 0)
+                doc.undoManager.beginUndoGrouping()
+                switch number(0..<8) {
+                case 0, 1:
+                    tv.setSelectedRange(caret)
+                    tv.scrollRangeToVisible(caret)
+                    tv.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
+                case 2: tv.insertText(String(repeating: "z", count: number(1..<400)), replacementRange: caret)
+                case 3, 4: tv.insertText("", replacementRange: (tv.string as NSString).lineRange(for: caret))
+                case 5: tv.insertText("\n", replacementRange: caret)
+                case 6: tv.insertText("", replacementRange: NSRange(location: at, length: min(length - at, 60)))
+                default:
+                    tv.setSelectedRange(caret)
+                    tv.scrollRangeToVisible(caret)
+                }
+                doc.undoManager.endUndoGrouping()
+                if number(0..<6) == 0, doc.undoManager.canUndo { doc.undoManager.undo() }
+                window.layoutIfNeeded()
+                window.display()
+                let place = "seed \(seed), step \(step)"
+                guard let manager = tv.textLayoutManager, let viewport = manager.textViewportLayoutController.viewportRange
+                else { return XCTFail("nothing is laid out on the screen: \(place)") }
+                var right: CGFloat = 0
+                manager.enumerateTextLayoutFragments(from: viewport.location) { fragment in
+                    guard fragment.rangeInElement.location.compare(viewport.endLocation) == .orderedAscending else { return false }
+                    right = max(right, fragment.layoutFragmentFrame.maxX)
+                    return true
+                }
+                let margin = tv.textContainerInset.width + tv.lineEndingMargin
+                XCTAssertGreaterThanOrEqual(tv.frame.width + 0.5, right + margin, "text is cut off: \(place)")
+                let longest = tv.string.components(separatedBy: "\n").map(\.count).max() ?? 0
+                let widest = CGFloat(longest) * tv.font!.maximumAdvancement.width + 10 + margin
+                XCTAssertLessThanOrEqual(tv.frame.width, max(tv.visibleWidth, widest + 64) + 1, "extra scroll: \(place)")
+            }
         }
     }
 }

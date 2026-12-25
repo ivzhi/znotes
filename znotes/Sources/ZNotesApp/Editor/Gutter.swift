@@ -56,6 +56,14 @@ final class MatchList {
 }
 
 final class InvisiblesLayoutFragment: NSTextLayoutFragment {
+    /// Paragraphs laid out anew since the launch, in all tabs. Tests check that an action touches only the visible ones.
+    nonisolated(unsafe) static var layouts = 0
+
+    override func invalidateLayout() {
+        Self.layouts += 1
+        super.invalidateLayout()
+    }
+
     var flag: InvisiblesFlag?
     var matches: MatchList?
     /// What the last drawing showed, relative to the fragment; nil before the first one.
@@ -127,6 +135,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         let str = paragraph.attributedString.string as NSString
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
+        struct SymbolKey: Hashable { let kind: Invisibles.Kind; let font: NSFont }
+        var symbols: [SymbolKey: CTLine] = [:]
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1) // the view is flipped
         for line in textLineFragments {
             let r = line.characterRange
             guard r.length > 0, NSMaxRange(r) <= str.length else { continue }
@@ -138,8 +149,6 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 let p = line.locationForCharacter(at: i)
                 let color = Invisibles.isSuspicious(kind) ? Theme.suspiciousInvisible : Theme.invisible
                 let symbolFont = kind == .lineBreak ? flag.labelFont : font
-                let attrs: [NSAttributedString.Key: Any] = [.font: symbolFont, .foregroundColor: color]
-                let sym = Invisibles.symbol(for: kind, lineEnding: flag.lineEnding) as NSString
                 let x = point.x + origin.x + p.x + (kind == .lineBreak ? 2 : 0)
                 // Baseline of the line: typographic origin + ascent.
                 let y = point.y + origin.y + line.glyphOrigin.y - symbolFont.ascender
@@ -148,7 +157,14 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                     NSRect(x: x - 0.75, y: point.y + origin.y, width: 1.5, height: line.typographicBounds.height).fill()
                     continue
                 }
-                sym.draw(at: NSPoint(x: x, y: y), withAttributes: attrs)
+                // A paragraph has many symbols of a few kinds: each is typeset once, that takes longer than drawing it.
+                let key = SymbolKey(kind: kind, font: symbolFont)
+                let symbol = symbols[key] ?? CTLineCreateWithAttributedString(NSAttributedString(
+                    string: Invisibles.symbol(for: kind, lineEnding: flag.lineEnding), attributes: [.font: symbolFont, .foregroundColor: color]))
+                symbols[key] = symbol
+                // AppKit puts the baseline of a string at the rounded ascender.
+                context.textPosition = CGPoint(x: x, y: y + symbolFont.ascender.rounded())
+                CTLineDraw(symbol, context)
             }
         }
     }
@@ -206,7 +222,9 @@ final class LineNumberRuler: NSRulerView {
         let caretLine = (clientView as? ZTextView).flatMap { tv in lineIndex?.line(at: tv.selectedRange().location) }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
         let current: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
-        for (line, row) in visibleLines() {
+        // Only what the view already drew: drawing must not start a layout. New rows ask for drawing again.
+        let rows = (clientView as? ZTextView).map { $0.rows(in: $0.visibleRect) } ?? []
+        for (line, row) in lines(in: rows) {
             let label = "\(line + 1)" as NSString
             let a = line == caretLine ? current : attrs
             let size = label.size(withAttributes: a)
@@ -216,23 +234,17 @@ final class LineNumberRuler: NSRulerView {
 
     /// Lines that start on the screen (0-based), with the first row of each in the ruler's coordinates.
     func visibleLines() -> [(line: Int, row: NSRect)] {
-        guard let tv = clientView as? ZTextView, let lines = lineIndex, let tlm = tv.textLayoutManager,
-              let tcm = tlm.textContentManager else { return [] }
-        let visible = tv.visibleRect
-        let start = tlm.textLayoutFragment(for: NSPoint(x: 0, y: visible.minY - tv.textContainerOrigin.y))?.rangeInElement.location
-            ?? tlm.documentRange.location
-        var out: [(line: Int, row: NSRect)] = []
-        tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-            let frame = fragment.layoutFragmentFrame
-            let yView = frame.minY + tv.textContainerOrigin.y
-            if yView > visible.maxY { return false }
-            let offset = tcm.offset(from: tcm.documentRange.location, to: fragment.rangeInElement.location)
-            guard tv.text.startsLine(at: offset) else { return true } // a further piece of a very long line
-            let height = fragment.textLineFragments.first?.typographicBounds.height ?? frame.height
-            let p = convert(NSPoint(x: 0, y: yView), from: tv)
-            out.append((lines.line(at: offset), NSRect(x: 0, y: p.y, width: ruleThickness, height: height)))
-            return true
+        lines(in: (clientView as? ZTextView)?.visibleRows() ?? [])
+    }
+
+    private func lines(in rows: ArraySlice<DrawnRow>) -> [(line: Int, row: NSRect)] {
+        guard let tv = clientView as? ZTextView, let lines = lineIndex else { return [] }
+        return rows.compactMap { row in
+            // Neither a wrapped row (the empty one after the last line break counts as one) nor a further piece of a very
+            // long line.
+            guard row.range.location == row.paragraph.location, row.range.location <= tv.text.length, tv.text.startsLine(at: row.range.location) else { return nil }
+            let p = convert(NSPoint(x: 0, y: row.minY), from: tv)
+            return (lines.line(at: row.range.location), NSRect(x: 0, y: p.y, width: ruleThickness, height: row.height))
         }
-        return out
     }
 }

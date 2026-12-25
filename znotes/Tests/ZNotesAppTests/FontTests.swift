@@ -157,6 +157,8 @@ final class FontTests: XCTestCase {
         app.showSettings(nil)
         try choose(settingsWindow.textFontPopUp, "Helvetica")
 
+        // A hidden tab gets the font when it is shown.
+        wc.activate(0)
         XCTAssertEqual(try font(of: main).fontName, "Helvetica")
         XCTAssertEqual(try font(of: mono).fontName, "Menlo-Regular")
         XCTAssertEqual(try font(of: mono).pointSize, 14)
@@ -168,9 +170,11 @@ final class FontTests: XCTestCase {
         XCTAssertEqual((json["myOwnKey"] as? [String: Int])?["a"], 1)
 
         try choose(settingsWindow.monoFontPopUp, "Monaco")
+        wc.activate(1)
         XCTAssertEqual(try font(of: mono).fontName, "Monaco")
         XCTAssertEqual(try font(of: main).fontName, "Helvetica")
         try choose(settingsWindow.textFontPopUp, nil)
+        wc.activate(0)
         XCTAssertEqual(try font(of: main).fontName, systemMain)
         XCTAssertNil(app.settings.textFontName)
     }

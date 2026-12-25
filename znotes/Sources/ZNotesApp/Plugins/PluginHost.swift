@@ -35,36 +35,22 @@ extension Document: PluginDocument {
 
     func pluginVisibleRange() -> NSRange? {
         guard wasShown, let tv = editor?.textView else { return nil }
-        let rect = tv.visibleRect
-        guard rect.height > 0 else { return nil }
-        // Half a point inside: a line whose last pixels touch the edge is not visible.
-        let top = ScreenLine.at(y: rect.minY + 0.5, in: tv), bottom = ScreenLine.at(y: rect.maxY - 0.5, in: tv)
-        let length = tv.text.length
-        let start = min(top?.range.location ?? 0, length)
-        return NSRange(location: start, length: max(0, min(bottom.map { NSMaxRange($0.range) } ?? length, length) - start))
+        guard tv.visibleRect.height > 0 else { return nil }
+        let rows = tv.visibleRows(), length = tv.text.length
+        guard let first = rows.first, let last = rows.last else { return NSRange(location: length, length: 0) }
+        let start = min(first.range.location, length)
+        return NSRange(location: start, length: max(0, min(NSMaxRange(last.range), length) - start))
     }
 
     /// Nothing to scroll in a tab that was never shown: its position is restored when it is.
     func pluginScroll(to offset: Int, center: Bool) {
         guard wasShown, let editor else { return }
-        let tv = editor.textView, clip = editor.scrollView.contentView
-        // Heights above the target are estimates until TextKit has laid the text out there: scrolling lays it out and
-        // may move the line, so repeat until it stays in place.
-        for _ in 0..<8 {
-            guard let line = ScreenLine.containing(offset, in: tv) else { return }
-            let bottom = max(tv.frame.height, line.rect.maxY + tv.textContainerInset.height)
-            if bottom > tv.frame.height { tv.setFrameSize(NSSize(width: tv.frame.width, height: bottom)) }
-            let wanted = center ? line.rect.midY - clip.bounds.height / 2 : line.rect.minY
-            let y = max(0, min(wanted, bottom - clip.bounds.height))
-            if abs(clip.bounds.minY - y) < 0.25 { break }
-            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y)) // x stays: long unwrapped lines keep their position
-            editor.scrollView.reflectScrolledClipView(clip)
-            tv.textLayoutManager?.textViewportLayoutController.layoutViewport()
-        }
+        let height = editor.scrollView.contentView.bounds.height
+        editor.scrollRow(at: offset) { center ? $0.midY - height / 2 : $0.minY }
     }
 }
 
-/// One line on screen: a wrapped paragraph has several.
+/// Where TextKit would draw a row of the text now; `DrawnRow` is what is on the screen.
 struct ScreenLine {
     /// UTF-16 range in the document (with the line break).
     let range: NSRange
@@ -79,14 +65,6 @@ struct ScreenLine {
         range = NSRange(location: start + line.characterRange.location, length: line.characterRange.length)
         rect = line.typographicBounds.offsetBy(dx: fragment.layoutFragmentFrame.minX + tv.textContainerOrigin.x,
                                                dy: fragment.layoutFragmentFrame.minY + tv.textContainerOrigin.y)
-    }
-
-    /// The line at `y` of the text view; the last one below the text.
-    static func at(y: CGFloat, in tv: NSTextView) -> ScreenLine? {
-        guard let tlm = tv.textLayoutManager else { return nil }
-        let y = max(0, y - tv.textContainerOrigin.y)
-        guard let f = tlm.textLayoutFragment(for: NSPoint(x: 0, y: y)) ?? last(tlm) else { return nil }
-        return ScreenLine(f, in: tv) { line, _ in f.layoutFragmentFrame.minY + line.typographicBounds.maxY > y }
     }
 
     /// The line that shows the character at `offset`; at a soft wrap, the line that starts there.

@@ -15,7 +15,7 @@ import ZNotesPlugins
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
 ///   `tab-language` (name: a language of the text, as chosen in the status bar; none: by extension),
 ///   `window-grow` (size: points added to the height of the window),
-///   `replace-all` (path, name), `memory` (path), `view-state` (path), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
+///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
 ///   `write-file` (path, text) and `remove-file` (path) as another program, `answer` (name: first, second or third button of
@@ -138,6 +138,9 @@ enum TestHooks {
         case "memory":
             // Largest memory footprint of the process so far, MB.
             if let p = step.path { FileManager.default.createFile(atPath: p, contents: Data("\(LaunchMetrics.footprintMB(peak: true))".utf8)) }
+            next(0)
+        case "top-state":
+            if let p = step.path { writeTopState(wc, to: p) }
             next(0)
         case "view-state":
             if let p = step.path { writeViewState(wc, to: p) }
@@ -742,6 +745,44 @@ enum TestHooks {
         json["panel"] = wc.panelDump()
         json["languages"] = InterfaceLanguage.choices.map { [$0.code, InterfaceLanguage.name($0)] }
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+
+    /// Lines (0-based) at the places where their text is on the screen, from the views TextKit draws paragraphs into.
+    /// Neither estimates nor `ZTextView.drawnRows` take part, so a test can compare those with it.
+    static func linesOnScreen(_ editor: EditorController) -> [(line: Int, y: Double)] {
+        let tv = editor.textView
+        guard let tcm = tv.textLayoutManager?.textContentManager else { return [] }
+        var out: [(line: Int, y: Double)] = []
+        func walk(_ view: NSView) {
+            for v in view.subviews {
+                // The name of the property depends on the macOS version.
+                let key = ["element", "layoutFragment"].first { v.responds(to: Selector(($0))) }
+                guard let key, let f = v.value(forKey: key) as? NSTextLayoutFragment else {
+                    walk(v)
+                    continue
+                }
+                // The view may be larger than the paragraph: it has room for what sticks out of it.
+                let y = v.convert(NSPoint(x: 0, y: v.bounds.minY - f.renderingSurfaceBounds.minY), to: tv).y
+                let start = tcm.offset(from: tcm.documentRange.location, to: f.rangeInElement.location)
+                let height = f.textLineFragments.first?.typographicBounds.height ?? 0
+                guard y + height > tv.visibleRect.minY + 0.5, y < tv.visibleRect.maxY - 0.5, tv.text.startsLine(at: start) else { continue }
+                out.append((editor.lineIndex.line(at: start), Double(y)))
+            }
+        }
+        walk(tv)
+        return out.sorted { $0.y < $1.y }
+    }
+
+    private static func writeTopState(_ wc: MainWindowController, to path: String) {
+        guard let editor = wc.activeDocument?.editor else { return }
+        let json: [String: Any] = [
+            "scrollY": editor.scrollView.contentView.bounds.minY,
+            "text": linesOnScreen(editor).map { [Double($0.line), $0.y] },
+            "numbers": editor.ruler.visibleLines().map { [Double($0.line), Double(editor.textView.convert($0.row.origin, from: editor.ruler).y)] },
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) {
             FileManager.default.createFile(atPath: path, contents: data)
         }
     }
