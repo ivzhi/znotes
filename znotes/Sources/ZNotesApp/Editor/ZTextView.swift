@@ -283,6 +283,57 @@ final class ZTextView: NSTextView {
         super.setFrameSize(size)
     }
 
+    // Without wrapping the view is only as wide as the lines shown so far, and AppKit does not scroll at all, up or
+    // down either, to a place outside of it. So the view gets wide enough first.
+    override func scrollRangeToVisible(_ range: NSRange) {
+        // During an edit TextKit must not lay anything out.
+        guard isHorizontallyResizable, textStorage?.editedMask.isEmpty ?? true, NSMaxRange(range) <= text.length,
+              let start = laidOutCaretRect(at: range.location) else { return super.scrollRangeToVisible(range) }
+        // The end too, when it is near and on the same row (a match of a search).
+        var end = start
+        if range.length > 0, range.length <= ZSoftPiece, let r = laidOutCaretRect(at: NSMaxRange(range)),
+           abs(r.minY - start.minY) < 1 { end = r }
+        widen(toShow: end.maxX)
+        super.scrollRangeToVisible(range)
+        scrollSideways(from: start.minX, to: end.maxX)
+    }
+
+    private func laidOutCaretRect(at location: Int) -> NSRect? {
+        guard let manager = textLayoutManager, let content = manager.textContentManager,
+              let place = content.location(content.documentRange.location, offsetBy: location) else { return nil }
+        manager.ensureLayout(for: NSTextRange(location: place))
+        return caretRect(at: location)
+    }
+
+    private func widen(toShow x: CGFloat) {
+        let required = x + textContainerInset.width + lineEndingMargin
+        guard required > frame.width else { return }
+        if usageIsStale { knownWidth = max(knownWidth, required) }
+        viewportWidth = max(viewportWidth, ceil(required / 64) * 64)
+        super.setFrameSize(NSSize(width: viewportWidth, height: frame.height))
+    }
+
+    /// Shows what is between `minX` and `maxX` when AppKit left it outside of the screen.
+    private func scrollSideways(from minX: CGFloat, to maxX: CGFloat) {
+        guard let scrollView = enclosingScrollView else { return }
+        let clip = scrollView.contentView, width = visibleWidth
+        let left = clip.bounds.minX + clip.contentInsets.left, right = left + width
+        // Something longer than the screen is shown when a part of it is.
+        let fits = maxX - minX <= width
+        if fits ? minX >= left - 0.5 && maxX <= right + 0.5 : minX < right && maxX > left { return }
+        var target: CGFloat
+        if maxX <= frame.minX + width {
+            target = frame.minX // the start of the lines, whole
+        } else if minX >= right || maxX <= left {
+            target = fits ? (minX + maxX - width) / 2 : minX - width / 4 // far away: in the middle
+        } else {
+            target = minX < left || !fits ? minX : maxX - width
+        }
+        target = max(frame.minX, min(target, frame.maxX - width))
+        clip.scroll(to: NSPoint(x: target - clip.contentInsets.left, y: clip.bounds.minY))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
     /// Active rectangular selection, if any. While it is set the native selection is a caret at its head.
     private(set) var block: BlockSelection?
     /// Additional carets/selections added with ⌘+click (the native selection is the primary one).
