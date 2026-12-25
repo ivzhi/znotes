@@ -309,6 +309,23 @@ enum TestHooks {
             item.tag = step.index ?? 0
             wc.setLineEnding(item)
             next(0.05)
+        case "convertEncoding":
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.tag = step.index ?? 0
+            wc.convertEncoding(item)
+            next(0.05)
+        case "convertLineEndings":
+            // The menu item of the whole file; `timeout` is how long the conversion may take.
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.tag = step.index ?? 0
+            let doc = wc.activeDocument, target = LineEnding.allCases[item.tag], deadline = Date().addingTimeInterval(step.timeout ?? 30)
+            wc.convertLineEndings(item)
+            func wait() {
+                if let editor = doc?.editor, editor.lineIndex.hasBreaks(otherThan: target), Date() < deadline {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: wait)
+                } else { next(0.05) }
+            }
+            wait()
         case "indent":
             // Same code path as the status bar menu: `index` is 0 for tabs, else the number of spaces.
             let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -972,6 +989,7 @@ enum TestHooks {
                                       "undoButtonEnabled": wc.editorToolbar.button("undo")?.isEnabled ?? false]
             windows.append(["tabs": tabs, "activeTab": wc.activeIndex, "console": wc.consoleDump(), "toolbar": bar,
                             "notice": wc.noticeBar.isHidden ? "" : wc.noticeBar.text,
+                            "lineEndingTitle": wc.statusBar.lineEndingButton.title,
                             "panel": wc.panelDump(), "tree": wc.treeDump(), "frame": wc.sessionState().frame ?? []])
         }
         var json: [String: Any] = ["windows": windows,
