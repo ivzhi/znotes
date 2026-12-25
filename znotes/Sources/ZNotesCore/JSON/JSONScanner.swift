@@ -26,7 +26,8 @@ public struct JSONError: Error, Equatable, Sendable {
         /// A tab or another character below U+0020 written as is inside a string.
         case controlCharacter
         case invalidNumber
-        /// The text is valid, but formatted it would be longer than the limit (very deep nesting).
+        /// Formatted, the text would be longer than the limit: it is huge or nested very deeply. The formatter stops
+        /// there, so what follows that place is not checked.
         case resultTooLarge
     }
 

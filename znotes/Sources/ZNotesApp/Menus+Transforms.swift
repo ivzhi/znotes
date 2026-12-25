@@ -51,6 +51,16 @@ extension ZTextView {
 
     @discardableResult
     func transformSelection(_ transform: TextTransform, runner: TextCommandRunner) -> Task<Void, Never> {
+        let ranges = commandRanges()
+        if ranges.isEmpty { return Task {} }
+        return runner.run(
+            ranges: ranges, actionName: transform.title,
+            work: { try transform.apply($0) }, failure: TextTransform.message)
+    }
+
+    /// What a command on text works on: the selections or the rows of the block, without one the whole document.
+    /// Empty when the document is, or when there is a block of no width.
+    func commandRanges() -> [NSRange] {
         var ranges: [NSRange]
         if let block {
             let editor = BlockEditor(text: text, lines: lineIndex, columns: Columns(tabWidth: options.tabWidth))
@@ -59,12 +69,7 @@ extension ZTextView {
             ranges = MultiCursor.normalize([selectedRange()] + extraRanges)
         }
         ranges.removeAll { $0.length == 0 }
-        if ranges.isEmpty {
-            guard text.length > 0, block?.width ?? 0 == 0 else { return Task {} }
-            ranges = [NSRange(location: 0, length: text.length)]
-        }
-        return runner.run(
-            ranges: ranges, actionName: transform.title,
-            work: { try transform.apply($0) }, failure: TextTransform.message)
+        if ranges.isEmpty, text.length > 0, block?.width ?? 0 == 0 { ranges = [NSRange(location: 0, length: text.length)] }
+        return ranges
     }
 }
