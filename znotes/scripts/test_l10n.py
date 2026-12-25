@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Tests of l10n.py: python3 scripts/test_l10n.py"""
+import plistlib
+import tempfile
 import unittest
+from pathlib import Path
 
 import l10n
 
@@ -300,6 +303,51 @@ class Bundled(unittest.TestCase):
         texts, _ = l10n.read_texts()
         self.assertEqual(l10n.bundled_problems(texts), [])
         self.assertEqual(set(l10n.BUNDLED) - set(l10n.FORMS), set())
+
+
+class InfoPlist(unittest.TestCase):
+    key = "NSDesktopFolderUsageDescription"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.resources = Path(folder.name)
+        self.write("Info.plist", {self.key: "Why", "CFBundleName": "znotes"})
+        for code in ("ru", "en", *l10n.BUNDLED):
+            self.write(f"{code}.lproj/InfoPlist.strings", {self.key: "Why" if code == "en" else f"Why in {code}"})
+
+    def write(self, name: str, content: dict):
+        file = self.resources / name
+        file.parent.mkdir(exist_ok=True)
+        file.write_bytes(plistlib.dumps(content))
+
+    def fails(self, *parts: str):
+        problem, = l10n.info_plist_problems(self.resources)
+        for part in parts:
+            self.assertIn(part, problem)
+
+    def test_complete(self):
+        self.assertEqual(l10n.info_plist_problems(self.resources), [])
+        self.assertEqual(l10n.info_plist_problems(l10n.INFO_PLIST.parent), [])
+
+    def test_missing_or_empty_translation(self):
+        for content in ({}, {self.key: " "}):
+            self.write("pt-PT.lproj/InfoPlist.strings", content)
+            self.fails("pt-PT", "no translation", self.key)
+
+    def test_missing_or_damaged_file(self):
+        (self.resources / "ru.lproj/InfoPlist.strings").unlink()
+        self.fails("ru", "cannot read")
+        (self.resources / "ru.lproj/InfoPlist.strings").write_text("<plist")
+        self.fails("ru", "cannot read")
+
+    def test_text_that_info_plist_does_not_have(self):
+        self.write("es.lproj/InfoPlist.strings", {self.key: "x", "NSCameraUsageDescription": "x"})
+        self.fails("es", "NSCameraUsageDescription is not in Info.plist")
+
+    def test_english_differs(self):
+        self.write("en.lproj/InfoPlist.strings", {self.key: "Other"})
+        self.fails("differs from Info.plist")
 
 
 class Reword(unittest.TestCase):

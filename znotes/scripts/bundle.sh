@@ -18,6 +18,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 cp "$BIN" "$APP/Contents/MacOS/znotes"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# Texts of Info.plist that macOS shows itself, such as why znotes asks for access to a folder.
+cp -R Resources/*.lproj "$APP/Contents/Resources/"
 cp bin/znotes "$APP/Contents/Resources/bin/znotes"
 if [ "$CONFIG" = release ]; then strip -rSTx "$APP/Contents/MacOS/znotes" 2>/dev/null || strip -x "$APP/Contents/MacOS/znotes"; fi
 # Built-in plugins. Not in Contents/PlugIns: codesign takes every folder there for a bundle and refuses to sign the app.

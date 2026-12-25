@@ -18,6 +18,8 @@ Fails when a call cannot be read, a Russian or English text is empty, the values
 a number is missing, one English text has two Russian ones without a context, a text bypasses these calls, or a value is
 not explained in l10n-values.json. A language that comes with znotes fails when a text has no translation, a translation
 has no text, is empty, has other values, lacks a form of a number, or was made for another Russian or English text.
+The texts that macOS takes from Info.plist (`…UsageDescription`) must be in <language>.lproj/InfoPlist.strings for Russian,
+English and every language that comes with znotes.
 Deliberate exceptions are in l10n-exceptions.txt, each with a reason.
 
 Exit code: 0 clean, 1 problems found.
@@ -731,6 +733,26 @@ def bundled_problems(texts: dict[str, dict[str, Label]]) -> list[str]:
     return out
 
 
+def info_plist_problems(resources: Path) -> list[str]:
+    """Texts that macOS shows itself and takes from the files of the app, not from `L`."""
+    info = plistlib.loads((resources / "Info.plist").read_bytes())
+    english = {k: v for k, v in info.items() if k.endswith("UsageDescription")}
+    out = []
+    for code in ("ru", "en", *BUNDLED):
+        place = f"{code}.lproj/InfoPlist.strings"
+        try:
+            have = plistlib.loads((resources / place).read_bytes())
+        except Exception as e:  # plistlib raises errors of its XML parser too
+            out.append(f"{code}: cannot read Resources/{place}: {e!r}")
+            continue
+        out += [f"{code}: Resources/{place}: no translation of {k}" for k in english
+                if not isinstance(have.get(k), str) or not have[k].strip()]
+        out += [f"{code}: Resources/{place}: {k} is not in Info.plist" for k in have if k not in english]
+        if code == "en":
+            out += [f"en: Resources/{place}: {k} differs from Info.plist" for k, v in english.items() if k in have and have[k] != v]
+    return out
+
+
 def read_former(source: str) -> dict[str, dict[str, list[str]]]:
     return json.loads(FORMER_JSON.search(source)[2])
 
@@ -821,6 +843,7 @@ def check() -> int:
         problems += former_problems(read_former(FORMER_KEYS.read_text(encoding="utf-8")), texts)
         problems += template_problems(texts)
         problems += bundled_problems(texts)
+        problems += info_plist_problems(INFO_PLIST.parent)
     if problems:
         return report(problems)
     print(f"l10n: {sum(map(len, texts.values()))} texts in {', '.join(['ru', 'en', *BUNDLED])}, no problems")

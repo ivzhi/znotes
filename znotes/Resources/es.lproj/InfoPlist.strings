@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>znotes necesita acceso a la carpeta Escritorio para mostrar los archivos que contiene y para abrir y guardar los que elija.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>znotes necesita acceso a la carpeta Documentos para mostrar los archivos que contiene y para abrir y guardar los que elija.</string>
+</dict>
+</plist>
