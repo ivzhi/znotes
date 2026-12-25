@@ -255,4 +255,50 @@ final class JSONFormatterTests: XCTestCase {
         let result = await task.result
         XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError) }
     }
+
+    /// Cancels the task it runs in once something is written.
+    private struct CancellingOutput: JSONFormatter.Output {
+        var count = 0
+        private mutating func wrote(_ n: Int) {
+            count += n
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        mutating func append(_: UInt8) { wrote(1) }
+        mutating func append(_ bytes: UnsafeBufferPointer<UInt8>) { wrote(bytes.count) }
+        mutating func append(_ bytes: [UInt8], times: Int) { wrote(bytes.count * times) }
+    }
+
+    /// The input is shorter than the scanner's step, the output much longer.
+    func testCancellationWhileWritingDeepNesting() async {
+        let task = Task {
+            var text = String(repeating: "[", count: 1_000) + String(repeating: "]", count: 1_000)
+            try text.withUTF8 { bytes in
+                var writer = JSONFormatter.Writer(input: bytes, output: CancellingOutput(),
+                                                  layout: .init(indent: [0x20, 0x20], lineBreak: [0x0A]), limit: .max)
+                try JSONScanner.walk(bytes, into: &writer)
+            }
+        }
+        let result = await task.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+    }
+
+    /// Cancels at the first bracket; the long string after it has no closing quote, so reading it to the end would
+    /// report that instead.
+    private struct CancellingSink: JSONSink {
+        func open(_: UInt8, at _: Int) { withUnsafeCurrentTask { $0?.cancel() } }
+        func close(_: UInt8, empty _: Bool, at _: Int) {}
+        func comma(at _: Int) {}
+        func colon() {}
+        func scalar(_: Range<Int>) {}
+    }
+
+    func testCancellationInsideALongString() async {
+        let task = Task {
+            var text = "[\"" + String(repeating: "a", count: 4 * JSONScanner.cancellationStride)
+            var sink = CancellingSink()
+            try text.withUTF8 { try JSONScanner.walk($0, into: &sink) }
+        }
+        let result = await task.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+    }
 }
