@@ -124,6 +124,17 @@ final class ListEditingTests: XCTestCase {
         XCTAssertNil(try! ListEditing(text: "1. a\n1. b", lines: LineIndex("1. a\n1. b")).apply(.toggleDone, targets: [0, 1]).edit)
     }
 
+    func testListsThatStartedAloneAreCountedWhenTheyJoin() {
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\nb\n1. c"), "1. a\n2. b\n3. c")
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\nb\n1. c", [1]), "1. a\n2. b\n3. c")
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\nb\n1. c\n1. d", [1]), "1. a\n2. b\n3. c\n4. d")
+    }
+
+    /// As in Markdown: two spaces are not enough to nest under `1. `, so the item belongs to the outer list (README).
+    func testTwoSpacesUnderANumberAreTheSameLevel() {
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\n  1. b\n2. c\nd", [3]), "1. a\n  2. b\n3. c\n4. d")
+    }
+
     // MARK: AC-22, FR-33
 
     func testToggleDoneChecksAllThenUnchecksAll() {
@@ -155,5 +166,32 @@ final class ListEditingTests: XCTestCase {
         XCTAssertEqual(editing.extent(of: .toggle(.checklist), targets: [50]), 50...50)
         XCTAssertEqual(editing.extent(of: .toggle(.numbered), targets: [50]), 0...99)
         XCTAssertEqual(editing.extent(of: .toggleDone, targets: [50]), 50...50)
+    }
+
+    /// The answers are those of a plain walk over the markers, and the walk is not repeated for every location:
+    /// 200 000 carets would take minutes with it.
+    func testLocationsOfManyCarets() throws {
+        func walk(_ markers: [TextEdit], _ location: Int) -> Int {
+            var shift = 0
+            for e in markers {
+                if e.range.length == 0, e.range.location == location { return location + shift + e.delta }
+                if e.range.location >= location { break }
+                if NSMaxRange(e.range) > location { return e.range.location + shift + (e.replacement as NSString).length }
+                shift += e.delta
+            }
+            return location + shift
+        }
+        let small = "a\n- b\n\n1. c\n  d\n10. e" as NSString
+        for kind in [ListKind.checklist, .bulleted, .numbered] {
+            let change = try ListEditing(text: small, lines: LineIndex(small)).apply(.toggle(kind), targets: Array(0..<6))
+            for location in 0...small.length { XCTAssertEqual(change.map(location), walk(change.markers, location), "\(kind) \(location)") }
+        }
+
+        let count = 200_000
+        let text = String(repeating: "ab\n", count: count) as NSString
+        let change = try ListEditing(text: text, lines: LineIndex(text)).apply(.toggle(.bulleted), targets: Array(0..<count))
+        let start = Date()
+        for n in 0..<count where change.map(3 * n + 1) != 5 * n + 3 || change.lineStart(3 * n) != 5 * n { XCTFail("line \(n)"); break }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
     }
 }

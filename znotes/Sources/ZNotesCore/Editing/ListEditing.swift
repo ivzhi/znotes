@@ -88,32 +88,101 @@ public struct ListChange: Sendable {
     /// The changed markers, one per line at most, in order. All ranges refer to the old text.
     public let markers: [TextEdit]
 
-    /// A location of the old text in the new one.
-    public func map(_ location: Int) -> Int { location + shift(before: location) + inside(location) }
+    /// `shifts[k]` is the total length change of the first k markers.
+    private let shifts: [Int]
 
-    /// The new start of a line that started at `location`: a marker inserted right there does not move it.
-    public func lineStart(_ location: Int) -> Int { location + shift(before: location) }
-
-    /// Total length change of the markers that end at or before `location` and start before it.
-    private func shift(before location: Int) -> Int {
-        var total = 0
-        for e in markers {
-            guard e.range.location < location, NSMaxRange(e.range) <= location else { break }
-            total += e.delta
-        }
-        return total
+    init(edit: TextEdit?, markers: [TextEdit]) {
+        self.edit = edit
+        self.markers = markers
+        var shifts = [0]
+        shifts.reserveCapacity(markers.count + 1)
+        for e in markers { shifts.append(shifts[shifts.count - 1] + e.delta) }
+        self.shifts = shifts
     }
 
-    /// Extra move of a location at a new marker or inside a replaced one: it goes after the new marker.
-    private func inside(_ location: Int) -> Int {
-        for e in markers {
-            if e.range.location > location { break }
-            if e.range.length == 0, e.range.location == location { return e.delta }
-            if e.range.location < location, location < NSMaxRange(e.range) {
-                return e.range.location + (e.replacement as NSString).length - location
-            }
+    /// A location of the old text in the new one. O(log n) in the number of markers.
+    public func map(_ location: Int) -> Int {
+        let k = passed(location)
+        return location + shifts[k] + inside(location, markerAt: k)
+    }
+
+    /// The new start of a line that started at `location`: a marker inserted right there does not move it.
+    public func lineStart(_ location: Int) -> Int { location + shifts[passed(location)] }
+
+    /// How many markers end at or before `location` and start before it. The markers are in order, so these come first.
+    private func passed(_ location: Int) -> Int {
+        var lo = 0, hi = markers.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let range = markers[mid].range
+            if range.location < location, NSMaxRange(range) <= location { lo = mid + 1 } else { hi = mid }
+        }
+        return lo
+    }
+
+    /// Extra move of a location at a new marker or inside a replaced one: it goes after the new marker. Only the first
+    /// marker that `location` has not passed can be there.
+    private func inside(_ location: Int, markerAt k: Int) -> Int {
+        guard k < markers.count else { return 0 }
+        let e = markers[k]
+        if e.range.length == 0, e.range.location == location { return e.delta }
+        if e.range.location < location, location < NSMaxRange(e.range) {
+            return e.range.location + (e.replacement as NSString).length - location
         }
         return 0
+    }
+}
+
+/// Follows the nesting of list items line by line, from the top of a list down. Every nesting level under one parent
+/// is a list of its own and gets its own id: 0, 1, 2…
+struct ListNesting {
+    private struct Open {
+        var id: Int
+        var indent: Int
+        var content: Int
+    }
+
+    /// The open lists, outermost first.
+    private var open: [Open] = []
+    /// The list around each list, by id.
+    private(set) var parents: [Int?] = []
+
+    var innermost: Int? { open.last?.id }
+
+    /// An empty line ends all lists.
+    mutating func blank() { open.removeAll(keepingCapacity: true) }
+
+    /// A line without a marker ends the lists at its indent and deeper. Returns their ids.
+    mutating func plain(column: Int) -> [Int] {
+        var ended: [Int] = []
+        while let top = open.last, top.indent >= column {
+            ended.append(top.id)
+            open.removeLast()
+        }
+        return ended
+    }
+
+    /// The list of an item whose marker starts at `column` and whose text starts `width` columns later.
+    mutating func item(column: Int, width: Int) -> Int {
+        while open.count > 1, column < open[open.count - 1].indent, column < open[open.count - 2].content {
+            open.removeLast()
+        }
+        if let top = open.last, column < top.content {
+            open[open.count - 1].indent = column
+            open[open.count - 1].content = column + width
+            return top.id
+        }
+        let id = parents.count
+        parents.append(innermost)
+        open.append(Open(id: id, indent: column, content: column + width))
+        return id
+    }
+
+    /// Takes a line as it is and returns the list it is an item of.
+    mutating func add(_ line: ListLine) -> Int? {
+        if line.isBlank { blank(); return nil }
+        guard line.kind != nil else { _ = plain(column: line.indentColumns); return nil }
+        return item(column: line.indentColumns, width: line.contentWidth)
     }
 }
 
@@ -171,12 +240,10 @@ public struct ListEditing {
 
     /// One list: the items of one nesting level.
     private struct Level {
-        var indent: Int
-        var content: Int
         /// The command changed a line of this list: its numbers are recounted.
         var touched = false
-        /// Numbered items: line and the number it had, if it was numbered.
-        var numbered: [(line: Int, old: Int?)] = []
+        /// Numbered items: line, the number it had, if it was numbered, and the list it was in.
+        var numbered: [(line: Int, old: Int?, list: Int?)] = []
     }
 
     private func toggle(_ kind: ListKind, targets: [Int]) throws -> [TextEdit] {
@@ -192,12 +259,14 @@ public struct ListEditing {
         /// New markers of the lines; a line without an entry keeps its own.
         var marker: [Int: String] = [:]
         var levels: [Level] = []
-        var open: [Int] = [] // indices into `levels`, outermost first
+        /// Lists after the command (ids are indices into `levels`) and before it.
+        var nesting = ListNesting(), before = ListNesting()
 
         for n in span {
             if n % 4096 == 0 { try Task.checkCancellation() }
             let old = line(n)
             parsed.append(old)
+            let oldList = before.add(old)
             let target = changed.contains(n)
             var new = old.kind
             if target {
@@ -212,40 +281,32 @@ public struct ListEditing {
                     }
                 }
             }
-            if old.isBlank && !target { open = []; continue }
+            if old.isBlank && !target { nesting.blank(); continue }
             let column = old.indentColumns
             guard let newKind = new else {
                 // A line without a marker ends the lists at its indent and deeper.
-                while let top = open.last, levels[top].indent >= column {
-                    if target { levels[top].touched = true }
-                    open.removeLast()
+                let ended = nesting.plain(column: column)
+                if target {
+                    for level in ended { levels[level].touched = true }
+                    if let level = nesting.innermost { levels[level].touched = true }
                 }
-                if target, let top = open.last { levels[top].touched = true }
                 continue
             }
             // Nesting follows the text as it was: the narrower of the old and the new marker.
             var width = newKind == .numbered ? 3 : 2
             if old.kind != nil { width = old.kind == newKind ? old.contentWidth : min(width, old.contentWidth) }
-            while open.count > 1, column < levels[open[open.count - 1]].indent, column < levels[open[open.count - 2]].content {
-                open.removeLast()
-            }
-            if let top = open.last, column < levels[top].content {
-                levels[top].indent = column
-                levels[top].content = column + width
-            } else {
-                open.append(levels.count)
-                levels.append(Level(indent: column, content: column + width))
-            }
-            let level = open[open.count - 1]
+            let level = nesting.item(column: column, width: width)
+            if level == levels.count { levels.append(Level()) }
             if target { levels[level].touched = true }
-            if newKind == .numbered { levels[level].numbered.append((n, old.number)) }
+            if newKind == .numbered { levels[level].numbered.append((n, old.number, oldList)) }
         }
 
         for level in levels where level.touched && !level.numbered.isEmpty {
-            let before = level.numbered.compactMap(\.old)
-            // "1. 1. 1." stays as it is (FR-31).
-            let same = before.count >= 2 && before.allSatisfy { $0 == before[0] }
-            var next = same ? before[0] : level.numbered[0].old ?? 1
+            let had = level.numbered.filter { $0.old != nil }
+            // "1. 1. 1." stays as it is (FR-31), but only when it was one list: several lists that start with 1 and
+            // are joined now are counted.
+            let same = had.count >= 2 && had.allSatisfy { $0.old == had[0].old && $0.list == had[0].list }
+            var next = same ? had[0].old! : level.numbered[0].old ?? 1
             for item in level.numbered {
                 let old = parsed[item.line - span.lowerBound]
                 marker[item.line] = "\(next)\(old.kind == .numbered ? old.delimiter : ".") "
@@ -263,7 +324,7 @@ public struct ListEditing {
     }
 
     /// One replacement from the first changed marker to the last one.
-    private func combine(_ markers: [TextEdit]) throws -> TextEdit? {
+    func combine(_ markers: [TextEdit]) throws -> TextEdit? {
         guard let first = markers.first, let last = markers.last else { return nil }
         let range = NSRange(location: first.range.location, length: NSMaxRange(last.range) - first.range.location)
         var out: [unichar] = []
