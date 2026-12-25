@@ -331,6 +331,41 @@ final class ViewportTests: XCTestCase {
         }
     }
 
+    /// The narrower ruler of the new text makes AppKit ask for `textContainerOrigin` in the middle of the edit,
+    /// and the stock property lays out the range that is already deleted.
+    func testAMuchShorterFileIsReadAgainWithoutAnException() throws {
+        app.toggleWrapLines(nil)
+        XCTAssertTrue(app.effectiveSettings.showLineNumbers)
+        let url = support.appendingPathComponent("shrinks.txt")
+        for hidden in [false, true] {
+            let what = hidden ? "a hidden tab" : "a visible tab"
+            try Data(String(repeating: "short\n", count: 12_000).utf8).write(to: url)
+            app.open([url], in: wc)
+            let doc = try XCTUnwrap(wc.activeDocument), index = wc.activeIndex, e = try XCTUnwrap(doc.editor)
+            XCTAssertEqual(doc.fileURL?.lastPathComponent, "shrinks.txt")
+            settle()
+            // The end of the file is on the screen: all of it is past the end of the new text.
+            e.goTo(line: 12_000)
+            settle()
+            if hidden { add("other") }
+
+            try Data("abc".utf8).write(to: url)
+            app.reload(doc, in: wc, encoding: doc.encoding, confirm: false)
+            settle()
+            if hidden {
+                wc.activate(index)
+                settle()
+            }
+
+            XCTAssertEqual(e.textView.string, "abc", what)
+            XCTAssertEqual(TestHooks.linesOnScreen(e).map(\.line), [0], what)
+            XCTAssertLessThanOrEqual(NSMaxRange(e.textView.selectedRange()), 3, what)
+            XCTAssertEqual(e.ruler.visibleLines().map(\.line), [0], what)
+            wc.requestCloseTab(at: index)
+            settle()
+        }
+    }
+
     // MARK: Line numbers (IVZH-84)
 
     private func checkNumbersEverywhere(wrap: Bool) {
