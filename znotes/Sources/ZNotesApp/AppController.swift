@@ -220,13 +220,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     @discardableResult
     func makeWindow(frame: NSRect? = nil, bottomPanel: PanelState = PanelState(), sidePanel: PanelState = PanelState(),
-                    console: ConsoleState? = nil) -> MainWindowController {
+                    console: ConsoleState? = nil, tree: TreeState = TreeState()) -> MainWindowController {
         var rect = frame
         if rect == nil, let last = keyWindowController?.window?.frame {
             rect = last.offsetBy(dx: 24, dy: -24)
         }
         if let r = rect, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { rect = nil }
-        let wc = MainWindowController(app: self, frame: rect, bottomPanel: bottomPanel, sidePanel: sidePanel, console: console)
+        let wc = MainWindowController(app: self, frame: rect, bottomPanel: bottomPanel, sidePanel: sidePanel, console: console, tree: tree)
         windowControllers.append(wc)
         return wc
     }
@@ -265,7 +265,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     private func makeWindow(_ state: WindowState) -> MainWindowController {
         let frame = state.frame.flatMap { f in f.count == 4 ? NSRect(x: f[0], y: f[1], width: f[2], height: f[3]) : nil }
-        return makeWindow(frame: frame, bottomPanel: state.bottomPanel, sidePanel: state.sidePanel, console: state.console)
+        return makeWindow(frame: frame, bottomPanel: state.bottomPanel, sidePanel: state.sidePanel, console: state.console,
+                          tree: state.tree ?? TreeState())
     }
 
     @objc func newWindow(_ sender: Any?) {

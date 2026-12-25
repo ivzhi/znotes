@@ -65,8 +65,15 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
     var onSizeChosen: ((Double) -> Void)?
     /// The user collapsed the panel with the divider.
     var onCollapse: (() -> Void)?
+    /// The whole drag of the divider happens inside; lets the owner keep what was on the screen before it.
+    var aroundDrag: ((() -> Void) -> Void)?
     /// The visible panel was laid out; its size.
     var onPanelLayout: ((CGFloat) -> Void)?
+    /// Room the panel leaves for the rest.
+    private(set) var minPrimarySize: CGFloat = 100
+    /// There is no room for the panel now. It is off the screen, but `state` stays: it comes back when there is.
+    private(set) var isYielding = false
+    var isPanelShown: Bool { !state.collapsed && !isYielding }
     /// The stored size is applied once the view has a real size; before that no layout may overwrite it.
     private var sizeApplied = false
     private var applying = false
@@ -92,12 +99,20 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Both at once: the text is laid out anew only one time.
+    func arrange(minPrimarySize: CGFloat, yielding: Bool) {
+        guard minPrimarySize != self.minPrimarySize || yielding != isYielding else { return }
+        self.minPrimarySize = minPrimarySize
+        isYielding = yielding
+        applyState()
+    }
+
     private var extent: CGFloat { isVertical ? bounds.width : bounds.height }
 
     func applyState() {
         applying = true
         defer { applying = false }
-        if state.collapsed {
+        if !isPanelShown {
             panel.isHidden = true
             adjustSubviews()
             if isVertical { primary.frame = bounds } // adjustSubviews leaves room for the divider
@@ -110,7 +125,7 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
         guard extent > 0 else { return }
         sizeApplied = true
         let wanted = state.size > 0 ? CGFloat(state.size) : ((extent - dividerThickness) / 2).rounded()
-        let size = min(wanted, max(0, extent - Self.minPrimarySize - dividerThickness))
+        let size = min(wanted, max(0, extent - minPrimarySize - dividerThickness))
         let primaryExtent = extent - size - dividerThickness
         let w = bounds.width, h = bounds.height
         if isVertical {
@@ -125,8 +140,6 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
         }
     }
 
-    private static let minPrimarySize: CGFloat = 100
-
     /// Side panel: the wanted width (or half) is applied again at every size of the window, so it comes back after the
     /// window was too narrow for it. The console keeps NSSplitView's own resizing.
     func splitView(_ splitView: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
@@ -135,12 +148,12 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
 
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposed: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         guard minPanelSize > 0 else { return proposed }
-        return panelFirst ? minPanelSize : Self.minPrimarySize
+        return panelFirst ? minPanelSize : minPrimarySize
     }
 
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         guard minPanelSize > 0 else { return proposed }
-        return extent - dividerThickness - (panelFirst ? Self.minPrimarySize : minPanelSize)
+        return extent - dividerThickness - (panelFirst ? minPrimarySize : minPanelSize)
     }
 
     /// While the window grows or shrinks, the editor area takes the change; the panel keeps its size.
@@ -155,7 +168,11 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
     /// NSSplitView tracks the whole drag inside `mouseDown`. Whether the panel is closed is decided at its end: until
     /// then the user may drag the divider back.
     override func mouseDown(with event: NSEvent) {
-        guard isVertical, !state.collapsed else { return super.mouseDown(with: event) }
+        guard isVertical, isPanelShown else { return super.mouseDown(with: event) }
+        if let aroundDrag { aroundDrag { drag(event) } } else { drag(event) }
+    }
+
+    private func drag(_ event: NSEvent) {
         sizeBeforeDrag = state.size
         super.mouseDown(with: event)
         let before = sizeBeforeDrag ?? state.size
@@ -181,7 +198,7 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
 
     override func layout() {
         super.layout()
-        if !sizeApplied, !state.collapsed, extent > 0 { applyState() }
+        if !sizeApplied, isPanelShown, extent > 0 { applyState() }
     }
 
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { subview === panel }
@@ -189,7 +206,7 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
     func splitViewDidResizeSubviews(_ notification: Notification) {
         // A side panel's width is the user's choice: only the divider changes it, not the window.
         if resizing { return }
-        if let onCollapse, !applying, !state.collapsed, isPanelClosed {
+        if let onCollapse, !applying, isPanelShown, isPanelClosed {
             if sizeBeforeDrag == nil { onCollapse() }
             return
         }
@@ -224,6 +241,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     let sideSplit: PanelSplitView
     /// (Editor area + side panel) over the bottom panel (console in a later stage).
     let bottomSplit: PanelSplitView
+    /// Folder tree | everything else under the tabs.
+    let treeSplit: PanelSplitView
+    /// The user opened the tree after the plugin panel: it stays when the window is too narrow for both (see +Tree).
+    var isTreeOpenedLast: Bool
+    /// The restored tree, kept until its contents exist.
+    var pendingTreeState: TreeState
     private(set) var shownEditor: EditorController?
     /// Plugin panel on screen (see +Plugins).
     var shownPanel: PluginPanel?
@@ -240,7 +263,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     private var statusUpdateScheduled = false
 
     init(app: AppController, frame: NSRect?, bottomPanel: PanelState = PanelState(), sidePanel: PanelState = PanelState(),
-         console restoredConsole: ConsoleState? = nil) {
+         console restoredConsole: ConsoleState? = nil, tree: TreeState = TreeState()) {
         self.app = app
         pendingConsoleState = restoredConsole
         menuBar = InWindowMenuBar(menus: MenuBuilder.inWindowMenus(recentMenuDelegate: app))
@@ -249,6 +272,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         sidePanelDefaults = PanelState(collapsed: true, size: sidePanel.size > 0 ? sidePanel.size : PanelState().size)
         sideSplit = PanelSplitView(vertical: true, state: sidePanelDefaults)
         bottomSplit = PanelSplitView(vertical: false, state: bottomPanel)
+        treeSplit = PanelSplitView(vertical: true, state: PanelState(collapsed: tree.collapsed, size: tree.width))
+        isTreeOpenedLast = tree.openedLast
+        pendingTreeState = tree
         let rect = frame ?? NSRect(x: 0, y: 0, width: 900, height: 640)
         let window = MainWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                 backing: .buffered, defer: true)
@@ -267,11 +293,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         editorToolbar.fallbackTargets = [self, app]
         rootView.tabBar = tabBar
         rootView.pluginToolbar = pluginToolbar
-        rootView.content = bottomSplit
+        rootView.content = treeSplit
         rootView.statusBar = statusBar
         rootView.noticeBar = noticeBar
         noticeBar.onChange = { [weak rootView] in rootView?.needsLayout = true }
-        [menuBar, editorToolbar, tabBar, pluginToolbar, bottomSplit, noticeBar, statusBar].forEach(rootView.addSubview)
+        [menuBar, editorToolbar, tabBar, pluginToolbar, treeSplit, noticeBar, statusBar].forEach(rootView.addSubview)
+        treeSplit.primary.addSubview(bottomSplit)
+        bottomSplit.frame = treeSplit.primary.bounds
+        bottomSplit.autoresizingMask = [.width, .height]
         bottomSplit.primary.addSubview(sideSplit)
         sideSplit.frame = bottomSplit.primary.bounds
         sideSplit.autoresizingMask = [.width, .height]
@@ -280,6 +309,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         window.contentView = rootView
         tabBar.delegate = self
         bottomSplit.onChange = { [weak app] in app?.markSessionChanged() }
+        setUpTreePanel()
         setUpPluginPanel()
         pluginToolbar.onRun = { [weak self] item, option in
             guard let self, let doc = self.activeDocument else { return }
@@ -291,6 +321,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         if let host = PluginHost.shared { host.rebuildPluginsMenu(in: self) }
         // `frame` is that of a window with its title bar, not of the contents.
         if let frame { window.setFrame(frame, display: false) } else { window.center() }
+        arrangePanels()
         focusObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
             self?.editorToolbar.setNeedsRefresh()
         }
@@ -627,7 +658,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let f = window?.frame ?? .zero
         return WindowState(frame: [f.origin.x, f.origin.y, f.width, f.height].map(Double.init), tabs: Self.tabStates(documents),
                            activeTabIndex: activeIndex, bottomPanel: bottomSplit.state, sidePanel: sidePanelDefaults,
-                           console: consoleSessionState())
+                           console: consoleSessionState(), tree: treeSessionState())
     }
 
     static func tabStates(_ documents: [Document]) -> [TabState] {
@@ -710,6 +741,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         app.markSessionChanged()
         editorToolbar.setNeedsRefresh()
     }
+    func windowDidResize(_ notification: Notification) { rearrangePanels() }
     func windowDidMove(_ notification: Notification) { app.markSessionChanged() }
     func windowDidEndLiveResize(_ notification: Notification) { app.markSessionChanged() }
 
@@ -872,6 +904,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             return app.hasClosedTabs
         case #selector(ZNotesActions.newConsoleTab(_:)), #selector(ZNotesActions.toggleConsole(_:)):
             return Console.backend != nil
+        case #selector(ZNotesActions.toggleTree(_:)):
+            item.state = treeSplit.isPanelShown ? .on : .off
+            return true
         case #selector(ZNotesActions.zoomIn(_:)):
             return app.effectiveSettings.fontSize < 72
         case #selector(ZNotesActions.zoomOut(_:)):

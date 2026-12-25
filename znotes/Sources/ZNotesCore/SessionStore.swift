@@ -23,10 +23,13 @@ public struct WindowState: Codable, Equatable, Sendable {
     public var sidePanel: PanelState
     /// Console tabs; nil for sessions written before the console existed.
     public var console: ConsoleState?
+    /// Folder tree; nil for sessions written before it existed.
+    public var tree: TreeState?
 
     public init(frame: [Double]? = nil, tabs: [TabState], activeTabIndex: Int = 0,
                 bottomPanel: PanelState = PanelState(), sidePanel: PanelState = PanelState(),
-                console: ConsoleState? = nil) {
+                console: ConsoleState? = nil, tree: TreeState? = nil) {
+        self.tree = tree
         self.console = console
         self.frame = frame
         self.tabs = tabs
@@ -43,6 +46,37 @@ public struct WindowState: Codable, Equatable, Sendable {
         bottomPanel = try c.decodeIfPresent(PanelState.self, forKey: .bottomPanel) ?? PanelState()
         sidePanel = try c.decodeIfPresent(PanelState.self, forKey: .sidePanel) ?? PanelState()
         console = try? c.decodeIfPresent(ConsoleState.self, forKey: .console)
+        tree = try? c.decodeIfPresent(TreeState.self, forKey: .tree)
+    }
+}
+
+/// Folder tree on the left of a window. A wrong value costs only itself.
+public struct TreeState: Codable, Equatable, Sendable {
+    public static let defaultWidth = 220.0
+    public static let minWidth = 140.0
+    /// The journal is written every second while the user works: it must not grow without end.
+    static let maxExpanded = 500
+
+    public var collapsed: Bool
+    public var width: Double
+    /// Paths of expanded folders, the last expanded one at the end.
+    public var expanded: [String]
+    /// Opened after the plugin panel. In a window too narrow for both, the one opened last is shown.
+    public var openedLast: Bool
+
+    public init(collapsed: Bool = true, width: Double = TreeState.defaultWidth, expanded: [String] = [], openedLast: Bool = true) {
+        self.collapsed = collapsed
+        self.width = width.isFinite && width >= Self.minWidth && width < 100_000 ? width : Self.defaultWidth
+        self.expanded = Array(expanded.suffix(Self.maxExpanded))
+        self.openedLast = openedLast
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(collapsed: (try? c.decodeIfPresent(Bool.self, forKey: .collapsed)) ?? true,
+                  width: (try? c.decodeIfPresent(Double.self, forKey: .width)) ?? Self.defaultWidth,
+                  expanded: (try? c.decodeIfPresent([String].self, forKey: .expanded)) ?? [],
+                  openedLast: (try? c.decodeIfPresent(Bool.self, forKey: .openedLast)) ?? true)
     }
 }
 

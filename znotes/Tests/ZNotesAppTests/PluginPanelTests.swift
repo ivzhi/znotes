@@ -518,6 +518,136 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertTrue(wc.window!.firstResponder === tv, "opening does not take the focus")
     }
 
+    // MARK: Next to the folder tree
+
+    private func resizeWindow(_ width: CGFloat) {
+        wc.window!.setFrame(NSRect(x: 100, y: 100, width: width, height: 500), display: true)
+        layout()
+    }
+
+    /// Tree, text, panel: the widths on the screen now; 0: hidden.
+    private var widths: [CGFloat] {
+        [wc.treeSplit, wc.sideSplit].map { $0.isPanelShown && !$0.panel.isHidden ? $0.panel.frame.width : 0 } + [doc.editor!.scrollView.frame.width]
+    }
+
+    func testTreeTextAndPanelShareTheWindow() {
+        run("panel-split-right")
+        wc.toggleTree(nil)
+        layout()
+        XCTAssertEqual(wc.treeSplit.panel.frame.minX, 0, "on the left")
+        XCTAssertEqual(widths[0], 220)
+        XCTAssertEqual(widths[1], widths[2], accuracy: 2, "half of the rest")
+        // First the tree gets narrower, then the panel; both widths come back.
+        wc.sideSplit.setPosition(wc.sideSplit.bounds.width - 401, ofDividerAt: 0)
+        layout()
+        XCTAssertEqual(widths[1], 400, accuracy: 1)
+        for (window, tree) in [(900, 220), (782, 220), (740, 178), (702, 140), (600, 140), (462, 140)] as [(CGFloat, CGFloat)] {
+            resizeWindow(window)
+            XCTAssertEqual(widths[0], tree, accuracy: 1, "\(window)")
+            XCTAssertEqual(widths[1], min(400, window - 142 - 160), accuracy: 1, "\(window)")
+            XCTAssertGreaterThanOrEqual(widths[2], 159, "\(window): there is room to type")
+        }
+        resizeWindow(900)
+        XCTAssertEqual(widths[0], 220, accuracy: 1)
+        XCTAssertEqual(widths[1], 400, accuracy: 1)
+    }
+
+    /// Criterion "420 pt": the text always has room, the one opened last is shown, the other one returns.
+    func testTreeAndPanelTakeTurnsInANarrowWindow() {
+        wc.toggleTree(nil)
+        run("panel-split-right")
+        resizeWindow(420)
+        XCTAssertEqual(widths[0], 0, "the panel was opened last")
+        XCTAssertGreaterThan(widths[1], 0)
+        XCTAssertGreaterThanOrEqual(widths[2], 99)
+        XCTAssertFalse(wc.sessionState().tree!.collapsed, "hidden, not closed")
+        XCTAssertEqual(wc.sessionState().tree?.openedLast, false)
+        // The tree is asked for: it comes instead of the panel, which stays open for its plugin.
+        wc.toggleTree(nil)
+        layout()
+        XCTAssertGreaterThanOrEqual(widths[0], 140)
+        XCTAssertEqual(widths[1], 0)
+        XCTAssertGreaterThanOrEqual(widths[2], 160)
+        XCTAssertNotNil(wc.shownPanel)
+        // The panel is asked for again: it is visible for the plugin, still it comes.
+        run("panel-show-split")
+        XCTAssertEqual(widths[0], 0)
+        XCTAssertGreaterThan(widths[1], 0)
+        resizeWindow(461)
+        XCTAssertEqual(widths[0], 0)
+        resizeWindow(900)
+        XCTAssertEqual(widths[0], 220, accuracy: 1)
+        XCTAssertGreaterThan(widths[1], 0)
+        // One of them closed: the other one has the place.
+        resizeWindow(420)
+        run("panel-hide")
+        XCTAssertGreaterThanOrEqual(widths[0], 140)
+        run("panel-show-split")
+        XCTAssertEqual(widths[0], 0)
+        // Another tab without a panel.
+        show("next")
+        XCTAssertGreaterThanOrEqual(widths[0], 140)
+        wc.toggleTree(nil)
+        layout()
+        XCTAssertEqual(widths, [0, 0, 420])
+        XCTAssertTrue(wc.sessionState().tree!.collapsed)
+    }
+
+    /// Coming back by itself (a restart, another tab) is not "opened": the choice of the user stays.
+    func testPanelOfAnotherTabDoesNotHideTheTree() {
+        run("panel-split-right")
+        show("next")
+        wc.toggleTree(nil)
+        resizeWindow(420)
+        wc.activate(0)
+        layout()
+        XCTAssertGreaterThanOrEqual(widths[0], 140)
+        XCTAssertEqual(widths[1], 0)
+        let state = wc.sessionState()
+        let other = app.makeWindow(frame: wc.window!.frame, tree: state.tree!)
+        Self.keepAlive.append(other)
+        XCTAssertTrue(other.treeSplit.isPanelShown)
+        XCTAssertEqual(other.sessionState().tree, state.tree)
+    }
+
+    func testTextStaysInPlaceWhenTheTreeOpensAndCloses() {
+        show(prose)
+        scroll(to: (prose as NSString).length / 2)
+        layout()
+        let top = visibleRange().location
+        for _ in 0..<3 {
+            wc.toggleTree(nil)
+            layout()
+            let r = visibleRange()
+            XCTAssertTrue(NSLocationInRange(top, r), "\(top) in \(r)")
+            XCTAssertLessThan(top - r.location, 200, "in the first line")
+        }
+        // Hidden for lack of room and back.
+        run("panel-split-right")
+        let line = visibleRange().location
+        resizeWindow(420)
+        XCTAssertTrue(NSLocationInRange(line, visibleRange()))
+        let narrow = visibleRange().location
+        resizeWindow(900)
+        XCTAssertTrue(NSLocationInRange(narrow, visibleRange()))
+    }
+
+    func testTreeClosedWithTheDividerKeepsItsWidth() {
+        wc.toggleTree(nil)
+        wc.treeSplit.setPosition(300, ofDividerAt: 0)
+        layout()
+        XCTAssertEqual(widths[0], 300, accuracy: 1)
+        XCTAssertEqual(wc.sessionState().tree?.width ?? 0, 300, accuracy: 1)
+        wc.treeSplit.setPosition(0, ofDividerAt: 0)
+        layout()
+        XCTAssertEqual(widths[0], 0)
+        XCTAssertEqual(widths[2], wc.rootView.bounds.width, accuracy: 0.5)
+        XCTAssertTrue(wc.sessionState().tree!.collapsed)
+        wc.toggleTree(nil)
+        layout()
+        XCTAssertEqual(widths[0], 300, accuracy: 1)
+    }
+
     // MARK: Attachments in the app (criterion 4)
 
     func testReplacingTheEmptyTabDetachesIt() throws {

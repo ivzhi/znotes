@@ -63,10 +63,17 @@ public protocol PluginHostUI: AnyObject {
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool)
     /// The visible panel of a document changed (`PluginRuntime.visiblePanel`).
     func pluginPanelsChanged(_ doc: PluginDocument)
+    /// A command of the user opened the panel of a document, also when it is visible already. Comes before
+    /// `pluginPanelsChanged`.
+    func pluginPanelOpened(_ doc: PluginDocument)
     /// A new empty container view for a panel.
     func pluginMakePanelView(title: String) -> AnyObject
     /// The panel is gone: remove what the plugin left in its container.
     func pluginRemovePanelSubviews(_ view: AnyObject)
+}
+
+public extension PluginHostUI {
+    func pluginPanelOpened(_ doc: PluginDocument) {}
 }
 
 // MARK: - Runtime
@@ -169,6 +176,8 @@ public final class PluginRuntime {
     static let frameInterval: TimeInterval = 1.0 / 60
     /// Live panels by handle (see Panels.swift).
     var panels: [UInt64: PluginPanel] = [:]
+    /// Commands running now: a panel shown meanwhile was asked for by the user.
+    private(set) var commandDepth = 0
 
     public init(store: PluginStore) {
         self.store = store
@@ -451,6 +460,8 @@ public final class PluginRuntime {
         guard let inst = instances[pluginID], inst.alive, let onCommand = inst.api.on_command else { return ZnStatus(ZN_ERR_STALE) }
         let target = doc ?? ui?.pluginActiveDocument()
         let h = target.map { handle(for: $0) } ?? 0
+        commandDepth += 1
+        defer { commandDepth -= 1 }
         return withZnStr(commandID) { s in callPlugin(inst) { onCommand(inst.api.ctx, s, h) } }
     }
 

@@ -15,6 +15,8 @@ struct ToolbarCommand: Equatable {
     let scope: String?
 
     static let all: [ToolbarCommand] = [
+        ToolbarCommand(id: "tree", action: Selector(("toggleTree:")), symbol: "sidebar.left",
+                       title: L("Дерево папок", "Folder Tree"), group: 0, isToggle: true, scope: nil),
         ToolbarCommand(id: "monospaced", action: Selector(("toggleMonospacedFont:")),
                        symbol: "chevron.left.forwardslash.chevron.right",
                        title: L("Моноширинный шрифт", "Monospaced Font"), group: 0, isToggle: true,
