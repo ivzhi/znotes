@@ -41,6 +41,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var tabWidth = 4
     /// Enter in a list item starts the next item (in tabs without code).
     public var continueLists = true
+    /// Tabs with the language JSON are checked while the text is typed.
+    public var validateJSON = true
     public var showInvisibles = false
     /// Button bar between the menu and the tabs (View › Button Bar).
     public var showToolbar = true
@@ -90,6 +92,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         indentWithSpaces = (try? c.decodeIfPresent(Bool.self, forKey: .indentWithSpaces)) ?? d.indentWithSpaces
         tabWidth = min(16, max(1, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
         continueLists = (try? c.decodeIfPresent(Bool.self, forKey: .continueLists)) ?? d.continueLists
+        validateJSON = (try? c.decodeIfPresent(Bool.self, forKey: .validateJSON)) ?? d.validateJSON
         showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar
         showHiddenFiles = (try? c.decodeIfPresent(Bool.self, forKey: .showHiddenFiles)) ?? d.showHiddenFiles

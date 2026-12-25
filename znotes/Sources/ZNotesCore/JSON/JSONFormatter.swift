@@ -20,7 +20,7 @@ public enum JSONFormatter {
         try rewrite(text, nil, limit: .max)
     }
 
-    private struct Layout {
+    struct Layout {
         let indent: [UInt8]
         let lineBreak: [UInt8]
     }
@@ -48,7 +48,7 @@ public enum JSONFormatter {
         }
     }
 
-    private protocol Output {
+    protocol Output {
         var count: Int { get }
         mutating func append(_ byte: UInt8)
         mutating func append(_ bytes: UnsafeBufferPointer<UInt8>)
@@ -81,12 +81,14 @@ public enum JSONFormatter {
         }
     }
 
-    private struct Writer<Target: Output>: JSONSink {
+    struct Writer<Target: Output>: JSONSink {
         let input: UnsafeBufferPointer<UInt8>
         var output: Target
         let layout: Layout?
         let limit: Int
         private var depth = 0
+        /// The scanner looks for cancellation by the bytes it reads; a small deeply nested text writes far more.
+        private var checkpoint = 0
         /// A bracket or a comma was written: the next element starts a line.
         private var breakPending = false
 
@@ -110,7 +112,11 @@ public enum JSONFormatter {
             }
         }
 
-        private func checkLimit(at position: Int) throws {
+        private mutating func checkLimit(at position: Int) throws {
+            if output.count >= checkpoint {
+                try Task.checkCancellation()
+                checkpoint = output.count + JSONScanner.cancellationStride
+            }
             if output.count > limit {
                 throw JSONError(.resultTooLarge, at: JSONScanner.utf16Offset(of: position, in: input))
             }
