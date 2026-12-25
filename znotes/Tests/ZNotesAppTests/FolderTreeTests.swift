@@ -536,4 +536,20 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(selected, [], "not at the file")
         XCTAssertFalse(wc.window?.firstResponder === outline)
     }
+
+    func testSettingsWindow() throws {
+        app.showSettings(nil)
+        let s = try XCTUnwrap(app.settingsWindow)
+        defer { s.close() }
+        XCTAssertEqual(s.hiddenFilesBox.state, .off)
+        XCTAssertEqual(s.pageSizeField.stringValue, "100")
+        s.hiddenFilesBox.performClick(nil)
+        XCTAssertTrue(AppSettings.load().showHiddenFiles)
+        for (typed, used) in [("50", "50"), ("500", "100"), ("3", "10"), ("abc", "10"), ("", "10")] {
+            s.pageSizeField.stringValue = typed
+            s.pageSizeField.sendAction(s.pageSizeField.action, to: s.pageSizeField.target)
+            XCTAssertEqual(s.pageSizeField.stringValue, used, typed)
+            XCTAssertEqual(String(AppSettings.load().treePageSize), used, typed)
+        }
+    }
 }
