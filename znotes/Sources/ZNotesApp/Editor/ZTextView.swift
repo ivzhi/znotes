@@ -34,6 +34,8 @@ final class ZTextView: NSTextView {
     /// Clipboard used by copy/cut/paste (tests use a private pasteboard).
     var pasteboard = NSPasteboard.general
     var options = EditorOptions() { didSet { needsDisplay = true } }
+    /// Where the text stops being JSON: the character there is underlined. Set by `JSONDiagnostics`.
+    var errorMark: Int? { didSet { if oldValue != errorMark { needsDisplay = true } } }
     /// Modifiers of the key being handled: ⇧Enter comes as the same command as Enter. Tests put their own here, as
     /// `currentEvent` is only set by the event loop.
     var keyModifiers: () -> NSEvent.ModifierFlags = {
@@ -1276,6 +1278,7 @@ final class ZTextView: NSTextView {
         }
         drawMultiSelection(in: rect)
         drawHalfBreaks()
+        drawErrorMark(in: rect)
     }
 
     private func drawHalfBreaks() {
@@ -1288,6 +1291,21 @@ final class ZTextView: NSTextView {
                                                                             : .unemphasizedSelectedTextBackgroundColor).setFill()
             mark.fill()
         }
+    }
+
+    /// Under the character at `errorMark`; at the end of a line or of the text, under the place of one.
+    var errorMarkRect: NSRect? {
+        guard let location = errorMark, location <= text.length, let start = caretRect(at: location) else { return nil }
+        var width = spaceWidth
+        if location < text.length, let end = caretRect(at: NSMaxRange(text.rangeOfComposedCharacterSequence(at: location))),
+           end.minY == start.minY, end.minX > start.minX { width = end.minX - start.minX }
+        return NSRect(x: start.minX, y: start.maxY - 2, width: width, height: 2)
+    }
+
+    private func drawErrorMark(in dirty: NSRect) {
+        guard let mark = errorMarkRect, mark.intersects(dirty) else { return }
+        NSColor.systemRed.setFill()
+        mark.fill()
     }
 
     private func drawMultiSelection(in dirty: NSRect) {
@@ -1338,7 +1356,7 @@ final class ZTextView: NSTextView {
         switch item.action {
         case #selector(moveLineUp(_:)), #selector(moveLineDown(_:)), #selector(duplicateLine(_:)), #selector(deleteLine(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)), #selector(makeUpperCase(_:)), #selector(makeLowerCase(_:)),
-             #selector(makeTitleCase(_:)), #selector(invertCase(_:)):
+             #selector(makeTitleCase(_:)), #selector(invertCase(_:)), #selector(formatJSON(_:)), #selector(compactJSON(_:)):
             return isEditable
         case #selector(paste(_:)), #selector(pasteAsPlainText(_:)):
             // Only the type is checked: reading the contents in the background can trigger the system's paste prompt.

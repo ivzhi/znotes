@@ -206,6 +206,10 @@
         "ru": "Шпаргалка",
         "text": "Referência"
       },
+      "Check JSON While Typing": {
+        "ru": "Проверять JSON при наборе",
+        "text": "Verificar JSON ao digitar"
+      },
       "Checklist": {
         "ru": "Чеклист",
         "text": "Lista de Tarefas"
@@ -269,6 +273,10 @@
       "Commands:": {
         "ru": "Команды:",
         "text": "Comandos:"
+      },
+      "Compact JSON": {
+        "ru": "Сжать JSON",
+        "text": "Compactar JSON"
       },
       "Convert Whole File to {0}": {
         "ru": "Привести весь файл к {0}",
@@ -502,6 +510,10 @@
         "ru": "Шрифт «{0}» не найден, используется системный.",
         "text": "A fonte “{0}” não foi encontrada; a do sistema está em uso."
       },
+      "Format JSON": {
+        "ru": "Форматировать JSON",
+        "text": "Formatar JSON"
+      },
       "Free spacing": {
         "ru": "Свободная запись",
         "text": "Espaçamento livre"
@@ -661,6 +673,10 @@
       "Invalid {min,max} quantifier.": {
         "ru": "Ошибка в повторителе {min,max}.",
         "text": "Quantificador {min,max} inválido."
+      },
+      "JSON: Ln {0}, Col {1}: {2}": {
+        "ru": "JSON: стр {0}, кол {1} — {2}",
+        "text": "JSON: lin. {0}, col. {1}: {2}"
       },
       "January": {
         "ru": "января",
@@ -1394,6 +1410,14 @@
         "ru": "Текст изменился. Результат не применён.",
         "text": "O texto mudou. O resultado foi descartado."
       },
+      "The JSON is valid": {
+        "ru": "JSON корректен",
+        "text": "O JSON é válido"
+      },
+      "The document is empty": {
+        "ru": "Документ пуст",
+        "text": "O documento está vazio"
+      },
       "The file cannot be read as {0}": {
         "ru": "Не удалось прочитать файл в кодировке {0}",
         "text": "Não é possível ler o arquivo como {0}"
@@ -1682,6 +1706,10 @@
         "ru": "Искать выделенное",
         "text": "Usar a Seleção para Buscar"
       },
+      "Validate JSON": {
+        "ru": "Проверить JSON",
+        "text": "Validar JSON"
+      },
       "Version “{0}” is not semver (e.g. 1.2.3).": {
         "ru": "Версия «{0}» — не semver (например 1.2.3).",
         "text": "A versão “{0}” não é semver (p. ex. 1.2.3)."
@@ -1754,6 +1782,26 @@
         "ru": "^ и $ по строкам",
         "text": "^ e $ por linha"
       },
+      "a colon is expected after the key": {
+        "ru": "после ключа нужно двоеточие",
+        "text": "são esperados dois-pontos depois da chave"
+      },
+      "a comma or ] is expected": {
+        "ru": "нужна запятая или ]",
+        "text": "é esperada uma vírgula ou ]"
+      },
+      "a comma or } is expected": {
+        "ru": "нужна запятая или }",
+        "text": "é esperada uma vírgula ou }"
+      },
+      "a key must be a string in double quotes": {
+        "ru": "ключ должен быть строкой в двойных кавычках",
+        "text": "a chave deve ser um texto entre aspas duplas"
+      },
+      "a value is expected": {
+        "ru": "здесь нужно значение",
+        "text": "é esperado um valor"
+      },
       "access the network": {
         "ru": "выходить в сеть",
         "text": "acessar a rede"
@@ -1786,6 +1834,14 @@
         "ru": "изменять текст документов",
         "text": "alterar o texto dos documentos"
       },
+      "comments are not allowed in JSON": {
+        "ru": "в JSON нет комментариев",
+        "text": "JSON não aceita comentários"
+      },
+      "control character in a string": {
+        "ru": "управляющий символ внутри строки",
+        "text": "caractere de controle dentro de um texto"
+      },
       "dd": {
         "ru": "дд",
         "text": "dd"
@@ -1798,6 +1854,10 @@
         "ru": "выключен из-за ошибки",
         "text": "desativado por causa de um erro"
       },
+      "double quotes are required": {
+        "ru": "нужны двойные кавычки",
+        "text": "são necessárias aspas duplas"
+      },
       "enabled": {
         "ru": "включён",
         "text": "ativado"
@@ -1806,6 +1866,10 @@
         "ru": "ошибка",
         "text": "erro"
       },
+      "extra text after the value": {
+        "ru": "лишний текст после значения",
+        "text": "há texto sobrando depois do valor"
+      },
       "iNVERT cASE": {
         "ru": "иНВЕРСИЯ рЕГИСТРА",
         "text": "iNVERTER mAIÚSCULAS"
@@ -1813,6 +1877,14 @@
       "invalid": {
         "ru": "ошибка",
         "text": "inválida"
+      },
+      "invalid escape sequence": {
+        "ru": "неверная escape-последовательность",
+        "text": "sequência de escape inválida"
+      },
+      "invalid number": {
+        "ru": "неверная запись числа",
+        "text": "número inválido"
       },
       "it is a pipe, a socket or a device, not a regular file": {
         "ru": "это не обычный файл, а канал, сокет или устройство",
@@ -1926,6 +1998,14 @@
         "ru": "процесс завершился с кодом {0}",
         "text": "o processo terminou com o código {0}"
       },
+      "the result is too large": {
+        "ru": "результат слишком большой",
+        "text": "o resultado é grande demais"
+      },
+      "the string is not closed": {
+        "ru": "строка не закрыта",
+        "text": "o texto entre aspas não foi fechado"
+      },
       "the text has characters that {0} cannot represent": {
         "ru": "в тексте есть символы, которых нет в {0}",
         "text": "o texto contém caracteres que {0} não pode representar"
@@ -1942,9 +2022,17 @@
         "ru": "сегодня",
         "text": "hoje"
       },
+      "trailing comma": {
+        "ru": "лишняя запятая",
+        "text": "vírgula sobrando"
+      },
       "unavailable": {
         "ru": "недоступна",
         "text": "indisponível"
+      },
+      "unexpected end of text": {
+        "ru": "неожиданный конец текста",
+        "text": "fim inesperado do texto"
       },
       "unexpected return code {0}": {
         "ru": "неожиданный код возврата {0}",

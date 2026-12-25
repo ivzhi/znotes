@@ -271,6 +271,11 @@
         "en": "Cheat Sheet",
         "text": ""
       },
+      "Check JSON While Typing": {
+        "ru": "Проверять JSON при наборе",
+        "en": "Check JSON While Typing",
+        "text": ""
+      },
       "Checklist": {
         "ru": "Чеклист",
         "en": "Checklist",
@@ -349,6 +354,11 @@
       "Commands:": {
         "ru": "Команды:",
         "en": "Commands:",
+        "text": ""
+      },
+      "Compact JSON": {
+        "ru": "Сжать JSON",
+        "en": "Compact JSON",
         "text": ""
       },
       "Convert Whole File to {0}": {
@@ -676,6 +686,11 @@
         },
         "text": ""
       },
+      "Format JSON": {
+        "ru": "Форматировать JSON",
+        "en": "Format JSON",
+        "text": ""
+      },
       "Free spacing": {
         "ru": "Свободная запись",
         "en": "Free spacing",
@@ -875,6 +890,16 @@
       "Invalid {min,max} quantifier.": {
         "ru": "Ошибка в повторителе {min,max}.",
         "en": "Invalid {min,max} quantifier.",
+        "text": ""
+      },
+      "JSON: Ln {0}, Col {1}: {2}": {
+        "ru": "JSON: стр {0}, кол {1} — {2}",
+        "en": "JSON: Ln {0}, Col {1}: {2}",
+        "values": {
+          "{0}": "line number",
+          "{1}": "column number",
+          "{2}": "why the text is not JSON"
+        },
         "text": ""
       },
       "January": {
@@ -1836,6 +1861,16 @@
         "en": "Text changed. Result discarded.",
         "text": ""
       },
+      "The JSON is valid": {
+        "ru": "JSON корректен",
+        "en": "The JSON is valid",
+        "text": ""
+      },
+      "The document is empty": {
+        "ru": "Документ пуст",
+        "en": "The document is empty",
+        "text": ""
+      },
       "The file cannot be read as {0}": {
         "ru": "Не удалось прочитать файл в кодировке {0}",
         "en": "The file cannot be read as {0}",
@@ -2248,6 +2283,11 @@
         "en": "Use Selection for Find",
         "text": ""
       },
+      "Validate JSON": {
+        "ru": "Проверить JSON",
+        "en": "Validate JSON",
+        "text": ""
+      },
       "Version “{0}” is not semver (e.g. 1.2.3).": {
         "ru": "Версия «{0}» — не semver (например 1.2.3).",
         "en": "Version “{0}” is not semver (e.g. 1.2.3).",
@@ -2346,6 +2386,31 @@
         "en": "^ and $ per line",
         "text": ""
       },
+      "a colon is expected after the key": {
+        "ru": "после ключа нужно двоеточие",
+        "en": "a colon is expected after the key",
+        "text": ""
+      },
+      "a comma or ] is expected": {
+        "ru": "нужна запятая или ]",
+        "en": "a comma or ] is expected",
+        "text": ""
+      },
+      "a comma or } is expected": {
+        "ru": "нужна запятая или }",
+        "en": "a comma or } is expected",
+        "text": ""
+      },
+      "a key must be a string in double quotes": {
+        "ru": "ключ должен быть строкой в двойных кавычках",
+        "en": "a key must be a string in double quotes",
+        "text": ""
+      },
+      "a value is expected": {
+        "ru": "здесь нужно значение",
+        "en": "a value is expected",
+        "text": ""
+      },
       "all tabs": {
         "ru": "во всех вкладках",
         "en": "all tabs",
@@ -2381,6 +2446,16 @@
         },
         "text": ""
       },
+      "comments are not allowed in JSON": {
+        "ru": "в JSON нет комментариев",
+        "en": "comments are not allowed in JSON",
+        "text": ""
+      },
+      "control character in a string": {
+        "ru": "управляющий символ внутри строки",
+        "en": "control character in a string",
+        "text": ""
+      },
       "dd": {
         "ru": "дд",
         "en": "dd",
@@ -2397,6 +2472,11 @@
         "en": "disabled after an error",
         "text": ""
       },
+      "double quotes are required": {
+        "ru": "нужны двойные кавычки",
+        "en": "double quotes are required",
+        "text": ""
+      },
       "enabled": {
         "ru": "включён",
         "en": "enabled",
@@ -2407,6 +2487,11 @@
         "en": "error",
         "text": ""
       },
+      "extra text after the value": {
+        "ru": "лишний текст после значения",
+        "en": "extra text after the value",
+        "text": ""
+      },
       "iNVERT cASE": {
         "ru": "иНВЕРСИЯ рЕГИСТРА",
         "en": "iNVERT cASE",
@@ -2415,6 +2500,16 @@
       "invalid": {
         "ru": "ошибка",
         "en": "invalid",
+        "text": ""
+      },
+      "invalid escape sequence": {
+        "ru": "неверная escape-последовательность",
+        "en": "invalid escape sequence",
+        "text": ""
+      },
+      "invalid number": {
+        "ru": "неверная запись числа",
+        "en": "invalid number",
         "text": ""
       },
       "it is a pipe, a socket or a device, not a regular file": {
@@ -2570,6 +2665,16 @@
         },
         "text": ""
       },
+      "the result is too large": {
+        "ru": "результат слишком большой",
+        "en": "the result is too large",
+        "text": ""
+      },
+      "the string is not closed": {
+        "ru": "строка не закрыта",
+        "en": "the string is not closed",
+        "text": ""
+      },
       "the text has characters that {0} cannot represent": {
         "ru": "в тексте есть символы, которых нет в {0}",
         "en": "the text has characters that {0} cannot represent",
@@ -2594,10 +2699,20 @@
         "en": "today",
         "text": ""
       },
+      "trailing comma": {
+        "ru": "лишняя запятая",
+        "en": "trailing comma",
+        "text": ""
+      },
       "unavailable": {
         "ru": "недоступна",
         "en": "unavailable",
         "note": "a favorite folder that is not there now, e.g. its disk is not connected",
+        "text": ""
+      },
+      "unexpected end of text": {
+        "ru": "неожиданный конец текста",
+        "en": "unexpected end of text",
         "text": ""
       },
       "unexpected return code {0}": {

@@ -106,7 +106,7 @@ final class TextCommandRunner {
         return true
     }
 
-    private func showMessage(_ message: String) {
+    func showMessage(_ message: String) {
         if let window = document?.editor?.textView.window { report(window, message) }
     }
 

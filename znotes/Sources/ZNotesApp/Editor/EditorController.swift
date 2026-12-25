@@ -28,6 +28,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private var typographyMonospaced = true
     private(set) var settings: AppSettings
     private(set) var highlighter: SyntaxHighlighter?
+    private(set) lazy var jsonDiagnostics = MainActor.assumeIsolated { JSONDiagnostics(editor: self) }
     /// Find-bar matches to highlight (set by the find bar; nil when it is closed).
     var searchHighlight: TextSearch? { didSet { matchedRange = nil; scheduleHighlighting() } }
     private var bracketPair: (Int, Int)?
@@ -187,6 +188,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             scrollView.rulersVisible = s.showLineNumbers
         }
         updateLanguage()
+        MainActor.assumeIsolated { jsonDiagnostics.configure() }
         if !initial, old.showInvisibles != s.showInvisibles { redrawFragments() }
         if !initial { invalidateHighlights() }
         textView.needsDisplay = true
@@ -432,6 +434,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
             onTextEdited(old, textView.text.substring(with: r))
         }
+        MainActor.assumeIsolated { jsonDiagnostics.textChanged() }
         ruler.textDidChange()
         textView.contentWidthChanged()
         if document.undoManager.isUndoing || document.undoManager.isRedoing { unreportedHistoryChange = true }
