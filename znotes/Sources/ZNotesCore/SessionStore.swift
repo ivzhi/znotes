@@ -269,7 +269,8 @@ public final class SessionStore: @unchecked Sendable {
 
     /// The text of a `.txt` file with the line breaks that saving it would have written.
     private static func upgraded(_ text: String, _ tab: TabState?) -> String {
-        guard let ending = tab?.lineEnding, ending != .lf else { return text }
+        // LF too: the editor of older versions could hold a CR (a plugin edit, dragged text), and saving removed it.
+        guard let ending = tab?.lineEnding else { return text }
         return TextCodec.convertLineEndings(text, to: ending) ?? text // never cancelled
     }
 
@@ -313,7 +314,8 @@ public final class SessionStore: @unchecked Sendable {
         }
         guard !pending.isEmpty else { return }
         let onDisk = (try? Data(contentsOf: journalURL)).flatMap { try? JSONDecoder().decode(SessionState.self, from: $0) }
-        let tabs = Self.tabsByID(onDisk ?? snapshot.state)
+        // Without a readable journal the text stays as `load()` gave it out.
+        let tabs = Self.tabsByID(onDisk ?? SessionState())
         for id in pending {
             // An unreadable file stays where it is: it is removed only once there is a `.text`.
             guard let data = try? Data(contentsOf: contentURL(for: id, extension: Self.lfExtension)) else { continue }

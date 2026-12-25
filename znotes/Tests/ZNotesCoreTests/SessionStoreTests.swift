@@ -304,6 +304,33 @@ final class LineEndingSessionTests: XCTestCase {
         XCTAssertEqual(again.state.windows[0].tabs.map { $0.selection }, [[2, 3], [3, 4], [2, 3]], "moved only once")
     }
 
+    /// The editor of an older version could hold a CR in any tab; saving turned it into the tab's line ending.
+    func testOldSessionWithStrayBreaksIsUpgradedAsItWouldBeSaved() throws {
+        let text = "x\r\ny\rz\na"
+        let tabs = LineEnding.allCases.map { TabState(untitledNumber: 1, hasContent: true, lineEnding: $0) }
+        try store(false).write(snapshot(tabs, changed: Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, text) })))
+        let saved = try LineEnding.allCases.map {
+            try TextCodec.encode(text, encoding: .utf8, hasBOM: false, lineEnding: $0)
+        }
+
+        let loaded = store().load()
+        XCTAssertEqual(tabs.map { loaded.contents[$0.id].map { Data($0.utf8) } }, saved)
+        try store().write(SessionSnapshot(state: loaded.state, changedContents: [:], liveContentIDs: Set(tabs.map { $0.id })))
+        XCTAssertEqual(try tabs.map { try Data(contentsOf: store().contentURL(for: $0.id)) }, saved)
+    }
+
+    /// With the journal unreadable there is no line ending to apply: the disk keeps what `load()` gave out.
+    func testUpgradeAfterCorruptJournalKeepsTheLoadedText() throws {
+        let tab = TabState(untitledNumber: 1, hasContent: true, lineEnding: .crlf)
+        try store(false).write(snapshot([tab], changed: [tab.id: "a\nb"]))
+        try Data("{ not json".utf8).write(to: store().journalURL)
+
+        let loaded = store().load()
+        XCTAssertEqual(bytes(loaded.orphans[tab.id]), bytes("a\nb"))
+        try store().write(snapshot([tab]))
+        XCTAssertEqual(bytes(store().load().contents[tab.id]), bytes("a\nb"))
+    }
+
     func testCleanTabKeepsItsOldSelection() throws {
         let tab = TabState(filePath: "/tmp/a.txt", lineEnding: .crlf, selection: [5, 1])
         try store(false).write(SessionSnapshot(state: SessionState(windows: [WindowState(tabs: [tab])]),
