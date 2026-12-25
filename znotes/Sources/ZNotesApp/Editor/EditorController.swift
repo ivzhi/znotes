@@ -159,7 +159,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         settings = s
         indent = document.effectiveIndent(settings: s, text: textView.text)
         textView.options = EditorOptions(tabWidth: s.tabWidth, indent: indent, language: document.language,
-                                         highlightCurrentLine: s.highlightCurrentLine)
+                                         highlightCurrentLine: s.highlightCurrentLine, continueLists: s.continueLists)
         invisiblesFlag.on = s.showInvisibles
         invisiblesFlag.lineEnding = document.lineEnding
         let recolored = old.colors != s.colors

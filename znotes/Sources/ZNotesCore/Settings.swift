@@ -38,6 +38,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Default indent of a tab: spaces (`tabWidth` of them) instead of a tab character.
     public var indentWithSpaces = true
     public var tabWidth = 4
+    /// Enter in a list item starts the next item (in tabs without code).
+    public var continueLists = true
     public var showInvisibles = false
     /// Button bar between the menu and the tabs (View › Button Bar).
     public var showToolbar = true
@@ -78,6 +80,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         theme = (try? c.decodeIfPresent(Theme.self, forKey: .theme)) ?? d.theme
         indentWithSpaces = (try? c.decodeIfPresent(Bool.self, forKey: .indentWithSpaces)) ?? d.indentWithSpaces
         tabWidth = min(16, max(1, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
+        continueLists = (try? c.decodeIfPresent(Bool.self, forKey: .continueLists)) ?? d.continueLists
         showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar
         wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? d.wrapLines

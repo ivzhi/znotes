@@ -63,10 +63,32 @@ final class ListE2ETests: XCTestCase {
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
 
+        let text = try restoredState()
+        XCTAssertTrue(text.contains(#"- [ ] milk\n- [ ] bread"#), text)
+    }
+
+    /// Keys in the running app: Enter continues the list and counts it, Tab nests, Backspace removes the marker.
+    func testATypedListSurvivesAKill() throws {
+        let marker = root.appendingPathComponent("done").path
+        func key(_ name: String) -> [String: Any] { ["op": "command", "name": name] }
+        let app = try launch(["ZNOTES_TEST_SCRIPT": script([
+            ["op": "new"], ["op": "type", "text": "8. a\n9. b\n   1. x\n10. c"], ["op": "select", "range": [4, 0]],
+            key("insertNewline:"), ["op": "type", "text": "new"], key("insertNewline:"), key("insertTab:"), ["op": "type", "text": "deep"],
+            key("insertNewline:"), key("deleteBackward:"), ["op": "wait", "ms": 2000], ["op": "mark", "path": marker],
+        ])])
+        XCTAssertTrue(wait { FileManager.default.fileExists(atPath: marker) }, "script did not finish")
+        kill(app.processIdentifier, SIGKILL)
+        app.waitUntilExit()
+
+        let text = try restoredState()
+        XCTAssertTrue(text.contains(#"8. a\n9. new\n    1. deep\n    \n10. b\n    1. x\n11. c"#), text)
+    }
+
+    /// Launches the app again and returns what it restored.
+    private func restoredState() throws -> String {
         let dump = root.appendingPathComponent("dump.json")
         let restored = try launch(["ZNOTES_TEST_DUMP": dump.path])
         XCTAssertTrue(wait { !restored.isRunning }, "app did not finish")
-        let text = try String(contentsOf: dump, encoding: .utf8)
-        XCTAssertTrue(text.contains(#"- [ ] milk\n- [ ] bread"#), text)
+        return try String(contentsOf: dump, encoding: .utf8)
     }
 }
