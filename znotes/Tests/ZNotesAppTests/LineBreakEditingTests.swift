@@ -199,6 +199,112 @@ final class LineBreakEditingTests: XCTestCase {
         compose("a line", "a\n\n\rb") { $0.insertText("\n", replacementRange: self.at(NSNotFound)) }
     }
 
+    /// The text changes for another reason while "´" waits for its letter (⌥E): the input ends there, breaks stay whole.
+    func testTextChangesDuringInput() {
+        let original = "a\r\nbcd\r\ne\r\nf"
+        func start(_ caret: Int, line: UInt = #line) {
+            make(original, .crlf, at(caret))
+            doc.undoManager.groupsByEvent = false
+            doc.undoManager.beginUndoGrouping()
+            tv.setMarkedText("´", selectedRange: at(1), replacementRange: at(NSNotFound))
+            doc.undoManager.endUndoGrouping()
+            XCTAssertTrue(tv.hasMarkedText(), line: line)
+        }
+        func type(_ s: String) {
+            doc.undoManager.beginUndoGrouping()
+            tv.insertText(s, replacementRange: at(NSNotFound))
+            doc.undoManager.endUndoGrouping()
+        }
+        for caret in [0, 1, 3, 4, 6, 8, 9, 11, 12] {
+            let note = "caret \(caret)"
+            let marked = (original as NSString).replacingCharacters(in: at(caret), with: "´")
+
+            start(caret)
+            doc.undoManager.undo()
+            check(original, nil, "undo, " + note)
+            XCTAssertFalse(tv.hasMarkedText(), note)
+            doc.undoManager.redo()
+            check(marked, nil, "redo, " + note)
+
+            start(caret)
+            doc.apply(DecodedText(text: "a\r\nb\r\nc\r\nd", encoding: .utf8, hasBOM: false, lineEnding: .crlf))
+            check("a\r\nb\r\nc\r\nd", nil, "reload, " + note)
+            type("Q")
+            XCTAssertEqual(tv.lineIndex.lineCount, 4, "typing after a reload, " + note)
+            XCTAssertFalse(tv.lineIndex.hasBreaks(otherThan: .crlf), note)
+
+            start(caret)
+            doc.undoManager.beginUndoGrouping()
+            doc.pluginApply([(at(0), "xy")], undoName: "")
+            doc.undoManager.endUndoGrouping()
+            check("xy" + marked, nil, "plugin, " + note)
+            let typed = ("xy" + marked as NSString).replacingCharacters(in: tv.selectedRange(), with: "Q")
+            type("Q")
+            check(typed, nil, "typing after a plugin, " + note)
+            doc.undoManager.undo()
+            doc.undoManager.undo()
+            doc.undoManager.undo()
+            check(original, nil, "all undone, " + note)
+        }
+
+        start(4)
+        history { tv.moveLineUp(nil) }
+        check("b´cd\r\na\r\ne\r\nf")
+        type("Q")
+        check("b´Qcd\r\na\r\ne\r\nf")
+
+        // An insertion somewhere else, and a command of AppKit.
+        start(8)
+        history { tv.insertText("QQ", replacementRange: at(0)) }
+        check("QQa\r\nbcd\r\n´e\r\nf")
+        start(8)
+        history {
+            tv.setMarkedText("жж", selectedRange: at(2), replacementRange: at(0))
+            tv.insertText("QQ", replacementRange: at(NSNotFound))
+        }
+        check("QQa\r\nbcd\r\n´e\r\nf")
+        start(4)
+        history { tv.deleteToBeginningOfLine(nil) }
+        XCTAssertEqual(tv.lineIndex.lineCount, 4)
+        XCTAssertFalse(tv.lineIndex.hasBreaks(otherThan: .crlf))
+    }
+
+    /// FR-19: ⌃T swaps a CRLF as one character, with the caret where AppKit puts it for a LF.
+    func testTranspose() {
+        for br in LineEnding.allCases.map(\.sequence) {
+            let n = br.utf16.count
+            func swap(_ text: String, _ caret: Int, _ expected: String, _ end: Int, line: UInt = #line) {
+                make(text, .lf, at(caret))
+                history("caret \(caret)", line: line) { tv.transpose(nil) }
+                check(expected, nil, "caret \(caret) in \(text.debugDescription)", line: line)
+                make(text, .lf, at(caret)).transpose(nil)
+                check(expected, at(end), "caret \(caret) in \(text.debugDescription)", line: line)
+            }
+            swap("a\(br)b\(br)c", 1, "a\(br)b\(br)c", 1) // one character before the caret: nothing to swap
+            swap("a\(br)b\(br)c", 1 + n, "ab\(br)\(br)c", 2 + n)
+            swap("a\(br)b\(br)c", 2 + n, "ab\(br)\(br)c", 2 + n)
+            swap("ab\(br)c", 2, "ba\(br)c", 2)
+            swap("a\(br)\(br)b", 1 + n, "\(br)a\(br)b", 1 + n)
+            swap("a\(br)", 1 + n, "\(br)a", 1 + n)
+            swap("a\(br)👍c", 1 + n, "a👍\(br)c", 3 + n)
+            swap("\(br)a", 0, "\(br)a", 0)
+        }
+        // A lone CR and a lone LF do not become one break.
+        for (text, caret) in [("a\rx\nb", 2), ("a\rx\nb", 3), ("a\n\r\nb", 2), ("a\r\n\rb", 3), ("a\r\r\nb", 2), ("\nx\r\n", 2)] {
+            make(text, .lf, at(caret)).transpose(nil)
+            XCTAssertEqual(tv.lineIndex.lineCount, LineIndex(text as NSString).lineCount, text.debugDescription)
+        }
+    }
+
+    /// FR-9: dictation programs insert text through accessibility.
+    func testAccessibilityInsertion() {
+        for ending in LineEnding.allCases {
+            make("ab", ending, at(1))
+            history { tv.setAccessibilitySelectedText("1\n2\r\n3") }
+            check("a1\(ending.sequence)2\(ending.sequence)3b")
+        }
+    }
+
     /// AppKit code that changes the storage without asking.
     func testUnannouncedEdit() {
         make("a\rXX\nb")

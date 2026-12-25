@@ -45,7 +45,7 @@ final class Document {
     /// The editor has been put on screen once (restored selection and scroll are applied then).
     var wasShown = false
     private var initialLoad = false
-    let undoManager = UndoManager()
+    let undoManager = EditorUndoManager()
 
     /// Which of the two fonts the tab is shown in ("Monospaced Font"); kept in the session, never changes the text.
     var monospaced = true {
@@ -148,6 +148,7 @@ final class Document {
         let e = EditorController(document: self, text: pendingText, settings: settings)
         pendingText = ""
         editor = e
+        undoManager.textView = e.textView
         // Wherever the editor is created (shown tab or a plugin edit in a background tab), changes reach plugins.
         e.onTextEdited = { [weak self] range, text in self?.textEdited(range, text) }
         return e
@@ -250,5 +251,20 @@ final class Document {
         }
         text = decoded.text
         editor?.refreshIndent()
+    }
+}
+
+/// Undo and redo change the text at old offsets, so unfinished input is accepted first (`finishComposition`).
+final class EditorUndoManager: UndoManager {
+    weak var textView: ZTextView?
+
+    override func undo() {
+        textView?.finishComposition()
+        super.undo()
+    }
+
+    override func redo() {
+        textView?.finishComposition()
+        super.redo()
     }
 }

@@ -255,10 +255,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private func applyTypography() {
         // NSTextView keeps the attributes a composition (input method, dead key) began with and brings them back when
         // it ends: everything typed after that would have the old size. So the composition ends first.
-        if textView.hasMarkedText() {
-            textView.inputContext?.discardMarkedText()
-            textView.unmarkText()
-        }
+        textView.finishComposition()
         typographyMonospaced = document.monospaced
         let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()
@@ -352,6 +349,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             return (line, row.offset - lineIndex.start(ofLine: line), row.dy)
         }
         suppressChanges = true
+        textView.finishComposition()
         textView.collapseMultiSelection()
         textView.string = text
         document.undoManager.removeAllActions()
@@ -374,6 +372,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     func convertLineEndings(to ending: LineEnding, runner: TextCommandRunner? = nil, done: @escaping () -> Void = {}) -> Task<Void, Never>? {
         guard textView.isEditable else { return nil }
         guard let range = lineIndex.rangeOfBreaks(otherThan: ending) else {
+            // The last command wins: one still at work would turn the breaks into its own kind afterwards.
+            (runner ?? .shared(for: document)).cancel()
             document.chooseLineEnding(ending)
             done()
             return nil

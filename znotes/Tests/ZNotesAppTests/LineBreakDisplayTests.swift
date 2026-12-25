@@ -229,6 +229,12 @@ final class LineBreakDisplayTests: XCTestCase {
         XCTAssertFalse(tv.lineIndex.hasBreaks(otherThan: .lf), "the text it was made from is not there any more")
         XCTAssertEqual(doc.lineEnding, .lf)
 
+        let first = editor.convertLineEndings(to: .crlf, runner: runner)
+        editor.convertLineEndings(to: .lf, runner: runner)
+        await first?.value
+        XCTAssertFalse(tv.lineIndex.hasBreaks(otherThan: .lf), "the last command wins, even with nothing to convert")
+        XCTAssertEqual(doc.lineEnding, .lf)
+
         await convert(.crlf)
         XCTAssertFalse(tv.lineIndex.hasBreaks(otherThan: .crlf))
         XCTAssertEqual(tv.text.length, (big as NSString).length + tv.lineIndex.lineCount)

@@ -88,6 +88,7 @@ final class ZTextView: NSTextView {
 
     // Asked before the text changes: the only moment to see how wide the lines to be edited are.
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        if replacementStrings != nil, composingCalls == 0, !isInHistory { finishComposition() }
         if let replacementStrings, separatesBreaks(affectedRanges.map(\.rangeValue), replacementStrings) { return false }
         let allowed = super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
         if allowed, replacementStrings != nil {
@@ -102,6 +103,7 @@ final class ZTextView: NSTextView {
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        finishComposition(unlessIn: replacementRange)
         let marked = hasMarkedText() ? markedRange() : self.selectedRange()
         let replaced = replacementRange.location == NSNotFound ? marked : replacementRange
         examine([replaced])
@@ -110,6 +112,21 @@ final class ZTextView: NSTextView {
     }
 
     override func unmarkText() { composing { super.unmarkText() } }
+
+    /// Accepts the unfinished text of an input method or a dead key as it is. Any other change of the text needs this
+    /// first: the input would go on at its old place, which may be the middle of a CRLF by then. No character changes.
+    func finishComposition() {
+        guard hasMarkedText() else { return }
+        inputContext?.discardMarkedText()
+        unmarkText()
+    }
+
+    /// An insertion at `range`, away from the unfinished text, is such a change too.
+    private func finishComposition(unlessIn range: NSRange) {
+        guard range.location != NSNotFound, hasMarkedText() else { return }
+        let marked = markedRange()
+        if range.location < marked.location || NSMaxRange(range) > NSMaxRange(marked) { finishComposition() }
+    }
 
     override func didChangeText() {
         super.didChangeText()
@@ -481,6 +498,7 @@ final class ZTextView: NSTextView {
     @discardableResult
     func apply(_ edits: [TextEdit], selection: [NSRange]? = nil, actionName: String? = nil, scrolls: Bool = true,
                literal: Bool = false) -> Bool {
+        finishComposition()
         var sorted = edits.sorted { $0.range.location < $1.range.location }
         if !literal { sorted = LineBreakRule.adjust(sorted, in: text) }
         guard !sorted.isEmpty, let storage = textStorage else { return false }
@@ -795,7 +813,33 @@ final class ZTextView: NSTextView {
                   actionName: L("Ввод", "Typing"))
             return
         }
+        finishComposition(unlessIn: replacementRange)
         composing { super.insertText(string, replacementRange: replacementRange) }
+    }
+
+    /// Dictation programs and other assistive tools insert text this way.
+    override func setAccessibilitySelectedText(_ text: String?) {
+        super.setAccessibilitySelectedText(text.map(withOwnBreaks))
+    }
+
+    /// ⌃T. AppKit takes a CRLF for two characters and tears it, so next to a CR the swap is made here, by the same
+    /// rules: the characters around the caret, or the two before it at the end of a line; the caret goes after them.
+    override func transpose(_ sender: Any?) {
+        func isCR(_ i: Int) -> Bool { i >= 0 && i < text.length && text.character(at: i) == 0x0D }
+        func character(at i: Int) -> NSRange {
+            if isInsideCRLF(i) { return NSRange(location: i - 1, length: 2) }
+            return isInsideCRLF(i + 1) ? NSRange(location: i, length: 2) : text.rangeOfComposedCharacterSequence(at: i)
+        }
+        let caret = selectedRange().location
+        guard isEditable, selectedRange().length == 0, caret > 0 else { super.transpose(sender); return }
+        let endsLine = caret == text.length || [0x0A, 0x0D].contains(text.character(at: caret))
+        let second = character(at: endsLine ? caret - 1 : caret)
+        let first = second.location > 0 ? character(at: second.location - 1) : nil
+        guard isCR(caret) || isCR(second.location) || first.map({ isCR($0.location) }) == true else { super.transpose(sender); return }
+        guard let first else { return }
+        collapseMultiSelection()
+        apply([TextEdit(NSUnionRange(first, second), text.substring(with: second) + text.substring(with: first))],
+              selection: [NSRange(location: NSMaxRange(second), length: 0)])
     }
 
     /// The text being inserted already has the breaks it should have.
