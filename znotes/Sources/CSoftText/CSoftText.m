@@ -364,6 +364,9 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     BOOL _fixing;
     BOOL _hasEditedCharacters;
     NSRange _editedCharacterRange;
+    BOOL _endingEditing;
+    /// The edit is processed, and TextKit is dropping the layout of what it replaced (see `endEditing`).
+    BOOL _droppingLayout;
 }
 
 - (instancetype)init {
@@ -463,6 +466,10 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
 }
 
 - (NSAttributedString *)attributedSubstringFromRange:(NSRange)r {
+    if (_droppingLayout) { // a removed paragraph: what is left of its range
+        r.location = MIN(r.location, self.length);
+        r.length = MIN(r.length, self.length - r.location);
+    }
     [self checkRange:r];
     [self fixAttributesForReading:r];
     NSMutableAttributedString *out = [[NSMutableAttributedString alloc] initWithString:[_string substringWithRange:r]];
@@ -552,6 +559,17 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
 - (void)processEditing {
     [super processEditing];
     _hasEditedCharacters = NO;
+    _droppingLayout = _endingEditing;
+}
+
+/// After the edit is processed, TextKit drops the layout of the removed paragraphs, and to find their attachments it
+/// asks for their text. A paragraph that has moved since its last layout does not remember its text, so TextKit reads it
+/// here, where it no longer is: past the end when it was the last one. NSTextStorage itself raises an exception then,
+/// too. Any other reading out of bounds is still an error.
+- (void)endEditing {
+    _endingEditing = YES;
+    [super endEditing];
+    _endingEditing = _droppingLayout = NO;
 }
 
 @end
