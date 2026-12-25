@@ -522,8 +522,8 @@ public enum ZNotesEvent {
     case appWillTerminate
     /// A click or another action on a widget: `action` and `payload` belong to the kind of the widget.
     case widget(ZNotesDoc, id: UInt64, action: Double, payload: String)
-    /// The end of a command that waits for the user (`saveFile`): exactly one per call. `done` is false when it was
-    /// cancelled or failed.
+    /// The end of a command that waits for the user (`saveFile`): exactly one for every call that did not throw. `done` is
+    /// false when it was cancelled or failed.
     case hostCommandDone(ZNotesDoc, command: String, done: Bool)
     /// Types this kit does not know: ignore.
     case other(UInt32)
