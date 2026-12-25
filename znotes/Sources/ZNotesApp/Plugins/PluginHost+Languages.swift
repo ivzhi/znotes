@@ -9,14 +9,14 @@ extension PluginHost {
     /// Reads the language plugins again: after a change, and before the settings or the plugin manager are shown.
     func refreshLanguages() {
         languageStatuses = store.languageStatuses()
-        var names: [LanguageTag: String] = [:]
+        var languages: [LanguageTag: InterfaceLanguage.PluginLanguage] = [:]
         for r in store.records where languageStatuses[r.id] == .active {
             guard let tag = r.languageTag, let m = try? ManifestValidator.read(folder: store.directory(of: r)) else { continue }
             let name = m.name.value(tag).trimmingCharacters(in: .whitespacesAndNewlines)
-            names[tag] = name.isEmpty ? InterfaceLanguage.ownName(tag) : name
+            languages[tag] = .init(name: name.isEmpty ? InterfaceLanguage.ownName(tag) : name, isOwn: r.builtin == true)
         }
-        guard names != InterfaceLanguage.fromPlugins else { return }
-        InterfaceLanguage.fromPlugins = names
+        guard languages != InterfaceLanguage.fromPlugins else { return }
+        InterfaceLanguage.fromPlugins = languages
         app.settingsWindow?.sync()
     }
 
@@ -39,12 +39,7 @@ extension PluginHost {
     func setLanguageEnabled(_ r: PluginRecord, _ on: Bool, in window: NSWindow?) -> Bool {
         refreshLanguages()
         if !on, r.enabled, let warning = languageWarning(without: r) {
-            let name = pluginName(r)
-            let alert = NSAlert()
-            alert.messageText = L("Выключить языковой плагин «\(name)»?", "Disable the language plugin “\(name)”?")
-            alert.informativeText = warning
-            alert.addButton(withTitle: L("Выключить", "Disable"))
-            alert.addButton(withTitle: L("Отмена", "Cancel"))
+            let alert = PluginQuestions.disableLanguage(name: PluginQuestions.name(manifest(r), id: r.id), warning: warning)
             guard Alerts.present(id: "languagePluginOff", alert) == .alertFirstButtonReturn else { return false }
         }
         changingPlugins { store.setEnabled(r.id, on) }
@@ -60,23 +55,16 @@ extension PluginHost {
         let inUse = InterfaceLanguage.choice?.plugin?.id == r.id
         guard inUse || languageStatuses[r.id] == .active && (chosen || nextLanguage == tag) else { return nil }
         let broken = languageStatuses.filter { if case .broken = $0.value { true } else { false } }.map(\.key)
-        let left = InterfaceLanguage.base + store.languageProviders(except: Set(broken + [r.id])).keys
+        let left = PluginStore.availableLanguages(store.languageProviders(except: Set(broken + [r.id])))
         let next = InterfaceLanguage.resolve(setting: app.settings.language, available: left)
-        if next == tag {
-            return L("После перезапуска znotes возьмёт тексты из другого плагина этого языка.",
-                     "After a restart znotes will take the texts from another plugin for this language.")
-        }
-        let name = InterfaceLanguage.name(next)
-        let change = L("После перезапуска язык znotes будет другим: \(name).", "After a restart znotes will be in another language: \(name).")
-        guard chosen else { return change }
-        return change + "\n\n" + L("Выбор языка в настройках сохранится и снова начнёт действовать, когда плагин появится.",
-                                   "Your choice of the language is kept in the settings and works again when the plugin is back.")
+        return PluginQuestions.languageWarning(next: next == tag ? nil : InterfaceLanguage.name(next), chosen: chosen)
     }
 
-    func pluginName(_ r: PluginRecord) -> String {
-        let manifest = runtime.instances[r.id]?.manifest ?? (try? ManifestValidator.read(folder: store.directory(of: r)))
-        return manifest.map { runtime.text($0.name, of: r) } ?? r.id
+    func manifest(_ r: PluginRecord) -> PluginManifest? {
+        runtime.instances[r.id]?.manifest ?? (try? ManifestValidator.read(folder: store.directory(of: r)))
     }
+
+    func pluginName(_ r: PluginRecord) -> String { manifest(r).map { runtime.text($0.name, of: r) } ?? r.id }
 
     // MARK: Plugin manager
 

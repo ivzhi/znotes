@@ -5,9 +5,9 @@ import unittest
 import l10n
 
 
-def run(code: str, exceptions=()) -> tuple[list[str], list[l10n.Label]]:
+def run(code: str, exceptions=(), path="A.swift") -> tuple[list[str], list[l10n.Label]]:
     checker = l10n.Checker(list(exceptions))
-    checker.file("A.swift", code)
+    checker.file(path, code)
     checker.finish()
     return checker.problems, checker.labels
 
@@ -128,6 +128,28 @@ class Bypasses(unittest.TestCase):
 
     def test_unclosed_string_is_a_problem(self):
         self.assertIn("A.swift:2", run('let a = 1\nlet b = "x')[0][0])
+
+
+class OwnTexts(unittest.TestCase):
+    """`LOwn`: texts an installed translation does not change."""
+
+    def test_only_they_are_allowed_in_some_files(self):
+        path, = l10n.OWN_ONLY
+        self.assertTrue((l10n.ROOT / path).exists())
+        self.assertEqual(run('LOwn("Да", "Yes")', path=path)[0], [])
+        for code in ('L("Да", "Yes")', 'LMessage("Да", "Yes")', 'LPlural(n, ru: [.one: "а", .few: "б", .many: "в"], en: [.one: "a", .other: "b"])'):
+            problems = run(code, path=path)[0]
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("must be LOwn", problems[0])
+
+    def test_not_in_the_template_and_needed_in_the_languages_of_znotes(self):
+        texts = l10n.sections(run('LOwn("Удалить", "Remove")\nLOwn("Отмена", "Cancel")\nL("Отмена", "Cancel")')[1], {})
+        self.assertEqual(list(l10n.template(texts)["strings"]["znotes"]), ["Cancel"])
+        strings = l10n.with_new_texts("es", {}, texts)
+        strings["znotes"]["Cancel"]["text"] = "Cancelar"
+        problems = l10n.language_problems("es", strings, texts)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("“Remove”", problems[0])
 
 
 class Pseudo(unittest.TestCase):

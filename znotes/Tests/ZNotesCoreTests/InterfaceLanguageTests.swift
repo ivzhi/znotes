@@ -18,6 +18,15 @@ final class InterfaceLanguageTests: XCTestCase {
         XCTAssertEqual(resolve("system"), "en", "no list at all")
     }
 
+    func testRussianAndEnglishInAnySpelling() {
+        for code in ["ru", "en", "en-US", "en-GB", "ru-RU", "eng", "rus", "eng-US", "en-XA", "en-Latn"] {
+            XCTAssertTrue(InterfaceLanguage.isBase(LanguageTag(code)!), code)
+        }
+        for code in ["es", "de", "pt-BR", "uk", "be", "rue", "enm", "qps-Ploc", "xx"] {
+            XCTAssertFalse(InterfaceLanguage.isBase(LanguageTag(code)!), code)
+        }
+    }
+
     /// AC-4, AC-5, AC-6.
     func testSettingAndVariable() {
         XCTAssertEqual(resolve("en", system: "ru"), "en")

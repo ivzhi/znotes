@@ -7,6 +7,12 @@ public enum L10n {
     nonisolated(unsafe) public static var language = InterfaceLanguage.resolve(setting: InterfaceLanguage.system)
     nonisolated(unsafe) public static var catalog: L10nCatalog?
 
+    /// The language of `LOwn`: the current one when its texts come with znotes, otherwise English.
+    public static var ownLanguage: LanguageTag {
+        if InterfaceLanguage.base.contains(language) { return language }
+        return catalog?.isOwn == true && catalog?.language == language ? language : .english
+    }
+
     /// How numbers and dates of the interface are written. Not for the user's documents.
     public static var locale: Locale { InterfaceLanguage.locale(for: language, system: SystemLanguages.atLaunch.locale) }
 
@@ -61,6 +67,12 @@ public enum L10n {
 /// - note: a hint for translators; does nothing here.
 public func L(_ ru: LText, _ en: LText, context: String? = nil, note: StaticString? = nil) -> String {
     L10n.text(ru, en, context: context, in: L10n.language)
+}
+
+/// A text of the windows about plugins (docs/localization.md): like `L`, but only in the languages that come with znotes.
+/// In a language of an installed plugin it is in English.
+public func LOwn(_ ru: LText, _ en: LText, context: String? = nil, note: StaticString? = nil) -> String {
+    L10n.text(ru, en, context: context, in: L10n.ownLanguage)
 }
 
 /// A text that depends on a number. Russian needs `one`, `few` and `many`, English `one` and `other`.

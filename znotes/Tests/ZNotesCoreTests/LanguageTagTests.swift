@@ -13,6 +13,10 @@ final class LanguageTagTests: XCTestCase {
         for bad in ["", "r", "russian", "ru-", "-ru", "ру", "r1", "en-Ю", "en US", "../ru", "en-toolongpart"] {
             XCTAssertNil(LanguageTag(bad), bad)
         }
+        let longest = "de" + String(repeating: "-abcdefgh", count: 3) + "-abcde" // 35
+        XCTAssertEqual(longest.utf8.count, LanguageTag.maxLength)
+        XCTAssertNotNil(LanguageTag(longest))
+        XCTAssertNil(LanguageTag(longest + "f"))
         XCTAssertEqual(tag("zh-Hant-TW").withParents.map(\.code), ["zh-Hant-TW", "zh-Hant", "zh"])
         XCTAssertEqual(tag("pt-BR").language, "pt")
     }
@@ -21,7 +25,7 @@ final class LanguageTagTests: XCTestCase {
     func testChoiceFromTheSystemList() {
         let all = ["ru", "en", "es", "pt-BR", "pt-PT"].map(tag)
         func choose(_ preferred: String..., from available: [LanguageTag]? = nil) -> String {
-            LanguageTag.choose(preferred: preferred.map(tag), available: available ?? all).code
+            LanguageTag.choose(preferred: preferred.map(tag), available: AvailableLanguages(own: available ?? all)).code
         }
         XCTAssertEqual(choose("ru"), "ru")
         XCTAssertEqual(choose("ru-RU"), "ru")
@@ -33,7 +37,7 @@ final class LanguageTagTests: XCTestCase {
         XCTAssertEqual(choose("pt-AO"), "pt-PT")
         XCTAssertEqual(choose("de", "ru"), "ru")
         XCTAssertEqual(choose("de"), "en")
-        XCTAssertEqual(LanguageTag.choose(preferred: [], available: all), .english)
+        XCTAssertEqual(LanguageTag.choose(preferred: [], available: AvailableLanguages(own: all)), .english)
         // The right Portuguese is off: the other one.
         let one = { (code: String) in all.filter { $0.language != "pt" } + [self.tag(code)] }
         XCTAssertEqual(choose("pt-PT", "ru", from: one("pt-BR")), "pt-BR")
@@ -46,6 +50,16 @@ final class LanguageTagTests: XCTestCase {
         XCTAssertEqual(choose("de", "ru", from: all + [tag("de-CH"), tag("de-AT")]), "de-AT", "always the same one")
         XCTAssertEqual(choose("zh-Hant-TW", "ru", from: all + [tag("zh-Hans")]), "ru")
         XCTAssertEqual(choose("zh-Hant-TW", "ru", from: all + [tag("zh-Hant")]), "zh-Hant")
+    }
+
+    func testOwnLanguagesGoBeforeInstalledOnes() {
+        func choose(_ preferred: String..., installed: String...) -> String {
+            LanguageTag.choose(preferred: preferred.map(tag), available: AvailableLanguages(own: ["ru", "en", "es"].map(tag), installed: installed.map(tag))).code
+        }
+        XCTAssertEqual(choose("es-MX", installed: "es-MX"), "es")
+        XCTAssertEqual(choose("de", "ru", installed: "de"), "de", "the order of macOS is the first thing")
+        XCTAssertEqual(choose("de-AT", "ru", installed: "de"), "de")
+        XCTAssertEqual(choose("fr", installed: "de"), "en")
     }
 
     /// A region implies a script: Taiwan reads the traditional one.

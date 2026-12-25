@@ -24,6 +24,8 @@ public struct L10nCatalog: Sendable {
     public private(set) var entries: [String: Entry]
     /// Texts of built-in plugins: by plugin id and English text.
     public private(set) var plugins: [String: [String: Entry]]
+    /// Comes with znotes. Set by the plugin store; `LOwn` uses only such a catalog.
+    public var isOwn = false
     /// The forms a number needs in this language.
     private let categories: Set<PluralCategory>
 

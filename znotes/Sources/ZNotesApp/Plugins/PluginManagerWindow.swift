@@ -105,9 +105,7 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
 
     private var selectedRecord: PluginRecord? { records.indices.contains(table.selectedRow) ? records[table.selectedRow] : nil }
 
-    private func manifest(_ r: PluginRecord) -> PluginManifest? {
-        host.runtime.instances[r.id]?.manifest ?? (try? ManifestValidator.read(folder: host.runtime.store.directory(of: r)))
-    }
+    private func manifest(_ r: PluginRecord) -> PluginManifest? { host.manifest(r) }
 
     func numberOfRows(in tableView: NSTableView) -> Int { records.count }
 
@@ -146,9 +144,7 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
             lines.append(L("Версия: \(m.version), API v\(m.apiVersion)", "Version: \(m.version), API v\(m.apiVersion)"))
             if let d = m.description { lines.append(host.runtime.text(d, of: r)) }
             if let a = m.authors, !a.isEmpty { lines.append(authors(a)) }
-            let perms = m.permissions.map { PluginManifest.knownPermissions[$0]?.text(in: host.runtime.language) ?? $0 }
-            let list = perms.isEmpty ? "—" : perms.joined(separator: ", ")
-            lines.append(L("Разрешения: \(list)", "Permissions: \(list)"))
+            lines.append(PluginQuestions.permissions(m))
         }
         if r.builtin == true { lines.append(L("Встроенный плагин", "Built-in plugin")) }
         if let s = r.source { lines.append(L("Источник: \(s)", "Source: \(s)")) }
@@ -233,16 +229,9 @@ final class PluginManagerWindowController: NSWindowController, NSTableViewDataSo
 
     @objc private func remove(_ sender: Any?) {
         guard let r = selectedRecord, let window else { return }
-        let a = NSAlert()
-        a.messageText = L("Удалить плагин «\(manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id)»?",
-                          "Remove plugin “\(manifest(r).map { host.runtime.text($0.name, of: r) } ?? r.id)”?")
         if r.language != nil { host.refreshLanguages() }
-        a.informativeText = r.language != nil
-            ? L("Будут удалены файлы плагина.", "The plugin files will be removed.") + (host.languageWarning(without: r).map { "\n\n" + $0 } ?? "")
-            : L("Будут удалены файлы плагина, его настройки в settings.json и его состояние во вкладках.",
-                              "The plugin files, its settings in settings.json and its per-tab state will be removed.")
-        a.addButton(withTitle: L("Удалить", "Remove"))
-        a.addButton(withTitle: L("Отмена", "Cancel"))
+        let a = PluginQuestions.remove(name: PluginQuestions.name(manifest(r), id: r.id), isLanguage: r.language != nil,
+                                       warning: host.languageWarning(without: r))
         a.beginSheetModal(for: window) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self else { return }
             self.host.uninstall(r.id)

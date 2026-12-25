@@ -39,6 +39,12 @@ final class LanguagePluginTests: PluginTestCase {
         }
     }
 
+    private func setting(_ code: String, system: String) -> String {
+        PluginStore(root: store.root, builtinRoot: store.builtinRoot).chooseLanguage {
+            InterfaceLanguage.resolve(setting: code, environment: nil, preferred: [LanguageTag(system)!], available: $0)
+        }.language.code
+    }
+
     private func write(_ text: String, to name: String, of id: String) throws {
         try Data(text.utf8).write(to: store.directory(of: XCTUnwrap(store.record(id))).appendingPathComponent(name))
     }
@@ -191,10 +197,43 @@ final class LanguagePluginTests: PluginTestCase {
     }
 
     func testRussianAndEnglishAreNotReplacedAndRegionsAreLanguages() throws {
-        for code in ["ru", "en", "en-GB", "es-MX", "es"] { try install(try folder(code)) }
+        let base = ["ru", "en", "en-US", "en-GB", "ru-RU", "eng", "rus", "eng-US"]
+        for code in base + ["es-MX", "es"] { try install(try folder(code)) }
         let statuses = store.languageStatuses()
-        XCTAssertEqual([statuses["lang.ru"], statuses["lang.en"], statuses["lang.en-gb"]], [.base, .base, .active])
-        for code in ["ru", "en"] { XCTAssertNil(choose(code).plugin) }
-        XCTAssertEqual(["en-GB", "en-US", "es-MX", "es-AR"].map { choose($0).language.code }, ["en-GB", "en", "es-MX", "es"])
+        for code in base {
+            XCTAssertEqual(statuses["lang.\(code.lowercased())"], .base, code)
+            XCTAssertNil(choose(code).plugin, code)
+        }
+        XCTAssertEqual(Set(store.languageProviders().keys.map(\.code)), ["es", "es-MX"])
+        XCTAssertEqual(["en-GB", "en-US", "ru-RU", "es-MX", "es-AR"].map { choose($0).language.code }, ["en", "en", "ru", "es-MX", "es"])
+        XCTAssertEqual(setting("en-US", system: "ru-RU"), "ru", "not to be chosen in the settings either")
+    }
+
+    func testLanguageOfZnotesGoesBeforeAnInstalledRegion() throws {
+        try addBuiltin("es", id: "dev.znotes.lang.es", file: "Archivo")
+        try install(try folder("es-MX"))
+        try install(try folder("de"))
+        XCTAssertEqual(choose("es-MX").language.code, "es")
+        XCTAssertEqual(choose("de", "ru").language, german, "the order of macOS is the first thing")
+        XCTAssertEqual(setting("es-MX", system: "en"), "es-MX")
+        store.setEnabled("dev.znotes.lang.es", false)
+        XCTAssertEqual(choose("es-MX").language.code, "es-MX")
+    }
+
+    func testOnlyCatalogsOfBuiltinPluginsAreOwn() throws {
+        try addBuiltin("es", id: "dev.znotes.lang.es", file: "Archivo")
+        try install(try folder("es"))
+        XCTAssertEqual(choose("es").catalog?.isOwn, true)
+        store.setEnabled("dev.znotes.lang.es", false)
+        XCTAssertEqual(choose("es").plugin?.id, "lang.es")
+        XCTAssertEqual(choose("es").catalog?.isOwn, false)
+    }
+
+    func testVeryLongCode() throws {
+        let long = "de" + String(repeating: "-a", count: 30_000)
+        XCTAssertThrowsError(try store.inspect(folder(files: ["plugin.json": #"{"type": "language", "language": "\#(long)", "name": "X", "version": "1.0.0"}"#]))) {
+            XCTAssertEqual($0 as? PluginError, .invalidLanguage(long))
+            XCTAssertLessThan(($0 as! PluginError).message.text(in: .english).count, 100)
+        }
     }
 }

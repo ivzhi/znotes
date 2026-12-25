@@ -248,6 +248,10 @@ enum TestHooks {
         case "snapshot":
             if let p = step.path, let view = wc.window?.contentView { snapshot(view, to: p) }
             next(0)
+        case "askToInstallPlugin":
+            // The real question; it stays on the screen.
+            if let p = step.path { app.plugins?.install(from: URL(fileURLWithPath: p), in: wc.window) }
+            next(0.5)
         case "installPlugin":
             if let p = step.path, let host = app.plugins {
                 host.install(from: URL(fileURLWithPath: p), in: wc.window, confirm: step.confirm ?? true) { _ in next(0.05) }
@@ -719,7 +723,7 @@ enum TestHooks {
             if let r = doc.pluginVisibleRange() { json["visibleRange"] = [r.location, r.length] }
         }
         json["panel"] = wc.panelDump()
-        json["languages"] = InterfaceLanguage.available.map { [$0.code, InterfaceLanguage.name($0)] }
+        json["languages"] = InterfaceLanguage.choices.map { [$0.code, InterfaceLanguage.name($0)] }
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             FileManager.default.createFile(atPath: path, contents: data)
         }

@@ -9,6 +9,9 @@
     "After a restart znotes will be in another language: {0}.": [
       "name of the language, in that language"
     ],
+    "Author's description: {0}": [
+      "description of the plugin, written by its author"
+    ],
     "Authors: {0}": [
       "names, separated by commas"
     ],

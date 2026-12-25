@@ -29,9 +29,15 @@ extension PluginStore {
         let enabled = records.filter { $0.enabled && !broken.contains($0.id) }
         var out: [LanguageTag: PluginRecord] = [:]
         for r in enabled.filter({ $0.builtin == true }) + enabled.filter({ $0.builtin != true }) {
-            if let tag = r.languageTag, !InterfaceLanguage.base.contains(tag), out[tag] == nil { out[tag] = r }
+            if let tag = r.languageTag, !InterfaceLanguage.isBase(tag), out[tag] == nil { out[tag] = r }
         }
         return out
+    }
+
+    /// What the interface can be in with these plugins.
+    public static func availableLanguages(_ providers: [LanguageTag: PluginRecord]) -> AvailableLanguages {
+        let builtin = providers.filter { $0.value.builtin == true }.map(\.key)
+        return AvailableLanguages(own: InterfaceLanguage.base + builtin, installed: providers.keys.filter { !builtin.contains($0) })
     }
 
     /// Language plugins as they are on the disk now. Reads all their files.
@@ -50,7 +56,7 @@ extension PluginStore {
         }
         let providers = languageProviders(except: broken)
         for r in plugins where out[r.id] == .active {
-            if let tag = r.languageTag, InterfaceLanguage.base.contains(tag) { out[r.id] = .base } else
+            if let tag = r.languageTag, InterfaceLanguage.isBase(tag) { out[r.id] = .base } else
             if let other = r.languageTag.flatMap({ providers[$0] }), other.id != r.id { out[r.id] = .overridden(by: other.id) }
         }
         return out
@@ -68,11 +74,11 @@ extension PluginStore {
 
     /// Reads only the catalog that is needed. A damaged plugin counts as absent.
     /// - resolve: the language to use when these are available.
-    public func chooseLanguage(_ resolve: ([LanguageTag]) -> LanguageTag) -> LanguageChoice {
+    public func chooseLanguage(_ resolve: (AvailableLanguages) -> LanguageTag) -> LanguageChoice {
         var broken: [String: PluginError] = [:]
         while true {
             let providers = languageProviders(except: Set(broken.keys))
-            let language = resolve(InterfaceLanguage.base + providers.keys)
+            let language = resolve(Self.availableLanguages(providers))
             guard let plugin = providers[language] else { return LanguageChoice(language: language, broken: broken) }
             do {
                 return LanguageChoice(language: language, plugin: plugin, catalog: try catalog(of: plugin), broken: broken)
@@ -86,10 +92,12 @@ extension PluginStore {
 
     /// The texts of an installed or built-in language plugin; checks both files.
     public func catalog(of r: PluginRecord) throws(PluginError) -> L10nCatalog {
-        let (manifest, catalog) = try Self.readLanguage(directory(of: r))
+        var (manifest, catalog) = try Self.readLanguage(directory(of: r))
         guard manifest.language == r.languageTag else { throw .invalidLanguage(manifest.language?.code ?? "") }
         // The plugins that come with znotes are updated with it and get no help from former keys.
-        return r.builtin == true ? catalog : catalog.withFormerKeys()
+        guard r.builtin == true else { return catalog.withFormerKeys() }
+        catalog.isOwn = true
+        return catalog
     }
 
     // MARK: Translation template

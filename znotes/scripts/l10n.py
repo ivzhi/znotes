@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks the texts of the interface: every one must go through `L`, `LPlural` or `LMessage` (docs/localization.md).
+"""Checks the texts of the interface: every one must go through `L`, `LOwn`, `LPlural` or `LMessage`
+(docs/localization.md).
 
   l10n.py check          what `make test` and CI run; also: the translation template is up to date and the languages that
                          come with znotes (BUNDLED) have every text
@@ -29,7 +30,7 @@ import plistlib
 import re
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +51,9 @@ RUST_TEXT = re.compile(r'((?:^[ \t]*//[^\n]*\n)*)^[ \t]*[A-Z_0-9]+:[ \t]*("(?:[^
 # The functions themselves and the kit for plugins, which has no interface of its own.
 SKIPPED = ("Sources/ZNotesCore/Localization/", "Sources/ZNotesPluginKit/")
 
+# Windows shown only in the languages that come with znotes: every text there is `LOwn`.
+OWN_ONLY = ("Sources/ZNotesApp/Plugins/PluginQuestions.swift",)
+
 # The languages that come with znotes besides Russian and English, in plugins/lang-<code>/. All of them must be complete.
 BUNDLED = ("es", "pt-BR", "pt-PT")
 # Forms whole numbers need, by CLDR.
@@ -64,7 +68,7 @@ LOG = re.compile(r"(?<!\w)NSLog\(")
 PLACEHOLDER = re.compile(r"\{[0-9]+\}")
 # The same in the texts of plugins in Rust, where `{}` is the value.
 ANY_PLACEHOLDER = re.compile(r"\{[0-9]*\}")
-CALL = re.compile(r"(?<!\w)(L|LPlural|LMessage)\(")
+CALL = re.compile(r"(?<!\w)(L|LOwn|LPlural|LMessage)\(")
 DEFINITION = re.compile(r"(func|struct|class|enum)\s+$")
 # Ways around the calls above: only scripts/l10n-exceptions.txt can allow them.
 INTERNAL = re.compile(r"\bLText\b|\bL10n\.(?:text|plural)\b")
@@ -270,6 +274,7 @@ class Label:
     note: str | None
     place: str
     values: list[str] = field(default_factory=list)  # what the placeholders are, see `describe`
+    own: bool = False  # only in `LOwn`: an installed translation cannot change it, so the template does not have it
 
     @property
     def placeholders(self) -> list[str]:
@@ -304,6 +309,8 @@ class Checker:
             if DEFINITION.search(source.code[max(0, m.start() - 10) : m.start()]):
                 continue
             place = f"{path}:{source.line(m.start())}"
+            if path in OWN_ONLY and m[1] != "LOwn":
+                self.problem(place, f"{m[1]}: the texts of this file must be LOwn")
             try:
                 args, end = source.arguments(m.end())
             except SyntaxProblem as e:
@@ -343,7 +350,7 @@ class Checker:
         ru, en = literals
         self.pair(ru, en, place)
         key = f"@{extra['context']}:{en.template}" if extra.get("context") else en.template
-        self.labels.append(Label(key, self.renumber(ru, en), en.template, extra.get("note"), place))
+        self.labels.append(Label(key, self.renumber(ru, en), en.template, extra.get("note"), place, own=name == "LOwn"))
         return hints + [(l.start, l.end) for l in literals]
 
     def plural(self, source: Source, positional: list, labelled: dict, extra: dict, place: str) -> list[tuple[int, int]]:
@@ -419,7 +426,7 @@ class Checker:
                 if m.end() <= lit.start < end and WORD.search(lit.text) and not inside(lit) and not self.is_nested(source, m.end(), lit):
                     found.setdefault(lit.start, (lit.template, "a visible text bypasses L"))
         for m in INTERNAL.finditer(source.code):
-            found.setdefault(m.start(), (m[0], "only L, LPlural and LMessage make texts, not"))
+            found.setdefault(m.start(), (m[0], "only L, LOwn, LPlural and LMessage make texts, not"))
         for pos, (text, why) in sorted(found.items()):
             if not self.allowed(path, text):
                 self.problem(f"{path}:{source.line(pos)}", f"{why}: “{text}”")
@@ -531,13 +538,15 @@ def plugin_labels(plugins: Path, problems: list[str]) -> dict[str, list[Label]]:
 
 
 def sections(labels: list[Label], plugins: dict[str, list[Label]]) -> dict[str, dict[str, Label]]:
-    """Section of strings.json → key → text. Of equal keys the one with a note tells more."""
+    """Section of strings.json → key → text. Of equal keys the one with a note tells more; `own` if all of them are."""
     out = {}
     for name, texts in [(APP, labels), *plugins.items()]:
         by_key: dict[str, Label] = {}
         for label in texts:
             if label.key not in by_key or (label.note and not by_key[label.key].note):
                 by_key[label.key] = label
+        shared = {label.key for label in texts if not label.own}
+        by_key = {key: replace(label, own=key not in shared) for key, label in by_key.items()}
         out[name] = dict(sorted(by_key.items()))
     return out
 
@@ -556,7 +565,7 @@ def describe(texts: dict[str, dict[str, Label]], table: dict[str, dict[str, list
 
 
 def template(texts: dict[str, dict[str, Label]]) -> dict:
-    """strings.json of the translation template: every text, not translated yet."""
+    """strings.json of the translation template: every text an installed translation can change, not translated yet."""
     def entry(label: Label) -> dict:
         out: dict = {"ru": label.ru, "en": label.en}
         if label.note:
@@ -569,7 +578,7 @@ def template(texts: dict[str, dict[str, Label]]) -> dict:
             out["text"] = ""
         return out
 
-    return {"format": 1, "strings": {name: {k: entry(l) for k, l in keys.items()} for name, keys in texts.items()}}
+    return {"format": 1, "strings": {name: {k: entry(l) for k, l in keys.items() if not l.own} for name, keys in texts.items()}}
 
 
 def dumps(content: dict) -> str:
@@ -890,6 +899,10 @@ def run_reword(section: str, old: str, new: str) -> int:
     return write_template()
 
 
+# A code of no language: znotes does not take English or Russian from a plugin.
+PSEUDO = "qps-Ploc"
+
+
 def marked(text: str) -> str:
     return "⟦" + text + "~" * (len(PLACEHOLDER.sub("", text)) * 2 // 5 + 1) + "⟧"
 
@@ -909,7 +922,7 @@ def pseudo(texts: dict[str, dict[str, Label]]) -> dict:
 def write_pseudo(folder: Path) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     # The forms of a number are the English ones.
-    manifest = {"type": "language", "language": "en-XA", "name": marked("Pseudo"), "version": "1.0.0"}
+    manifest = {"type": "language", "language": PSEUDO, "name": marked("Pseudo"), "version": "1.0.0"}
     for name, content in (("plugin.json", manifest), ("strings.json", pseudo(read_texts()[0]))):
         (folder / name).write_text(dumps(content), encoding="utf-8")
     return 0

@@ -102,6 +102,10 @@
         "ru": "августа",
         "text": "agosto"
       },
+      "Author's description: {0}": {
+        "ru": "Описание от автора: {0}",
+        "text": "Descripción del autor: {0}"
+      },
       "Authors: {0}": {
         "ru": "Авторы: {0}",
         "text": "Autores: {0}"

@@ -117,7 +117,7 @@ final class ToolTipTests: XCTestCase {
     func testFindBarFitsItsTextsAtAnyWidth() {
         let saved = L10n.language
         defer { L10n.language = saved }
-        for language in InterfaceLanguage.available {
+        for language in InterfaceLanguage.choices {
             L10n.language = language
             for replace in [false, true] {
                 // 420 is the narrowest window; the side panel leaves the editor even less.
