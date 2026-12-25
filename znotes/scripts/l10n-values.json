@@ -58,8 +58,18 @@
     "Error: {0}": [
       "what went wrong, a sentence"
     ],
+    "File deleted or renamed: {0}.": [
+      "name of the file"
+    ],
     "File not found: {0}": [
       "path of the file"
+    ],
+    "Files deleted or renamed: {0} and {1} more.": [
+      "names of files, separated by commas",
+      "how many files are not named"
+    ],
+    "Files deleted or renamed: {0}.": [
+      "names of files, separated by commas"
     ],
     "Font “{0}” was not found; the system font is used.": [
       "name of the font"
@@ -210,6 +220,10 @@
     "The strings.json format {0} is unknown. A newer version of znotes may be required.": [
       "number of the format"
     ],
+    "The tab shows the file “{0}” from the disk. The text you typed is in the next tab, “{1}”.": [
+      "name of the file",
+      "name of the new tab"
+    ],
     "The text contains characters that {0} cannot represent": [
       "name of the encoding"
     ],
@@ -220,6 +234,9 @@
       "how many are translated",
       "how many there are",
       "the same in percent"
+    ],
+    "There is already a file “{0}” on disk that znotes has not read.": [
+      "name of the file"
     ],
     "Unknown external terminal “{0}”. Choose one in View › Terminal › External Terminal.": [
       "id of the app"
@@ -321,9 +338,6 @@
       "language from plugin.json"
     ],
     "“{0}” was changed on disk by another application.": [
-      "name of the document"
-    ],
-    "“{0}” was deleted or moved. The text stays in the tab.": [
       "name of the document"
     ],
     "⚠︎ Shortcut {0} of “{1}” is taken ({2})": [

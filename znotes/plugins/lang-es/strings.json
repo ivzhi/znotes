@@ -234,6 +234,10 @@
         "ru": "Закрыть вкладку терминала (⌘W)",
         "text": "Cerrar pestaña del terminal (⌘W)"
       },
+      "Close the message": {
+        "ru": "Закрыть сообщение",
+        "text": "Cerrar el mensaje"
+      },
       "Commands:": {
         "ru": "Команды:",
         "text": "Comandos:"
@@ -374,9 +378,21 @@
         "ru": "Файл",
         "text": "Archivo"
       },
+      "File deleted or renamed: {0}.": {
+        "ru": "Файл удалён или переименован: {0}.",
+        "text": "Archivo eliminado o renombrado: {0}."
+      },
       "File not found: {0}": {
         "ru": "Файл не найден: {0}",
         "text": "Archivo no encontrado: {0}"
+      },
+      "Files deleted or renamed: {0} and {1} more.": {
+        "ru": "Файлы удалены или переименованы: {0} и ещё {1}.",
+        "text": "Archivos eliminados o renombrados: {0} y {1} más."
+      },
+      "Files deleted or renamed: {0}.": {
+        "ru": "Файлы удалены или переименованы: {0}.",
+        "text": "Archivos eliminados o renombrados: {0}."
       },
       "Find": {
         "ru": "Найти",
@@ -1274,6 +1290,10 @@
         "ru": "В папке нет strings.json.",
         "text": "La carpeta no contiene strings.json."
       },
+      "The folder of this file is gone. Choose where to save the file.": {
+        "ru": "Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
+        "text": "La carpeta de este archivo ya no existe. Elija dónde guardar el archivo."
+      },
       "The installed version will be replaced.": {
         "ru": "Установленная версия будет заменена.",
         "text": "Se sustituirá la versión instalada."
@@ -1366,6 +1386,10 @@
         "ru": "Во вкладке — ваша несохранённая версия. Какую оставить?",
         "text": "La pestaña contiene su versión sin guardar. ¿Cuál prefiere?"
       },
+      "The tab shows the file “{0}” from the disk. The text you typed is in the next tab, “{1}”.": {
+        "ru": "Вкладка показывает файл «{0}» с диска. Набранный текст — в соседней вкладке «{1}».",
+        "text": "La pestaña muestra el archivo «{0}» del disco. El texto que escribió está en la pestaña siguiente, «{1}»."
+      },
       "The text changed during the search.": {
         "ru": "Текст изменился во время поиска.",
         "text": "El texto ha cambiado durante la búsqueda."
@@ -1382,6 +1406,14 @@
         "ru": "В тексте есть символы, которых нет в этой кодировке. Сохранить в UTF-8?",
         "text": "El texto contiene caracteres que esta codificación no puede representar. ¿Guardar como UTF-8?"
       },
+      "The text is still in the tab.": {
+        "ru": "Текст остался во вкладке.",
+        "text": "El texto sigue en la pestaña."
+      },
+      "The text is still in the tabs.": {
+        "ru": "Текст остался во вкладках.",
+        "text": "El texto sigue en las pestañas."
+      },
       "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:": {
         "ru": "Перевод неполный: переведено меток {0} из {1} ({2}%). Остальные показываются на английском:",
         "text": "La traducción está incompleta: textos traducidos: {0} de {1} ({2} %). Los demás se muestran en inglés:"
@@ -1393,6 +1425,14 @@
       "Theme": {
         "ru": "Тема",
         "text": "Tema"
+      },
+      "There is already a file “{0}” on disk that znotes has not read.": {
+        "ru": "На диске уже есть файл «{0}», которого znotes не читал.",
+        "text": "En el disco ya hay un archivo «{0}» que znotes no ha leído."
+      },
+      "There were no unsaved changes.": {
+        "ru": "Несохранённых правок не было.",
+        "text": "No había cambios sin guardar."
       },
       "They will be terminated on quit.": {
         "ru": "При выходе они будут завершены.",
@@ -1825,10 +1865,6 @@
       "“{0}” was changed on disk by another application.": {
         "ru": "«{0}» изменён на диске другой программой.",
         "text": "Otra aplicación ha modificado «{0}» en el disco."
-      },
-      "“{0}” was deleted or moved. The text stays in the tab.": {
-        "ru": "Файл «{0}» удалён или перемещён. Текст остаётся во вкладке.",
-        "text": "«{0}» se ha eliminado o movido. El texto sigue en la pestaña."
       },
       "∅ empty": {
         "ru": "∅ пусто",

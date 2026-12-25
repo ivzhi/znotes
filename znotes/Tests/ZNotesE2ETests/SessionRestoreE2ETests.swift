@@ -174,8 +174,8 @@ final class SessionRestoreE2ETests: XCTestCase {
     }
 
     /// Runs steps in a new process until it quits.
-    private func runToEnd(_ steps: [[String: Any]], file: StaticString = #filePath, line: UInt = #line) throws {
-        let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript(steps + [["op": "quit"]])])
+    private func runToEnd(_ steps: [[String: Any]], env: [String: String] = [:], file: StaticString = #filePath, line: UInt = #line) throws {
+        let app = try launch(env.merging(["ZNOTES_TEST_SCRIPT": try writeScript(steps + [["op": "quit"]])]) { $1 })
         let deadline = Date().addingTimeInterval(60)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         if app.isRunning { killHard(app); return XCTFail("the script did not finish", file: file, line: line) }
@@ -227,7 +227,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "на диске\n")
     }
 
-    /// Text typed instead of an unread file survives another restart, and still does not replace the file.
+    /// Text typed instead of an unread file survives another restart, and does not replace the file without a question.
     func testTextTypedInAnUnreadTabNeverReplacesTheFile() throws {
         let file = root.appendingPathComponent("disk.txt"), other = root.appendingPathComponent("other.txt")
         try Data("на диске\n".utf8).write(to: file)
@@ -238,11 +238,15 @@ final class SessionRestoreE2ETests: XCTestCase {
             ["op": "write-file", "path": file.path, "text": "на диске\n"],
         ])
         let after = root.appendingPathComponent("after.json")
-        try runToEnd([["op": "save"], ["op": "dump", "path": after.path]])
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "на диске\n")
-        let tabs = (try json(after)["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] ?? []
-        XCTAssertEqual(tabs.map { $0["text"] as? String }, ["на диске\n", "набрано", "другой\n"])
-        XCTAssertEqual(tabs.map { $0["dirty"] as? Bool }, [false, true, false])
+        for (answer, onDisk) in [("second", "на диске\n"), ("first", "набрано")] {
+            try runToEnd([["op": "save"], ["op": "wait", "ms": 200], ["op": "dump", "path": after.path]],
+                         env: ["ZNOTES_TEST_ALERT_ANSWER": "overwrite=" + answer])
+            XCTAssertEqual(try json(after)["alerts"] as? [String], ["overwrite"])
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), onDisk)
+            let tabs = (try json(after)["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] ?? []
+            XCTAssertEqual(tabs.map { $0["text"] as? String }, ["набрано", "другой\n"])
+            XCTAssertEqual(tabs.map { $0["dirty"] as? Bool }, [answer == "second", false])
+        }
     }
 
     /// A disk that is away at launch: its clean tab is not restored, so there is nothing to save over the file.
@@ -257,6 +261,8 @@ final class SessionRestoreE2ETests: XCTestCase {
         let tabs = (try json(after)["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] ?? []
         XCTAssertEqual(tabs.count, 1)
         XCTAssertNil(tabs.first?["path"])
+        let notices = { (url: URL) in (try self.json(url)["windows"] as? [[String: Any]])?.map { $0["notice"] as? String } }
+        XCTAssertEqual(try notices(after), [""], "the message comes after the window")
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), text)
     }
 

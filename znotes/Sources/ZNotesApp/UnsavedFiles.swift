@@ -32,7 +32,7 @@ enum SaveFailure {
 /// The question about changed files, the same when a window is closed and on ⌘Q.
 enum UnsavedFiles {
     /// Longer lists do not fit on the screen.
-    private static let listLimit = 10
+    static let listLimit = 10
 
     static func question(_ docs: [Document]) -> NSAlert {
         let alert = NSAlert()

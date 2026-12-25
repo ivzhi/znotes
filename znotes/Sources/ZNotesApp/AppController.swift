@@ -32,6 +32,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var pendingOpenURLs: [URL] = []
     private var didRestore = false
     private var promptingDocs = Set<UUID>()
+    /// Files that vanished a moment ago: one message for all of them.
+    private var vanishedFiles: [MissingFile] = []
+    /// Asks where to save a file with this name, starting in the folder and saying why. Tests answer instead of the panel.
+    var chooseSavePlace: (String, URL?, String?, NSWindow, @escaping (URL?) -> Void) -> Void = { name, folder, message, window, done in
+        let panel = NSSavePanel.make()
+        panel.nameFieldStringValue = name
+        if let folder { panel.directoryURL = folder }
+        if let message { panel.message = message }
+        panel.beginSheetModal(for: window) { done($0 == .OK ? panel.url : nil) }
+    }
     /// Tests replace the NSWorkspace-backed external terminal launcher.
     var externalTerminalHostOverride: ExternalTerminalHost?
 
@@ -303,6 +313,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func detach(_ doc: Document) {
         plugins?.runtime.documentClosed(doc)
         watchers.removeValue(forKey: doc.id)?.cancel()
+        dropNotice(about: doc)
     }
 
     /// Before a closed tab is shown again: without edits it follows its file.
@@ -424,16 +435,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             if typed {
                 guard let wc, let i = wc.index(of: doc) else { return false }
                 let kept = makeUntitledDocument(text: doc.text)
+                (kept.encoding, kept.hasBOM, kept.lineEnding) = (doc.encoding, doc.hasBOM, doc.lineEnding)
+                (kept.monospaced, kept.indentOverride) = (doc.monospaced, doc.indentOverride)
+                // Without the name of the file nothing else tells the language.
+                kept.languageOverride = doc.languageOverride ?? doc.language.map { .language($0.id) }
                 kept.isDirty = true
                 wc.addDocument(kept, activate: false, at: i + 1)
+                wc.noticeBar.message = L("Вкладка показывает файл «\(doc.displayName)» с диска. Набранный текст — в соседней вкладке «\(kept.displayName)».",
+                                         "The tab shows the file “\(doc.displayName)” from the disk. The text you typed is in the next tab, “\(kept.displayName)”.")
             }
             doc.apply(decoded, initialLoad: true)
             doc.fingerprint = FileFingerprint.of(url)
             doc.isDirty = false
+            dropNotice(about: doc)
         } catch {
             let known = doc.loadFailed
             doc.loadFailed = true
-            if saving || !known {
+            if !saving, FileFingerprint.of(url) == nil {
+                if !known { report(MissingFile(doc, textIsInTab: false)) }
+            } else if saving || !known {
                 showError(L("Не удалось прочитать \(url.path): \(error.localizedDescription)",
                             "Cannot read \(url.path): \(error.localizedDescription)"), in: wc)
             }
@@ -449,9 +469,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Re-reads a file from disk, optionally with a specific encoding.
     func reload(_ doc: Document, in wc: MainWindowController, encoding: TextEncoding?, confirm: Bool) {
-        guard let url = doc.fileURL else { return }
+        guard doc.fileURL != nil else { return }
         let perform = { [weak self] in
-            guard let self else { return }
+            // The path now: the file may have been moved while the question was open.
+            guard let self, let url = doc.fileURL else { return }
             do {
                 let data = try Data(contentsOf: url)
                 let decoded = try TextCodec.decode(data, forced: encoding, defaultEncoding: self.settings.defaultEncoding,
@@ -459,6 +480,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 doc.apply(decoded)
                 doc.fingerprint = FileFingerprint.of(url)
                 doc.isDirty = false
+                self.dropNotice(about: doc)
                 wc.scheduleStatusUpdate()
                 self.markSessionChanged()
             } catch {
@@ -483,44 +505,67 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             let typed = doc.isDirty && doc.hasText
             guard loadFromDisk(doc, in: wc, saving: true), !typed else { completion?(false); return }
         }
-        if saveAs || doc.fileURL == nil {
-            let panel = NSSavePanel.make()
-            panel.nameFieldStringValue = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
-            if let dir = doc.fileURL?.deletingLastPathComponent() { panel.directoryURL = dir }
-            panel.beginSheetModal(for: window) { [weak self] response in
-                guard response == .OK, let url = panel.url, let self else { completion?(false); return }
+        if !saveAs { relinkReturnedFile(doc) }
+        let folderIsGone = !saveAs && Self.folderIsGone(doc)
+        if saveAs || doc.fileURL == nil || folderIsGone {
+            let name = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
+            let folder = folderIsGone ? nil : doc.fileURL?.deletingLastPathComponent()
+            let message = folderIsGone ? L("Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
+                                           "The folder of this file is gone. Choose where to save the file.") : nil
+            chooseSavePlace(name, folder, message, window) { [weak self] url in
+                guard let url, let self else { completion?(false); return }
                 let saved = self.write(doc, to: url, in: wc)
                 completion?(saved)
             }
             return
         }
-        let url = doc.fileURL!
-        // Nothing to write: the tab is unchanged and the file on disk is the one it was read from.
-        if !doc.isDirty, let known = doc.fingerprint, let current = FileFingerprint.of(url), current.sameVersion(as: known) {
-            plugins?.runtime.didSave(doc)
-            completion?(true)
-            return
-        }
-        if let known = doc.fingerprint, let current = FileFingerprint.of(url), !current.sameVersion(as: known) {
+        let url = doc.fileURL!, current = FileFingerprint.of(url)
+        if let current, doc.fingerprint?.sameVersion(as: current) != true {
             let alert = NSAlert()
-            alert.messageText = L("«\(doc.displayName)» изменён на диске другой программой.",
-                                  "“\(doc.displayName)” was changed on disk by another application.")
+            if doc.fingerprint != nil {
+                alert.messageText = L("«\(doc.displayName)» изменён на диске другой программой.",
+                                      "“\(doc.displayName)” was changed on disk by another application.")
+            } else {
+                alert.messageText = L("На диске уже есть файл «\(doc.displayName)», которого znotes не читал.",
+                                      "There is already a file “\(doc.displayName)” on disk that znotes has not read.")
+            }
             alert.informativeText = L("Перезаписать его вашей версией?", "Overwrite it with your version?")
             alert.addButton(withTitle: L("Перезаписать", "Overwrite"))
             alert.addButton(withTitle: L("Отмена", "Cancel"))
-            alert.beginSheetModal(for: window) { [weak self] response in
+            Alerts.presentSheet(id: "overwrite", alert, for: window) { [weak self] response in
                 guard response == .alertFirstButtonReturn, let self else { completion?(false); return }
-                let saved = self.write(doc, to: url, in: wc)
+                // The tab may have got another path while the question was open. The answer was about one version of one
+                // file: whatever else is at the new path is asked about again.
+                guard let now = doc.fileURL, now == url || FileFingerprint.of(now)?.sameVersion(as: current) != false else {
+                    self.save(doc, in: wc, completion: completion)
+                    return
+                }
+                let saved = self.write(doc, to: now, in: wc)
                 completion?(saved)
             }
+            return
+        }
+        // Nothing to write: the tab is unchanged and the file on disk is the one it was read from.
+        if !doc.isDirty, current != nil {
+            plugins?.runtime.didSave(doc)
+            completion?(true)
             return
         }
         let saved = write(doc, to: url, in: wc)
         completion?(saved)
     }
 
+    /// The file cannot be created again where it was.
+    private static func folderIsGone(_ doc: Document) -> Bool {
+        guard let url = doc.fileURL, FileFingerprint.of(url) == nil else { return false }
+        // A link is saved by creating the file it points to.
+        let folder = ((try? AtomicFile.resolveSymlinks(url)) ?? url).deletingLastPathComponent()
+        var isFolder: ObjCBool = false
+        return !FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder) || !isFolder.boolValue
+    }
+
     @discardableResult
-    private func write(_ doc: Document, to url: URL, in wc: MainWindowController) -> Bool {
+    func write(_ doc: Document, to url: URL, in wc: MainWindowController) -> Bool {
         guard let failure = write(doc, to: url) else { return true }
         guard case .unencodable(_, let character) = failure else {
             showError(L("Не удалось сохранить: \(failure.reason)", "Save failed: \(failure.reason)"), in: wc)
@@ -534,10 +579,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 "The text contains characters this encoding cannot represent. Save as UTF-8?")
         alert.addButton(withTitle: L("Сохранить в UTF-8", "Save as UTF-8"))
         alert.addButton(withTitle: L("Отмена", "Cancel"))
+        let isOwnFile = doc.fileURL == url
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         doc.encoding = .utf8
         doc.hasBOM = false
-        return write(doc, to: url, in: wc)
+        return write(doc, to: isOwnFile ? doc.fileURL ?? url : url, in: wc)
     }
 
     /// Writes the file without questions. Nil: saved.
@@ -557,6 +603,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         doc.needsLoadFromDisk = false
         doc.mixedLineEndings = false
         doc.isDirty = false
+        dropNotice(about: doc)
         noteRecent(url)
         watch(doc)
         plugins?.runtime.didSave(doc)
@@ -573,6 +620,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// Saves changed files before their window or the app closes. One failure does not stop the others.
     func saveFiles(_ docs: [Document]) -> [(doc: Document, failure: SaveFailure)] {
         docs.compactMap { doc in
+            relinkReturnedFile(doc)
             guard let url = doc.fileURL else { return nil }
             if let current = FileFingerprint.of(url) {
                 guard let known = doc.fingerprint else { return (doc, .unknownVersion) }
@@ -583,17 +631,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     func saveAll(in wc: MainWindowController) {
-        // File-backed documents save directly; untitled ones ask for a name one by one.
+        // File-backed documents save directly; the ones without a place ask for it one by one.
+        var homeless: [(doc: Document, owner: MainWindowController)] = []
         for owner in windowControllers {
-            for doc in owner.documents where doc.isDirty && doc.fileURL != nil { save(doc, in: owner) }
+            for doc in owner.documents where doc.isDirty && doc.fileURL != nil {
+                if Self.folderIsGone(doc) { homeless.append((doc, owner)) } else { save(doc, in: owner) }
+            }
         }
-        let untitled = wc.documents.filter { $0.isDirty && $0.isUntitled }
-        func next(_ rest: ArraySlice<Document>) {
-            guard let doc = rest.first, let i = wc.index(of: doc) else { return }
-            wc.activate(i)
-            save(doc, in: wc) { _ in next(rest.dropFirst()) }
+        homeless += wc.documents.filter { $0.isDirty && $0.isUntitled }.map { ($0, wc) }
+        func next(_ rest: ArraySlice<(doc: Document, owner: MainWindowController)>) {
+            guard let (doc, owner) = rest.first else { return }
+            guard let i = owner.index(of: doc) else { return next(rest.dropFirst()) }
+            owner.activate(i)
+            save(doc, in: owner) { _ in next(rest.dropFirst()) }
         }
-        next(untitled[...])
+        next(homeless[...])
     }
 
     // MARK: External changes
@@ -609,7 +661,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Compares the document with its file on disk and asks what to do if the file changed.
     func checkDisk(_ doc: Document, in wc: MainWindowController, restoredSession: Bool = false) {
+        if doc.vanished != nil { relinkReturnedFile(doc); return }
         if doc.needsLoadFromDisk, doc.loadFailed { loadFromDisk(doc, in: wc); return }
+        if doc.needsLoadFromDisk, !doc.isDirty, let url = doc.fileURL, FileFingerprint.of(url) == nil {
+            // A restored tab nobody has looked at yet.
+            doc.loadFailed = true
+            report(MissingFile(doc, textIsInTab: false))
+            return
+        }
         guard let url = doc.fileURL, !doc.needsLoadFromDisk, let known = doc.fingerprint,
               !promptingDocs.contains(doc.id), let window = wc.window else { return }
         if wc.isAskingToClose { // the window checks its files again if it stays open
@@ -618,10 +677,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
         guard let current = FileFingerprint.of(url) else {
             // Deleted or moved away: keep the text and mark it unsaved.
-            doc.fingerprint = nil
-            doc.isDirty = true
-            showError(L("Файл «\(doc.displayName)» удалён или перемещён. Текст остаётся во вкладке.",
-                        "“\(doc.displayName)” was deleted or moved. The text stays in the tab."), in: wc)
+            doc.fileVanished()
+            report(MissingFile(doc, textIsInTab: true))
             return
         }
         guard !current.sameVersion(as: known) else { return }
@@ -646,6 +703,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         Alerts.presentSheet(id: "changedOnDisk", alert, for: window) { [weak self] response in
             guard let self else { return }
             self.promptingDocs.remove(doc.id)
+            guard let url = doc.fileURL, FileFingerprint.of(url) != nil else { // deleted while the question was open
+                self.checkDisk(doc, in: wc)
+                return
+            }
             if response == .alertSecondButtonReturn {
                 self.reload(doc, in: wc, encoding: doc.encoding, confirm: false)
             } else {
@@ -653,6 +714,50 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 doc.isDirty = true
             }
         }
+    }
+
+    // MARK: Vanished files
+
+    /// Files deleted together are noticed one after another: they are collected for a moment and named in one message.
+    static let vanishedFilesDelay: TimeInterval = 0.5
+
+    private func report(_ file: MissingFile) {
+        vanishedFiles.append(file)
+        guard vanishedFiles.count == 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.vanishedFilesDelay) { [weak self] in self?.showVanishedFiles() }
+    }
+
+    private func showVanishedFiles() {
+        let files = vanishedFiles
+        vanishedFiles = []
+        let gone = files.filter { file in
+            guard let wc = windowControllers.first(where: { $0.documents.contains { $0.id == file.id } }),
+                  let doc = wc.documents.first(where: { $0.id == file.id }),
+                  let url = doc.fileURL, FileFingerprint.of(url) != nil else { return true }
+            // It is back: another program was only replacing it. A new version is the usual question.
+            doc.fileReturned()
+            watch(doc)
+            checkDisk(doc, in: wc)
+            return false
+        }
+        markSessionChanged() // the next launch does not report them again
+        guard !gone.isEmpty, let bar = keyWindowController?.noticeBar else { return }
+        bar.missing = bar.missing.filter { old in !gone.contains { $0.id == old.id } } + gone
+    }
+
+    /// The file is back as it was: the tab belongs to it again. Another file at its place is left alone: ⌘S asks about it.
+    private func relinkReturnedFile(_ doc: Document) {
+        guard let known = doc.vanished?.version, let url = doc.fileURL,
+              let current = FileFingerprint.of(url), current.sameVersion(as: known) else { return }
+        doc.fileReturned()
+        watch(doc)
+        dropNotice(about: doc)
+    }
+
+    /// The file is there again, or the tab is gone.
+    private func dropNotice(about doc: Document) {
+        vanishedFiles.removeAll { $0.id == doc.id }
+        for wc in windowControllers { wc.noticeBar.missing.removeAll { $0.id == doc.id } }
     }
 
     // MARK: Session journal
@@ -743,7 +848,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let url = ts.filePath.map { URL(fileURLWithPath: $0) }
         if let url, content == nil {
             // Clean file tab: re-read lazily from disk. Skip it if the file is gone (nothing unsaved is lost).
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                report(MissingFile(id: ts.id, name: url.lastPathComponent, path: url.path, textIsInTab: false))
+                return nil
+            }
             let doc = Document(id: ts.id, fileURL: url, encoding: ts.encoding, hasBOM: ts.hasBOM, lineEnding: ts.lineEnding)
             doc.needsLoadFromDisk = true
             doc.indentOverride = ts.indent
@@ -754,8 +862,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                            encoding: ts.encoding, hasBOM: ts.hasBOM, lineEnding: ts.lineEnding,
                            isDirty: ts.isDirty || (url != nil))
         doc.fingerprint = ts.fingerprint
-        // The text was typed while the file could not be read, or the file was gone.
-        doc.needsLoadFromDisk = url != nil && ts.fingerprint == nil
+        // Without a known version the text was typed while the file could not be read, or the file was gone: ⌘S asks before it
+        // replaces a file. Without a text there is nothing to ask about: the tab reads its file.
+        doc.needsLoadFromDisk = url != nil && ts.fingerprint == nil && doc.text.isEmpty
         doc.indentOverride = ts.indent
         doc.needsDiskCheckOnShow = url != nil
         applyViewState(ts, to: doc)

@@ -303,6 +303,11 @@
         "en": "Close terminal tab (⌘W)",
         "text": ""
       },
+      "Close the message": {
+        "ru": "Закрыть сообщение",
+        "en": "Close the message",
+        "text": ""
+      },
       "Commands:": {
         "ru": "Команды:",
         "en": "Commands:",
@@ -479,11 +484,36 @@
         "en": "File",
         "text": ""
       },
+      "File deleted or renamed: {0}.": {
+        "ru": "Файл удалён или переименован: {0}.",
+        "en": "File deleted or renamed: {0}.",
+        "values": {
+          "{0}": "name of the file"
+        },
+        "text": ""
+      },
       "File not found: {0}": {
         "ru": "Файл не найден: {0}",
         "en": "File not found: {0}",
         "values": {
           "{0}": "path of the file"
+        },
+        "text": ""
+      },
+      "Files deleted or renamed: {0} and {1} more.": {
+        "ru": "Файлы удалены или переименованы: {0} и ещё {1}.",
+        "en": "Files deleted or renamed: {0} and {1} more.",
+        "values": {
+          "{0}": "names of files, separated by commas",
+          "{1}": "how many files are not named"
+        },
+        "text": ""
+      },
+      "Files deleted or renamed: {0}.": {
+        "ru": "Файлы удалены или переименованы: {0}.",
+        "en": "Files deleted or renamed: {0}.",
+        "values": {
+          "{0}": "names of files, separated by commas"
         },
         "text": ""
       },
@@ -1656,6 +1686,11 @@
         "en": "The folder has no strings.json.",
         "text": ""
       },
+      "The folder of this file is gone. Choose where to save the file.": {
+        "ru": "Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
+        "en": "The folder of this file is gone. Choose where to save the file.",
+        "text": ""
+      },
       "The library does not export {0}.": {
         "ru": "В библиотеке нет символа {0}.",
         "en": "The library does not export {0}.",
@@ -1793,6 +1828,15 @@
         "en": "The tab holds your unsaved version. Which one do you want?",
         "text": ""
       },
+      "The tab shows the file “{0}” from the disk. The text you typed is in the next tab, “{1}”.": {
+        "ru": "Вкладка показывает файл «{0}» с диска. Набранный текст — в соседней вкладке «{1}».",
+        "en": "The tab shows the file “{0}” from the disk. The text you typed is in the next tab, “{1}”.",
+        "values": {
+          "{0}": "name of the file",
+          "{1}": "name of the new tab"
+        },
+        "text": ""
+      },
       "The text changed during the search.": {
         "ru": "Текст изменился во время поиска.",
         "en": "The text changed during the search.",
@@ -1819,6 +1863,16 @@
         "en": "The text contains characters this encoding cannot represent. Save as UTF-8?",
         "text": ""
       },
+      "The text is still in the tab.": {
+        "ru": "Текст остался во вкладке.",
+        "en": "The text is still in the tab.",
+        "text": ""
+      },
+      "The text is still in the tabs.": {
+        "ru": "Текст остался во вкладках.",
+        "en": "The text is still in the tabs.",
+        "text": ""
+      },
       "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:": {
         "ru": "Перевод неполный: переведено меток {0} из {1} ({2}%). Остальные показываются на английском:",
         "en": "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:",
@@ -1837,6 +1891,19 @@
       "Theme": {
         "ru": "Тема",
         "en": "Theme",
+        "text": ""
+      },
+      "There is already a file “{0}” on disk that znotes has not read.": {
+        "ru": "На диске уже есть файл «{0}», которого znotes не читал.",
+        "en": "There is already a file “{0}” on disk that znotes has not read.",
+        "values": {
+          "{0}": "name of the file"
+        },
+        "text": ""
+      },
+      "There were no unsaved changes.": {
+        "ru": "Несохранённых правок не было.",
+        "en": "There were no unsaved changes.",
         "text": ""
       },
       "They will be terminated on quit.": {
@@ -2435,14 +2502,6 @@
       "“{0}” was changed on disk by another application.": {
         "ru": "«{0}» изменён на диске другой программой.",
         "en": "“{0}” was changed on disk by another application.",
-        "values": {
-          "{0}": "name of the document"
-        },
-        "text": ""
-      },
-      "“{0}” was deleted or moved. The text stays in the tab.": {
-        "ru": "Файл «{0}» удалён или перемещён. Текст остаётся во вкладке.",
-        "en": "“{0}” was deleted or moved. The text stays in the tab.",
         "values": {
           "{0}": "name of the document"
         },

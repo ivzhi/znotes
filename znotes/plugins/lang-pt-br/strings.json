@@ -234,6 +234,10 @@
         "ru": "Закрыть вкладку терминала (⌘W)",
         "text": "Fechar aba do terminal (⌘W)"
       },
+      "Close the message": {
+        "ru": "Закрыть сообщение",
+        "text": "Fechar a mensagem"
+      },
       "Commands:": {
         "ru": "Команды:",
         "text": "Comandos:"
@@ -374,9 +378,21 @@
         "ru": "Файл",
         "text": "Arquivo"
       },
+      "File deleted or renamed: {0}.": {
+        "ru": "Файл удалён или переименован: {0}.",
+        "text": "Arquivo apagado ou renomeado: {0}."
+      },
       "File not found: {0}": {
         "ru": "Файл не найден: {0}",
         "text": "Arquivo não encontrado: {0}"
+      },
+      "Files deleted or renamed: {0} and {1} more.": {
+        "ru": "Файлы удалены или переименованы: {0} и ещё {1}.",
+        "text": "Arquivos apagados ou renomeados: {0} e mais {1}."
+      },
+      "Files deleted or renamed: {0}.": {
+        "ru": "Файлы удалены или переименованы: {0}.",
+        "text": "Arquivos apagados ou renomeados: {0}."
       },
       "Find": {
         "ru": "Найти",
@@ -1274,6 +1290,10 @@
         "ru": "В папке нет strings.json.",
         "text": "A pasta não contém strings.json."
       },
+      "The folder of this file is gone. Choose where to save the file.": {
+        "ru": "Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
+        "text": "A pasta deste arquivo não existe mais. Escolha onde salvar o arquivo."
+      },
       "The installed version will be replaced.": {
         "ru": "Установленная версия будет заменена.",
         "text": "A versão instalada será substituída."
@@ -1366,6 +1386,10 @@
         "ru": "Во вкладке — ваша несохранённая версия. Какую оставить?",
         "text": "A aba contém a sua versão não salva. Qual você quer manter?"
       },
+      "The tab shows the file “{0}” from the disk. The text you typed is in the next tab, “{1}”.": {
+        "ru": "Вкладка показывает файл «{0}» с диска. Набранный текст — в соседней вкладке «{1}».",
+        "text": "A aba mostra o arquivo “{0}” do disco. O texto que você digitou está na aba ao lado, “{1}”."
+      },
       "The text changed during the search.": {
         "ru": "Текст изменился во время поиска.",
         "text": "O texto mudou durante a busca."
@@ -1382,6 +1406,14 @@
         "ru": "В тексте есть символы, которых нет в этой кодировке. Сохранить в UTF-8?",
         "text": "O texto contém caracteres que esta codificação não pode representar. Salvar como UTF-8?"
       },
+      "The text is still in the tab.": {
+        "ru": "Текст остался во вкладке.",
+        "text": "O texto continua na aba."
+      },
+      "The text is still in the tabs.": {
+        "ru": "Текст остался во вкладках.",
+        "text": "O texto continua nas abas."
+      },
       "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:": {
         "ru": "Перевод неполный: переведено меток {0} из {1} ({2}%). Остальные показываются на английском:",
         "text": "A tradução está incompleta: textos traduzidos: {0} de {1} ({2}%). Os demais aparecem em inglês:"
@@ -1393,6 +1425,14 @@
       "Theme": {
         "ru": "Тема",
         "text": "Tema"
+      },
+      "There is already a file “{0}” on disk that znotes has not read.": {
+        "ru": "На диске уже есть файл «{0}», которого znotes не читал.",
+        "text": "Já existe no disco um arquivo “{0}” que o znotes não leu."
+      },
+      "There were no unsaved changes.": {
+        "ru": "Несохранённых правок не было.",
+        "text": "Não havia alterações não salvas."
       },
       "They will be terminated on quit.": {
         "ru": "При выходе они будут завершены.",
@@ -1825,10 +1865,6 @@
       "“{0}” was changed on disk by another application.": {
         "ru": "«{0}» изменён на диске другой программой.",
         "text": "“{0}” foi alterado no disco por outro aplicativo."
-      },
-      "“{0}” was deleted or moved. The text stays in the tab.": {
-        "ru": "Файл «{0}» удалён или перемещён. Текст остаётся во вкладке.",
-        "text": "“{0}” foi apagado ou movido. O texto continua na aba."
       },
       "∅ empty": {
         "ru": "∅ пусто",
