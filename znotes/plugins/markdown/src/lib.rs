@@ -1,6 +1,8 @@
 //! Markdown for znotes: the rendered document next to its source.
 
 mod app;
+#[cfg(test)]
+mod decorate;
 mod diff;
 // Only for its tests until the toolbox has buttons.
 #[cfg(test)]
