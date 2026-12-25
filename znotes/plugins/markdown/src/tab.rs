@@ -22,6 +22,12 @@ const PORTION_BYTES: usize = 512 * 1024;
 /// After this time the rest of a huge document is not shown.
 const LONGEST_SHOW: Duration = Duration::from_secs(30);
 
+/// The time given to the web view is counted in parts, each started by the main thread. While znotes itself stands still
+/// (macOS can hold its drawing for many seconds), the page cannot load or answer: all of that is one part at most.
+pub const WATCH: Duration = Duration::from_secs(1);
+/// After so many parts without an answer the web view is closed.
+const HUNG: u32 = 10;
+
 /// Why there is no page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Fail {
@@ -44,6 +50,21 @@ pub struct Waiting {
     pub id: u64,
     /// The tab left the screen meanwhile: the time does not count.
     pub hidden: bool,
+    /// How many times `WATCH` has passed.
+    silent: u32,
+}
+
+impl Waiting {
+    pub fn new(id: u64, hidden: bool) -> Waiting {
+        Waiting { id, hidden, silent: 0 }
+    }
+
+    /// `WATCH` has passed, and the main thread has got to it. `true`: the page has been silent for too long.
+    pub fn watch(&mut self, on_screen: bool) -> bool {
+        self.silent = if on_screen && !self.hidden { self.silent + 1 } else { 0 };
+        self.hidden = !on_screen;
+        self.silent >= HUNG
+    }
 }
 
 pub struct Tab {
@@ -389,6 +410,18 @@ mod tests {
         let mut s = String::new();
         quote("a\"b\\c\n\u{1}ё😀\u{2028}", &mut s);
         assert_eq!(s, "\"a\\u0022b\\u005cc\\u000a\\u0001ё😀\u{2028}\"");
+    }
+
+    #[test]
+    fn a_page_is_hung_after_ten_seconds_on_the_screen() {
+        let parts = |w: &mut Waiting| (1..100).find(|_| w.watch(true));
+        assert_eq!(parts(&mut Waiting::new(1, false)), Some(10));
+        // The part in which it came to the screen does not count.
+        assert_eq!(parts(&mut Waiting::new(1, true)), Some(11));
+        let mut w = Waiting::new(1, false);
+        assert!((0..9).all(|_| !w.watch(true)));
+        assert!((0..100).all(|_| !w.watch(false)), "not on the screen");
+        assert_eq!(parts(&mut w), Some(11), "from the start");
     }
 
     #[test]
