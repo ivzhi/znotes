@@ -132,12 +132,15 @@ final class FindBar: NSView, NSTextFieldDelegate {
         /// Left to right from the next row on, as many rows as it takes.
         func placeInOwnRows(_ buttons: [NSButton]) {
             row += 1
+            // Closer together, down to `gap`, where that keeps them in one row.
+            let free = w - 2 * pad - buttons.reduce(0) { $0 + titleWidth($1) }
+            let space = max(gap, min(2 * gap, (free / CGFloat(max(1, buttons.count - 1))).rounded(.down)))
             var x = pad
             for b in buttons {
                 let width = titleWidth(b)
                 if x > pad, x + width > w - pad { row += 1; x = pad }
                 place(b, x, width)
-                x += width + 2 * gap
+                x += width + space
             }
         }
         /// Right to left; returns the right edge of what is left for the field.
@@ -498,7 +501,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private func showCount(_ n: Int, current: Int?) {
         if n == 0, looksForEscapes {
             // In the counter itself: without the pointer over it the user would not know what to turn on.
-            showLabel(L("включите «Спецсимволы»", "try “Escapes”", note: "match counter, no matches: names the checkbox of the search bar"),
+            showLabel(L("вкл. «Спецсимволы»", "try “Escapes”", note: "match counter, no matches: names the checkbox of the search bar"),
                       problem: true, tip: L("Нет совпадений. Чтобы \\n, \\r и \\t означали перевод строки и табуляцию, включите «Спецсимволы».",
                                             "No matches. To find line breaks and tabs with \\n, \\r and \\t, turn on “Escapes”."))
         } else if n == 0 {

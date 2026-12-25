@@ -51,6 +51,13 @@ final class FindBarLineBreakTests: XCTestCase {
         while Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
+    /// In an async test a nested run loop does not take the blocks of the main queue: wait by suspending.
+    private func counted() async {
+        bar.refresh()
+        try? await Task.sleep(for: .milliseconds(100))
+        await bar.pendingSearch?.value
+    }
+
     private func replaceAll(_ pattern: String, _ replacement: String) async {
         bar.findField.stringValue = pattern
         bar.replaceField.stringValue = replacement
@@ -96,7 +103,7 @@ final class FindBarLineBreakTests: XCTestCase {
         await bar.replaceCurrent()?.value
         await bar.pendingSearch?.value
         assertText("a;\r\nb\r\nc")
-        XCTAssertEqual(tv.selectedRange(), NSRange(location: 6, length: 1), "the CR of the second line")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 5, length: 1), "the CR of the second line")
     }
 
     /// FR-25: jumps and the counter.
@@ -111,7 +118,7 @@ final class FindBarLineBreakTests: XCTestCase {
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 4, length: 1))
         await bar.find(forward: false)?.value
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 2, length: 1))
-        refreshed()
+        await counted()
         XCTAssertEqual(bar.statusText, "1 / 2")
     }
 
@@ -126,7 +133,7 @@ final class FindBarLineBreakTests: XCTestCase {
         XCTAssertEqual(bar.regexBox.state, .off)
         XCTAssertEqual(bar.specialsBox.state, .off)
         XCTAssertEqual(remembered, [true, false])
-        refreshed()
+        await counted()
         XCTAssertEqual(bar.statusText, "1 / 1")
         let long = NSRange(location: 9, length: 601)
         tv.setSelectedRange(long)
@@ -155,7 +162,7 @@ final class FindBarLineBreakTests: XCTestCase {
         make("one\ntwo")
         let saved = L10n.language
         defer { L10n.language = saved }
-        let hint = L("включите «Спецсимволы»", "try “Escapes”", note: "match counter, no matches: names the checkbox of the search bar")
+        let hint = L("вкл. «Спецсимволы»", "try “Escapes”", note: "match counter, no matches: names the checkbox of the search bar")
         bar.show(replace: false)
         for pattern in [#"\n"#, #"e\r"#, #"\t"#] {
             bar.findField.stringValue = pattern
