@@ -20,7 +20,7 @@ import ZNotesPlugins
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
 ///   `tab-language` (name: a language of the text, as chosen in the status bar; none: by extension),
 ///   `window-grow` (size: points added to the height of the window),
-///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
+///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-by` (size: points), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
 /// Speed: `bench` (typing, see TypingBench), `perf` (name, count, intervalMs, path: repeats one action, see PerfBench).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
@@ -213,6 +213,13 @@ enum TestHooks {
         case "scroll":
             if let sv = wc.activeDocument?.editor?.scrollView, let h = sv.documentView?.frame.height {
                 sv.contentView.scroll(to: NSPoint(x: sv.contentView.bounds.minX, y: max(0, h - sv.contentView.bounds.height) * (step.at ?? 0)))
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+            next(0.1)
+        case "scroll-by":
+            // As the wheel: by `size` points.
+            if let sv = wc.activeDocument?.editor?.scrollView {
+                sv.contentView.scroll(to: NSPoint(x: sv.contentView.bounds.minX, y: sv.contentView.bounds.minY + (step.size ?? 0)))
                 sv.reflectScrolledClipView(sv.contentView)
             }
             next(0.1)
@@ -825,12 +832,11 @@ enum TestHooks {
         }
     }
 
-    /// Lines (0-based) at the places where their text is on the screen, from the views TextKit draws paragraphs into.
-    /// Neither estimates nor `ZTextView.drawnRows` take part, so a test can compare those with it.
-    static func linesOnScreen(_ editor: EditorController) -> [(line: Int, y: Double)] {
-        let tv = editor.textView
+    /// Paragraphs at the places where they are on the screen, from the views TextKit draws them into. Neither estimates
+    /// nor `ZTextView.drawnRows` take part, so a test can compare those with it. `start` is an offset in the text.
+    private static func paragraphsOnScreen(_ tv: ZTextView) -> [(start: Int, y: CGFloat, fragment: NSTextLayoutFragment)] {
         guard let tcm = tv.textLayoutManager?.textContentManager else { return [] }
-        var out: [(line: Int, y: Double)] = []
+        var out: [(start: Int, y: CGFloat, fragment: NSTextLayoutFragment)] = []
         func walk(_ view: NSView) {
             for v in view.subviews {
                 // The name of the property depends on the macOS version.
@@ -841,14 +847,33 @@ enum TestHooks {
                 }
                 // The view may be larger than the paragraph: it has room for what sticks out of it.
                 let y = v.convert(NSPoint(x: 0, y: v.bounds.minY - f.renderingSurfaceBounds.minY), to: tv).y
-                let start = tcm.offset(from: tcm.documentRange.location, to: f.rangeInElement.location)
-                let height = f.textLineFragments.first?.typographicBounds.height ?? 0
-                guard y + height > tv.visibleRect.minY + 0.5, y < tv.visibleRect.maxY - 0.5, tv.text.startsLine(at: start) else { continue }
-                out.append((editor.lineIndex.line(at: start), Double(y)))
+                out.append((tcm.offset(from: tcm.documentRange.location, to: f.rangeInElement.location), y, f))
             }
         }
         walk(tv)
         return out.sorted { $0.y < $1.y }
+    }
+
+    /// Lines (0-based) that start on the screen.
+    static func linesOnScreen(_ editor: EditorController) -> [(line: Int, y: Double)] {
+        let tv = editor.textView
+        return paragraphsOnScreen(tv).compactMap { start, y, f in
+            let height = f.textLineFragments.first?.typographicBounds.height ?? 0
+            guard y + height > tv.visibleRect.minY + 0.5, y < tv.visibleRect.maxY - 0.5, tv.text.startsLine(at: start) else { return nil }
+            return (editor.lineIndex.line(at: start), Double(y))
+        }
+    }
+
+    /// The first row on the screen: its line, where it starts in the line and its place below the edge (negative: above).
+    /// A row of which only a point is seen does not count: the views stand at whole pixels.
+    static func topRowOnScreen(_ editor: EditorController) -> (line: Int, column: Int, y: Double)? {
+        let tv = editor.textView, top = tv.visibleRect.minY
+        for (start, y, f) in paragraphsOnScreen(tv) {
+            guard let row = f.textLineFragments.first(where: { y + $0.typographicBounds.maxY > top + 1 }) else { continue }
+            let line = editor.lineIndex.line(at: start + row.characterRange.location)
+            return (line, start + row.characterRange.location - editor.lineIndex.start(ofLine: line), Double(y + row.typographicBounds.minY - top))
+        }
+        return nil
     }
 
     private static func writeTopState(_ wc: MainWindowController, to path: String) {
@@ -856,6 +881,7 @@ enum TestHooks {
         let json: [String: Any] = [
             "scrollY": editor.scrollView.contentView.bounds.minY,
             "text": linesOnScreen(editor).map { [Double($0.line), $0.y] },
+            "top": topRowOnScreen(editor).map { [Double($0.line), Double($0.column), $0.y] } ?? [],
             "numbers": editor.ruler.visibleLines().map { [Double($0.line), Double(editor.textView.convert($0.row.origin, from: editor.ruler).y)] },
         ]
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) {
@@ -932,6 +958,7 @@ enum TestHooks {
                     "monospaced": doc.monospaced,
                     "indent": doc.effectiveIndent(settings: app.effectiveSettings, text: doc.text as NSString).token,
                 ]
+                if doc === wc.activeDocument, let editor = doc.editor, let top = topRowOnScreen(editor) { t["top"] = [top.line, top.column] }
                 if let l = doc.language { t["language"] = l.id }
                 if let p = doc.fileURL?.path { t["path"] = p }
                 if let font = doc.editor?.textView.font { t["font"] = font.fontName }

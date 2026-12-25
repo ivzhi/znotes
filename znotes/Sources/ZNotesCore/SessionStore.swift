@@ -104,6 +104,8 @@ public struct TabState: Codable, Equatable, Sendable {
     /// UTF-16 location and length of the selection.
     public var selection: [Int]
     public var scrollY: Double
+    /// The same place by its line, exact in big files. Nil in older sessions; older versions read `scrollY`.
+    public var top: ScrollAnchor?
     /// Version of the file on disk that the tab was based on.
     public var fingerprint: FileFingerprint?
     /// Indent chosen by the user for this tab; nil while it follows the file and the default.
@@ -123,7 +125,9 @@ public struct TabState: Codable, Equatable, Sendable {
                 hasContent: Bool = false, encoding: TextEncoding = .utf8, hasBOM: Bool = false,
                 lineEnding: LineEnding = .lf, selection: [Int] = [0, 0], scrollY: Double = 0,
                 fingerprint: FileFingerprint? = nil, indent: IndentStyle? = nil, plugins: [String: TabPluginState]? = nil,
-                monospaced: Bool? = nil, language: String? = nil, lineEndingChosen: Bool? = nil, rawOffsets: Bool? = nil) {
+                monospaced: Bool? = nil, language: String? = nil, lineEndingChosen: Bool? = nil, rawOffsets: Bool? = nil,
+                top: ScrollAnchor? = nil) {
+        self.top = top
         self.lineEndingChosen = lineEndingChosen
         self.rawOffsets = rawOffsets
         self.language = language

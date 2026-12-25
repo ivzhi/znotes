@@ -29,7 +29,12 @@ extension Document: PluginDocument {
     }
 
     func pluginSetSelection(_ ranges: [NSRange]) {
-        guard wasShown, let tv = editor?.textView else { restoredSelection = ranges.first ?? restoredSelection; return }
+        guard wasShown, let tv = editor?.textView else {
+            restoredSelection = ranges.first ?? restoredSelection
+            // A tab that was at the start of its text shows the selection when it appears.
+            if restoredScrollY <= 0 { restoredTop = nil }
+            return
+        }
         if ranges.count == 1 { tv.setSelectedRange(ranges[0]); tv.scrollRangeToVisible(ranges[0]) } else { tv.setSelections(ranges) }
     }
 

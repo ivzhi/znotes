@@ -60,9 +60,7 @@ final class PanelE2ETests: XCTestCase {
         let before = try XCTUnwrap(json("before-long.json")["visibleRange"] as? [Int])
         let after = try XCTUnwrap(json("after-long.json")["visibleRange"] as? [Int])
         XCTAssertGreaterThan(before[0], 500)
-        // Within ten lines of nine characters: the session keeps a height, and TextKit estimates the text above anew after
-        // a restart. (`visibleRange` used to be such an estimate too and hid that the text on the screen is another one.)
-        XCTAssertEqual(Double(after[0]), Double(before[0]), accuracy: 90, "the same place")
+        XCTAssertEqual(after[0], before[0], "the same row at the top")
     }
 
     /// A closed window that comes back: its tabs are detached and attached once, and the panel is where it was.
