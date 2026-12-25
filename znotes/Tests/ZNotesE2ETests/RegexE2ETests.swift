@@ -115,4 +115,36 @@ final class RegexE2ETests: XCTestCase {
         XCTAssertEqual(s["rows"] as? Int, 2, "re-evaluated after the restore")
         XCTAssertEqual(s["status"] as? String, "Совпадений: 2")
     }
+
+    /// ⌘Z and ⇧⌘Z in every field: the matches and the preview follow what is on screen.
+    func testUndoAndRedoUpdateMatches() throws {
+        var steps: [[String: Any]] = [["op": "new"], ["op": "action", "name": "showRegexEditor:"]]
+        var checks: [(path: String, field: String, value: String, preview: String, rows: Int)] = []
+        // What is typed into a field, then the field and the preview before and after it.
+        for (name, key, typed, old, new, oldResult, newResult) in [
+            ("", "testText", "b2", "a1 ", "a1 b2", ("a# ", 1), ("a# b#", 2)),
+            ("pattern", "pattern", "|a", #"\d"#, #"\d|a"#, ("a# ", 1), ("## ", 2)),
+            ("replacement", "replacement", "!", "#", "#!", ("a# ", 1), ("a#! ", 1)),
+        ] {
+            steps.append(["op": "regex", "pattern": #"\d"#, "replacement": "#", "text": "a1 "])
+            steps.append(["op": "regex-type", "name": name, "text": typed])
+            for (action, value, result) in [("", new, newResult), ("undo:", old, oldResult), ("redo:", new, newResult)] {
+                if !action.isEmpty { steps.append(["op": "regex-action", "name": action]) }
+                let path = root.appendingPathComponent("dump-\(checks.count).json").path
+                steps.append(["op": "wait", "ms": 500])
+                steps.append(["op": "regex-dump", "path": path])
+                checks.append((path, key, value, result.0, result.1))
+            }
+        }
+        let app = try launch(steps)
+        defer { stop(app) }
+        XCTAssertTrue(waitFor(try XCTUnwrap(checks.last).path, timeout: 30))
+        for check in checks {
+            let s = try readJSON(check.path)
+            XCTAssertEqual(s[check.field] as? String, check.value)
+            XCTAssertEqual(s["preview"] as? String, check.preview, "\(check.field) \(check.value)")
+            XCTAssertEqual(s["rows"] as? Int, check.rows, "\(check.field) \(check.value)")
+            XCTAssertEqual(s["status"] as? String, "Совпадений: \(check.rows)")
+        }
+    }
 }
