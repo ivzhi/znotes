@@ -32,6 +32,23 @@ final class SwiftFixture: ZNotesPlugin {
             panel.view?.addSubview(NSTextField(labelWithString: "\(r.start)+\(r.length)"))
             try panel.setVisible(true)
             try doc.scroll(to: r.start + r.length)
+        case "revision2":
+            // Not registered, the tests run it by name: the calls of draft revision 2 through the kit.
+            try host.setToolbarItemState(id: "upper-button", selected: 2)
+            let range = ZNotesRange(start: 0, length: 1)
+            let decoration = ZNotesDecoration(id: 1, range: range,
+                                              kind: .widget(.checkbox(checked: true), reveal: .inside(range), height: 20))
+            let calls: [() throws -> Void] = [
+                { try doc.setDecorations([decoration], layer: 0, revision: 1) },
+                { try doc.runHostCommand(.toggleDone, baseRevision: 1, target: range) },
+                { try doc.runHostCommand(.saveFile, baseRevision: 1) },
+            ]
+            for call in calls {
+                do {
+                    try call()
+                    throw ZNotesError.plugin
+                } catch let error as ZNotesError where error == .unsupported {}
+            }
         case "nothing":
             throw ZNotesError.plugin
         default:
