@@ -80,7 +80,7 @@ final class UnsavedTabTests: XCTestCase {
         let file = support.appendingPathComponent("note.txt")
         try Data("text".utf8).write(to: file)
         let untitled = add(app.makeUntitledDocument(text: ""))
-        let saved = add(Document(text: "text", fileURL: file))
+        let saved = add(try app.readDocument(file))
         XCTAssertEqual(try tabs.map(showsDot), [false, false])
 
         saved.editor!.textView.insertText("new ", replacementRange: NSRange(location: 0, length: 0))

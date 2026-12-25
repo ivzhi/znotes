@@ -2,7 +2,7 @@ import AppKit
 import ZNotesCore
 import ZNotesPlugins
 
-/// Vertical layout of the window: in-window menu / tabs / plugin toolbar / editor + panels / status bar.
+/// Vertical layout of the window: in-window menu / tabs / plugin toolbar / editor + panels / messages / status bar.
 final class RootView: NSView {
     var menuBar: NSView?
     var editorToolbar: NSView?
@@ -11,6 +11,7 @@ final class RootView: NSView {
     var tabBar: NSView?
     var pluginToolbar: NSView?
     var content: NSView?
+    var noticeBar: NoticeBar?
     var statusBar: NSView?
     /// Height of the plugin toolbar; 0 hides it (plugins arrive in a later stage).
     var pluginToolbarHeight: CGFloat = 0 { didSet { needsLayout = true } }
@@ -32,7 +33,11 @@ final class RootView: NSView {
         place(tabBar, TabBarView.height)
         place(pluginToolbar, pluginToolbarHeight)
         let statusH = StatusBarView.height
-        content?.frame = NSRect(x: 0, y: y, width: w, height: max(0, bounds.height - y - statusH))
+        let room = max(0, bounds.height - y - statusH)
+        let noticeH = min(room, noticeBar?.height(forWidth: w) ?? 0)
+        content?.frame = NSRect(x: 0, y: y, width: w, height: room - noticeH)
+        noticeBar?.isHidden = noticeH == 0
+        noticeBar?.frame = NSRect(x: 0, y: y + room - noticeH, width: w, height: noticeH)
         statusBar?.frame = NSRect(x: 0, y: bounds.height - statusH, width: w, height: statusH)
     }
 }
@@ -211,6 +216,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     private var focusObservation: NSKeyValueObservation?
     private var undoObservers: [NSObjectProtocol] = []
     let statusBar = StatusBarView()
+    let noticeBar = NoticeBar()
     let pluginToolbar = PluginToolbarView()
     let rootView = RootView()
     let findBar = FindBar(frame: NSRect(x: 0, y: 0, width: 600, height: FindBar.rowHeight))
@@ -263,7 +269,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         rootView.pluginToolbar = pluginToolbar
         rootView.content = bottomSplit
         rootView.statusBar = statusBar
-        [menuBar, editorToolbar, tabBar, pluginToolbar, bottomSplit, statusBar].forEach(rootView.addSubview)
+        rootView.noticeBar = noticeBar
+        noticeBar.onChange = { [weak rootView] in rootView?.needsLayout = true }
+        [menuBar, editorToolbar, tabBar, pluginToolbar, bottomSplit, noticeBar, statusBar].forEach(rootView.addSubview)
         bottomSplit.primary.addSubview(sideSplit)
         sideSplit.frame = bottomSplit.primary.bounds
         sideSplit.autoresizingMask = [.width, .height]

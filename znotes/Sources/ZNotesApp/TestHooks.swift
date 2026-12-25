@@ -19,7 +19,7 @@ import ZNotesPlugins
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
 /// Speed: `bench` (typing, see TypingBench), `perf` (name, count, intervalMs, path: repeats one action, see PerfBench).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
-///   `write-file` (path, text) and `remove-file` (path) as another program, `answer` (name: first, second or third button of
+///   `write-file` (path, text), `remove-file` (path) and `move-file` (path, text: the new path) as another program, `answer` (name: first, second or third button of
 ///   the sheet on the screen; without `ZNOTES_TEST_ALERT_ANSWER` sheets are real). These and `open`, `new`, `dump`, `mark`, `wait`, `quit`
 ///   also work while no window is open.
 /// Language: `language` (name: a code or `system`, as chosen in the settings window), `system-texts` (path: what macOS
@@ -198,9 +198,7 @@ enum TestHooks {
         case "save-as":
             // What the save panel does after a name was chosen.
             if let p = step.path, let doc = wc.activeDocument {
-                doc.fingerprint = nil
-                doc.fileURL = URL(fileURLWithPath: p)
-                wc.saveDocument(nil)
+                app.write(doc, to: URL(fileURLWithPath: p), in: wc)
             }
             next(0.05)
         case "select-tab":
@@ -559,6 +557,10 @@ enum TestHooks {
         case "remove-file":
             if let p = step.path { try? FileManager.default.removeItem(atPath: p) }
             next(0)
+        case "move-file":
+            // As `mv`: a file at the new place (text) is replaced in one step.
+            if let p = step.path, let to = step.text { rename(p, to) }
+            next(0)
         case "answer":
             let button = ["first", "second", "third"].firstIndex(of: step.name ?? "") ?? -1
             if !Alerts.click(button) { Alerts.note(id: "no sheet to answer") }
@@ -876,6 +878,7 @@ enum TestHooks {
                                       "undoEnabled": wc.editorToolbar.state(of: "undo")?.enabled ?? false,
                                       "undoButtonEnabled": wc.editorToolbar.button("undo")?.isEnabled ?? false]
             windows.append(["tabs": tabs, "activeTab": wc.activeIndex, "console": wc.consoleDump(), "toolbar": bar,
+                            "notice": wc.noticeBar.isHidden ? "" : wc.noticeBar.text,
                             "panel": wc.panelDump(), "frame": wc.sessionState().frame ?? []])
         }
         var json: [String: Any] = ["windows": windows,

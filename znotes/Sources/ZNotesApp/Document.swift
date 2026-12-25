@@ -24,7 +24,9 @@ final class Document {
     var mixedLineEndings = false
     var isDirty: Bool { didSet { if oldValue != isDirty { notifyChange() } } }
     /// Version on disk this document is based on.
-    var fingerprint: FileFingerprint?
+    var fingerprint: FileFingerprint? { didSet { if fingerprint != nil { vanished = nil } } }
+    /// The file is gone from its place: what it was. Not in the session.
+    private(set) var vanished: VanishedFile?
     /// Bumped on every text change; the session writer compares it with what it already persisted.
     private(set) var contentVersion = 0
     /// Text revision as plugins see it (`rev` in the ABI): +1 on every text change, with or without an editor.
@@ -155,6 +157,37 @@ final class Document {
     }
 
     func notifyChange() { onChange?(self) }
+
+    struct VanishedFile {
+        let version: FileFingerprint
+        fileprivate let hadEdits: Bool
+        fileprivate let state: SavedState
+    }
+
+    /// What ⌘S would write: the text and the choices of the status bar.
+    fileprivate struct SavedState: Equatable {
+        var contentVersion: Int, encoding: TextEncoding, hasBOM: Bool, lineEnding: LineEnding, mixedLineEndings: Bool
+    }
+
+    private var savedState: SavedState {
+        SavedState(contentVersion: contentVersion, encoding: encoding, hasBOM: hasBOM, lineEnding: lineEnding, mixedLineEndings: mixedLineEndings)
+    }
+
+    /// The file was deleted or moved away: only the tab has the text now.
+    func fileVanished() {
+        guard let version = fingerprint else { return }
+        let file = VanishedFile(version: version, hadEdits: isDirty, state: savedState)
+        fingerprint = nil
+        vanished = file
+        isDirty = true
+    }
+
+    /// The tab is based on the same version of the file as before it vanished; without edits it is saved again.
+    func fileReturned() {
+        guard let file = vanished else { return }
+        fingerprint = file.version
+        isDirty = file.hadEdits || file.state != savedState
+    }
 
     /// The editor's view state once it is on screen; before that, the restored one (also when a plugin edit
     /// created the editor in a background tab).

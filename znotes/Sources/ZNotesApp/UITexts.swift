@@ -5,6 +5,7 @@ import ZNotesCore
 enum UITexts {
     static func openEverything(_ app: AppController, _ wc: MainWindowController) {
         wc.showReplaceBar(nil)
+        wc.noticeBar.missing = ["a", "b"].map { MissingFile(id: UUID(), name: "\($0).txt", path: "/\($0)", textIsInTab: true) }
         app.showSettings(nil)
         wc.showDateCalculator(nil)
         let regex = RegexWindowController.show(from: wc)

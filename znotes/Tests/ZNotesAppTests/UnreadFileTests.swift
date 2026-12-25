@@ -61,6 +61,13 @@ final class UnreadFileTests: XCTestCase {
         return result
     }
 
+    /// Not an expectation with a predicate: after all the other tests of the bundle it does not see the change.
+    private func waitUntilRead(_ doc: Document, line: UInt = #line) {
+        let end = Date().addingTimeInterval(10)
+        while doc.text != original, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(doc.text, original, line: line)
+    }
+
     func testCleanTabReadsInsteadOfSaving() throws {
         let doc = try unreadTab()
         XCTAssertEqual(save(doc), false)
@@ -90,7 +97,26 @@ final class UnreadFileTests: XCTestCase {
         XCTAssertEqual(wc.documents.map(\.text), [original, "набрано"])
         XCTAssertEqual(wc.documents.map(\.isDirty), [false, true])
         XCTAssertTrue(wc.documents[1].isUntitled)
+        XCTAssertTrue(wc.noticeBar.text.contains(wc.documents[1].displayName), wc.noticeBar.text)
         XCTAssertEqual(onDisk, original)
+    }
+
+    /// The new tab is as the user set up the old one.
+    func testMovedTextKeepsTheSettingsOfTheTab() throws {
+        let swift = support.appendingPathComponent("code.swift")
+        try FileManager.default.moveItem(at: file, to: swift)
+        file = swift
+        let doc = try unreadTab()
+        try type("набрано", in: doc)
+        (doc.encoding, doc.lineEnding, doc.indentOverride, doc.monospaced) = (.windows1251, .crlf, .spaces(2), false)
+        try access(true)
+        XCTAssertEqual(save(doc), false)
+        let kept = wc.documents[1]
+        XCTAssertEqual(kept.encoding, .windows1251)
+        XCTAssertEqual(kept.lineEnding, .crlf)
+        XCTAssertEqual(kept.indentOverride, .spaces(2))
+        XCTAssertFalse(kept.monospaced)
+        XCTAssertEqual(kept.language?.id, "swift")
     }
 
     func testSaveAllAndClosingKeepTheFile() throws {
@@ -133,8 +159,7 @@ final class UnreadFileTests: XCTestCase {
         let doc = try unreadTab()
         app.watch(doc)
         try access(true)
-        let read = expectation(for: NSPredicate { _, _ in doc.text == self.original }, evaluatedWith: nil)
-        wait(for: [read], timeout: 10)
+        waitUntilRead(doc)
         XCTAssertFalse(doc.isDirty)
     }
 
@@ -148,8 +173,7 @@ final class UnreadFileTests: XCTestCase {
         XCTAssertEqual(save(doc), false)
         XCTAssertNil(onDisk, "no empty file is created")
         try FileManager.default.moveItem(at: away, to: file)
-        let read = expectation(for: NSPredicate { _, _ in doc.text == self.original }, evaluatedWith: nil)
-        wait(for: [read], timeout: 10)
+        waitUntilRead(doc)
         XCTAssertFalse(doc.isDirty)
     }
 }
