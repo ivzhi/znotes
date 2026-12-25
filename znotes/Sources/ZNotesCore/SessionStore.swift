@@ -62,7 +62,7 @@ public struct TabState: Codable, Equatable, Sendable {
     public var filePath: String?
     public var untitledNumber: Int?
     public var isDirty: Bool
-    /// Contents live in `tabs/<id>.txt` (untitled or modified tabs). Clean file tabs are re-read from disk.
+    /// Contents live in `tabs/` (untitled or modified tabs). Clean file tabs are re-read from disk.
     public var hasContent: Bool
     public var encoding: TextEncoding
     public var hasBOM: Bool
@@ -80,12 +80,18 @@ public struct TabState: Codable, Equatable, Sendable {
     public var monospaced: Bool?
     /// Plugin state of this tab, keyed by plugin id (optional: older sessions have none).
     public var plugins: [String: TabPluginState]?
+    /// The user chose `lineEnding` for this tab; nil while it follows the file.
+    public var lineEndingChosen: Bool?
+    /// `selection` counts the text with its own line breaks; nil: the LF-normalized text.
+    public var rawOffsets: Bool?
 
     public init(id: UUID = UUID(), filePath: String? = nil, untitledNumber: Int? = nil, isDirty: Bool = false,
                 hasContent: Bool = false, encoding: TextEncoding = .utf8, hasBOM: Bool = false,
                 lineEnding: LineEnding = .lf, selection: [Int] = [0, 0], scrollY: Double = 0,
                 fingerprint: FileFingerprint? = nil, indent: IndentStyle? = nil, plugins: [String: TabPluginState]? = nil,
-                monospaced: Bool? = nil, language: String? = nil) {
+                monospaced: Bool? = nil, language: String? = nil, lineEndingChosen: Bool? = nil, rawOffsets: Bool? = nil) {
+        self.lineEndingChosen = lineEndingChosen
+        self.rawOffsets = rawOffsets
         self.language = language
         self.monospaced = monospaced
         self.indent = indent
@@ -179,26 +185,44 @@ public struct SessionSnapshot: Sendable {
 
 // MARK: - Store
 
-/// Session journal in `<root>/session/`: `session.json` plus `tabs/<uuid>.txt` (UTF-8) per unsaved tab.
+/// Session journal in `<root>/session/`: `session.json` plus one UTF-8 content file per unsaved tab.
+///
+/// The name of a content file tells what is in it, so it stays right whatever journal lies next to it:
+/// - `tabs/<uuid>.txt`: LF-normalized text, the line ending is `TabState.lineEnding`;
+/// - `tabs/<uuid>.text`: the text with its own line breaks. Written when `preservesLineEndings` is on,
+///   and then it wins over a `.txt` of the same tab.
 ///
 /// Write order keeps the store consistent at every instant:
 /// 1. changed content files (atomic each), 2. `session.json` (atomic), 3. removal of content files no tab uses.
 public final class SessionStore: @unchecked Sendable {
     public let directory: URL
     public var fullSync: Bool
+    /// Off: contents are LF-normalized `.txt` files. On: `.text` files, and `.txt` sessions are upgraded.
+    public let preservesLineEndings: Bool
     private let fm = FileManager.default
+    /// Called after every change on disk; tests throw from it to stop a write halfway.
+    var didChangeDisk: () throws -> Void = {}
 
     public var journalURL: URL { directory.appendingPathComponent("session.json") }
     public var tabsDirectory: URL { directory.appendingPathComponent("tabs", isDirectory: true) }
 
-    public init(directory: URL, fullSync: Bool = true) {
+    public init(directory: URL, fullSync: Bool = true, preservesLineEndings: Bool = false) {
         self.directory = directory
         self.fullSync = fullSync
+        self.preservesLineEndings = preservesLineEndings
     }
 
+    /// The content file this store writes.
     public func contentURL(for id: UUID) -> URL {
-        tabsDirectory.appendingPathComponent("\(id.uuidString).txt")
+        contentURL(for: id, extension: preservesLineEndings ? Self.rawExtension : Self.lfExtension)
     }
+
+    private func contentURL(for id: UUID, extension ext: String) -> URL {
+        tabsDirectory.appendingPathComponent("\(id.uuidString).\(ext)")
+    }
+
+    private static let lfExtension = "txt"
+    private static let rawExtension = "text"
 
     public func load() -> LoadedSession {
         var state = SessionState()
@@ -214,38 +238,106 @@ public final class SessionStore: @unchecked Sendable {
         }
         var contents: [UUID: String] = [:]
         var orphans: [UUID: String] = [:]
-        let referenced = Set(state.windows.flatMap { $0.tabs }.filter { $0.hasContent }.map { $0.id })
-        let files = (try? fm.contentsOfDirectory(at: tabsDirectory, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.pathExtension == "txt" {
-            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
-                  let data = try? Data(contentsOf: file) else { continue }
-            let text = String(decoding: data, as: UTF8.self)
-            if referenced.contains(id) { contents[id] = text } else { orphans[id] = text }
+        let tabs = Self.tabsByID(state)
+        for (id, text) in readContents(tabs: tabs) {
+            if tabs[id]?.hasContent == true { contents[id] = text } else { orphans[id] = text }
         }
+        if preservesLineEndings { moveSelections(in: &state, to: contents) }
         return LoadedSession(state: state, contents: contents, orphans: orphans, recoveredFromCorruption: corrupted)
+    }
+
+    private static func tabsByID(_ state: SessionState) -> [UUID: TabState] {
+        Dictionary(state.windows.flatMap { $0.tabs }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func readContents(tabs: [UUID: TabState]) -> [UUID: String] {
+        var result: [UUID: String] = [:]
+        let files = (try? fm.contentsOfDirectory(at: tabsDirectory, includingPropertiesForKeys: nil)) ?? []
+        // `.text` first: a `.txt` next to it is what the upgrade has not removed yet.
+        let extensions = preservesLineEndings ? [Self.rawExtension, Self.lfExtension] : [Self.lfExtension]
+        for ext in extensions {
+            for file in files where file.pathExtension == ext {
+                guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), result[id] == nil,
+                      let data = try? Data(contentsOf: file) else { continue }
+                var text = String(decoding: data, as: UTF8.self)
+                if preservesLineEndings, ext == Self.lfExtension { text = Self.upgraded(text, tabs[id]) }
+                result[id] = text
+            }
+        }
+        return result
+    }
+
+    /// The text of a `.txt` file with the line breaks that saving it would have written.
+    private static func upgraded(_ text: String, _ tab: TabState?) -> String {
+        // LF too: the editor of older versions could hold a CR (a plugin edit, dragged text), and saving removed it.
+        guard let ending = tab?.lineEnding else { return text }
+        return TextCodec.convertLineEndings(text, to: ending) ?? text // never cancelled
+    }
+
+    /// Selections of an older journal count LF-normalized text. Clean file tabs have no text here:
+    /// whoever reads the file moves their selections with `TextCodec.selection(_:fromLFTo:)`.
+    private func moveSelections(in state: inout SessionState, to contents: [UUID: String]) {
+        for w in state.windows.indices {
+            for t in state.windows[w].tabs.indices {
+                let tab = state.windows[w].tabs[t]
+                guard tab.rawOffsets != true, let text = contents[tab.id] else { continue }
+                state.windows[w].tabs[t].selection = TextCodec.selection(tab.selection, fromLFTo: text)
+                state.windows[w].tabs[t].rawOffsets = true
+            }
+        }
     }
 
     public func write(_ snapshot: SessionSnapshot) throws {
         try fm.createDirectory(at: tabsDirectory, withIntermediateDirectories: true)
         for (id, text) in snapshot.changedContents {
-            try AtomicFile.write(Data(text.utf8), to: contentURL(for: id), fullSync: fullSync, preservePermissions: false, followSymlinks: false)
+            try writeContent(text, for: id)
         }
+        if preservesLineEndings { try upgradeContents(snapshot) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try AtomicFile.write(try encoder.encode(snapshot.state), to: journalURL, fullSync: fullSync, preservePermissions: false, followSymlinks: false)
-        removeUnused(keeping: snapshot.liveContentIDs)
+        try didChangeDisk()
+        try removeUnused(keeping: snapshot.liveContentIDs)
     }
 
-    private func removeUnused(keeping live: Set<UUID>) {
+    private func writeContent(_ text: String, for id: UUID) throws {
+        try AtomicFile.write(Data(text.utf8), to: contentURL(for: id), fullSync: fullSync, preservePermissions: false, followSymlinks: false)
+        try didChangeDisk()
+    }
+
+    /// Unchanged tabs that still have only a `.txt` get their `.text` before the journal is replaced:
+    /// the `.txt` needs the line ending of the journal on disk, and the new one may name another.
+    private func upgradeContents(_ snapshot: SessionSnapshot) throws {
+        let pending = snapshot.liveContentIDs.filter {
+            !fm.fileExists(atPath: contentURL(for: $0).path)
+                && fm.fileExists(atPath: contentURL(for: $0, extension: Self.lfExtension).path)
+        }
+        guard !pending.isEmpty else { return }
+        let onDisk = (try? Data(contentsOf: journalURL)).flatMap { try? JSONDecoder().decode(SessionState.self, from: $0) }
+        // Without a readable journal the text stays as `load()` gave it out.
+        let tabs = Self.tabsByID(onDisk ?? SessionState())
+        for id in pending {
+            // An unreadable file stays where it is: it is removed only once there is a `.text`.
+            guard let data = try? Data(contentsOf: contentURL(for: id, extension: Self.lfExtension)) else { continue }
+            try writeContent(Self.upgraded(String(decoding: data, as: UTF8.self), tabs[id]), for: id)
+        }
+    }
+
+    private func removeUnused(keeping live: Set<UUID>) throws {
         let files = (try? fm.contentsOfDirectory(at: tabsDirectory, includingPropertiesForKeys: nil)) ?? []
         for file in files {
             if file.lastPathComponent.hasPrefix(".") && file.pathExtension == "tmp" {
                 try? fm.removeItem(at: file) // leftovers of an interrupted write
                 continue
             }
-            guard file.pathExtension == "txt",
+            let ext = file.pathExtension
+            guard ext == Self.lfExtension || (preservesLineEndings && ext == Self.rawExtension),
                   let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { continue }
-            if !live.contains(id) { try? fm.removeItem(at: file) }
+            let replaced = preservesLineEndings && ext == Self.lfExtension && fm.fileExists(atPath: contentURL(for: id).path)
+            if !live.contains(id) || replaced {
+                try? fm.removeItem(at: file)
+                try didChangeDisk()
+            }
         }
     }
 }

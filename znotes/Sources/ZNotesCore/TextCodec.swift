@@ -96,13 +96,13 @@ public enum LineEnding: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// File contents decoded for editing. `text` always uses LF internally.
+/// File contents decoded for editing. `text` uses LF unless it was decoded with `preservingLineEndings`.
 public struct DecodedText: Equatable, Sendable {
     public var text: String
     public var encoding: TextEncoding
     public var hasBOM: Bool
     public var lineEnding: LineEnding
-    /// The file mixed several line ending styles; saving normalizes to `lineEnding`.
+    /// The file mixed several line ending styles; saving LF-normalized text turns them all into `lineEnding`.
     public var mixedLineEndings: Bool
 
     public init(text: String, encoding: TextEncoding, hasBOM: Bool, lineEnding: LineEnding, mixedLineEndings: Bool = false) {
@@ -131,8 +131,10 @@ public enum TextCodec {
     // MARK: Decoding
 
     /// Decodes file bytes. With `forced == nil` the encoding is detected automatically.
+    /// With `preservingLineEndings` every LF, CR and CRLF of the file stays in the text as it is.
     public static func decode(_ data: Data, forced: TextEncoding? = nil, defaultEncoding: TextEncoding = .utf8,
-                              defaultLineEnding: LineEnding = .lf) throws -> DecodedText {
+                              defaultLineEnding: LineEnding = .lf,
+                              preservingLineEndings: Bool = false) throws -> DecodedText {
         let bytes = [UInt8](data)
         let encoding: TextEncoding
         var bomLength = 0
@@ -147,7 +149,7 @@ public enum TextCodec {
             throw TextCodecError.cannotDecode(encoding)
         }
         let (ending, mixed) = detectLineEnding(raw) ?? (defaultLineEnding, false)
-        return DecodedText(text: normalizeLineEndings(raw), encoding: encoding, hasBOM: bomLength > 0,
+        return DecodedText(text: preservingLineEndings ? raw : normalizeLineEndings(raw), encoding: encoding, hasBOM: bomLength > 0,
                            lineEnding: ending, mixedLineEndings: mixed)
     }
 
@@ -268,12 +270,80 @@ public enum TextCodec {
         return s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     }
 
+    // MARK: Line endings
+
+    /// Turns every LF, CR and CRLF of `text` into `ending`. Returns nil if `isCancelled` said so before the end;
+    /// it is asked before every `conversionStep` bytes and once after the last of them.
+    public static func convertLineEndings(_ text: String, to ending: LineEnding,
+                                          isCancelled: () -> Bool = { false }) -> String? {
+        var source = text
+        return source.withUTF8 { bytes -> String? in
+            let replacement = Array(ending.sequence.utf8)
+            var result: [UInt8] = []
+            result.reserveCapacity(bytes.count)
+            var i = 0, copied = 0
+            while i < bytes.count {
+                if isCancelled() { return nil }
+                let stop = min(bytes.count, i + conversionStep)
+                while i < stop {
+                    let byte = bytes[i]
+                    if byte != 0x0A && byte != 0x0D {
+                        i += 1
+                        continue
+                    }
+                    result.append(contentsOf: UnsafeBufferPointer(rebasing: bytes[copied..<i]))
+                    result.append(contentsOf: replacement)
+                    i += byte == 0x0D && i + 1 < bytes.count && bytes[i + 1] == 0x0A ? 2 : 1
+                    copied = i
+                }
+            }
+            result.append(contentsOf: UnsafeBufferPointer(rebasing: bytes[copied...]))
+            if isCancelled() { return nil }
+            return String(decoding: result, as: UTF8.self)
+        }
+    }
+
+    static let conversionStep = 64 * 1024
+
+    /// Where a selection made in the LF-normalized form of `text` is in `text` itself: there a CRLF takes two
+    /// UTF-16 units instead of one. `selection` is `[location, length]`; anything else is returned as it is.
+    public static func selection(_ selection: [Int], fromLFTo text: String) -> [Int] {
+        guard selection.count == 2, selection[0] >= 0, selection[1] >= 0, text.utf8.contains(0x0D) else { return selection }
+        // Positions past the end of the text stay past it by the same amount.
+        let start = min(selection[0], Int.max / 4)
+        let end = start + min(selection[1], Int.max / 4)
+        var startShift: Int?
+        var offset = 0, pairs = 0
+        var afterCR = false
+        for unit in text.utf16 {
+            if afterCR && unit == 0x0A {
+                // The LF of a pair has no place of its own in the normalized text.
+                pairs += 1
+                afterCR = false
+                continue
+            }
+            if offset == start { startShift = pairs }
+            if offset == end { break }
+            offset += 1
+            afterCR = unit == 0x0D
+        }
+        let newStart = start + (startShift ?? pairs)
+        return [newStart, end + pairs - newStart]
+    }
+
     // MARK: Encoding
 
-    /// Encodes LF-normalized text into file bytes.
-    public static func encode(_ text: String, encoding: TextEncoding, hasBOM: Bool, lineEnding: LineEnding) throws -> Data {
-        let normalized = normalizeLineEndings(text)
-        let withEndings = lineEnding == .lf ? normalized : normalized.replacingOccurrences(of: "\n", with: lineEnding.sequence)
+    /// Encodes text into file bytes. LF-normalized text gets `lineEnding`; with `preservingLineEndings`
+    /// the breaks of the text are written as they are and `lineEnding` is not used.
+    public static func encode(_ text: String, encoding: TextEncoding, hasBOM: Bool, lineEnding: LineEnding,
+                              preservingLineEndings: Bool = false) throws -> Data {
+        let withEndings: String
+        if preservingLineEndings {
+            withEndings = text
+        } else {
+            let normalized = normalizeLineEndings(text)
+            withEndings = lineEnding == .lf ? normalized : normalized.replacingOccurrences(of: "\n", with: lineEnding.sequence)
+        }
         guard let body = encodePayload(withEndings, as: encoding) else {
             throw TextCodecError.cannotEncode(encoding)
         }

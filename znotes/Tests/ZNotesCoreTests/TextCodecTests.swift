@@ -146,3 +146,87 @@ final class TextCodecTests: XCTestCase {
         }
     }
 }
+
+/// Line endings kept as they are: what the app will use when it stops normalizing them.
+final class LineEndingCodecTests: XCTestCase {
+    private let samples = ["a\nb\n", "a\rb\r", "a\r\nb\r\n", "a\r\nb\nc\rd", "\r\r\n\n\r", "без переводов", ""]
+
+    func testPreservingDecodeAndEncodeKeepEveryByte() throws {
+        for text in samples {
+            for encoding in [TextEncoding.utf8, .utf16LE, .utf16BE, .windows1251] {
+                let data = try TextCodec.encode(text, encoding: encoding, hasBOM: false, lineEnding: .lf,
+                                                preservingLineEndings: true)
+                let decoded = try TextCodec.decode(data, forced: encoding, preservingLineEndings: true)
+                XCTAssertEqual(Array(decoded.text.utf16), Array(text.utf16), "\(encoding) \(Array(text.utf8))")
+                for ending in LineEnding.allCases {
+                    XCTAssertEqual(try TextCodec.encode(decoded.text, encoding: encoding, hasBOM: false,
+                                                        lineEnding: ending, preservingLineEndings: true), data)
+                }
+            }
+        }
+        let mixed = Data("\u{FEFF}a\r\nb\nc\rd".utf8)
+        let decoded = try TextCodec.decode(mixed, preservingLineEndings: true)
+        XCTAssertTrue(decoded.mixedLineEndings)
+        XCTAssertEqual(try TextCodec.encode(decoded.text, encoding: .utf8, hasBOM: true, lineEnding: .lf,
+                                            preservingLineEndings: true), mixed)
+    }
+
+    func testNormalizingIsStillTheDefault() throws {
+        let decoded = try TextCodec.decode(Data("a\r\nb\nc\rd".utf8))
+        XCTAssertEqual(decoded.text, "a\nb\nc\nd")
+        XCTAssertEqual(try TextCodec.encode("a\r\nb\nc", encoding: .utf8, hasBOM: false, lineEnding: .cr),
+                       Data("a\rb\rc".utf8))
+    }
+
+    func testConversionMakesEveryBreakTheSame() {
+        for text in samples {
+            for ending in LineEnding.allCases {
+                let expected = TextCodec.normalizeLineEndings(text).replacingOccurrences(of: "\n", with: ending.sequence)
+                XCTAssertEqual(TextCodec.convertLineEndings(text, to: ending).map { Array($0.utf8) }, Array(expected.utf8),
+                               "\(ending) \(Array(text.utf8))")
+            }
+        }
+        // A pair on the border of two steps stays one break.
+        for shift in -2...1 {
+            let head = String(repeating: "x", count: TextCodec.conversionStep + shift)
+            XCTAssertEqual(TextCodec.convertLineEndings(head + "\r\ny", to: .lf), head + "\ny", "\(shift)")
+        }
+    }
+
+    func testConversionOf50MBCanBeCancelled() {
+        let text = String(repeating: "строка\r\nline\nlast\r", count: 50 * 1024 * 1024 / 24)
+        let size = text.utf8.count
+        XCTAssertGreaterThan(size, 49 * 1024 * 1024)
+        var asked = 0
+        XCTAssertNil(TextCodec.convertLineEndings(text, to: .lf) { asked += 1; return asked == 3 })
+        XCTAssertEqual(asked, 3, "nothing is done after the answer")
+        XCTAssertEqual(text.utf8.count, size)
+        XCTAssertTrue(text.hasPrefix("строка\r\nline\nlast\r"), "the source text is untouched")
+
+        asked = 0
+        XCTAssertNotNil(TextCodec.convertLineEndings(text, to: .lf) { asked += 1; return false })
+        XCTAssertGreaterThan(asked, size / TextCodec.conversionStep, "it asks all the way through")
+        let last = asked
+        asked = 0
+        XCTAssertNil(TextCodec.convertLineEndings(text, to: .lf) { asked += 1; return asked == last },
+                     "even the last question cancels")
+    }
+
+    func testSelectionMovesFromNormalizedText() {
+        let text = "a\r\nbb\nc\r\r\nd🙂\r\n"
+        let normalized = TextCodec.normalizeLineEndings(text) as NSString
+        for location in 0...normalized.length {
+            for length in 0...(normalized.length - location) {
+                let moved = TextCodec.selection([location, length], fromLFTo: text)
+                let part = (text as NSString).substring(with: NSRange(location: moved[0], length: moved[1]))
+                let before = normalized.substring(with: NSRange(location: location, length: length))
+                XCTAssertEqual(TextCodec.normalizeLineEndings(part), before, "\(location) \(length)")
+            }
+        }
+        XCTAssertEqual(TextCodec.selection([2, 2], fromLFTo: "a\r\nbb"), [3, 2])
+        XCTAssertEqual(TextCodec.selection([9, 1], fromLFTo: "a\r\nb"), [10, 1])
+        XCTAssertEqual(TextCodec.selection([], fromLFTo: text), [])
+        XCTAssertEqual(TextCodec.selection([-1, 0], fromLFTo: text), [-1, 0])
+        XCTAssertNoThrow(TextCodec.selection([Int.max, Int.max], fromLFTo: text))
+    }
+}
