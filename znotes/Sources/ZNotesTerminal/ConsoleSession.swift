@@ -57,17 +57,24 @@ class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
             onFilesRejected?()
             return false
         }
-        window?.makeFirstResponder(self) // so that the next ↩ reaches the terminal
+        // So that the next ↩ reaches the terminal, also after a drag from another program, which is still the active one.
+        window?.makeFirstResponder(self)
+        window?.makeKey()
+        NSApp.activate(ignoringOtherApps: true)
         insert(text)
         return true
     }
 
     private func dropOperation(_ sender: NSDraggingInfo) -> NSDragOperation {
-        acceptsFiles() && sender.draggingSourceOperationMask.contains(.copy) && !droppedFiles(sender).isEmpty ? .copy : []
+        // Asked again and again while the files hover: only whether there are any, reading thousands of them takes long.
+        acceptsFiles() && sender.draggingSourceOperationMask.contains(.copy)
+            && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: Self.fileURLsOnly) ? .copy : []
     }
 
+    private static let fileURLsOnly: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+
     private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
-        sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLsOnly) as? [URL] ?? []
     }
 
     /// Called on the main thread when the selection appears, changes or disappears.

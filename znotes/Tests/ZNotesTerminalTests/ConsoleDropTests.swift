@@ -77,6 +77,20 @@ final class ConsoleDropTests: XCTestCase {
         XCTAssertEqual(view.text, "\(folder.path)/a.txt \(folder.path)/my\\ folder")
     }
 
+    func testDropMovesTheKeyboardFocusToTheTerminal() throws {
+        let view = recordingView()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let other = NSTextView(frame: NSRect(x: 0, y: 200, width: 600, height: 100))
+        window.contentView?.addSubview(view)
+        window.contentView?.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(other))
+        XCTAssertTrue(view.performDragOperation(Drag([try file("a")])))
+        XCTAssertTrue(window.firstResponder === view)
+    }
+
     func testDropIsABracketedPasteWhenTheProgramAskedForIt() throws {
         let view = recordingView()
         view.feed(text: "\u{1b}[?2004h")
