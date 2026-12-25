@@ -20,8 +20,8 @@ python3 -B scripts/test_bench_actions.py --quiet
 RELEASE_BUILD=.build/ci-release
 logs=$(mktemp -d)
 rust() { scripts/sdk.sh && scripts/markdown.sh; }
-debug() { swift build --arch arm64 && swift build --arch arm64 --build-tests; }
-release() { swift build -c release --arch arm64 --product znotes --scratch-path "$RELEASE_BUILD"; }
+debug() { swift build --arch "$ARCH" && swift build --arch "$ARCH" --build-tests; }
+release() { swift build -c release --arch "$ARCH" --product znotes --scratch-path "$RELEASE_BUILD"; }
 rust >"$logs/rust" 2>&1 & rust_pid=$!
 debug >"$logs/debug" 2>&1 & debug_pid=$!
 release >"$logs/release" 2>&1 & release_pid=$!
@@ -39,7 +39,7 @@ if [ -n "$failed" ]; then echo "ci.sh: build failed:$failed" >&2; exit 1; fi
 # The names of the repeated tests are the last lines of the output and go to the GitHub summary.
 report=$(mktemp)
 trap 'cat "$report"; rm -f "$report"' EXIT
-ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 python3 -B scripts/retry_tests.py "$report" swift test --arch arm64
+ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 python3 -B scripts/retry_tests.py "$report" swift test --arch "$ARCH"
 SCRATCH_PATH="$RELEASE_BUILD" scripts/bundle.sh release
 plutil -lint build/znotes.app/Contents/Info.plist
 test "$(plutil -extract CFBundleIconFile raw build/znotes.app/Contents/Info.plist)" = AppIcon

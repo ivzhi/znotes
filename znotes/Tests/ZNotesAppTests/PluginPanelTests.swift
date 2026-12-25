@@ -13,7 +13,7 @@ final class PluginPanelTests: XCTestCase {
         let lib = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-panel-fixture-\(UUID().uuidString).dylib")
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        cc.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1", "-DFIX_PANELS",
+        cc.arguments = ["clang", "-dynamiclib", "-O1", "-DFIX_PANELS",
                         "-I", pkg.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
                         pkg.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path, "-o", lib.path]
         try! cc.run()

@@ -9,14 +9,16 @@ CONFIG="${1:-release}"
 # First: without cargo it stops here, not after the long build.
 plugins/markdown/build.sh
 SCRATCH="${SCRATCH_PATH:-.build}"
-swift build -c "$CONFIG" --arch arm64 --product znotes --scratch-path "$SCRATCH"
-BIN="$(swift build -c "$CONFIG" --arch arm64 --scratch-path "$SCRATCH" --show-bin-path)/znotes"
+swift build -c "$CONFIG" --arch "$ARCH" --product znotes --scratch-path "$SCRATCH"
+BIN="$(swift build -c "$CONFIG" --arch "$ARCH" --scratch-path "$SCRATCH" --show-bin-path)/znotes"
 
 APP=build/znotes.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
 cp "$BIN" "$APP/Contents/MacOS/znotes"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+# CI on Intel checks an app of its own architecture (scripts/env.sh).
+if [ "$ARCH" != arm64 ]; then plutil -replace LSArchitecturePriority -json "[\"$ARCH\"]" "$APP/Contents/Info.plist"; fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Texts of Info.plist that macOS shows itself, such as why znotes asks for access to a folder.
 cp -R Resources/*.lproj "$APP/Contents/Resources/"

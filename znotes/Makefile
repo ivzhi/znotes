@@ -27,13 +27,13 @@ BINDIR ?= /usr/local/bin
 .PHONY: build test l10n l10n-check app run measure bench-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check ci clean
 
 build:
-	@$(ENV) swift build --arch arm64
+	@$(ENV) swift build --arch $$ARCH
 
 test: l10n-check build
 	@python3 -B scripts/test_command.py --quiet
 	@python3 -B scripts/test_retry_tests.py --quiet
 	@python3 -B scripts/test_bench_actions.py --quiet
-	@$(ENV) swift test --arch arm64
+	@$(ENV) swift test --arch $$ARCH
 
 l10n:
 	@python3 -B scripts/l10n.py template

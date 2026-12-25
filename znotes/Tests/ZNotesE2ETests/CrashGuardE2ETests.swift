@@ -36,7 +36,7 @@ final class CrashGuardE2ETests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        p.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1",
+        p.arguments = ["clang", "-dynamiclib", "-O1",
                        "-I", packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
                        packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
                        "-o", folder.appendingPathComponent("libfixture.dylib").path, "-DFIX_SHORTCUT=\"\""] + defines
@@ -137,6 +137,16 @@ final class CrashGuardE2ETests: XCTestCase {
     // Criterion 13: a thread the plugin created
     func testSegfaultOnPluginThreadDisablesOnlyThatPlugin() throws {
         try crashB(with: "crash-thread")
+    }
+
+    // The crash is outside the plugin's code; the frames of the thread lead to it.
+    func testAbortOnPluginThreadDisablesOnlyThatPlugin() throws {
+        try crashB(with: "crash-thread-abort")
+    }
+
+    // No frame leads to the plugin: only the return address of the bad call (LR, on Intel the top of the stack).
+    func testCallToABadAddressOnPluginThreadDisablesOnlyThatPlugin() throws {
+        try crashB(with: "crash-thread-jump")
     }
 
     // Criterion 13: a post_to_main callback

@@ -18,7 +18,7 @@
  * Commands: upper (uppercase every selection range, one undo step), panic, fail (ZN_ERR_PLUGIN), weird (unknown
  * code), marker, post (post_to_main), nested (apply_edits inside a command, records event order), report.
  * Crash commands (CrashGuard E2E): crash-abort (abort() in the command, main thread), crash-thread (segfault on a
- * thread the plugin created), crash-post (abort() in a post_to_main callback), crash-timer (segfault in a
+ * thread the plugin created), crash-thread-abort (abort() there), crash-thread-jump (a call to a bad address there), crash-post (abort() in a post_to_main callback), crash-timer (segfault in a
  * CFRunLoopTimer the run loop fires, no host call around it), crash-host (asks the host to crash inside log()),
  * spin (a plugin thread that keeps running until the process exits). Bad pointers handed to the host (the host
  * crashes reading or writing the plugin's memory): crash-edits (ZnEdit.text), crash-out (active_doc out-pointer),
@@ -88,6 +88,13 @@ __attribute__((noinline)) static void crash_segv(void) {
     *p = 42;
 }
 static void *crash_thread(void *arg) { (void)arg; usleep(100 * 1000); crash_segv(); return NULL; }
+static void *abort_thread(void *arg) { (void)arg; usleep(100 * 1000); abort(); }
+static void *jump_thread(void *arg) {
+    (void)arg;
+    usleep(100 * 1000);
+    int (*volatile bad)(void) = (int (*)(void))fixture_crash_address;
+    return (void *)(intptr_t)(bad() + 1); /* not a tail call: the return address stays in the plugin */
+}
 static void *spin_thread(void *arg) { (void)arg; for (;;) usleep(10 * 1000); return NULL; }
 static void on_post_abort(void *data) { (void)data; abort(); }
 
@@ -185,7 +192,7 @@ static ZnStatus register_all(void) {
     d.id = S("upper"); d.title_ru = S("В верхний регистр"); d.title_en = S("Uppercase"); d.shortcut = S(FIX_SHORTCUT);
     host->register_command(self_handle, &d);
     const char *others[] = { "panic", "fail", "weird", "marker", "post", "nested", "report",
-                             "crash-abort", "crash-thread", "crash-post", "crash-timer", "crash-host", "spin",
+                             "crash-abort", "crash-thread", "crash-thread-abort", "crash-thread-jump", "crash-post", "crash-timer", "crash-host", "spin",
                              "crash-edits", "crash-out", "crash-docinfo", "crash-timer-log", "crash-panel",
                              "panel-side-right", "panel-side-left", "panel-split-right", "panel-split-left",
                              "panel-show-side", "panel-show-split", "panel-hide" };
@@ -301,9 +308,11 @@ static ZnStatus fx_command(void *ctx, ZnStr id, ZnDoc doc) {
     if (!strcmp(name, "report")) { host->report_error(self_handle, S("reported by fixture")); return ZN_OK; }
     if (!strcmp(name, "marker")) return host->doc_state_set(self_handle, doc, S(FIX_MARKER));
     if (!strcmp(name, "crash-abort")) abort();
-    if (!strcmp(name, "crash-thread") || !strcmp(name, "spin")) {
+    if (!strncmp(name, "crash-thread", 12) || !strcmp(name, "spin")) {
+        void *(*body)(void *) = !strcmp(name, "crash-thread") ? crash_thread : !strcmp(name, "crash-thread-abort") ? abort_thread
+            : !strcmp(name, "crash-thread-jump") ? jump_thread : spin_thread;
         pthread_t t;
-        if (pthread_create(&t, NULL, name[0] == 'c' ? crash_thread : spin_thread, NULL) != 0) return ZN_ERR_UNSUPPORTED;
+        if (pthread_create(&t, NULL, body, NULL) != 0) return ZN_ERR_UNSUPPORTED;
         pthread_detach(t);
         return ZN_OK;
     }

@@ -20,7 +20,7 @@ fn c_layout() -> HashMap<String, usize> {
     .unwrap();
     let exe = dir.join("layout_main");
     let st = Command::new("xcrun")
-        .args(["clang", "-arch", "arm64", "-I"])
+        .args(["clang", "-I"])
         .arg(abi.join("include"))
         .arg(abi.join("abi.c"))
         .arg(&main)
