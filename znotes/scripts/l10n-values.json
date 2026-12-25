@@ -71,6 +71,14 @@
     "Files deleted or renamed: {0}.": [
       "names of files, separated by commas"
     ],
+    "Files: {0} of {1}": [
+      "number of the page",
+      "how many pages"
+    ],
+    "Folders: {0} of {1}": [
+      "number of the page",
+      "how many pages"
+    ],
     "Font “{0}” was not found; the system font is used.": [
       "name of the font"
     ],
@@ -333,6 +341,10 @@
     ],
     "“{0}” changed on disk.": [
       "name of the document"
+    ],
+    "“{0}” is a large file: {1}. Open it?": [
+      "name of the file",
+      "its size, such as “120 MB”"
     ],
     "“{0}” is not a language code (e.g. de or pt-BR).": [
       "language from plugin.json"

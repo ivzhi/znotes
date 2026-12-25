@@ -275,8 +275,10 @@ impl App {
                 self.host.log(LogLevel::Warn, &format!("the last mode is not saved: {e}"));
             }
         }
-        if self.tabs[&key].mode == Some(mode) {
-            return Ok(());
+        let tab = &self.tabs[&key];
+        if tab.mode == Some(mode) {
+            // In a narrow window the panel may be off the screen for lack of room: the click brings it back.
+            return if mode == Mode::Split { tab.panel.set_visible(true) } else { Ok(()) };
         }
         self.set_mode(key, mode)
     }
