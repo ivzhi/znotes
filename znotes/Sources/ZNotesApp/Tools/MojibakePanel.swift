@@ -110,10 +110,9 @@ final class MojibakeSession {
         var selection = [NSRange]()
         var shift = 0
         for (piece, text) in zip(pieces, repaired) {
-            let replacement = TextCodec.normalizeLineEndings(text)
-            edits.append(TextEdit(piece.range, replacement))
-            selection.append(NSRange(location: piece.range.location + shift, length: replacement.utf16.count))
-            shift += replacement.utf16.count - piece.range.length
+            edits.append(TextEdit(piece.range, text))
+            selection.append(NSRange(location: piece.range.location + shift, length: text.utf16.count))
+            shift += text.utf16.count - piece.range.length
         }
         view.setBlock(nil)
         view.apply(edits, selection: selection, actionName: L("Исправить кодировку", "Fix Encoding"))

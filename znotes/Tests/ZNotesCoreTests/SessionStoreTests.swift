@@ -323,7 +323,7 @@ final class LineEndingSessionTests: XCTestCase {
         }
     }
 
-    /// The app does not turn the new format on yet: files and journal are what they were.
+    /// The format of the versions before `.text`: tests play such a version with it.
     func testSwitchedOffStoreWritesTheOldFormat() throws {
         let tab = TabState(untitledNumber: 1, hasContent: true, lineEnding: .crlf)
         let old = SessionStore(directory: dir, fullSync: false)
@@ -459,5 +459,101 @@ final class LineEndingSessionTests: XCTestCase {
         XCTAssertEqual(steps, 5, "two contents, journal, two removals")
         XCTAssertEqual(seen.first, ["text", "txt", "txt"])
         XCTAssertEqual(seen.last, ["text", "text"])
+    }
+
+    private func age(_ store: SessionStore, _ id: UUID, by seconds: TimeInterval) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -seconds)],
+                                              ofItemAtPath: store.contentURL(for: id).path)
+    }
+
+    /// New version, the older one (typed in the same tab), the new one again.
+    func testTextTypedInTheOlderVersionIsKept() throws {
+        var tab = TabState(filePath: "/tmp/a", isDirty: true, hasContent: true, lineEnding: .crlf, rawOffsets: true)
+        try store().write(snapshot([tab], changed: [tab.id: mixed]))
+        try age(store(), tab.id, by: 60)
+        tab.rawOffsets = nil
+        tab.selection = [2, 1]
+        try store(false).write(snapshot([tab], changed: [tab.id: "a\nb"]))
+
+        let loaded = store().load()
+        XCTAssertEqual(bytes(loaded.contents[tab.id]), bytes("a\r\nb"))
+        XCTAssertEqual(loaded.state.windows[0].tabs[0].selection, [3, 1])
+        XCTAssertEqual(loaded.orphans.values.map { bytes($0) }, [bytes(mixed)])
+        let other = try XCTUnwrap(loaded.orphans.keys.first)
+        XCTAssertNotEqual(other, tab.id)
+
+        // Killed before the first write, and after it.
+        XCTAssertEqual(store().load().orphans, loaded.orphans)
+        let extra = TabState(id: other, untitledNumber: 1, hasContent: true, rawOffsets: true)
+        try store().write(snapshot(loaded.state.windows[0].tabs + [extra]))
+        let again = store().load()
+        XCTAssertEqual(again.contents, [tab.id: "a\r\nb", other: mixed])
+        XCTAssertEqual(again.orphans, [:])
+    }
+
+    /// The older version was killed after its `.txt`, before its journal: the tab still belongs to `.text`.
+    func testOlderVersionKilledBeforeItsJournal() throws {
+        let tab = TabState(untitledNumber: 1, hasContent: true, lineEnding: .crlf, rawOffsets: true)
+        try store().write(snapshot([tab], changed: [tab.id: mixed]))
+        try age(store(), tab.id, by: 60)
+        try AtomicFile.write(Data("a\nb".utf8), to: store(false).contentURL(for: tab.id), fullSync: false)
+        let loaded = store().load()
+        XCTAssertEqual(loaded.contents, [tab.id: mixed])
+        XCTAssertEqual(loaded.orphans.values.map { bytes($0) }, [bytes("a\r\nb")])
+        XCTAssertNil(loaded.orphans[tab.id])
+    }
+
+    /// The older version re-read the file and made the tab clean: the unsaved text must not take the id of that tab.
+    func testUnsavedTextOfACleanTabGetsItsOwnID() throws {
+        var tab = TabState(filePath: "/tmp/a", isDirty: true, hasContent: true, rawOffsets: true)
+        try store().write(snapshot([tab], changed: [tab.id: mixed]))
+        tab.isDirty = false
+        tab.hasContent = false
+        tab.rawOffsets = nil
+        try store(false).write(SessionSnapshot(state: SessionState(windows: [WindowState(tabs: [tab])]),
+                                               changedContents: [:], liveContentIDs: []))
+        let loaded = store().load()
+        XCTAssertEqual(loaded.contents, [:])
+        XCTAssertEqual(loaded.orphans.values.map { bytes($0) }, [bytes(mixed)])
+        XCTAssertNil(loaded.orphans[tab.id])
+        XCTAssertEqual(store().load().orphans, loaded.orphans)
+    }
+
+    /// Every state after new → old → new: whatever is killed while the texts are separated, both texts come back once.
+    func testInterruptedSeparationKeepsBothTextsOnce() throws {
+        let tab = TabState(untitledNumber: 1, hasContent: true, lineEnding: .crlf)
+        for journal in [true, false] {
+            for step in 0..<3 {
+                try? FileManager.default.removeItem(at: dir)
+                var new = tab
+                new.rawOffsets = true
+                try store().write(snapshot([new], changed: [tab.id: mixed]))
+                try age(store(), tab.id, by: 60)
+                if journal {
+                    try store(false).write(snapshot([tab], changed: [tab.id: "a\nb"]))
+                } else {
+                    try AtomicFile.write(Data("a\nb".utf8), to: store(false).contentURL(for: tab.id), fullSync: false)
+                }
+                let (own, other) = journal ? ("a\r\nb", mixed) : (mixed, "a\r\nb")
+                let killed = store()
+                var done = 0
+                killed.didChangeDisk = {
+                    done += 1
+                    if done > step { throw Interrupted() }
+                }
+                let cut = killed.load()
+                XCTAssertEqual(bytes(cut.contents[tab.id]), bytes(own), "the running app has it even when the disk is full")
+                XCTAssertEqual(cut.orphans.values.map { bytes($0) }, [bytes(other)])
+                XCTAssertEqual(cut.unwritten.isEmpty, step == 2, "step \(step)")
+
+                for start in 1...3 {
+                    let loaded = store().load(), note = "journal \(journal), step \(step), start \(start)"
+                    XCTAssertEqual(bytes(loaded.contents[tab.id]), bytes(own), note)
+                    XCTAssertEqual(loaded.orphans.values.map { bytes($0) }, [bytes(other)], note)
+                    XCTAssertNil(loaded.orphans[tab.id], note)
+                    XCTAssertEqual(loaded.unwritten, [], note)
+                }
+            }
+        }
     }
 }

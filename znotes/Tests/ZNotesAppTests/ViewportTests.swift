@@ -186,7 +186,7 @@ final class ViewportTests: XCTestCase {
     func testHiddenTabKeepsPendingSettingsWhenItsOwnChange() {
         let changes: [(String, (Document) -> Void)] = [
             ("indent", { $0.indentOverride = .tabs }), ("language", { $0.languageOverride = .language("sql") }),
-            ("font kind", { $0.monospaced = false }), ("line ending", { $0.lineEnding = .crlf }),
+            ("font kind", { $0.monospaced = false }), ("line ending", { $0.chooseLineEnding(.crlf) }),
         ]
         for (name, change) in changes {
             let hidden = add("select 1\nsecond\nthird"), doc = wc.activeDocument!, index = wc.activeIndex

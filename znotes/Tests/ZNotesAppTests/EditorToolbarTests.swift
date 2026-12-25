@@ -233,14 +233,14 @@ final class EditorToolbarTests: XCTestCase {
         pass()
         for (b, m) in zip(buttons, menus) { XCTAssertTrue(b.menu === m, b.title) }
         let doc = wc.activeDocument!
-        doc.lineEnding = .crlf
+        doc.chooseLineEnding(.crlf)
         doc.indentOverride = .tabs
         doc.editor!.refreshIndent()
         wc.scheduleStatusUpdate()
         pass()
         XCTAssertEqual(wc.statusBar.lineEndingButton.title, LineEnding.crlf.displayName)
         XCTAssertEqual(wc.statusBar.indentButton.title, IndentStyle.tabs.statusTitle)
-        XCTAssertEqual(wc.statusBar.lineEndingButton.itemTitles.dropFirst(), LineEnding.allCases.map(\.displayName)[...])
+        XCTAssertEqual(wc.statusBar.lineEndingButton.itemTitles.dropFirst(), (LineEnding.allCases.map(\.displayName) + [""] + LineEnding.allCases.map(MenuBuilder.convertLineEndingsTitle))[...])
     }
 
     func testPasteNeedsTextOnTheClipboard() {

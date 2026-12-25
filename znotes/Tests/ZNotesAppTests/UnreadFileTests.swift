@@ -108,12 +108,14 @@ final class UnreadFileTests: XCTestCase {
         file = swift
         let doc = try unreadTab()
         try type("набрано", in: doc)
-        (doc.encoding, doc.lineEnding, doc.indentOverride, doc.monospaced) = (.windows1251, .crlf, .spaces(2), false)
+        (doc.encoding, doc.indentOverride, doc.monospaced) = (.windows1251, .spaces(2), false)
+        doc.chooseLineEnding(.crlf)
         try access(true)
         XCTAssertEqual(save(doc), false)
         let kept = wc.documents[1]
         XCTAssertEqual(kept.encoding, .windows1251)
         XCTAssertEqual(kept.lineEnding, .crlf)
+        XCTAssertTrue(kept.lineEndingChosen)
         XCTAssertEqual(kept.indentOverride, .spaces(2))
         XCTAssertFalse(kept.monospaced)
         XCTAssertEqual(kept.language?.id, "swift")
@@ -129,11 +131,11 @@ final class UnreadFileTests: XCTestCase {
         XCTAssertEqual(onDisk, original)
     }
 
-    /// Menu commands that only mark the tab as changed.
+    /// The encoding only marks the tab as changed; the line ending is for new lines and does not even do that.
     func testEncodingAndLineEndingOfAnUnreadTab() throws {
         let doc = try unreadTab()
         doc.encoding = .utf16LE
-        doc.lineEnding = .crlf
+        doc.chooseLineEnding(.crlf)
         doc.isDirty = true
         try access(true)
         XCTAssertEqual(save(doc), true)

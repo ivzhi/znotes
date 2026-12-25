@@ -39,6 +39,19 @@ final class TextCommandTests: XCTestCase {
         }
     }
 
+    /// The bytes of the text are encoded, with the breaks it has.
+    @MainActor
+    func testEncodedLineEndings() async {
+        for (transform, result) in [(TextTransform.encodeBase64, "YQ0KYg=="), (.encodeURL, "a%0D%0Ab")] {
+            await withEditor("a\r\nb") { document, view in
+                await view.transformSelection(transform, runner: TextCommandRunner(document: document)).value
+                XCTAssertEqual(view.string, result)
+                document.undoManager.undo()
+                XCTAssertEqual(view.string.debugDescription, "a\r\nb".debugDescription)
+            }
+        }
+    }
+
     @MainActor
     func testDecodedLineEndings() async {
         for (transform, input) in [
@@ -48,7 +61,7 @@ final class TextCommandTests: XCTestCase {
         ] {
             await withEditor(input) { document, view in
                 await view.transformSelection(transform, runner: TextCommandRunner(document: document)).value
-                XCTAssertEqual(view.string, "a\nb\nc")
+                XCTAssertEqual(view.string, "a\r\nb\rc", "decoded text keeps its breaks")
                 XCTAssertEqual(view.lineIndex.lineCount, 3)
                 document.undoManager.undo()
                 XCTAssertEqual(view.string, input)

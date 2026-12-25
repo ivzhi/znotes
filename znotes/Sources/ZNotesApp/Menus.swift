@@ -25,6 +25,7 @@ import ZNotesCore
     @objc optional func resetZoom(_ sender: Any?)
     @objc optional func goToLine(_ sender: Any?)
     @objc optional func setLineEnding(_ sender: Any?)
+    @objc optional func convertLineEndings(_ sender: Any?)
     @objc optional func reinterpretEncoding(_ sender: Any?)
     @objc optional func convertEncoding(_ sender: Any?)
     @objc optional func toggleBOM(_ sender: Any?)
@@ -133,6 +134,8 @@ enum MenuBuilder {
         m.addItem(item(L("Метка BOM", "Byte Order Mark"), "toggleBOM:"))
         m.addItem(submenu(L("Переводы строк", "Line Endings"), LineEnding.allCases.enumerated().map { i, e in
             item("\(e.displayName)", "setLineEnding:", tag: i)
+        } + [.separator()] + LineEnding.allCases.enumerated().map { i, e in
+            item(convertLineEndingsTitle(e), "convertLineEndings:", tag: i)
         }))
         m.addItem(.separator())
         m.addItem(item(L("Показать в Finder", "Reveal in Finder"), "showInFinder:", "r", [.command, .shift]))
@@ -143,6 +146,11 @@ enum MenuBuilder {
         m.addItem(item(L("Закрыть окно", "Close Window"), "closeWindow:", "w", [.command, .shift]))
         m.addItem(item(L("Выход", "Quit", context: "menu"), "terminate:", "q"))
         return m
+    }
+
+    /// In the menu and in the status bar, under the choice of the kind for new lines.
+    static func convertLineEndingsTitle(_ e: LineEnding) -> String {
+        L("Привести весь файл к \(e.displayName)", "Convert Whole File to \(e.displayName)")
     }
 
     static func encodingMenu(title: String, action: String) -> NSMenuItem {
