@@ -178,6 +178,45 @@ final class TextWidthTests: XCTestCase {
         XCTAssertEqual(e.scrollView.contentView.bounds.minY, 0)
     }
 
+    /// At the end of the file a wider text has fewer rows: the old top row cannot stay, and nothing empty is shown below.
+    func testNothingEmptyBelowTheEndOfTheFile() {
+        func paragraphs(_ count: Int) -> String {
+            (0..<count).map { "paragraph \($0) " + String(repeating: "some words ", count: 40) }.joined(separator: "\n")
+        }
+        func toTheEnd(_ e: EditorController) {
+            for _ in 0..<3 {
+                e.scroll(toY: max(0, e.textView.frame.height - e.scrollView.contentView.bounds.height))
+                settle()
+            }
+        }
+        func checkEnd(_ e: EditorController, _ what: String) {
+            for wait in [0, 0.03, 0.2] {
+                settle(wait)
+                let clip = e.scrollView.contentView
+                XCTAssertLessThanOrEqual(clip.bounds.maxY, max(e.textView.frame.maxY + clip.contentInsets.bottom, clip.bounds.height) + 1, "\(what), \(wait) s later")
+                // The height of the view is an estimate: the last row that is drawn counts, too.
+                let last = e.textView.visibleRows().last!
+                XCTAssertEqual(NSMaxRange(last.range), e.textView.text.length, "\(what): the end is on the screen")
+                XCTAssertLessThanOrEqual(clip.bounds.maxY - last.maxY, 40, "\(what), \(wait) s later: empty below the text")
+            }
+        }
+        for (name, text, narrow, wide) in [("12 paragraphs", paragraphs(12), 420, 1300), ("2000 paragraphs", paragraphs(2_000), 420, 1300),
+                                           ("html", ViewportTests.html + "end", 500, 1000)] as [(String, String, CGFloat, CGFloat)] {
+            resize(narrow)
+            let e = open(text)
+            toTheEnd(e)
+            resize(wide)
+            checkEnd(e, "\(name), wider")
+        }
+        resize(800)
+        wc.toggleTree(nil)
+        wc.treeSplit.setPosition(400, ofDividerAt: 0)
+        let e = open(paragraphs(14))
+        toTheEnd(e)
+        wc.toggleTree(nil)
+        checkEnd(e, "the folder panel is closed")
+    }
+
     /// The row kept for the last width is forgotten when the user scrolls.
     func testAfterScrollingTheNewRowStays() {
         let e = open(ViewportTests.html)

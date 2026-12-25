@@ -17,7 +17,8 @@ extension EditorController {
     func textWidthWillChange() {
         // The next width before the text was laid out for the last one: the rows are still the ones before both.
         guard textView.topToPutBack == nil else { return }
-        // An edit that adds a digit to the line numbers scrolls to the caret by itself.
+        // Not in the middle of an edit (one more digit in the line numbers): the rows are the ones before it, and TextKit
+        // must not lay anything out.
         guard textView.textStorage?.editedMask.isEmpty ?? true, let row = topRow() else { return }
         // The user has not scrolled since the last change while the character is still in the top row.
         let shown = textView.rows(in: scrollView.contentView.bounds).first?.range ?? NSRange()
@@ -41,8 +42,11 @@ extension EditorController {
         for _ in 0..<4 {
             textView.layoutViewport()
             guard let row = textView.drawnRows.first(where: { NSLocationInRange(top.offset, $0.range) }) else { break }
-            let y = row.minY + min(top.dy, row.height - 1)
-            if abs(scrollView.contentView.bounds.minY - y) <= 0.5 { break }
+            // Not past the end of the text, the same as `scrollRow`: a wider text has fewer rows.
+            let clip = scrollView.contentView
+            let end = textView.frame.height + clip.contentInsets.bottom - clip.bounds.height
+            let y = max(0, min(row.minY + min(top.dy, row.height - 1), end))
+            if abs(clip.bounds.minY - y) <= 0.5 { break }
             scroll(toY: y)
         }
         textView.keptTop = top
