@@ -26,11 +26,18 @@ final class DecorationStoreTests: XCTestCase {
 
         /// Returns the changed lines as texts.
         @discardableResult
-        func edit(_ range: NSRange, _ new: String) -> [String] {
-            text.replaceCharacters(in: range, with: new)
-            let length = (new as NSString).length
-            lines.update(text, editedRange: NSRange(location: range.location, length: length), changeInLength: length - range.length)
-            return texts(store.edit(range, length: length, revision: store.revision + 1, lines: lines))
+        func edit(_ range: NSRange, _ new: String) -> [String] { edit([TextEdit(range, new)]) }
+
+        /// Several edits at once. The lines get one range for all, as from the editor.
+        @discardableResult
+        func edit(_ edits: [TextEdit]) -> [String] {
+            let before = text.length
+            edits.apply(to: text)
+            let delta = text.length - before
+            let from = edits.map(\.range.location).min()!, to = edits.map { NSMaxRange($0.range) }.max()! + delta
+            lines.update(text, editedRange: NSRange(location: from, length: to - from), changeInLength: delta)
+            return texts(store.edit(edits.map { DecorationStore.Edit($0.range, length: ($0.replacement as NSString).length) },
+                                    revision: store.revision + 1, lines: lines))
         }
 
         @discardableResult
@@ -203,6 +210,47 @@ final class DecorationStoreTests: XCTestCase {
         }
     }
 
+    // MARK: Several edits at once
+
+    func testEditWithSeveralCursorsKeepsWhatIsBetweenThem() throws {
+        let p = Page("one **a**\ntwo [ ]\nsix *b*\nend")
+        let box = widget(1, p.range("[ ]"), .checkbox)
+        try p.put([bold(NSRange(location: 0, length: p.text.length)), Decoration(.hide, p.range("**")), bold(p.range("a")), box,
+                   Decoration(.hide, p.range("*b")), Decoration(.hide, p.range("end"))])
+        // The cursors: after "one", after "two" and inside "*b". Not in the order of the text.
+        let at = { (s: String, offset: Int) in NSRange(location: p.range(s).location + offset, length: 0) }
+        XCTAssertEqual(p.edit([TextEdit(at("two", 3), "\nX"), TextEdit(at("*b", 1), "\nX"), TextEdit(at("one", 3), "\nX")]),
+                       ["six *\nXb*\n"], "only the lines of the hidden one with a cursor inside")
+        XCTAssertEqual(p.text as String, "one\nX **a**\ntwo\nX [ ]\nsix *\nXb*\nend")
+        XCTAssertEqual(p.shown, [p.text as String, "**", "a", "[ ]", "end"])
+        XCTAssertEqual(p.all.first { $0.decoration.kind == .widget }?.decoration.id, 1)
+    }
+
+    func testReplacementsOfSeveralSelectionsMoveEveryKind() throws {
+        let p = Page("aa *b* aa *c* aa")
+        try p.put([Decoration(.block, NSRange(location: 1, length: 14)), Decoration(.hide, NSRange(location: 3, length: 1)),
+                   Decoration(.hide, NSRange(location: 10, length: 1), reveal: .inside(NSRange(location: 10, length: 3))),
+                   bold(p.range("c"))])
+        let words = [0, 7, 14].map { NSRange(location: $0, length: 2) }
+        XCTAssertEqual(p.edit(words.map { TextEdit($0, "long") }), [])
+        XCTAssertEqual(p.text as String, "long *b* long *c* long")
+        XCTAssertEqual(p.shown, [" *b* long *c* ", "*", "*", "c"], "the block loses the words over its edges")
+        guard case .inside(let r)? = p.all.first(where: { $0.decoration.reveal != .never })?.decoration.reveal else { return XCTFail("no reveal range") }
+        XCTAssertEqual(p.texts([r]), ["*c*"])
+        XCTAssertEqual(p.edit([TextEdit(p.range("long "), ""), TextEdit(p.range(" long *c"), "")]), ["*b** long"])
+        XCTAssertEqual(p.shown, ["*b** ", "*"])
+    }
+
+    func testNewLayerIsRevealedForSeveralCursorsMovedByTheEdit() throws {
+        let p = Page("a\nb\nc")
+        let ends = [1, 3, 5].map { NSRange(location: $0, length: 0) }
+        _ = p.store.select(PluginSelection(kind: .multi, ranges: ends), lines: p.lines)
+        p.edit(ends.map { TextEdit($0, "\n*") })
+        XCTAssertEqual(p.text as String, "a\n*\nb\n*\nc\n*")
+        try p.put((0..<6).map { Decoration(.hide, NSRange(location: p.start($0 + 1).location, length: 1)) })
+        XCTAssertEqual(p.revealed, ["*", "*", "*"])
+    }
+
     // MARK: What shows its source (additions 1, 2, 3 and 13)
 
     private let fenced = "text\n```\none\ntwo\n```\nend"
@@ -299,7 +347,43 @@ final class DecorationStoreTests: XCTestCase {
         XCTAssertEqual(p.select(.linear, NSRange(location: 3, length: 0)), [])
     }
 
+    /// The decoration is the same and only its source is hidden now: the line still has to be drawn again.
+    func testNewLayerReportsWhatAnEditMadeHidden() throws {
+        let p = Page("a\n*b")
+        let star = { Decoration(.hide, p.range("*"), reveal: .onItsLines) }
+        try p.put([star()])
+        p.select(.linear, NSRange(location: 1, length: 0))
+        XCTAssertEqual(p.revealed, [])
+        p.edit(NSRange(location: 1, length: 1), "")
+        XCTAssertEqual(try p.put([star()]).lines, [NSRange(location: 0, length: 3)])
+        XCTAssertEqual(p.revealed, ["*"])
+    }
+
     // MARK: Arrows (addition 4)
+
+    func testArrowsGoOverHiddenNeighborsAtOnce() throws {
+        let p = Page("a**[b](x)c")
+        // "**", "[", then "](" and "x)" after the letter.
+        try p.put([(1, 2), (3, 1), (5, 2), (7, 2)].map { Decoration(.hide, NSRange(location: $0.0, length: $0.1)) })
+        XCTAssertEqual(p.store.arrowStop(from: 1, to: 2), 4)
+        XCTAssertEqual(p.store.arrowStop(from: 4, to: 3), 1, "the target is between them")
+        XCTAssertEqual(p.store.arrowStop(from: 5, to: 6), 9)
+        XCTAssertEqual(p.store.arrowStop(from: 9, to: 8), 5)
+        XCTAssertEqual(p.store.arrowStop(from: 0, to: 1), 1, "the edge of the first one is a stop")
+        XCTAssertEqual(p.store.arrowStop(from: 10, to: 9), 9)
+    }
+
+    func testArrowsStopBetweenVisibleNeighbors() throws {
+        let p = Page("[1][2]**")
+        try p.put([widget(1, p.range("[1]")), widget(2, p.range("[2]")), Decoration(.hide, p.range("**"))])
+        XCTAssertEqual(p.store.arrowStop(from: 0, to: 1), 3)
+        XCTAssertEqual(p.store.arrowStop(from: 6, to: 5), 3)
+        XCTAssertEqual(p.store.arrowStop(from: 3, to: 4), 6, "a widget is seen")
+        // The second one shows its source.
+        try p.put([Decoration(.hide, p.range("[1]")), Decoration(.hide, p.range("[2]"), reveal: .inside(NSRange(location: 6, length: 0)))])
+        p.select(.linear, NSRange(location: 6, length: 0))
+        XCTAssertEqual(p.store.arrowStop(from: 0, to: 1), 3)
+    }
 
     func testArrowsGoOverWhatIsHidden() throws {
         let p = Page("ab****cd\n![\n](x)\nef")
@@ -547,9 +631,16 @@ final class DecorationStoreTests: XCTestCase {
                         XCTAssertTrue(changed.contains { NSLocationInRange(start, $0) }, "line \(l) looks different, seed \(seed), round \(round)")
                     }
                 case 1, 2:
-                    let r = randomRange(Bool.random(using: &random) ? 0 : 8), new = text(Int.random(in: 0...3, using: &random))
-                    p.edit(r, new)
-                    model.edit(r, length: (new as NSString).length)
+                    // One edit or several at once, with some text between them.
+                    var edits: [TextEdit] = []
+                    for r in (0..<[1, 1, 3, 8].randomElement(using: &random)!).map({ _ in randomRange(Bool.random(using: &random) ? 0 : 8) })
+                    where edits.allSatisfy({ NSMaxRange($0.range) < r.location || $0.range.location > NSMaxRange(r) }) {
+                        edits.append(TextEdit(r, text(Int.random(in: 0...3, using: &random))))
+                    }
+                    p.edit(edits)
+                    for e in edits.sorted(by: { $0.range.location > $1.range.location }) {
+                        model.edit(e.range, length: (e.replacement as NSString).length)
+                    }
                     // The editor tells the new selection after every edit.
                     fallthrough
                 default:
@@ -567,7 +658,11 @@ final class DecorationStoreTests: XCTestCase {
                     let from = randomRange(0).location, to = randomRange(0).location
                     let hidden = p.all.filter { !$0.isRevealed && ($0.decoration.kind == .hide || $0.decoration.kind == .widget) }.map(\.decoration.range)
                     var expected = to
-                    while hidden.contains(where: { $0.location < expected && NSMaxRange($0) > expected }) { expected += to >= from ? 1 : -1 }
+                    let hides = p.all.filter { !$0.isRevealed && $0.decoration.kind == .hide }.map(\.decoration.range)
+                    while hidden.contains(where: { $0.location < expected && NSMaxRange($0) > expected })
+                        || hides.contains(where: { NSMaxRange($0) == expected }) && hides.contains(where: { $0.location == expected }) {
+                        expected += to >= from ? 1 : -1
+                    }
                     XCTAssertEqual(p.store.arrowStop(from: from, to: to), expected, "arrow, seed \(seed), round \(round)")
                     let part = randomRange(30)
                     if part.length > 0 {

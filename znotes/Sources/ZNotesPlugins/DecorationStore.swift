@@ -269,34 +269,47 @@ public final class DecorationStore {
 
     // MARK: Edits
 
-    /// `range` of the previous text was replaced with `length` characters; `lines` are those of the new text.
+    /// One replacement: `range` of the text before any edit of the same list became `length` characters.
+    public struct Edit: Equatable, Sendable {
+        public var range: NSRange
+        public var length: Int
+
+        public init(_ range: NSRange, length: Int) {
+            self.range = range
+            self.length = length
+        }
+    }
+
+    /// The text was changed in all these places at once: one edit, or one for every cursor. They do not overlap and can
+    /// come in any order. `lines` are those of the new text.
     ///
     /// An edit inside a style or a block makes it longer or shorter; at its edge the new text stays outside. A `hide` or a
-    /// `widget` goes away when the edit changes something inside it. The lines returned are those of the ones that went away.
-    public func edit(_ range: NSRange, length: Int, revision: UInt64, lines: LineIndex) -> [NSRange] {
+    /// `widget` goes away when an edit changes something inside it; what is between the edits stays. The lines returned are
+    /// those of the ones that went away.
+    public func edit(_ edits: [Edit], revision: UInt64, lines: LineIndex) -> [NSRange] {
         self.revision = revision
-        let edit = Edit(start: range.location, end: NSMaxRange(range), length: length)
-        places = places.map(edit.moveSelection)
+        guard !edits.isEmpty else { return [] }
+        let edits = Edits(edits)
+        places = places.map(edits.moveSelection)
         var gone: [NSRange] = []
         for l in layers.indices {
             for c in layers[l].chunks.indices {
                 examined += 1
-                let extent = layers[l].chunks[c].extent
-                if NSMaxRange(extent) < edit.start { continue }
-                if extent.location > edit.end {
-                    layers[l].chunks[c].base += edit.delta
+                let near = edits.near(layers[l].chunks[c].extent)
+                if near.isEmpty {
+                    layers[l].chunks[c].base += edits.shift(before: near)
                     continue
                 }
                 let base = layers[l].chunks[c].base
                 examined += layers[l].chunks[c].items.count
                 layers[l].chunks[c].items = layers[l].chunks[c].items.compactMap { item in
                     var d = item.decoration.moved(by: base)
-                    guard let moved = edit.move(d) else {
-                        if d.replacesSource { gone.append(edit.stretch(d.range)) }
+                    guard let moved = edits.move(d) else {
+                        if d.replacesSource { gone.append(edits.place(ofGone: d.range)) }
                         return nil
                     }
                     d.range = moved
-                    if case .inside(let r) = d.reveal { d.reveal = .inside(edit.stretch(r)) }
+                    if case .inside(let r) = d.reveal { d.reveal = .inside(edits.stretch(r)) }
                     return Item(decoration: d.moved(by: -base), isRevealed: item.isRevealed)
                 }
                 layers[l].chunks[c].measure()
@@ -306,21 +319,94 @@ public final class DecorationStore {
         return Self.wholeLines(gone, lines)
     }
 
-    /// One replacement: [start, end) of the old text became `length` characters.
-    private struct Edit {
+    /// The edits of one change in the order of the text. A range meets only the edits near it, the last one first, so the
+    /// places of the others stay those of the old text; then it is shifted by all the edits before.
+    private struct Edits {
+        private let edits: [Replacement]
+        /// How far the first n edits move what is after them.
+        private let shifts: [Int]
+
+        init(_ list: [Edit]) {
+            // An insertion goes before a replacement that starts at the same place.
+            edits = list.map { Replacement(start: $0.range.location, end: NSMaxRange($0.range), length: $0.length) }
+                .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+            var shifts = [0]
+            shifts.reserveCapacity(edits.count + 1)
+            for e in edits { shifts.append(shifts[shifts.count - 1] + e.delta) }
+            self.shifts = shifts
+        }
+
+        /// Those that overlap or touch `r`.
+        func near(_ r: NSRange) -> Range<Int> {
+            let from = first { $0.end >= r.location }
+            return from..<max(from, first { $0.start > NSMaxRange(r) })
+        }
+
+        func shift(before near: Range<Int>) -> Int { shifts[near.lowerBound] }
+
+        /// Where the range of a decoration is now; nil: the decoration is gone.
+        func move(_ d: Decoration) -> NSRange? {
+            let near = near(d.range)
+            var r = d.range
+            for e in edits[near].reversed() {
+                guard let moved = e.move(r, replacesSource: d.replacesSource) else { return nil }
+                r = moved
+            }
+            return shifted(r, near)
+        }
+
+        /// What is now in place of a decoration that went away.
+        func place(ofGone r: NSRange) -> NSRange {
+            let near = near(r)
+            return shifted(edits[near].reversed().reduce(r) { $1.place(ofGone: $0) }, near)
+        }
+
+        func stretch(_ r: NSRange) -> NSRange {
+            let near = near(r)
+            return shifted(edits[near].reversed().reduce(r) { $1.stretch($0) }, near)
+        }
+
+        func moveSelection(_ r: NSRange) -> NSRange {
+            let near = near(r)
+            return shifted(edits[near].reversed().reduce(r) { $1.moveSelection($0) }, near)
+        }
+
+        private func shifted(_ r: NSRange, _ near: Range<Int>) -> NSRange {
+            NSRange(location: r.location + shift(before: near), length: r.length)
+        }
+
+        /// The first edit for which `isAfter` is true: it is false for all before and true for all after.
+        private func first(where isAfter: (Replacement) -> Bool) -> Int {
+            var low = 0, high = edits.count
+            while low < high {
+                let middle = (low + high) / 2
+                if isAfter(edits[middle]) { high = middle } else { low = middle + 1 }
+            }
+            return low
+        }
+    }
+
+    /// [start, end) of the text became `length` characters.
+    private struct Replacement {
         let start, end, length: Int
         var delta: Int { length - (end - start) }
 
         /// Where the range of a decoration is now; nil: the decoration is gone.
-        func move(_ d: Decoration) -> NSRange? {
-            let from = d.range.location, to = NSMaxRange(d.range)
-            if to <= start { return d.range }
-            if from >= end { return NSRange(location: from + delta, length: d.range.length) }
+        func move(_ r: NSRange, replacesSource: Bool) -> NSRange? {
+            let from = r.location, to = NSMaxRange(r)
+            if to <= start { return r }
+            if from >= end { return NSRange(location: from + delta, length: r.length) }
             // Something inside is changed.
-            if d.replacesSource { return nil }
+            if replacesSource { return nil }
             let newFrom = from <= start && (to >= end || from < start) ? from : start + length
             let newTo = to >= end ? to + delta : start
             return newTo > newFrom ? NSRange(location: newFrom, length: newTo - newFrom) : nil
+        }
+
+        /// With the new text of the edits inside it, but not of those at its edges. It can be empty already.
+        func place(ofGone r: NSRange) -> NSRange {
+            if r.location >= end { return NSRange(location: r.location + delta, length: r.length) }
+            return NSMaxRange(r) <= start ? r : stretch(r)
         }
 
         /// Takes in all the new text, also at its edges: the cursor stays in the range that reveals a decoration.
@@ -370,16 +456,25 @@ public final class DecorationStore {
     }
 
     /// Where an arrow key puts the cursor that goes from `from` to `target`: never inside something hidden, but at its far
-    /// edge. Only for arrows: a search, a line number and `set_selection` go exactly where they were told.
+    /// edge. A `hide` right after another one is hidden together with it: nothing on the screen is between them. A widget
+    /// is seen, so the cursor stops next to it. Only for arrows: a search, a line number and `set_selection` go exactly
+    /// where they were told.
     public func arrowStop(from: Int, to target: Int) -> Int {
+        let isForward = target >= from
         var at = target
         while true {
-            var next = at
+            var next = at, isAfterHidden = false, isBeforeHidden = false, neighbor = at
             visit(NSRange(location: at, length: 0)) { _, item in
-                let r = item.decoration.range
-                guard item.decoration.replacesSource, !item.isRevealed, r.location < at, NSMaxRange(r) > at else { return }
-                next = target >= from ? max(next, NSMaxRange(r)) : min(next, r.location)
+                let r = item.decoration.range, end = NSMaxRange(r)
+                guard item.decoration.replacesSource, !item.isRevealed, r.location <= at, end >= at else { return }
+                if r.location < at, end > at {
+                    next = isForward ? max(next, end) : min(next, r.location)
+                } else if item.decoration.kind == .hide {
+                    if end == at { isAfterHidden = true } else { isBeforeHidden = true }
+                    neighbor = isForward ? max(neighbor, end) : min(neighbor, r.location)
+                }
             }
+            if next == at, isAfterHidden, isBeforeHidden { next = neighbor }
             if next == at { return at }
             at = next
         }

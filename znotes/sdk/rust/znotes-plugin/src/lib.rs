@@ -902,8 +902,8 @@ pub enum Event<'a> {
         action: f64,
         payload: &'a str,
     },
-    /// The end of a command that waits for the user ([`HostCommand::SaveFile`]): exactly one per call. `done` is false
-    /// when it was cancelled or failed.
+    /// The end of a command that waits for the user ([`HostCommand::SaveFile`]): exactly one for every call that
+    /// returned `Ok`. `done` is false when it was cancelled or failed.
     HostCommandDone {
         doc: Doc,
         command: &'a str,
