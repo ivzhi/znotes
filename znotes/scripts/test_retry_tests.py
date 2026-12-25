@@ -39,6 +39,11 @@ def log(results: dict[str, str], suite: str = "All", outside: int = 0) -> str:
     return "\n".join(lines) + "\n"
 
 
+def note(*targets: str) -> str:
+    """The last lines of SwiftPM 6.3 after a failed run."""
+    return "Note: Some test targets reported failures:\n" + "".join(f"  - {target}\n" for target in targets)
+
+
 def again(test: str, result: str) -> tuple[str, int]:
     return log({test: result}, "Selected"), int(result == "failed")
 
@@ -102,11 +107,28 @@ class Retry(unittest.TestCase):
 
     def test_a_total_for_every_test_target(self):
         """SwiftPM of Xcode 26 runs the targets one by one, also those without the repeated test."""
-        first = log({A: "passed"}) + log({B: "failed"}) + log({C: "passed"})
+        first = log({A: "passed"}) + log({B: "failed"}) + log({C: "passed"}) + note("M (XCTest)")
         empty = log({}, "Selected")
         second = empty + log({B: "passed"}, "Selected") + empty
         self.assertEqual(self.run_script((first, 1), (second, 0))[0], 0)
         self.assert_not_repeated(first + "Test Suite 'All tests' started at 2026-01-01 00:00:00.000.\n")
+
+    def test_failed_targets(self):
+        """A process can fail after its tests passed, for example with _exit(3): only the list of SwiftPM shows it."""
+        d, e = "my_tests.DTests/testD", "N.ETests/testE"
+        first = log({d: "failed"}) + log({e: "passed"})
+        self.assertEqual(self.run_script((first + note("my-tests (XCTest)"), 1), again(d, "passed"))[0], 0)
+        both = log({d: "failed"}) + log({e: "failed"}) + note("my-tests (XCTest)", "N (XCTest)")
+        self.assertEqual(self.run_script((both, 1), again(d, "passed"), again(e, "passed"))[0], 0)
+        self.assert_not_repeated(first + note("my-tests (XCTest)", "N (XCTest)"))
+        self.assert_not_repeated(first + note("N (XCTest)"))
+        self.assert_not_repeated(first + note("my-tests (XCTest)", "my-tests (Swift Testing)"))
+        self.assert_not_repeated(first)
+
+    def test_started_test_without_an_end(self):
+        """The totals agree with the finished tests, only the line of the start is left over."""
+        self.assert_not_repeated(ONE_FAILED.replace("Test Suite 'All tests' failed",
+                                                    "Test Case '-[M.CTests testD]' started.\nTest Suite 'All tests' failed"))
 
     def test_output_of_the_app_before_a_line(self):
         output = ONE_FAILED.replace("Test Case", "app: textTest Case")

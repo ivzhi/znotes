@@ -3,6 +3,9 @@
 
 A run is repeated only if it is certain what failed: XCTest reached its end and every failure belongs to a test.
 A failed build, a crash or a failure outside a test is an error at once. A repeated test has to pass: a skip is an error.
+SwiftPM 6.3 runs a process for every test target and names the failed ones, so a process that fails after its tests passed
+is an error too. SwiftPM 6.1 runs all targets in one process and does not print its exit code: if a test failed in the same
+run, such an exit is not visible.
 The report (REPORT and the GitHub summary) names the repeated tests; it stays empty if nothing was repeated.
 """
 from __future__ import annotations
@@ -22,6 +25,8 @@ TOTAL_STARTED = re.compile(r"Test Suite '(?:All|Selected) tests' started at ")
 TOTAL = re.compile(r"Test Suite '(?:All|Selected) tests' (?:passed|failed) at .*\n"
                    r"\s*Executed (\d+) tests?, with (?:\d+ tests? skipped and )?(\d+) failures?")
 CRASH = re.compile(r"unexpected signal code")
+# The last lines of newer versions of SwiftPM: "  - AppTests (XCTest)" for every process with a non-zero exit code.
+FAILED_TARGETS = re.compile(r"Some test targets reported failures:\n((?:[ \t]+- .+(?:\n|$))+)")
 SWIFT_TESTING_FAILED = re.compile(r"Test run with \d+ tests?\b.* failed after")
 
 
@@ -62,14 +67,26 @@ def results(output: str) -> dict[str, str] | None:
     return finished
 
 
+def failed_targets_match(output: str, failed: list[str]) -> bool:
+    """False if a test process failed for another reason than its failed tests, or if that is not certain."""
+    notes = FAILED_TARGETS.findall(output)
+    if not notes:
+        # One process: its failed tests explain the exit code. Several without the list: any of them could have failed.
+        return len(TOTAL.findall(output)) == 1
+    targets = {line.strip().removeprefix("- ") for line in notes[-1].splitlines()}
+    # The module of the target "my-tests" is my_tests.
+    return {re.sub(r"\W", "_", target.removesuffix(" (XCTest)")) for target in targets} \
+        == {test.split(".")[0] for test in failed}
+
+
 def main(report_path: str, command: list[str]) -> int:
     code, output = run(command)
     if code == 0:
         return 0
     tests = results(output)
     failed = [test for test, result in (tests or {}).items() if result == "failed"]
-    if not failed:
-        print("retry_tests: not a plain test failure (build, crash or a failure outside a test), nothing is repeated",
+    if not failed or not failed_targets_match(output, failed):
+        print("retry_tests: not a plain test failure (build, crash, exit code or a failure outside a test), nothing is repeated",
               file=sys.stderr)
         return code if code > 0 else 1
 
