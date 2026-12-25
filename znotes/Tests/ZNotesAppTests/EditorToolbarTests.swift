@@ -131,7 +131,7 @@ final class EditorToolbarTests: XCTestCase {
             } }
             return nil
         }
-        XCTAssertEqual(ToolbarCommand.all.count, 15)
+        XCTAssertEqual(ToolbarCommand.all.count, 16)
         for c in ToolbarCommand.all {
             XCTAssertNotNil(find(c.action, menus), "\(c.id) has a menu command")
             let b = try XCTUnwrap(bar.button(c.id))
@@ -425,8 +425,8 @@ final class EditorToolbarTests: XCTestCase {
         }
         layout(width: 420)
         XCTAssertEqual(bar.hiddenCommandIDs, ["checklist", "bulleted", "numbered", "datecalc", "regex"], "at 420 the last two groups are in the menu")
-        layout(width: 520)
-        XCTAssertTrue(bar.overflowMenu().items.isEmpty, "at 520 all 15 buttons fit")
+        layout(width: 560)
+        XCTAssertTrue(bar.overflowMenu().items.isEmpty, "at 560 all 16 buttons fit")
     }
 
     func testGroupsMoveIntoTheMenuWholeFromTheRight() {

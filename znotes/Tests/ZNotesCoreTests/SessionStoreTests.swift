@@ -28,6 +28,35 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertFalse(loaded.recoveredFromCorruption)
     }
 
+    /// A session without the tree or with a damaged one opens with all its tabs (criterion of the folder tree).
+    func testTreeOfAWindow() throws {
+        let store = SessionStore(directory: dir, fullSync: false)
+        let tab = TabState(untitledNumber: 1, isDirty: true, hasContent: true)
+        let tree = TreeState(collapsed: false, width: 333, expanded: ["/a", "/a/b"], openedLast: false)
+        try store.write(SessionSnapshot(state: SessionState(windows: [WindowState(tabs: [tab], tree: tree)]),
+                                        changedContents: [tab.id: "text"], liveContentIDs: [tab.id]))
+        XCTAssertEqual(store.load().state.windows.first?.tree, tree)
+        let journal = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.journalURL)) as? [String: Any])
+        func load(_ value: Any?) throws -> TreeState? {
+            var changed = journal
+            var window = (journal["windows"] as! [[String: Any]])[0]
+            window["tree"] = value
+            changed["windows"] = [window]
+            try JSONSerialization.data(withJSONObject: changed).write(to: store.journalURL)
+            let loaded = store.load()
+            XCTAssertFalse(loaded.recoveredFromCorruption)
+            XCTAssertEqual(loaded.contents[tab.id], "text")
+            return try XCTUnwrap(loaded.state.windows.first).tree
+        }
+        XCTAssertNil(try load(nil))
+        for wrong in ["x", 5, ["a"], NSNull()] as [Any] { XCTAssertNil(try load(wrong)) }
+        // A wrong value costs only itself.
+        XCTAssertEqual(try load(["collapsed": false, "width": "wide", "expanded": ["/a"]]), TreeState(collapsed: false, expanded: ["/a"]))
+        XCTAssertEqual(try load(["collapsed": 7, "width": -5, "expanded": [1, 2]]), TreeState())
+        XCTAssertEqual(try load(["width": 1e300]), TreeState())
+        XCTAssertEqual(TreeState(expanded: (0..<600).map { "/\($0)" }).expanded.first, "/100", "the last ones are kept")
+    }
+
     func testUnchangedContentIsKeptAndClosedTabsAreRemoved() throws {
         let store = SessionStore(directory: dir, fullSync: false)
         let a = TabState(untitledNumber: 1, isDirty: true, hasContent: true)

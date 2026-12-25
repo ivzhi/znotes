@@ -142,6 +142,10 @@ final class PluginHost: PluginHostUI {
         app.windowControllers.first { $0.activeDocument === doc }?.refreshPluginPanel()
     }
 
+    func pluginPanelOpened(_ doc: PluginDocument) {
+        app.windowControllers.first { $0.activeDocument === doc }?.pluginPanelOpened()
+    }
+
     func pluginMakePanelView(title: String) -> AnyObject { PluginPanelView(title: title) }
 
     func pluginRemovePanelSubviews(_ view: AnyObject) { (view as? NSView)?.subviews.forEach { $0.removeFromSuperview() } }

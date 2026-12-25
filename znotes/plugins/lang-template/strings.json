@@ -194,6 +194,11 @@
         },
         "text": ""
       },
+      "Cannot read the folder": {
+        "ru": "Не удалось прочитать папку",
+        "en": "Cannot read the folder",
+        "text": ""
+      },
       "Cannot read {0}: {1}": {
         "ru": "Не удалось прочитать {0}: {1}",
         "en": "Cannot read {0}: {1}",
@@ -500,6 +505,12 @@
         },
         "text": ""
       },
+      "Files": {
+        "ru": "Файлы",
+        "en": "Files",
+        "note": "title of the panel with the folder tree",
+        "text": ""
+      },
       "Files deleted or renamed: {0} and {1} more.": {
         "ru": "Файлы удалены или переименованы: {0} и ещё {1}.",
         "en": "Files deleted or renamed: {0} and {1} more.",
@@ -514,6 +525,22 @@
         "en": "Files deleted or renamed: {0}.",
         "values": {
           "{0}": "names of files, separated by commas"
+        },
+        "text": ""
+      },
+      "Files per page": {
+        "ru": "Файлов на странице",
+        "en": "Files per page",
+        "note": "settings of the folder tree",
+        "text": ""
+      },
+      "Files: {0} of {1}": {
+        "ru": "Файлы: {0} из {1}",
+        "en": "Files: {0} of {1}",
+        "note": "page of a long list",
+        "values": {
+          "{0}": "number of the page",
+          "{1}": "how many pages"
         },
         "text": ""
       },
@@ -560,6 +587,21 @@
       "Fix Text Encoding…": {
         "ru": "Исправить кодировку текста…",
         "en": "Fix Text Encoding…",
+        "text": ""
+      },
+      "Folder Tree": {
+        "ru": "Дерево папок",
+        "en": "Folder Tree",
+        "text": ""
+      },
+      "Folders: {0} of {1}": {
+        "ru": "Папки: {0} из {1}",
+        "en": "Folders: {0} of {1}",
+        "note": "page of a long list",
+        "values": {
+          "{0}": "number of the page",
+          "{1}": "how many pages"
+        },
         "text": ""
       },
       "Font “{0}” was not found; the system font is used.": {
@@ -1021,9 +1063,19 @@
         "en": "Next Tab",
         "text": ""
       },
+      "Next page": {
+        "ru": "Следующая страница",
+        "en": "Next page",
+        "text": ""
+      },
       "No Recent Files": {
         "ru": "Нет недавних файлов",
         "en": "No Recent Files",
+        "text": ""
+      },
+      "No access": {
+        "ru": "Нет доступа",
+        "en": "No access",
         "text": ""
       },
       "No matches": {
@@ -1090,6 +1142,11 @@
         "en": "One of the names contains a control character, such as a line break. Rename that file or folder.",
         "text": ""
       },
+      "Open": {
+        "ru": "Открыть",
+        "en": "Open",
+        "text": ""
+      },
       "Open Folder in External Terminal": {
         "ru": "Открыть папку во внешнем терминале",
         "en": "Open Folder in External Terminal",
@@ -1103,6 +1160,11 @@
       "Open in External Terminal": {
         "ru": "Открыть во внешнем терминале",
         "en": "Open in External Terminal",
+        "text": ""
+      },
+      "Open large files?": {
+        "ru": "Открыть большие файлы?",
+        "en": "Open large files?",
         "text": ""
       },
       "Open menus from the keyboard: F10 (File), ⌃⌥ + menu letter (F, E, S, V, P, H).": {
@@ -1217,6 +1279,11 @@
         "en": "Previous Tab",
         "text": ""
       },
+      "Previous page": {
+        "ru": "Предыдущая страница",
+        "en": "Previous page",
+        "text": ""
+      },
       "Processes are running in the terminal ({0}). Quit?": {
         "ru": "В терминале идут процессы ({0}). Выйти?",
         "en": "Processes are running in the terminal ({0}). Quit?",
@@ -1238,6 +1305,11 @@
       "Quit znotes": {
         "ru": "Выйти из znotes",
         "en": "Quit znotes",
+        "text": ""
+      },
+      "Reading the folder…": {
+        "ru": "Папка читается…",
+        "en": "Reading the folder…",
         "text": ""
       },
       "Really is": {
@@ -1516,9 +1588,20 @@
         "en": "Show All",
         "text": ""
       },
+      "Show Current File": {
+        "ru": "Показать текущий файл",
+        "en": "Show Current File",
+        "note": "button: finds the file of the active tab in the folder tree",
+        "text": ""
+      },
       "Show Invisibles": {
         "ru": "Непечатные символы",
         "en": "Show Invisibles",
+        "text": ""
+      },
+      "Show hidden files": {
+        "ru": "Показывать скрытые файлы",
+        "en": "Show hidden files",
         "text": ""
       },
       "Show or hide the terminal (⌃`)": {
@@ -1691,6 +1774,11 @@
         "en": "The folder has no strings.json.",
         "text": ""
       },
+      "The folder is gone": {
+        "ru": "Папки больше нет",
+        "en": "The folder is gone",
+        "text": ""
+      },
       "The folder of this file is gone. Choose where to save the file.": {
         "ru": "Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
         "en": "The folder of this file is gone. Choose where to save the file.",
@@ -1724,6 +1812,11 @@
           "{0}": "version number",
           "{1}": "version number"
         },
+        "text": ""
+      },
+      "The paths were not copied": {
+        "ru": "Пути не скопированы",
+        "en": "The paths were not copied",
         "text": ""
       },
       "The paths were not inserted into the terminal": {
@@ -1924,6 +2017,11 @@
       "This construct is not supported.": {
         "ru": "Эта конструкция не поддерживается.",
         "en": "This construct is not supported.",
+        "text": ""
+      },
+      "This may take time and a lot of memory.": {
+        "ru": "Это может занять время и много памяти.",
+        "en": "This may take time and a lot of memory.",
         "text": ""
       },
       "Title Case": {
@@ -2220,12 +2318,24 @@
         "en": "invalid",
         "text": ""
       },
+      "it is a pipe, a socket or a device, not a regular file": {
+        "ru": "это не обычный файл, а канал, сокет или устройство",
+        "en": "it is a pipe, a socket or a device, not a regular file",
+        "note": "after “Cannot open <name>: ”",
+        "text": ""
+      },
       "library “{0}” must be a .dylib file name without a path.": {
         "ru": "library «{0}» должно быть именем файла .dylib без пути.",
         "en": "library “{0}” must be a .dylib file name without a path.",
         "values": {
           "{0}": "value of library in plugin.json"
         },
+        "text": ""
+      },
+      "link": {
+        "ru": "ссылка",
+        "en": "link",
+        "note": "a symbolic link in the folder tree, read by VoiceOver",
         "text": ""
       },
       "lowercase": {
@@ -2253,6 +2363,18 @@
         "ru": "отжата",
         "en": "not pressed",
         "note": "read by VoiceOver: state of a button",
+        "text": ""
+      },
+      "not saved": {
+        "ru": "не сохранено",
+        "en": "not saved",
+        "note": "state of a file in the folder tree, read by VoiceOver",
+        "text": ""
+      },
+      "open": {
+        "ru": "открыт",
+        "en": "open",
+        "note": "state of a file in the folder tree, read by VoiceOver",
         "text": ""
       },
       "panic without a message": {
@@ -2498,6 +2620,15 @@
         "en": "“{0}” changed on disk.",
         "values": {
           "{0}": "name of the document"
+        },
+        "text": ""
+      },
+      "“{0}” is a large file: {1}. Open it?": {
+        "ru": "Файл «{0}» большой: {1}. Открыть его?",
+        "en": "“{0}” is a large file: {1}. Open it?",
+        "values": {
+          "{0}": "name of the file",
+          "{1}": "its size, such as “120 MB”"
         },
         "text": ""
       },

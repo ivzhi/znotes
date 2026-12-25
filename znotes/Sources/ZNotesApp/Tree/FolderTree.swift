@@ -1,0 +1,405 @@
+import AppKit
+import ZNotesCore
+
+extension NSPasteboard.PasteboardType {
+    /// A file or folder dragged out of the tree, by the path it has there: what is dropped back is moved, not copied.
+    static let znTreePath = NSPasteboard.PasteboardType("dev.znotes.tree-path")
+}
+
+/// The folder tree of one window: shows `TreeModel` in an outline view, reads the folders through `FolderMonitor`.
+final class FolderTree: NSObject {
+    /// A row of the outline. The object stays the same while the row is in the tree.
+    final class Node {
+        let key: String
+        fileprivate(set) var row: TreeModel.Row?
+        fileprivate(set) var children: [Node] = []
+
+        fileprivate init(_ row: TreeModel.Row?) {
+            self.row = row
+            key = row?.key ?? FilePath.root
+        }
+
+        var entry: (path: String, file: FileEntry, state: TreeModel.OpenState)? {
+            if case .entry(let path, let file, let state)? = row { return (path, file, state) }
+            return nil
+        }
+        var folder: String? { entry.flatMap { $0.file.kind == .folder ? $0.path : nil } }
+    }
+
+    let model: TreeModel
+    let monitor: FolderMonitor
+    let outline = TreeOutlineView()
+    let view: TreePanelView
+    private let root = Node(nil)
+    private(set) var isRunning = false
+    /// A folder just gone to: its contents are still being read and will need room under it.
+    private var showWhenRead: String?
+    /// The outline follows the model: what it reports is not done by the user.
+    private var isSyncing = false
+
+    /// Files to open, in the order of the tree.
+    var onOpen: (([String]) -> Void)?
+    /// Esc: back to the text.
+    var onLeave: (() -> Void)?
+    var onShowCurrent: (() -> Void)?
+    /// Something the session keeps changed.
+    var onChange: (() -> Void)?
+    /// The paths have a character a shell cannot be given.
+    var onPathsRejected: (() -> Void)?
+
+    init(expanded: [String], showsHidden: Bool, pageSize: Int, monitor: FolderMonitor = FolderMonitor()) {
+        model = TreeModel(expanded: expanded, showsHidden: showsHidden, pageSize: pageSize)
+        self.monitor = monitor
+        view = TreePanelView(outline: outline)
+        super.init()
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        column.resizingMask = .autoresizingMask
+        outline.addTableColumn(column)
+        outline.outlineTableColumn = column
+        // Otherwise the column is as wide as the longest name, and the end of the names is behind the edge of the panel.
+        outline.autoresizesOutlineColumn = false
+        outline.headerView = nil
+        outline.style = .fullWidth
+        outline.rowHeight = 21
+        outline.intercellSpacing = NSSize(width: 4, height: 1)
+        outline.indentationPerLevel = 13
+        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outline.allowsMultipleSelection = true
+        outline.autosaveExpandedItems = false
+        outline.dataSource = self
+        outline.delegate = self
+        outline.target = self
+        outline.doubleAction = #selector(doubleClicked(_:))
+        outline.setDraggingSourceOperationMask(.copy, forLocal: false)
+        outline.setDraggingSourceOperationMask(.copy, forLocal: true)
+        outline.setAccessibilityLabel(L("Дерево папок", "Folder Tree"))
+        outline.menu = makeMenu()
+        outline.onLeave = { [weak self] in self?.onLeave?() }
+        outline.onOpenSelection = { [weak self] in self.map { $0.open($0.entries(at: $0.outline.selectedRowIndexes)) } }
+        outline.onTurnSelected = { [weak self] in self?.turnSelectedPager($0) ?? false }
+        outline.onSelectAll = { [weak self] in self?.selectAllEntries() }
+        outline.hasMenu = { [weak self] in self?.node(at: $0)?.entry != nil }
+        outline.onUserEvent = { [weak self] in
+            self?.model.cancelReveal()
+            self?.showWhenRead = nil
+        }
+        view.showCurrent.target = self
+        view.showCurrent.action = #selector(showCurrentClicked(_:))
+        monitor.onListing = { [weak self] in self?.received($0) }
+        monitor.onSlow = { [weak self] folder in
+            if let self, self.model.setSlow(folder) { self.sync([folder]) }
+        }
+    }
+
+    // MARK: Life
+
+    /// The tree is on the screen: its folders are read and watched.
+    func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        sync()
+        monitor.show(model.shownFolders)
+    }
+
+    /// Nothing is read any more.
+    func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        model.cancelReveal()
+        monitor.stop()
+    }
+
+    /// The user is back in znotes: folders that are not watched may have changed.
+    func refresh() { if isRunning { monitor.refresh() } }
+
+    func apply(showsHidden: Bool, pageSize: Int) {
+        guard model.showsHidden != showsHidden || model.pageSize != pageSize else { return }
+        model.showsHidden = showsHidden
+        model.pageSize = pageSize
+        folderSetChanged()
+    }
+
+    /// Real path → has unsaved changes.
+    func setOpen(_ files: [String: Bool]) {
+        let changed = model.setOpen(files)
+        if !changed.isEmpty, isRunning { sync(Set(changed)) }
+    }
+
+    private func received(_ listing: DirectoryListing) {
+        let changed = model.setListing(listing)
+        if model.isRevealing { advance(model.continueReveal()); return }
+        guard changed else { return }
+        sync([listing.path])
+        if showWhenRead == listing.path {
+            showWhenRead = nil
+            if let row = row(of: listing.path) { show(row) }
+        }
+        // A folder may be gone, or be there again.
+        monitor.show(model.shownFolders)
+    }
+
+    private func folderSetChanged() {
+        guard isRunning else { return }
+        sync()
+        monitor.show(model.shownFolders)
+    }
+
+    // MARK: Going to a file
+
+    /// Expands the way to the path, selects it and scrolls to it. `expandsLast`: a folder to look into.
+    func reveal(_ path: String, expandsLast: Bool = false) {
+        guard isRunning else { return }
+        advance(model.reveal(path, expandsLast: expandsLast))
+    }
+
+    private func advance(_ step: TreeModel.RevealStep) {
+        folderSetChanged()
+        onChange?()
+        switch step {
+        case .read(let folder):
+            // One that is read for the first time is on its way already.
+            if model.listing(of: folder) != nil { monitor.reload(folder) }
+        case .done(let path?):
+            guard let row = row(of: path) else { return }
+            outline.selectRowIndexes([row], byExtendingSelection: false)
+            show(row)
+            if model.isExpanded(path), model.listing(of: path) == nil { showWhenRead = path }
+        case .done(nil): break
+        }
+    }
+
+    /// Not at the edge: the neighbors are of interest too.
+    private func show(_ row: Int) {
+        view.layoutSubtreeIfNeeded()
+        let clip = view.scrollView.contentView, r = outline.rect(ofRow: row)
+        // Of an expanded folder some of the contents must be visible too.
+        let isOpenFolder = node(at: row).map { !$0.children.isEmpty } ?? false
+        let last = isOpenFolder ? min(row + 5, outline.numberOfRows - 1) : row
+        let whole = r.union(outline.rect(ofRow: last))
+        guard whole.minY < clip.bounds.minY || whole.maxY > clip.bounds.maxY else { return }
+        scroll(to: r.midY - clip.bounds.height / 3)
+    }
+
+    private func scroll(to y: CGFloat) {
+        let clip = view.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: min(max(0, y), max(0, outline.frame.height - clip.bounds.height))))
+        view.scrollView.reflectScrolledClipView(clip)
+    }
+
+    // MARK: Model → outline
+
+    func node(at row: Int) -> Node? { row >= 0 && row < outline.numberOfRows ? outline.item(atRow: row) as? Node : nil }
+
+    private func row(of key: String) -> Int? { (0..<outline.numberOfRows).first { node(at: $0)?.key == key } }
+
+    private func keys(at rows: IndexSet) -> Set<String> { Set(rows.compactMap { node(at: $0)?.key }) }
+
+    /// Brings the rows of these folders (nil: all) up to date. What is selected and what is on the screen stays.
+    private func sync(_ folders: Set<String>? = nil) {
+        isSyncing = true
+        defer { isSyncing = false }
+        let selected = keys(at: outline.selectedRowIndexes)
+        let clip = view.scrollView.contentView, top = clip.bounds.minY
+        let firstRow = top > 0 ? outline.row(at: NSPoint(x: 1, y: top + 1)) : -1
+        let first = node(at: firstRow).map { ($0.key, top - outline.rect(ofRow: firstRow).minY) }
+        guard sync(root, FilePath.root, folders) else { return }
+        // The outline remembers numbers of rows.
+        let rows = selected.isEmpty ? IndexSet() : IndexSet((0..<outline.numberOfRows).filter { selected.contains(node(at: $0)!.key) })
+        if rows != outline.selectedRowIndexes { outline.selectRowIndexes(rows, byExtendingSelection: false) }
+        if let (key, offset) = first, let row = row(of: key) { scroll(to: outline.rect(ofRow: row).minY + offset) }
+    }
+
+    /// True: rows came, went or moved.
+    private func sync(_ node: Node, _ folder: String, _ folders: Set<String>?) -> Bool {
+        var moved = false
+        if folders?.contains(folder) != false || node.children.isEmpty {
+            let rows = model.rows(in: folder)
+            if rows.count == node.children.count, zip(rows, node.children).allSatisfy({ $0.key == $1.key }) {
+                for (row, child) in zip(rows, node.children) {
+                    let same = child.row!.looksLike(row)
+                    child.row = row
+                    if !same { outline.reloadItem(child) }
+                }
+            } else {
+                node.children = children(rows, reusing: node.children)
+                outline.reloadItem(node === root ? nil : node, reloadChildren: true)
+                moved = true
+            }
+        }
+        for child in node.children {
+            guard let path = child.folder else { continue }
+            if model.isExpanded(path) {
+                if sync(child, path, folders) { moved = true }
+                if !outline.isItemExpanded(child) {
+                    outline.expandItem(child)
+                    moved = true
+                }
+            } else if outline.isItemExpanded(child) {
+                outline.collapseItem(child)
+                child.children = []
+                moved = true
+            }
+        }
+        return moved
+    }
+
+    private func children(_ rows: [TreeModel.Row], reusing old: [Node]) -> [Node] {
+        let known = Dictionary(old.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return rows.map { row in
+            guard let node = known[row.key] else { return Node(row) }
+            node.row = row
+            return node
+        }
+    }
+
+    // MARK: Pages
+
+    /// The selection goes: the user must not act on files that are not on the screen any more.
+    func turn(_ folder: String, _ section: TreeModel.Section, to page: Int) {
+        model.cancelReveal()
+        let pager = TreeModel.Row.pager(folder: folder, section, page: 0, pages: 0).key
+        let keep = keys(at: outline.selectedRowIndexes) == [pager]
+        model.setPage(page, of: section, in: folder)
+        if !keep { outline.deselectAll(nil) }
+        folderSetChanged()
+        // The page starts at its beginning, wherever the user was in the one before.
+        if let row = row(of: folder) {
+            show(row)
+        } else if folder == FilePath.root { scroll(to: 0) }
+        if let row = row(of: pager), !outline.rows(in: outline.visibleRect).contains(row) { outline.scrollRowToVisible(row) }
+    }
+
+    private func turnSelectedPager(_ by: Int) -> Bool {
+        guard outline.selectedRowIndexes.count == 1, case .pager(let folder, let section, let page, _)? = node(at: outline.selectedRow)?.row
+        else { return false }
+        turn(folder, section, to: page + by)
+        return true
+    }
+
+    // MARK: Commands
+
+    /// Files and folders at the rows, from top to bottom.
+    private func entries(at rows: IndexSet) -> [Node] { rows.compactMap { node(at: $0) }.filter { $0.entry != nil } }
+
+    /// A right click on a row outside the selection is about that row alone.
+    private var entriesForMenu: [Node] {
+        let clicked = outline.clickedRow
+        return entries(at: clicked >= 0 && !outline.selectedRowIndexes.contains(clicked) ? [clicked] : outline.selectedRowIndexes)
+    }
+
+    private func open(_ nodes: [Node]) {
+        let files = nodes.compactMap { $0.folder == nil ? $0.entry?.path : nil }
+        if !files.isEmpty { onOpen?(files) }
+    }
+
+    func activate(row: Int) {
+        guard let node = node(at: row) else { return }
+        if node.folder != nil {
+            if outline.isItemExpanded(node) { outline.collapseItem(node) } else { outline.expandItem(node) }
+        } else { open([node]) }
+    }
+
+    @objc private func doubleClicked(_ sender: Any?) { activate(row: outline.clickedRow) }
+
+    @objc private func showCurrentClicked(_ sender: Any?) { onShowCurrent?() }
+
+    private func selectAllEntries() {
+        outline.selectRowIndexes(IndexSet((0..<outline.numberOfRows).filter { node(at: $0)?.entry != nil }), byExtendingSelection: false)
+    }
+
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        for (title, action) in [(L("Открыть", "Open"), #selector(openFromMenu(_:))), (L("Скопировать путь", "Copy Path"), #selector(copyPathFromMenu(_:)))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        return menu
+    }
+
+    @objc private func openFromMenu(_ sender: Any?) { open(entriesForMenu) }
+
+    @objc private func copyPathFromMenu(_ sender: Any?) { copyPaths(entriesForMenu.compactMap { $0.entry?.path }) }
+
+    /// One path as it is; several as words for a shell, the same text a drop on the terminal gives.
+    func copyPaths(_ paths: [String]) {
+        guard let first = paths.first else { return }
+        guard let text = paths.count == 1 ? first : ShellPath.escape(paths) else { onPathsRejected?(); return }
+        MainWindowController.copyToPasteboard(text)
+    }
+}
+
+extension FolderTree: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let nodes = entriesForMenu
+        return item.action == #selector(openFromMenu(_:)) ? nodes.contains { $0.folder == nil } : !nodes.isEmpty
+    }
+}
+
+extension FolderTree: NSOutlineViewDataSource {
+    private func children(of item: Any?) -> [Node] { (item as? Node ?? root).children }
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { children(of: item).count }
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { children(of: item)[index] }
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? Node)?.folder != nil }
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard let entry = (item as? Node)?.entry else { return nil }
+        let p = NSPasteboardItem()
+        p.setString(URL(fileURLWithPath: entry.path, isDirectory: entry.file.kind == .folder).absoluteString, forType: .fileURL)
+        p.setString(entry.path, forType: .znTreePath)
+        return p
+    }
+}
+
+extension FolderTree: NSOutlineViewDelegate {
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let row = (item as? Node)?.row else { return nil }
+        switch row {
+        case .entry(let path, let entry, let state):
+            let v = outline.makeView(withIdentifier: TreeEntryView.id, owner: nil) as? TreeEntryView ?? TreeEntryView()
+            v.show(entry, path: path, state: state)
+            return v
+        case .pager(let folder, let section, let page, let pages):
+            let v = outline.makeView(withIdentifier: TreePagerView.id, owner: nil) as? TreePagerView ?? TreePagerView()
+            v.show(section, page: page, pages: pages)
+            v.onTurn = { [weak self] in self?.turn(folder, section, to: page + $0) }
+            return v
+        case .message(_, let message):
+            let v = outline.makeView(withIdentifier: TreeMessageView.id, owner: nil) as? TreeMessageView ?? TreeMessageView()
+            v.show(message)
+            return v
+        }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
+        // The row of pages can be selected for the keyboard, but not together with files.
+        let entries = proposed.filteredIndexSet { node(at: $0)?.entry != nil }
+        if proposed.count == 1, let i = proposed.first, case .pager? = node(at: i)?.row { return proposed }
+        return entries
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
+        (item as? Node)?.entry?.file.name
+    }
+
+    func outlineViewItemWillExpand(_ notification: Notification) {
+        guard !isSyncing, let node = notification.userInfo?["NSObject"] as? Node, let path = node.folder else { return }
+        // What is known about the folder is shown at once.
+        model.expand(path)
+        node.children = children(model.rows(in: path), reusing: [])
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard !isSyncing else { return }
+        folderSetChanged()
+        onChange?()
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard !isSyncing, let node = notification.userInfo?["NSObject"] as? Node, let path = node.folder else { return }
+        model.collapse(path)
+        node.children = []
+        model.forgetHiddenListings()
+        folderSetChanged()
+        onChange?()
+    }
+}

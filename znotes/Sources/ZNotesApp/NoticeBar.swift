@@ -72,7 +72,8 @@ final class NoticeBar: NSView {
     }
 
     private func refresh() {
-        let lines = [missing.isEmpty ? nil : MissingFile.message(missing), message].compactMap { $0 }
+        // The list of files may be long and is cut at the end; the other message says where the user's text went.
+        let lines = [message, missing.isEmpty ? nil : MissingFile.message(missing)].compactMap { $0 }
         let text = lines.joined(separator: "\n")
         guard text != label.stringValue || toolTip != details else { return }
         label.stringValue = text

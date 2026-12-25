@@ -12,6 +12,10 @@ import ZNotesPlugins
 ///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
 /// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
 ///   the answer fits), `pluginState` (path).
+/// Folder tree: `tree-toggle`, `tree-wait` (path: a row; name: its state `open`, `unsaved` or `closed`; text `gone`: no such row), `tree-expand` and `tree-collapse` (path),
+///   `tree-select` (paths; confirm: drawn as in an active window), `tree-open` (path; as a double click), `tree-page` (path: folder; name: `folders` or `files`; index: from 0),
+///   `tree-current` (its button), `tree-drag` (name: `editor`, `tabs` or `terminal`: the selected rows are dropped there), `tree-size` (size),
+///   `window-width` (size). The state of the tree is in the dump.
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
 ///   `tab-language` (name: a language of the text, as chosen in the status bar; none: by extension),
 ///   `window-grow` (size: points added to the height of the window),
@@ -61,6 +65,7 @@ enum TestHooks {
         var timeout: Double?
         /// `panel-size`: height in points.
         var size: Double?
+        var paths: [String]?
         /// `regex`: fields of the regex editor (`text` is the test text); flags: ignoreCase, multiline, dotAll, extended.
         var pattern: String?
         var replacement: String?
@@ -225,6 +230,57 @@ enum TestHooks {
             if let w = wc.window {
                 w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: w.frame.width, height: w.frame.height + (step.size ?? 0)), display: true)
             }
+            next(0.05)
+        case "window-width":
+            if let w = wc.window {
+                w.setFrame(NSRect(x: w.frame.minX, y: w.frame.minY, width: step.size ?? 900, height: w.frame.height), display: true)
+            }
+            next(0.05)
+        case "tree-toggle":
+            wc.toggleTree(nil)
+            next(0.05)
+        case "tree-wait":
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "\(step.path ?? "") in the tree") {
+                guard let tree = wc.folderTree else { return false }
+                let entry = (0..<tree.outline.numberOfRows).lazy.compactMap { tree.node(at: $0)?.entry }.first { $0.path == step.path }
+                guard let entry else { return step.text == "gone" }
+                return step.text != "gone" && (step.name == nil || step.name == "\(entry.state)")
+            } done: { next(0) }
+        case "tree-expand", "tree-collapse":
+            if let tree = wc.folderTree, let row = tree.testRow(step.path) {
+                let item = tree.outline.item(atRow: row)
+                if step.op == "tree-expand" { tree.outline.expandItem(item) } else { tree.outline.collapseItem(item) }
+            }
+            next(0.05)
+        case "tree-select":
+            if let tree = wc.folderTree {
+                tree.outline.selectRowIndexes(IndexSet((step.paths ?? []).compactMap(tree.testRow)), byExtendingSelection: false)
+                wc.window?.makeFirstResponder(tree.outline)
+                // `confirm`: the look of the selection in an active window; the app is not active in tests.
+                if step.confirm == true { tree.outline.enumerateAvailableRowViews { view, _ in view.isEmphasized = true } }
+            }
+            next(0.05)
+        case "tree-open":
+            if let tree = wc.folderTree, let row = tree.testRow(step.path) { tree.activate(row: row) }
+            next(0.05)
+        case "tree-page":
+            wc.folderTree?.turn(step.path ?? "/", step.name == "folders" ? .folders : .files, to: step.index ?? 0)
+            next(0.05)
+        case "tree-current":
+            wc.folderTree?.view.showCurrent.performClick(nil)
+            next(0.05)
+        case "tree-drag":
+            if let tree = wc.folderTree {
+                let drag = TestDrag(tree)
+                switch step.name {
+                case "tabs": _ = wc.tabBar.performDragOperation(drag)
+                case "terminal": if let v = consoleViews(in: wc.bottomSplit.panel).first { _ = v.performDragOperation(drag) }
+                default: _ = wc.activeDocument?.editor?.textView.performDragOperation(drag)
+                }
+            }
+            next(0.1)
+        case "tree-size":
+            wc.treeSplit.setPosition(step.size ?? 220, ofDividerAt: 0)
             next(0.05)
         case "panel-drag":
             let split = wc.sideSplit, w = CGFloat(step.size ?? 0)
@@ -879,7 +935,7 @@ enum TestHooks {
                                       "undoButtonEnabled": wc.editorToolbar.button("undo")?.isEnabled ?? false]
             windows.append(["tabs": tabs, "activeTab": wc.activeIndex, "console": wc.consoleDump(), "toolbar": bar,
                             "notice": wc.noticeBar.isHidden ? "" : wc.noticeBar.text,
-                            "panel": wc.panelDump(), "frame": wc.sessionState().frame ?? []])
+                            "panel": wc.panelDump(), "tree": wc.treeDump(), "frame": wc.sessionState().frame ?? []])
         }
         var json: [String: Any] = ["windows": windows,
                                    "windowsOnScreen": NSApp.windows.filter { $0 is MainWindow && $0.isVisible }.count,

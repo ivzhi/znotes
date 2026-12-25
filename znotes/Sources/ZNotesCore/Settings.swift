@@ -43,6 +43,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var showInvisibles = false
     /// Button bar between the menu and the tabs (View › Button Bar).
     public var showToolbar = true
+    /// The folder tree shows hidden files and folders.
+    public var showHiddenFiles = false
+    /// Files (and folders) of one folder on a page of the folder tree.
+    public var treePageSize = 100
     public var wrapLines = true
     public var showLineNumbers = true
     public var highlightCurrentLine = true
@@ -83,6 +87,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         continueLists = (try? c.decodeIfPresent(Bool.self, forKey: .continueLists)) ?? d.continueLists
         showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar
+        showHiddenFiles = (try? c.decodeIfPresent(Bool.self, forKey: .showHiddenFiles)) ?? d.showHiddenFiles
+        treePageSize = Self.pageSize((try? c.decodeIfPresent(Double.self, forKey: .treePageSize)) ?? Double(d.treePageSize))
         wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? d.wrapLines
         showLineNumbers = (try? c.decodeIfPresent(Bool.self, forKey: .showLineNumbers)) ?? d.showLineNumbers
         highlightCurrentLine = (try? c.decodeIfPresent(Bool.self, forKey: .highlightCurrentLine)) ?? d.highlightCurrentLine
@@ -91,6 +97,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         colors = (try? c.decodeIfPresent(ColorSettings.self, forKey: .colors)) ?? d.colors
         terminal = (try? c.decodeIfPresent(TerminalSettings.self, forKey: .terminal)) ?? d.terminal
         plugins = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .plugins)) ?? nil
+    }
+
+    /// The nearest page size there may be.
+    public static func pageSize(_ n: Double) -> Int {
+        let r = TreeModel.pageSizes
+        return Int(min(max(n.rounded(), Double(r.lowerBound)), Double(r.upperBound)))
     }
 
     public static func load(from url: URL = AppPaths.settingsFile) -> AppSettings {

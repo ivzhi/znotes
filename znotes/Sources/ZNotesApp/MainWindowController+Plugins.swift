@@ -29,7 +29,9 @@ extension MainWindowController {
             PluginHost.shared?.runtime.setPanelSize(panel, self.sideSplit.state.size)
         }
         sideSplit.onSizeChosen = { [weak self] size in
-            if let self, self.shownPanel?.kind == .side { self.sidePanelDefaults.size = size }
+            guard let self else { return }
+            if self.shownPanel?.kind == .side { self.sidePanelDefaults.size = size }
+            self.arrangePanels()
         }
         sideSplit.onCollapse = { [weak self] in
             guard let self, let panel = self.shownPanel else { return }
@@ -41,15 +43,26 @@ extension MainWindowController {
         }
     }
 
-    /// Shows the active tab's visible panel, or nothing. The first visible line of the text stays where it was when
-    /// the text gets narrower or wider.
+    /// The first visible line of the text stays where it was while `change` makes the text narrower or wider.
+    func keepingFirstLine(_ change: () -> Void) {
+        // Only for the tab on screen: when tabs change, the panel is placed before the other tab's editor appears.
+        let doc = activeDocument.flatMap { $0.editor != nil && $0.editor === shownEditor ? $0 : nil }
+        let anchor = doc?.pluginVisibleRange()?.location
+        change()
+        guard let doc, let anchor else { return }
+        if !reapplyRestoredScroll(doc) { doc.pluginScroll(to: anchor, center: false) }
+    }
+
+    /// Shows the active tab's visible panel, or nothing.
     func refreshPluginPanel() {
         let runtime = PluginHost.shared?.runtime
         let panel = activeDocument.flatMap { runtime?.visiblePanel(for: $0) }
         guard panel !== shownPanel else { return }
-        // Only for the tab on screen: when tabs change, the panel is placed before the other tab's editor appears.
-        let doc = activeDocument.flatMap { $0.editor != nil && $0.editor === shownEditor ? $0 : nil }
-        let anchor = doc?.pluginVisibleRange()?.location
+        keepingFirstLine { place(panel, runtime) }
+        focusLeavesHiddenPanels()
+    }
+
+    private func place(_ panel: PluginPanel?, _ runtime: PluginRuntime?) {
         let focusInPanel = (window?.firstResponder as? NSView)?.isDescendant(of: sideSplit.panel) == true
 
         shownPanel = panel
@@ -59,14 +72,11 @@ extension MainWindowController {
             view.frame = sideSplit.panel.bounds
             sideSplit.panel.addSubview(view)
             sideSplit.panelFirst = panel.edge == .left
-            sideSplit.state = PanelState(collapsed: false, size: panel.size)
+            arrangePanels(plugin: PanelState(collapsed: false, size: panel.size))
         } else {
-            sideSplit.state.collapsed = true
+            arrangePanels(plugin: PanelState(collapsed: true, size: sideSplit.state.size))
         }
         if focusInPanel, let tv = activeDocument?.editor?.textView { window?.makeFirstResponder(tv) }
-
-        guard let doc, let anchor else { return }
-        if !reapplyRestoredScroll(doc) { doc.pluginScroll(to: anchor, center: false) }
     }
 
     /// Plugins load after the window: at launch the scroll position saved with the panel open was applied to the

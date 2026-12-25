@@ -6,6 +6,7 @@ enum UITexts {
     static func openEverything(_ app: AppController, _ wc: MainWindowController) {
         wc.showReplaceBar(nil)
         wc.noticeBar.missing = ["a", "b"].map { MissingFile(id: UUID(), name: "\($0).txt", path: "/\($0)", textIsInTab: true) }
+        if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
         app.showSettings(nil)
         wc.showDateCalculator(nil)
         let regex = RegexWindowController.show(from: wc)
@@ -37,6 +38,13 @@ enum UITexts {
             guard window.styleMask.contains(.resizable) else { continue }
             let frame = window.frame
             window.setFrame(NSRect(origin: frame.origin, size: window.minSize), display: true)
+            // The replace bar needs more room than a panel leaves it in the smallest window: one at a time.
+            if let wc = window.windowController as? MainWindowController, wc.treeSplit.isPanelShown, !wc.findBar.isHidden {
+                wc.findBar.close(nil)
+                look("smallest size with the tree")
+                wc.collapseTree()
+                wc.showReplaceBar(nil)
+            }
             look("smallest size")
             window.setFrame(frame, display: true)
         }
@@ -61,7 +69,7 @@ enum UITexts {
                 let room = NSRect(x: 0, y: 0, width: wraps ? v.bounds.width : 100_000, height: 100_000)
                 let truncates = [.byTruncatingTail, .byTruncatingMiddle, .byTruncatingHead].contains(v.lineBreakMode)
                 return (v.stringValue, v.cell?.cellSize(forBounds: room) ?? .zero,
-                        truncates && (v.allowsExpansionToolTips || v.toolTip?.contains(v.stringValue) == true))
+                        truncates && (v.allowsExpansionToolTips || (v.toolTip ?? v.superview?.toolTip)?.contains(v.stringValue) == true))
             case let v as NSPopUpButton:
                 guard !v.title.isEmpty else { return nil }
                 let arrow: CGFloat = v.isBordered ? 26 : 4 // without a border there is no arrow either
@@ -125,6 +133,8 @@ enum UITexts {
         }
         func walk(_ view: NSView, _ place: String) {
             let here = "\(place) › \(type(of: view))"
+            // Names of files are not texts of znotes.
+            if let entry = view as? TreeEntryView { return entry.stateWords.forEach { add($0, here) } }
             add(view.toolTip, here + " tooltip")
             add(view.accessibilityLabel(), here + " accessibility label")
             add(view.accessibilityHelp(), here + " accessibility help")

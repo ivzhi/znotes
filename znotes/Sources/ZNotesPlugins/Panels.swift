@@ -81,6 +81,7 @@ extension PluginRuntime {
     }
 
     func setPanelVisible(_ panel: PluginPanel, _ on: Bool) {
+        if on, commandDepth > 0, let doc = panel.document { ui?.pluginPanelOpened(doc) }
         guard panel.isVisible != on else { return }
         if on { show(panel) } else { hide(panel) }
     }

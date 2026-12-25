@@ -8,6 +8,7 @@ final class Document {
         didSet {
             notifyChange()
             if oldValue?.path != fileURL?.path {
+                NotificationCenter.default.post(name: .znOpenFilesChanged, object: nil)
                 Self.onPathChange?(self)
                 editor?.languageChanged()
             }
@@ -22,7 +23,13 @@ final class Document {
         }
     }
     var mixedLineEndings = false
-    var isDirty: Bool { didSet { if oldValue != isDirty { notifyChange() } } }
+    var isDirty: Bool {
+        didSet {
+            guard oldValue != isDirty else { return }
+            notifyChange()
+            NotificationCenter.default.post(name: .znOpenFilesChanged, object: nil)
+        }
+    }
     /// Version on disk this document is based on.
     var fingerprint: FileFingerprint? { didSet { if fingerprint != nil { vanished = nil } } }
     /// The file is gone from its place: what it was. Not in the session.

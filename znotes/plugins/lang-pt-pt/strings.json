@@ -158,6 +158,10 @@
         "ru": "Не удалось прочитать settings.json: {0}",
         "text": "Não é possível ler settings.json: {0}"
       },
+      "Cannot read the folder": {
+        "ru": "Не удалось прочитать папку",
+        "text": "Não é possível ler a pasta"
+      },
       "Cannot read {0}: {1}": {
         "ru": "Не удалось прочитать {0}: {1}",
         "text": "Não é possível ler {0}: {1}"
@@ -386,6 +390,10 @@
         "ru": "Файл не найден: {0}",
         "text": "Ficheiro não encontrado: {0}"
       },
+      "Files": {
+        "ru": "Файлы",
+        "text": "Ficheiros"
+      },
       "Files deleted or renamed: {0} and {1} more.": {
         "ru": "Файлы удалены или переименованы: {0} и ещё {1}.",
         "text": "Ficheiros apagados ou com nome alterado: {0} e mais {1}."
@@ -393,6 +401,14 @@
       "Files deleted or renamed: {0}.": {
         "ru": "Файлы удалены или переименованы: {0}.",
         "text": "Ficheiros apagados ou com nome alterado: {0}."
+      },
+      "Files per page": {
+        "ru": "Файлов на странице",
+        "text": "Ficheiros por página"
+      },
+      "Files: {0} of {1}": {
+        "ru": "Файлы: {0} из {1}",
+        "text": "Ficheiros: {0} de {1}"
       },
       "Find": {
         "ru": "Найти",
@@ -429,6 +445,14 @@
       "Fix Text Encoding…": {
         "ru": "Исправить кодировку текста…",
         "text": "Corrigir codificação do texto…"
+      },
+      "Folder Tree": {
+        "ru": "Дерево папок",
+        "text": "Árvore de pastas"
+      },
+      "Folders: {0} of {1}": {
+        "ru": "Папки: {0} из {1}",
+        "text": "Pastas: {0} de {1}"
       },
       "Font “{0}” was not found; the system font is used.": {
         "ru": "Шрифт «{0}» не найден, используется системный.",
@@ -778,9 +802,17 @@
         "ru": "Следующая вкладка",
         "text": "Separador seguinte"
       },
+      "Next page": {
+        "ru": "Следующая страница",
+        "text": "Página seguinte"
+      },
       "No Recent Files": {
         "ru": "Нет недавних файлов",
         "text": "Nenhum ficheiro recente"
+      },
+      "No access": {
+        "ru": "Нет доступа",
+        "text": "Sem acesso"
       },
       "No matches": {
         "ru": "Нет совпадений",
@@ -830,6 +862,10 @@
         "ru": "В одном из имён есть управляющий символ, например перевод строки. Переименуйте этот файл или папку.",
         "text": "Um dos nomes contém um carácter de controlo, como uma quebra de linha. Mude o nome desse ficheiro ou pasta."
       },
+      "Open": {
+        "ru": "Открыть",
+        "text": "Abrir"
+      },
       "Open Folder in External Terminal": {
         "ru": "Открыть папку во внешнем терминале",
         "text": "Abrir pasta no terminal externo"
@@ -841,6 +877,10 @@
       "Open in External Terminal": {
         "ru": "Открыть во внешнем терминале",
         "text": "Abrir no terminal externo"
+      },
+      "Open large files?": {
+        "ru": "Открыть большие файлы?",
+        "text": "Abrir ficheiros grandes?"
       },
       "Open menus from the keyboard: F10 (File), ⌃⌥ + menu letter (F, E, S, V, P, H).": {
         "ru": "Открыть меню с клавиатуры: F10 (меню «Файл»), ⌃⌥ + первая буква меню латиницей (F, E, S, V, P, H).",
@@ -942,6 +982,10 @@
         "ru": "Предыдущая вкладка",
         "text": "Separador anterior"
       },
+      "Previous page": {
+        "ru": "Предыдущая страница",
+        "text": "Página anterior"
+      },
       "Processes are running in the terminal ({0}). Quit?": {
         "ru": "В терминале идут процессы ({0}). Выйти?",
         "text": "Há processos em execução no terminal ({0}). Sair?"
@@ -957,6 +1001,10 @@
       "Quit znotes": {
         "ru": "Выйти из znotes",
         "text": "Sair do znotes"
+      },
+      "Reading the folder…": {
+        "ru": "Папка читается…",
+        "text": "A ler a pasta…"
       },
       "Really is": {
         "ru": "На самом деле",
@@ -1174,9 +1222,17 @@
         "ru": "Показать все",
         "text": "Mostrar tudo"
       },
+      "Show Current File": {
+        "ru": "Показать текущий файл",
+        "text": "Mostrar ficheiro atual"
+      },
       "Show Invisibles": {
         "ru": "Непечатные символы",
         "text": "Mostrar caracteres invisíveis"
+      },
+      "Show hidden files": {
+        "ru": "Показывать скрытые файлы",
+        "text": "Mostrar ficheiros ocultos"
       },
       "Show or hide the terminal (⌃`)": {
         "ru": "Показать или скрыть терминал (⌃`)",
@@ -1294,6 +1350,10 @@
         "ru": "В папке нет strings.json.",
         "text": "A pasta não contém strings.json."
       },
+      "The folder is gone": {
+        "ru": "Папки больше нет",
+        "text": "A pasta já não existe"
+      },
       "The folder of this file is gone. Choose where to save the file.": {
         "ru": "Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
         "text": "A pasta deste ficheiro já não existe. Escolha onde guardar o ficheiro."
@@ -1317,6 +1377,10 @@
       "The library is built for API v{0}, but plugin.json says v{1}.": {
         "ru": "Библиотека собрана под API v{0}, а в plugin.json указана v{1}.",
         "text": "A biblioteca foi compilada para a API v{0}, mas plugin.json indica v{1}."
+      },
+      "The paths were not copied": {
+        "ru": "Пути не скопированы",
+        "text": "Os caminhos não foram copiados"
       },
       "The paths were not inserted into the terminal": {
         "ru": "Пути не вставлены в терминал",
@@ -1453,6 +1517,10 @@
       "This is a translation of the interface: the plugin has only texts and no code.": {
         "ru": "Это перевод интерфейса: в плагине только тексты, кода нет.",
         "text": "É uma tradução da interface: o plugin contém só textos, sem código."
+      },
+      "This may take time and a lot of memory.": {
+        "ru": "Это может занять время и много памяти.",
+        "text": "Isto pode demorar e usar muita memória."
       },
       "Title Case": {
         "ru": "Каждое Слово С Заглавной",
@@ -1678,9 +1746,17 @@
         "ru": "ошибка",
         "text": "inválida"
       },
+      "it is a pipe, a socket or a device, not a regular file": {
+        "ru": "это не обычный файл, а канал, сокет или устройство",
+        "text": "é um pipe, um socket ou um dispositivo, não um ficheiro normal"
+      },
       "library “{0}” must be a .dylib file name without a path.": {
         "ru": "library «{0}» должно быть именем файла .dylib без пути.",
         "text": "library «{0}» tem de ser um nome de ficheiro .dylib sem caminho."
+      },
+      "link": {
+        "ru": "ссылка",
+        "text": "ligação"
       },
       "lowercase": {
         "ru": "нижний",
@@ -1701,6 +1777,14 @@
       "not pressed": {
         "ru": "отжата",
         "text": "não premido"
+      },
+      "not saved": {
+        "ru": "не сохранено",
+        "text": "não guardado"
+      },
+      "open": {
+        "ru": "открыт",
+        "text": "aberto"
       },
       "panic without a message": {
         "ru": "паника без сообщения",
@@ -1865,6 +1949,10 @@
       "“{0}” changed on disk.": {
         "ru": "«{0}» изменён на диске.",
         "text": "«{0}» mudou no disco."
+      },
+      "“{0}” is a large file: {1}. Open it?": {
+        "ru": "Файл «{0}» большой: {1}. Открыть его?",
+        "text": "«{0}» é um ficheiro grande: {1}. Abrir?"
       },
       "“{0}” is not a language code (e.g. de or pt-BR).": {
         "ru": "«{0}» — не код языка (например de или pt-BR).",

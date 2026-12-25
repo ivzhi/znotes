@@ -41,7 +41,7 @@ final class SettingsPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
-/// "Settings…" (⌘,): the language, the two fonts and their size. Every change is written to settings.json first and applied only
+/// "Settings…" (⌘,): the language, the two fonts and their size, the folder tree. Every change is written to settings.json first and applied only
 /// when the write succeeded; the rest of the settings is edited in the file.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private unowned let app: AppController
@@ -52,6 +52,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let sizeStepper = NSStepper()
     let textFontWarning = NSTextField(wrappingLabelWithString: "")
     let monoFontWarning = NSTextField(wrappingLabelWithString: "")
+    let hiddenFilesBox = NSButton(checkboxWithTitle: L("Показывать скрытые файлы", "Show hidden files"), target: nil, action: nil)
+    let pageSizeField = NSTextField()
+    let pageSizeStepper = NSStepper()
     let openFileButton = NSButton()
     /// Read once, when the window is created.
     private let textFonts = FontCatalog.installed(monospacedOnly: false)
@@ -109,6 +112,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             warning.preferredMaxLayoutWidth = 250
         }
+        hiddenFilesBox.target = self
+        hiddenFilesBox.action = #selector(hiddenFilesClicked(_:))
+        let treeTitle = L("Дерево папок", "Folder Tree")
+        let pageTitle = L("Файлов на странице", "Files per page", note: "settings of the folder tree")
+        hiddenFilesBox.setAccessibilityHelp(treeTitle)
+        pageSizeField.setAccessibilityLabel(pageTitle)
+        pageSizeStepper.setAccessibilityLabel(pageTitle)
+        pageSizeField.alignment = .right
+        pageSizeField.widthAnchor.constraint(equalToConstant: 50).isActive = true
+        pageSizeField.target = self
+        pageSizeField.action = #selector(pageSizeTyped(_:))
+        pageSizeField.cell?.sendsActionOnEndEditing = true
+        pageSizeStepper.minValue = Double(TreeModel.pageSizes.lowerBound)
+        pageSizeStepper.maxValue = Double(TreeModel.pageSizes.upperBound)
+        pageSizeStepper.increment = 10
+        pageSizeStepper.valueWraps = false
+        pageSizeStepper.target = self
+        pageSizeStepper.action = #selector(pageSizeStepped(_:))
         openFileButton.title = L("Открыть settings.json", "Open settings.json")
         openFileButton.bezelStyle = .rounded
         openFileButton.target = self
@@ -116,6 +137,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         let size = NSStackView(views: [sizeField, sizeStepper])
         size.spacing = 4
+        let range = NSTextField(labelWithString: "\(TreeModel.pageSizes.lowerBound)–\(TreeModel.pageSizes.upperBound)")
+        range.textColor = .secondaryLabelColor
+        let pageSize = NSStackView(views: [pageSizeField, pageSizeStepper, range])
+        pageSize.spacing = 4
         let grid = NSGridView(views: [
             [label(languageTitle), languagePopUp],
             [label(textTitle), textFontPopUp],
@@ -123,14 +148,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             [label(monoTitle), monoFontPopUp],
             [NSGridCell.emptyContentView, monoFontWarning],
             [label(sizeTitle), size],
+            [label(treeTitle), hiddenFilesBox],
+            [label(pageTitle), pageSize],
             [NSGridCell.emptyContentView, openFileButton],
         ])
         grid.rowSpacing = 8
         grid.columnSpacing = 10
         grid.column(at: 0).xPlacement = .trailing
-        for row in [0, 1, 3] { grid.row(at: row).rowAlignment = .firstBaseline }
+        for row in [0, 1, 3, 6] { grid.row(at: row).rowAlignment = .firstBaseline }
         grid.row(at: 5).yPlacement = .center
         grid.row(at: 6).topPadding = 12
+        grid.row(at: 7).yPlacement = .center
+        grid.row(at: 8).topPadding = 12
         grid.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(grid)
@@ -152,6 +181,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
              warning: monoFontWarning)
         sizeField.stringValue = Self.format(s.fontSize)
         sizeStepper.doubleValue = s.fontSize
+        hiddenFilesBox.state = s.showHiddenFiles ? .on : .off
+        pageSizeField.stringValue = String(s.treePageSize)
+        pageSizeStepper.integerValue = s.treePageSize
         window?.contentView?.layoutSubtreeIfNeeded()
         if let size = window?.contentView?.fittingSize { window?.setContentSize(size) }
     }
@@ -240,6 +272,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func sizeStepped(_ sender: NSStepper) { app.setBaseFontSize(sender.doubleValue) }
+
+    @objc private func hiddenFilesClicked(_ sender: NSButton) { app.setShowHiddenFiles(sender.state == .on) }
+
+    @objc private func pageSizeTyped(_ sender: NSTextField) {
+        let text = sender.stringValue.trimmingCharacters(in: .whitespaces)
+        if let n = Double(text.replacingOccurrences(of: ",", with: ".")), n.isFinite { app.setTreePageSize(n) }
+        sync()
+    }
+
+    @objc private func pageSizeStepped(_ sender: NSStepper) { app.setTreePageSize(sender.doubleValue) }
 
     @objc private func openFile(_ sender: Any?) { app.openSettingsFile() }
 
