@@ -60,6 +60,18 @@ final class EncodingRepairTests: XCTestCase {
         XCTAssertFalse(TextCodec.canEncode("и", as: .windows1252))
     }
 
+    func testMissingCharacterLineCountsCRAndCRLF() {
+        for (text, line) in [("a\r😀", 2), ("a\r\n😀", 2), ("a\r\r😀", 3), ("a\n\r😀", 3), ("a\r\n\r\n😀", 3),
+                             ("a\rb\nc\r\n😀", 4)] {
+            let found = TextCodec.firstUnencodable(in: text, as: .cp866)
+            XCTAssertEqual(found?.line, line, text.debugDescription)
+            XCTAssertEqual(found?.column, 1, text.debugDescription)
+            XCTAssertEqual(found?.utf16Offset, text.utf16.count - 2, text.debugDescription)
+        }
+        let found = TextCodec.firstUnencodable(in: "a\r\nбв😀", as: .cp866)
+        XCTAssertEqual([found?.line, found?.column, found?.utf16Offset], [2, 3, 5])
+    }
+
     // AC-24
     func testRepairUTF8ReadAsWindows1251() throws {
         let result = try MojibakeRepair.repair("РџСЂРёРІРµС‚", readAs: .windows1251, actual: .utf8)
