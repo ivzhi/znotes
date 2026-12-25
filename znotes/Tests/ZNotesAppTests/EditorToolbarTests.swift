@@ -494,12 +494,12 @@ final class EditorToolbarTests: XCTestCase {
     func testHidingTheBarIsSavedAndPutsTabsUnderTheMenu() throws {
         let second = openWindow()
         wc.window?.contentView?.layoutSubtreeIfNeeded()
-        let shown = wc.rootView.tabBar!.frame.minY
+        let shown = wc.tabBar.convert(wc.tabBar.bounds, to: wc.rootView).minY
         XCTAssertEqual(shown, InWindowMenuBar.height + EditorToolbarView.height)
         app.toggleToolbar(nil)
         for w in [wc!, second] {
             w.rootView.layoutSubtreeIfNeeded()
-            XCTAssertEqual(w.rootView.tabBar!.frame.minY, InWindowMenuBar.height, "tabs directly under the menu")
+            XCTAssertEqual(w.tabBar.convert(w.tabBar.bounds, to: w.rootView).minY, InWindowMenuBar.height, "tabs directly under the menu")
             XCTAssertTrue(w.editorToolbar.isHidden)
         }
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: AppPaths.settingsFile)) as? [String: Any])
@@ -512,7 +512,7 @@ final class EditorToolbarTests: XCTestCase {
         let w = restarted.makeWindow(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         w.rootView.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
         w.rootView.layoutSubtreeIfNeeded()
-        XCTAssertEqual(w.rootView.tabBar!.frame.minY, InWindowMenuBar.height)
+        XCTAssertEqual(w.tabBar.convert(w.tabBar.bounds, to: w.rootView).minY, InWindowMenuBar.height)
         w.window?.close()
         app.toggleToolbar(nil)
         XCTAssertTrue(app.settings.showToolbar)
