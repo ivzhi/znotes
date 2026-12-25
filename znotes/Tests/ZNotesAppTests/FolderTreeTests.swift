@@ -343,6 +343,48 @@ final class FolderTreeTests: XCTestCase {
         waitUntil("a hidden file") { rows().contains(".dot") }
     }
 
+    /// Wherever the user was on the page before, the new one is seen from its beginning.
+    func testPageStartsAtItsBeginning() throws {
+        for i in 100..<350 { try file("f\(i)") }
+        for i in 100..<250 { try folder("d\(i)") }
+        showRoot()
+        let clip = tree.view.scrollView.contentView
+        func pager(_ section: TreeModel.Section) -> Int {
+            (0..<outline.numberOfRows).first { if case .pager(root, section, _, _)? = tree.node(at: $0)?.row { true } else { false } }!
+        }
+        /// To the row of pages, which is at the end of the page, and on by it: by a key, or else by a button.
+        func turn(_ section: TreeModel.Section, key: UInt16? = nil, back: Bool = false, expecting first: String, line: UInt = #line) throws {
+            let row = pager(section)
+            outline.scrollRowToVisible(row)
+            if let key {
+                outline.selectRowIndexes([row], byExtendingSelection: false)
+                press(key)
+            } else {
+                let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? TreePagerView)
+                (back ? cell.previous : cell.next).performClick(nil)
+            }
+            let start = try XCTUnwrap(self.row(root + "/" + first), line: line)
+            XCTAssertEqual(outline.rect(ofRow: start).minY, clip.bounds.minY, accuracy: 1, first, line: line)
+        }
+        try turn(.files, expecting: "f200")
+        try turn(.files, expecting: "f300") // the last page is shorter, and still longer than the panel
+        try turn(.files, back: true, expecting: "f200")
+        try turn(.files, key: 123, expecting: "f100")
+        try turn(.files, key: 124, expecting: "f200")
+        try turn(.folders, expecting: "d200")
+        try turn(.folders, key: 123, expecting: "d100")
+
+        // A page that is on the screen as a whole does not move it.
+        app.setTreePageSize(10)
+        outline.scrollRowToVisible(pager(.files))
+        outline.scrollRowToVisible(pager(.folders) + 1)
+        let y = clip.bounds.minY
+        XCTAssertGreaterThan(y, 0)
+        let cell = try XCTUnwrap(outline.view(atColumn: 0, row: pager(.files), makeIfNecessary: true) as? TreePagerView)
+        cell.next.performClick(nil)
+        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+    }
+
     /// NFR-2: the main thread while a folder with 10 000 files opens.
     func testBigFolderDoesNotStopTheWindow() throws {
         try folder("big")
