@@ -1,0 +1,940 @@
+//! How a document looks in the editor when it is formatted in place: what is styled, what is hidden and where a widget
+//! stands. No AppKit and no host here.
+//!
+//! Only what the parser recognized is hidden, and only when its marks are in the text where they should be. Everything
+//! else, tables too, stays as it is in the source.
+
+use crate::parse::{options, SourceMap};
+use comrak::arena_tree::NodeEdge;
+use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue};
+use comrak::{parse_document, Arena};
+use core::cmp::Reverse;
+use core::ops::Range;
+use znotes_plugin::Range16;
+
+type Bytes = Range<usize>;
+
+/// Deeper quotes look like this one.
+const DEEPEST_QUOTE: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decoration {
+    pub range: Range16,
+    pub what: What,
+    /// The source is shown while the cursor is in this range, its ends included. `None`: in the line of the decoration.
+    /// Only for what replaces the source: `Hide` and `Widget`.
+    pub reveal: Option<Range16>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum What {
+    Style(Style),
+    Block(Block),
+    /// Marks. Never more than a part of one line, without its line break.
+    Hide,
+    /// Stands in place of the source. Also inside one line.
+    Widget(Widget),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Bold,
+    Italic,
+    Strike,
+    /// Code in a line.
+    Code,
+    /// Text of a block of code.
+    Mono,
+    /// The text of a link, without its address.
+    Link,
+    Heading(u8),
+}
+
+/// Whole lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    /// One bar. A quote inside a quote is one more block.
+    Quote,
+    Code,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Widget {
+    /// `[ ]` or `[x]`.
+    CheckBox {
+        checked: bool,
+    },
+    Rule,
+    /// An image alone in its line.
+    Image {
+        url: String,
+        title: String,
+        alt: String,
+    },
+}
+
+/// Decorations in the order of the text, outer ones first.
+pub fn decorations(text: &str) -> Vec<Decoration> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, text, &options());
+    let mut page = Page::new(text);
+    page.containers(root);
+    page.nodes(root);
+    page.out.sort_by_key(|d| (d.range.start, Reverse(d.range.end())));
+    page.out
+}
+
+struct Line {
+    /// Without the line break.
+    text: Bytes,
+    /// After the marks of quotes and lists.
+    content: usize,
+    /// A list item starts here.
+    item: bool,
+}
+
+/// A quote or a list item, open at the current line.
+struct Container {
+    last: usize,
+    /// Columns before the text of an item. `None`: a quote.
+    indent: Option<usize>,
+}
+
+/// A place in a line and its column: a tab goes to the next multiple of four, and a mark can take a part of it.
+#[derive(Clone, Copy)]
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    column: usize,
+}
+
+impl Cursor<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    /// Goes over spaces, no more than `most` columns. Returns how many there were.
+    fn spaces(&mut self, most: usize) -> usize {
+        let from = self.column;
+        while self.column - from < most {
+            match self.peek() {
+                Some(b' ') => {
+                    self.at += 1;
+                    self.column += 1;
+                }
+                Some(b'\t') => {
+                    let width = 4 - self.column % 4;
+                    let left = most - (self.column - from);
+                    self.at += usize::from(width <= left);
+                    self.column += width.min(left);
+                }
+                _ => break,
+            }
+        }
+        self.column - from
+    }
+
+    fn skip(&mut self, bytes: usize) {
+        self.at += bytes;
+        self.column += bytes;
+    }
+
+    /// `>` and one space after it.
+    fn quote(&mut self) -> Bytes {
+        let start = self.at;
+        self.skip(1);
+        self.spaces(1);
+        start..self.at
+    }
+
+    /// The marker of a list item and the spaces after it. Returns the width of both.
+    fn item(&mut self) -> usize {
+        let digits = self.bytes[self.at..].iter().take_while(|b| b.is_ascii_digit()).count();
+        self.skip(digits + 1);
+        let mut text = *self;
+        let spaces = text.spaces(5);
+        if (1..5).contains(&spaces) && text.peek().is_some() {
+            *self = text;
+            digits + 1 + spaces
+        } else {
+            // An empty item, or one that starts with indented code.
+            self.spaces(1);
+            digits + 2
+        }
+    }
+
+    /// Goes over what a line of an open container starts with. `false`: the line has nothing of it.
+    fn enter(&mut self, container: &Container, hide: &mut impl FnMut(Bytes)) -> bool {
+        let mut next = *self;
+        let inside = match container.indent {
+            Some(indent) => next.spaces(indent) == indent,
+            None => next.spaces(4) < 4 && next.peek() == Some(b'>'),
+        };
+        if inside {
+            *self = next;
+            if container.indent.is_none() {
+                hide(self.quote());
+            }
+        }
+        inside
+    }
+}
+
+struct Page<'a> {
+    text: &'a str,
+    map: SourceMap,
+    lines: Vec<Line>,
+    out: Vec<Decoration>,
+}
+
+impl<'a> Page<'a> {
+    fn new(text: &'a str) -> Page<'a> {
+        let map = SourceMap::new(text);
+        let ends = map.lines.iter().skip(1).copied().chain([text.len()]);
+        let lines = map.lines.iter().zip(ends).map(|(&start, end)| {
+            let len = text[start..end].trim_end_matches(['\r', '\n']).len();
+            Line { text: start..start + len, content: start, item: false }
+        });
+        let lines = lines.collect();
+        Page { text, map, lines, out: Vec::new() }
+    }
+
+    fn add(&mut self, r: Bytes, what: What, reveal: Option<Bytes>) {
+        if !r.is_empty() {
+            let reveal = reveal.map(|r| self.map.index.range16(r));
+            self.out.push(Decoration { range: self.map.index.range16(r), what, reveal });
+        }
+    }
+
+    fn style(&mut self, r: Bytes, style: Style) {
+        self.add(r, What::Style(style), None);
+    }
+
+    fn hide(&mut self, r: Bytes) {
+        self.add(r, What::Hide, None);
+    }
+
+    fn line_at(&self, at: usize) -> usize {
+        self.map.lines.partition_point(|l| *l <= at) - 1
+    }
+
+    fn trim(&self, r: Bytes) -> Bytes {
+        let text = &self.text[r.clone()];
+        let start = r.end - text.trim_start().len();
+        start..(r.start + text.trim_end().len()).max(start)
+    }
+
+    /// A line without the marks of quotes and lists and without spaces around.
+    fn content(&self, line: usize) -> Bytes {
+        let l = &self.lines[line];
+        self.trim(l.content.min(l.text.end)..l.text.end)
+    }
+
+    // ---- Quotes and lists ----------------------------------------------------------------------------------
+
+    /// Hides `>` and finds where the content of every line starts. The parser gives only the first `>` of a quote. The
+    /// others are found by its own rules: in `> a` and `     > b` the second `>` is text.
+    fn containers(&mut self, root: &'a AstNode<'a>) {
+        let mut starts = Vec::new();
+        for n in root.descendants() {
+            let data = n.data.borrow();
+            let quote = match data.value {
+                NodeValue::BlockQuote => true,
+                NodeValue::Item(_) | NodeValue::TaskItem(_) => false,
+                _ => continue,
+            };
+            let at = data.sourcepos;
+            starts.push((at.start.line - 1, at.end.line.max(at.start.line) - 1, self.map.bytes(at).start, quote));
+        }
+        let mut starts = starts.into_iter().peekable();
+        let mut open: Vec<Container> = Vec::new();
+        for number in 0..self.lines.len() {
+            while open.last().is_some_and(|c| c.last < number) {
+                open.pop();
+            }
+            if open.is_empty() && starts.peek().is_none() {
+                break;
+            }
+            let line = self.lines[number].text.clone();
+            // A byte order mark is not a part of the first line.
+            let start = line.start + if self.text[line.clone()].starts_with('\u{feff}') && number == 0 { 3 } else { 0 };
+            let mut cursor = Cursor { bytes: &self.text.as_bytes()[..line.end], at: start, column: 0 };
+            // Marks next to each other are hidden as one.
+            let mut marks: Vec<Bytes> = Vec::new();
+            let mut hide = |r: Bytes| match marks.last_mut() {
+                Some(last) if last.end == r.start => last.end = r.end,
+                _ => marks.push(r),
+            };
+            // A line may leave out the marks of the inner containers: it goes on with their paragraph.
+            open.iter().all(|c| cursor.enter(c, &mut hide));
+            while let Some((_, last, at, quote)) = starts.next_if(|s| s.0 == number) {
+                let offset = cursor.spaces(usize::MAX);
+                cursor.at = at;
+                let indent = if quote {
+                    hide(cursor.quote());
+                    None
+                } else {
+                    self.lines[number].item = true;
+                    Some(offset + cursor.item())
+                };
+                open.push(Container { last, indent });
+            }
+            self.lines[number].content = cursor.at;
+            marks.into_iter().for_each(|m| self.hide(m));
+        }
+    }
+
+    // ---- Everything else -----------------------------------------------------------------------------------
+
+    fn nodes(&mut self, root: &'a AstNode<'a>) {
+        let mut quotes = 0;
+        let mut edges = root.traverse();
+        while let Some(edge) = edges.next() {
+            let node = match edge {
+                NodeEdge::Start(n) => n,
+                NodeEdge::End(n) => {
+                    quotes -= usize::from(matches!(n.data.borrow().value, NodeValue::BlockQuote));
+                    continue;
+                }
+            };
+            let data = node.data.borrow();
+            let bytes = self.map.bytes(data.sourcepos);
+            let r = bytes.start.min(self.text.len())..bytes.end.min(self.text.len());
+            match &data.value {
+                NodeValue::BlockQuote => {
+                    quotes += 1;
+                    if quotes <= DEEPEST_QUOTE {
+                        self.add(r, What::Block(Block::Quote), None);
+                    }
+                }
+                NodeValue::Heading(h) => self.heading(r, h),
+                NodeValue::CodeBlock(c) => self.code_block(r, c),
+                NodeValue::ThematicBreak(_) => {
+                    let r = self.trim(r);
+                    self.add(r, What::Widget(Widget::Rule), None);
+                }
+                NodeValue::TaskItem(t) => {
+                    let symbol = self.map.bytes(t.symbol_sourcepos);
+                    let r = symbol.start.saturating_sub(1)..symbol.end + 1;
+                    if matches!(self.text.get(r.clone()), Some("[ ]" | "[x]" | "[X]")) {
+                        self.add(r, What::Widget(Widget::CheckBox { checked: t.symbol.is_some() }), None);
+                    }
+                }
+                NodeValue::Strong(_) => self.framed(r, &["**", "__"], Style::Bold),
+                NodeValue::Emph(_) => self.framed(r, &["*", "_"], Style::Italic),
+                NodeValue::Strikethrough(_) => self.framed(r, &["~~", "~"], Style::Strike),
+                NodeValue::Code(c) => self.framed(r, &[&"`".repeat(c.num_backticks)], Style::Code),
+                NodeValue::Link(l) => self.link(r, l, node),
+                NodeValue::Image(_) | NodeValue::Table(_) => {
+                    if let NodeValue::Image(l) = &data.value {
+                        self.image(r, l, node);
+                    }
+                    // Nothing inside is formatted.
+                    edges.by_ref().find(|e| matches!(e, NodeEdge::End(n) if n.same_node(node)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn heading(&mut self, r: Bytes, h: &NodeHeading) {
+        let (first, last) = (self.line_at(r.start), self.line_at(r.end));
+        self.style(r.clone(), Style::Heading(h.level));
+        if h.setext {
+            let line = self.content(last);
+            if last > first && self.text[line.clone()].bytes().all(|b| matches!(b, b'=' | b'-')) {
+                let whole = self.lines[first].text.start..self.lines[last].text.end;
+                self.add(line, What::Hide, Some(whole));
+            }
+            return;
+        }
+        let r = self.trim(r);
+        let hashes = r.start + self.text[r.clone()].bytes().take_while(|b| *b == b'#').count();
+        let mut text = self.trim(hashes..r.end);
+        if h.closed {
+            text.end = text.start + self.text[text.clone()].trim_end_matches('#').trim_end().len();
+        }
+        // An empty heading would look like an empty line.
+        if !text.is_empty() {
+            self.hide(r.start..text.start);
+            self.hide(text.end..r.end);
+        }
+    }
+
+    fn code_block(&mut self, r: Bytes, c: &NodeCodeBlock) {
+        let (first, last) = (self.line_at(r.start), self.line_at(r.end));
+        if c.fenced {
+            let end = self.content(last);
+            let fence = self.text[end.clone()].bytes().all(|b| b == c.fence_char) && end.len() >= c.fence_length;
+            // Without the closing line this is not finished: shown as it is.
+            if !c.closed || last == first || !fence {
+                return;
+            }
+            let whole = self.lines[first].text.start..self.lines[last].text.end;
+            let start = self.trim(r.start..self.lines[first].text.end);
+            self.add(start, What::Hide, Some(whole.clone()));
+            self.add(end, What::Hide, Some(whole));
+        }
+        self.add(r.clone(), What::Block(Block::Code), None);
+        self.style(r, Style::Mono);
+    }
+
+    /// Text between two equal marks.
+    fn framed(&mut self, r: Bytes, marks: &[&str], style: Style) {
+        let source = &self.text[r.clone()];
+        let Some(mark) = marks.iter().find(|m| source.starts_with(**m)) else { return };
+        if source.len() <= 2 * mark.len() || !source.ends_with(mark) {
+            return;
+        }
+        let mut inner = r.start + mark.len()..r.end - mark.len();
+        // One space on both sides belongs to the marks of code.
+        let text = &self.text[inner.clone()];
+        if style == Style::Code && text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty() {
+            inner = inner.start + 1..inner.end - 1;
+        }
+        self.style(r.clone(), style);
+        self.hide(r.start..inner.start);
+        self.hide(inner.end..r.end);
+    }
+
+    fn link(&mut self, r: Bytes, l: &NodeLink, node: &'a AstNode<'a>) {
+        let source = &self.text[r.clone()];
+        let Some(end) = node.last_child().map(|c| self.map.bytes(c.data.borrow().sourcepos).end) else {
+            // Without a text there would be nothing left to see.
+            return;
+        };
+        if source.starts_with('<') && source.ends_with('>') && source.len() > 2 {
+            self.style(r.start + 1..r.end - 1, Style::Link);
+            self.hide(r.start..r.start + 1);
+            self.hide(r.end - 1..r.end);
+        } else if let Some(tail) = self.bracketed("[", &r, end, l) {
+            self.style(r.start + 1..end, Style::Link);
+            self.hide(r.start..r.start + 1);
+            self.hide_lines(tail..r.end);
+        } else if l.reference.is_none() && end == r.end && !source.starts_with('[') {
+            // An address by itself has no marks.
+            self.style(r, Style::Link);
+        }
+    }
+
+    /// Where `](address)`, `][name]`, `][]` or `]` of a link or an image starts. `end`: of its text.
+    fn bracketed(&self, open: &str, r: &Bytes, end: usize, l: &NodeLink) -> Option<usize> {
+        let close = r.end - self.text.get(end..r.end)?.trim_start().len();
+        // The bracket can be in the next line, after the marks of a quote.
+        let close = close.max(self.content(self.line_at(close)).start);
+        let tail = self.text.get(close..r.end)?;
+        let marks = match tail.strip_prefix(']')? {
+            "" => l.reference.is_some(),
+            t if l.reference.is_some() => t.starts_with('[') && t.ends_with(']'),
+            t => t.starts_with('(') && t.ends_with(')'),
+        };
+        (marks && end > r.start && self.text[r.clone()].starts_with(open)).then_some(close)
+    }
+
+    /// Hides a range by lines. Marks of quotes in it are hidden already, and the indent of a line stays.
+    fn hide_lines(&mut self, r: Bytes) {
+        let first = self.line_at(r.start);
+        for line in first..=self.line_at(r.end) {
+            let content = self.content(line);
+            let start = if line == first { r.start } else { content.start };
+            self.hide(start..content.end.min(r.end).max(start));
+        }
+    }
+
+    fn image(&mut self, r: Bytes, l: &NodeLink, node: &'a AstNode<'a>) {
+        let line = self.line_at(r.start);
+        let alone = !self.lines[line].item && self.content(line) == r;
+        if !alone || !node.parent().is_some_and(|p| matches!(p.data.borrow().value, NodeValue::Paragraph)) {
+            return;
+        }
+        let end = node.last_child().map_or(r.start + 2, |c| self.map.bytes(c.data.borrow().sourcepos).end);
+        if self.bracketed("![", &r, end, l).is_some() {
+            let image = Widget::Image { url: l.url.clone(), title: l.title.clone(), alt: node.collect_text() };
+            self.add(r, What::Widget(image), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EOLS: [&str; 3] = ["\n", "\r", "\r\n"];
+
+    fn units(text: &str, r: Range16) -> String {
+        let all: Vec<u16> = text.encode_utf16().collect();
+        String::from_utf16(&all[r.start as usize..r.end() as usize]).unwrap()
+    }
+
+    fn replaces(d: &Decoration) -> bool {
+        matches!(d.what, What::Hide | What::Widget(_))
+    }
+
+    /// The text as it is seen when the cursor is somewhere else. Widgets: `☐`, `☑`, `―` and `{address}`.
+    fn seen(text: &str) -> String {
+        let mut out = text.to_string();
+        let index = znotes_plugin::TextIndex::new(text);
+        for d in decorations(text).iter().rev().filter(|d| replaces(d)) {
+            let widget = match &d.what {
+                What::Widget(Widget::CheckBox { checked }) => if *checked { "☑" } else { "☐" }.to_string(),
+                What::Widget(Widget::Rule) => "―".to_string(),
+                What::Widget(Widget::Image { url, .. }) => format!("{{{url}}}"),
+                _ => String::new(),
+            };
+            out.replace_range(index.to_utf8(d.range.start)..index.to_utf8(d.range.end()), &widget);
+        }
+        out
+    }
+
+    /// Styles and blocks with their source.
+    fn styled(text: &str) -> Vec<(What, String)> {
+        decorations(text).into_iter().filter(|d| !replaces(d)).map(|d| (d.what, units(text, d.range))).collect()
+    }
+
+    /// What is seen and what is styled, the same with every line break.
+    #[track_caller]
+    fn check(text: &str, after: &str, styles: &[(What, &str)]) {
+        for eol in EOLS {
+            let with = |s: &str| s.replace('\n', eol);
+            assert_eq!(seen(&with(text)), with(after), "{text:?} {eol:?}");
+            let want: Vec<_> = styles.iter().map(|(what, s)| (what.clone(), with(s))).collect();
+            assert_eq!(styled(&with(text)), want, "{text:?} {eol:?}");
+        }
+    }
+
+    /// Nothing is hidden.
+    #[track_caller]
+    fn stays(text: &str, styles: &[(What, &str)]) {
+        check(text, text, styles);
+    }
+
+    const BOLD: What = What::Style(Style::Bold);
+    const ITALIC: What = What::Style(Style::Italic);
+    const STRIKE: What = What::Style(Style::Strike);
+    const CODE: What = What::Style(Style::Code);
+    const MONO: What = What::Style(Style::Mono);
+    const LINK: What = What::Style(Style::Link);
+    const QUOTE: What = What::Block(Block::Quote);
+    const CODE_BLOCK: What = What::Block(Block::Code);
+
+    fn heading(level: u8) -> What {
+        What::Style(Style::Heading(level))
+    }
+
+    #[test]
+    fn headings() {
+        for level in 1..=6 {
+            let text = "#".repeat(level as usize) + " Привет 😀";
+            check(&text, "Привет 😀", &[(heading(level), &text)]);
+        }
+        check("a\n  ##  b ##  \nc", "a\n  b  \nc", &[(heading(2), "##  b ##  ")]);
+        check("# a **b** #c", "a b #c", &[(heading(1), "# a **b** #c"), (BOLD, "**b**")]);
+        check("- # a", "- a", &[(heading(1), "# a")]);
+        check("\u{feff}# a", "\u{feff}a", &[(heading(1), "# a")]);
+        // Nothing would be left to see.
+        stays("#\n## ##", &[(heading(1), "#"), (heading(2), "## ##")]);
+        stays("#a\n####### b\n\\# c", &[]);
+    }
+
+    #[test]
+    fn headings_with_an_underline() {
+        check("я\n===\nb", "я\n\nb", &[(heading(1), "я\n===")]);
+        check(
+            "> **a\n> b**\n> ---",
+            "a\nb\n",
+            &[(QUOTE, "> **a\n> b**\n> ---"), (heading(2), "**a\n> b**\n> ---"), (BOLD, "**a\n> b**")],
+        );
+    }
+
+    #[test]
+    fn bold_italic_strike_and_code() {
+        check("я **б в** 😀", "я б в 😀", &[(BOLD, "**б в**")]);
+        check("__a__ *b* _c_", "a b c", &[(BOLD, "__a__"), (ITALIC, "*b*"), (ITALIC, "_c_")]);
+        check("~~a~~ ~b~", "a b", &[(STRIKE, "~~a~~"), (STRIKE, "~b~")]);
+        check("***a***", "a", &[(ITALIC, "***a***"), (BOLD, "**a**")]);
+        check("**a *б* `c`**", "a б c", &[(BOLD, "**a *б* `c`**"), (ITALIC, "*б*"), (CODE, "`c`")]);
+        // One space on both sides belongs to the marks.
+        check(
+            "`` a ` `` `**b**` ` ` ` c`",
+            "a ` **b**    c",
+            &[(CODE, "`` a ` ``"), (CODE, "`**b**`"), (CODE, "` `"), (CODE, "` c`")],
+        );
+        check(
+            "> **a\n> *b\n> c***",
+            "a\nb\nc",
+            &[(QUOTE, "> **a\n> *b\n> c***"), (BOLD, "**a\n> *b\n> c***"), (ITALIC, "*b\n> c*")],
+        );
+    }
+
+    #[test]
+    fn blocks_of_code() {
+        let styles = |s| [(CODE_BLOCK, s), (MONO, s)];
+        check("я\n```rust\n**a**\n\n# b\n```\nc", "я\n\n**a**\n\n# b\n\nc", &styles("```rust\n**a**\n\n# b\n```"));
+        check("  ~~~~\n  ~~~\n  ~~~~~  ", "  \n  ~~~\n    ", &styles("~~~~\n  ~~~\n  ~~~~~  "));
+        check("- ```\n  > a\n  ```", "- \n  > a\n  ", &styles("```\n  > a\n  ```"));
+        check("```\n```", "\n", &styles("```\n```"));
+        stays("a\n\n    **b**\n\n    > c\n\nd", &styles("**b**\n\n    > c"));
+        let quote = "> ```\n> > a\n> ```";
+        let code = &quote[2..];
+        check(quote, "\n> a\n", &[(QUOTE, quote), (CODE_BLOCK, code), (MONO, code)]);
+    }
+
+    /// FR-W2: the marks of a block and the underline of a heading are seen from every line of it.
+    #[test]
+    fn revealed_ranges() {
+        for eol in EOLS {
+            let text = "😀\n> ```\n> a\n> ```\n\n- b\n  c\n  ===\n\n**d** [e](u)\n---\n\n***".replace('\n', eol);
+            let got: Vec<_> = decorations(&text)
+                .into_iter()
+                .filter(replaces)
+                .map(|d| (units(&text, d.range), d.reveal.map(|r| units(&text, r).replace(eol, "\n"))))
+                .collect();
+            let code = Some("> ```\n> a\n> ```".to_string());
+            let (first, second) = (Some("- b\n  c\n  ===".to_string()), Some("**d** [e](u)\n---".to_string()));
+            let want = [
+                ("> ", None),
+                ("```", code.clone()),
+                ("> ", None),
+                ("> ", None),
+                ("```", code),
+                ("===", first),
+                ("**", None),
+                ("**", None),
+                ("[", None),
+                ("](u)", None),
+                ("---", second),
+                ("***", None),
+            ];
+            assert_eq!(got, want.map(|(s, r)| (s.to_string(), r)), "{eol:?}");
+        }
+    }
+
+    #[test]
+    fn quotes() {
+        check("> я\n>б\nв\n\nг", "я\nб\nв\n\nг", &[(QUOTE, "> я\n>б\nв")]);
+        check(
+            "> > a\n> b\n>\n>> c",
+            "a\nb\n\nc",
+            &[(QUOTE, "> > a\n> b\n>\n>> c"), (QUOTE, "> a\n> b")]
+                .into_iter()
+                .chain([(QUOTE, "> c")])
+                .collect::<Vec<_>>(),
+        );
+        check(
+            "- a\n\n  > b\n  > - c\n  >   > d",
+            "- a\n\n  b\n  - c\n    d",
+            &[(QUOTE, "> b\n  > - c\n  >   > d"), (QUOTE, "> d")],
+        );
+        check("10. > a\n    > b\n    c", "10. a\n    b\n    c", &[(QUOTE, "> a\n    > b\n    c")]);
+        // An item that starts with code: its text is two columns from the marker, not six.
+        check(
+            "-      a\n\n  > b\n  > c",
+            "-      a\n\n  b\n  c",
+            &[(CODE_BLOCK, " a"), (MONO, " a"), (QUOTE, "> b\n  > c")],
+        );
+        // A tab after `>` stays: only a part of it belongs to the mark.
+        check(
+            ">\ta\n>\n>\t\t> b",
+            "\ta\n\n\t\t> b",
+            &[(QUOTE, ">\ta\n>\n>\t\t> b"), (CODE_BLOCK, "\t> b"), (MONO, "\t> b")],
+        );
+    }
+
+    /// `>` that goes on with a paragraph is its text.
+    #[test]
+    fn quotes_that_are_text() {
+        check("> > a\n    > b", "a\n    > b", &[(QUOTE, "> > a\n    > b"), (QUOTE, "> a\n    > b")]);
+        check(
+            "> - > a\n>       > b",
+            "- a\n      > b",
+            &[(QUOTE, "> - > a\n>       > b"), (QUOTE, "> a\n>       > b")],
+        );
+        // Not enough spaces for the item, too many for a quote.
+        check("12345. > a\n     > b", "12345. a\n     > b", &[(QUOTE, "> a\n     > b")]);
+        stays("a \\> b\n\\> c", &[]);
+    }
+
+    #[test]
+    fn bars_of_deep_quotes() {
+        let text = "> ".repeat(12) + "a";
+        assert_eq!(seen(&text), "a");
+        assert_eq!(styled(&text).len(), DEEPEST_QUOTE);
+        assert_eq!(decorations(&text).iter().filter(|d| replaces(d)).count(), 1);
+    }
+
+    /// Markers and numbers are always seen.
+    #[test]
+    fn lists() {
+        stays("- a\n* b\n+ c\n\n1. d\n   - e\n2) f\n\n-\n- - g", &[]);
+    }
+
+    #[test]
+    fn check_boxes() {
+        check("- [ ] я\n- [x] **b**\n  1. [X] c\n- [x]", "- ☐ я\n- ☑ b\n  1. ☑ c\n- ☑", &[(BOLD, "**b**")]);
+        check("> * [ ] a", "* ☐ a", &[(QUOTE, "> * [ ] a")]);
+        stays("[ ] a\n- [y] b\n- [] c\n- a [ ]\n- \\[ ] d", &[]);
+    }
+
+    #[test]
+    fn links() {
+        check("я [б **в**](u \"t\") c", "я б в c", &[(LINK, "б **в**"), (BOLD, "**в**")]);
+        check("[a](<u v>) [b](u_(c)) [d\\]](u)", "a b d\\]", &[(LINK, "a"), (LINK, "b"), (LINK, "d\\]")]);
+        check(
+            "<http://a.b> <c@example.com>",
+            "http://a.b c@example.com",
+            &[(LINK, "http://a.b"), (LINK, "c@example.com")],
+        );
+        stays(
+            "http://a.b/c_d, www.d.e f@example.com",
+            &[(LINK, "http://a.b/c_d"), (LINK, "www.d.e"), (LINK, "f@example.com")],
+        );
+        check("[a][r] [r][] [r]\n\n[r]: u", "a r r\n\n[r]: u", &[(LINK, "a"), (LINK, "r"), (LINK, "r")]);
+        // Every line is hidden by itself, and the marks of the quote once.
+        check("> [a\n> b](u\n>   \"t\") c", "a\nb\n   c", &[(QUOTE, "> [a\n> b](u\n>   \"t\") c"), (LINK, "a\n> b")]);
+        check("> [a\n> ](u)", "a\n", &[(QUOTE, "> [a\n> ](u)"), (LINK, "a\n")]);
+        // Without a text nothing would be left to see.
+        stays("[](u) [a] [b][c] [d](e f)", &[]);
+    }
+
+    #[test]
+    fn rules() {
+        check("a\n\n---\n  * * *  \n- ___", "a\n\n―\n  ―  \n- ―", &[]);
+        check("> ***", "―", &[(QUOTE, "> ***")]);
+    }
+
+    #[test]
+    fn images() {
+        check("![я **б**](кот.png \"t\")", "{кот.png}", &[]);
+        check("a\n  ![b](u)  \n![r]\nc\n\n[r]: v", "a\n  {u}  \n{v}\nc\n\n[r]: v", &[]);
+        check("> ![](u)", "{u}", &[(QUOTE, "> ![](u)")]);
+        check("- a\n\n  ![b](u)", "- a\n\n  {u}", &[]);
+        let image = decorations("![я **б**](u \"t\")").remove(0).what;
+        let (url, title, alt) = ("u".into(), "t".into(), "я б".into());
+        assert_eq!(image, What::Widget(Widget::Image { url, title, alt }));
+        // Not alone in the line.
+        stays("a ![**b**](u)\n![b](u) ![c](u)\n\n- ![d](u)\n\n![e\nf](u)", &[]);
+        check("[![a](u)](v)", "![a](u)", &[(LINK, "![a](u)")]);
+    }
+
+    /// FR-W5: what is not recognized stays as it is.
+    #[test]
+    fn source_stays() {
+        stays("---\na: **b**\n# c\n---\n\nd", &[]);
+        stays("<div>\n**a** `b`\n> c\n</div>", &[]);
+        stays("a <b title=\"*c*\">d</b> <!-- **e** -->", &[]);
+        stays("[a]: http://b.c \"**d**\"\n[e]:\n  <f>", &[]);
+        stays("**a\n\nb** *c\n\n`d\n\n~~e\n\n[f](g\n\n![h", &[]);
+        stays("```\n**a**\n# b", &[]);
+        stays("- ```\n  a\n\nb", &[]);
+        stays("```\na\n    ```", &[]);
+        stays("a\\*b\\* &amp; c  \nd\\\ne", &[]);
+        stays("|**a**|`b`|\n|-|-|\n|[c](d)|![e](f)|", &[]);
+        // The quote is recognized, its text is not.
+        check("> <div>\n> > *a*", "<div>\n> *a*", &[(QUOTE, "> <div>\n> > *a*")]);
+        check("> ```\n> a", "```\na", &[(QUOTE, "> ```\n> a")]);
+    }
+
+    /// A block inside a block, with Cyrillic and emoji before every mark.
+    #[test]
+    fn positions_in_cyrillic_and_emoji() {
+        check(
+            "😀 **👋🏽 мир**\n\n> 😀 я\n> 😀 [ж 😀](u) `ё`\n\n- 😀 *э*\n\n  😀\n  ---",
+            "😀 👋🏽 мир\n\n😀 я\n😀 ж 😀 ё\n\n- 😀 э\n\n  😀\n  ",
+            &[
+                (BOLD, "**👋🏽 мир**"),
+                (QUOTE, "> 😀 я\n> 😀 [ж 😀](u) `ё`"),
+                (LINK, "ж 😀"),
+                (CODE, "`ё`"),
+                (ITALIC, "*э*"),
+                (heading(2), "😀\n  ---"),
+            ],
+        );
+    }
+
+    /// Random numbers. `SEED` repeats a failed run.
+    fn random() -> impl FnMut(usize) -> usize {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64;
+        let mut state = std::env::var("SEED").map_or(now, |s| s.parse().unwrap());
+        println!("SEED={state}");
+        move |n| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        }
+    }
+
+    /// Without spaces, and without backslashes: the parser takes some of them away.
+    fn dense(text: &str) -> String {
+        text.chars().filter(|c| !c.is_whitespace() && *c != '\\').collect()
+    }
+
+    /// What the parser reads in a paragraph or a heading. Images: their source.
+    fn read<'a>(node: &'a AstNode<'a>, source: impl Fn(&'a AstNode<'a>) -> String) -> String {
+        let mut out = String::new();
+        let mut edges = node.traverse();
+        while let Some(edge) = edges.next() {
+            let NodeEdge::Start(n) = edge else { continue };
+            match &n.data.borrow().value {
+                NodeValue::Text(t) => out += t,
+                NodeValue::Code(c) => out += &c.literal,
+                NodeValue::HtmlInline(h) => out += h,
+                NodeValue::Image(_) => {
+                    out += &source(n);
+                    edges.by_ref().find(|e| matches!(e, NodeEdge::End(e) if e.same_node(n)));
+                }
+                // Not hidden without a text.
+                NodeValue::Link(_) if n.first_child().is_none() => out += &source(n),
+                _ => {}
+            }
+        }
+        dense(&out)
+    }
+
+    /// Any text, mostly broken Markdown. What is hidden lies inside the document and does not overlap, and what is left
+    /// is exactly what the parser reads as text: not a character more is hidden and not a mark less.
+    #[test]
+    fn random_texts() {
+        const PIECES: [&str; 50] = [
+            "а",
+            "б в",
+            "c",
+            "😀",
+            " ",
+            " ",
+            "\n",
+            "\n",
+            "\n",
+            "\n\n",
+            "\r",
+            "\r\n",
+            "**",
+            "**",
+            "*",
+            "*",
+            "_",
+            "__",
+            "~~",
+            "~",
+            "`",
+            "``",
+            "```\n",
+            "```",
+            "~~~",
+            "- ",
+            "1. ",
+            "- [ ] ",
+            "[x] ",
+            "> ",
+            "> ",
+            ">",
+            "# ",
+            "## ",
+            " #",
+            "===",
+            "---",
+            "[",
+            "](u)",
+            "](u\n\"t\")",
+            "![",
+            "[r]",
+            "\n\n[r]: u\n",
+            "|",
+            "|-|",
+            "    ",
+            "\t",
+            "\\",
+            "<b>",
+            "http://a.b",
+        ];
+        let mut random = random();
+        let mut hidden = 0;
+        for _ in 0..20_000 {
+            let text: String = (0..random(16) + 1).map(|_| PIECES[random(PIECES.len())]).collect();
+            let map = SourceMap::new(&text);
+            // Every byte that is replaced.
+            let mut gone = vec![false; text.len()];
+            for d in decorations(&text) {
+                assert!(!d.range.is_empty() && d.range.end() <= map.index.len_utf16(), "{text:?} {d:?}");
+                assert!(
+                    d.reveal.is_none_or(|r| r.start <= d.range.start && d.range.end() <= r.end()),
+                    "{text:?} {d:?}"
+                );
+                if !replaces(&d) {
+                    assert_eq!(d.reveal, None, "{text:?} {d:?}");
+                    continue;
+                }
+                hidden += 1;
+                let r = map.index.to_utf8(d.range.start)..map.index.to_utf8(d.range.end());
+                assert!(!text[r.clone()].contains(['\r', '\n']), "{text:?} {d:?}");
+                assert!(gone[r.clone()].iter().all(|g| !g), "{text:?} {d:?}");
+                // Images are read as their source.
+                gone[r].fill(!matches!(d.what, What::Widget(Widget::Image { .. })));
+            }
+            let arena = Arena::new();
+            let root = parse_document(&arena, &text, &options());
+            let mut rest = gone.clone();
+            for n in root.descendants() {
+                let data = n.data.borrow();
+                let r = map.bytes(data.sourcepos);
+                let left = |r: Bytes| {
+                    let left = text[r.clone()].char_indices().filter(|c| !gone[r.start + c.0]);
+                    dense(&left.map(|c| c.1).collect::<String>())
+                };
+                let source = |n: &'_ AstNode<'_>| left(map.bytes(n.data.borrow().sourcepos));
+                let want = match &data.value {
+                    NodeValue::Paragraph => read(n, source),
+                    // An empty one keeps its marks.
+                    NodeValue::Heading(_) if n.first_child().is_some() => read(n, source),
+                    NodeValue::Heading(_) => dense(&text[r.clone()]),
+                    NodeValue::HtmlBlock(h) => dense(&h.literal),
+                    NodeValue::FrontMatter(_) => dense(&text[r.clone()]),
+                    NodeValue::CodeBlock(c) if c.closed => dense(&c.literal),
+                    NodeValue::CodeBlock(c) => {
+                        dense(&(char::from(c.fence_char).to_string().repeat(c.fence_length) + &c.info + &c.literal))
+                    }
+                    NodeValue::Table(_) => left(r.clone()),
+                    NodeValue::ThematicBreak(_) => String::new(),
+                    _ => continue,
+                };
+                assert_eq!(left(r.clone()), want, "{text:?} {:?}", data.value);
+                rest[r].fill(false);
+            }
+            // Outside of them only marks of quotes and check boxes are hidden.
+            let other: String = text.char_indices().filter(|c| rest[c.0]).map(|c| c.1).collect();
+            let other = ["[ ]", "[x]"].iter().fold(other, |s, b| s.replace(b, ""));
+            assert!(other.chars().all(|c| matches!(c, '>' | ' ' | '\t')), "{text:?} {other:?}");
+        }
+        assert!(hidden > 5_000);
+    }
+
+    /// The number of nested quotes a file of 50 KB can have. The main thread has less stack than a worker.
+    #[test]
+    fn deep_nesting_does_not_use_the_stack() {
+        let deep = |text: String, left: &'static str| {
+            let run = move || assert_eq!(seen(&text), left.repeat(text.lines().count()));
+            std::thread::Builder::new().stack_size(512 * 1024).spawn(run).unwrap().join().unwrap();
+        };
+        deep(">".repeat(50_000) + " x", "x");
+        deep((">".repeat(2_000) + "\n").repeat(100), "\n");
+    }
+
+    /// How long a document of 5 000 lines takes: `cargo test --release --locked decorate -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn time_of_5000_lines() {
+        let part = "## Раздел **один**\n\nТекст с **жирным**, *курсивом*, `кодом` и [ссылкой](http://a.b/c).\n\
+                    Вторая строка ~~абзаца~~ 😀.\n\n- [ ] пункт\n- [x] ещё **один**\n  - вложенный\n\n> цитата\n> > в цитате\n\n\
+                    ```rust\nfn main() {}\n```\n\n![кот](кот.png)\n\n---\n\n";
+        let lines = part.lines().count();
+        let text = part.repeat(5_000 / lines);
+        let mut times: Vec<_> = (0..101)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let count = std::hint::black_box(decorations(&text)).len();
+                (start.elapsed(), count)
+            })
+            .collect();
+        times.sort_unstable();
+        println!("{} lines, {} bytes, {} decorations", 5_000 / lines * lines, text.len(), times[50].1);
+        println!("median {:?}, the longest {:?}", times[50].0, times[100].0);
+    }
+}
