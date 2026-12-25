@@ -7,6 +7,7 @@ mod html;
 mod images;
 mod links;
 mod modes;
+mod nesting;
 mod parse;
 mod read;
 mod strings;
