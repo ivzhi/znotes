@@ -696,7 +696,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
                             fingerprint: d.fingerprint, indent: d.indentOverride,
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
-                            monospaced: d.monospaced, language: d.languageOverride?.token, top: d.top)
+                            monospaced: d.monospaced, language: d.languageOverride?.token,
+                            lineEndingChosen: d.lineEndingChosen ? true : nil,
+                            rawOffsets: d.restoredSelectionCountsLF && !d.wasShown ? nil : true, top: d.top)
         }
     }
 
@@ -822,12 +824,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         guard let doc = activeDocument, let tag = (sender as? NSMenuItem)?.tag,
               LineEnding.allCases.indices.contains(tag) else { return }
         let e = LineEnding.allCases[tag]
-        guard e != doc.lineEnding || doc.mixedLineEndings else { return }
-        doc.lineEnding = e
-        doc.mixedLineEndings = false
-        doc.isDirty = true
+        doc.chooseLineEnding(e)
         scheduleStatusUpdate()
-        app.markSessionChanged() // isDirty may already be true, so its observer does not fire
+        app.markSessionChanged()
+    }
+
+    @objc func convertLineEndings(_ sender: Any?) {
+        guard let doc = activeDocument, let tag = (sender as? NSMenuItem)?.tag, LineEnding.allCases.indices.contains(tag) else { return }
+        doc.editor?.convertLineEndings(to: LineEnding.allCases[tag]) { [weak self] in
+            self?.scheduleStatusUpdate()
+            self?.app.markSessionChanged()
+        }
     }
 
     @objc func convertEncoding(_ sender: Any?) {
@@ -915,6 +922,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         case #selector(ZNotesActions.setLineEnding(_:)):
             item.state = (doc.map { LineEnding.allCases.indices.contains(item.tag) && LineEnding.allCases[item.tag] == $0.lineEnding } ?? false) ? .on : .off
             return doc != nil
+        case #selector(ZNotesActions.convertLineEndings(_:)):
+            return doc?.editor?.textView.isEditable == true
         case #selector(ZNotesActions.convertEncoding(_:)):
             item.state = (doc.map { TextEncoding.allCases.indices.contains(item.tag) && TextEncoding.allCases[item.tag] == $0.encoding } ?? false) ? .on : .off
             return doc != nil

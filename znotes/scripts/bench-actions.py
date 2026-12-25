@@ -3,7 +3,7 @@
 
 Usage: scripts/bench-actions.py   (make bench-actions builds the app first)
 
-The files are generated: 1.2 MB of HTML, a source file of 50 MB and a file of three characters. The app runs with its
+The files are generated: 1.2 MB of HTML, a source file of 50 MB with each kind of line breaks and a file of three characters. The app runs with its
 own support folder; a running znotes is not touched. Every launch measures several actions one after another. They never
 run at the same time: they would slow each other down.
 
@@ -72,6 +72,14 @@ def html(size):
     return "".join(out)
 
 
+BREAKS = {"CRLF": ["\r\n"], "CR": ["\r"], "mixed": ["\n", "\r\n", "\r"]}
+
+
+def with_breaks(text, breaks):
+    """The same lines with these line breaks in turn."""
+    return "".join(line + breaks[i % len(breaks)] for i, line in enumerate(text.splitlines()))
+
+
 def source(size):
     # One block repeated: 50 MB of random words would take longer to make than to measure.
     r, out = random.Random(1), []
@@ -90,7 +98,7 @@ class Bench:
         return os.path.join(self.folder, name)
 
     def file(self, name, text):
-        with open(self.path(name), "w") as f:
+        with open(self.path(name), "w", newline="") as f:
             f.write(text)
         return self.path(name)
 
@@ -157,7 +165,10 @@ def measure(bench):
     abc, web = bench.file("abc.txt", "abc"), bench.file("page.html", page)
     e1, e2 = bench.file("e1.txt", "one\n"), bench.file("e2.txt", "two\n")
     copies = [bench.file(f"copy{i}.html", page) for i in range(8)]
-    big = bench.file("big.swift", source(BIG_BYTES))
+    big_text = source(BIG_BYTES)
+    big = bench.file("big.swift", big_text)
+    # Every kind of line breaks in a launch of its own, next to a small file: opening it is measured, too.
+    kinds = {"LF": big, **{kind: bench.file(f"{kind}.swift", with_breaks(big_text, b)) for kind, b in BREAKS.items()}}
 
     def wait(ms):
         return {"op": "wait", "ms": ms}
@@ -220,6 +231,11 @@ def measure(bench):
             ("50 MB, no wrap: typing", KEY_BIG, perf("type", 60, 30)),
             ("50 MB, no wrap: scrolling", MOVE, perf("scroll", 60, 30)),
         ]),
+    ] + [
+        bench.launch(f"breaks-{kind}", opened(abc) + [
+            (f"50 MB, {kind}: open the file", [Goal(600, time="action")], perf("open", 1, 200, text=path)), *in_big,
+            (f"50 MB, {kind}: typing", KEY_BIG, perf("type", 60, 30)),
+        ]) for kind, path in kinds.items()
     ]
     return all(results) and all(data is not None for _, _, data in bench.rows)
 

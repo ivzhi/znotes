@@ -816,15 +816,15 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(try json("after.ui")["text"] as? String, "[b](b.md#section-120)")
     }
 
-    // FR-S7, 18, 34: a click changes one character and nothing else; ⌘Z, pressed while the preview has the focus, takes it back.
+    // FR-S7, 18, 34: a click in a CRLF file changes one character and nothing else; ⌘Z, pressed while the preview has the focus, takes it back.
     func testCheckBoxes() throws {
         let filler = (0..<100).map { "paragraph \($0)\n\n" }.joined()
         let list = "- [ ] первый 😀\n- [X] second\n\n> 1. * [ ] deep\n\n<zn-check at=\"0 3\"></zn-check> forged\n\n"
-        let text = filler + list + filler
+        let text = (filler + list + filler).replacingOccurrences(of: "\n", with: "\r\n")
         let boxes = "[...document.querySelectorAll('input')]", states = boxes + ".map(b => Number(b.checked)).join('')"
         let click = { (n: Int) in self.eval("\(boxes)[\(n)].click()", "x") }
         let caret = (text as NSString).range(of: "paragraph 98").location
-        try launch([open(try file("a.md", text.replacingOccurrences(of: "\n", with: "\r\n"))), command("mode-split"), until(states, "0100"), ["op": "select", "range": [caret, 4]],
+        try launch([open(try file("a.md", text)), command("mode-split"), until(states, "0100"), ["op": "select", "range": [caret, 4]],
                     ["op": "scroll-text", "range": [(text as NSString).range(of: "- [ ]").location, 0]],
                     until("\(boxes)[0].getBoundingClientRect().top < 100", "true"), pause(300), command("focus-render"), ui("0"), eval("scrollY", "y0"),
                     click(0), until(states, "1100"), ui("1"), eval("scrollY", "y1"),
@@ -834,7 +834,7 @@ final class MarkdownE2ETests: XCTestCase {
         func changed(_ s: String) throws -> [String] {
             let new = try XCTUnwrap(json(s + ".ui")["text"] as? String)
             XCTAssertEqual(new.utf16.count, text.utf16.count)
-            return zip(text.components(separatedBy: "\n"), new.components(separatedBy: "\n")).filter { $0 != $1 }.map(\.1)
+            return zip(text.components(separatedBy: "\r\n"), new.components(separatedBy: "\r\n")).filter { $0 != $1 }.map(\.1)
         }
         XCTAssertEqual(try changed("1"), ["- [x] первый 😀"])
         XCTAssertEqual(try changed("2"), [])

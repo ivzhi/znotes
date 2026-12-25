@@ -45,7 +45,7 @@ final class TextCommandRunner {
                 return try ranges.map { range in
                     try Task.checkCancellation()
                     let result = try work(source.substring(with: range))
-                    return TextEdit(range, TextCodec.normalizeLineEndings(result))
+                    return TextEdit(range, result)
                 }
             },
             failure: failure,

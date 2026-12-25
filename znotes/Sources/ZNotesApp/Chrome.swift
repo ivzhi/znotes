@@ -306,12 +306,21 @@ final class StatusBarView: NSView {
             IndentMenu.items().forEach(menu.addItem)
             setPullDownTitle(indentButton, indent, menu: menu)
         }
-        let le = doc.lineEnding.displayName + (doc.mixedLineEndings ? "*" : "")
+        // The kind for new lines; a star: the text also has breaks of another kind.
+        let lines = doc.editor?.lineIndex
+        let le = doc.lineEnding.displayName + (lines?.hasBreaks(otherThan: doc.lineEnding) == true ? "*" : "")
         if lineEndingButton.title != le { setPullDownTitle(lineEndingButton, le, menu: lineEndingMenu()) }
-        lineEndingButton.toolTip = doc.mixedLineEndings
-            ? L("В файле были смешанные переводы строк; при сохранении будут приведены к \(doc.lineEnding.displayName)",
-                "The file had mixed line endings; saving converts them to \(doc.lineEnding.displayName)")
-            : L("Переводы строк", "Line endings")
+        lineEndingButton.toolTip = Self.lineEndingTip(doc.lineEnding, lines)
+    }
+
+    /// How new lines are made and what the text has.
+    private static func lineEndingTip(_ ending: LineEnding, _ lines: LineIndex?) -> String {
+        let new = L("Переводы строк. Новые строки: \(ending.displayName).", "Line endings. New lines: \(ending.displayName).")
+        guard let lines else { return new }
+        let kinds = LineEnding.allCases.filter { lines.count(of: $0) > 0 }.map { "\($0.displayName) — \(lines.count(of: $0))" }
+        guard !kinds.isEmpty else { return new + " " + L("В тексте переводов строк нет.", "The text has no line breaks.") }
+        let list = kinds.joined(separator: ", ")
+        return new + " " + L("В тексте: \(list).", "In the text: \(list).")
     }
 
     private func setPullDownTitle(_ b: NSPopUpButton, _ title: String, menu: NSMenu) {
@@ -341,6 +350,10 @@ final class StatusBarView: NSView {
         let m = NSMenu()
         for (i, e) in LineEnding.allCases.enumerated() {
             m.addItem(withTitle: e.displayName, action: #selector(ZNotesActions.setLineEnding(_:)), keyEquivalent: "").tag = i
+        }
+        m.addItem(.separator())
+        for (i, e) in LineEnding.allCases.enumerated() {
+            m.addItem(withTitle: MenuBuilder.convertLineEndingsTitle(e), action: #selector(ZNotesActions.convertLineEndings(_:)), keyEquivalent: "").tag = i
         }
         return m
     }
