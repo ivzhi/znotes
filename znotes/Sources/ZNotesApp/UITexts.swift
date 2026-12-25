@@ -18,7 +18,7 @@ enum UITexts {
 
     static func of(_ window: NSWindow) -> [[String: String]] { collect([window], mainMenu: nil) }
 
-    /// Texts with the place each was found in; menu items also with their shortcut.
+    /// Texts with the place each was found in; menu items also with their shortcut, names of fonts with `font`.
     static func all() -> [[String: String]] { collect(NSApp.windows, mainMenu: NSApp.mainMenu) }
 
     /// Texts that do not fit where they are shown: cut off, outside the window or over another one. Every window is looked
@@ -101,8 +101,13 @@ enum UITexts {
         var out: [[String: String]] = []
         var seenMenus = Set<ObjectIdentifier>()
 
+        lazy var fontNames = Set(FontCatalog.installed(monospacedOnly: false).map(\.title))
         func add(_ text: String?, _ place: String) {
             if let text, !text.isEmpty { out.append(["text": text, "place": place]) }
+        }
+        /// The list of fonts: the names are not translated, the other items are.
+        func markFonts(from start: Int) {
+            for i in start..<out.count where fontNames.contains(out[i]["text"]!) { out[i]["font"] = "1" }
         }
         func walk(_ menu: NSMenu, _ place: String) {
             guard seenMenus.insert(ObjectIdentifier(menu)).inserted else { return }
@@ -122,6 +127,11 @@ enum UITexts {
             add(view.toolTip, here + " tooltip")
             add(view.accessibilityLabel(), here + " accessibility label")
             add(view.accessibilityHelp(), here + " accessibility help")
+            let start = out.count
+            defer {
+                if let settings = view.window?.windowController as? SettingsWindowController,
+                   view === settings.textFontPopUp || view === settings.monoFontPopUp { markFonts(from: start) }
+            }
             if let menu = view.menu, !(view is NSText) { walk(menu, here) } // the menu of a text view belongs to macOS
             switch view {
             case let v as NSPopUpButton: add(v.title, here)

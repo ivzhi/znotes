@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>O znotes precisa de acesso à pasta Mesa para mostrar os arquivos que estão nela e para abrir e salvar os que você escolher.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>O znotes precisa de acesso à pasta Documentos para mostrar os arquivos que estão nela e para abrir e salvar os que você escolher.</string>
+</dict>
+</plist>

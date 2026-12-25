@@ -135,5 +135,15 @@ for code in es pt-br pt-pt; do
   [ "$(cd "$folder" && find . -type f | sort | tr '\n' ' ')" = "./plugin.json ./strings.json " ] || fail "$folder must have two files"
   [ -z "$(find "$folder" -type f -perm +111)" ] || fail "$folder has an executable file"
 done
+# Why macOS asks for access to a folder: in every language, and it is the text macOS finds in the app.
+for code in ru en es pt-BR pt-PT; do
+  for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription; do
+    text=$(plutil -extract "$key" raw "$APP/Contents/Resources/$code.lproj/InfoPlist.strings") && [ -n "$text" ] ||
+      fail "no $key in $code.lproj/InfoPlist.strings"
+    english=$(plutil -extract "$key" raw "$APP/Contents/Info.plist") || fail "no $key in Info.plist"
+    if [ "$code" = en ]; then [ "$text" = "$english" ] || fail "$key: Info.plist and en.lproj differ"
+    else [ "$text" != "$english" ] || fail "$key is in English in $code.lproj"; fi
+  done
+done
 codesign --verify --strict "$APP" || fail "the signature is broken after the runs"
 echo "check-bundle-language: texts of macOS follow the language of znotes OK"
