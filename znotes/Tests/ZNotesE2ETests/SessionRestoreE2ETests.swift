@@ -182,6 +182,84 @@ final class SessionRestoreE2ETests: XCTestCase {
         XCTAssertEqual(app.terminationStatus, 0, file: file, line: line)
     }
 
+    /// Restores a clean tab, waits until it is shown without its file, makes the file readable again and saves.
+    private func saveAfterFailedRead(_ file: URL, breakFile: () throws -> Void, repair: @escaping () throws -> Void) throws -> [String: Any] {
+        try runToEnd([["op": "open", "path": file.path]])
+        try breakFile()
+        defer { try? repair() }
+        let shown = root.appendingPathComponent("shown").path, after = root.appendingPathComponent("after.json")
+        let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript([
+            ["op": "mark", "path": shown], ["op": "wait", "ms": 1500], ["op": "save"],
+            ["op": "dump", "path": after.path], ["op": "quit"],
+        ])])
+        XCTAssertTrue(waitFor(shown, timeout: 30))
+        try repair()
+        let deadline = Date().addingTimeInterval(30)
+        while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        if app.isRunning { killHard(app); XCTFail("Save did not finish") }
+        let windows = try json(after)["windows"] as? [[String: Any]]
+        return try XCTUnwrap((windows?.first?["tabs"] as? [[String: Any]])?.first)
+    }
+
+    /// No access to the file at launch, then it is given back: ⌘S used to write the empty tab over the file.
+    func testSaveKeepsAFileThatCouldNotBeRead() throws {
+        let file = root.appendingPathComponent("private.txt")
+        try Data("важный текст\n".utf8).write(to: file)
+        func permissions(_ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+        }
+        let tab = try saveAfterFailedRead(file, breakFile: { try permissions(0) }, repair: { try permissions(0o644) })
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "важный текст\n")
+        XCTAssertEqual(tab["text"] as? String, "важный текст\n", "the tab has read its file")
+        XCTAssertEqual(tab["dirty"] as? Bool, false)
+    }
+
+    /// The file is there at launch and gone when its background tab is shown (a disk that was disconnected).
+    func testSaveKeepsAFileThatWasAwayWhenItsTabWasShown() throws {
+        let file = root.appendingPathComponent("disk.txt"), other = root.appendingPathComponent("other.txt")
+        try Data("на диске\n".utf8).write(to: file)
+        try Data("другой\n".utf8).write(to: other)
+        try runToEnd([["op": "open", "path": file.path], ["op": "open", "path": other.path]])
+        try runToEnd([
+            ["op": "remove-file", "path": file.path], ["op": "select-tab", "index": 0],
+            ["op": "write-file", "path": file.path, "text": "на диске\n"], ["op": "save"],
+        ])
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "на диске\n")
+    }
+
+    /// Text typed instead of an unread file survives another restart, and still does not replace the file.
+    func testTextTypedInAnUnreadTabNeverReplacesTheFile() throws {
+        let file = root.appendingPathComponent("disk.txt"), other = root.appendingPathComponent("other.txt")
+        try Data("на диске\n".utf8).write(to: file)
+        try Data("другой\n".utf8).write(to: other)
+        try runToEnd([["op": "open", "path": file.path], ["op": "open", "path": other.path]])
+        try runToEnd([
+            ["op": "remove-file", "path": file.path], ["op": "select-tab", "index": 0], ["op": "type", "text": "набрано"],
+            ["op": "write-file", "path": file.path, "text": "на диске\n"],
+        ])
+        let after = root.appendingPathComponent("after.json")
+        try runToEnd([["op": "save"], ["op": "dump", "path": after.path]])
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "на диске\n")
+        let tabs = (try json(after)["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] ?? []
+        XCTAssertEqual(tabs.map { $0["text"] as? String }, ["на диске\n", "набрано", "другой\n"])
+        XCTAssertEqual(tabs.map { $0["dirty"] as? Bool }, [false, true, false])
+    }
+
+    /// A disk that is away at launch: its clean tab is not restored, so there is nothing to save over the file.
+    func testCleanTabOfAMissingFileIsNotRestored() throws {
+        let file = root.appendingPathComponent("away.txt"), text = "на внешнем диске\n"
+        try Data(text.utf8).write(to: file)
+        try runToEnd([["op": "open", "path": file.path]])
+        try FileManager.default.removeItem(at: file)
+        let after = root.appendingPathComponent("after.json")
+        // The new empty tab is not saved here: ⌘S would open the save panel.
+        try runToEnd([["op": "write-file", "path": file.path, "text": text], ["op": "dump", "path": after.path]])
+        let tabs = (try json(after)["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] ?? []
+        XCTAssertEqual(tabs.count, 1)
+        XCTAssertNil(tabs.first?["path"])
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), text)
+    }
+
     private func json(_ url: URL) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }

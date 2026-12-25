@@ -72,8 +72,10 @@ final class Document {
     /// Selection and scroll to apply when the editor is first created (restored session).
     var restoredSelection = NSRange(location: 0, length: 0)
     var restoredScrollY: Double = 0
-    /// The file on disk has not been read yet (clean tab restored from the session).
+    /// The file on disk has not been read yet (tab restored from the session): the tab must not be saved over it.
     var needsLoadFromDisk = false
+    /// Reading it failed: tried again when the file changes or the tab is shown, without repeating the message.
+    var loadFailed = false
     /// Dirty file tab restored from the session: compare with disk when first shown.
     var needsDiskCheckOnShow = false
 
@@ -118,10 +120,11 @@ final class Document {
 
     /// The tab is marked as unsaved. An untitled one is when it has text: an empty one has nothing to save, even after edits.
     var showsUnsaved: Bool {
-        guard isUntitled else { return isDirty }
-        // Not `text`: this runs on every typed character, and that one may copy the whole text.
-        return (editor?.textView.textStorage?.length ?? (pendingText as NSString).length) > 0
+        isUntitled ? hasText : isDirty
     }
+
+    /// Not `text`: this runs on every typed character, and that one may copy the whole text.
+    var hasText: Bool { (editor?.textView.textStorage?.length ?? (pendingText as NSString).length) > 0 }
 
     /// Closing the tab asks whether to save it. Not `showsUnsaved` alone: an untitled tab opened with a text nobody edited is not asked about.
     var asksToSaveOnClose: Bool { isDirty && showsUnsaved }
@@ -180,6 +183,7 @@ final class Document {
     func apply(_ decoded: DecodedText, initialLoad: Bool = false) {
         self.initialLoad = initialLoad
         defer { self.initialLoad = false }
+        needsLoadFromDisk = false
         needsIndentDetection = true
         encoding = decoded.encoding
         hasBOM = decoded.hasBOM
