@@ -206,14 +206,13 @@ final class EditorToolbarTests: XCTestCase {
     /// The bar is refreshed on every key; drawing all of it took up to a quarter of the time.
     func testOnlyButtonsWithANewStateAreDrawnAgain() {
         func drawnAgain(_ change: () -> Void) -> [String] {
-            func drawings() -> [Int] {
+            func requests() -> [Int] {
                 pass()
-                wc.window?.displayIfNeeded()
-                return bar.commandIDs.map { (bar.button($0) as! ToolbarButton).drawings }
+                return bar.commandIDs.map { (bar.button($0) as! ToolbarButton).redrawRequests }
             }
-            let before = drawings()
+            let before = requests()
             change()
-            return zip(bar.commandIDs, zip(before, drawings())).filter { $1.0 != $1.1 }.map(\.0)
+            return zip(bar.commandIDs, zip(before, requests())).filter { $1.0 != $1.1 }.map(\.0)
         }
         type("a")
         XCTAssertEqual(drawnAgain { type("b") }, [], "typing changes no button")

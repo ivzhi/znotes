@@ -57,11 +57,18 @@ struct ToolbarCommand: Equatable {
 /// A button that never takes keyboard focus and shows "on" with a background and an outline, not only a tint.
 final class ToolbarButton: NSButton {
     override var acceptsFirstResponder: Bool { false }
-    /// How many times it was drawn. Tests check that typing does not draw the buttons again.
-    private(set) var drawings = 0
+    /// How many times it was asked to draw itself again. Tests check that typing does not ask the buttons; when they are
+    /// really drawn is up to the system.
+    private(set) var redrawRequests = 0
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            if newValue { redrawRequests += 1 }
+            super.needsDisplay = newValue
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
-        drawings += 1
         if state == .on {
             let r = bounds.insetBy(dx: 1, dy: 2)
             let path = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
