@@ -376,8 +376,6 @@ extension ListEditing {
             if let list, rows[i].line.kind == .numbered { lists[list].append(i) }
         }
         var continued = Set<Int>()
-        /// The old list that each new one goes on from.
-        var owns: [Int: Int] = [:]
         var numbers: [Int: Int] = [:]
         for (id, list) in lists.enumerated() where !list.isEmpty {
             let isNested = layout.parents[id] != nil
@@ -394,9 +392,9 @@ extension ListEditing {
             let isWhole = own != nil && list.enumerated().allSatisfy { k, i in
                 rows[i].list == own && rows[i].source.map { places[$0] == from + k } ?? false
             }
+            let above = layout.above[list[0]]
             // A shorter number above let the items in: they were next to the item that they are under now.
-            let isDeeper = own != nil && layout.parents[id].map { owns[$0] == own } ?? false
-            owns[id] = own
+            let isDeeper = own != nil && above >= 0 && rows[above].list == own
             let isCutOff = !stayed.isEmpty && !isDeeper && (origin == .items || (origin == .lines && !isFirstPart))
             // Items that all went under another item are a new level, even with the numbers of a whole list.
             let isNewLevel = isDeeper || (origin == .levels && stayed.isEmpty && isNested)

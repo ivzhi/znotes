@@ -391,6 +391,14 @@ final class ListTypingTests: XCTestCase {
         for text in ["- a|", "    - a|", "text|", "- a\n  |text"] { XCTAssertNil(type(.backtab, text), text) }
     }
 
+    /// The item goes up to a list around the one that stays: the latter stands under another item and keeps its number.
+    func testAListThatStaysKeepsItsFirstNumberWhenItsLastItemsLeave() {
+        XCTAssertEqual(type(.backtab, "- a\n  5. b\n  6. |c"), "- a\n  5. b\n1. |c")
+        XCTAssertEqual(type(.enter, "- a\n  5. b\n  6. |"), "- a\n  5. b\n1. |")
+        XCTAssertEqual(type(.enter, "- [ ] a\n      5. b\n      6. |"), "- [ ] a\n      5. b\n1. |")
+        XCTAssertEqual(perform(.outdent(tabWidth: 2), "- a\n  5. b\n|  6. c\n  7. d|"), "- a\n  5. b\n|1. c\n2. d|")
+    }
+
     // MARK: Backspace, ⇧Enter, the check box: FR-26, FR-27, AC-20
 
     func testBackspaceAfterTheMarkerRemovesIt() {
@@ -701,18 +709,21 @@ final class ListTypingTests: XCTestCase {
         // Also around the numbers that get longer.
         let start = [0, 0, 7, 8, 97, 98].randomElement(using: &random)!
         var number = start
+        // Sometimes all lines are under an item: a nested list may start with any number, and Tab makes only those from 1.
+        let indent = Int.random(in: 0..<4, using: &random) == 0 ? "  " : ""
+        if !indent.isEmpty { source.append("- p") }
         for i in 0..<Int.random(in: 2...6, using: &random) {
-            if i > 0 {
+            if source.length > 0 || i > 0 {
                 let ending = breaks.randomElement(using: &random)!
                 // After an empty line, a LF right behind a lone CR would make one CRLF of the two and join the lists.
                 source.append((ending == .lf && source.hasSuffix("\r") ? .cr : ending).sequence)
             }
             switch Int.random(in: 0..<8, using: &random) {
             case 0: number = start
-            case 1: source.append("w\(i)"); number = start
-            case 2: source.append("- b\(i)")
-            case 3: source.append("- [x] c\(i)")
-            default: number += 1; source.append("\(number). n\(i)")
+            case 1: source.append(indent + "w\(i)"); number = start
+            case 2: source.append(indent + "- b\(i)")
+            case 3: source.append(indent + "- [x] c\(i)")
+            default: number += 1; source.append(indent + "\(number). n\(i)")
             }
         }
         var text: NSString = NSString(string: source)
@@ -728,12 +739,13 @@ final class ListTypingTests: XCTestCase {
             let ending = breaks.randomElement(using: &random)!
             let typing: ListTyping?
             let name: String
-            var sorted = false, removed: Int?
+            var sorted = false, removed: Int?, touched = line...line
             switch Int.random(in: 0..<10, using: &random) {
             case 8, 9:
                 // Several lines at once.
                 let last = Int.random(in: line..<lines.lineCount, using: &random)
                 let span = NSRange(location: start, length: lines.contentEnd(ofLine: last) - start)
+                touched = line...last
                 let width = style.levelWidth(tabWidth: 4), operations = LineOperations(text: text, lines: lines)
                 let isIndent = Bool.random(using: &random)
                 name = "\(isIndent ? "indent" : "outdent") to line \(last + 1)"
@@ -765,7 +777,30 @@ final class ListTypingTests: XCTestCase {
             if NSMaxRange(typing.selection) > next.length { return "the selection is outside\n" + log.joined(separator: "\n") }
             if let gap = gap(next) { return gap + "\n" + log.joined(separator: "\n") }
             if !name.contains("dent to"), let failure = changedLevel(text, next, line: line, name) { return failure + "\n" + log.joined(separator: "\n") }
+            if let failure = changedFirstNumber(text, next, touched, name) { return failure + "\n" + log.joined(separator: "\n") }
             text = next
+        }
+        return nil
+    }
+
+    /// Where a line is after a command on `line`.
+    private func place(_ n: Int, after name: String, at line: Int, isAdded: Bool) -> Int {
+        switch name {
+        case "enter": return n > line && isAdded ? n + 1 : n
+        case "delete": return n > line ? n - 1 : n
+        case "move up": return n == line - 1 ? line : n
+        default: return n
+        }
+    }
+
+    /// A list that still starts with the same item, under the same items, and has another first number (FR-29).
+    private func changedFirstNumber(_ text: NSString, _ next: NSString, _ touched: ClosedRange<Int>, _ name: String) -> String? {
+        let old = levels(text), new = levels(next)
+        let place = { self.place($0, after: name, at: touched.lowerBound, isAdded: new.count > old.count) }
+        for n in old.indices where !touched.contains(n) {
+            guard let before = old[n], before.isFirst, let after = new[place(n)], after.isFirst,
+                  after.above == before.above.map(place), after.number != before.number else { continue }
+            return "line \(n + 1) had the first number \(before.number ?? 0), now \(after.number ?? 0)"
         }
         return nil
     }
@@ -773,14 +808,7 @@ final class ListTypingTests: XCTestCase {
     /// An item that the command did not touch and that is not nested as before.
     private func changedLevel(_ text: NSString, _ next: NSString, line: Int, _ name: String) -> String? {
         let old = levels(text), new = levels(next)
-        func place(_ n: Int) -> Int {
-            switch name {
-            case "enter": return n > line && new.count > old.count ? n + 1 : n
-            case "delete": return n > line ? n - 1 : n
-            case "move up": return n == line - 1 ? line : n
-            default: return n
-            }
-        }
+        let place = { self.place($0, after: name, at: line, isAdded: new.count > old.count) }
         // A line without a marker that goes away or moves, and a line that is empty now, change where the lists end.
         if old[line] == nil, name == "delete" || name == "move up" { return nil }
         if name == "backspace" || name == "enter", texts(next)[line].isEmpty, new[line] == nil { return nil }
@@ -792,8 +820,13 @@ final class ListTypingTests: XCTestCase {
             // An item that goes above a nested one takes it in, from whatever level it was at.
             let least = name == "move up" && n == line - 1 ? min(1, before.depth) : before.depth
             // A line that did not move may get deeper: a shorter number or an item that is not next to it any more lets
-            // it in (README). The shift itself must not do that.
-            if after.depth < least || (after.depth > before.depth && after.column != before.column) {
+            // it in (README). The shift itself must not do that: the line has to move together with the item it is under now.
+            let isDeeper = after.depth > before.depth && after.column != before.column
+            let item = isDeeper ? old.indices.first { place($0) == after.above[0] } : nil
+            let isMovedTogether = item.flatMap { m in
+                old[m].map { before.column - $0.column == after.column - new[after.above[0]]!.column }
+            } ?? false
+            if after.depth < least || (isDeeper && !isMovedTogether) {
                 return "line \(n + 1) changed its level"
             }
         }
@@ -805,6 +838,9 @@ final class ListTypingTests: XCTestCase {
         var above: [Int]
         var depth: Int { above.count }
         var column: Int
+        var number: Int?
+        /// The first numbered item of its list.
+        var isFirst: Bool
     }
 
     /// The level of every item, read from the text alone.
@@ -813,6 +849,7 @@ final class ListTypingTests: XCTestCase {
         var nesting = ListNesting()
         /// The last item of each list.
         var last: [Int: Int] = [:]
+        var numbered = Set<Int>()
         return (0..<editing.lines.lineCount).map { n in
             let l = editing.line(n)
             guard let list = nesting.add(l) else { return nil }
@@ -822,7 +859,8 @@ final class ListTypingTests: XCTestCase {
                 above.append(last[o]!)
                 outer = nesting.parents[o]
             }
-            return Level(above: above, column: l.indentColumns)
+            return Level(above: above, column: l.indentColumns, number: l.number,
+                         isFirst: l.number != nil && numbered.insert(list).inserted)
         }
     }
 }

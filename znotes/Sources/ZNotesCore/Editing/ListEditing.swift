@@ -303,7 +303,7 @@ struct ListLayout {
     /// The list around each list.
     private(set) var parents: [Int?] = []
     /// The row of the item each row stands under, or -1.
-    private var above: [Int] = []
+    private(set) var above: [Int] = []
     /// The lists that a watched row without a marker ends or is in.
     private(set) var cut = Set<Int>()
     /// By row: the leftmost column among the lines that have to reach the text of the item.
