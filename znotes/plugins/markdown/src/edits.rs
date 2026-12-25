@@ -778,11 +778,11 @@ impl<'a> Page<'a> {
     }
 
     /// All the lines with text are in such blocks; without such lines, all the empty ones. The YAML block counts only
-    /// when nothing else is selected.
+    /// when no other line with text is selected: `groups` has nothing to do then.
     fn all_in(&self, fits: fn(&Block) -> bool) -> bool {
         let mut lines: Vec<usize> = self.touched().filter(|l| !self.front(*l)).collect();
-        if lines.is_empty() {
-            lines.extend(self.touched());
+        if lines.iter().all(|l| self.blank(*l)) {
+            lines = self.touched().collect();
         }
         if lines.iter().any(|l| !self.blank(*l)) {
             lines.retain(|l| !self.blank(*l));
@@ -2546,9 +2546,17 @@ mod tests {
         press(CodeBlock, "‹---\nа: б\n---\n```\nв\n```›", "‹---\nа: б\n---\nв›");
         assert_eq!(changed("‹---\nа: б\n---\n```\nв\n```›", |p| p.press(Quote)), None);
         assert!(!is_enabled(Quote, "‹---\nа: б\n---\n```\nв\n```›"));
-        for front in ["‹---\nа: б\n---›", "---\n‹а›: б\n---\nв", "---\n¦\n---"] {
-            assert!(!is_pressed(CodeBlock, front) && !is_enabled(CodeBlock, front), "{front}");
+        // Nothing but the YAML block, maybe with empty lines after it.
+        for front in
+            ["‹---\nа: б\n---›", "---\n‹а›: б\n---\nв", "---\n¦\n---", "‹---\nа: б\n---\n\n›", "‹---\n---\n\n\n›а"]
+        {
+            for button in [Quote, CodeBlock] {
+                assert!(!is_pressed(button, front) && !is_enabled(button, front), "{button:?} {front:?}");
+                assert_eq!(changed(front, |p| p.press(button)), None);
+            }
         }
+        // An empty line after it on its own.
+        press(Quote, "---\nа: б\n---\n¦", "---\nа: б\n---\n> ¦");
     }
 
     /// Brackets in code are plain characters, and so is a backslash before them.
