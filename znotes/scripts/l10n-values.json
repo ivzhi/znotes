@@ -276,6 +276,9 @@
     "unexpected return code {0}": [
       "number the plugin returned"
     ],
+    "unknown permission “{0}”": [
+      "name of the permission, written by the author of the plugin"
+    ],
     "{0} (not available)": [
       "name of the language, in that language"
     ],

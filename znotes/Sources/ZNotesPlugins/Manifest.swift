@@ -49,13 +49,16 @@ public enum LocalizedText: Codable, Equatable, Sendable {
 }
 
 extension String {
+    /// Characters that look empty but are not whitespace for Unicode: the Braille blank and the Hangul fillers.
+    private static var blanks: [UInt32] { [0x2800, 0x115F, 0x1160, 0x3164, 0xFFA0] }
+
     /// Words of a plugin's author for a window of znotes: one line without invisible characters that change the order or
     /// the look of the text around it, not longer than `limit` (in Unicode scalars, `…` included).
     public func oneLine(limit: Int) -> String {
         var out = String.UnicodeScalarView()
         var count = 0, space = false
         for c in unicodeScalars {
-            if c.properties.isWhitespace { space = true; continue }
+            if c.properties.isWhitespace || Self.blanks.contains(c.value) { space = true; continue }
             switch c.properties.generalCategory {
             // The two joiners are a part of words and of emoji.
             case .format where c.value == 0x200C || c.value == 0x200D: break

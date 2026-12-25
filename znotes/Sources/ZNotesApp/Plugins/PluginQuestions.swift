@@ -114,8 +114,12 @@ enum PluginQuestions {
         return name.isEmpty ? id : name
     }
 
-    /// An unknown permission is shown as it is written in the manifest.
-    private static func permission(_ p: String) -> String { PluginManifest.permissionText(p) ?? p.oneLine(limit: nameLimit) }
+    /// An unknown permission is shown as it is written in the manifest, marked and in quotes: these words are not znotes'.
+    private static func permission(_ p: String) -> String {
+        if let known = PluginManifest.permissionText(p) { return known }
+        let name = p.oneLine(limit: nameLimit)
+        return LOwn("неизвестное разрешение «\(name)»", "unknown permission “\(name)”")
+    }
 
     /// The first button does it, the second one is “Cancel”.
     private static func question(_ title: String, _ text: String, _ action: String, style: NSAlert.Style = .warning) -> NSAlert {

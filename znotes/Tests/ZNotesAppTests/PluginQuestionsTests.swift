@@ -87,10 +87,43 @@ final class PluginQuestionsTests: XCTestCase {
             "The plugin runs with your permissions; there is no isolation. Install only plugins you trust.",
             "⚠︎ The plugin was downloaded from the internet: znotes will load its code with your permissions.",
             "The installed version will be replaced.", "Version: 1.2.3", "API: v1", "id: org.example.x",
-            "Permissions:\n• access the network\n• x.y", "Author's description: Looks words up",
+            "Permissions:\n• access the network\n• unknown permission “x.y”", "Author's description: Looks words up",
         ])
         XCTAssertEqual(PluginQuestions.install(try native()).alertStyle, .critical)
         XCTAssertEqual(PluginQuestions.installSummary(try language()).title, "Install the language “Deutsch”?")
+    }
+
+    func testEveryPermissionIsInALanguageOfZnotes() throws {
+        let ids = ["editor.read", "editor.write", "ui", "files.read", "files.write", "network", "process", "x.y"]
+        let m = try native(permissions: ids.map { "\"\($0)\"" }.joined(separator: ", "))
+        let english = ["read document text", "change document text", "add commands, buttons and panels", "read files", "write files",
+                       "access the network", "run programs", "unknown permission “x.y”"]
+        let spanishTexts = ["leer el texto de los documentos", "modificar el texto de los documentos", "añadir comandos, botones y paneles",
+                            "leer archivos", "modificar archivos", "acceder a la red", "ejecutar programas", "permiso desconocido «x.y»"]
+
+        func check(_ expected: [String], label: String, file: StaticString = #filePath, line: UInt = #line) {
+            let parts = PluginQuestions.installSummary(m).text.components(separatedBy: "\n\n")
+            let list = "\(label):\n" + expected.map { "• " + $0 }.joined(separator: "\n")
+            XCTAssertTrue(parts.contains(list), parts.joined(separator: "\n"), file: file, line: line)
+            XCTAssertEqual(PluginQuestions.permissions(m.manifest), "\(label): " + expected.joined(separator: ", "), file: file, line: line)
+        }
+
+        (L10n.language, L10n.catalog) = (spanish, try shippedSpanish(own: false))
+        check(english, label: "Permissions")
+        L10n.catalog = try shippedSpanish(own: true)
+        check(spanishTexts, label: "Permisos")
+    }
+
+    func testCharactersThatLookEmptyAreSpaces() throws {
+        L10n.language = .english
+        // Braille blank and the Hangul fillers.
+        for blank in ["\u{2800}", "\u{3164}", "\u{115F}", "\u{1160}", "\u{FFA0}"] {
+            let text = "\(blank)\(blank)A\(blank) \(blank)B\(blank)"
+            let c = try native(name: "\"\(text)\"", description: text)
+            XCTAssertEqual(PluginQuestions.name(c.manifest, id: "x"), "A B")
+            XCTAssertTrue(PluginQuestions.installSummary(c).text.hasSuffix("\n\nAuthor's description: A B"))
+            XCTAssertEqual(PluginQuestions.name(try native(name: "\"\(blank)\"").manifest, id: "org.example.x"), "org.example.x")
+        }
     }
 
     func testWordsOfTheAuthorStayInOneLine() throws {
@@ -100,7 +133,7 @@ final class PluginQuestionsTests: XCTestCase {
                                                           permissions: #""a\n\nb""#))
         XCTAssertEqual(s.title, "Install plugin “A B”?")
         let parts = s.text.components(separatedBy: "\n\n")
-        XCTAssertTrue(parts.contains("Permissions:\n• a b"), s.text)
+        XCTAssertTrue(parts.contains("Permissions:\n• unknown permission “a b”"), s.text)
         let label = "Author's description: "
         XCTAssertTrue(try XCTUnwrap(parts.last).hasPrefix(label + "First line, second line. aaa"), s.text)
         XCTAssertEqual(parts.last?.count, label.count + PluginQuestions.descriptionLimit)
