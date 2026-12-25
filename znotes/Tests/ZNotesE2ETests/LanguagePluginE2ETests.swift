@@ -259,9 +259,9 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
             #"^(C / C\+\+ / Objective-C|Go|HTML|JSON|Java / Kotlin|JavaScript|Python|Rust|SQL|Shell|Swift|TypeScript|YAML / TOML)$"#, // programming languages
             #"^(РџСЂРёРІРµС‚|Привет)$"#, // the document and its preview
         ].map { try! NSRegularExpression(pattern: $0) }
-        // What macOS adds to the menus, fonts and other programs.
+        // What macOS adds to the menus, and other programs.
         let system = ["main menu › NSMenuItem › AutoFill", "submenuAction:", "startDictation:", "orderFrontCharacterPalette:",
-                      "SettingsPanel › NSView › NSGridView › NSPopUpButton", "selectExternalTerminal:"]
+                      "selectExternalTerminal:"]
         func unmarked(_ text: String) -> String {
             var text = text
             while let r = text.range(of: "⟦[^⟦⟧]*⟧", options: .regularExpression) { text.removeSubrange(r) }
@@ -270,7 +270,8 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
         var missed = Set<String>()
         for item in all {
             let place = item["place"]!, rest = unmarked(item["text"]!)
-            guard rest.range(of: #"\p{L}{2}"#, options: .regularExpression) != nil, !system.contains(where: place.contains) else { continue }
+            guard item["font"] == nil, rest.range(of: #"\p{L}{2}"#, options: .regularExpression) != nil,
+                  !system.contains(where: place.contains) else { continue }
             let range = NSRange(rest.startIndex..., in: rest)
             if !data.contains(where: { $0.firstMatch(in: rest, range: range) != nil }) { missed.insert("“\(rest)” in \(place)") }
         }

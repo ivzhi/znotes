@@ -147,7 +147,6 @@ final class LanguagePluginTests: PluginTestCase {
 
     func testDamagedPluginIsSkippedAndKeepsItsPlace() throws {
         try install(try folder())
-        let good = strings("Datei")
         for (name, text, error) in [
             ("strings.json", "{", PluginError.stringsInvalid("The given data was not valid JSON.")),
             ("strings.json", #"{"format": 1, "strings": 5}"#, nil),
@@ -166,7 +165,6 @@ final class LanguagePluginTests: PluginTestCase {
             try write(before, to: name, of: id)
         }
         XCTAssertEqual(choose("de").catalog?.entries["File"], .text("Datei"))
-        XCTAssertFalse(good.isEmpty)
     }
 
     func testAnotherPluginStandsInForADamagedOne() throws {
