@@ -390,6 +390,38 @@ final class HighlightUpdateTests: XCTestCase {
         XCTAssertGreaterThan(tv.visibleTextsToCheck, before)
     }
 
+    /// The check starts with the text from the last layout, so it has to get one while it is off, too.
+    func testSpellingSwitchedOnMarksTheTextOnTheScreenWithoutAnEdit() throws {
+        let line = "helllo wordd, this sentense has mistakkes\n"
+        try XCTSkipIf(NSSpellChecker.shared.checkSpelling(of: line, startingAt: 0).length == 0, "no dictionary finds these mistakes")
+        make(String(repeating: line, count: 400), name: "a.txt")
+        func marks() -> Int {
+            guard let r = editor.visibleCharacterRange(margin: 0), let tlm = tv.textLayoutManager,
+                  let start = tlm.location(tlm.documentRange.location, offsetBy: r.location) else { return 0 }
+            var n = 0
+            tlm.enumerateRenderingAttributes(from: start, reverse: false) { _, attributes, range in
+                guard tlm.offset(from: start, to: range.location) < r.length else { return false }
+                if attributes[.spellingState] != nil { n += 1 }
+                return true
+            }
+            return n
+        }
+        func waitForMarks() -> Int {
+            let deadline = Date().addingTimeInterval(10)
+            while marks() < 10, Date() < deadline {
+                settle()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            return marks()
+        }
+        XCTAssertEqual(marks(), 0)
+        tv.isContinuousSpellCheckingEnabled = true
+        XCTAssertGreaterThanOrEqual(waitForMarks(), 10, "the text already on the screen")
+        scroll(by: 2_000)
+        settle()
+        XCTAssertGreaterThanOrEqual(waitForMarks(), 10, "after a scroll")
+    }
+
     // MARK: Changes
 
     func testChangesBetweenLists() {
