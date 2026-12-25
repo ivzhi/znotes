@@ -1,0 +1,143 @@
+import XCTest
+@testable import ZNotesPluginKit
+
+/// The fields the kit fills and reads. znotes answers `ZN_ERR_UNSUPPORTED` without a look at the arguments, so only
+/// these tests see a wrong one.
+final class KitTests: XCTestCase {
+    private struct Run: Equatable {
+        var plugin: ZnPlugin, doc: ZnDoc, revision: UInt64, command: String, target: ZNotesRange?
+    }
+
+    // C functions cannot capture: what they were called with is kept here.
+    nonisolated(unsafe) private static var runs: [Run] = []
+    nonisolated(unsafe) private static var answer = ZnStatus(ZN_OK)
+
+    private var table: UnsafeMutablePointer<ZnHostApiV1>!
+    private var doc: ZNotesDoc { ZNotesDoc(host: ZNotesHost(api: table, me: 1), handle: 2) }
+
+    override func setUp() {
+        Self.runs = []
+        Self.answer = ZnStatus(ZN_OK)
+        table = .allocate(capacity: 1)
+        table.initialize(to: ZnHostApiV1())
+        table.pointee.struct_size = UInt32(MemoryLayout<ZnHostApiV1>.size)
+        table.pointee.run_host_command = { me, doc, revision, id, target in
+            KitTests.runs.append(Run(plugin: me, doc: doc, revision: revision, command: string(id),
+                                     target: target.map { ZNotesRange(start: $0.pointee.start, length: $0.pointee.len) }))
+            return KitTests.answer
+        }
+    }
+
+    override func tearDown() { table.deallocate() }
+
+    // MARK: Decorations
+
+    private let range = ZNotesRange(start: 2, length: 3)
+
+    private func raw(_ kind: ZNotesDecoration.Kind) -> ZnDecoration { ZNotesDecoration(id: 7, range: range, kind: kind).raw }
+
+    func testWidgetFields() {
+        let d = raw(.widget(.checkbox(checked: true), reveal: .inside(ZNotesRange(start: 1, length: 9)), width: 10, height: 80))
+        XCTAssertEqual(d.deco_id, 7)
+        XCTAssertEqual([d.range.start, d.range.len], [2, 3])
+        XCTAssertEqual(d.kind, ZN_DECO_WIDGET.rawValue)
+        XCTAssertEqual(d.widget_kind, ZN_WIDGET_CHECKBOX.rawValue)
+        XCTAssertEqual(d.widget_flags, UInt32(ZN_WIDGET_CHECKED))
+        XCTAssertEqual(d.widget_width, 10)
+        XCTAssertEqual(d.widget_height, 80)
+        XCTAssertEqual(d.flags, UInt32(ZN_DECO_REVEAL_ON_CARET_LINE))
+        XCTAssertEqual([d.reveal_range.start, d.reveal_range.len], [1, 9])
+
+        XCTAssertEqual(raw(.widget(.checkbox(checked: false))).widget_flags, 0)
+        XCTAssertEqual(raw(.widget(.rule)).widget_kind, ZN_WIDGET_HRULE.rawValue)
+        XCTAssertEqual(raw(.widget(.custom)).widget_kind, ZN_WIDGET_CUSTOM.rawValue)
+    }
+
+    func testStyleFields() {
+        let d = raw(.style(flags: UInt32(ZN_STYLE_ITALIC), fontScale: 1.5, foreground: ZN_COLOR_LINK, background: ZN_COLOR_CODE_BG))
+        XCTAssertEqual(d.kind, ZN_DECO_STYLE.rawValue)
+        XCTAssertEqual(d.style_flags, UInt32(ZN_STYLE_ITALIC))
+        XCTAssertEqual(d.font_scale, 1.5)
+        XCTAssertEqual([d.fg_token, d.bg_token, d.bar_token], [ZN_COLOR_LINK.rawValue, ZN_COLOR_CODE_BG.rawValue, 0])
+        XCTAssertEqual(d.flags, 0)
+    }
+
+    func testBlockFields() {
+        let d = raw(.block(background: ZN_COLOR_HIGHLIGHT, bar: ZN_COLOR_QUOTE_BAR))
+        XCTAssertEqual(d.kind, ZN_DECO_BLOCK.rawValue)
+        XCTAssertEqual([d.fg_token, d.bg_token, d.bar_token], [0, ZN_COLOR_HIGHLIGHT.rawValue, ZN_COLOR_QUOTE_BAR.rawValue])
+    }
+
+    func testRevealOfHidden() {
+        for (reveal, flags) in [(ZNotesDecoration.Reveal.never, 0), (.onCaretLine, UInt32(ZN_DECO_REVEAL_ON_CARET_LINE))] {
+            let d = raw(.hide(reveal))
+            XCTAssertEqual(d.kind, ZN_DECO_HIDE.rawValue)
+            XCTAssertEqual(d.flags, flags)
+            XCTAssertEqual(d.reveal_range.len, 0)
+        }
+    }
+
+    // MARK: Commands of znotes
+
+    func testHostCommandsReachTheHost() throws {
+        try doc.runHostCommand(.toggleDone, baseRevision: 5, target: ZNotesRange(start: 1, length: 3))
+        try doc.runHostCommand(.saveFile, baseRevision: 0)
+        XCTAssertEqual(Self.runs, [
+            Run(plugin: 1, doc: 2, revision: 5, command: "list.toggle_done", target: ZNotesRange(start: 1, length: 3)),
+            Run(plugin: 1, doc: 2, revision: 0, command: "file.save", target: nil),
+        ])
+    }
+
+    func testRefusedHostCommandThrows() {
+        for target in [nil, range] {
+            Self.answer = ZnStatus(ZN_ERR_STALE_REV)
+            XCTAssertThrowsError(try doc.runHostCommand(.checklist, baseRevision: 1, target: target)) {
+                XCTAssertEqual($0 as? ZNotesError, .staleRevision)
+            }
+        }
+        // The table of an older znotes ends before the function.
+        table.pointee.struct_size = UInt32(MemoryLayout<ZnHostApiV1>.offset(of: \.run_host_command)!)
+        XCTAssertThrowsError(try doc.runHostCommand(.saveFile, baseRevision: 1)) { XCTAssertEqual($0 as? ZNotesError, .unsupported) }
+        XCTAssertEqual(Self.runs.count, 2)
+    }
+
+    // MARK: Events
+
+    func testWidgetEvent() {
+        var e = ZnEvent()
+        e.type = ZN_EV_WIDGET.rawValue
+        e.doc = 2
+        e.deco_id = 7
+        e.value = 1.5
+        withZnStr("payload") { text in
+            withZnStr("key") { key in
+                e.text = text
+                e.key = key
+                guard case let .widget(d, id, action, payload) = ZNotesEvent(e, host: doc.host) else { return XCTFail("another event") }
+                XCTAssertEqual(d, doc)
+                XCTAssertEqual(id, 7)
+                XCTAssertEqual(action, 1.5)
+                XCTAssertEqual(payload, "payload")
+            }
+        }
+    }
+
+    func testHostCommandDoneEvent() {
+        for (value, expected) in [(1.0, true), (0.0, false)] {
+            var e = ZnEvent()
+            e.type = ZN_EV_HOST_COMMAND_DONE.rawValue
+            e.doc = 2
+            e.value = value
+            withZnStr("text") { text in
+                withZnStr("file.save") { key in
+                    e.text = text
+                    e.key = key
+                    guard case let .hostCommandDone(d, command, done) = ZNotesEvent(e, host: doc.host) else { return XCTFail("another event") }
+                    XCTAssertEqual(d, doc)
+                    XCTAssertEqual(command, "file.save")
+                    XCTAssertEqual(done, expected)
+                }
+            }
+        }
+    }
+}
