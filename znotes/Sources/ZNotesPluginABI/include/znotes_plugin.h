@@ -29,7 +29,7 @@ extern "C" {
 #endif
 
 #define ZN_ABI_VERSION 1u
-#define ZN_ABI_DRAFT_REVISION 1u
+#define ZN_ABI_DRAFT_REVISION 2u
 
 /* ---- Status codes ------------------------------------------------------------------------------------------ */
 
@@ -136,6 +136,10 @@ typedef enum ZnToolbarKind {
 
 enum { ZN_TB_STATE_DISABLED = 1u << 0, ZN_TB_STATE_ON = 1u << 1 };
 
+/* DROPDOWN: the chosen option is kept in bits 8..23 of `state` as its index + 1; 0 = none is chosen:
+ * state = (index + 1) << ZN_TB_STATE_SELECTED_SHIFT. znotes does not show it yet. */
+enum { ZN_TB_STATE_SELECTED_SHIFT = 8, ZN_TB_STATE_SELECTED_MASK = 0x00ffff00 };
+
 /* Element of the ZnArray given to set_toolbar. */
 typedef struct ZnToolbarItem {
     uint32_t kind;     /* ZnToolbarKind */
@@ -204,6 +208,11 @@ typedef struct ZnDecoration {
     uint32_t widget_flags; /* ZN_WIDGET_* */
     float widget_width;    /* hint in points (CUSTOM); the host lays out the real rectangle */
     const void *widget_data; /* reserved for IMAGE/TABLE */
+    /* HIDE, WIDGET: the source is shown while the cursor is in this range, its ends included. len = 0: no range of
+     * its own, ZN_DECO_REVEAL_ON_CARET_LINE decides by the lines of the decoration. */
+    ZnRange reveal_range;
+    float widget_height;   /* WIDGET: height in points, 0 = one line. A widget over several lines: the first one has
+                            * the height, the others have neither height nor line number */
 } ZnDecoration;
 
 /* ---- Events ------------------------------------------------------------------------------------------------ */
@@ -222,7 +231,8 @@ typedef enum ZnEventType {
     ZN_EV_PANEL_VISIBILITY = 10, /* doc, panel, value (0/1) */
     ZN_EV_PANEL_DESTROYED = 11,  /* doc, panel */
     ZN_EV_WIDGET = 12,           /* doc, deco_id, value (action), text (payload) */
-    ZN_EV_APP_WILL_TERMINATE = 13
+    ZN_EV_APP_WILL_TERMINATE = 13,
+    ZN_EV_HOST_COMMAND_DONE = 14 /* doc, key (command name), value (1 done, 0 cancelled or failed) */
 } ZnEventType;
 
 typedef struct ZnEvent {
@@ -304,6 +314,12 @@ typedef struct ZnHostApiV1 {
      * The text of a built-in plugin, given in English, in the interface language (from the active language plugin).
      * ZN_ERR_NOT_FOUND: no translation, or the plugin is not built in; use your own. See api.md, "Languages". */
     ZnStatus (*translate)(ZnPlugin self, ZnStr en, ZnBuf *out);
+
+    /* Draft revision 2. Runs a command of znotes on a document (capability "host.commands"; not implemented yet:
+     * ZN_ERR_UNSUPPORTED). `id`: list.checklist, list.bulleted, list.numbered, list.toggle_done, file.save.
+     * `target` NULL = the current selection, `base_rev` is then not checked; with a target a stale `base_rev` is
+     * ZN_ERR_STALE_REV. ZN_OK means the command is accepted. See api.md, "Commands of znotes". */
+    ZnStatus (*run_host_command)(ZnPlugin self, ZnDoc doc, uint64_t base_rev, ZnStr id, const ZnRange *target);
 } ZnHostApiV1;
 
 /* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */

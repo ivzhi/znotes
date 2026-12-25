@@ -45,7 +45,7 @@ znotes_plugin!(Upper);
 - Пример `uppercase` по умолчанию без шортката: кнопка в тулбаре и пункт меню. Шорткат задаётся в менеджере плагинов настройкой `shortcut` (например `ctrl+option+cmd+u`) и применяется сразу: плагин перерегистрирует команду на `Event::SettingsChanged`.
 - `znotes_plugin!(T)` экспортирует `znotes_plugin_abi_version`, `znotes_plugin_abi_draft_revision` и `znotes_plugin_entry_v1`. Используйте его один раз на библиотеку.
 - `Plugin::init` вызывается при каждом включении и создаёт **новый** объект. `Drop` выполняется при выключении (после `deinit`). При выходе из znotes приходит `Event::AppWillTerminate`, `deinit` не вызывается.
-- `on_event` получает `Event`: `DocAttached`, `TextChanged { doc, rev, range, text }`, `SelectionChanged`, `ActiveDocChanged`, `DidSave`, `Scroll(doc)`, `PanelResized`, `PanelVisibility`, `PanelDestroyed`, `SettingsChanged { key }`, `AppWillTerminate`, а неизвестные типы — как `Other`.
+- `on_event` получает `Event`: `DocAttached`, `TextChanged { doc, rev, range, text }`, `SelectionChanged`, `ActiveDocChanged`, `DidSave`, `Scroll(doc)`, `PanelResized`, `PanelVisibility`, `PanelDestroyed`, `SettingsChanged { key }`, `Widget`, `HostCommandDone`, `AppWillTerminate`, а неизвестные типы — как `Other`.
 - `Err(Error::PLUGIN)` — «нечего делать», плагин остаётся включённым. Ошибки хоста (`Error::STALE_REV` и т. п.) тоже можно вернуть через `?`.
 - `host.report_error("…")` выключает плагин и показывает сообщение.
 
@@ -75,6 +75,23 @@ fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
 - `panel.view()` (с `appkit`) возвращает `Retained<NSView>` из `objc2-app-kit`; крейты `objc2` и `objc2_app_kit` той же версии доступны как `znotes_plugin::appkit`. Без `appkit` у SDK по-прежнему нет зависимостей, а `panel.native_view()` даёт указатель.
 - `doc.scroll_to(offset, center)` прокручивает текст и тоже вызывает `Event::Scroll`.
 - Полный пример — `examples/uppercase/src/panels.rs`: счётчик слов в боковой панели и сплит, который следует за прокруткой, справа и слева.
+
+## Оформление текста и команды znotes
+
+**Пока не работает:** `doc.set_decorations`, `doc.clear_decorations` и `doc.run_host_command` возвращают `Error::UNSUPPORTED`. Правила — в [api.md](api.md#декорации).
+
+```rust
+if host.has_capability("decorations") {
+    let range = Range16::new(0, 2);
+    let hide = Decoration { id: 1, range, kind: DecorationKind::Hide { reveal: Reveal::OnCaretLine } };
+    doc.set_decorations(rev, 0, &[hide])?;
+}
+if host.has_capability("host.commands") {
+    doc.run_host_command(rev, HostCommand::SaveFile, None)?; // затем Event::HostCommandDone
+}
+```
+
+Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; znotes его пока не показывает. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже.
 
 ## Языки
 

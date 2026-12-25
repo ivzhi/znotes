@@ -276,6 +276,8 @@ extension PluginRuntime {
         // Decorations: not implemented yet.
         h.set_decorations = { self_, _, _, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
         h.clear_decorations = { self_, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
+        // Commands of znotes: not implemented yet.
+        h.run_host_command = { self_, _, _, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
 
         h.setting_bool = { self_, key, out in
             setting(self_, key, .bool) { v in

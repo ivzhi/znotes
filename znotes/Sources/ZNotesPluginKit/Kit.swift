@@ -287,6 +287,21 @@ public struct ZNotesHost {
         }
     }
 
+    /// Sets the state of a toolbar item: it replaces the whole state. `selected` is the chosen option of a dropdown
+    /// (znotes does not show it yet).
+    public func setToolbarItemState(id: String, on: Bool = false, disabled: Bool = false, selected: UInt16? = nil,
+                                    doc: ZNotesDoc? = nil) throws {
+        let state = Self.toolbarState(on: on, disabled: disabled, selected: selected)
+        try withZnStr(id) { try ZNotesError.check(table.set_toolbar_item_state(me, doc?.handle ?? 0, $0, state)) }
+    }
+
+    static func toolbarState(on: Bool, disabled: Bool, selected: UInt16?) -> UInt32 {
+        // 0 = nothing is chosen; `UInt16.max` has no index + 1 in the 16 bits and counts as the option before it.
+        let chosen = selected.map { UInt32(min($0, UInt16.max - 1)) + 1 } ?? 0
+        return (on ? UInt32(ZN_TB_STATE_ON) : 0) | (disabled ? UInt32(ZN_TB_STATE_DISABLED) : 0)
+            | chosen << UInt32(ZN_TB_STATE_SELECTED_SHIFT)
+    }
+
     public func settingBool(_ key: String) throws -> Bool {
         var v = false
         try withZnStr(key) { try ZNotesError.check(table.setting_bool(me, $0, &v)) }
@@ -359,6 +374,133 @@ public struct ZNotesDoc: Equatable, Hashable {
     }
 }
 
+// MARK: Decorations
+
+/// How a part of the text looks in the editor. znotes does not draw decorations yet:
+/// `ZNotesDoc.setDecorations` throws `.unsupported`.
+public struct ZNotesDecoration: Equatable {
+    /// When what is hidden shows its source.
+    public enum Reveal: Equatable {
+        case never
+        /// The cursor is on a line of the decoration.
+        case onCaretLine
+        /// The cursor is in this range, its ends included. An empty range is the same as `onCaretLine`.
+        case inside(ZNotesRange)
+    }
+
+    public enum Widget: Equatable {
+        case checkbox(checked: Bool)
+        case rule
+        case custom
+    }
+
+    public enum Kind: Equatable {
+        /// `flags`: `ZN_STYLE_*`. `fontScale` 0 = 1.
+        case style(flags: UInt32, fontScale: Float = 0, foreground: ZnColorToken = ZN_COLOR_NONE,
+                   background: ZnColorToken = ZN_COLOR_NONE)
+        case hide(Reveal)
+        /// Whole lines. Nested blocks give several bars.
+        case block(background: ZnColorToken = ZN_COLOR_NONE, bar: ZnColorToken = ZN_COLOR_NONE)
+        /// Stands in place of its range, also of several lines. `width` is a hint for `custom`, `height` 0 = one line.
+        case widget(Widget, reveal: Reveal = .never, width: Float = 0, height: Float = 0)
+    }
+
+    /// Unique within the layer; a widget that keeps its id keeps its view.
+    public var id: UInt64
+    public var range: ZNotesRange
+    public var kind: Kind
+
+    public init(id: UInt64, range: ZNotesRange, kind: Kind) {
+        self.id = id
+        self.range = range
+        self.kind = kind
+    }
+
+    var raw: ZnDecoration {
+        var d = ZnDecoration()
+        d.deco_id = id
+        d.range = range.raw
+        var reveal = Reveal.never
+        switch kind {
+        case let .style(flags, fontScale, foreground, background):
+            d.kind = ZN_DECO_STYLE.rawValue
+            d.style_flags = flags
+            d.font_scale = fontScale
+            d.fg_token = foreground.rawValue
+            d.bg_token = background.rawValue
+        case let .hide(r):
+            d.kind = ZN_DECO_HIDE.rawValue
+            reveal = r
+        case let .block(background, bar):
+            d.kind = ZN_DECO_BLOCK.rawValue
+            d.bg_token = background.rawValue
+            d.bar_token = bar.rawValue
+        case let .widget(widget, r, width, height):
+            d.kind = ZN_DECO_WIDGET.rawValue
+            d.widget_width = width
+            d.widget_height = height
+            reveal = r
+            switch widget {
+            case let .checkbox(checked):
+                d.widget_kind = ZN_WIDGET_CHECKBOX.rawValue
+                d.widget_flags = checked ? UInt32(ZN_WIDGET_CHECKED) : 0
+            case .rule: d.widget_kind = ZN_WIDGET_HRULE.rawValue
+            case .custom: d.widget_kind = ZN_WIDGET_CUSTOM.rawValue
+            }
+        }
+        switch reveal {
+        case .never: break
+        case .onCaretLine: d.flags = UInt32(ZN_DECO_REVEAL_ON_CARET_LINE)
+        case let .inside(r):
+            // The flag too: an empty range then means the line of the decoration.
+            d.flags = UInt32(ZN_DECO_REVEAL_ON_CARET_LINE)
+            d.reveal_range = r.raw
+        }
+        return d
+    }
+}
+
+// MARK: Commands of znotes
+
+/// A command of znotes a plugin can run with `ZNotesDoc.runHostCommand`.
+public enum ZNotesHostCommand: String {
+    case checklist = "list.checklist"
+    case bulletedList = "list.bulleted"
+    case numberedList = "list.numbered"
+    case toggleDone = "list.toggle_done"
+    /// Saves the file (an untitled tab asks where); `ZNotesEvent.hostCommandDone` follows.
+    case saveFile = "file.save"
+}
+
+public extension ZNotesDoc {
+    /// Puts `decorations` in place of everything `layer` had. A layer made for an older revision is dropped.
+    /// Not implemented by znotes yet: `.unsupported`.
+    func setDecorations(_ decorations: [ZNotesDecoration], layer: UInt32, revision: UInt64) throws {
+        let raw = decorations.map(\.raw)
+        try raw.withUnsafeBufferPointer { p in
+            let arr = ZnArray(ptr: UnsafeRawPointer(p.baseAddress), n: p.count, elem_size: MemoryLayout<ZnDecoration>.stride)
+            try ZNotesError.check(host.table.set_decorations(host.me, handle, revision, layer, arr))
+        }
+    }
+
+    func clearDecorations(layer: UInt32) throws {
+        try ZNotesError.check(host.table.clear_decorations(host.me, handle, layer))
+    }
+
+    /// Runs a command of znotes on `target`, or on the current selection (`nil`; `baseRevision` is then not checked).
+    /// Returning means the command is accepted. Not implemented by znotes yet: `.unsupported`.
+    func runHostCommand(_ command: ZNotesHostCommand, baseRevision: UInt64, target: ZNotesRange? = nil) throws {
+        guard let run = host.table.run_host_command else { throw ZNotesError.unsupported }
+        try withZnStr(command.rawValue) { id in
+            if var range = target?.raw {
+                try ZNotesError.check(run(host.me, handle, baseRevision, id, &range))
+            } else {
+                try ZNotesError.check(run(host.me, handle, baseRevision, id, nil))
+            }
+        }
+    }
+}
+
 // MARK: Events
 
 public enum ZNotesEvent {
@@ -378,6 +520,11 @@ public enum ZNotesEvent {
     case panelDestroyed(ZNotesPanel)
     case settingsChanged(key: String)
     case appWillTerminate
+    /// A click or another action on a widget: `action` and `payload` belong to the kind of the widget.
+    case widget(ZNotesDoc, id: UInt64, action: Double, payload: String)
+    /// The end of a command that waits for the user (`saveFile`): exactly one per call. `done` is false when it was
+    /// cancelled or failed.
+    case hostCommandDone(ZNotesDoc, command: String, done: Bool)
     /// Types this kit does not know: ignore.
     case other(UInt32)
 
@@ -398,6 +545,8 @@ public enum ZNotesEvent {
         case ZN_EV_PANEL_DESTROYED: self = .panelDestroyed(panel)
         case ZN_EV_SETTINGS_CHANGED: self = .settingsChanged(key: string(e.key))
         case ZN_EV_APP_WILL_TERMINATE: self = .appWillTerminate
+        case ZN_EV_WIDGET: self = .widget(doc, id: e.deco_id, action: e.value, payload: string(e.text))
+        case ZN_EV_HOST_COMMAND_DONE: self = .hostCommandDone(doc, command: string(e.key), done: e.value != 0)
         default: self = .other(e.type)
         }
     }
