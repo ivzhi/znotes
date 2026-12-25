@@ -51,8 +51,10 @@ final class RevealTests: XCTestCase {
     /// The character at `location` is on the screen, right of the line numbers.
     private func assertShown(_ location: Int, _ what: String = "", file: StaticString = #filePath, line: UInt = #line) {
         settle()
-        guard let r = tv.caretRect(at: location) else { return XCTFail("no place \(what)", file: file, line: line) }
+        guard let place = tv.caretRect(at: location) else { return XCTFail("no place \(what)", file: file, line: line) }
         let clip = editor.scrollView.contentView
+        // The text view does not always start at the clip view's zero.
+        let r = clip.convert(place, from: tv)
         let left = clip.bounds.minX + clip.contentInsets.left, right = clip.bounds.maxX - clip.contentInsets.right
         XCTAssertGreaterThanOrEqual(r.minX, left, "left of the screen \(what)", file: file, line: line)
         XCTAssertLessThanOrEqual(r.minX, right - 1, "right of the screen \(what)", file: file, line: line)
@@ -100,6 +102,36 @@ final class RevealTests: XCTestCase {
         assertShown(location(line: 211, column: 3_001))
     }
 
+    private func find(forward: Bool) {
+        let task = wc.findBar.find(forward: forward)
+        var done = false
+        Task { @MainActor in await task?.value; done = true }
+        let deadline = Date().addingTimeInterval(5)
+        while !done && Date() < deadline { settle(0.01) }
+        settle()
+    }
+
+    /// As in the editor shown at the first launch: the view starts under the line numbers, at minus their width.
+    func testAMatchUnderTheNumbersIsShownWhenTheTextViewStartsThere() {
+        open([String(repeating: "needle xx ", count: 100)])
+        let clip = editor.scrollView.contentView, width = clip.contentInsets.left
+        XCTAssertGreaterThan(width, 0)
+        tv.setFrameOrigin(NSPoint(x: -width, y: 0))
+        editor.goTo(line: 1, column: 801)
+        assertShown(800)
+        wc.findBar.show(replace: false)
+        wc.findBar.findField.stringValue = "needle"
+        // The match starts in the strip of the clip view that the line numbers cover.
+        guard let place = tv.caretRect(at: 500) else { return XCTFail("no place") }
+        clip.scroll(to: NSPoint(x: clip.convert(place, from: tv).minX - width / 2, y: clip.bounds.minY))
+        tv.setSelectedRange(NSRange(location: 510, length: 0))
+        find(forward: false)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 500, length: 6))
+        assertShown(500, "its start")
+        assertShown(506, "its end")
+        XCTAssertEqual(tv.frame.minX, -width)
+    }
+
     func testFindShowsMatchesFarToTheRight() {
         open(short(100) + [long(2_000)] + short(100) + ["needle"] + short(100) + [long(4_000)] + short(100))
         let text = tv.text
@@ -115,12 +147,7 @@ final class RevealTests: XCTestCase {
         bar.show(replace: false)
         bar.findField.stringValue = "needle"
         func find(_ forward: Bool, _ expected: Int) {
-            let task = bar.find(forward: forward)
-            var done = false
-            Task { @MainActor in await task?.value; done = true }
-            let deadline = Date().addingTimeInterval(5)
-            while !done && Date() < deadline { settle(0.01) }
-            settle()
+            self.find(forward: forward)
             XCTAssertEqual(tv.selectedRange(), matches[expected])
             assertShown(matches[expected].location, "match \(expected), its start")
             assertShown(NSMaxRange(matches[expected]), "match \(expected), its end")

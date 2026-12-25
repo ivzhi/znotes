@@ -295,7 +295,7 @@ final class ZTextView: NSTextView {
            abs(r.minY - start.minY) < 1 { end = r }
         widen(toShow: end.maxX)
         super.scrollRangeToVisible(range)
-        scrollSideways(from: start.minX, to: end.maxX)
+        scrollSideways(from: frame.minX + start.minX, to: frame.minX + end.maxX)
     }
 
     private func laidOutCaretRect(at location: Int) -> NSRect? {
@@ -313,7 +313,7 @@ final class ZTextView: NSTextView {
         super.setFrameSize(NSSize(width: viewportWidth, height: frame.height))
     }
 
-    /// Shows what is between `minX` and `maxX` when AppKit left it outside of the screen.
+    /// Shows what is between `minX` and `maxX`, in the clip view's coordinates, when AppKit left it outside of the screen.
     private func scrollSideways(from minX: CGFloat, to maxX: CGFloat) {
         guard let scrollView = enclosingScrollView else { return }
         let clip = scrollView.contentView, width = visibleWidth
