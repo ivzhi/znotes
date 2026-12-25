@@ -255,9 +255,12 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         panel?.table.scrollRowToVisible(row)
     }
 
-    @objc private func clicked(_ sender: NSTableView) {
-        guard items.indices.contains(sender.clickedRow) else { return }
-        select(sender.clickedRow)
+    @objc private func clicked(_ sender: NSTableView) { click(row: sender.clickedRow) }
+
+    /// A click on a row of the list; -1 is the empty part of it.
+    func click(row: Int) {
+        guard items.indices.contains(row) else { return }
+        select(row)
         accept()
     }
 

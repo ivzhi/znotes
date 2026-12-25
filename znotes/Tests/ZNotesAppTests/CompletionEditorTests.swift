@@ -150,6 +150,18 @@ final class CompletionEditorTests: XCTestCase {
         XCTAssertEqual(view.string, "count_b = 1\ncount_a = 2\ncount_b")
     }
 
+    func testAClickPutsTheWordOfItsRow() {
+        open("count_b = 1\ncount_a = 2\n|")
+        type("cou")
+        document.undoManager.beginUndoGrouping()
+        completion.click(row: -1)
+        XCTAssertEqual(completion.items.count, 2)
+        completion.click(row: 1)
+        document.undoManager.endUndoGrouping()
+        XCTAssertEqual(view.string, "count_b = 1\ncount_a = 2\ncount_b")
+        XCTAssertEqual(completion.items, [])
+    }
+
     func testEscapeClosesAndTheWordStaysWithoutTheList() {
         open("customer\n|")
         type("cu")
