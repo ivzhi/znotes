@@ -272,6 +272,46 @@ final class PluginStoreTests: PluginTestCase {
         XCTAssertEqual(s.fontSize, 12)
     }
 
+    // MARK: Draft revision 2
+
+    func testPluginOfRevision1IsRefusedWithAClearError() throws {
+        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 2)
+        let id = "dev.znotes.fixture"
+        try install(try Fixture.build(defines: ["FIX_DRAFT=1"], in: root))
+        XCTAssertThrowsError(try runtime.enable(id)) { e in
+            XCTAssertEqual(e as? PluginError, .draftRevisionMismatch(plugin: 1, host: 2))
+            let message = (e as? PluginError)?.message
+            XCTAssertTrue(message?.text(in: .russian).contains("ревизию API 1, нужна 2 — пересоберите") == true)
+            XCTAssertTrue(message?.text(in: .english).contains("revision 2 is required — rebuild") == true)
+        }
+    }
+
+    func testDecorationsAndHostCommandsAreUnsupportedForNow() throws {
+        let (inst, _) = try enableFixture()
+        let host = PluginRuntime.hostTable.pointee
+        for capability in ["decorations", "host.commands"] {
+            XCTAssertFalse(znstr(capability) { host.has_capability!($0) }, capability)
+        }
+        XCTAssertEqual(host.set_decorations!(inst.handle, 0, 0, 0, ZnArray()), ZnStatus(ZN_ERR_UNSUPPORTED))
+        XCTAssertEqual(znstr("file.save") { host.run_host_command!(inst.handle, 0, 0, $0, nil) }, ZnStatus(ZN_ERR_UNSUPPORTED))
+    }
+
+    func testSwiftKitCallsOfRevision2() throws {
+        let folder = root.appendingPathComponent("swift-plugin")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let library = try SwiftKitTests().swiftFixtureLibrary()
+        try FileManager.default.copyItem(at: library, to: folder.appendingPathComponent(library.lastPathComponent))
+        try """
+        {"id": "dev.znotes.swift-fixture", "name": "Swift fixture", "version": "1.0.0", "api_version": 1,
+         "library": "\(library.lastPathComponent)", "activation": "global"}
+        """.write(to: folder.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        try install(folder)
+        let d = doc("abc")
+        let inst = try runtime.enable("dev.znotes.swift-fixture")
+        XCTAssertEqual(runtime.runCommand(pluginID: inst.id, commandID: "revision2", doc: d), ZnStatus(ZN_OK))
+        XCTAssertEqual(runtime.toolbarItems(for: d).map(\.state), [3 << UInt32(ZN_TB_STATE_SELECTED_SHIFT)])
+    }
+
     // MARK: Criterion 8: struct layout seen from Swift equals the C compiler's
 
     func testSwiftLayoutMatchesC() {
@@ -297,6 +337,8 @@ final class PluginStoreTests: PluginTestCase {
             "ZnDecoration.bar_token": MemoryLayout<ZnDecoration>.offset(of: \.bar_token)!,
             "ZnDecoration.widget_width": MemoryLayout<ZnDecoration>.offset(of: \.widget_width)!,
             "ZnDecoration.widget_data": MemoryLayout<ZnDecoration>.offset(of: \.widget_data)!,
+            "ZnDecoration.reveal_range": MemoryLayout<ZnDecoration>.offset(of: \.reveal_range)!,
+            "ZnDecoration.widget_height": MemoryLayout<ZnDecoration>.offset(of: \.widget_height)!,
             "ZnEvent": size(ZnEvent.self), "ZnEvent.doc": MemoryLayout<ZnEvent>.offset(of: \.doc)!,
             "ZnEvent.range": MemoryLayout<ZnEvent>.offset(of: \.range)!, "ZnEvent.text": MemoryLayout<ZnEvent>.offset(of: \.text)!,
             "ZnEvent.deco_id": MemoryLayout<ZnEvent>.offset(of: \.deco_id)!, "ZnEvent.key": MemoryLayout<ZnEvent>.offset(of: \.key)!,
@@ -307,6 +349,7 @@ final class PluginStoreTests: PluginTestCase {
             "ZnHostApiV1.set_decorations": MemoryLayout<ZnHostApiV1>.offset(of: \.set_decorations)!,
             "ZnHostApiV1.setting_string": MemoryLayout<ZnHostApiV1>.offset(of: \.setting_string)!,
             "ZnHostApiV1.translate": MemoryLayout<ZnHostApiV1>.offset(of: \.translate)!,
+            "ZnHostApiV1.run_host_command": MemoryLayout<ZnHostApiV1>.offset(of: \.run_host_command)!,
             "ZnPluginApiV1": size(ZnPluginApiV1.self), "ZnPluginApiV1.ctx": MemoryLayout<ZnPluginApiV1>.offset(of: \.ctx)!,
             "ZnPluginApiV1.on_command": MemoryLayout<ZnPluginApiV1>.offset(of: \.on_command)!,
             "ZnPluginApiV1.will_release_widget_view": MemoryLayout<ZnPluginApiV1>.offset(of: \.will_release_widget_view)!,

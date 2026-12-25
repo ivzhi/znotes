@@ -243,15 +243,17 @@ final class LanguageTests: PluginTestCase {
     // MARK: Plugins built before the change
 
     func testPluginBuiltWithTheOldHeader() throws {
-        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 1)
+        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 2)
         XCTAssertEqual(MemoryLayout<ZnHostApiV1>.offset(of: \.translate), 248, "the size of the table before the change")
-        // The header without the new field.
+        // The header without `translate` and what was added after it.
         let include = root.appendingPathComponent("old-include")
         try FileManager.default.createDirectory(at: include, withIntermediateDirectories: true)
         let header = try String(contentsOf: packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include/znotes_plugin.h"), encoding: .utf8)
         let field = "    ZnStatus (*translate)(ZnPlugin self, ZnStr en, ZnBuf *out);\n"
+        let later = "    ZnStatus (*run_host_command)(ZnPlugin self, ZnDoc doc, uint64_t base_rev, ZnStr id, const ZnRange *target);\n"
         XCTAssertTrue(header.contains(field))
-        let old = header.replacingOccurrences(of: field, with: "") + "\n_Static_assert(sizeof(ZnHostApiV1) == 248, \"old table\");\n"
+        XCTAssertTrue(header.contains(later))
+        let old = header.replacingOccurrences(of: field, with: "").replacingOccurrences(of: later, with: "") + "\n_Static_assert(sizeof(ZnHostApiV1) == 248, \"old table\");\n"
         try old.write(to: include.appendingPathComponent("znotes_plugin.h"), atomically: true, encoding: .utf8)
         try install(try Fixture.build(include: include, in: root))
         let d = doc("abc")

@@ -324,8 +324,7 @@ impl Host {
             .zip(options.iter())
             .map(|(i, o)| sys::ZnToolbarItem {
                 kind: i.kind as u32,
-                state: (if i.on { sys::ZN_TB_STATE_ON } else { 0 })
-                    | (if i.disabled { sys::ZN_TB_STATE_DISABLED } else { 0 }),
+                state: toolbar_state(i.on, i.disabled, i.selected),
                 id: zstr(i.id),
                 title: zstr(i.title),
                 symbol: zstr(i.symbol),
@@ -337,7 +336,21 @@ impl Host {
     }
 
     pub fn set_toolbar_item_state(&self, doc: Option<Doc>, item_id: &str, on: bool, disabled: bool) -> Result<()> {
-        let state = (if on { sys::ZN_TB_STATE_ON } else { 0 }) | (if disabled { sys::ZN_TB_STATE_DISABLED } else { 0 });
+        self.set_item_state(doc, item_id, toolbar_state(on, disabled, None))
+    }
+
+    /// Like [`Host::set_toolbar_item_state`] for a dropdown: the state is replaced whole, the chosen option too.
+    pub fn set_dropdown_state(
+        &self,
+        doc: Option<Doc>,
+        item_id: &str,
+        selected: Option<u16>,
+        disabled: bool,
+    ) -> Result<()> {
+        self.set_item_state(doc, item_id, toolbar_state(false, disabled, selected))
+    }
+
+    fn set_item_state(&self, doc: Option<Doc>, item_id: &str, state: u32) -> Result<()> {
         Error::check(call!(
             self.api,
             set_toolbar_item_state(self.me, doc.map_or(0, |d| d.handle), zstr(item_id), state)
@@ -517,6 +530,34 @@ impl Doc {
         Ok(Selection { kind, ranges, block })
     }
 
+    /// Puts `decorations` in place of everything `layer` had. A layer made for an older `rev` is dropped.
+    /// Not implemented by znotes yet: [`Error::UNSUPPORTED`]; ask `has_capability("decorations")`.
+    pub fn set_decorations(&self, rev: u64, layer: u32, decorations: &[Decoration]) -> Result<()> {
+        let raw: Vec<ZnDecoration> = decorations.iter().map(Decoration::raw).collect();
+        Error::check(call!(self.host.api, set_decorations(self.host.me, self.handle, rev, layer, array(&raw))))
+    }
+
+    pub fn clear_decorations(&self, layer: u32) -> Result<()> {
+        Error::check(call!(self.host.api, clear_decorations(self.host.me, self.handle, layer)))
+    }
+
+    /// Runs a command of znotes on `target`, or on the current selection (`None`; `base_rev` is then not checked).
+    /// `Ok` means the command is accepted: a change of the text arrives as [`Event::TextChanged`].
+    /// Not implemented by znotes yet: [`Error::UNSUPPORTED`]; ask `has_capability("host.commands")`.
+    pub fn run_host_command(&self, base_rev: u64, command: HostCommand, target: Option<Range16>) -> Result<()> {
+        // The table of an older znotes ends before this field.
+        const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, run_host_command) + core::mem::size_of::<usize>();
+        if (self.host.api.struct_size as usize) < END {
+            return Err(Error::UNSUPPORTED);
+        }
+        let target = target.map(Range16::raw);
+        let target = target.as_ref().map_or(core::ptr::null(), |r| r as *const sys::ZnRange);
+        Error::check(call!(
+            self.host.api,
+            run_host_command(self.host.me, self.handle, base_rev, zstr(command.name()), target)
+        ))
+    }
+
     /// Sets the selection: one range or several (multi-selection).
     pub fn set_selection(&self, ranges: &[Range16]) -> Result<()> {
         let raw: Vec<sys::ZnRange> = ranges.iter().map(|r| r.raw()).collect();
@@ -614,6 +655,14 @@ pub enum ToolbarKind {
     Separator = 3,
 }
 
+fn toolbar_state(on: bool, disabled: bool, selected: Option<u16>) -> u32 {
+    // `u16::MAX` has no index + 1 in the 16 bits: it counts as the option before it.
+    let selected = selected.map_or(0, |i| u32::from(i.saturating_add(1)));
+    (if on { sys::ZN_TB_STATE_ON } else { 0 })
+        | (if disabled { sys::ZN_TB_STATE_DISABLED } else { 0 })
+        | (selected << sys::ZN_TB_STATE_SELECTED_SHIFT)
+}
+
 /// A toolbar item. Clicking runs `command` (a dropdown appends ":<option index>").
 #[derive(Debug, Clone)]
 pub struct ToolbarItem<'a> {
@@ -624,6 +673,8 @@ pub struct ToolbarItem<'a> {
     pub symbol: &'a str,
     pub command: &'a str,
     pub options: Vec<&'a str>,
+    /// The chosen option of a dropdown. znotes does not show it yet.
+    pub selected: Option<u16>,
     pub on: bool,
     pub disabled: bool,
 }
@@ -637,6 +688,7 @@ impl<'a> ToolbarItem<'a> {
             symbol: "",
             command,
             options: vec![],
+            selected: None,
             on: false,
             disabled: false,
         }
@@ -650,9 +702,154 @@ impl<'a> ToolbarItem<'a> {
     pub fn separator(id: &'a str) -> Self {
         ToolbarItem { kind: ToolbarKind::Separator, ..Self::button(id, "", "") }
     }
+    /// The chosen option of a dropdown.
+    pub fn selected(mut self, option: u16) -> Self {
+        self.selected = Some(option);
+        self
+    }
     pub fn symbol(mut self, s: &'a str) -> Self {
         self.symbol = s;
         self
+    }
+}
+
+// ---- Decorations -------------------------------------------------------------------------------------------
+
+// Types of the ABI that have no safe wrapper of their own.
+pub use sys::{ZnColorToken as ColorToken, ZnDecoration};
+
+/// How a part of the text looks in the editor. znotes does not draw decorations yet: [`Doc::set_decorations`] returns
+/// [`Error::UNSUPPORTED`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Decoration {
+    /// Unique within the layer; a widget that keeps its id keeps its view.
+    pub id: u64,
+    pub range: Range16,
+    pub kind: DecorationKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DecorationKind {
+    Style {
+        /// `sys::ZN_STYLE_*`.
+        flags: u32,
+        /// Font size multiplier, 0 = 1.
+        font_scale: f32,
+        fg: ColorToken,
+        bg: ColorToken,
+    },
+    Hide {
+        reveal: Reveal,
+    },
+    /// Whole lines. Nested blocks give several bars.
+    Block {
+        bg: ColorToken,
+        bar: ColorToken,
+    },
+    /// Stands in place of its range, also of several lines.
+    Widget {
+        widget: WidgetKind,
+        reveal: Reveal,
+        /// A hint in points for [`WidgetKind::Custom`].
+        width: f32,
+        /// Height in points, 0 = one line.
+        height: f32,
+    },
+}
+
+/// When what is hidden shows its source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Reveal {
+    #[default]
+    Never,
+    /// The cursor is on a line of the decoration.
+    OnCaretLine,
+    /// The cursor is in this range, its ends included. An empty range is the same as [`Reveal::OnCaretLine`].
+    Inside(Range16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetKind {
+    Checkbox { checked: bool },
+    Rule,
+    Custom,
+}
+
+impl Decoration {
+    fn raw(&self) -> ZnDecoration {
+        // SAFETY: a struct of integers, floats and a pointer: all zeros is "nothing".
+        let mut d: ZnDecoration = unsafe { core::mem::zeroed() };
+        d.deco_id = self.id;
+        d.range = self.range.raw();
+        let reveal = match self.kind {
+            DecorationKind::Style { flags, font_scale, fg, bg } => {
+                d.kind = sys::ZN_DECO_STYLE;
+                d.style_flags = flags;
+                d.font_scale = font_scale;
+                d.fg_token = fg;
+                d.bg_token = bg;
+                Reveal::Never
+            }
+            DecorationKind::Hide { reveal } => {
+                d.kind = sys::ZN_DECO_HIDE;
+                reveal
+            }
+            DecorationKind::Block { bg, bar } => {
+                d.kind = sys::ZN_DECO_BLOCK;
+                d.bg_token = bg;
+                d.bar_token = bar;
+                Reveal::Never
+            }
+            DecorationKind::Widget { widget, reveal, width, height } => {
+                d.kind = sys::ZN_DECO_WIDGET;
+                d.widget_width = width;
+                d.widget_height = height;
+                match widget {
+                    WidgetKind::Checkbox { checked } => {
+                        d.widget_kind = sys::ZN_WIDGET_CHECKBOX;
+                        d.widget_flags = if checked { sys::ZN_WIDGET_CHECKED } else { 0 };
+                    }
+                    WidgetKind::Rule => d.widget_kind = sys::ZN_WIDGET_HRULE,
+                    WidgetKind::Custom => d.widget_kind = sys::ZN_WIDGET_CUSTOM,
+                }
+                reveal
+            }
+        };
+        match reveal {
+            Reveal::Never => {}
+            Reveal::OnCaretLine => d.flags = sys::ZN_DECO_REVEAL_ON_CARET_LINE,
+            // The flag too: an empty range then means the line of the decoration.
+            Reveal::Inside(r) => {
+                d.flags = sys::ZN_DECO_REVEAL_ON_CARET_LINE;
+                d.reveal_range = r.raw();
+            }
+        }
+        d
+    }
+}
+
+// ---- Commands of znotes ------------------------------------------------------------------------------------
+
+/// A command of znotes a plugin can run with [`Doc::run_host_command`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HostCommand {
+    Checklist,
+    BulletedList,
+    NumberedList,
+    ToggleDone,
+    /// Saves the file (an untitled tab asks where); [`Event::HostCommandDone`] follows.
+    SaveFile,
+}
+
+impl HostCommand {
+    pub fn name(self) -> &'static str {
+        match self {
+            HostCommand::Checklist => "list.checklist",
+            HostCommand::BulletedList => "list.bulleted",
+            HostCommand::NumberedList => "list.numbered",
+            HostCommand::ToggleDone => "list.toggle_done",
+            HostCommand::SaveFile => "file.save",
+        }
     }
 }
 
@@ -698,7 +895,21 @@ pub enum Event<'a> {
         key: &'a str,
     },
     AppWillTerminate,
-    /// Event types this SDK version does not know (for now also widget events). Ignore them.
+    /// A click or another action on a widget: `action` and `payload` belong to the kind of the widget.
+    Widget {
+        doc: Doc,
+        id: u64,
+        action: f64,
+        payload: &'a str,
+    },
+    /// The end of a command that waits for the user ([`HostCommand::SaveFile`]): exactly one per call. `done` is false
+    /// when it was cancelled or failed.
+    HostCommandDone {
+        doc: Doc,
+        command: &'a str,
+        done: bool,
+    },
+    /// Event types this SDK version does not know. Ignore them.
     Other(&'a sys::ZnEvent),
 }
 
@@ -728,6 +939,12 @@ impl<'a> Event<'a> {
             sys::ZN_EV_PANEL_DESTROYED => Event::PanelDestroyed { doc, panel: Panel::new(host, e.panel) },
             sys::ZN_EV_SETTINGS_CHANGED => Event::SettingsChanged { key: unsafe { from_zstr(e.key) } },
             sys::ZN_EV_APP_WILL_TERMINATE => Event::AppWillTerminate,
+            sys::ZN_EV_WIDGET => {
+                Event::Widget { doc, id: e.deco_id, action: e.value, payload: unsafe { from_zstr(e.text) } }
+            }
+            sys::ZN_EV_HOST_COMMAND_DONE => {
+                Event::HostCommandDone { doc, command: unsafe { from_zstr(e.key) }, done: e.value != 0.0 }
+            }
             _ => Event::Other(e),
         }
     }
@@ -907,4 +1124,89 @@ macro_rules! znotes_plugin {
             }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn decorations_fill_the_fields_of_the_abi() {
+        let range = Range16::new(2, 3);
+        let around = Range16::new(0, 9);
+        let widget = |reveal| {
+            let widget = WidgetKind::Checkbox { checked: true };
+            Decoration { id: 7, range, kind: DecorationKind::Widget { widget, reveal, width: 1.0, height: 80.0 } }.raw()
+        };
+        let d = widget(Reveal::Inside(around));
+        assert_eq!((d.deco_id, d.range.start, d.range.len), (7, 2, 3));
+        assert_eq!((d.kind, d.widget_kind, d.widget_flags), (sys::ZN_DECO_WIDGET, 0, sys::ZN_WIDGET_CHECKED));
+        assert_eq!((d.widget_width, d.widget_height), (1.0, 80.0));
+        assert_eq!((d.flags, d.reveal_range.start, d.reveal_range.len), (sys::ZN_DECO_REVEAL_ON_CARET_LINE, 0, 9));
+        let d = widget(Reveal::OnCaretLine);
+        assert_eq!((d.flags, d.reveal_range.len), (sys::ZN_DECO_REVEAL_ON_CARET_LINE, 0));
+        assert_eq!(widget(Reveal::Never).flags, 0);
+    }
+
+    #[test]
+    fn the_chosen_option_of_a_dropdown_is_in_the_state() {
+        assert_eq!(toolbar_state(false, false, None), 0);
+        assert_eq!(toolbar_state(true, true, Some(0)), 0x103);
+        assert_eq!(toolbar_state(false, false, Some(u16::MAX)), sys::ZN_TB_STATE_SELECTED_MASK);
+    }
+
+    /// Revision, command and target of a call.
+    type Run = (u64, String, Option<(u32, u32)>);
+    static RUN: Mutex<Vec<Run>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn run_host_command(
+        _: sys::ZnPlugin,
+        _: sys::ZnDoc,
+        rev: u64,
+        id: sys::ZnStr,
+        target: *const sys::ZnRange,
+    ) -> sys::ZnStatus {
+        // SAFETY: the SDK passes a borrowed string and NULL or a range.
+        let (name, target) = unsafe { (from_zstr(id).to_string(), target.as_ref().map(|r| (r.start, r.len))) };
+        RUN.lock().unwrap().push((rev, name, target));
+        sys::ZN_OK
+    }
+
+    fn host(struct_size: usize) -> Host {
+        // SAFETY: a table of integers and optional functions.
+        let mut t: sys::ZnHostApiV1 = unsafe { core::mem::zeroed() };
+        t.struct_size = struct_size as u32;
+        t.run_host_command = Some(run_host_command);
+        Host { api: Box::leak(Box::new(t)), me: 1 }
+    }
+
+    #[test]
+    fn host_commands_reach_the_host() {
+        let doc = host(core::mem::size_of::<sys::ZnHostApiV1>()).doc(2);
+        doc.run_host_command(5, HostCommand::ToggleDone, Some(Range16::new(1, 3))).unwrap();
+        doc.run_host_command(0, HostCommand::SaveFile, None).unwrap();
+        let expected = [(5, "list.toggle_done".to_string(), Some((1, 3))), (0, "file.save".to_string(), None)];
+        assert_eq!(RUN.lock().unwrap().as_slice(), expected);
+        // The table of an older znotes ends before the function.
+        let old = host(core::mem::offset_of!(sys::ZnHostApiV1, run_host_command)).doc(2);
+        assert_eq!(old.run_host_command(0, HostCommand::SaveFile, None), Err(Error::UNSUPPORTED));
+    }
+
+    #[test]
+    fn events_of_widgets_and_host_commands() {
+        let host = host(0);
+        // SAFETY: integers, floats and borrowed strings: all zeros is an empty event.
+        let mut e: sys::ZnEvent = unsafe { core::mem::zeroed() };
+        (e.type_, e.doc, e.deco_id, e.value) = (sys::ZN_EV_WIDGET, 2, 7, 1.0);
+        e.text = zstr("x");
+        // SAFETY: the event and its strings outlive the value.
+        let event = unsafe { Event::from_raw(host, &e) };
+        assert!(matches!(event, Event::Widget { id: 7, action, payload: "x", .. } if action == 1.0));
+        e.type_ = sys::ZN_EV_HOST_COMMAND_DONE;
+        e.key = zstr("file.save");
+        // SAFETY: as above.
+        let event = unsafe { Event::from_raw(host, &e) };
+        assert!(matches!(event, Event::HostCommandDone { command: "file.save", done: true, .. }));
+    }
 }
