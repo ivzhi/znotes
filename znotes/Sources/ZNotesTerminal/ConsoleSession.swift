@@ -16,13 +16,18 @@ class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
         let delegate = ConsoleViewDelegate(view: self)
         viewDelegate = delegate
         terminalDelegate = delegate
+        registerForDraggedTypes([.fileURL])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     /// Sends the clipboard text without control characters. `super.paste` is not called: it reads the clipboard itself.
     override func paste(_ sender: Any) {
-        let text = ConsolePaste.clean(pasteboard.string(forType: .string) ?? "")
+        insert(ConsolePaste.clean(pasteboard.string(forType: .string) ?? ""))
+    }
+
+    /// Types `text` into the program, as a bracketed paste when the program asked for that.
+    private func insert(_ text: String) {
         guard !text.isEmpty else { return }
         unmarkText()
         var bytes = Array(text.utf8)
@@ -30,6 +35,46 @@ class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
             bytes = EscapeSequences.bracketedPasteStart + bytes + EscapeSequences.bracketedPasteEnd
         }
         send(data: bytes[...])
+    }
+
+    // MARK: Dropped files
+
+    /// False once the program of the tab has ended: there is nobody to type the paths to.
+    var acceptsFiles: () -> Bool = { true }
+    /// A dropped path cannot be typed (see `ShellPath`); nothing of the drop was inserted.
+    var onFilesRejected: (() -> Void)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
+
+    /// Types the paths of the files and folders, without ↩: the command runs when the user says so.
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard dropOperation(sender) == .copy else { return false }
+        // Finder may give a reference to a file (`/.file/id=…`), and the shell needs its path.
+        let paths = droppedFiles(sender).map { ($0 as NSURL).filePathURL?.path }
+        guard !paths.contains(nil) else { return false }
+        guard let text = ShellPath.escape(paths.compactMap { $0 }) else {
+            onFilesRejected?()
+            return false
+        }
+        // So that the next ↩ reaches the terminal, also after a drag from another program, which is still the active one.
+        window?.makeFirstResponder(self)
+        window?.makeKey()
+        NSApp.activate(ignoringOtherApps: true)
+        insert(text)
+        return true
+    }
+
+    private func dropOperation(_ sender: NSDraggingInfo) -> NSDragOperation {
+        // Asked again and again while the files hover: only whether there are any, reading thousands of them takes long.
+        acceptsFiles() && sender.draggingSourceOperationMask.contains(.copy)
+            && sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: Self.fileURLsOnly) ? .copy : []
+    }
+
+    private static let fileURLsOnly: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+
+    private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
+        sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLsOnly) as? [URL] ?? []
     }
 
     /// Called on the main thread when the selection appears, changes or disappears.
@@ -98,6 +143,7 @@ final class ConsoleSession: NSObject, LocalProcessTerminalViewDelegate {
         view.optionAsMetaKey = settings.optionAsMeta // SwiftTerm defaults to true
         view.colors = colors
         view.allowClipboardWrite = settings.allowClipboardWrite
+        view.acceptsFiles = { [weak self] in self.map { !$0.exited } ?? false }
         ConsoleRegistry.shared.add(self)
     }
 

@@ -27,6 +27,7 @@ extension MainWindowController {
         panel.onLastTabClosed = { [weak self] in self?.collapseConsole() }
         panel.onCollapseRequested = { [weak self] in self?.collapseConsole() }
         panel.onSelectionChange = { [weak self] in self?.editorToolbar.setNeedsRefresh() }
+        panel.onFilesRejected = { [weak self] in self?.reportRejectedDrop() }
         let host = bottomSplit.panel
         if let v = panel.view as? NSView {
             v.frame = host.bounds
@@ -35,6 +36,16 @@ extension MainWindowController {
         }
         console = panel
         return panel
+    }
+
+    private func reportRejectedDrop() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("Пути не вставлены в терминал", "The paths were not inserted into the terminal")
+        alert.informativeText = L("В одном из имён есть управляющий символ, например перевод строки. Переименуйте этот файл или папку.",
+                                  "One of the names contains a control character, such as a line break. Rename that file or folder.")
+        Alerts.presentSheet(id: "terminalDropRejected", alert, for: window)
     }
 
     /// A window restored with an expanded console starts its shells after the window is ready.

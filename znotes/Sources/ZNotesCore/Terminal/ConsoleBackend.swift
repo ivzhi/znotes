@@ -61,6 +61,8 @@ public protocol ConsolePanel: AnyObject {
     var onCollapseRequested: (() -> Void)? { get set }
     /// The text selection of some terminal tab changed (the button bar enables Copy by it).
     var onSelectionChange: (() -> Void)? { get set }
+    /// Files dropped on the terminal were not inserted, because a path has a control character.
+    var onFilesRejected: (() -> Void)? { get set }
     var state: ConsoleState { get }
     var tabInfos: [ConsoleTabInfo] { get }
     var activeIndex: Int { get }

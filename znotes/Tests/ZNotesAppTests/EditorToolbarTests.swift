@@ -26,6 +26,7 @@ final class FakeConsolePanel: ConsolePanel {
     var onLastTabClosed: (() -> Void)?
     var onCollapseRequested: (() -> Void)?
     var onSelectionChange: (() -> Void)?
+    var onFilesRejected: (() -> Void)?
     var state: ConsoleState { ConsoleState(tabs: [], activeIndex: 0) }
     var tabInfos: [ConsoleTabInfo] { [] }
     var activeIndex: Int { 0 }
@@ -280,6 +281,18 @@ final class EditorToolbarTests: XCTestCase {
         pass()
         XCTAssertFalse(bar.button("paste")!.isEnabled, "the window became key")
         XCTAssertFalse(state("paste").enabled)
+    }
+
+    func testWindowSaysThatDroppedPathsWereRefused() throws {
+        let panel = FakeConsolePanel()
+        Console.backend = ConsoleBackend(makePanel: { _ in panel }, terminateAll: {}, busyDescriptions: { [] })
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "first", 1)
+        defer { unsetenv("ZNOTES_TEST_ALERT_ANSWER") }
+        wc.expandConsole()
+        let before = Alerts.shown.count
+        try XCTUnwrap(panel.onFilesRejected)()
+        XCTAssertEqual(Array(Alerts.shown[before...]), ["terminalDropRejected"])
+        pass()
     }
 
     func testTerminalFocusUndoIsUnavailableAndCopyGoesToTerminal() throws {

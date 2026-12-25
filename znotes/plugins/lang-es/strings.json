@@ -826,6 +826,10 @@
         "ru": "октября",
         "text": "octubre"
       },
+      "One of the names contains a control character, such as a line break. Rename that file or folder.": {
+        "ru": "В одном из имён есть управляющий символ, например перевод строки. Переименуйте этот файл или папку.",
+        "text": "Uno de los nombres contiene un carácter de control, como un salto de línea. Cambie el nombre de ese archivo o carpeta."
+      },
       "Open Folder in External Terminal": {
         "ru": "Открыть папку во внешнем терминале",
         "text": "Abrir carpeta en el terminal externo"
@@ -1313,6 +1317,10 @@
       "The library is built for API v{0}, but plugin.json says v{1}.": {
         "ru": "Библиотека собрана под API v{0}, а в plugin.json указана v{1}.",
         "text": "La biblioteca está compilada para la API v{0}, pero plugin.json indica v{1}."
+      },
+      "The paths were not inserted into the terminal": {
+        "ru": "Пути не вставлены в терминал",
+        "text": "Las rutas no se han insertado en el terminal"
       },
       "The pattern is too complex for this text.": {
         "ru": "Выражение слишком сложное для этого текста.",
