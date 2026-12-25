@@ -110,6 +110,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         forgetRestoredScrollWhenUserScrolls()
         textView.onMultiSelectionChange = { [weak self] in self?.onSelectionChange?() }
+        textView.beforeWrapWidthChange = { [weak self] in self?.textWidthWillChange() }
+        textView.afterWrapWidthChange = { [weak self] in self?.putTopBack() }
         apply(settings: settings, initial: true)
         invalidateHighlights()
     }
@@ -143,7 +145,10 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         pendingSettings = nil
         let top = initial ? nil : topRow()
         let layoutChanged = applyNow(s, initial: initial)
-        if layoutChanged, let top { scrollRow(at: top.offset, by: top.dy) }
+        if layoutChanged {
+            textView.topToPutBack = nil
+            if let top { scrollRow(at: top.offset, by: top.dy) }
+        }
     }
 
     /// Called when the tab appears in a window, at its final size: applies what was put off while it was hidden.
@@ -195,7 +200,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     /// The row at the top of the screen and how far it is scrolled above the edge; nil at the start of the text.
-    private func topRow() -> (offset: Int, dy: CGFloat)? {
+    func topRow() -> (offset: Int, dy: CGFloat)? {
         let y = scrollView.contentView.bounds.minY
         guard y > 0, let row = textView.rows(in: scrollView.contentView.bounds).first else { return nil }
         return (row.range.location, y - row.minY)
@@ -360,6 +365,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.string = text
         document.undoManager.removeAllActions()
         suppressChanges = false
+        textView.topToPutBack = nil
         guard let top else { return }
         let line = lineIndex.contentRange(ofLine: min(top.line, lineIndex.lineCount - 1))
         scrollRow(at: line.location + min(top.column, line.length), by: top.dy)
