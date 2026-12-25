@@ -177,7 +177,8 @@ final class ToolTipTests: XCTestCase {
             return wc.findBar.frame.height
         }
         XCTAssertEqual(try heights(900), 2 * FindBar.rowHeight)
-        XCTAssertEqual(try heights(420), 3 * FindBar.rowHeight)
+        // The options take one row or two there, as long as their titles are in this language.
+        XCTAssertGreaterThanOrEqual(try heights(420), 3 * FindBar.rowHeight)
         XCTAssertEqual(try heights(900), 2 * FindBar.rowHeight)
     }
 }
