@@ -40,6 +40,8 @@ let package = Package(
         .testTarget(name: "ZNotesTerminalTests", dependencies: ["ZNotesTerminal", "ZNotesCore"]),
         // Host side of plugins; C fixtures are compiled into dylibs by the tests and loaded with dlopen.
         .testTarget(name: "ZNotesPluginsTests", dependencies: ["ZNotesPlugins", "ZNotesCore", "ZNotesPluginABI", "ZNotesCrashGuard"]),
+        // What the Swift kit passes to the host and makes of its events, with a host table of the tests.
+        .testTarget(name: "ZNotesPluginKitTests", dependencies: ["ZNotesPluginKit"]),
         // The real AppKit editor (text view, block selection, find bar) driven without launching the app.
         .testTarget(name: "ZNotesAppTests", dependencies: ["ZNotesApp", "ZNotesCore", "ZNotesPlugins", "ZNotesPluginABI", "CSoftText"]),
         // Launches the built `znotes` binary, kills it with SIGKILL and checks session restore.
