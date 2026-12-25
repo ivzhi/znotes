@@ -89,6 +89,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.textContainerInset = NSSize(width: 4, height: 6)
         textView.drawsBackground = true
         textView.lineIndex = lineIndex
+        textView.lineEnding = document.lineEnding
         textView.delegate = self
         textView.textStorage?.delegate = self
 
@@ -168,7 +169,6 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.options = EditorOptions(tabWidth: s.tabWidth, indent: indent, language: document.language,
                                          highlightCurrentLine: s.highlightCurrentLine, continueLists: s.continueLists)
         invisiblesFlag.on = s.showInvisibles
-        invisiblesFlag.lineEnding = document.lineEnding
         let recolored = old.colors != s.colors
         if recolored { applyColors() }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
@@ -262,15 +262,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private func applyTypography() {
         // NSTextView keeps the attributes a composition (input method, dead key) began with and brings them back when
         // it ends: everything typed after that would have the old size. So the composition ends first.
-        if textView.hasMarkedText() {
-            textView.inputContext?.discardMarkedText()
-            textView.unmarkText()
-        }
+        textView.finishComposition()
         typographyMonospaced = document.monospaced
         let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()
         let space = (" " as NSString).size(withAttributes: [.font: font]).width
-        // Keep the wrap position stable when switching between LF, CR and CRLF.
+        invisiblesFlag.spaceWidth = space
+        // The same room for every kind of break, so that the wrap position does not depend on it.
         if invisiblesFlag.on {
             invisiblesFlag.configure(for: font)
             para.tailIndent = -invisiblesFlag.labelWidth
@@ -323,11 +321,6 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         scrollView.reflectScrolledClipView(clip)
     }
 
-    func lineEndingChanged() {
-        invisiblesFlag.lineEnding = document.lineEnding
-        if invisiblesFlag.on { redrawFragments() }
-    }
-
     /// Fragments draw into cached layers; invalidating their layout makes the visible ones draw again.
     private func redrawFragments() {
         guard let tlm = textView.textLayoutManager else { return }
@@ -363,16 +356,56 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             return (line, row.offset - lineIndex.start(ofLine: line), row.dy)
         }
         suppressChanges = true
+        textView.finishComposition()
         textView.collapseMultiSelection()
         textView.string = text
         document.undoManager.removeAllActions()
         suppressChanges = false
         textView.topToPutBack = nil
         guard let top else { return }
-        let line = lineIndex.contentRange(ofLine: min(top.line, lineIndex.lineCount - 1))
-        scrollRow(at: line.location + min(top.column, line.length), by: top.dy)
+        scrollRow(at: location(line: top.line, column: top.column), by: top.dy)
         // A hidden tab gets no layout of its own, and the next change needs the rows of this text.
         if scrollView.window == nil { textView.layoutViewport() }
+    }
+
+    private func location(line: Int, column: Int) -> Int {
+        let line = lineIndex.contentRange(ofLine: min(line, lineIndex.lineCount - 1))
+        return line.location + min(column, line.length)
+    }
+
+    /// Turns every line break of the text into `ending`, which also becomes the kind for new lines. The new text is made
+    /// in the background and can be cancelled; it is applied as one edit or not at all. `done` is called after a success.
+    @discardableResult
+    @MainActor
+    func convertLineEndings(to ending: LineEnding, runner: TextCommandRunner? = nil, done: @escaping () -> Void = {}) -> Task<Void, Never>? {
+        guard textView.isEditable else { return nil }
+        guard let range = lineIndex.rangeOfBreaks(otherThan: ending) else {
+            // The last command wins: one still at work would turn the breaks into its own kind afterwards.
+            (runner ?? .shared(for: document)).cancel()
+            document.chooseLineEnding(ending)
+            done()
+            return nil
+        }
+        return (runner ?? .shared(for: document)).run(
+            work: { snapshot in
+                let old = (snapshot as NSString).substring(with: range)
+                guard let new = TextCodec.convertLineEndings(old, to: ending, isCancelled: { Task.isCancelled }) else { throw CancellationError() }
+                return TextEdit(range, new)
+            },
+            failure: { $0.localizedDescription },
+            completion: { [weak self] view, edit in
+                guard let self else { return }
+                let selection = view.selectedRange(), lines = self.lineIndex
+                let start = lines.location(selection.location, afterConvertingTo: ending)
+                let end = lines.location(NSMaxRange(selection), afterConvertingTo: ending)
+                let top = self.topRow().map { (offset: lines.location($0.offset, afterConvertingTo: ending), dy: $0.dy) }
+                self.document.chooseLineEnding(ending)
+                view.collapseMultiSelection()
+                view.apply([edit], selection: [NSRange(location: start, length: end - start)],
+                           actionName: L("Переводы строк", "Line Endings", context: "undo"), scrolls: false, literal: true)
+                if let top { self.scrollRow(at: top.offset, by: top.dy) }
+                done()
+            })
     }
 
     /// The position restored from the session, until the user scrolls (see `EditorController+Restore`).
@@ -390,6 +423,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     @objc private func storageEdited(_ n: Notification) {
         guard let storage = n.object as? ZSoftTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
         let r = storage.editedCharacterRange
+        if !suppressChanges { textView.textWasEdited(r) }
         lineIndex.update(textView.text, editedRange: r, changeInLength: storage.changeInLength)
         highlighter?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)
         matchList.textEdited(r, changeInLength: storage.changeInLength)
@@ -753,11 +787,11 @@ final class ColoredParagraph: NSTextParagraph {
 extension EditorController: NSTextContentStorageDelegate {
     /// `range` may be a piece of a very long line; those have no colors.
     func textContentStorage(_ storage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
-        guard highlighter != nil, range.length > Self.paragraphColors, range.length <= SyntaxHighlighter.longestLine + 1,
+        guard highlighter != nil, range.length > Self.paragraphColors, range.length <= SyntaxHighlighter.longestLine + 2,
               let text = storage.textStorage else { return nil }
-        let endsLine = textView.text.character(at: NSMaxRange(range) - 1) == 0x0A
-        let line = NSRange(location: range.location, length: range.length - (endsLine ? 1 : 0))
-        guard line.length > Self.paragraphColors else { return nil }
+        var line = range
+        while line.length > 0, [0x0A, 0x0D].contains(textView.text.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
+        guard line.length > Self.paragraphColors, line.length <= SyntaxHighlighter.longestLine else { return nil }
         let tokens = paragraphTokens(line)
         guard !tokens.isEmpty else { return nil }
         let colored = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))

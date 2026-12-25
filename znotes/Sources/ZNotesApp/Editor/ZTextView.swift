@@ -16,6 +16,8 @@ struct EditorOptions {
 /// Pasteboard marker: the string on the pasteboard was copied from a block selection.
 extension NSPasteboard.PasteboardType {
     static let znotesBlock = NSPasteboard.PasteboardType("org.znotes.block-selection")
+    /// The string was copied or dragged from an editor of znotes: its line breaks stay as they are when it comes back.
+    static let znotesText = NSPasteboard.PasteboardType("org.znotes.text")
 }
 
 /// Plain-text NSTextView on TextKit 2 with block (column) selection, multiple carets, line commands and
@@ -27,6 +29,8 @@ final class ZTextView: NSTextView {
     var onMultiSelectionChange: (() -> Void)?
 
     var lineIndex = LineIndex()
+    /// The break of every new line made here (`Document.lineEnding`).
+    var lineEnding: LineEnding = .lf
     /// Clipboard used by copy/cut/paste (tests use a private pasteboard).
     var pasteboard = NSPasteboard.general
     var options = EditorOptions() { didSet { needsDisplay = true } }
@@ -86,15 +90,119 @@ final class ZTextView: NSTextView {
 
     // Asked before the text changes: the only moment to see how wide the lines to be edited are.
     override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        if replacementStrings != nil, composingCalls == 0, !isInHistory { finishComposition() }
+        if let replacementStrings, separatesBreaks(affectedRanges.map(\.rangeValue), replacementStrings) { return false }
         let allowed = super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
-        if allowed, replacementStrings != nil { examine(affectedRanges.map(\.rangeValue)) }
+        if allowed, replacementStrings != nil {
+            editWasAnnounced = true
+            unannouncedEdit = nil
+            if isDropping, let r = affectedRanges.first?.rangeValue, let s = replacementStrings?.first, !s.isEmpty {
+                droppedEnd = r.location + s.utf16.count
+            }
+            examine(affectedRanges.map(\.rangeValue))
+        }
         return allowed
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        finishComposition(unlessIn: replacementRange)
         let marked = hasMarkedText() ? markedRange() : self.selectedRange()
-        examine([replacementRange.location == NSNotFound ? marked : replacementRange])
-        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        let replaced = replacementRange.location == NSNotFound ? marked : replacementRange
+        examine([replaced])
+        if composition == nil { composition = (replaced.location, text.length - NSMaxRange(replaced)) }
+        composing { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
+    }
+
+    override func unmarkText() { composing { super.unmarkText() } }
+
+    /// Accepts the unfinished text of an input method or a dead key as it is. Any other change of the text needs this
+    /// first: the input would go on at its old place, which may be the middle of a CRLF by then. No character changes.
+    func finishComposition() {
+        guard hasMarkedText() else { return }
+        inputContext?.discardMarkedText()
+        unmarkText()
+    }
+
+    /// An insertion at `range`, away from the unfinished text, is such a change too.
+    private func finishComposition(unlessIn range: NSRange) {
+        guard range.location != NSNotFound, hasMarkedText() else { return }
+        let marked = markedRange()
+        if range.location < marked.location || NSMaxRange(range) > NSMaxRange(marked) { finishComposition() }
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        editWasAnnounced = false
+        if let edited = unannouncedEdit {
+            unannouncedEdit = nil
+            separateBreaks(around: edited)
+        }
+    }
+
+    // MARK: A CR next to a LF
+    //
+    // A lone CR and a lone LF that an edit puts together would read as one CRLF (`LineBreakRule`). Our own edits follow
+    // the rule in `apply`. An edit of AppKit is refused in `shouldChangeText`, and the changed one is made instead. An
+    // input method, or an edit nobody announced, is checked when it is over. Undo and redo are literal.
+
+    /// An edit made by `apply`.
+    private var isApplying = false
+    private var editWasAnnounced = false
+    private var unannouncedEdit: NSRange?
+    /// An input method composes: where its text starts and how much text follows it.
+    private var composition: (start: Int, tail: Int)?
+    private var composingCalls = 0
+
+    private var isInHistory: Bool { undoManager?.isUndoing == true || undoManager?.isRedoing == true }
+
+    /// True: the edit would have joined breaks, and another one was made in its place.
+    private func separatesBreaks(_ ranges: [NSRange], _ replacements: [String]) -> Bool {
+        guard !isApplying, composition == nil, !isInHistory, ranges.count == replacements.count, !ranges.isEmpty else { return false }
+        let edits = zip(ranges, replacements).map { TextEdit($0, $1) }
+        guard LineBreakRule.adjust(edits, in: text) != edits else { return false }
+        // The rule keeps the length: the caret is where it would be, after the new text. A move inside the window first
+        // puts the text in and then takes it from its old place; the caret stays with the text.
+        let edit = edits[0], length = edit.replacement.utf16.count
+        var caret = edit.range.location + length
+        if length == 0, let end = droppedEnd {
+            caret = end >= NSMaxRange(edit.range) ? end - edit.range.length : min(end, edit.range.location)
+        }
+        apply(edits, selection: [NSRange(location: caret, length: 0)])
+        return true
+    }
+
+    /// The characters changed; `edited` is in the new text.
+    func textWasEdited(_ edited: NSRange) {
+        if !isApplying, !editWasAnnounced, composition == nil, !isInHistory { unannouncedEdit = edited }
+    }
+
+    private func composing(_ call: () -> Void) {
+        composingCalls += 1
+        call()
+        composingCalls -= 1
+        guard composingCalls == 0, !hasMarkedText(), let c = composition else { return }
+        composition = nil
+        let end = text.length - c.tail
+        if c.start <= end { separateBreaks(around: NSRange(location: c.start, length: end - c.start)) }
+    }
+
+    /// The same rule after the fact: `inserted` stands where two breaks may have met.
+    private func separateBreaks(around inserted: NSRange) {
+        var a = inserted.location, b = NSMaxRange(inserted)
+        guard b <= text.length, isInsideCRLF(a) || isInsideCRLF(b) else { return }
+        func isBreak(_ i: Int) -> Bool { text.character(at: i) == 0x0A || text.character(at: i) == 0x0D }
+        while a > 0, isBreak(a - 1) { a -= 1 }
+        while b < text.length, isBreak(b) { b += 1 }
+        let around = NSRange(location: a, length: b - a)
+        let pieces = [NSRange(location: a, length: inserted.location - a), inserted,
+                      NSRange(location: NSMaxRange(inserted), length: b - NSMaxRange(inserted))]
+        let ordered = LineBreakRule.join(pieces.map(text.substring))
+        guard ordered != text.substring(with: around) else { return }
+        apply([TextEdit(around, ordered)], selection: [selectedRange()], scrolls: false, literal: true)
+    }
+
+    func isInsideCRLF(_ i: Int) -> Bool {
+        i > 0 && i < text.length && text.character(at: i) == 0x0A && text.character(at: i - 1) == 0x0D
     }
 
     private func examine(_ ranges: [NSRange]) {
@@ -361,10 +469,11 @@ final class ZTextView: NSTextView {
     var text: NSString { (textStorage as! ZSoftTextStorage).rawText as! NSString }
 
     private var columns: Columns { Columns(tabWidth: options.tabWidth) }
-    private var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns) }
-    var lineOps: LineOperations { LineOperations(text: text, lines: lineIndex) }
+    private var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns, lineEnding: lineEnding) }
+    var lineOps: LineOperations { LineOperations(text: text, lines: lineIndex, lineEnding: lineEnding) }
     var autoIndent: AutoIndent {
-        AutoIndent(text: text, lines: lineIndex, style: options.indent, tabWidth: options.tabWidth, language: options.language)
+        AutoIndent(text: text, lines: lineIndex, style: options.indent, tabWidth: options.tabWidth, language: options.language,
+                   lineEnding: lineEnding)
     }
 
     // MARK: Drag and drop of files
@@ -385,7 +494,12 @@ final class ZTextView: NSTextView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = fileURLs(sender)
-        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        guard !urls.isEmpty else {
+            isDropping = true
+            dropsOwnText = sender.draggingSource is ZTextView
+            defer { (isDropping, dropsOwnText, droppedEnd) = (false, false, nil) }
+            return super.performDragOperation(sender)
+        }
         onDropFiles?(urls)
         return true
     }
@@ -393,15 +507,22 @@ final class ZTextView: NSTextView {
     // MARK: Batch edits
 
     /// Applies non-overlapping edits as one undoable change and selects `selection` afterwards, scrolling to it unless
-    /// `scrolls` is false.
+    /// `scrolls` is false. The edits follow `LineBreakRule` unless they are `literal` (replace, converting line breaks).
     @discardableResult
-    func apply(_ edits: [TextEdit], selection: [NSRange]? = nil, actionName: String? = nil, scrolls: Bool = true) -> Bool {
-        let sorted = edits.sorted { $0.range.location < $1.range.location }
+    func apply(_ edits: [TextEdit], selection: [NSRange]? = nil, actionName: String? = nil, scrolls: Bool = true,
+               literal: Bool = false) -> Bool {
+        finishComposition()
+        var sorted = edits.sorted { $0.range.location < $1.range.location }
+        if !literal { sorted = LineBreakRule.adjust(sorted, in: text) }
         guard !sorted.isEmpty, let storage = textStorage else { return false }
         breakUndoCoalescing()
         let before = selectedRange()
         undoManager?.beginUndoGrouping()
-        defer { undoManager?.endUndoGrouping() }
+        isApplying = true
+        defer {
+            isApplying = false
+            undoManager?.endUndoGrouping()
+        }
         // Ahead of `shouldChangeText`, which registers the undo of the text: this entry has to run after it.
         if isEditable { recordSelection(before, restoredBy: .undo) }
         guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.range) },
@@ -448,7 +569,7 @@ final class ZTextView: NSTextView {
         undoManager?.registerUndo(withTarget: self) { view in
             if let manager = view.undoManager, step == .undo ? manager.isUndoing : manager.isRedoing {
                 let location = min(range.location, view.text.length)
-                view.setSelectedRange(NSRange(location: location, length: min(range.length, view.text.length - location)))
+                view.selectExactly(NSRange(location: location, length: min(range.length, view.text.length - location)))
                 view.reveal(view.selectedRange())
             }
             view.recordSelection(range, restoredBy: step)
@@ -467,7 +588,42 @@ final class ZTextView: NSTextView {
             extraRanges = []
             multiSelectionChanged()
         }
+        let old = ranges.count == 1 && selectedRanges.count == 1 ? selectedRange() : nil
+        let ranges = ranges == selectedRanges ? ranges : ranges.map { NSValue(range: outsideCRLF($0.rangeValue, from: old)) }
+        let hadHalf = halfBreaks
         super.setSelectedRanges(selectingLines ? wholeLongLines(ranges) : ranges, affinity: affinity, stillSelecting: stillSelecting)
+        if hadHalf != halfBreaks { needsDisplay = true }
+    }
+
+    private var selectsHalves = false
+
+    /// Selects a match, which may be one half of a CRLF. Nothing else can select a half.
+    func selectExactly(_ range: NSRange) {
+        selectsHalves = true
+        setSelectedRange(range)
+        selectsHalves = false
+    }
+
+    /// A CRLF is one character, and no end of a selection stays inside it. ⇧← and ⇧→ of AppKit take a pair from the
+    /// selection by halves: such an end goes on to the other side. Any other goes before the pair, and a half alone
+    /// becomes the pair.
+    private func outsideCRLF(_ r: NSRange, from old: NSRange?) -> NSRange {
+        // An input method keeps its own places until it is done.
+        guard composition == nil, r.length == 0 || !(selectsHalves || changingSelectionInternally) else { return r }
+        var a = r.location, b = NSMaxRange(r)
+        let insideA = isInsideCRLF(a), insideB = isInsideCRLF(b)
+        guard insideA || insideB else { return r }
+        guard r.length > 0 else { return NSRange(location: a - 1, length: 0) }
+        let shrinks = old.map { $0.length > r.length && NSIntersectionRange($0, r) == r } ?? false
+        if insideA { a += shrinks && old?.location == a - 1 ? 1 : -1 }
+        if insideB { b += old.map(NSMaxRange) == b - 1 ? 1 : -1 }
+        return a >= b && !shrinks ? NSRange(location: a, length: 2) : NSRange(location: a, length: max(0, b - a))
+    }
+
+    /// Selected CRs of a CRLF, without its LF: for the system they have no width.
+    private var halfBreaks: [NSRange] {
+        guard block == nil else { return [] }
+        return allRanges.filter { $0.length == 1 && isInsideCRLF(NSMaxRange($0)) }
     }
 
     private func multiSelectionChanged() {
@@ -495,7 +651,7 @@ final class ZTextView: NSTextView {
         multiSelectionChanged()
     }
 
-    /// Block selection text (rows joined by "\n").
+    /// Block selection text (rows joined by the current line ending).
     var blockText: String? { block.map { blockEditor.copyText($0) } }
 
     /// The real piece of every line covered by the block (plugins).
@@ -647,7 +803,13 @@ final class ZTextView: NSTextView {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let s = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
-        if hasMultiSelection, !hasMarkedText(), replacementRange.location == NSNotFound, !s.contains("\n") {
+        let hasBreak = TextCodec.hasLineBreak(s)
+        // Typed and dictated lines get the break of the tab.
+        if hasBreak, !keepsBreaks {
+            keepingBreaks { insertText(withOwnBreaks(s), replacementRange: replacementRange) }
+            return
+        }
+        if hasMultiSelection, !hasMarkedText(), replacementRange.location == NSNotFound, !hasBreak {
             if let b = block {
                 applyBlock(blockEditor.type(s, into: b), actionName: L("Ввод", "Typing"))
             } else {
@@ -664,8 +826,49 @@ final class ZTextView: NSTextView {
                   actionName: L("Ввод", "Typing"))
             return
         }
-        super.insertText(string, replacementRange: replacementRange)
+        finishComposition(unlessIn: replacementRange)
+        composing { super.insertText(string, replacementRange: replacementRange) }
     }
+
+    /// Dictation programs and other assistive tools insert text this way.
+    override func setAccessibilitySelectedText(_ text: String?) {
+        super.setAccessibilitySelectedText(text.map(withOwnBreaks))
+    }
+
+    /// ⌃T. AppKit takes a CRLF for two characters and tears it, so next to a CR the swap is made here, by the same
+    /// rules: the characters around the caret, or the two before it at the end of a line; the caret goes after them.
+    override func transpose(_ sender: Any?) {
+        func isCR(_ i: Int) -> Bool { i >= 0 && i < text.length && text.character(at: i) == 0x0D }
+        func character(at i: Int) -> NSRange {
+            if isInsideCRLF(i) { return NSRange(location: i - 1, length: 2) }
+            return isInsideCRLF(i + 1) ? NSRange(location: i, length: 2) : text.rangeOfComposedCharacterSequence(at: i)
+        }
+        let caret = selectedRange().location
+        guard isEditable, selectedRange().length == 0, caret > 0 else { super.transpose(sender); return }
+        let endsLine = caret == text.length || [0x0A, 0x0D].contains(text.character(at: caret))
+        let second = character(at: endsLine ? caret - 1 : caret)
+        let first = second.location > 0 ? character(at: second.location - 1) : nil
+        guard isCR(caret) || isCR(second.location) || first.map({ isCR($0.location) }) == true else { super.transpose(sender); return }
+        guard let first else { return }
+        collapseMultiSelection()
+        apply([TextEdit(NSUnionRange(first, second), text.substring(with: second) + text.substring(with: first))],
+              selection: [NSRange(location: NSMaxRange(second), length: 0)])
+    }
+
+    /// The text being inserted already has the breaks it should have.
+    private var keepsBreaks = false
+
+    private func keepingBreaks<T>(_ body: () -> T) -> T {
+        let old = keepsBreaks
+        keepsBreaks = true
+        defer { keepsBreaks = old }
+        return body()
+    }
+
+    private func withOwnBreaks(_ s: String) -> String { TextCodec.convertLineEndings(s, to: lineEnding) ?? s }
+
+    /// ⌃Y brings back what ⌃K removed here.
+    override func yank(_ sender: Any?) { keepingBreaks { super.yank(sender) } }
 
     /// Enter: keeps the indent of the line, adds a level after an opening bracket, works at every caret (FR-5, 6, 9).
     override func insertNewline(_ sender: Any?) {
@@ -768,18 +971,54 @@ final class ZTextView: NSTextView {
         if let t = blockText {
             let pb = pasteboard
             pb.clearContents()
-            pb.declareTypes([.string, .znotesBlock], owner: nil)
+            pb.declareTypes([.string, .znotesBlock, .znotesText], owner: nil)
             pb.setString(t, forType: .string)
             pb.setString("1", forType: .znotesBlock)
+            pb.setString("1", forType: .znotesText)
             return
         }
         if !extraRanges.isEmpty {
             let parts = MultiCursor.normalize(allRanges).map { text.substring(with: $0) }
-            pasteboard.clearContents()
-            pasteboard.setString(parts.joined(separator: "\n"), forType: .string)
+            // A part may end with a CR: the break after it must not become a half of a CRLF.
+            let lines = parts.enumerated().flatMap { $0 == 0 ? [$1] : [lineEnding.sequence, $1] }
+            pasteboard.declareTypes([.string, .znotesText], owner: nil)
+            pasteboard.setString(LineBreakRule.join(lines), forType: .string)
+            pasteboard.setString("1", forType: .znotesText)
             return
         }
-        super.copy(sender)
+        guard selectedRange().length > 0 else { super.copy(sender); return }
+        pasteboard.clearContents()
+        writeSelection(to: pasteboard, types: writablePasteboardTypes)
+    }
+
+    /// Also for text dragged out of the editor or given to a service.
+    @discardableResult
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard super.writeSelection(to: pboard, types: types) else { return false }
+        pboard.addTypes([.znotesText], owner: nil)
+        pboard.setString("1", forType: .znotesText)
+        return true
+    }
+
+    private var isDropping = false, dropsOwnText = false
+    /// Where the text dropped just now ends.
+    private var droppedEnd: Int?
+
+    /// The text on the pasteboard with the breaks it gets here: its own when it comes from znotes, else those of the tab.
+    private func string(from pboard: NSPasteboard) -> String? {
+        guard let s = pboard.string(forType: .string) else { return nil }
+        return dropsOwnText || pboard.types?.contains(.znotesText) == true || !TextCodec.hasLineBreak(s) ? s : withOwnBreaks(s)
+    }
+
+    /// Dropped text and the results of services come here.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard let s = pboard.string(forType: .string), let own = string(from: pboard), !own.utf8.elementsEqual(s.utf8) else {
+            return keepingBreaks { super.readSelection(from: pboard, type: type) }
+        }
+        let converted = NSPasteboard.withUniqueName()
+        defer { converted.releaseGlobally() }
+        converted.setString(own, forType: .string)
+        return keepingBreaks { super.readSelection(from: converted, type: .string) }
     }
 
     override func cut(_ sender: Any?) {
@@ -789,7 +1028,10 @@ final class ZTextView: NSTextView {
             else if !extraRanges.isEmpty { applyCarets(MultiCursor.type("", ranges: allRanges.filter { $0.length > 0 }), actionName: L("Вырезать", "Cut")) }
             return
         }
-        super.cut(sender)
+        let sel = selectedRange()
+        guard sel.length > 0, isEditable, !hasMarkedText() else { super.cut(sender); return }
+        copy(sender)
+        apply([TextEdit(sel, "")], selection: [NSRange(location: sel.location, length: 0)], actionName: L("Вырезать", "Cut"))
     }
 
     override func paste(_ sender: Any?) { pastePlain(sender) }
@@ -800,15 +1042,14 @@ final class ZTextView: NSTextView {
 
     private func pastePlain(_ sender: Any?) {
         let pb = pasteboard
-        guard let s = pb.string(forType: .string) else { return }
-        let clip = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        guard let clip = string(from: pb) else { return }
         if let b = block {
             applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste", context: "undo"))
             return
         }
         if !extraRanges.isEmpty {
             let ranges = MultiCursor.normalize(allRanges)
-            var pieces = clip.components(separatedBy: "\n")
+            var pieces = TextCodec.lines(of: clip)
             if pieces.count > 1, pieces.last == "" { pieces.removeLast() }
             if pieces.count == ranges.count {
                 // One line per caret.
@@ -828,14 +1069,14 @@ final class ZTextView: NSTextView {
             return
         }
         // Text copied from a block goes back in as a block at the caret.
-        if pb.types?.contains(.znotesBlock) == true, clip.contains("\n"), selectedRange().length == 0 {
+        if pb.types?.contains(.znotesBlock) == true, TextCodec.hasLineBreak(clip), selectedRange().length == 0 {
             let lc = lineColumn(of: selectedRange().location)
             let b = BlockSelection(lines: lc.line...lc.line, column: lc.column)
             applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste", context: "undo"))
             collapseMultiSelection()
             return
         }
-        insertText(clip, replacementRange: selectedRange())
+        keepingBreaks { insertText(clip, replacementRange: selectedRange()) }
     }
 
     override func selectAll(_ sender: Any?) {
@@ -963,7 +1204,7 @@ final class ZTextView: NSTextView {
     @objc func duplicateLine(_ sender: Any?) {
         let sel = selectedRange()
         // With a selection inside one line, duplicate just the selection (like Notepad++).
-        if sel.length > 0, lineOps.lineSpan(sel).count == 1, !text.substring(with: sel).contains("\n") {
+        if sel.length > 0, NSMaxRange(sel) <= lineIndex.contentEnd(ofLine: lineIndex.line(at: sel.location)) {
             let s = text.substring(with: sel)
             apply([TextEdit(NSRange(location: NSMaxRange(sel), length: 0), s)],
                   selection: [NSRange(location: NSMaxRange(sel), length: sel.length)], actionName: L("Дублировать", "Duplicate"))
@@ -1047,7 +1288,20 @@ final class ZTextView: NSTextView {
             }
         }
         drawMultiSelection(in: rect)
+        drawHalfBreaks()
         drawErrorMark(in: rect)
+    }
+
+    private func drawHalfBreaks() {
+        for half in halfBreaks {
+            guard var mark = caretRect(at: half.location) else { continue }
+            // Inside the edge when the line fills the whole width.
+            mark.origin.x = min(mark.minX, visibleRect.maxX - spaceWidth)
+            mark.size.width = spaceWidth
+            (window?.isKeyWindow == true && window?.firstResponder === self ? NSColor.selectedTextBackgroundColor
+                                                                            : .unemphasizedSelectedTextBackgroundColor).setFill()
+            mark.fill()
+        }
     }
 
     /// Under the character at `errorMark`; at the end of a line or of the text, under the place of one.

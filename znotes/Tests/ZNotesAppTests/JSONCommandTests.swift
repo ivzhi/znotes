@@ -75,6 +75,18 @@ final class JSONCommandTests: XCTestCase {
         XCTAssertEqual(messages, [])
     }
 
+    /// New lines get the kind of the tab.
+    @MainActor
+    func testFormatUsesTheLineBreakOfTheTab() async {
+        for ending in LineEnding.allCases {
+            open(#"{"a":[1]}"#)
+            document.chooseLineEnding(ending)
+            await run(.format)
+            let br = ending.sequence
+            XCTAssertEqual(view.string.debugDescription, "{\(br)    \"a\": [\(br)        1\(br)    ]\(br)}".debugDescription)
+        }
+    }
+
     // AC-13, FR-18
     @MainActor
     func testInvalidTextStaysAndTheCaretGoesToTheError() async {
