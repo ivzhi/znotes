@@ -198,6 +198,46 @@ final class EditorToolbarTests: XCTestCase {
         XCTAssertEqual(tv.string, "a")
     }
 
+    /// The bar is refreshed on every key; drawing all of it took up to a quarter of the time.
+    func testOnlyButtonsWithANewStateAreDrawnAgain() {
+        func drawnAgain(_ change: () -> Void) -> [String] {
+            func drawings() -> [Int] {
+                pass()
+                wc.window?.displayIfNeeded()
+                return bar.commandIDs.map { (bar.button($0) as! ToolbarButton).drawings }
+            }
+            let before = drawings()
+            change()
+            return zip(bar.commandIDs, zip(before, drawings())).filter { $1.0 != $1.1 }.map(\.0)
+        }
+        type("a")
+        XCTAssertEqual(drawnAgain { type("b") }, [], "typing changes no button")
+        XCTAssertEqual(drawnAgain { tv.setSelectedRange(NSRange(location: 0, length: 1)) }, ["copy", "cut"])
+        XCTAssertEqual(drawnAgain { app.toggleWrapLines(nil) }, ["wrap"])
+        XCTAssertFalse(state("wrap").on)
+        XCTAssertEqual(drawnAgain { wc.activeDocument!.undoManager.undo() }.contains("redo"), true)
+        XCTAssertTrue(state("redo").enabled)
+    }
+
+    /// The status bar is updated on every key, too: its menus are made again only with another title.
+    func testStatusBarKeepsItsMenusWhileTyping() {
+        let buttons = [wc.statusBar.encodingButton, wc.statusBar.lineEndingButton, wc.statusBar.indentButton, wc.statusBar.languageButton]
+        pass()
+        let menus = buttons.map(\.menu)
+        type("a")
+        pass()
+        for (b, m) in zip(buttons, menus) { XCTAssertTrue(b.menu === m, b.title) }
+        let doc = wc.activeDocument!
+        doc.lineEnding = .crlf
+        doc.indentOverride = .tabs
+        doc.editor!.refreshIndent()
+        wc.scheduleStatusUpdate()
+        pass()
+        XCTAssertEqual(wc.statusBar.lineEndingButton.title, LineEnding.crlf.displayName)
+        XCTAssertEqual(wc.statusBar.indentButton.title, IndentStyle.tabs.statusTitle)
+        XCTAssertEqual(wc.statusBar.lineEndingButton.itemTitles.dropFirst(), LineEnding.allCases.map(\.displayName)[...])
+    }
+
     func testPasteNeedsTextOnTheClipboard() {
         pasteboard.clearContents()
         wc.editorToolbar.refreshNow()

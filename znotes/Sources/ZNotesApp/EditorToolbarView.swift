@@ -57,8 +57,11 @@ struct ToolbarCommand: Equatable {
 /// A button that never takes keyboard focus and shows "on" with a background and an outline, not only a tint.
 final class ToolbarButton: NSButton {
     override var acceptsFirstResponder: Bool { false }
+    /// How many times it was drawn. Tests check that typing does not draw the buttons again.
+    private(set) var drawings = 0
 
     override func draw(_ dirtyRect: NSRect) {
+        drawings += 1
         if state == .on {
             let r = bounds.insetBy(dx: 1, dy: 2)
             let path = NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5)
@@ -89,10 +92,16 @@ final class EditorToolbarView: NSView {
     /// Receivers asked after the responder chain of the window, in this order (window controller, app controller).
     var fallbackTargets: [AnyObject] = []
 
-    private struct Entry {
+    private final class Entry {
         let command: ToolbarCommand
         let button: ToolbarButton
         let item: NSMenuItem
+        /// What the button shows; nil before the first refresh.
+        var shown: (enabled: Bool, on: Bool)?
+
+        init(command: ToolbarCommand, button: ToolbarButton, item: NSMenuItem) {
+            (self.command, self.button, self.item) = (command, button, item)
+        }
     }
 
     private var entries: [Entry] = []
@@ -248,10 +257,13 @@ final class EditorToolbarView: NSView {
         }
     }
 
+    /// Runs on every key, so only the buttons whose state changed are drawn again.
     func refreshNow() {
         for e in entries {
             let enabled = isEnabled(e)
             let on = e.item.state == .on
+            if let shown = e.shown, shown == (enabled, on) { continue }
+            e.shown = (enabled, on)
             e.button.isEnabled = enabled
             e.button.state = on ? .on : .off
             e.button.needsDisplay = true
