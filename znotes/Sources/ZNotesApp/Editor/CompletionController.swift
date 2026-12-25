@@ -276,8 +276,18 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         return field
     }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CompletionRow() }
+
     func tableViewSelectionDidChange(_ notification: Notification) {
         if let row = panel?.table.selectedRow, items.indices.contains(row) { selected = row }
+    }
+}
+
+/// The chosen row is as clear as in a list with the focus, which this one never has.
+private final class CompletionRow: NSTableRowView {
+    override var isEmphasized: Bool {
+        get { true }
+        set {}
     }
 }
 
