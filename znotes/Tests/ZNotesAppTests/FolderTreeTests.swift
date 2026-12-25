@@ -383,6 +383,7 @@ final class FolderTreeTests: XCTestCase {
     }
     private var openTitle: String { L("Открыть", "Open") }
     private var copyTitle: String { L("Скопировать путь", "Copy Path") }
+    private var renameTitle: String { L("Переименовать", "Rename") }
     private var addTitle: String { L("Добавить в избранное", "Add to Favorites") }
     private var removeTitle: String { L("Убрать из избранного", "Remove from Favorites") }
     private func panelWidth(_ width: CGFloat) {
@@ -537,13 +538,13 @@ final class FolderTreeTests: XCTestCase {
             return menu.items.filter { !$0.isHidden }.map(\.title)
         }
         select(a)
-        XCTAssertEqual(menuTitles(), [openTitle, copyTitle])
+        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, copyTitle])
         select(root + "/one")
-        XCTAssertEqual(menuTitles(), [openTitle, copyTitle, addTitle])
+        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, copyTitle, addTitle])
         let second = window()
         second.toggleTree(nil)
         outline.menu!.performActionForItem(at: outline.menu!.items.firstIndex { $0.title == addTitle }!)
-        XCTAssertEqual(menuTitles(), [openTitle, copyTitle, removeTitle])
+        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, copyTitle, removeTitle])
         wc.rootView.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(tree.view.scrollView.frame.minY, top)
         XCTAssertEqual(second.folderTree!.view.favorites.items.map(\.path), [root + "/one"])

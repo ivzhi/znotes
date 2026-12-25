@@ -17,6 +17,16 @@ final class TreeEntryView: NSTableCellView {
             needsLayout = true
         }
     }
+    /// The field for a new name, over the name.
+    var editor: NSTextField? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let editor { addSubview(editor) }
+            label.isHidden = editor != nil
+            setAccessibilityElement(editor == nil)
+            needsLayout = true
+        }
+    }
     private var entry: FileEntry?
     /// The tooltip without the values of the columns.
     private var nameTip = ""
@@ -39,7 +49,12 @@ final class TreeEntryView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    override func accessibilityChildren() -> [Any]? { [] }
+    override func accessibilityChildren() -> [Any]? { editor.map { [$0] } ?? [] }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        if editor != nil { editor = nil }
+    }
 
     func show(_ entry: FileEntry, path: String, state: TreeModel.OpenState) {
         icon.image = Self.icon(entry)
@@ -104,6 +119,7 @@ final class TreeEntryView: NSTableCellView {
         let room = max(0, bounds.width - x - 5 - TreeColumns.width(columns))
         label.frame = NSRect(x: x, y: ((h - size.height) / 2).rounded(), width: min(size.width.rounded(.up) + 1, room), height: size.height)
         marker.frame = NSRect(x: x - 2, y: 1, width: label.frame.width + 5, height: h - 2)
+        editor?.frame = NSRect(x: x - 3, y: 1, width: max(20, bounds.width - x), height: h - 2)
         var right = bounds.width - 5
         for (column, field) in zip(columns, values).reversed() {
             let width = TreeColumns.width(column), height = field.intrinsicContentSize.height

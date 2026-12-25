@@ -10,7 +10,7 @@ extension NSPasteboard.PasteboardType {
 final class FolderTree: NSObject {
     /// A row of the outline. The object stays the same while the row is in the tree.
     final class Node {
-        let key: String
+        fileprivate(set) var key: String
         fileprivate(set) var row: TreeModel.Row?
         fileprivate(set) var children: [Node] = []
 
@@ -34,6 +34,10 @@ final class FolderTree: NSObject {
     private(set) var isRunning = false
     /// A folder just gone to: its contents are still being read and will need room under it.
     private var showWhenRead: String?
+    /// The name of a row is being changed: until then the rows stay as they are.
+    var rename: TreeRename?
+    /// Folders whose rows wait for it.
+    private var putOff: (folders: Set<String>, all: Bool)?
     /// The outline follows the model: what it reports is not done by the user.
     private var isSyncing = false
 
@@ -52,6 +56,10 @@ final class FolderTree: NSObject {
     /// These folders are to be added (true) or removed.
     var onFavorite: (([String], Bool) -> Void)?
     var isFavorite: ((String) -> Bool)?
+    /// A path and its new name; the answer is the reason why it was not renamed.
+    var onRename: ((String, String, @escaping (String?) -> Void) -> Void)?
+    /// The old name and the reason, when the field is not there any more to show it.
+    var onRenameFailed: ((String, String) -> Void)?
 
     /// The chosen columns; `shownColumns` are those there is room for.
     private var columns: [TreeColumn] = []
@@ -92,12 +100,16 @@ final class FolderTree: NSObject {
         outline.menu = makeMenu()
         outline.onLeave = { [weak self] in self?.onLeave?() }
         outline.onOpenSelection = { [weak self] in self.map { $0.open($0.entries(at: $0.outline.selectedRowIndexes)) } }
+        outline.onRename = { [weak self] in self?.startRenaming() }
         outline.onTurnSelected = { [weak self] in self?.turnSelectedPager($0) ?? false }
         outline.onSelectAll = { [weak self] in self?.selectAllEntries() }
         outline.hasMenu = { [weak self] in self?.node(at: $0)?.entry != nil }
         view.viewOptions.target = self
         view.viewOptions.action = #selector(showViewOptions(_:))
-        view.onLayout = { [weak self] in self?.updateColumns() }
+        view.onLayout = { [weak self] in
+            self?.updateColumns()
+            self?.rename?.placeReason()
+        }
         view.favorites.onOpen = { [weak self] path in
             guard let self else { return }
             self.reveal(path, expandsLast: true)
@@ -170,6 +182,7 @@ final class FolderTree: NSObject {
     /// Nothing is read any more.
     func stop() {
         guard isRunning else { return }
+        rename?.close()
         isRunning = false
         timer?.invalidate()
         timer = nil
@@ -183,6 +196,7 @@ final class FolderTree: NSObject {
     func apply(showsHidden: Bool, pageSize: Int, sort: TreeSort = .name, columns: [TreeColumn] = []) {
         let viewChanged = self.columns != columns || model.sort != sort
         guard model.showsHidden != showsHidden || model.pageSize != pageSize || viewChanged else { return }
+        rename?.close()
         model.showsHidden = showsHidden
         model.pageSize = pageSize
         model.sort = sort
@@ -249,6 +263,7 @@ final class FolderTree: NSObject {
     /// Expands the way to the path, selects it and scrolls to it. `expandsLast`: a folder to look into.
     func reveal(_ path: String, expandsLast: Bool = false) {
         guard isRunning else { return }
+        rename?.close()
         advance(model.reveal(path, expandsLast: expandsLast))
     }
 
@@ -286,6 +301,35 @@ final class FolderTree: NSObject {
         view.scrollView.reflectScrolledClipView(clip)
     }
 
+    // MARK: Renaming
+
+    var selectedEntries: [Node] { entries(at: outline.selectedRowIndexes) }
+
+    /// The file or folder has its new name on the disk, whoever renamed it in znotes. Its row stays selected and expanded.
+    func renamed(_ old: String, to new: String, paths: [String: String]) {
+        // Another window: the field is over a name inside the folder, or over the same one.
+        if let rename, !rename.isBusy, rename.path == old || FilePath.isInside(rename.path, old) { rename.close() }
+        func move(_ node: Node) {
+            node.key = FilePath.moved(node.key, from: old, to: new)
+            node.children.forEach(move)
+        }
+        move(root)
+        model.rename(old, to: new, paths: paths)
+        folderSetChanged()
+        let parent = FilePath.parent(new)
+        if isRunning, model.listing(of: parent) != nil { monitor.reload(parent) }
+    }
+
+    /// The field is gone. The row may have got another place in the order, also on another page.
+    func renamingEnded(renamedTo new: String?) {
+        rename = nil
+        if let waiting = putOff {
+            putOff = nil
+            sync(waiting.all ? nil : waiting.folders)
+        }
+        if let new { reveal(new) }
+    }
+
     // MARK: Model → outline
 
     func node(at row: Int) -> Node? { row >= 0 && row < outline.numberOfRows ? outline.item(atRow: row) as? Node : nil }
@@ -296,6 +340,10 @@ final class FolderTree: NSObject {
 
     /// Brings the rows of these folders (nil: all) up to date. What is selected and what is on the screen stays.
     private func sync(_ folders: Set<String>? = nil) {
+        if rename != nil {
+            putOff = ((putOff?.folders ?? []).union(folders ?? []), putOff?.all == true || folders == nil)
+            return
+        }
         isSyncing = true
         defer {
             isSyncing = false
@@ -393,6 +441,7 @@ final class FolderTree: NSObject {
 
     /// The selection goes: the user must not act on files that are not on the screen any more.
     func turn(_ folder: String, _ section: TreeModel.Section, to page: Int) {
+        rename?.close()
         model.cancelReveal()
         let pager = TreeModel.Row.pager(folder: folder, section, page: 0, pages: 0).key
         let keep = keys(at: outline.selectedRowIndexes) == [pager]
@@ -463,7 +512,8 @@ final class FolderTree: NSObject {
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        for (title, action) in [(L("Открыть", "Open"), #selector(openFromMenu(_:))), (L("Скопировать путь", "Copy Path"), #selector(copyPathFromMenu(_:)))] {
+        for (title, action) in [(L("Открыть", "Open"), #selector(openFromMenu(_:))),
+                                (L("Переименовать", "Rename"), #selector(renameFromMenu(_:))), (L("Скопировать путь", "Copy Path"), #selector(copyPathFromMenu(_:)))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
         for (title, action) in [(L("Добавить в избранное", "Add to Favorites"), #selector(addFavorite(_:))),
@@ -474,6 +524,8 @@ final class FolderTree: NSObject {
     }
 
     @objc private func openFromMenu(_ sender: Any?) { open(entriesForMenu) }
+
+    @objc private func renameFromMenu(_ sender: Any?) { startRenaming(entriesForMenu) }
 
     @objc private func copyPathFromMenu(_ sender: Any?) { copyPaths(entriesForMenu.compactMap { $0.entry?.path }) }
 
@@ -504,6 +556,7 @@ extension FolderTree: NSMenuItemValidation {
         // The choices of the view menu are about the tree, not about a row.
         if item.action == #selector(sortChosen(_:)) || item.action == #selector(columnChosen(_:)) { return true }
         let nodes = entriesForMenu
+        if item.action == #selector(renameFromMenu(_:)) { return nodes.count == 1 }
         return item.action == #selector(openFromMenu(_:)) ? nodes.contains { $0.folder == nil } : !nodes.isEmpty
     }
 }

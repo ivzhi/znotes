@@ -15,6 +15,7 @@ import ZNotesPlugins
 /// Folder tree: `tree-toggle`, `tree-wait` (path: a row; name: its state `open`, `unsaved` or `closed`; text `gone`: no such row), `tree-expand` and `tree-collapse` (path),
 ///   `tree-select` (paths; confirm: drawn as in an active window), `tree-open` (path; as a double click), `tree-page` (path: folder; name: `folders` or `files`; index: from 0),
 ///   `tree-current` (its button), `tree-drag` (name: `editor`, `tabs` or `terminal`: the selected rows are dropped there), `tree-size` (size),
+///   `tree-rename` (path; text: the new name, typed into the row and confirmed with ↩; without it the field stays open),
 ///   `window-width` (size), `tree-sort` (name: `name`, `created`, `modified`, `size`), `tree-column` (name: the column to turn
 ///   on or off), `tree-favorite` (path). The state of the tree is in the dump.
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
@@ -35,6 +36,8 @@ import ZNotesPlugins
 ///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`).
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
 ///   script is not run again.
+/// - `ZNOTES_TEST_KILL_AT=<point>`: znotes kills itself while it renames a file: `journal` (nothing is renamed yet),
+///   `reserved` (the new name is taken by an empty file, exFAT), `renamed` or `session` (it has the new path).
 /// - `ZNOTES_TEST_PASTEBOARD=<name>`: with a script, this pasteboard is used instead of the clipboard.
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
@@ -43,6 +46,11 @@ enum TestHooks {
     static var scriptPath: String? { env["ZNOTES_TEST_SCRIPT"] }
     static var dumpPath: String? { env["ZNOTES_TEST_DUMP"] }
     static var isActive: Bool { scriptPath != nil || dumpPath != nil }
+
+    /// `kill -9` at a point of a renaming.
+    static func reached(_ point: String) {
+        if isActive, env["ZNOTES_TEST_KILL_AT"] == point { kill(getpid(), SIGKILL) }
+    }
 
     struct Step: Decodable {
         var op: String
@@ -270,6 +278,13 @@ enum TestHooks {
             next(0.05)
         case "tree-open":
             if let tree = wc.folderTree, let row = tree.testRow(step.path) { tree.activate(row: row) }
+            next(0.05)
+        case "tree-rename":
+            if let tree = wc.folderTree, let row = tree.testRow(step.path) {
+                tree.outline.selectRowIndexes([row], byExtendingSelection: false)
+                tree.startRenaming()
+                if let name = step.text { tree.rename?.testCommit(name) }
+            }
             next(0.05)
         case "tree-page":
             wc.folderTree?.turn(step.path ?? "/", step.name == "folders" ? .folders : .files, to: step.index ?? 0)
