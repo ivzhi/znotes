@@ -179,6 +179,10 @@ struct Lexer {
         return k == Grammar.word || k == Grammar.digit
     }
 
+    /// A line ends at a LF, a CR or a CRLF.
+    @inline(__always)
+    private static func isBreak(_ c: unichar) -> Bool { c == 0x0A || c == 0x0D }
+
     private static func isLetter(_ c: unichar) -> Bool { (c | 0x20) >= 0x61 && (c | 0x20) <= 0x7A && c < 128 }
 
     /// `</script` or `</style`, whatever is open inside.
@@ -347,9 +351,9 @@ struct Lexer {
         let last = position + Self.longestRegex
         while k < last {
             let c = at(k)
-            if c == 0x0A || k >= length { return nil }
+            if Self.isBreak(c) || k >= length { return nil }
             if c == 0x3C, state.top.grammar != 0, endsEmbedded(k, state.top.grammar) { return nil }
-            if c == 0x5C { k += at(k + 1) == 0x0A ? 1 : 2; continue }
+            if c == 0x5C { k += Self.isBreak(at(k + 1)) ? 1 : 2; continue }
             if c == 0x5B { inClass = true } else if c == 0x5D { inClass = false }
             k += 1
             if c == 0x2F, !inClass {
@@ -379,10 +383,11 @@ struct Lexer {
         let c = at(position + 1)
         var stop = 0
         if c == 0x5C { // the longest is '\u{10FFFF}'
-            var k = position + 3
-            while k < position + 14, at(k) != 0x27, at(k) != 0x0A { k += 1 }
+            let extra = escapeLength(position + 1) - 2
+            var k = position + 3 + extra
+            while k < position + 14 + extra, at(k) != 0x27, !Self.isBreak(at(k)) { k += 1 }
             if at(k) == 0x27 { stop = k + 1 }
-        } else if c != 0x27, c != 0x0A {
+        } else if c != 0x27, !Self.isBreak(c) {
             let k = position + (c & 0xFC00 == 0xD800 ? 3 : 2)
             if at(k) == 0x27 { stop = k + 1 }
         }
@@ -396,6 +401,9 @@ struct Lexer {
             position = k
         }
     }
+
+    /// Length of the `\` at `i` with what it takes: the next character, or both characters of a CRLF.
+    private mutating func escapeLength(_ i: Int) -> Int { at(i + 1) == 0x0D && at(i + 2) == 0x0A ? 3 : 2 }
 
     private mutating func string(_ end: Int) {
         let f = state.top, g = grammars[Int(f.grammar)]
@@ -412,8 +420,8 @@ struct Lexer {
                 if state.top.mode == .tag { state.top.flag = false }
                 return
             }
-            if c == 0x5C, rule.escapes { k = min(length, k + 2); continue }
-            if c == 0x0A, !rule.multiline {
+            if c == 0x5C, rule.escapes { k = min(length, k + escapeLength(k)); continue }
+            if Self.isBreak(c), !rule.multiline {
                 emit(start, k, .string, joined: true)
                 position = k
                 return pop()
@@ -458,7 +466,7 @@ struct Lexer {
         var k = start
         while k < end {
             let c = at(k)
-            if c == 0x0A { pop(); break }
+            if Self.isBreak(c) { pop(); break }
             if c == 0x3C, grammar != 0, endsEmbedded(k, grammar) {
                 state = Self.initialState(grammars)
                 break

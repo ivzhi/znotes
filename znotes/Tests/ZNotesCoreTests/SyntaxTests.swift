@@ -24,6 +24,14 @@ private func colors(of h: SyntaxHighlighter, _ s: NSString) -> [Character] {
 
 private func highlighter(_ ext: String) -> SyntaxHighlighter { SyntaxHighlighter(language: SyntaxLanguage.forExtension(ext)!) }
 
+private struct Random: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state ^ (state >> 29)
+    }
+}
+
 /// Colors of the languages. A picture is the text with a line of marks under every line:
 /// k keyword, s string, c comment, n number, t tag, a attribute.
 final class SyntaxLanguageTests: XCTestCase {
@@ -230,16 +238,98 @@ final class SyntaxLanguageTests: XCTestCase {
     }
 }
 
-/// States of the scanner along the text: whatever was edited or asked for, colors are the same as from scratch.
-final class SyntaxStateTests: XCTestCase {
-    private struct Random: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return state ^ (state >> 29)
+/// CR, CRLF and a mix of them end lines as LF does.
+final class SyntaxLineBreakTests: XCTestCase {
+    /// `text` has only LF. With CR instead of each, the colors are the same; with CRLF, both characters have the color
+    /// the LF had.
+    private func assertSameColors(_ ext: String, _ text: String, _ message: String = "",
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let lf = colors(of: highlighter(ext), text as NSString)
+        let cr = text.replacingOccurrences(of: "\n", with: "\r")
+        XCTAssertEqual(String(colors(of: highlighter(ext), cr as NSString)), String(lf), "\(ext) CR \(message)", file: file, line: line)
+        let crlf = text.replacingOccurrences(of: "\n", with: "\r\n")
+        let shifted = zip(text.utf16, lf).flatMap { $0 == 0x0A ? [$1, $1] : [$1] }
+        XCTAssertEqual(String(colors(of: highlighter(ext), crlf as NSString)), String(shifted), "\(ext) CRLF \(message)", file: file, line: line)
+    }
+
+    /// Colors of `text` with `$` standing for the line break.
+    private func colored(_ ext: String, _ text: String, _ lineBreak: String) -> String {
+        String(colors(of: highlighter(ext), text.replacingOccurrences(of: "$", with: lineBreak) as NSString))
+    }
+
+    func testEveryLanguageIsColoredTheSameWithCRAndCRLF() {
+        let pieces = ["\n", "\n", "\n", "\\\n", "\\", "'", "\"", "`", "\"\"\"", "'''", "${", "{", "}", "/", "//", "/*", "*/", "#", "--",
+                      "<!--", "-->", "<script>", "</script>", "<style>", "</style>", "<p a=", ">", "[", "]", "r#\"", "\"#", "'a", "\\u{",
+                      "if ", "x", "12", " ", "+ ", "😀"]
+        for l in SyntaxLanguage.all {
+            var random = Random(state: 11)
+            for i in 0..<400 {
+                let text = (0..<40).map { _ in pieces.randomElement(using: &random)! }.joined()
+                assertSameColors(l.extensions[0], text, "text \(i): \(text.debugDescription)")
+                if let run = testRun, run.totalFailureCount > 0 { return }
+            }
         }
     }
 
+    func testLineCommentEndsAtTheLineBreak() {
+        for (ext, comment) in [("js", "//"), ("py", "#"), ("sql", "--"), ("rs", "//"), ("c", "//")] {
+            let gap = String(repeating: "c", count: comment.count + 2)
+            XCTAssertEqual(colored(ext, "\(comment) a$if 1", "\r"), gap + " kk n", ext)
+            XCTAssertEqual(colored(ext, "\(comment) a$if 1", "\r\n"), gap + "  kk n", ext)
+            assertSameColors(ext, "\(comment) a\nif 1")
+        }
+    }
+
+    func testUnclosedStringEndsAtTheLineBreak() {
+        XCTAssertEqual(colored("js", "'a$if 1", "\r"), "ss kk n")
+        XCTAssertEqual(colored("js", "'a$if 1", "\r\n"), "ss  kk n")
+        for ext in ["js", "c", "go", "json", "java"] { assertSameColors(ext, "\"a\nif 1\n'b\nif 2") }
+    }
+
+    func testBackslashTakesAWholeCRLF() {
+        XCTAssertEqual(colored("js", "'a\\$b' if", "\r"), "ssssss kk")
+        XCTAssertEqual(colored("js", "'a\\$b' if", "\r\n"), "sssssss kk")
+        for ext in ["js", "c", "py", "java", "sh", "rs"] { assertSameColors(ext, "x = \"a\\\nif\\\n\" if 1") }
+        assertSameColors("js", "`a\\\n${1}` if")
+        assertSameColors("py", "\"\"\"a\\\n\"\"\" if")
+    }
+
+    func testJavaScriptRegexDoesNotCrossALineBreak() {
+        // Without the closing `/` on its line, `/x` is not a regex: the next line is code.
+        XCTAssertEqual(colored("js", "a = /x$if/", "\r"), "       kk ")
+        XCTAssertEqual(colored("js", "a = /x\\$if/", "\r\n"), "         kk ")
+        assertSameColors("js", "a = /x\nif/\nb = /x\\\nif/\nc = /[\nif]/g\nif")
+    }
+
+    func testRustCharacterAndTheLineBreak() {
+        XCTAssertEqual(colored("rs", "'x$if", "\r"), "   kk")
+        XCTAssertEqual(colored("rs", "'\\n$if", "\r\n"), "     kk")
+        XCTAssertEqual(colored("rs", "'\\$' if", "\r"), "ssss kk")
+        XCTAssertEqual(colored("rs", "'\\$' if", "\r\n"), "sssss kk")
+        assertSameColors("rs", "let a = '\nif';\nlet b = 'x\n';\nlet c = '\\\n';\nlet d = '\\u{1\n}' ; if")
+        // The longest escape the scanner looks through, with a line break right after the backslash.
+        for n in 8...12 { assertSameColors("rs", "'\\\n\(String(repeating: "1", count: n))' if") }
+    }
+
+    func testLinesOverTheLimitWithCRAndCRLF() {
+        let longest = SyntaxHighlighter.longestLine
+        for (length, second) in [(longest, "k"), (longest + 1, " ")] as [(Int, Character)] {
+            let text = "if 1\nif \(String(repeating: "x", count: length - 3))\nif 2"
+            assertSameColors("js", text, "length \(length)")
+            for lineBreak in ["\r", "\r\n"] {
+                let marks = colored("js", text.replacingOccurrences(of: "\n", with: "$"), lineBreak)
+                XCTAssertEqual(String(marks.prefix(4)), "kk n")
+                XCTAssertEqual(Array(marks)[4 + lineBreak.utf16.count], second)
+                XCTAssertEqual(String(marks.suffix(4)), "kk n")
+            }
+        }
+        // A comment opened in a long line and closed two lines below.
+        assertSameColors("js", "let a = 1; \(String(repeating: "y ", count: 5_000))/* c\nif 1\nif */ if 2")
+    }
+}
+
+/// States of the scanner along the text: whatever was edited or asked for, colors are the same as from scratch.
+final class SyntaxStateTests: XCTestCase {
     /// Tokens that touch and have the same kind as one: scans that start in different places may divide them differently.
     private func merged(_ tokens: [Token]) -> [Token] {
         var out: [Token] = []
@@ -290,6 +380,36 @@ final class SyntaxStateTests: XCTestCase {
                 let removed = Bool.random(using: &random) ? 0 : min(text.length - at, Int.random(in: 0...most, using: &random))
                 var new = (0..<Int.random(in: 0...3, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined()
                 if i % 11 == 5 { new += String(repeating: filler, count: 40_000 / count) }
+                let n = new.utf16.count
+                text.replaceCharacters(in: NSRange(location: at, length: removed), with: new)
+                h.edited(in: text, range: NSRange(location: at, length: n), changeInLength: n - removed)
+                assertAsFromScratch(h, ext, text, "edit \(i)")
+            }
+        }
+    }
+
+    /// The same with LF, CR and CRLF in one text; edits also split and join CRLF pairs.
+    func testColorsAfterRandomEditsInMixedLineBreaksAreAsFromScratch() {
+        let breaks = ["\n", "\r", "\r\n"]
+        for (ext, pieces) in Self.pieces.sorted(by: { $0.key < $1.key }) {
+            var random = Random(state: 5)
+            let lines = Self.filler[ext]!.components(separatedBy: "\n").dropLast()
+            var filler = ""
+            for i in 0..<30 { for (k, l) in lines.enumerated() { filler += l + breaks[(i + k) % 3] } }
+            let text = NSMutableString(string: String(repeating: filler, count: 70_000 / filler.utf16.count + 1))
+            let h = highlighter(ext)
+            _ = h.tokens(in: text, range: NSRange(location: text.length - 10, length: 10))
+            let added = pieces.filter { $0 != "\n" } + breaks + breaks + ["\\\r\n"]
+            for i in 0..<60 {
+                let nearAPoint = Int.random(in: 0...3, using: &random) * LexStateCache.step + Int.random(in: 0...40, using: &random)
+                var at = i % 4 == 0 ? min(nearAPoint, text.length) : Int.random(in: 0...text.length, using: &random)
+                // Every third edit is right between the CR and the LF of the next pair.
+                if i % 3 == 0 {
+                    let pair = text.range(of: "\r\n", options: .literal, range: NSRange(location: at, length: text.length - at))
+                    if pair.location != NSNotFound { at = pair.location + 1 }
+                }
+                let removed = Bool.random(using: &random) ? 0 : min(text.length - at, Int.random(in: 0...12, using: &random))
+                let new = (0..<Int.random(in: 0...3, using: &random)).map { _ in added.randomElement(using: &random)! }.joined()
                 let n = new.utf16.count
                 text.replaceCharacters(in: NSRange(location: at, length: removed), with: new)
                 h.edited(in: text, range: NSRange(location: at, length: n), changeInLength: n - removed)

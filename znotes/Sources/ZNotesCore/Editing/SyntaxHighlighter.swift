@@ -121,17 +121,20 @@ public final class SyntaxHighlighter {
         return out
     }
 
+    /// A line ends at a LF, a CR or a CRLF; the LF of a CRLF reads here as one more line, an empty one.
+    private static let lineBreaks = CharacterSet(charactersIn: "\n\r")
+
     private static func newline(from a: Int, to b: Int, in s: NSString) -> Int? {
         guard b > a else { return nil }
-        let r = s.range(of: "\n", options: .literal, range: NSRange(location: a, length: b - a))
+        let r = s.rangeOfCharacter(from: lineBreaks, options: .literal, range: NSRange(location: a, length: b - a))
         return r.location == NSNotFound ? nil : r.location
     }
 
     private static func lineStart(from i: Int, limit: Int, in s: NSString) -> Int {
         let low = max(0, i - limit)
         guard i > low else { return low }
-        let r = s.range(of: "\n", options: [.literal, .backwards], range: NSRange(location: low, length: i - low))
-        return r.location == NSNotFound ? low : r.location + 1
+        let r = s.rangeOfCharacter(from: lineBreaks, options: [.literal, .backwards], range: NSRange(location: low, length: i - low))
+        return r.location == NSNotFound ? low : NSMaxRange(r)
     }
 
     private static func lineStart(near i: Int, in s: NSString) -> Int { lineStart(from: max(0, i), limit: 2_000, in: s) }
