@@ -10,6 +10,7 @@ run at the same time: they would slow each other down.
 drawn:       the action, the layout and the drawing of the window
 settled:     the same with the syntax colors
 paragraphs:  median of the paragraphs laid out per action; the same on a busy machine
+CPU, ms/s:   milliseconds of processor time per second, not percent: 10 ms/s is 1 % of one core
 load:        load average (1 minute) of the machine when the row was measured
 
 Milliseconds mean something only on a free machine. "over" does not fail the run: only a measurement that did not
@@ -47,7 +48,7 @@ class Goal:
 
     def __str__(self):
         time = "" if self.time == "settled" else self.time + " "
-        return f"{time}{self.stat} ≤ {self.limit}"
+        return f"{time}{self.stat} ≤ {self.limit}" + (" ms/s" if self.time == "cpu" else "")
 
     def met(self, samples):
         values = samples[self.time]
@@ -140,7 +141,7 @@ class Bench:
             s = data["samples"]
             times = [f"{median(s[k]):.1f} / {percentile(s[k], 0.95):.1f}" for k in ("drawn", "settled")]
             if "idle" in title.lower():
-                times = ["–", f"CPU {median(s['cpu']):.1f} / {percentile(s['cpu'], 0.95):.1f}"]
+                times = ["–", f"CPU {median(s['cpu']):.1f} / {percentile(s['cpu'], 0.95):.1f} ms/s"]
             elif goals[0].time == "action":
                 times[0] = f"action {median(s['action']):.1f}, drawn {times[0]}"
             verdict = "ok" if all(g.met(s) for g in goals) else "over"
@@ -176,7 +177,7 @@ def measure(bench):
         bench.launch("small", opened(web, e1, e2, abc) + [
             {"op": "console-toggle"}, wait(1500),
             ("Wrap in a 3-character file, HTML and terminal open", [Goal(10)], perf("wrap", 20)),
-            ("Idle with the terminal, CPU per second", [Goal(5, time="cpu")], perf("idle", 8, 1000)),
+            ("Idle with the terminal", [Goal(5, time="cpu")], perf("idle", 8, 1000)),
         ]),
         bench.launch("html", opened(abc, web) + [
             wait(300),
