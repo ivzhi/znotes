@@ -130,6 +130,18 @@ final class ListEditingTests: XCTestCase {
         XCTAssertEqual(run(.toggle(.checklist), "-   a\n    - b", [0]), "- [ ]   a\n    - b")
     }
 
+    /// Three columns at once: "c" stands left of the new text of "a", but it is under "b", which moves.
+    func testAllLevelsFollowAMarkerThatIsMuchWider() {
+        let items = (1...99).map { "- \($0)\n" }.joined()
+        let counted = (1...99).map { "\($0). \($0)\n" }.joined()
+        for box in ["", "[ ] "] {
+            XCTAssertEqual(run(.toggle(.numbered), items + "- \(box)a\n  - \(box)b\n    - \(box)c\n      - \(box)d\n- e"),
+                           counted + "100. a\n     1. b\n        1. c\n           1. d\n101. e")
+        }
+        XCTAssertEqual(run(.toggle(.numbered), "99. z\n- a\n  - b\n    - c", [1]), "99. z\n100. a\n     - b\n       - c")
+        XCTAssertEqual(run(.toggle(.numbered), "99. z\n- a\n  - b\n    more", [1]), "99. z\n100. a\n     - b\n       more")
+    }
+
     func testTheCaretStaysAtItsCharacterInAShiftedLine() {
         let source = "- a\n  - b\n  c" as NSString
         let change = try! ListEditing(text: source, lines: LineIndex(source)).apply(.toggle(.numbered), targets: [0])
@@ -514,6 +526,18 @@ final class ListTypingTests: XCTestCase {
         XCTAssertEqual(perform(.moveUp, "- a\n  - b\n99. n0|\n  100. n4"), "- a\n99. n0|\n    - b\n  100. n4")
     }
 
+    /// The numbers of a whole list stay when it is shifted, and so does the nesting inside, although "b" loses more
+    /// columns than "a".
+    func testNestedLinesStayUnderAnItemShiftedWithThem() {
+        XCTAssertEqual(perform(.outdent(tabWidth: 4), "|   10. a\n       1. b\n   11. c|"), "|10. a\n    1. b\n11. c|")
+        XCTAssertEqual(perform(.indent(unit: "  "), "|99. a|\n     1. b"), "|  99. a|\n     100. b", "b stays where it is, next to a")
+    }
+
+    func testCommandsOnOrdinaryTextAreLeftToTheEditor() {
+        XCTAssertNil(perform(.indent(unit: "  "), "|a\nb|"))
+        XCTAssertEqual(perform(.indent(unit: "   "), "1. a\n|b|\n1. c"), "1. a\n|   b|\n2. c", "the lists around become one")
+    }
+
     /// A shorter number lets a line in: it becomes nested, and is numbered as such.
     func testAShorterNumberMayTakeALineIn() {
         XCTAssertEqual(perform(.delete, "9. y|\n10. a\n   11. b"), "|9. a\n   1. b")
@@ -637,6 +661,40 @@ final class ListTypingTests: XCTestCase {
         }
     }
 
+    /// The buttons on whole texts of nested items: what was nested stays so, and the numbers follow each other.
+    func testRandomButtonsKeepTheNesting() {
+        let first = UInt64.random(in: 0..<1 << 40)
+        for seed in first..<first + 2000 {
+            var random = Random(state: seed)
+            var lines: [String] = [], depth = 0
+            let step = Int.random(in: 2...4, using: &random)
+            let start = [1, 8, 98, 998].randomElement(using: &random)!
+            for i in 0..<Int.random(in: 3...9, using: &random) {
+                // Nothing is under the numbered line: it is there for the numbers of the others.
+                depth = i < 2 ? 0 : Int.random(in: 0...depth + 1, using: &random)
+                let marker = i == 0 ? "\(start). " : ["- ", "- [ ] ", "* "].randomElement(using: &random)!
+                lines.append(String(repeating: " ", count: depth * step) + marker + "t\(i)")
+            }
+            let source = lines.joined(separator: "\n") as NSString
+            let targets = Bool.random(using: &random) ? Array(lines.indices) : lines.indices.filter { _ in Bool.random(using: &random) }
+            guard !targets.isEmpty else { continue }
+            let next = run(.toggle(.numbered), source as String, targets) as NSString
+            let before = levels(source), after = levels(next)
+            // Of the first line alone the button takes the marker off.
+            guard after.allSatisfy({ $0 != nil }) else { continue }
+            for n in lines.indices where after[n]!.above != before[n]!.above {
+                return XCTFail("seed \(seed): line \(n + 1), targets \(targets)\n\(source)\n\n\(next)")
+            }
+            if targets.count == lines.count, let gap = gap(next) { return XCTFail("seed \(seed): \(gap)\n\(source)\n\n\(next)") }
+        }
+    }
+
+    private func run(_ command: ListCommand, _ source: String, _ targets: [Int]) -> String {
+        let out = NSMutableString(string: source)
+        if let edit = try! ListEditing(text: out, lines: LineIndex(out)).apply(command, targets: targets).edit { [edit].apply(to: out) }
+        return out as String
+    }
+
     private func randomRun(seed: UInt64, breaks: [LineEnding], style: IndentStyle) -> String? {
         var random = Random(state: seed)
         let source = NSMutableString()
@@ -671,7 +729,17 @@ final class ListTypingTests: XCTestCase {
             let typing: ListTyping?
             let name: String
             var sorted = false, removed: Int?
-            switch Int.random(in: 0..<8, using: &random) {
+            switch Int.random(in: 0..<10, using: &random) {
+            case 8, 9:
+                // Several lines at once.
+                let last = Int.random(in: line..<lines.lineCount, using: &random)
+                let span = NSRange(location: start, length: lines.contentEnd(ofLine: last) - start)
+                let width = style.levelWidth(tabWidth: 4), operations = LineOperations(text: text, lines: lines)
+                let isIndent = Bool.random(using: &random)
+                name = "\(isIndent ? "indent" : "outdent") to line \(last + 1)"
+                let plain = isIndent ? operations.indent(span, unit: style.unit) : operations.outdent(span, tabWidth: width)
+                typing = editing.perform(isIndent ? .indent(unit: style.unit) : .outdent(tabWidth: width), on: span, lineEnding: ending)
+                    ?? ListTyping(edit: plain.edit, selection: plain.selection)
             case 0, 1: name = "enter"; typing = editing.newline(replacing: sel, lineEnding: ending)
             case 2, 3: name = "tab"; typing = editing.nest(atText, style: style)
             case 4: name = "backtab"; typing = editing.unnest(sel)
@@ -696,7 +764,7 @@ final class ListTypingTests: XCTestCase {
             if before.joined() != after.joined() { return "the texts changed\n" + log.joined(separator: "\n") }
             if NSMaxRange(typing.selection) > next.length { return "the selection is outside\n" + log.joined(separator: "\n") }
             if let gap = gap(next) { return gap + "\n" + log.joined(separator: "\n") }
-            if let failure = changedLevel(text, next, line: line, name) { return failure + "\n" + log.joined(separator: "\n") }
+            if !name.contains("dent to"), let failure = changedLevel(text, next, line: line, name) { return failure + "\n" + log.joined(separator: "\n") }
             text = next
         }
         return nil

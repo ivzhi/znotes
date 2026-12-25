@@ -133,6 +133,7 @@ extension ListEditing {
     public func perform(_ command: ListLineCommand, on sel: NSRange, lineEnding: LineEnding) -> ListTyping? {
         let operations = LineOperations(text: text, lines: lines, lineEnding: lineEnding)
         let span = operations.lineSpan(sel)
+        guard hasList(around: span) else { return nil }
         let result: LineOperations.Result
         var touched = span
         switch command {
@@ -177,6 +178,13 @@ extension ListEditing {
                 new[k].line = ListLine(text: inserted, range: places.contentRange(ofLine: k))
                 new[k].isShifted = new[k].line.indentColumns != old[k].line.indentColumns
                 new[k].isMoved = new[k].isShifted
+                // A line that goes together with its item stays under it, any other one is read as it stands.
+                guard new[k].isShifted, let parent = new[k].parent else { continue }
+                let above = parent.row - first
+                new[k].parent = nil
+                if above >= 0, new[above].isShifted {
+                    new[k].parent = .init(list: parent.list, column: new[above].line.indentColumns, row: parent.row)
+                }
             }
         }
         for k in new.indices {
@@ -189,6 +197,16 @@ extension ListEditing {
         guard !changes.numbers.isEmpty || changes.padding.contains(where: { $0 > 0 }) else { return nil }
         return finish(result.edit, rows: rows, changes, selection: result.selection)
     }
+
+    /// False when a command on these lines has nothing to do with lists. Ordinary text needs no more than this.
+    private func hasList(around span: ClosedRange<Int>) -> Bool {
+        // The neighbors first: they decide whether the lines are inside a list.
+        for n in [span.lowerBound - 1, span.upperBound + 1] where n >= 0 && n < lines.lineCount && belongs(line(n)) { return true }
+        return span.contains { line($0).kind != nil }
+    }
+
+    /// A list ends at an empty line and at a line without a marker and without an indent.
+    private func belongs(_ l: ListLine) -> Bool { !l.isBlank && (l.kind != nil || l.indentColumns > 0) }
 
     // MARK: Items
 
@@ -241,6 +259,7 @@ extension ListEditing {
         rows[index].line.indentColumns = column
         rows[index].isMoved = true
         rows[index].isShifted = true
+        rows[index].parent = nil
         /// A place in the indent stays there as far as the indent reaches.
         func moved(_ location: Int) -> Int {
             location >= NSMaxRange(raw.range) ? location + raw.delta : min(location, item.start + (indent as NSString).length)
@@ -267,7 +286,6 @@ extension ListEditing {
     /// `recountLimit + 1` lines around `span`, so the cost does not depend on the length of the list. Above a longer
     /// span as many are read, too: they have the lists that its lines go into.
     private func region(around span: ClosedRange<Int>) -> Region {
-        func belongs(_ l: ListLine) -> Bool { !l.isBlank && (l.kind != nil || l.indentColumns > 0) }
         let middle = span.map { line($0) }
         var count = middle.reduce(0) { $0 + (belongs($1) ? 1 : 0) }
         var above: [ListLine] = [], below: [ListLine] = []
@@ -293,7 +311,7 @@ extension ListEditing {
         rows.reserveCapacity(above.count + middle.count + below.count)
         for l in [above.reversed(), middle, below].joined() {
             let index = rows.count
-            let list = nesting.add(l)
+            let list = nesting.add(l, row: index)
             rows.append(ListRow(line: l, list: list, parent: nesting.parent(of: l), source: index,
                                 place: lines.start(ofLine: first + index) + l.indentLength))
         }
@@ -365,7 +383,9 @@ extension ListEditing {
             let isNested = layout.parents[id] != nil
             let stayed = list.filter { !rows[$0].isMoved }
             // The list this one goes on from: that of the first item that stayed.
-            let own = rows[stayed.first ?? list[0]].list
+            // A shifted list outside of other lists keeps its number, also when a line that was under it is next to it now.
+            let isLed = origin == .levels && !isNested && rows[list[0]].isMoved && places[list[0]] == 0
+            let own = rows[isLed ? list[0] : stayed.first ?? list[0]].list
             // A line that moved to the top of a list has the first number, also when the rest is under it now.
             let isFirstPart = own.map { (!stayed.isEmpty || origin == .lines) && continued.insert($0).inserted } ?? false
 

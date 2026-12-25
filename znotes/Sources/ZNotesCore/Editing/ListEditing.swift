@@ -181,9 +181,10 @@ public struct ListChange: Sendable {
 struct ListRow {
     /// The item a line stood under before the change, when the line reached its text.
     struct Parent {
-        /// The list of that item and the column of its marker.
+        /// The list of that item, the column of its marker and its row.
         var list: Int
         var column: Int
+        var row: Int
     }
 
     var line: ListLine
@@ -197,7 +198,7 @@ struct ListRow {
     var isInserted = false
     /// The change is about this very item: it is new or goes to another place or level.
     var isMoved = false
-    /// The line got another indent: it is read as it stands, and so are the lines it stood above.
+    /// The line got another indent: the lines it stood above are read as they stand.
     var isShifted = false
 }
 
@@ -247,9 +248,10 @@ struct ListNesting {
     }
 
     /// The line does not reach the text around the innermost list. The indent of that list does not tell it: its items may
-    /// be held under a text that they do not reach themselves and that moves them later.
+    /// be held under a text that they do not reach themselves and that moves them later. A line that one of these items
+    /// holds moves with it.
     private func isOutside(_ parent: ListRow.Parent?, column: Int) -> Bool {
-        open.count > 1 && column < content(open.count - 2, parent, column: column)
+        open.count > 1 && column < content(open.count - 2, parent, column: column) && !keeps(open.count - 1, parent, column: column)
     }
 
     /// The list of an item whose marker starts at `column` and whose text starts at `content`.
@@ -269,25 +271,27 @@ struct ListNesting {
     mutating func moveText(to column: Int) { open[open.count - 1].content = column }
 
     /// Takes a line as it is and returns the list it is an item of.
-    mutating func add(_ line: ListLine) -> Int? {
+    mutating func add(_ line: ListLine, row: Int = 0) -> Int? {
         if line.isBlank { blank(); return nil }
         guard line.kind != nil else { _ = plain(column: line.indentColumns); return nil }
-        return item(column: line.indentColumns, content: line.textColumn)
+        return item(column: line.indentColumns, content: line.textColumn, row: row)
     }
 
     /// The item the line just added stands under. A line without a marker has to reach the text of it.
     func parent(of line: ListLine) -> ListRow.Parent? {
         if line.kind != nil {
-            return open.count > 1 ? .init(list: open[open.count - 2].id, column: open[open.count - 2].indent) : nil
+            return open.count > 1 ? Self.parent(open[open.count - 2]) : nil
         }
-        return open.last.flatMap { line.indentColumns >= $0.content ? .init(list: $0.id, column: $0.indent) : nil }
+        return open.last.flatMap { line.indentColumns >= $0.content ? Self.parent($0) : nil }
     }
+
+    private static func parent(_ item: Open) -> ListRow.Parent { .init(list: item.id, column: item.indent, row: item.row) }
 
     /// The same as rows: the item a row stands under, and whether it has to reach the text of that item.
     func rowAbove(_ row: ListRow) -> (row: Int, isHeld: Bool)? {
         if row.line.kind != nil { return open.count > 1 ? (open[open.count - 2].row, true) : nil }
         guard let top = open.last else { return nil }
-        return (top.row, !row.isShifted && keeps(open.count - 1, row.parent, column: row.line.indentColumns))
+        return (top.row, keeps(open.count - 1, row.parent, column: row.line.indentColumns))
     }
 }
 
@@ -321,7 +325,7 @@ struct ListLayout {
                 continue
             }
             if line.kind == nil {
-                let ended = nesting.plain(column: column, parent: rows[i].isShifted ? nil : rows[i].parent)
+                let ended = nesting.plain(column: column, parent: rows[i].parent)
                 if watch(i) {
                     cut.formUnion(ended)
                     if let list = nesting.innermost { cut.insert(list) }
@@ -330,7 +334,7 @@ struct ListLayout {
             } else {
                 lists.append(nesting.item(column: column, content: line.textColumn(at: column, digits: digits[i]), row: i,
                                           oldList: rows[i].isShifted ? nil : rows[i].list,
-                                          parent: rows[i].isShifted ? nil : rows[i].parent))
+                                          parent: rows[i].parent))
             }
             let item = nesting.rowAbove(rows[i])
             above.append(item?.row ?? -1)
@@ -471,7 +475,7 @@ public struct ListEditing {
             if n % 4096 == 0 { try Task.checkCancellation() }
             let old = line(n), i = rows.count
             parsed.append(old)
-            let list = before.add(old)
+            let list = before.add(old, row: i)
             var row = ListRow(line: old, list: list, parent: before.parent(of: old))
             if changed.contains(n) {
                 isTarget[i] = true
