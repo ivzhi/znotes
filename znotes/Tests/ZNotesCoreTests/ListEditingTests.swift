@@ -507,7 +507,11 @@ final class ListTypingTests: XCTestCase {
         let source = NSMutableString()
         var number = 0
         for i in 0..<Int.random(in: 2...6, using: &random) {
-            if i > 0 { source.append(breaks.randomElement(using: &random)!.sequence) }
+            if i > 0 {
+                let ending = breaks.randomElement(using: &random)!
+                // After an empty line, a LF right behind a lone CR would make one CRLF of the two and join the lists.
+                source.append((ending == .lf && source.hasSuffix("\r") ? .cr : ending).sequence)
+            }
             switch Int.random(in: 0..<8, using: &random) {
             case 0: number = 0
             case 1: source.append("w\(i)"); number = 0
