@@ -47,19 +47,23 @@ extension ListEditing {
 
         let region = region(around: item.number...item.number)
         let index = item.number - region.first
-        var added = Row(line: line, source: nil, digits: (br as NSString).length + line.indentLength, isInserted: true, isMoved: true)
+        var added = ListRow(line: line, place: (br as NSString).length + line.indentLength, isInserted: true, isMoved: true)
         added.line.number = (line.number ?? 0) + 1
         added.line.markerLength += String(added.line.number!).utf16.count - line.digits
         var rows = region.rows
         rows.insert(added, at: index + 1)
-        let numbers = region.isLong ? numberOfOne(index + 1, in: rows, of: region) : recount(rows, of: region, .lines)
-        return finish(raw, rows: rows, numbers: numbers, selection: caret)
+        return finish(raw, rows: rows, renumber(rows, of: region, .lines), selection: caret)
     }
 
     /// ⇧Enter: a line without a marker, aligned with the text of the item (FR-27).
     public func softNewline(replacing sel: NSRange, lineEnding: LineEnding) -> ListTyping? {
         guard let item = item(at: sel), sel.location >= item.textStart else { return nil }
-        let start = text.substring(with: NSRange(location: item.start, length: item.textStart - item.start))
+        // Blanks after the marker belong to the indent of the text as far as they are left of the caret.
+        var end = item.textStart
+        if item.line.kind != .checklist, item.line.textColumn > item.line.indentColumns + item.line.markerLength {
+            while end < sel.location, isSpace(end) { end += 1 }
+        }
+        let start = text.substring(with: NSRange(location: item.start, length: end - item.start))
         let body = lineEnding.sequence + String(start.map { $0 == "\t" ? "\t" : " " })
         return ListTyping(edit: TextEdit(sel, body),
                           selection: NSRange(location: sel.location + (body as NSString).length, length: 0))
@@ -75,7 +79,7 @@ extension ListEditing {
             return ListTyping(edit: nil, selection: sel)
         }
         let column = item.line.indentColumns
-        let parent = textColumn(ofLine: region.first + above)
+        let parent = region.rows[above].line.textColumn
         let old = text.substring(with: NSRange(location: item.start, length: item.line.indentLength))
         // One step of the tab when Markdown reads the result as nested (FR-25), otherwise right under the parent's text.
         let step = style.spaceCount.map { column + max(1, $0) } ?? (column / 4 + 1) * 4
@@ -123,8 +127,9 @@ extension ListEditing {
 
     // MARK: Commands on lines
 
-    /// The command together with the new numbers of the lists it touches (FR-30). Nil when no number changes: the plain
-    /// command is enough then.
+    /// The command together with the new numbers and indents of the lists it touches (FR-30). Nil when there are none:
+    /// the plain command is enough then. In a list that is too long to recount only lines that Tab and ⇧Tab shift get
+    /// new numbers.
     public func perform(_ command: ListLineCommand, on sel: NSRange, lineEnding: LineEnding) -> ListTyping? {
         let operations = LineOperations(text: text, lines: lines, lineEnding: lineEnding)
         let span = operations.lineSpan(sel)
@@ -143,16 +148,20 @@ extension ListEditing {
         case .indent(let unit): result = operations.indent(sel, unit: unit)
         case .outdent(let tabWidth): result = operations.outdent(sel, tabWidth: tabWidth)
         }
-        guard touched.count <= Self.recountLimit else { return nil }
+        let origin: NumberOrigin
+        switch command {
+        case .indent, .outdent: origin = .levels
+        case .delete, .moveUp, .moveDown: origin = .lines
+        }
+        guard origin == .levels || touched.count <= Self.recountLimit else { return nil }
         let region = region(around: touched)
-        guard !region.isLong else { return nil }
+        guard origin == .levels || !region.isLong else { return nil }
 
         let first = touched.lowerBound - region.first
         let old = Array(region.rows[first..<first + touched.count])
         let inserted = result.edit.replacement as NSString
         let places = LineIndex(inserted)
-        var new: [Row]
-        var origin = NumberOrigin.lines
+        var new: [ListRow]
         switch command {
         case .delete: new = []
         case .moveUp, .moveDown:
@@ -163,22 +172,22 @@ extension ListEditing {
             for k in moved.indices { moved[k].isMoved = true }
             new = command == .moveUp ? moved + [passed] : [passed] + moved
         case .indent, .outdent:
-            origin = .levels
             new = old
             for k in new.indices {
                 new[k].line = ListLine(text: inserted, range: places.contentRange(ofLine: k))
-                new[k].isMoved = new[k].line.indentColumns != old[k].line.indentColumns
+                new[k].isShifted = new[k].line.indentColumns != old[k].line.indentColumns
+                new[k].isMoved = new[k].isShifted
             }
         }
         for k in new.indices {
             new[k].isInserted = true
-            new[k].digits = places.start(ofLine: k) + new[k].line.indentLength
+            new[k].place = places.start(ofLine: k) + new[k].line.indentLength
         }
         var rows = region.rows
         rows.replaceSubrange(first..<first + touched.count, with: new)
-        let numbers = recount(rows, of: region, origin)
-        guard !numbers.isEmpty else { return nil }
-        return finish(result.edit, rows: rows, numbers: numbers, selection: result.selection)
+        let changes = renumber(rows, of: region, origin)
+        guard !changes.numbers.isEmpty || changes.padding.contains(where: { $0 > 0 }) else { return nil }
+        return finish(result.edit, rows: rows, changes, selection: result.selection)
     }
 
     // MARK: Items
@@ -209,22 +218,6 @@ extension ListEditing {
         return i >= to
     }
 
-    /// The column where Markdown sees the text of an item: after one to four columns of blanks. More of them, or an
-    /// item without text, count as one.
-    private func textColumn(ofLine number: Int) -> Int {
-        let line = line(number)
-        let end = lines.contentEnd(ofLine: number)
-        let mark = line.kind == .numbered ? line.digits + 1 : 1
-        let from = line.indentColumns + mark
-        var column = from
-        var i = lines.start(ofLine: number) + line.indentLength + mark
-        while i < end, isSpace(i), column - from <= 4 {
-            column += text.character(at: i) == 0x09 ? 4 - column % 4 : 1
-            i += 1
-        }
-        return i < end && column - from <= 4 ? column : from + 1
-    }
-
     private func removeMarker(_ item: Item) -> ListTyping? {
         let marker = NSRange(location: item.start + item.line.indentLength, length: item.line.markerLength)
         let region = region(around: item.number...item.number)
@@ -234,9 +227,9 @@ extension ListEditing {
         var rows = region.rows
         let index = item.number - region.first
         rows[index].line = ListLine(text: left as NSString, range: NSRange(location: 0, length: (left as NSString).length))
-        rows[index].digits = item.textStart + rows[index].line.indentLength - item.line.indentLength
+        rows[index].place = item.textStart + rows[index].line.indentLength - item.line.indentLength
         rows[index].isMoved = true
-        return finish(TextEdit(marker, ""), rows: rows, numbers: region.isLong ? [:] : recount(rows, of: region, .items),
+        return finish(TextEdit(marker, ""), rows: rows, region.isLong ? Changes() : renumber(rows, of: region, .items),
                       selection: NSRange(location: marker.location, length: 0))
     }
 
@@ -247,37 +240,23 @@ extension ListEditing {
         var rows = region.rows
         rows[index].line.indentColumns = column
         rows[index].isMoved = true
-        let numbers = region.isLong ? numberOfOne(index, in: rows, of: region) : recount(rows, of: region, .levels)
+        rows[index].isShifted = true
         /// A place in the indent stays there as far as the indent reaches.
         func moved(_ location: Int) -> Int {
             location >= NSMaxRange(raw.range) ? location + raw.delta : min(location, item.start + (indent as NSString).length)
         }
         let from = moved(selection.location)
-        return finish(raw, rows: rows, numbers: numbers,
+        return finish(raw, rows: rows, renumber(rows, of: region, .levels),
                       selection: NSRange(location: from, length: moved(NSMaxRange(selection)) - from))
     }
 
     // MARK: Numbers
 
-    /// A line of the lists around a change.
-    private struct Row {
-        var line: ListLine
-        /// The list the item was in before the change.
-        var list: Int?
-        /// Index of the line in `Region.rows`; nil for a new line.
-        var source: Int?
-        /// Where the number stands: in the old text or, when `isInserted`, in the replacement.
-        var digits: Int
-        var isInserted = false
-        /// The change is about this very item: it is new or goes to another place or level.
-        var isMoved = false
-    }
-
     /// The lines around a change up to the ends of their lists.
     private struct Region {
         /// Number of the first line.
         var first: Int
-        var rows: [Row]
+        var rows: [ListRow]
         /// The list around each list.
         var parents: [Int?]
         /// The lists have more lines than `recountLimit`; `rows` holds only the nearest ones.
@@ -285,14 +264,15 @@ extension ListEditing {
     }
 
     /// A list ends at an empty line and at a line without a marker and without an indent. Reads at most
-    /// `recountLimit + 1` lines around `span`, so the cost does not depend on the length of the list.
+    /// `recountLimit + 1` lines around `span`, so the cost does not depend on the length of the list. Above a longer
+    /// span as many are read, too: they have the lists that its lines go into.
     private func region(around span: ClosedRange<Int>) -> Region {
         func belongs(_ l: ListLine) -> Bool { !l.isBlank && (l.kind != nil || l.indentColumns > 0) }
         let middle = span.map { line($0) }
         var count = middle.reduce(0) { $0 + (belongs($1) ? 1 : 0) }
         var above: [ListLine] = [], below: [ListLine] = []
         var n = span.lowerBound - 1
-        while n >= 0, count <= Self.recountLimit {
+        while n >= 0, count <= Self.recountLimit || (middle.count > Self.recountLimit && above.count < Self.recountLimit) {
             let l = line(n)
             guard belongs(l) else { break }
             above.append(l)
@@ -309,11 +289,13 @@ extension ListEditing {
         }
         let first = span.lowerBound - above.count
         var nesting = ListNesting()
-        var rows: [Row] = []
+        var rows: [ListRow] = []
         rows.reserveCapacity(above.count + middle.count + below.count)
         for l in [above.reversed(), middle, below].joined() {
             let index = rows.count
-            rows.append(Row(line: l, list: nesting.add(l), source: index, digits: lines.start(ofLine: first + index) + l.indentLength))
+            let list = nesting.add(l)
+            rows.append(ListRow(line: l, list: list, parent: nesting.parent(of: l), source: index,
+                                place: lines.start(ofLine: first + index) + l.indentLength))
         }
         return Region(first: first, rows: rows, parents: nesting.parents, isLong: count > Self.recountLimit)
     }
@@ -342,18 +324,6 @@ extension ListEditing {
         return (lists, places)
     }
 
-    /// The numbered rows of every list after the change, in order, and whether the list is inside another one.
-    private func newLists(_ rows: [Row]) -> [(rows: [Int], isNested: Bool)] {
-        var nesting = ListNesting()
-        var lists: [[Int]] = []
-        for (i, row) in rows.enumerated() {
-            guard let list = nesting.add(row.line) else { continue }
-            while lists.count <= list { lists.append([]) }
-            if row.line.kind == .numbered { lists[list].append(i) }
-        }
-        return lists.enumerated().filter { !$1.isEmpty }.map { ($1, nesting.parents[$0] != nil) }
-    }
-
     /// Where a list takes its first number from when it is not the one it had.
     private enum NumberOrigin {
         /// An item lost its marker: what is below it is a list that goes on with its own number.
@@ -364,30 +334,58 @@ extension ListEditing {
         case levels
     }
 
-    /// New numbers by row, only those that change. A list that lost nothing but its end is left as it is.
-    private func recount(_ rows: [Row], of region: Region, _ origin: NumberOrigin) -> [Int: Int] {
-        let (old, places) = oldLists(region)
-        var continued = Set<Int>()
+    /// What a change does to the lines around it, by row: the numbers that change, and the columns to add to the indents.
+    private struct Changes {
         var numbers: [Int: Int] = [:]
-        for (list, isNested) in newLists(rows) {
+        var padding: [Int] = []
+    }
+
+    private func renumber(_ rows: [ListRow], of region: Region, _ origin: NumberOrigin) -> Changes {
+        let (old, places) = oldLists(region)
+        if region.isLong { return Changes(numbers: numbersOfMoved(rows, old)) }
+        // Only a cancelled task throws, and typing is not one.
+        guard let solved = try? ListLayout.solve(rows, digits: rows.map(\.line.digits), count: {
+            recount(rows, $0, old, places, origin)
+        }) else { return Changes() }
+        return Changes(numbers: solved.numbers, padding: solved.padding)
+    }
+
+    /// New numbers by row, only those that change. A list that lost nothing but its end is left as it is.
+    private func recount(_ rows: [ListRow], _ layout: ListLayout, _ old: [Int: OldList], _ places: [Int],
+                         _ origin: NumberOrigin) -> [Int: Int] {
+        var lists = [[Int]](repeating: [], count: layout.parents.count)
+        for (i, list) in layout.lists.enumerated() {
+            if let list, rows[i].line.kind == .numbered { lists[list].append(i) }
+        }
+        var continued = Set<Int>()
+        /// The old list that each new one goes on from.
+        var owns: [Int: Int] = [:]
+        var numbers: [Int: Int] = [:]
+        for (id, list) in lists.enumerated() where !list.isEmpty {
+            let isNested = layout.parents[id] != nil
             let stayed = list.filter { !rows[$0].isMoved }
             // The list this one goes on from: that of the first item that stayed.
             let own = rows[stayed.first ?? list[0]].list
-            let isFirstPart = own.map { !stayed.isEmpty && continued.insert($0).inserted } ?? false
+            // A line that moved to the top of a list has the first number, also when the rest is under it now.
+            let isFirstPart = own.map { (!stayed.isEmpty || origin == .lines) && continued.insert($0).inserted } ?? false
 
             // The same items in the same order?
             let from = rows[list[0]].source.map { places[$0] } ?? 0
             let isWhole = own != nil && list.enumerated().allSatisfy { k, i in
                 rows[i].list == own && rows[i].source.map { places[$0] == from + k } ?? false
             }
-            let isCutOff = !stayed.isEmpty && (origin == .items || (origin == .lines && !isFirstPart))
+            // A shorter number above let the items in: they were next to the item that they are under now.
+            let isDeeper = own != nil && layout.parents[id].map { owns[$0] == own } ?? false
+            owns[id] = own
+            let isCutOff = !stayed.isEmpty && !isDeeper && (origin == .items || (origin == .lines && !isFirstPart))
             // Items that all went under another item are a new level, even with the numbers of a whole list.
-            let isNewLevel = origin == .levels && stayed.isEmpty && isNested
+            let isNewLevel = isDeeper || (origin == .levels && stayed.isEmpty && isNested)
             if isWhole, !isNewLevel, from == 0 || isCutOff { continue }
 
             let ownNumber = rows[stayed.first ?? list[0]].line.number ?? 1
             var next: Int
             switch origin {
+            case _ where isDeeper: next = 1
             case .items: next = ownNumber
             case .lines: next = isFirstPart ? old[own!]?.first ?? 1 : ownNumber
             case .levels: next = isFirstPart ? old[own!]?.first ?? 1 : 1
@@ -403,28 +401,47 @@ extension ListEditing {
         return numbers
     }
 
-    /// In a list too long to recount: the number after the previous item of the level, or 1.
-    private func numberOfOne(_ index: Int, in rows: [Row], of region: Region) -> [Int: Int] {
-        guard rows[index].line.kind == .numbered, let list = newLists(rows).first(where: { $0.rows.contains(index) })?.rows else { return [:] }
-        guard let place = list.firstIndex(of: index), place > 0 else { return [index: 1] }
-        let previous = rows[list[place - 1]]
-        let repeats = previous.list.flatMap { oldLists(region).lists[$0]?.repeats } ?? false
-        return [index: (previous.line.number ?? 0) + (repeats ? 0 : 1)]
+    /// In a list too long to recount only the new and the shifted items get numbers: the one after the previous item of
+    /// their level, or 1 (FR-29). Other lines keep their numbers and indents.
+    private func numbersOfMoved(_ rows: [ListRow], _ old: [Int: OldList]) -> [Int: Int] {
+        var nesting = ListNesting()
+        /// The last numbered item of each list: the list it was in and its number.
+        var last: [Int: (list: Int?, number: Int)] = [:]
+        var numbers: [Int: Int] = [:]
+        for (i, row) in rows.enumerated() {
+            guard row.line.kind == .numbered, var number = row.line.number else { _ = nesting.add(row.line); continue }
+            var line = row.line
+            let list = nesting.item(column: line.indentColumns, content: line.textColumn)
+            if row.isMoved {
+                if let previous = last[list] {
+                    let repeats = previous.list.flatMap { old[$0]?.repeats } ?? false
+                    number = previous.number + (repeats ? 0 : 1)
+                } else if nesting.parents[list] != nil {
+                    number = 1
+                }
+                if number != line.number {
+                    numbers[i] = number
+                    line.markerLength += String(number).utf16.count - line.digits
+                    nesting.moveText(to: line.textColumn)
+                }
+            }
+            last[list] = (row.list, number)
+        }
+        return numbers
     }
 
-    /// Puts the numbers into the change, so that one replacement does it all, and moves the selection with them.
-    private func finish(_ raw: TextEdit, rows: [Row], numbers: [Int: Int], selection: NSRange) -> ListTyping {
+    /// Puts the numbers and the indents into the change, so that one replacement does it all, and moves the selection
+    /// with them.
+    private func finish(_ raw: TextEdit, rows: [ListRow], _ changes: Changes, selection: NSRange) -> ListTyping {
         var before: [TextEdit] = [], inside: [TextEdit] = [], after: [TextEdit] = []
         /// The same edits in the text that `raw` leaves, for the selection.
         var placed: [TextEdit] = []
-        for i in numbers.keys.sorted() {
-            let row = rows[i]
-            let edit = TextEdit(NSRange(location: row.digits, length: row.line.digits), String(numbers[i]!))
+        func add(_ edit: TextEdit, _ row: ListRow) {
             var place = edit
             if row.isInserted {
                 inside.append(edit)
                 place.range.location += raw.range.location
-            } else if row.digits < raw.range.location {
+            } else if row.place < raw.range.location {
                 before.append(edit)
             } else {
                 after.append(edit)
@@ -432,16 +449,27 @@ extension ListEditing {
             }
             placed.append(place)
         }
+        for (i, row) in rows.enumerated() {
+            // Blanks go to the end of the indent, right before the marker or the text.
+            if !changes.padding.isEmpty, changes.padding[i] > 0 {
+                add(TextEdit(NSRange(location: row.place, length: 0), .spaces(changes.padding[i])), row)
+            }
+            if let number = changes.numbers[i] {
+                add(TextEdit(NSRange(location: row.place, length: row.line.digits), String(number)), row)
+            }
+        }
         var main = raw
         if !inside.isEmpty {
             let s = NSMutableString(string: raw.replacement)
-            inside.apply(to: s)
+            // From the end: blanks and a number may be at one place, the blanks first.
+            for edit in inside.reversed() { s.replaceCharacters(in: edit.range, with: edit.replacement) }
             main.replacement = s as String
         }
         func moved(_ location: Int) -> Int {
             var shift = 0
             for e in placed {
-                guard e.range.location < location else { break }
+                // A place before the marker stays before it, after the new blanks.
+                guard e.range.location < location || (e.range.length == 0 && e.range.location == location) else { break }
                 if NSMaxRange(e.range) > location { return min(location, e.range.location + e.replacement.utf16.count) + shift }
                 shift += e.delta
             }
@@ -452,9 +480,4 @@ extension ListEditing {
         let edit = (try? combine(before + [main] + after)) ?? nil
         return ListTyping(edit: edit, selection: NSRange(location: start, length: moved(NSMaxRange(selection)) - start))
     }
-}
-
-private extension ListLine {
-    /// Characters of the number: the marker without the delimiter and the space.
-    var digits: Int { kind == .numbered ? markerLength - 2 : 0 }
 }

@@ -25,9 +25,51 @@ public struct ListLine: Equatable, Sendable {
     public var delimiter = "."
     public var isDone = false
 
-    /// Columns from the indent to the text of the item: a nested item starts at least there. The text of a checklist
-    /// item starts right after "- ".
-    var contentWidth: Int { kind == .numbered ? markerLength : 2 }
+    /// The blanks between the marker and the text.
+    var gap = Gap()
+
+    /// Characters of the number: the marker without the delimiter and the space.
+    var digits: Int { kind == .numbered ? markerLength - 2 : 0 }
+
+    /// The column where Markdown sees the text of the item: a nested item starts at least there. `column` is where the
+    /// marker starts, `digits` the length of the number. The text of a checklist item starts right after "- ".
+    func textColumn(at column: Int, digits: Int) -> Int { gap.textColumn(after: column + (kind == .numbered ? digits + 1 : 1)) }
+
+    /// Where the text starts in the line as it is.
+    var textColumn: Int { textColumn(at: indentColumns, digits: digits) }
+
+    /// Up to five blanks after a marker, packed: a tab is as wide as its place makes it, so the width depends on the
+    /// column. More blanks than that never matter.
+    struct Gap: Equatable, Sendable {
+        private(set) var count = 0
+        private var tabs: UInt8 = 0
+        /// Something follows the blanks.
+        private(set) var hasText = false
+
+        init() {}
+
+        /// The blanks from `start`; `spaces` of a new marker come before them.
+        init(_ text: NSString, from start: Int, to end: Int, spaces: Int = 0) {
+            count = spaces
+            var i = start
+            while i < end, count < 5 {
+                let c = text.character(at: i)
+                guard c == 0x20 || c == 0x09 else { break }
+                if c == 0x09 { tabs |= 1 << UInt8(count) }
+                count += 1
+                i += 1
+            }
+            hasText = i < end
+        }
+
+        /// The text starts after one to four columns of blanks. More of them, or no text, count as one.
+        func textColumn(after from: Int) -> Int {
+            guard hasText else { return from + 1 }
+            var column = from
+            for k in 0..<count { column += tabs & (1 << UInt8(k)) == 0 ? 1 : 4 - column % 4 }
+            return column - from <= 4 ? column : from + 1
+        }
+    }
 
     public init(text: NSString, range: NSRange) {
         let start = range.location, end = NSMaxRange(range)
@@ -53,6 +95,7 @@ public struct ListLine: Equatable, Sendable {
                 kind = .bulleted
                 markerLength = 2
             }
+            gap = Gap(text, from: i + 1, to: end)
             return
         }
         var j = i
@@ -66,6 +109,7 @@ public struct ListLine: Equatable, Sendable {
         number = value
         delimiter = at(j) == 0x2E ? "." : ")"
         markerLength = j + 2 - i
+        gap = Gap(text, from: j + 1, to: end)
     }
 
     /// `* * *` and `- - -` are rules, not items.
@@ -85,7 +129,7 @@ public struct ListLine: Equatable, Sendable {
 public struct ListChange: Sendable {
     /// The single replacement to apply; nil when nothing changes.
     public let edit: TextEdit?
-    /// The changed markers, one per line at most, in order. All ranges refer to the old text.
+    /// The changed markers and the blanks put before them, in order. All ranges refer to the old text.
     public let markers: [TextEdit]
 
     /// `shifts[k]` is the total length change of the first k markers.
@@ -133,13 +177,41 @@ public struct ListChange: Sendable {
     }
 }
 
+/// A line of the lists around a change, as it is after the change.
+struct ListRow {
+    /// The item a line stood under before the change, when the line reached its text.
+    struct Parent {
+        /// The list of that item and the column of its marker.
+        var list: Int
+        var column: Int
+    }
+
+    var line: ListLine
+    /// The list the item was in before the change.
+    var list: Int?
+    var parent: Parent?
+    /// Index of the line before the change; nil for a new line.
+    var source: Int?
+    /// Where the indent ends: in the old text or, when `isInserted`, in the replacement.
+    var place = 0
+    var isInserted = false
+    /// The change is about this very item: it is new or goes to another place or level.
+    var isMoved = false
+    /// The line got another indent: it is read as it stands, and so are the lines it stood above.
+    var isShifted = false
+}
+
 /// Follows the nesting of list items line by line, from the top of a list down. Every nesting level under one parent
 /// is a list of its own and gets its own id: 0, 1, 2…
 struct ListNesting {
     private struct Open {
         var id: Int
+        /// The last item of the list: the column of its marker and of its text, and its row.
         var indent: Int
         var content: Int
+        var row: Int
+        /// The list this item was in before the change; nil when it got another indent.
+        var oldList: Int?
     }
 
     /// The open lists, outermost first.
@@ -153,36 +225,158 @@ struct ListNesting {
     mutating func blank() { open.removeAll(keepingCapacity: true) }
 
     /// A line without a marker ends the lists at its indent and deeper. Returns their ids.
-    mutating func plain(column: Int) -> [Int] {
+    mutating func plain(column: Int, parent: ListRow.Parent? = nil) -> [Int] {
         var ended: [Int] = []
-        while let top = open.last, top.indent >= column {
+        while let top = open.last, top.indent >= column || isOutside(parent, column: column) {
             ended.append(top.id)
             open.removeLast()
         }
         return ended
     }
 
-    /// The list of an item whose marker starts at `column` and whose text starts `width` columns later.
-    mutating func item(column: Int, width: Int) -> Int {
-        while open.count > 1, column < open[open.count - 1].indent, column < open[open.count - 2].content {
-            open.removeLast()
-        }
-        if let top = open.last, column < top.content {
-            open[open.count - 1].indent = column
-            open[open.count - 1].content = column + width
+    /// Does the line stay under the last item of the open list `k`, although it may not reach the text of it any more?
+    /// So it does when it stood under an item of that list or under one in the same column.
+    private func keeps(_ k: Int, _ parent: ListRow.Parent?, column: Int) -> Bool {
+        guard let parent, column > open[k].indent else { return false }
+        return open[k].oldList == parent.list || open[k].indent == parent.column
+    }
+
+    /// Where the text of the last item of the open list `k` starts for a line at `column`.
+    private func content(_ k: Int, _ parent: ListRow.Parent?, column: Int) -> Int {
+        keeps(k, parent, column: column) ? min(open[k].content, column) : open[k].content
+    }
+
+    /// The line does not reach the text around the innermost list. The indent of that list does not tell it: its items may
+    /// be held under a text that they do not reach themselves and that moves them later.
+    private func isOutside(_ parent: ListRow.Parent?, column: Int) -> Bool {
+        open.count > 1 && column < content(open.count - 2, parent, column: column)
+    }
+
+    /// The list of an item whose marker starts at `column` and whose text starts at `content`.
+    mutating func item(column: Int, content end: Int, row: Int = 0, oldList: Int? = nil, parent: ListRow.Parent? = nil) -> Int {
+        while isOutside(parent, column: column) { open.removeLast() }
+        if let top = open.last, column < content(open.count - 1, parent, column: column) {
+            open[open.count - 1] = Open(id: top.id, indent: column, content: end, row: row, oldList: oldList)
             return top.id
         }
         let id = parents.count
         parents.append(innermost)
-        open.append(Open(id: id, indent: column, content: column + width))
+        open.append(Open(id: id, indent: column, content: end, row: row, oldList: oldList))
         return id
     }
+
+    /// The text of the item just added starts at another column: its number has another length now.
+    mutating func moveText(to column: Int) { open[open.count - 1].content = column }
 
     /// Takes a line as it is and returns the list it is an item of.
     mutating func add(_ line: ListLine) -> Int? {
         if line.isBlank { blank(); return nil }
         guard line.kind != nil else { _ = plain(column: line.indentColumns); return nil }
-        return item(column: line.indentColumns, width: line.contentWidth)
+        return item(column: line.indentColumns, content: line.textColumn)
+    }
+
+    /// The item the line just added stands under. A line without a marker has to reach the text of it.
+    func parent(of line: ListLine) -> ListRow.Parent? {
+        if line.kind != nil {
+            return open.count > 1 ? .init(list: open[open.count - 2].id, column: open[open.count - 2].indent) : nil
+        }
+        return open.last.flatMap { line.indentColumns >= $0.content ? .init(list: $0.id, column: $0.indent) : nil }
+    }
+
+    /// The same as rows: the item a row stands under, and whether it has to reach the text of that item.
+    func rowAbove(_ row: ListRow) -> (row: Int, isHeld: Bool)? {
+        if row.line.kind != nil { return open.count > 1 ? (open[open.count - 2].row, true) : nil }
+        guard let top = open.last else { return nil }
+        return (top.row, !row.isShifted && keeps(open.count - 1, row.parent, column: row.line.indentColumns))
+    }
+}
+
+/// The lists that the rows make after a change. A line that stood under an item stays under it, or under the one that
+/// is above it now; when the marker of that item is too wide for it, `padding` moves the line to the right.
+struct ListLayout {
+    /// The list of every row; nil for a row without a marker.
+    private(set) var lists: [Int?] = []
+    /// The list around each list.
+    private(set) var parents: [Int?] = []
+    /// The row of the item each row stands under, or -1.
+    private var above: [Int] = []
+    /// The lists that a watched row without a marker ends or is in.
+    private(set) var cut = Set<Int>()
+    /// By row: the leftmost column among the lines that have to reach the text of the item.
+    private var leftmost: [Int] = []
+
+    /// `digits` are the lengths of the numbers. Throws only when the task is cancelled.
+    init(_ rows: [ListRow], digits: [Int], watch: (Int) -> Bool = { _ in false }) throws {
+        lists.reserveCapacity(rows.count)
+        above.reserveCapacity(rows.count)
+        leftmost = [Int](repeating: .max, count: rows.count)
+        var nesting = ListNesting()
+        for i in rows.indices {
+            if i % 4096 == 0 { try Task.checkCancellation() }
+            let line = rows[i].line, column = line.indentColumns
+            if line.isBlank {
+                nesting.blank()
+                lists.append(nil)
+                above.append(-1)
+                continue
+            }
+            if line.kind == nil {
+                let ended = nesting.plain(column: column, parent: rows[i].isShifted ? nil : rows[i].parent)
+                if watch(i) {
+                    cut.formUnion(ended)
+                    if let list = nesting.innermost { cut.insert(list) }
+                }
+                lists.append(nil)
+            } else {
+                lists.append(nesting.item(column: column, content: line.textColumn(at: column, digits: digits[i]), row: i,
+                                          oldList: rows[i].isShifted ? nil : rows[i].list,
+                                          parent: rows[i].isShifted ? nil : rows[i].parent))
+            }
+            let item = nesting.rowAbove(rows[i])
+            above.append(item?.row ?? -1)
+            if let item, item.isHeld { leftmost[item.row] = min(leftmost[item.row], column) }
+        }
+        parents = nesting.parents
+    }
+
+    /// How many columns every row goes to the right, so that no line drops out of the item it stands under: all lines of
+    /// an item move together, by what is missing (and by what the items around it move).
+    func padding(_ rows: [ListRow], digits: [Int]) -> [Int] {
+        var padding = [Int](repeating: 0, count: rows.count)
+        /// What is missing under the item of each row.
+        var missing = padding
+        for i in rows.indices {
+            if above[i] >= 0 { padding[i] = padding[above[i]] + missing[above[i]] }
+            guard leftmost[i] != .max else { continue }
+            let text = rows[i].line.textColumn(at: rows[i].line.indentColumns + padding[i], digits: digits[i])
+            missing[i] = max(0, text - leftmost[i] - padding[i])
+        }
+        return padding
+    }
+
+    /// Numbers may change the nesting (a shorter marker lets a line in) and the nesting the numbers, so both are
+    /// repeated until the lengths of the numbers stay. `count` returns the numbers that change, by row.
+    static func solve(_ rows: [ListRow], digits start: [Int], watch: (Int) -> Bool = { _ in false },
+                      count: (ListLayout) -> [Int: Int]) throws -> (numbers: [Int: Int], padding: [Int]) {
+        var digits = start
+        var layout = try ListLayout(rows, digits: digits, watch: watch)
+        var numbers = count(layout)
+        // Two or three rounds in practice; the limit is for a text where they would go on for ever.
+        for _ in 0..<10 {
+            var new = start
+            for (i, number) in numbers { new[i] = decimalLength(number) }
+            if new == digits { break }
+            digits = new
+            layout = try ListLayout(rows, digits: digits, watch: watch)
+            numbers = count(layout)
+        }
+        return (numbers, layout.padding(rows, digits: digits))
+    }
+
+    private static func decimalLength(_ number: Int) -> Int {
+        var n = number, length = 1
+        while n >= 10 { n /= 10; length += 1 }
+        return length
     }
 }
 
@@ -204,7 +398,11 @@ public struct ListEditing {
     public func extent(of command: ListCommand, targets: [Int]) -> ClosedRange<Int> {
         let first = targets.min() ?? 0, last = targets.max() ?? 0
         guard case .toggle(let kind) = command else { return first...last }
-        var numbered = kind == .numbered || targets.contains { line($0).kind == .numbered }
+        // With more than one blank after it a marker of the same width may move the text, and the lines under it.
+        var numbered = kind == .numbered || targets.contains {
+            let l = line($0)
+            return l.kind == .numbered || (l.kind != nil && hasBlank(afterMarkerOf: l, line: $0))
+        }
         func belongs(_ n: Int) -> Bool {
             let l = line(n)
             if l.isBlank || (l.kind == nil && l.indentColumns == 0) { return false }
@@ -215,6 +413,11 @@ public struct ListEditing {
         while lo > 0, belongs(lo - 1) { lo -= 1 }
         while hi + 1 < lines.lineCount, belongs(hi + 1) { hi += 1 }
         return numbered ? lo...hi : first...last
+    }
+
+    private func hasBlank(afterMarkerOf l: ListLine, line n: Int) -> Bool {
+        let i = lines.start(ofLine: n) + l.indentLength + l.markerLength
+        return i < lines.contentEnd(ofLine: n) && [0x20, 0x09].contains(text.character(at: i))
     }
 
     /// Applies `command` to the lines `targets` (ascending, without repeats). Throws only when the task is cancelled.
@@ -242,8 +445,8 @@ public struct ListEditing {
     private struct Level {
         /// The command changed a line of this list: its numbers are recounted.
         var touched = false
-        /// Numbered items: line, the number it had, if it was numbered, and the list it was in.
-        var numbered: [(line: Int, old: Int?, list: Int?)] = []
+        /// Numbered items: row, the number it had, if it was numbered, and the list it was in.
+        var numbered: [(row: Int, old: Int?, list: Int?)] = []
     }
 
     private func toggle(_ kind: ListKind, targets: [Int]) throws -> [TextEdit] {
@@ -254,70 +457,83 @@ public struct ListEditing {
         let remove = !filled.isEmpty && filled.allSatisfy { line($0).kind == kind }
 
         let span = extent(of: .toggle(kind), targets: targets)
+        /// The lines before the command, and after it with the new kinds.
         var parsed: [ListLine] = []
+        var rows: [ListRow] = []
         parsed.reserveCapacity(span.count)
-        /// New markers of the lines; a line without an entry keeps its own.
+        rows.reserveCapacity(span.count)
+        /// New markers by row; a row without an entry keeps its own.
         var marker: [Int: String] = [:]
-        var levels: [Level] = []
-        /// Lists after the command (ids are indices into `levels`) and before it.
-        var nesting = ListNesting(), before = ListNesting()
+        var before = ListNesting()
+        var isTarget = [Bool](repeating: false, count: span.count)
 
         for n in span {
             if n % 4096 == 0 { try Task.checkCancellation() }
-            let old = line(n)
+            let old = line(n), i = rows.count
             parsed.append(old)
-            let oldList = before.add(old)
-            let target = changed.contains(n)
-            var new = old.kind
-            if target {
-                new = remove ? nil : kind
+            let list = before.add(old)
+            var row = ListRow(line: old, list: list, parent: before.parent(of: old))
+            if changed.contains(n) {
+                isTarget[i] = true
+                row.line.isBlank = false
                 if remove {
-                    marker[n] = ""
+                    marker[i] = ""
+                    row.line.kind = nil
                 } else if old.kind != kind {
                     switch kind {
-                    case .checklist: marker[n] = "- [ ] "
-                    case .bulleted: marker[n] = "- "
-                    case .numbered: marker[n] = "1. "
+                    case .checklist: marker[i] = "- [ ] "
+                    case .bulleted: marker[i] = "- "
+                    case .numbered: marker[i] = "1. "
                     }
+                    row.line.kind = kind
+                    row.line.markerLength = marker[i]!.utf16.count
+                    row.line.gap = kind == .checklist ? ListLine.Gap("[", from: 0, to: 1, spaces: 1)
+                        : ListLine.Gap(text, from: lines.start(ofLine: n) + old.indentLength + old.markerLength,
+                                       to: lines.contentEnd(ofLine: n), spaces: 1)
                 }
             }
-            if old.isBlank && !target { nesting.blank(); continue }
-            let column = old.indentColumns
-            guard let newKind = new else {
-                // A line without a marker ends the lists at its indent and deeper.
-                let ended = nesting.plain(column: column)
-                if target {
-                    for level in ended { levels[level].touched = true }
-                    if let level = nesting.innermost { levels[level].touched = true }
-                }
-                continue
-            }
-            // Nesting follows the text as it was: the narrower of the old and the new marker.
-            var width = newKind == .numbered ? 3 : 2
-            if old.kind != nil { width = old.kind == newKind ? old.contentWidth : min(width, old.contentWidth) }
-            let level = nesting.item(column: column, width: width)
-            if level == levels.count { levels.append(Level()) }
-            if target { levels[level].touched = true }
-            if newKind == .numbered { levels[level].numbered.append((n, old.number, oldList)) }
+            rows.append(row)
         }
 
-        for level in levels where level.touched && !level.numbered.isEmpty {
-            let had = level.numbered.filter { $0.old != nil }
-            // "1. 1. 1." stays as it is (FR-31), but only when it was one list: several lists that start with 1 and
-            // are joined now are counted.
-            let same = had.count >= 2 && had.allSatisfy { $0.old == had[0].old && $0.list == had[0].list }
-            var next = same ? had[0].old! : level.numbered[0].old ?? 1
-            for item in level.numbered {
-                let old = parsed[item.line - span.lowerBound]
-                marker[item.line] = "\(next)\(old.kind == .numbered ? old.delimiter : ".") "
-                if !same { next += 1 }
+        // A line that lost its marker ends the lists at its indent and deeper: they are recounted, too.
+        let solved = try ListLayout.solve(rows, digits: rows.map(\.line.digits), watch: { isTarget[$0] }, count: { layout in
+            var levels = [Level](repeating: Level(), count: layout.parents.count)
+            for list in layout.cut { levels[list].touched = true }
+            for (i, list) in layout.lists.enumerated() {
+                guard let list else { continue }
+                if isTarget[i] { levels[list].touched = true }
+                if rows[i].line.kind == .numbered { levels[list].numbered.append((i, parsed[i].number, rows[i].list)) }
             }
-        }
+            var numbers: [Int: Int] = [:]
+            for level in levels where level.touched && !level.numbered.isEmpty {
+                let had = level.numbered.filter { $0.old != nil }
+                // "1. 1. 1." stays as it is (FR-31), but only when it was one list: several lists that start with 1 and
+                // are joined now are counted.
+                let same = had.count >= 2 && had.allSatisfy { $0.old == had[0].old && $0.list == had[0].list }
+                var next = same ? had[0].old! : level.numbered[0].old ?? 1
+                for item in level.numbered {
+                    numbers[item.row] = next
+                    if !same { next += 1 }
+                }
+            }
+            return numbers
+        })
+        for (i, number) in solved.numbers { marker[i] = "\(number)\(parsed[i].kind == .numbered ? parsed[i].delimiter : ".") " }
 
         var edits: [TextEdit] = []
-        for n in marker.keys.sorted() {
-            let old = parsed[n - span.lowerBound], new = marker[n]!
-            let range = NSRange(location: lines.start(ofLine: n) + old.indentLength, length: old.markerLength)
+        for (i, old) in parsed.enumerated() {
+            let padding = solved.padding[i], new = marker[i]
+            guard padding > 0 || new != nil else { continue }
+            var range = NSRange(location: lines.start(ofLine: span.lowerBound + i) + old.indentLength, length: 0)
+            let blanks = String(repeating: " ", count: padding)
+            guard let new else { edits.append(TextEdit(range, blanks)); continue }
+            if old.markerLength == 0 {
+                if padding > 0 || !new.isEmpty { edits.append(TextEdit(range, blanks + new)) }
+                continue
+            }
+            // Apart from the marker: a caret before the marker stays before it.
+            if padding > 0 { edits.append(TextEdit(range, blanks)) }
+            range.length = old.markerLength
             if new != text.substring(with: range) { edits.append(TextEdit(range, new)) }
         }
         return edits
