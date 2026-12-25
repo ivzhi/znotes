@@ -9,7 +9,7 @@ use crate::parse::{options, SourceMap};
 use comrak::nodes::{AstNode, NodeValue, TableAlignment};
 use comrak::{parse_document, Arena};
 use core::ops::Range;
-use znotes_plugin::{utf16_len, Edit, Range16};
+use znotes_plugin::{utf16_len, Edit, Range16, TextIndex};
 
 /// A larger table stays as it is in the source.
 const MOST_CELLS: usize = 2_000;
@@ -40,6 +40,7 @@ pub struct Cell {
 /// A table that can be shown as a grid.
 #[derive(Debug)]
 pub struct Table<'a> {
+    document: &'a str,
     pub align: Vec<TableAlignment>,
     /// The header is the first. Every row has a cell for every column.
     pub rows: Vec<Vec<Cell>>,
@@ -47,6 +48,10 @@ pub struct Table<'a> {
     lines: Vec<Line<'a>>,
     /// There is text right above and right below.
     tight: bool,
+    /// The line break right above is CR.
+    cr_above: bool,
+    /// LF is right below: after a CR it would be a part of one CRLF.
+    lf_below: bool,
 }
 
 #[derive(Debug)]
@@ -132,7 +137,11 @@ pub fn insert(text: &str, selection: &[Range16], columns: usize, rows: usize) ->
     let at = map.index.to_utf16(at);
     let selection = match selected.is_empty() {
         true => Range16::new(start + 2, 0),
-        false => Range16::new(selected.start, selected.end().min(at) - selected.start),
+        false => {
+            // The selection may start inside of CRLF, after the place of the table.
+            let start = selected.start.min(at);
+            Range16::new(start, selected.end().min(at) - start)
+        }
     };
     Some(Change { edits: vec![Edit::new(Range16::new(at, 0), new)], selection: vec![selection] })
 }
@@ -173,7 +182,18 @@ impl<'a> Table<'a> {
             line.is_some_and(|l| !l.trim().is_empty())
         };
         let tight = first > 0 && filled(first - 1) && filled(last);
-        (rows.len() == table.num_rows).then(|| Table { align: table.alignments.clone(), rows, lines, tight })
+        let cr_above = text[..map.lines[first]].ends_with('\r');
+        let lf_below = map.lines.get(last).is_some_and(|l| text[*l..].starts_with('\n'));
+        let align = table.alignments.clone();
+        (rows.len() == table.num_rows).then_some(Table {
+            document: text,
+            align,
+            rows,
+            lines,
+            tight,
+            cr_above,
+            lf_below,
+        })
     }
 
     /// The row and the column of a position. Missing cells are all in one place: it is the first of them.
@@ -202,7 +222,7 @@ impl<'a> Table<'a> {
             Action::DeleteRow => Some(self.delete_row(row, column)),
             Action::ColumnLeft => Some(self.add_column(row, column)),
             Action::ColumnRight => Some(self.add_column(row, column + 1)),
-            Action::DeleteColumn if self.align.len() > 1 => Some(self.delete_column(row, column)),
+            Action::DeleteColumn if self.align.len() > 1 => self.delete_column(row, column),
             Action::DeleteColumn | Action::DeleteTable => Some(self.delete()),
             Action::Align(to) => self.set_align(column, to, selection),
         }
@@ -223,9 +243,12 @@ impl<'a> Table<'a> {
 
     fn delete_row(&self, row: usize, column: usize) -> Change {
         let (i, line) = (row + 1, &self.lines[row + 1]);
-        let mut patches = vec![(i, 0..line.text.len() + line.eol.len(), String::new())];
+        let before = &self.lines[i - 1];
+        // The last LF stays where the one below would become a part of the line break above.
+        let joined = before.eol == "\r" && self.lf_below && i + 1 == self.lines.len();
+        let end = line.text.len() + line.eol.len() - usize::from(joined);
+        let mut patches = vec![(i, 0..end, String::new())];
         if line.eol.is_empty() {
-            let before = &self.lines[i - 1];
             let end = before.text.len();
             patches.insert(0, (i - 1, end..end + before.eol.len(), String::new()));
         }
@@ -254,7 +277,8 @@ impl<'a> Table<'a> {
         self.finish(patches, row, at)
     }
 
-    fn delete_column(&self, row: usize, column: usize) -> Change {
+    /// `None`: the rest would not be a table. For example, a header of dashes makes a header of the text above.
+    fn delete_column(&self, row: usize, column: usize) -> Option<Change> {
         let left = self.align.len() - 1;
         let patches = self.rewrite(|i, line| {
             if column < line.cells.len() {
@@ -268,7 +292,16 @@ impl<'a> Table<'a> {
             line.fix(i, left);
             true
         });
-        self.finish(patches, row, column.min(left - 1))
+        let change = self.finish(patches, row, column.min(left - 1));
+        let index = TextIndex::new(self.document);
+        let mut whole = self.document.to_string();
+        for e in change.edits.iter().rev() {
+            whole.replace_range(index.to_utf8(e.range.start)..index.to_utf8(e.range.end()), &e.text);
+        }
+        let same = |t: &Table| {
+            t.lines[0].start == self.lines[0].start && t.align.len() == left && t.rows.len() == self.rows.len()
+        };
+        tables(&whole).iter().any(same).then_some(change)
     }
 
     /// The width of the cell stays the same when it can.
@@ -304,9 +337,14 @@ impl<'a> Table<'a> {
     fn delete(&self) -> Change {
         let (first, last) = (&self.lines[0], &self.lines[self.lines.len() - 1]);
         // An empty line stays where the text above would become one block with the text below.
-        let end = last.start + utf16_len(last.text) + if self.tight { 0 } else { utf16_len(last.eol) };
-        let edit = Edit::new(Range16::new(first.start, end - first.start), "");
-        Change { edits: vec![edit], selection: vec![Range16::new(first.start, 0)] }
+        let mut end = last.start + utf16_len(last.text) + if self.tight { 0 } else { utf16_len(last.eol) };
+        // CR above and LF below would become one line break: one more LF, and the cursor goes after the first.
+        let below = if self.tight { last.eol == "\n" } else { self.lf_below };
+        let joined = self.cr_above && below;
+        let new = if joined && self.tight { "\n" } else { "" };
+        end -= u32::from(joined && !self.tight);
+        let edit = Edit::new(Range16::new(first.start, end - first.start), new);
+        Change { edits: vec![edit], selection: vec![Range16::new(first.start + u32::from(joined), 0)] }
     }
 
     /// `change` gets the number of a line and returns whether it has changed it.
@@ -727,6 +765,38 @@ mod tests {
         check(DeleteTable, "б\n|a¦|\n|-|\n---\n", "б\n¦\n---\n");
     }
 
+    /// CR above and LF below do not become one CRLF.
+    #[test]
+    fn delete_between_different_line_breaks() {
+        let row = |text: &str| act(DeleteRow, text);
+        assert_eq!(row("a|b\n-|-\n1|2\r3¦|4\n\ntext\n"), Some("a|b\n-|-\n¦1|2\r\n\ntext\n".into()));
+        assert_eq!(row("a|b\n-|-\n1|2\r3¦|4\r\n\ntext\n"), Some("a|b\n-|-\n¦1|2\r\n\ntext\n".into()));
+        assert_eq!(row("a|b\n-|-\r3¦|4\n\ntext\n"), Some("¦a|b\n-|-\r\n\ntext\n".into()));
+        // Not the last row, and nothing to join.
+        assert_eq!(row("a|b\n-|-\r1¦|2\n3|4\n\nв"), Some("a|b\n-|-\r¦3|4\n\nв".into()));
+        assert_eq!(row("a|b\n-|-\r1¦|2\n\rв"), Some("¦a|b\n-|-\r\rв".into()));
+
+        let table = |text: &str| act(DeleteTable, text);
+        assert_eq!(table("б\r|a¦|\n|-|\n\nв"), Some("б\r\n¦\nв".into()));
+        assert_eq!(table("б\r|a¦|\n|-|\r\n\nв"), Some("б\r\n¦\nв".into()));
+        // Text right above and right below.
+        assert_eq!(table("б\r|a¦|\n|-|\n---\n"), Some("б\r\n¦\n---\n".into()));
+        assert_eq!(table("б\r|a¦|\n|-|\r\n---\n"), Some("б\r¦\r\n---\n".into()));
+    }
+
+    /// The text above would become the header.
+    #[test]
+    fn delete_a_column_before_dashes() {
+        for eol in EOLS {
+            let text = |above: &str| format!("{above}| №¦ | - |\n|--|--|\n| 1 | 2 |\n").replace('\n', eol);
+            assert_eq!(act(DeleteColumn, &text("текст\n")), None);
+            let after = "текст\n\n| ¦- |\n|--|\n| 2 |\n".replace('\n', eol);
+            assert_eq!(act(DeleteColumn, &text("текст\n\n")), Some(after));
+        }
+        // The other column can be deleted.
+        check(DeleteColumn, "текст\n| № | -¦ |\n|--|--|\n| 1 | 2 |\n", "текст\n| ¦№ |\n|--|\n| 1 |\n");
+    }
+
     /// AC-T4 and FR-T8: only the delimiter row changes.
     #[test]
     fn alignment() {
@@ -788,6 +858,16 @@ mod tests {
             }
         }
         assert_eq!(insert_at("¦", 3, 2), Some(format!("{new}\n")));
+    }
+
+    /// A selection that starts between CR and LF.
+    #[test]
+    fn insert_inside_a_line_break() {
+        for (text, selected, after) in [("\r\n", Range16::new(1, 1), 0), ("а\r\n\r\nб", Range16::new(2, 1), 1)] {
+            let change = insert(text, &[selected], 3, 2).unwrap();
+            assert_eq!(change.selection, [Range16::new(after, 0)], "{text:?}");
+            assert!(!tables(&apply(text, &change)).is_empty(), "{text:?}");
+        }
     }
 
     #[test]
