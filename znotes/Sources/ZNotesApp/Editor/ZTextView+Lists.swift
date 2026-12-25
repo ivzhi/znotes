@@ -157,7 +157,8 @@ extension ZTextView {
             let start = change.lineStart(lineIndex.start(ofLine: span.lowerBound))
             let oldEnd = lineIndex.contentEnd(ofLine: span.upperBound)
             // With the line break when the selection had it.
-            let end = change.map(oldEnd) + (NSMaxRange(r) > oldEnd ? 1 : 0)
+            let lineBreak = NSMaxRange(r) > oldEnd ? lineIndex.ending(ofLine: span.upperBound)?.sequence.utf16.count ?? 0 : 0
+            let end = change.map(oldEnd) + lineBreak
             return NSRange(location: start, length: end - start)
         }
         collapseMultiSelection()
