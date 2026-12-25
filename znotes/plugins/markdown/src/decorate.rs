@@ -387,9 +387,11 @@ impl<'a> Page<'a> {
             return;
         }
         let mut inner = r.start + mark.len()..r.end - mark.len();
-        // One space on both sides belongs to the marks of code.
+        // One space on both sides belongs to the marks of code. The one before a mark that starts its line does not: it
+        // is a part of `> ` or of the indent.
         let text = &self.text[inner.clone()];
-        if style == Style::Code && text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty() {
+        let spaces = text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty();
+        if style == Style::Code && spaces && inner.end > self.content(self.line_at(inner.end)).start {
             inner = inner.start + 1..inner.end - 1;
         }
         self.style(r.clone(), style);
@@ -572,6 +574,17 @@ mod tests {
             "a\nb\nc",
             &[(QUOTE, "> **a\n> *b\n> c***"), (BOLD, "**a\n> *b\n> c***"), (ITALIC, "*b\n> c*")],
         );
+    }
+
+    /// The space before the closing mark is a part of the quote or of the indent, not of the code.
+    #[test]
+    fn code_that_ends_at_the_start_of_a_line() {
+        // Found by `random_texts`.
+        let quote = ">`    \n> `";
+        check(&format!("``\n\n{quote}"), "``\n\n    \n", &[(QUOTE, quote), (CODE, "`    \n> `")]);
+        check("> ` a\n> `", " a\n", &[(QUOTE, "> ` a\n> `"), (CODE, "` a\n> `")]);
+        check("- ` a\n  `", "-  a\n  ", &[(CODE, "` a\n  `")]);
+        check("> ` a\n> b `", "a\nb", &[(QUOTE, "> ` a\n> b `"), (CODE, "` a\n> b `")]);
     }
 
     #[test]
