@@ -289,8 +289,16 @@ final class FontTests: XCTestCase {
         tab.undoManager.groupsByEvent = true
         tv.insertText(" ", replacementRange: NSRange(location: 0, length: 0))
         try choose(settingsWindow.monoFontPopUp, "Monaco")
-        spin(0.8)
-        XCTAssertEqual(Array(Alerts.shown.dropFirst(asked)), ["changedOnDisk"])
+        // The file watcher asks after 0.25 s, later on a loaded machine. The deadline only stops a hung test.
+        let deadline = Date().addingTimeInterval(10)
+        while Alerts.shown.count == asked && Date() < deadline { spin(0.01) }
+        XCTAssertEqual(Array(Alerts.shown.dropFirst(asked)), ["changedOnDisk"], "the watcher asks")
+        // The answer of the test is queued on the main queue: let it arrive, then look at the file once more.
+        let answered = expectation(description: "answered")
+        DispatchQueue.main.async { answered.fulfill() }
+        wait(for: [answered], timeout: 10)
+        app.checkDisk(tab, in: wc)
+        XCTAssertEqual(Array(Alerts.shown.dropFirst(asked)), ["changedOnDisk"], "asked once")
         XCTAssertFalse(tab.text.contains("Monaco"), "the edits are still there")
     }
 
