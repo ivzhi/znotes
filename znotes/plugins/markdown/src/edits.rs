@@ -1,6 +1,6 @@
 //! Actions of the toolbox: the text and the selection → edits and the new selection. No AppKit and no host here.
 //!
-//! Lists are not here: they are commands of the host.
+//! Lists are commands of the host: here is only whether their buttons are pressed.
 
 use crate::parse::{options, SourceMap};
 use comrak::nodes::{NodeHeading, NodeValue};
@@ -20,6 +20,13 @@ pub enum Style {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Bulleted,
+    Numbered,
+    Check,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
     Style(Style),
     /// 1 to 6; 0 is plain text.
@@ -27,6 +34,8 @@ pub enum Button {
     Quote,
     CodeBlock,
     Rule,
+    /// `Page` knows only its state: the host changes lists.
+    List(List),
     /// Links and images need a form: `Page::form`, then `Page::insert`.
     Link,
     Image,
@@ -77,7 +86,7 @@ fn encode(name: &str) -> String {
 
 /// An address in the parentheses of a link, so that it is read back as it was typed.
 fn destination(url: &str) -> String {
-    let nested = balanced(url, '(', ')');
+    let nested = balanced(url, '(', ')', &[]);
     let mut out = String::new();
     for (i, c) in url.char_indices() {
         match c {
@@ -99,11 +108,12 @@ fn destination(url: &str) -> String {
 fn label(text: &str) -> String {
     let text = text.trim().replace("\r\n", " ").replace(['\n', '\r'], " ");
     let mut out = String::new();
-    if balanced(&text, '[', ']') {
+    let code = code_in(&text);
+    if balanced(&text, '[', ']', &code) {
         out.push_str(&text);
     } else {
         for (i, c) in text.char_indices() {
-            if matches!(c, '[' | ']') && !escaped(&text, i) {
+            if matches!(c, '[' | ']') && !escaped(&text, i) && !code.iter().any(|r| r.contains(&i)) {
                 out.push('\\');
             }
             out.push(c);
@@ -115,10 +125,37 @@ fn label(text: &str) -> String {
     out
 }
 
-fn balanced(text: &str, open: char, close: char) -> bool {
+/// Pieces of code in the text of a link: brackets there are plain characters, and so are backslashes.
+fn code_in(text: &str) -> Vec<Bytes> {
+    let ticks = |at: usize| text.as_bytes()[at..].iter().take_while(|b| **b == b'`').count();
+    let (mut out, mut at) = (Vec::new(), 0);
+    while let Some(next) = text[at..].find('`') {
+        let start = at + next;
+        if escaped(&text[at..], next) {
+            at = start + 1;
+            continue;
+        }
+        let n = ticks(start);
+        let mut end = start + n;
+        // Up to the next run of the same length.
+        at = loop {
+            let Some(next) = text[end..].find('`') else { break start + n };
+            let run = ticks(end + next);
+            end += next + run;
+            if run == n {
+                out.push(start..end);
+                break end;
+            }
+        };
+    }
+    out
+}
+
+/// `code`: where the characters do not count.
+fn balanced(text: &str, open: char, close: char, code: &[Bytes]) -> bool {
     let mut depth = 0i32;
     for (i, c) in text.char_indices().filter(|c| c.1 == open || c.1 == close) {
-        if !escaped(text, i) {
+        if !escaped(text, i) && !code.iter().any(|r| r.contains(&i)) {
             depth += if c == open { 1 } else { -1 };
         }
         // The parser reads up to 32 nested parentheses.
@@ -180,6 +217,34 @@ fn marker(text: &str) -> Option<usize> {
     (fits && matches!(text.as_bytes().get(digits + 1), None | Some(b' ' | b'\t'))).then_some(digits + 1)
 }
 
+/// Where a backslash goes in the text of a heading that loses its `#`, if the text would be read as a list, a quote or
+/// another block. `item`: a list marker stands before it. `after`: a line with text is above it.
+fn block_start(text: &str, item: bool, after: bool) -> Option<usize> {
+    if text.is_empty() {
+        return None;
+    }
+    let task = ["[ ]", "[x]", "[X]"].iter().find_map(|t| text.strip_prefix(t));
+    if item && task.is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return Some(0);
+    }
+    // The line of a heading with `===` or `---`.
+    if after && ["=", "-"].iter().any(|c| text.trim_start_matches(c).is_empty()) {
+        return Some(0);
+    }
+    let arena = Arena::new();
+    let Some(first) = parse_document(&arena, text, &options()).first_child() else {
+        // A definition of a link.
+        return Some(0);
+    };
+    let value = &first.data.borrow().value;
+    match value {
+        // `1\.`: a backslash before a digit would stay in the text.
+        NodeValue::List(_) => Some(text.bytes().take_while(u8::is_ascii_digit).count()),
+        NodeValue::Paragraph | NodeValue::HtmlBlock(_) => None,
+        _ => Some(0),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SpanKind {
     Style(Style),
@@ -195,6 +260,9 @@ struct Span {
     kind: SpanKind,
     outer: Bytes,
     inner: Bytes,
+    /// The nearest node of the block that starts earlier and does not end before this one: with its own parents, all
+    /// the nodes around.
+    parent: Option<usize>,
 }
 
 impl Span {
@@ -301,7 +369,7 @@ enum Side {
     Pair(usize),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Ops {
     deleted: Vec<Bytes>,
     inserted: Vec<(usize, Side, String)>,
@@ -318,22 +386,9 @@ impl Ops {
         self.inserted.push((at, side, text.into()));
     }
 
-    fn map(&self, at: usize, bias: Option<Side>) -> usize {
-        let gone: usize = self.deleted.iter().map(|d| at.clamp(d.start, d.end) - d.start).sum();
-        let new = self.inserted.iter().map(|(p, side, text)| match (p.cmp(&at), side, bias) {
-            (core::cmp::Ordering::Less, ..) => text.len(),
-            (core::cmp::Ordering::Greater, ..) | (_, _, Some(Side::Close)) => 0,
-            (_, _, Some(_)) | (_, Side::Open, None) => text.len(),
-            (_, Side::Pair(inside), None) => *inside,
-            (_, Side::Close, None) => 0,
-        });
-        at - gone + new.sum::<usize>()
-    }
-
-    /// `selection`: in the old text.
-    fn finish(mut self, page: &Page, selection: &[Bytes]) -> Option<Change> {
-        // Two cursors may be between the same marks.
+    fn sort(&mut self) {
         self.deleted.sort_by_key(|d| d.start);
+        // Two cursors may be between the same marks.
         self.deleted.dedup_by(|next, last| {
             let same = next.start < last.end;
             if same {
@@ -341,22 +396,53 @@ impl Ops {
             }
             same
         });
+        self.inserted.sort_by_key(|i| (i.0, i.1));
+    }
+
+    /// Where a position of the old text goes. Sorts the edits once: there may be thousands of them and of positions.
+    fn map(&mut self) -> impl Fn(usize, Option<Side>) -> usize + '_ {
+        self.sort();
+        let sums = |lengths: &mut dyn Iterator<Item = usize>| -> Vec<usize> {
+            let mut out = vec![0];
+            lengths.for_each(|n| out.push(out[out.len() - 1] + n));
+            out
+        };
+        let gone = sums(&mut self.deleted.iter().map(|d| d.len()));
+        let new = sums(&mut self.inserted.iter().map(|i| i.2.len()));
+        move |at, bias| {
+            let whole = self.deleted.partition_point(|d| d.end <= at);
+            let gone = gone[whole] + self.deleted.get(whole).map_or(0, |d| at.saturating_sub(d.start));
+            let before = self.inserted.partition_point(|i| i.0 < at);
+            let here =
+                self.inserted[before..].iter().take_while(|i| i.0 == at).map(|(_, side, text)| match (side, bias) {
+                    (_, Some(Side::Close)) => 0,
+                    (_, Some(_)) | (Side::Open, None) => text.len(),
+                    (Side::Pair(inside), None) => *inside,
+                    (Side::Close, None) => 0,
+                });
+            at - gone + new[before] + here.sum::<usize>()
+        }
+    }
+
+    /// `selection`: in the old text.
+    fn finish(mut self, page: &Page, selection: &[Bytes]) -> Option<Change> {
+        let map = self.map();
         let selection = selection.iter().map(|s| {
             if s.is_empty() {
-                let at = self.map(s.start, None);
+                let at = map(s.start, None);
                 return at..at;
             }
-            let start = self.map(s.start, Some(Side::Open));
-            start..self.map(s.end, Some(Side::Close)).max(start)
+            let start = map(s.start, Some(Side::Open));
+            start..map(s.end, Some(Side::Close)).max(start)
         });
-        let selection = selection.collect();
+        let selection: Vec<Bytes> = selection.collect();
+        drop(map);
         self.finish_with(page, selection)
     }
 
     /// `selection`: in the new text.
     fn finish_with(mut self, page: &Page, selection: Vec<Bytes>) -> Option<Change> {
-        self.deleted.sort_by_key(|d| d.start);
-        self.inserted.sort_by_key(|i| (i.0, i.1));
+        self.sort();
         let mut edits: Vec<(Bytes, String)> = Vec::new();
         let mut deleted = self.deleted.iter().cloned().peekable();
         let mut inserted = self.inserted.iter().peekable();
@@ -382,22 +468,28 @@ impl Ops {
             return None;
         }
         // Positions of the new text, which nobody has yet: count UTF-16 units over the old text and the edits.
+        // Where every edit starts in the new text, in bytes and in units.
+        let mut starts: Vec<(usize, u32)> = Vec::with_capacity(edits.len());
+        let (mut old, mut new, mut units) = (0, 0, 0);
+        for (range, text) in &edits {
+            new += range.start - old;
+            units += page.utf16(range.start) - page.utf16(old);
+            starts.push((new, units));
+            old = range.end;
+            new += text.len();
+            units += znotes_plugin::utf16_len(text);
+        }
         let to_utf16 = |at: usize| {
-            let (mut old, mut new, mut units) = (0, 0, 0);
-            for (range, text) in &edits {
-                if at <= new + range.start - old {
-                    break;
+            let Some(last) = starts.partition_point(|s| s.0 < at).checked_sub(1) else {
+                return page.utf16(at);
+            };
+            let ((start, units), (range, text)) = (starts[last], &edits[last]);
+            match (at - start).checked_sub(text.len()) {
+                Some(rest) => {
+                    units + znotes_plugin::utf16_len(text) + page.utf16(range.end + rest) - page.utf16(range.end)
                 }
-                new += range.start - old;
-                units += page.utf16(range.start) - page.utf16(old);
-                old = range.end;
-                if at < new + text.len() {
-                    return units + znotes_plugin::utf16_len(&text[..at - new]);
-                }
-                new += text.len();
-                units += znotes_plugin::utf16_len(text);
+                None => units + znotes_plugin::utf16_len(&text[..at - start]),
             }
-            units + page.utf16(old + at - new) - page.utf16(old)
         };
         let units = |s: &Bytes| Range16::new(to_utf16(s.start), to_utf16(s.end) - to_utf16(s.start));
         let selection = selection.iter().map(units).collect();
@@ -437,6 +529,9 @@ pub struct Page<'a> {
     /// Blocks of the document itself: the first and the last line, and whether a line after them would still be inside.
     tops: Vec<(usize, usize, bool)>,
     selection: Vec<Bytes>,
+    /// How many nodes were looked at.
+    #[cfg(test)]
+    looked: core::cell::Cell<usize>,
 }
 
 impl<'a> Page<'a> {
@@ -451,7 +546,17 @@ impl<'a> Page<'a> {
         let lines = lines.collect();
         let bytes = |r: &Range16| map.index.to_utf8(r.start)..map.index.to_utf8(r.end());
         let selection = selection.iter().map(bytes).collect();
-        let mut page = Page { text, map, lines, blocks: Vec::new(), items: Vec::new(), tops: Vec::new(), selection };
+        let mut page = Page {
+            text,
+            map,
+            lines,
+            blocks: Vec::new(),
+            items: Vec::new(),
+            tops: Vec::new(),
+            selection,
+            #[cfg(test)]
+            looked: Default::default(),
+        };
         page.parse();
         page
     }
@@ -502,7 +607,12 @@ impl<'a> Page<'a> {
                 NodeValue::FrontMatter(_) => BlockKind::Front,
                 value => {
                     let end = n.last_child().map(|c| self.map.bytes(c.data.borrow().sourcepos).end);
-                    if let (Some(span), Some(block)) = (self.span(value, bytes, end), self.blocks.last_mut()) {
+                    if let (Some(mut span), Some(block)) = (self.span(value, bytes, end), self.blocks.last_mut()) {
+                        let ended = |i: &usize| block.spans[*i].outer.end <= span.outer.start;
+                        span.parent = block.spans.len().checked_sub(1);
+                        while let Some(i) = span.parent.filter(ended) {
+                            span.parent = block.spans[i].parent;
+                        }
                         block.spans.push(span);
                     }
                     continue;
@@ -561,7 +671,7 @@ impl<'a> Page<'a> {
             NodeValue::HtmlInline(_) => (SpanKind::Html, whole),
             _ => return None,
         };
-        Some(Span { kind, outer, inner })
+        Some(Span { kind, outer, inner, parent: None })
     }
 
     // ---- What the toolbox asks -----------------------------------------------------------------------------
@@ -578,13 +688,16 @@ impl<'a> Page<'a> {
                 !lines.is_empty() && lines.iter().all(|l| self.level(*l) == level)
             }
             Button::Quote => {
-                // The YAML block cannot be in a quote.
-                let front = |l: usize| self.block(l).is_some_and(|b| matches!(b.kind, BlockKind::Front));
-                let mut lines = self.touched().filter(|l| !self.blank(*l) && !front(*l)).peekable();
-                lines.peek().is_some() && self.blocks_allowed() && lines.all(|l| self.prefix(l).quote.is_some())
+                let mut lines = self.touched().filter(|l| !self.blank(*l) && !self.front(*l)).peekable();
+                lines.peek().is_some() && self.blocks_allowed() && lines.all(|l| self.quoted(l))
             }
             Button::CodeBlock => self.all_in(Block::code),
             Button::Rule => false,
+            // Pressed when the command of the host would remove the markers.
+            Button::List(list) => {
+                let mut lines = self.touched().filter(|l| !self.blank(*l)).peekable();
+                lines.peek().is_some() && lines.all(|l| self.list(l) == Some(list))
+            }
             Button::Link | Button::Image => self.spot(button).is_some_and(|s| s.span.is_some()),
         }
     }
@@ -594,14 +707,14 @@ impl<'a> Page<'a> {
         match button {
             Button::Style(style) => !self.targets(style).is_empty(),
             Button::Heading(_) => !self.heading_lines().is_empty(),
-            Button::Quote => self.blocks_allowed(),
+            Button::Quote | Button::List(_) => self.blocks_allowed(),
             Button::CodeBlock => self.all_in(Block::code) || self.blocks_allowed(),
             Button::Rule => self.blocks_allowed() && self.rule_line().is_some(),
             Button::Link | Button::Image => self.spot(button).is_some(),
         }
     }
 
-    /// `None`: nothing to change. Links and images go through `insert`.
+    /// `None`: nothing to change. Links and images go through `insert`, lists through the host.
     pub fn press(&self, button: Button) -> Option<Change> {
         if !self.enabled(button) {
             return None;
@@ -613,7 +726,7 @@ impl<'a> Page<'a> {
             Button::CodeBlock if self.pressed(button) => self.remove_fences(),
             Button::CodeBlock => self.add_fences(),
             Button::Rule => self.rule(),
-            Button::Link | Button::Image => None,
+            Button::List(_) | Button::Link | Button::Image => None,
         }
     }
 
@@ -659,15 +772,46 @@ impl<'a> Page<'a> {
         })
     }
 
-    /// All the lines with text are in such blocks; without such lines, all the empty ones.
+    /// A line of the YAML block. Actions with blocks leave it alone.
+    fn front(&self, line: usize) -> bool {
+        self.block(line).is_some_and(|b| matches!(b.kind, BlockKind::Front))
+    }
+
+    /// All the lines with text are in such blocks; without such lines, all the empty ones. The YAML block counts only
+    /// when nothing else is selected.
     fn all_in(&self, fits: fn(&Block) -> bool) -> bool {
-        let inside = |l: usize| self.block(l).is_some_and(fits);
-        let mut filled = self.touched().filter(|l| !self.blank(*l)).peekable();
-        if filled.peek().is_some() {
-            filled.all(inside)
-        } else {
-            !self.selection.is_empty() && self.touched().all(inside)
+        let mut lines: Vec<usize> = self.touched().filter(|l| !self.front(*l)).collect();
+        if lines.is_empty() {
+            lines.extend(self.touched());
         }
+        if lines.iter().any(|l| !self.blank(*l)) {
+            lines.retain(|l| !self.blank(*l));
+        }
+        !lines.is_empty() && lines.iter().all(|l| self.block(*l).is_some_and(fits))
+    }
+
+    /// The line is in a quote, maybe without its own `>`: then it goes on with a paragraph that has one.
+    fn quoted(&self, line: usize) -> bool {
+        let marked = |l: usize| self.prefix(l).quote.is_some();
+        marked(line) || self.lines[line].quotes > 0 && self.block(line).is_some_and(|b| marked(b.first))
+    }
+
+    /// The list of a line as the host reads it: only by the start of the line. Not in code, tables and rules.
+    fn list(&self, line: usize) -> Option<List> {
+        let rule = |b: &Block| matches!(b.kind, BlockKind::Rule) && self.lines[line].items == 0;
+        if self.block(line).is_some_and(|b| b.closed_to_blocks() || b.underline(line) || rule(b)) {
+            return None;
+        }
+        let text = self.source(line).trim_start_matches([' ', '\t']);
+        // Up to nine digits and the character after them.
+        let n = marker(text).filter(|n| *n <= 10)?;
+        let rest = text[n..].strip_prefix([' ', '\t'])?;
+        let task = ["[ ]", "[x]", "[X]"].iter().find_map(|t| rest.strip_prefix(t));
+        Some(match task {
+            _ if n > 1 => List::Numbered,
+            Some(rest) if rest.is_empty() || rest.starts_with([' ', '\t']) => List::Check,
+            _ => List::Bulleted,
+        })
     }
 
     fn blocks_allowed(&self) -> bool {
@@ -782,7 +926,7 @@ impl<'a> Page<'a> {
     fn without_halves(&self, style: Style, block: Option<usize>, mut r: Bytes) -> Bytes {
         loop {
             let mut next = self.trim(r.clone());
-            for s in self.spans(block, r.start) {
+            for s in self.near(block, &r) {
                 if !overlap(&s.outer, &next) || contains(&next, &s.outer) {
                     continue;
                 }
@@ -849,11 +993,12 @@ impl<'a> Page<'a> {
     /// Marks right around a range that the parser did not take for marks, from the inner ones out.
     fn surrounding(&self, block: Option<usize>, r: &Bytes) -> Vec<(Style, [Bytes; 2])> {
         let line = &self.lines[self.line_at(r.start)].text;
+        let spans = self.near(block, r);
         let (mut start, mut end) = (r.start, r.end);
         let mut out = Vec::new();
         loop {
             // Past the marks that the parser knows.
-            if let Some(s) = self.spans(block, r.start).iter().find(|s| s.inner == (start..end) && s.outer != s.inner) {
+            if let Some(s) = spans.iter().find(|s| s.inner == (start..end) && s.outer != s.inner) {
                 (start, end) = (s.outer.start, s.outer.end);
                 continue;
             }
@@ -866,7 +1011,7 @@ impl<'a> Page<'a> {
             let right = after.len() - after.trim_start_matches(c).len();
             let mut n = left.min(right);
             let marks = |n: usize| [start - n..start, end..end + n];
-            let known = |m: &Bytes| self.spans(block, r.start).iter().any(|s| s.marks().iter().any(|k| overlap(k, m)));
+            let known = |m: &Bytes| spans.iter().any(|s| s.marks().iter().any(|k| overlap(k, m)));
             if n == 0 || marks(n).iter().any(known) {
                 break;
             }
@@ -908,6 +1053,30 @@ impl<'a> Page<'a> {
         &block.spans[first..last]
     }
 
+    /// Nodes in the lines of a range, and around them. A long paragraph is not looked through for every line of it.
+    fn near(&self, block: Option<usize>, r: &Bytes) -> Vec<&Span> {
+        let Some(block) = block.map(|b| &self.blocks[b]) else {
+            return Vec::new();
+        };
+        let look = |_n: usize| {
+            #[cfg(test)]
+            self.looked.set(self.looked.get() + _n);
+        };
+        let (start, end) = (self.lines[self.line_at(r.start)].text.start, self.lines[self.line_at(r.end)].text.end);
+        let before = |s: &Span, at: usize| {
+            look(1);
+            s.outer.start < at
+        };
+        let first = block.spans.partition_point(|s| before(s, start));
+        let last = first + block.spans[first..].partition_point(|s| before(s, end));
+        let around = core::iter::successors(first.checked_sub(1), |i| block.spans[*i].parent);
+        let mut out: Vec<&Span> = around.map(|i| &block.spans[i]).filter(|s| s.outer.end > start).collect();
+        out.reverse();
+        out.extend(&block.spans[first..last]);
+        look(out.len());
+        out
+    }
+
     fn targets(&self, style: Style) -> Vec<(Option<usize>, Target)> {
         self.places(style).into_iter().map(|(block, r)| (block, self.target(style, block, r))).collect()
     }
@@ -922,7 +1091,7 @@ impl<'a> Page<'a> {
         }
         let word = self.word(block, r.start);
         let at = self.outside_marks(block, r.start);
-        let spans = self.spans(block, at);
+        let spans = self.near(block, &(at..at));
         let on = |word: &Bytes| {
             let span = spans.iter().find(|s| s.is(style) && (strictly(&s.outer, at) || contains(&s.outer, word)));
             span.map(|s| Target::On(s.outer.clone()))
@@ -930,15 +1099,15 @@ impl<'a> Page<'a> {
         if !word.is_empty() {
             return on(&word).unwrap_or(Target::Off(word));
         }
-        let near = |s: &&Span| s.is(style) && s.outer.start <= at && at <= s.outer.end;
+        let near = |s: &&&Span| s.is(style) && s.outer.start <= at && at <= s.outer.end;
         let near = spans.iter().find(near).map(|s| Target::On(s.outer.clone()));
         near.unwrap_or(Target::Empty(at))
     }
 
     /// The word at a cursor, without marks. In what cannot be formatted in part, all of it.
     fn word(&self, block: Option<usize>, at: usize) -> Bytes {
-        let spans = self.spans(block, at);
-        let solid = |s: &&Span| {
+        let spans = self.near(block, &(at..at));
+        let solid = |s: &&&Span| {
             let link = matches!(s.kind, SpanKind::Link(..)) && s.marks().iter().any(|m| strictly(m, at));
             link || s.atom() && strictly(&s.outer, at)
         };
@@ -971,7 +1140,7 @@ impl<'a> Page<'a> {
     }
 
     fn bare_word(&self, block: Option<usize>, at: usize) -> Bytes {
-        let spans = self.spans(block, at);
+        let spans = self.near(block, &(at..at));
         let free = |i: usize| {
             !spans.iter().any(|s| s.marks().iter().any(|m| m.contains(&i)) || s.atom() && s.outer.contains(&i))
         };
@@ -985,7 +1154,7 @@ impl<'a> Page<'a> {
 
     /// A cursor between the characters of a mark goes to the text next to it.
     fn outside_marks(&self, block: Option<usize>, at: usize) -> usize {
-        self.spans(block, at).iter().fold(at, |at, s| {
+        self.near(block, &(at..at)).iter().fold(at, |at, s| {
             let [open, close] = s.marks();
             match at {
                 at if strictly(&open, at) => open.end,
@@ -997,12 +1166,12 @@ impl<'a> Page<'a> {
 
     /// FR-W15: all the text of the range has the style. Marks and spaces do not count.
     fn covered(&self, style: Style, block: Option<usize>, r: &Bytes) -> bool {
-        let spans = self.spans(block, r.start);
+        let spans = self.near(block, r);
         let mut at = r.start;
         let mut found = false;
         while at < r.end {
             let inside = spans.iter().filter(|s| s.is(style) && s.inner.contains(&at)).map(|s| s.inner.end).max();
-            let mark = || spans.iter().flat_map(Span::marks).find(|m| m.contains(&at)).map(|m| m.end);
+            let mark = || spans.iter().flat_map(|s| s.marks()).find(|m| m.contains(&at)).map(|m| m.end);
             let c = self.text[at..].chars().next().unwrap_or(' ');
             at = match inside {
                 Some(end) => {
@@ -1010,6 +1179,8 @@ impl<'a> Page<'a> {
                     end
                 }
                 None if c.is_whitespace() => at + c.len_utf8(),
+                // A backslash before a space gets no marks either.
+                None if c == '\\' && style != Style::Code && self.lone_backslash(at) => at + 1,
                 None => match mark() {
                     Some(end) => end,
                     None => return false,
@@ -1017,6 +1188,11 @@ impl<'a> Page<'a> {
             };
         }
         found || spans.iter().any(|s| s.is(style) && overlap(&s.outer, r))
+    }
+
+    /// Marks right after it would be escaped, and there is nothing else to put them around.
+    fn lone_backslash(&self, at: usize) -> bool {
+        !escaped(self.text, at) && self.text[at + 1..].starts_with(char::is_whitespace)
     }
 
     fn style(&self, style: Style) -> Option<Change> {
@@ -1033,13 +1209,10 @@ impl<'a> Page<'a> {
         }
         let mut ops = Ops::default();
         // Ranges of one block are changed together: they may share a node.
-        let mut ranges: Vec<(&[Span], Vec<Bytes>)> = Vec::new();
-        let mut push = |block, r: Bytes| {
-            let spans = self.spans(block, r.start);
-            match ranges.last_mut() {
-                Some(last) if core::ptr::eq(last.0, spans) => last.1.push(r),
-                _ => ranges.push((spans, vec![r])),
-            }
+        let mut ranges: Vec<(Option<usize>, Vec<Bytes>)> = Vec::new();
+        let mut push = |block, r: Bytes| match ranges.last_mut() {
+            Some(last) if last.0 == block => last.1.push(r),
+            _ => ranges.push((block, vec![r])),
         };
         for (block, target) in targets {
             match target {
@@ -1059,25 +1232,57 @@ impl<'a> Page<'a> {
                 Target::Pair(_) | Target::On(_) => {}
             }
         }
-        for (spans, ranges) in &ranges {
-            if remove {
-                self.remove(style, spans, ranges.clone(), &mut ops);
-            } else {
-                self.add(style, spans, ranges.clone(), &mut ops);
+        if !remove {
+            ranges.iter().for_each(|(block, ranges)| self.add(style, *block, ranges.clone(), &mut ops));
+            return ops.finish(self, &selection);
+        }
+        loop {
+            let mut ops = ops.clone();
+            ranges.iter().for_each(|(block, ranges)| self.remove(style, *block, ranges.clone(), &mut ops));
+            // In `*a (*b*) c*` the marks around the rest would keep the style of `b`: it goes away from the whole node.
+            if !self.widen(style, &mut ranges, &ops) {
+                return ops.finish(self, &selection);
             }
         }
-        let change = ops.finish(self, &selection);
-        if change.is_some() || !remove {
-            return change;
+    }
+
+    /// Ranges that would still have the style after `ops` get all of their nodes. `false`: there are none.
+    fn widen(&self, style: Style, ranges: &mut [(Option<usize>, Vec<Bytes>)], ops: &Ops) -> bool {
+        // Only a part of a node may keep the style.
+        let mut parts: Vec<(&mut Bytes, Bytes)> = Vec::new();
+        for (block, ranges) in ranges {
+            for r in ranges {
+                let spans = self.near(*block, r);
+                let hit = spans.iter().filter(|s| s.is(style) && overlap(&s.outer, r));
+                let whole = hit.fold(r.clone(), |w, s| w.start.min(s.outer.start)..w.end.max(s.outer.end));
+                if whole != *r {
+                    parts.push((r, whole));
+                }
+            }
         }
-        // In `*a (*b*) c*` the marks around the rest are the same as before: the style goes away from the whole node.
-        let mut ops = Ops::default();
-        for (spans, ranges) in ranges {
-            let hit = |s: &&Span| s.is(style) && ranges.iter().any(|r| overlap(&s.outer, r));
-            let whole = spans.iter().filter(hit).map(|s| s.outer.clone()).collect();
-            self.remove(style, spans, whole, &mut ops);
+        if parts.is_empty() {
+            return false;
         }
-        ops.finish(self, &selection)
+        let old: Vec<Bytes> = parts.iter().map(|p| p.0.clone()).collect();
+        let mut left = vec![true; parts.len()];
+        if let Some(change) = ops.clone().finish(self, &old) {
+            let mut text = String::new();
+            let mut from = 0;
+            for e in &change.edits {
+                text.push_str(&self.text[from..self.map.index.to_utf8(e.range.start)]);
+                text.push_str(&e.text);
+                from = self.map.index.to_utf8(e.range.end());
+            }
+            text.push_str(&self.text[from..]);
+            let new = Page::new(&text, &change.selection);
+            for (left, r) in left.iter_mut().zip(&new.selection) {
+                let block = new.lines[new.line_at(r.start)].block;
+                *left = new.near(block, r).iter().any(|s| s.is(style) && overlap(&s.inner, r));
+            }
+        }
+        let wider = left.contains(&true);
+        parts.into_iter().zip(left).filter(|p| p.1).for_each(|((r, whole), _)| *r = whole);
+        wider
     }
 
     fn mark(style: Style) -> &'static str {
@@ -1089,15 +1294,16 @@ impl<'a> Page<'a> {
         }
     }
 
-    fn add(&self, style: Style, spans: &[Span], ranges: Vec<Bytes>, ops: &mut Ops) {
+    fn add(&self, style: Style, block: Option<usize>, ranges: Vec<Bytes>, ops: &mut Ops) {
         let mut merged: Vec<Bytes> = Vec::new();
         for mut r in ranges {
             // The same style inside and next to the range becomes one with it.
             loop {
-                let mut next = self.whole_atoms(spans, r.clone());
-                for s in spans {
+                let spans = self.near(block, &r);
+                let mut next = self.whole_atoms(&spans, r.clone());
+                for s in &spans {
                     let same = s.is(style) && s.outer.start <= next.end && next.start <= s.outer.end;
-                    if same || self.glued(style, spans, s, &next) {
+                    if same || self.glued(style, &spans, s, &next) {
                         next = next.start.min(s.outer.start)..next.end.max(s.outer.end);
                     }
                 }
@@ -1112,38 +1318,50 @@ impl<'a> Page<'a> {
             }
         }
         for r in merged {
-            let gone: Vec<&Span> = spans.iter().filter(|s| s.is(style) && contains(&r, &s.outer)).collect();
+            let spans = self.near(block, &r);
+            let gone: Vec<&Span> = spans.iter().copied().filter(|s| s.is(style) && contains(&r, &s.outer)).collect();
             gone.iter().flat_map(|s| s.marks()).for_each(|m| ops.delete(m));
-            self.wrap(style, spans, &gone, r, ops);
+            self.wrap(style, &spans, &gone, r, ops);
         }
     }
 
-    fn remove(&self, style: Style, spans: &[Span], ranges: Vec<Bytes>, ops: &mut Ops) {
-        let ranges: Vec<Bytes> = ranges.into_iter().map(|r| self.whole_atoms_but(style, spans, r)).collect();
-        let hit = |s: &&Span| s.is(style) && ranges.iter().any(|r| overlap(&s.outer, r));
-        let touched: Vec<Bytes> = spans.iter().filter(hit).map(|s| s.outer.clone()).collect();
-        let gone = spans.iter().filter(|s| s.is(style) && touched.iter().any(|t| contains(t, &s.outer)));
-        let gone: Vec<&Span> = gone.collect();
-        gone.iter().flat_map(|s| s.marks()).for_each(|m| ops.delete(m));
-        // What is left of the outermost nodes.
-        for s in &gone {
-            if gone.iter().any(|o| o.outer != s.outer && contains(&o.outer, &s.outer)) {
-                continue;
-            }
-            let mut from = s.inner.start;
-            for r in ranges.iter().filter(|r| overlap(&s.outer, r)) {
-                if from < r.start {
-                    self.wrap(style, spans, &gone, from..r.start.min(s.inner.end), ops);
+    fn remove(&self, style: Style, block: Option<usize>, ranges: Vec<Bytes>, ops: &mut Ops) {
+        // Code may be removed from a part of its text.
+        let whole = |r: Bytes| if style == Style::Code { r } else { self.whole_atoms(&self.near(block, &r), r) };
+        let ranges: Vec<Bytes> = ranges.into_iter().map(whole).collect();
+        let hit = |r: &Bytes| {
+            let mut spans = self.near(block, r);
+            spans.retain(|s| s.is(style) && overlap(&s.outer, r));
+            spans
+        };
+        // The outermost nodes.
+        let mut nodes: Vec<&Span> = ranges.iter().flat_map(hit).collect();
+        nodes.sort_by_key(|s| (s.outer.start, core::cmp::Reverse(s.outer.end)));
+        nodes.dedup_by(|next, last| contains(&last.outer, &next.outer));
+        for s in nodes {
+            let gone = |r: &Bytes| {
+                let mut spans = self.near(block, r);
+                spans.retain(|g| g.is(style) && contains(&s.outer, &g.outer));
+                spans
+            };
+            gone(&s.outer).iter().flat_map(|s| s.marks()).for_each(|m| ops.delete(m));
+            // What is left of it.
+            let mut left = |r: Bytes| {
+                if r.start < r.end {
+                    self.wrap(style, &self.near(block, &r), &gone(&r), r, ops);
                 }
+            };
+            let mut from = s.inner.start;
+            let first = ranges.partition_point(|r| r.end <= s.outer.start);
+            for r in ranges[first..].iter().take_while(|r| r.start < s.outer.end) {
+                left(from..r.start.min(s.inner.end));
                 from = from.max(r.end);
             }
-            if from < s.inner.end {
-                self.wrap(style, spans, &gone, from..s.inner.end, ops);
-            }
+            left(from..s.inner.end);
         }
     }
 
-    fn whole_atoms(&self, spans: &[Span], mut r: Bytes) -> Bytes {
+    fn whole_atoms(&self, spans: &[&Span], mut r: Bytes) -> Bytes {
         for s in spans.iter().filter(|s| s.atom()) {
             if overlap(&s.outer, &r) {
                 r = r.start.min(s.outer.start)..r.end.max(s.outer.end);
@@ -1152,17 +1370,8 @@ impl<'a> Page<'a> {
         r
     }
 
-    /// Code may be removed from a part of its text.
-    fn whole_atoms_but(&self, style: Style, spans: &[Span], r: Bytes) -> Bytes {
-        if style == Style::Code {
-            r
-        } else {
-            self.whole_atoms(spans, r)
-        }
-    }
-
     /// The range crosses a mark in the middle of a word: `**` on both sides of that mark would not be read.
-    fn glued(&self, style: Style, spans: &[Span], s: &Span, r: &Bytes) -> bool {
+    fn glued(&self, style: Style, spans: &[&Span], s: &Span, r: &Bytes) -> bool {
         if style == Style::Code || !matches!(s.kind, SpanKind::Style(_)) || !s.crosses(r) {
             return false;
         }
@@ -1175,13 +1384,14 @@ impl<'a> Page<'a> {
     }
 
     /// Puts marks around the text of a range. A node that the range crosses is not broken: its marks stay outside.
-    fn wrap(&self, style: Style, spans: &[Span], gone: &[&Span], r: Bytes, ops: &mut Ops) {
+    fn wrap(&self, style: Style, spans: &[&Span], gone: &[&Span], r: Bytes, ops: &mut Ops) {
         let in_code = |at: usize| gone.iter().any(|s| s.is(Style::Code) && strictly(&s.inner, at));
         // What is left of a code after its part before `r`: a backslash there was a plain character.
         let literal = in_code(r.start);
         let gone: Vec<Bytes> = gone.iter().flat_map(|s| s.marks()).filter(|m| !m.is_empty()).collect();
         let cut = |s: &&Span| s.crosses(&r) && !gone.contains(&s.marks()[0]);
-        let mut cuts: Vec<Bytes> = spans.iter().filter(cut).flat_map(Span::marks).filter(|m| overlap(m, &r)).collect();
+        let mut cuts: Vec<Bytes> =
+            spans.iter().copied().filter(cut).flat_map(Span::marks).filter(|m| overlap(m, &r)).collect();
         cuts.sort_by_key(|c| c.start);
         cuts.push(r.end..r.end);
         let mut from = r.start;
@@ -1217,9 +1427,9 @@ impl<'a> Page<'a> {
         if r.is_empty() {
             return;
         }
-        // The backslash would take away the meaning of the new mark.
+        // The backslash would take away the meaning of the new mark. Before a letter it is a plain character.
         if escaped(self.text, r.start) {
-            if literal {
+            if literal || !self.text[r.start..].starts_with(|c: char| c.is_ascii_punctuation()) {
                 ops.insert(r.start - 1, Side::Close, "\\");
             } else {
                 r.start -= 1;
@@ -1303,6 +1513,11 @@ impl<'a> Page<'a> {
                 ops.insert(p.content, Side::Open, mark.clone());
             } else {
                 ops.delete(p.hashes..p.content);
+                if p.hashes < p.content {
+                    let text = &self.text[self.content(line, &p)];
+                    let start = block_start(text, p.marker, line > 0 && !self.blank(line - 1));
+                    start.into_iter().for_each(|n| ops.insert(p.content + n, Side::Close, "\\"));
+                }
             }
             match block {
                 Some(b) if b.setext() => {
@@ -1346,7 +1561,7 @@ impl<'a> Page<'a> {
                 last = b.last;
             }
             // The YAML block stays the first in the file.
-            if let Some(b) = self.block(first).filter(|b| matches!(b.kind, BlockKind::Front)) {
+            if let Some(b) = self.block(first).filter(|_| self.front(first)) {
                 first = b.last + 1;
                 while first < last && self.blank(first) {
                     first += 1;
@@ -1654,7 +1869,7 @@ impl<'a> Page<'a> {
                 ops.delete(outer.clone());
                 selected = outer.end..outer.end;
             }
-            Some(Span { kind: SpanKind::Link(old, title, _) | SpanKind::Image(old, title), outer, inner }) => {
+            Some(Span { kind: SpanKind::Link(old, title, _) | SpanKind::Image(old, title), outer, inner, .. }) => {
                 if text != form.text {
                     let text = written(text);
                     replaced = Some((inner.start, 0, text.len()));
@@ -1692,7 +1907,7 @@ impl<'a> Page<'a> {
         }
         match replaced.filter(|_| !spot.selected.is_empty()) {
             Some((at, open, len)) => {
-                let start = ops.map(at, Some(Side::Close)) + open;
+                let start = ops.map()(at, Some(Side::Close)) + open;
                 let selected = start..start + len;
                 ops.finish_with(self, vec![selected])
             }
@@ -2252,14 +2467,181 @@ mod tests {
         assert!(!is_pressed(Quote, "-‹--\n---›\n> а") && !is_enabled(Quote, "-‹--\n---›\n> а"));
     }
 
-    /// Outside code a mark after a backslash would not be a mark.
+    /// Outside code a mark after a backslash would not be a mark. Before a letter the backslash is a plain character.
     #[test]
     fn style_after_backslash() {
         for (button, m) in STYLES {
-            for c in ["б", "*"] {
-                let after = changed(&format!("\\‹{c}›"), |p| p.press(button)).unwrap();
-                assert_eq!(after, format!("{m}\\‹{c}›{m}"));
+            press(button, "\\‹*›", &format!("{m}\\‹*›{m}"));
+            press(button, "\\‹б›", &format!("\\\\{m}‹б›{m}"));
+            press(button, "C:\\dir\\‹file›", &format!("C:\\dir\\\\{m}‹file›{m}"));
+            press(button, "C:\\dir\\fi¦le", &format!("C:\\dir\\\\{m}fi¦le{m}"));
+            press(button, &format!("C:\\dir\\\\{m}‹file›{m}"), "C:\\dir\\\\‹file›");
+            for before in ["\\‹*›", "\\‹б›", "C:\\dir\\‹file›"] {
+                let after = changed(before, |p| p.press(button)).unwrap();
                 assert!(is_pressed(button, &after), "{after}");
+            }
+        }
+    }
+
+    /// Found by `random_texts`: nothing can be done with the backslash, and the button did nothing.
+    #[test]
+    fn backslash_before_a_space() {
+        press(STRIKE, "‹\\ ~~а б ›в~~", "‹\\ а б ›~~в~~");
+        press(STRIKE, "‹\\ ~~а›~~", "‹\\ а›");
+        press(BOLD, "‹\\\\ **а**›", "**‹\\\\ а›**");
+    }
+
+    /// Every node on its own: the style goes away from all of it if the selected part would keep it.
+    #[test]
+    fn style_of_a_part_that_would_stay() {
+        for (button, m) in [(ITALIC, "*"), (ITALIC, "_"), (BOLD, "**"), (BOLD, "__")] {
+            let with = |text: &str| text.replace('*', m);
+            press(button, &with("*а (*‹б›*) в*"), "а (‹б›) в");
+            press(button, &with("*а (‹б›) в*"), "а (‹б›) в");
+            press(button, &with("*а (*‹б›*) в* г *‹д›*"), "а (‹б›) в г ‹д›");
+            press(button, &with("*‹д›* г *а (*‹б›*) в*"), "‹д› г а (‹б›) в");
+            press(button, &with("*а (*‹б›*) в*\n\n*‹д›*"), "а (‹б›) в\n\n‹д›");
+        }
+        // The other node keeps the style of its rest.
+        press(ITALIC, "*а (*‹б›*) в* *г ‹д›*", "а (‹б›) в *г* ‹д›");
+    }
+
+    /// The text of a heading does not become a list or another block.
+    #[test]
+    fn heading_like_a_block() {
+        for (on, off) in [
+            ("## 1. Введение¦", "1\\. Введение¦"),
+            ("## 12) а¦", "12\\) а¦"),
+            ("## - а¦", "\\- а¦"),
+            ("## + а¦", "\\+ а¦"),
+            ("## * а¦", "\\* а¦"),
+            ("## > а¦", "\\> а¦"),
+            ("## # а¦", "\\# а¦"),
+            ("## ***¦", "\\***¦"),
+            ("## ~~~¦", "\\~~~¦"),
+            ("## [а]: б¦", "\\[а]: б¦"),
+            ("> - ## 1. а¦", "> - 1\\. а¦"),
+            ("- ## [ ] а¦", "- \\[ ] а¦"),
+            ("а\n## ==¦", "а\n\\==¦"),
+        ] {
+            press(Heading(2), on, off);
+            press(Heading(0), on, off);
+            assert!(is_pressed(Heading(0), off), "{off}");
+            // Nothing is lost by the next presses.
+            let again = changed(off, |p| p.press(Heading(2))).unwrap();
+            if !off.starts_with(['>', '-']) {
+                press(Heading(2), &again, off);
+            }
+        }
+        press(Heading(1), "‹# 1. а\n# 2. б›", "‹1\\. а\n2\\. б›");
+        for text in ["1.а", "2025", "-а", "**а** б", "`а`", "[а](u)", "<b>а</b>", "1\\. а", "==", "[ ] а"] {
+            press(Heading(2), &format!("## {text}¦"), &format!("{text}¦"));
+        }
+    }
+
+    /// The YAML block selected with the rest of the text, as with ⌘A, does not count.
+    #[test]
+    fn code_block_after_front_matter() {
+        toggle(CodeBlock, "‹---\nа: б\n---\nв\n\nг›", "‹---\nа: б\n---\n```\nв\n\nг›\n```");
+        press(CodeBlock, "‹---\nа: б\n---\n```\nв\n```›", "‹---\nа: б\n---\nв›");
+        assert_eq!(changed("‹---\nа: б\n---\n```\nв\n```›", |p| p.press(Quote)), None);
+        assert!(!is_enabled(Quote, "‹---\nа: б\n---\n```\nв\n```›"));
+        for front in ["‹---\nа: б\n---›", "---\n‹а›: б\n---\nв", "---\n¦\n---"] {
+            assert!(!is_pressed(CodeBlock, front) && !is_enabled(CodeBlock, front), "{front}");
+        }
+    }
+
+    /// Brackets in code are plain characters, and so is a backslash before them.
+    #[test]
+    fn brackets_in_code_of_a_link() {
+        for text in ["`[`", "а `]` [б]", "`` ]`[ ``", "`а\\`"] {
+            assert_eq!(label(text), text);
+            for button in [Link, Image] {
+                let after = changed("¦", |p| p.insert(button, text, "u")).unwrap().replace("](u)¦", "¦](u)");
+                assert_eq!(form(button, &after).map(|f| (f.0, f.1)), Some((text.into(), "u".into())), "{after}");
+            }
+        }
+        check(link("`[`", "u"), "‹`[`›", "[‹`[`›](u)");
+        // Outside code they are as before.
+        assert_eq!(label("`[` ["), "`[` \\[");
+        assert_eq!(label("\\`[`"), "\\`\\[`");
+        assert_eq!(label("``[`"), "``\\[`");
+    }
+
+    /// A line that goes on with a quote without `>`.
+    #[test]
+    fn quote_without_its_mark() {
+        press(Quote, "> а\nб¦", "а\nб¦");
+        press(Quote, "> а\n‹б\nв›\n\nг", "а\n‹б\nв›\n\nг");
+        press(Quote, "- > а\n  б¦", "- а\n  б¦");
+        press(Quote, "> - а\nб¦", "- а\nб¦");
+        for (text, pressed) in [("> а\nб¦", true), ("‹> а\nб›", true), ("> а\n\nб¦", false), ("> # а\nб¦", false)]
+        {
+            assert_eq!(is_pressed(Quote, text), pressed, "{text}");
+        }
+    }
+
+    /// FR-W12 for lists: as the host reads the lines, so that a pressed button removes the markers.
+    #[test]
+    fn pressed_lists() {
+        const LISTS: [List; 3] = [List::Bulleted, List::Numbered, List::Check];
+        let pressed = |marked: &str| LISTS.into_iter().filter(|l| is_pressed(Button::List(*l), marked)).collect();
+        for (text, want) in [
+            ("- а¦", vec![List::Bulleted]),
+            ("* а\n  + ‹б›", vec![List::Bulleted]),
+            ("- ¦", vec![List::Bulleted]),
+            ("‹- а\n\n- б\n›в", vec![List::Bulleted]),
+            ("- [y] а¦", vec![List::Bulleted]),
+            ("1. а¦", vec![List::Numbered]),
+            ("‹1) а\n   2. [ ] б›", vec![List::Numbered]),
+            ("- [ ] а¦", vec![List::Check]),
+            ("‹- [ ] а\n  * [x] б\n+ [X]›", vec![List::Check]),
+            // Not all of the lines, or lists of several kinds.
+            ("‹- а\nб›", vec![]),
+            ("‹- а\n1. б›", vec![]),
+            ("‹- а\n- [ ] б›", vec![]),
+            ("¦- а\n\nб¦", vec![]),
+            // Not lists.
+            ("а¦", vec![]),
+            ("¦", vec![]),
+            ("- а\n\n¦\n- б", vec![]),
+            ("-а¦", vec![]),
+            ("1234567890. а¦", vec![]),
+            ("- - -¦", vec![]),
+            ("> - а¦", vec![]),
+            ("```\n- а¦\n```", vec![]),
+            ("---\n- а¦\n---", vec![]),
+        ] {
+            let got: Vec<List> = pressed(text);
+            assert_eq!(got, want, "{text:?}");
+        }
+        for list in LISTS.map(Button::List) {
+            assert!(is_enabled(list, "а¦") && is_enabled(list, "- а¦"));
+            assert!(!is_enabled(list, "```\n- а¦\n```") && !is_enabled(list, "|а¦|\n|-|"));
+            assert_eq!(changed("- а¦", |p| p.press(list)), None);
+        }
+    }
+
+    /// The nodes of a line are found by a binary search: a long paragraph is not looked through for every line.
+    #[test]
+    fn long_paragraph() {
+        const LINES: usize = 5_000;
+        let line = "а **б** *в* `г` ~~д~~ [е](u)";
+        // On their own, and all of them inside one more node.
+        for (open, close) in [("", ""), ("__", " ж__")] {
+            let text = format!("{open}{}{close}", [line; LINES].join("\n"));
+            let all = Range16::new(0, znotes_plugin::utf16_len(&text));
+            let page = Page::new(&text, &[all]);
+            assert_eq!(page.blocks.len(), 1);
+            for (button, _) in STYLES {
+                page.looked.set(0);
+                assert_eq!((page.pressed(button), page.enabled(button)), (button == BOLD && !open.is_empty(), true));
+                let steps = page.looked.get();
+                assert!((LINES..LINES * 400).contains(&steps), "{button:?}: {steps}");
+                page.looked.set(0);
+                assert!(page.press(button).is_some());
+                let steps = page.looked.get();
+                assert!((LINES..LINES * 800).contains(&steps), "{button:?}, the action: {steps}");
             }
         }
     }
