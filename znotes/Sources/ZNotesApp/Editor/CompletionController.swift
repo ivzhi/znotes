@@ -1,0 +1,337 @@
+import AppKit
+import ZNotesCore
+
+/// The list of words under the caret. One for the application: only the editor with the focus has it.
+///
+/// The words are collected once for a word being typed, and further typing only narrows them. The focus stays in the
+/// text: the editor gives its keys to `handle(_:in:)` first.
+@MainActor
+final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    static let shared = CompletionController()
+    /// The list opens by itself after so many characters of a word.
+    static let typedToOpen = 2
+
+    /// The words for one word being typed; it is at `start`.
+    private struct Session {
+        weak var view: ZTextView?
+        var start: Int
+        var collector: WordCollector
+        /// What was typed when the candidates were collected.
+        var prefix: String
+        var candidates: [WordCollector.Candidate]
+        /// The caret this is about; anywhere else it is over.
+        var caret: Int
+        /// Opened with the key: stays with one character, too.
+        var requested: Bool
+        /// Closed with Esc: does not open by itself for this word.
+        var dismissed = false
+    }
+
+    private var session: Session?
+    /// The words shown; empty while the list is closed.
+    private(set) var items: [String] = []
+    private(set) var selected = 0
+    private var panel: CompletionPanel?
+    private var observers: [NSObjectProtocol] = []
+
+    func isOpen(for view: ZTextView) -> Bool { !items.isEmpty && session?.view === view }
+
+    // MARK: What happens to the text
+
+    /// A character of a word was typed.
+    func typed(in view: ZTextView) {
+        guard let caret = caret(of: view), let collector = collector(of: view),
+              let prefix = collector.prefix(in: view.text, caret: caret) else { return close() }
+        if var current = session, continues(current, view: view, prefix: prefix) {
+            current.caret = caret
+            session = current
+            if current.dismissed { return }
+            if !current.requested, !mayOpenByItself(in: view, prefix: prefix) { return hide() }
+            return show(current, typed: view.text.substring(with: prefix))
+        }
+        close()
+        guard view.options.autoComplete, mayOpenByItself(in: view, prefix: prefix) else { return }
+        open(in: view, prefix: prefix, collector: collector, requested: false)
+    }
+
+    /// Something was deleted: an open list follows, a closed one stays closed.
+    func deleted(in view: ZTextView) {
+        guard isOpen(for: view), var current = session, let caret = caret(of: view),
+              let prefix = current.collector.prefix(in: view.text, caret: caret), prefix.location == current.start,
+              prefix.length >= (current.requested ? 1 : Self.typedToOpen) else { return close() }
+        let typed = view.text.substring(with: prefix)
+        if typed.lowercased().hasPrefix(current.prefix.lowercased()) {
+            current.caret = caret
+            session = current
+            show(current, typed: typed)
+        } else {
+            // Shorter than what the words were collected for.
+            open(in: view, prefix: prefix, collector: current.collector, requested: current.requested)
+        }
+    }
+
+    /// The key of the command: also where the list does not open by itself.
+    func request(in view: ZTextView) {
+        guard view.isEditable, !view.hasMarkedText(), let caret = caret(of: view), let collector = collector(of: view),
+              let prefix = collector.prefix(in: view.text, caret: caret) else { return NSSound.beep() }
+        open(in: view, prefix: prefix, collector: collector, requested: true)
+        if items.isEmpty { NSSound.beep() }
+    }
+
+    /// The caret or the selection is somewhere else than the list is about.
+    func selectionChanged(in view: ZTextView) {
+        guard let current = session, current.view === view, caret(of: view) != current.caret else { return }
+        close()
+    }
+
+    // MARK: Keys
+
+    /// The one entry for the keys of an open list. False when the list is closed or the key is not its own.
+    func handle(_ selector: Selector, in view: ZTextView) -> Bool {
+        guard isOpen(for: view), let current = session, !view.hasMarkedText() else { return false }
+        guard caret(of: view) == current.caret else {
+            close()
+            return false
+        }
+        // ⇧Enter and ⇧Tab come as the same or other commands and are for the text.
+        let shifted = view.keyModifiers().contains(.shift)
+        switch selector {
+        case #selector(NSResponder.moveUp(_:)): select((selected + items.count - 1) % items.count)
+        case #selector(NSResponder.moveDown(_:)): select((selected + 1) % items.count)
+        case #selector(NSResponder.insertNewline(_:)) where !shifted, #selector(NSResponder.insertTab(_:)) where !shifted:
+            accept()
+        case #selector(NSResponder.cancelOperation(_:)):
+            session?.dismissed = true
+            hide()
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertBacktab(_:)),
+             #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            close()
+            return false
+        default: return false
+        }
+        return true
+    }
+
+    /// Puts the selected word in place of what is typed, as one step of Undo.
+    func accept() {
+        guard let current = session, let view = current.view, items.indices.contains(selected),
+              caret(of: view) == current.caret, current.start <= current.caret else { return close() }
+        let word = items[selected]
+        let range = NSRange(location: current.start, length: current.caret - current.start)
+        close()
+        view.apply([TextEdit(range, word)],
+                   selection: [NSRange(location: range.location + (word as NSString).length, length: 0)],
+                   actionName: L("Дополнение", "Completion", context: "undo"))
+    }
+
+    func close() {
+        session = nil
+        hide()
+    }
+
+    func close(for view: ZTextView) {
+        if session?.view === view { close() }
+    }
+
+    // MARK: Rules
+
+    private func caret(of view: ZTextView) -> Int? {
+        let selection = view.selectedRange()
+        return selection.length == 0 && !view.hasMultiSelection ? selection.location : nil
+    }
+
+    private func collector(of view: ZTextView) -> WordCollector? { WordCollector(language: view.options.language) }
+
+    private func continues(_ current: Session, view: ZTextView, prefix: NSRange) -> Bool {
+        current.view === view && current.start == prefix.location && current.collector.language?.id == view.options.language?.id
+            && view.text.substring(with: prefix).lowercased().hasPrefix(current.prefix.lowercased())
+    }
+
+    /// Not in plain text, a short or a very long line, a number, a string, a comment or the middle of a word.
+    private func mayOpenByItself(in view: ZTextView, prefix: NSRange) -> Bool {
+        guard view.options.autoComplete, let language = view.options.language, prefix.length >= Self.typedToOpen else { return false }
+        let text = view.text, caret = NSMaxRange(prefix)
+        let first = text.character(at: prefix.location)
+        if first >= 0x30 && first <= 0x39 { return false }
+        if caret < text.length, WordCollector(language: language).isWordCharacter(text.character(at: caret)) { return false }
+        let line = view.lineIndex.contentRange(ofLine: view.lineIndex.line(at: caret))
+        if line.length > SyntaxHighlighter.longestLine { return false }
+        // The colors of the tab know the strings and comments; without them one is made for the question.
+        let highlighter = (view.delegate as? EditorController)?.highlighter ?? SyntaxHighlighter(language: language)
+        let tokens = highlighter.tokens(in: text, range: NSRange(location: caret - 1, length: 1))
+        return !tokens.contains { $0.kind == .string || $0.kind == .comment || $0.kind == .number }
+    }
+
+    private func open(in view: ZTextView, prefix: NSRange, collector: WordCollector, requested: Bool) {
+        let typed = view.text.substring(with: prefix)
+        let new = Session(view: view, start: prefix.location, collector: collector, prefix: typed,
+                          candidates: collector.candidates(in: view.text, prefix: prefix), caret: NSMaxRange(prefix),
+                          requested: requested)
+        session = new
+        show(new, typed: typed)
+    }
+
+    // MARK: The panel
+
+    private func show(_ current: Session, typed: String) {
+        let words = current.collector.matches(current.candidates, typed: typed)
+        guard !words.isEmpty, let view = current.view else { return hide() }
+        items = words
+        selected = 0
+        let panel = self.panel ?? makePanel()
+        panel.table.reloadData()
+        select(0)
+        place(panel, in: view)
+        observe(view)
+    }
+
+    /// Takes the panel away; the words stay for the word being typed.
+    private func hide() {
+        items = []
+        selected = 0
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+
+    private func makePanel() -> CompletionPanel {
+        let new = CompletionPanel()
+        new.table.dataSource = self
+        new.table.delegate = self
+        new.table.target = self
+        new.table.action = #selector(clicked(_:))
+        panel = new
+        return new
+    }
+
+    /// Under the word, or above it when there is no room below.
+    private func place(_ panel: CompletionPanel, in view: ZTextView) {
+        guard let current = session, let window = view.window, window.isVisible,
+              let caret = view.caretRect(at: current.start), view.visibleRect.intersects(caret.insetBy(dx: -1, dy: 0)) else {
+            panel.parent?.removeChildWindow(panel)
+            return panel.orderOut(nil)
+        }
+        let font = view.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+        panel.font = font
+        let widest = items.prefix(200).reduce(CGFloat(0)) { max($0, ($1 as NSString).size(withAttributes: [.font: font]).width) }
+        let size = NSSize(width: min(420, max(160, ceil(widest) + 32)),
+                          height: CGFloat(min(items.count, 10)) * panel.rowHeight + 8)
+        let anchor = window.convertToScreen(view.convert(caret, to: nil))
+        let screen = window.screen?.visibleFrame ?? anchor.insetBy(dx: -1000, dy: -1000)
+        var origin = NSPoint(x: anchor.minX - 10, y: anchor.minY - size.height - 2)
+        if origin.y < screen.minY { origin.y = anchor.maxY + 2 }
+        origin.x = max(screen.minX, min(origin.x, screen.maxX - size.width))
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        if panel.parent !== window {
+            panel.parent?.removeChildWindow(panel)
+            window.addChildWindow(panel, ordered: .above)
+        }
+    }
+
+    /// The list goes with the text when it scrolls and goes away with the focus of the window.
+    private func observe(_ view: ZTextView) {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        if let clip = view.enclosingScrollView?.contentView {
+            observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let panel = self.panel, let view = self.session?.view else { return }
+                    self.place(panel, in: view)
+                }
+            })
+        }
+        if let window = view.window {
+            observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.close() }
+            })
+        }
+    }
+
+    private func select(_ row: Int) {
+        selected = row
+        panel?.table.selectRowIndexes([row], byExtendingSelection: false)
+        panel?.table.scrollRowToVisible(row)
+    }
+
+    @objc private func clicked(_ sender: NSTableView) {
+        guard items.indices.contains(sender.clickedRow) else { return }
+        select(sender.clickedRow)
+        accept()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        let id = NSUserInterfaceItemIdentifier("word")
+        let field = tableView.makeView(withIdentifier: id, owner: nil) as? NSTextField ?? {
+            let new = NSTextField(labelWithString: "")
+            new.identifier = id
+            new.lineBreakMode = .byTruncatingTail
+            return new
+        }()
+        field.stringValue = items[row]
+        field.font = panel?.font
+        return field
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if let row = panel?.table.selectedRow, items.indices.contains(row) { selected = row }
+    }
+}
+
+/// A list that never takes the focus from the text.
+private final class CompletionPanel: NSPanel {
+    let table = NSTableView()
+    var font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular) {
+        didSet { table.rowHeight = ceil(font.ascender - font.descender + font.leading) + 4 }
+    }
+    var rowHeight: CGFloat { table.rowHeight + table.intercellSpacing.height }
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = true
+        level = .popUpMenu
+        hasShadow = true
+        isOpaque = false
+        backgroundColor = .clear
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("word"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.backgroundColor = .clear
+        table.style = .plain
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.allowsEmptySelection = false
+        table.refusesFirstResponder = true
+        table.setAccessibilityLabel(L("Варианты дополнения", "Completions"))
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+
+        let background = NSVisualEffectView()
+        background.material = .menu
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 6
+        background.layer?.masksToBounds = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        background.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 4),
+            scroll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -4),
+            scroll.topAnchor.constraint(equalTo: background.topAnchor, constant: 4),
+            scroll.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -4),
+        ])
+        contentView = background
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}

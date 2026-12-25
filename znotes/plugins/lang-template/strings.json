@@ -61,6 +61,11 @@
         "en": "Cancel",
         "text": ""
       },
+      "@undo:Completion": {
+        "ru": "Дополнение",
+        "en": "Completion",
+        "text": ""
+      },
       "@undo:Indent": {
         "ru": "Отступ",
         "en": "Indent",
@@ -354,6 +359,21 @@
       "Compact JSON": {
         "ru": "Сжать JSON",
         "en": "Compact JSON",
+        "text": ""
+      },
+      "Complete While Typing": {
+        "ru": "Дополнять при наборе",
+        "en": "Complete While Typing",
+        "text": ""
+      },
+      "Complete Word": {
+        "ru": "Дополнить слово",
+        "en": "Complete Word",
+        "text": ""
+      },
+      "Completions": {
+        "ru": "Варианты дополнения",
+        "en": "Completions",
         "text": ""
       },
       "Copy": {
