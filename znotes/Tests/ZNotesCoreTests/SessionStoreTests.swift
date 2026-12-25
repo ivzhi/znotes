@@ -223,3 +223,157 @@ final class PanelSessionTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(TabPluginState.self, from: JSONEncoder().encode(state)), state)
     }
 }
+
+/// Line endings in the session: `.text` files keep them, `.txt` files of older versions are upgraded.
+final class LineEndingSessionTests: XCTestCase {
+    var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-endings-\(UUID().uuidString)")
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private struct Interrupted: Error {}
+    private let mixed = "a\r\nb\nc\rd\r\r\n"
+
+    private func store(_ preserves: Bool = true) -> SessionStore {
+        SessionStore(directory: dir, fullSync: false, preservesLineEndings: preserves)
+    }
+
+    private func snapshot(_ tabs: [TabState], changed: [UUID: String] = [:]) -> SessionSnapshot {
+        SessionSnapshot(state: SessionState(windows: [WindowState(tabs: tabs)]), changedContents: changed,
+                        liveContentIDs: Set(tabs.map { $0.id }))
+    }
+
+    private func bytes(_ text: String?) -> [UInt8]? { text.map { Array($0.utf8) } }
+
+    private func files() throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("tabs").path))
+    }
+
+    func testContentsKeepEveryBreak() throws {
+        for text in ["a\nb\n", "a\rb\r", "a\r\nb\r\n", mixed] {
+            let tab = TabState(untitledNumber: 1, hasContent: true, lineEnding: .cr, lineEndingChosen: true, rawOffsets: true)
+            try store().write(snapshot([tab], changed: [tab.id: text]))
+            let loaded = store().load()
+            XCTAssertEqual(bytes(loaded.contents[tab.id]), bytes(text))
+            XCTAssertEqual(loaded.state.windows[0].tabs[0], tab)
+            XCTAssertEqual(try Data(contentsOf: store().contentURL(for: tab.id)), Data(text.utf8))
+            XCTAssertEqual(try files(), ["\(tab.id.uuidString).text"])
+        }
+    }
+
+    /// The app does not turn the new format on yet: files and journal are what they were.
+    func testSwitchedOffStoreWritesTheOldFormat() throws {
+        let tab = TabState(untitledNumber: 1, hasContent: true, lineEnding: .crlf)
+        let old = SessionStore(directory: dir, fullSync: false)
+        XCTAssertFalse(old.preservesLineEndings)
+        try old.write(snapshot([tab], changed: [tab.id: "a\nb"]))
+        XCTAssertEqual(try files(), ["\(tab.id.uuidString).txt"])
+        let journal = try String(contentsOf: old.journalURL, encoding: .utf8)
+        XCTAssertFalse(journal.contains("rawOffsets"))
+        XCTAssertFalse(journal.contains("lineEndingChosen"))
+        XCTAssertEqual(bytes(old.load().contents[tab.id]), bytes("a\nb"))
+    }
+
+    func testOldSessionIsUpgradedWithoutLoss() throws {
+        let kinds = LineEnding.allCases
+        let tabs = kinds.map { TabState(untitledNumber: 1, hasContent: true, lineEnding: $0, selection: [2, 3]) }
+        try store(false).write(snapshot(tabs, changed: Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, "a\nbb\nc") })))
+
+        let loaded = store().load()
+        for (tab, ending) in zip(tabs, kinds) {
+            // The bytes the older version would have saved into a file.
+            XCTAssertEqual(loaded.contents[tab.id].map { Data($0.utf8) },
+                           try TextCodec.encode("a\nbb\nc", encoding: .utf8, hasBOM: false, lineEnding: ending))
+        }
+        XCTAssertEqual(loaded.state.windows[0].tabs.map { $0.selection }, [[2, 3], [3, 4], [2, 3]])
+        XCTAssertEqual(loaded.state.windows[0].tabs.map { $0.rawOffsets }, [true, true, true])
+        XCTAssertEqual(try files(), Set(tabs.map { "\($0.id.uuidString).txt" }), "loading changes nothing on disk")
+
+        // Nothing was typed, and the user picks another kind for new lines: the text stays.
+        var state = loaded.state
+        for i in state.windows[0].tabs.indices { state.windows[0].tabs[i].lineEnding = .cr }
+        try store().write(SessionSnapshot(state: state, changedContents: [:], liveContentIDs: Set(tabs.map { $0.id })))
+        XCTAssertEqual(try files(), Set(tabs.map { "\($0.id.uuidString).text" }))
+        let again = store().load()
+        XCTAssertEqual(again.contents, loaded.contents)
+        XCTAssertEqual(again.state.windows[0].tabs.map { $0.selection }, [[2, 3], [3, 4], [2, 3]], "moved only once")
+    }
+
+    func testCleanTabKeepsItsOldSelection() throws {
+        let tab = TabState(filePath: "/tmp/a.txt", lineEnding: .crlf, selection: [5, 1])
+        try store(false).write(SessionSnapshot(state: SessionState(windows: [WindowState(tabs: [tab])]),
+                                               changedContents: [:], liveContentIDs: []))
+        XCTAssertEqual(store().load().state.windows[0].tabs[0], tab, "there is no text to count breaks in")
+    }
+
+    func testOrphansOfBothFormats() throws {
+        try store().write(snapshot([]))
+        let new = UUID(), old = UUID()
+        try AtomicFile.write(Data(mixed.utf8), to: store().contentURL(for: new), fullSync: false)
+        try AtomicFile.write(Data("a\nb".utf8), to: store(false).contentURL(for: old), fullSync: false)
+        let loaded = store().load()
+        XCTAssertEqual(bytes(loaded.orphans[new]), bytes(mixed))
+        XCTAssertEqual(bytes(loaded.orphans[old]), bytes("a\nb"))
+    }
+
+    /// Stops the write after every change on disk in turn, and checks what a restart finds.
+    private func interrupt(_ prepare: () throws -> Void, _ next: SessionSnapshot,
+                           check: (LoadedSession, Int) throws -> Void) throws -> Int {
+        var steps = 0
+        while true {
+            try? FileManager.default.removeItem(at: dir)
+            try prepare()
+            let writer = store()
+            var done = 0
+            writer.didChangeDisk = {
+                done += 1
+                if done > steps { throw Interrupted() }
+            }
+            // `steps` changes are made, then the process dies.
+            var finished = true
+            do { try writer.write(next) } catch is Interrupted { finished = false }
+            try check(store().load(), steps + 1)
+            if finished { return steps }
+            steps += 1
+        }
+    }
+
+    func testInterruptedWriteOfNewSessionKeepsBreaks() throws {
+        var tab = TabState(untitledNumber: 1, hasContent: true, lineEnding: .crlf, rawOffsets: true)
+        let before = "a\r\nb", after = "a\r\nb\rc\n"
+        let first = snapshot([tab], changed: [tab.id: before])
+        tab.lineEnding = .cr // the journal changes together with the text
+        let steps = try interrupt({ try self.store().write(first) }, snapshot([tab], changed: [tab.id: after])) { loaded, step in
+            XCTAssertEqual(bytes(loaded.contents[tab.id]), bytes(after), "stopped after change \(step)")
+        }
+        XCTAssertEqual(steps, 2, "content, journal")
+    }
+
+    /// A `.txt` session: the upgrade writes `.text`, the journal, then removes `.txt`.
+    func testInterruptedUpgradeKeepsBreaks() throws {
+        var typed = TabState(untitledNumber: 1, hasContent: true, lineEnding: .crlf)
+        var untouched = TabState(untitledNumber: 2, hasContent: true, lineEnding: .crlf)
+        let first = snapshot([typed, untouched], changed: [typed.id: "a\nb", untouched.id: "c\nd"])
+        for tab in [typed, untouched] { XCTAssertEqual(tab.rawOffsets, nil) }
+        typed.lineEnding = .cr
+        untouched.lineEnding = .cr
+        typed.rawOffsets = true
+        untouched.rawOffsets = true
+        let next = snapshot([typed, untouched], changed: [typed.id: "a\r\nb\rc"])
+
+        var seen: [[String]] = []
+        let steps = try interrupt({ try self.store(false).write(first) }, next) { loaded, step in
+            XCTAssertEqual(bytes(loaded.contents[untouched.id]), bytes("c\r\nd"), "stopped after change \(step)")
+            XCTAssertEqual(bytes(loaded.contents[typed.id]), bytes("a\r\nb\rc"), "stopped after change \(step)")
+            seen.append(try files().map { String($0.split(separator: ".")[1]) }.sorted())
+        }
+        XCTAssertEqual(steps, 5, "two contents, journal, two removals")
+        XCTAssertEqual(seen.first, ["text", "txt", "txt"])
+        XCTAssertEqual(seen.last, ["text", "text"])
+    }
+}
