@@ -479,9 +479,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             if let self { self.app.openAskingAboutBigFiles(urls, in: self) }
         }
         if firstTime {
+            let hasPlace = doc.restoredTop != nil || doc.restoredScrollY > 0
             editor.restoreViewState()
             restoredDocument = doc.id
-            widthAtRestore = doc.restoredScrollY > 0 ? editor.scrollView.contentView.frame.width : nil
+            widthAtRestore = hasPlace ? editor.scrollView.contentView.frame.width : nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.widthAtRestore = nil }
         }
         window?.makeFirstResponder(editor.textView)
@@ -695,7 +696,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
                             fingerprint: d.fingerprint, indent: d.indentOverride,
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
-                            monospaced: d.monospaced, language: d.languageOverride?.token)
+                            monospaced: d.monospaced, language: d.languageOverride?.token, top: d.top)
         }
     }
 

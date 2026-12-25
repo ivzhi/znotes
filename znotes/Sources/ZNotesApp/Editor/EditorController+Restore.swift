@@ -1,0 +1,102 @@
+import AppKit
+import ZNotesCore
+
+/// What the editor remembers about the scroll position it restored.
+struct RestoredScroll {
+    /// Where the restored position put the text.
+    var y: CGFloat
+    /// `Document.contentVersion` at that time: after an edit the saved line may be another one.
+    var version: Int
+    /// The place that is still being checked; nil when the checks are over.
+    var pending: ScrollAnchor?
+}
+
+/// The place in the file after a restart, or when a closed tab or window comes back.
+extension EditorController {
+    /// Restores selection and scroll position from the session once the view is in a window.
+    func restoreViewState() {
+        // At launch the views have no size yet, and heights depend on the width.
+        textView.window?.layoutIfNeeded()
+        let len = textView.text.length
+        let sel = document.restoredSelection
+        let loc = min(max(0, sel.location), len)
+        let selLen = min(max(0, sel.length), len - loc)
+        textView.setSelectedRange(NSRange(location: loc, length: selLen))
+        guard document.restoredTop != nil || document.restoredScrollY > 0 else {
+            textView.scrollRangeToVisible(textView.selectedRange())
+            keepTop()
+            restored = RestoredScroll(y: scrollView.contentView.bounds.minY, version: document.contentVersion)
+            return
+        }
+        scrollToLineStart()
+        applyRestoredScroll()
+    }
+
+    /// Puts the row saved in the session to the top of the screen.
+    func applyRestoredScroll() {
+        if document.restoredTop == nil {
+            // A session of an older version has only a height. It is an estimate: the row it gives now is the place.
+            textView.sizeToFit()
+            scroll(toY: document.restoredScrollY)
+            textView.layoutViewport()
+            keepTop()
+        }
+        guard let top = document.restoredTop ?? topAnchor() else { return }
+        restores += 1
+        place(top, checks: 6)
+    }
+
+    /// From here on the row counts, not the height. An empty tab whose file could not be read has no rows to go by: the
+    /// saved height is used when the file comes.
+    private func keepTop() {
+        if !document.needsLoadFromDisk { document.restoredTop = topAnchor() }
+    }
+
+    /// The row at the top of the screen, as it is drawn; nil when the editor has no size.
+    func topAnchor() -> ScrollAnchor? {
+        // Asked in the middle of restoring (the session is written, the app quits): the place it is going to.
+        if let pending = restored?.pending, isAtRestoredScroll { return pending }
+        guard textView.visibleRect.height > 0, let row = textView.visibleRows().first else { return nil }
+        let line = lineIndex.line(at: row.range.location)
+        return ScrollAnchor(line: line, column: row.range.location - lineIndex.start(ofLine: line),
+                            dy: Double(scrollView.contentView.bounds.minY - row.minY))
+    }
+
+    /// TextKit corrects its estimates while the window is being drawn and moves the row away, so it is put back a few
+    /// times, unless the user has scrolled, typed or moved the caret.
+    private func place(_ top: ScrollAnchor, checks: Int) {
+        // In a file that has become shorter: its end.
+        let line = lineIndex.contentRange(ofLine: min(top.line, lineIndex.lineCount - 1))
+        textView.layoutViewport()
+        scrollRow(at: line.location + min(top.column, line.length), by: CGFloat(top.dy))
+        textView.layoutViewport()
+        let version = document.contentVersion, restore = restores, selection = textView.selectedRange()
+        restored = RestoredScroll(y: scrollView.contentView.bounds.minY, version: version, pending: checks > 0 ? top : nil)
+        guard checks > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak document] in
+            // The tab may be closed by then; `self.document` does not keep it alive.
+            guard let self, document != nil, self.restores == restore else { return }
+            guard self.isAtRestoredScroll, self.textView.selectedRange() == selection else {
+                self.restored?.pending = nil
+                return
+            }
+            self.place(top, checks: checks - 1)
+        }
+    }
+
+    /// The user has not scrolled or edited the text since the position was restored. A shift of less than a row is not
+    /// scrolling: at the end of a file AppKit itself moves the view by a few points when the estimates change.
+    var isAtRestoredScroll: Bool {
+        guard let restored, restored.version == document.contentVersion else { return false }
+        return abs(scrollView.contentView.bounds.minY - restored.y) < (textView.drawnRows.first?.height ?? 12)
+    }
+
+    /// The wheel, the trackpad or the scroller: even a shift of a point is the user's.
+    func forgetRestoredScrollWhenUserScrolls() {
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(userScrolled), name: name, object: scrollView)
+        }
+    }
+
+    @objc private func userScrolled() { restored = nil }
+}
