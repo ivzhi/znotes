@@ -1101,6 +1101,10 @@ impl<'a> Page<'a> {
         }
         let near = |s: &&&Span| s.is(style) && s.outer.start <= at && at <= s.outer.end;
         let near = spans.iter().find(near).map(|s| Target::On(s.outer.clone()));
+        // Nothing goes between a backslash and the character that it escapes.
+        if near.is_none() && escaped(self.text, at) && self.text[at..].starts_with(|c: char| c.is_ascii_punctuation()) {
+            return self.target(style, block, at - 1..at - 1);
+        }
         near.unwrap_or(Target::Empty(at))
     }
 
@@ -1224,7 +1228,13 @@ impl<'a> Page<'a> {
                     let tight =
                         at == self.prefix(line).content && !before.is_empty() && !before.ends_with([' ', '\t', '>']);
                     let mark = Self::mark(style);
-                    let open = format!("{}{mark}", if tight { " " } else { "" });
+                    // A backslash right before the mark would take away its meaning.
+                    let gap = match escaped(self.text, at) {
+                        true => "\\",
+                        false if tight => " ",
+                        false => "",
+                    };
+                    let open = format!("{gap}{mark}");
                     ops.insert(at, Side::Pair(open.len()), format!("{open}{mark}"));
                 }
                 Target::On(r) if remove => push(block, r),
@@ -1266,14 +1276,7 @@ impl<'a> Page<'a> {
         let old: Vec<Bytes> = parts.iter().map(|p| p.0.clone()).collect();
         let mut left = vec![true; parts.len()];
         if let Some(change) = ops.clone().finish(self, &old) {
-            let mut text = String::new();
-            let mut from = 0;
-            for e in &change.edits {
-                text.push_str(&self.text[from..self.map.index.to_utf8(e.range.start)]);
-                text.push_str(&e.text);
-                from = self.map.index.to_utf8(e.range.end());
-            }
-            text.push_str(&self.text[from..]);
+            let text = self.applied(&change);
             let new = Page::new(&text, &change.selection);
             for (left, r) in left.iter_mut().zip(&new.selection) {
                 let block = new.lines[new.line_at(r.start)].block;
@@ -1283,6 +1286,19 @@ impl<'a> Page<'a> {
         let wider = left.contains(&true);
         parts.into_iter().zip(left).filter(|p| p.1).for_each(|((r, whole), _)| *r = whole);
         wider
+    }
+
+    /// The new text of the document.
+    fn applied(&self, change: &Change) -> String {
+        let mut text = String::new();
+        let mut from = 0;
+        for e in &change.edits {
+            text.push_str(&self.text[from..self.map.index.to_utf8(e.range.start)]);
+            text.push_str(&e.text);
+            from = self.map.index.to_utf8(e.range.end());
+        }
+        text.push_str(&self.text[from..]);
+        text
     }
 
     fn mark(style: Style) -> &'static str {
@@ -1504,7 +1520,7 @@ impl<'a> Page<'a> {
         });
         let mark = "#".repeat(level.into()) + " ";
         let mut ops = Ops::default();
-        for line in lines {
+        for &line in &lines {
             let p = self.prefix(line);
             let block = self.block(line);
             if level > 0 {
@@ -1536,7 +1552,37 @@ impl<'a> Page<'a> {
                 _ => {}
             }
         }
+        if level == 0 {
+            self.keep_apart(&lines, &mut ops);
+        }
         ops.finish(self, &self.selection)
+    }
+
+    /// An empty line after a former heading if `---` or `===` below would make it a heading again. `lines`: those that
+    /// become plain text after `ops`.
+    fn keep_apart(&self, lines: &[usize], ops: &mut Ops) {
+        // The last line of the text and of all the heading.
+        let ends = |line: usize| match self.block(line) {
+            Some(b) if b.setext() => (b.last - 1, b.last),
+            _ => (line, line),
+        };
+        let at = |line: &usize| self.lines[ends(*line).0].text.end;
+        let old: Vec<Bytes> = lines.iter().map(|l| at(l)..at(l)).collect();
+        let Some(change) = ops.clone().finish(self, &old) else { return };
+        let text = self.applied(&change);
+        let new = Page::new(&text, &change.selection);
+        let blocks: Vec<Option<usize>> = new.selection.iter().map(|s| new.lines[new.line_at(s.start)].block).collect();
+        for (i, line) in lines.iter().enumerate() {
+            // Several lines may be in one block: only after the last one.
+            let Some(block) = blocks[i].filter(|b| blocks.get(i + 1) != Some(&Some(*b))) else { continue };
+            let last = ends(*line).1;
+            if new.blocks[block].setext() && last + 1 < self.lines.len() {
+                // The quotes around go on.
+                let quotes = &self.text[self.lines[last + 1].text.start..self.prefix(last + 1).tail];
+                let gap = format!("{}{}", self.newline(last), quotes.trim_end());
+                ops.insert(self.lines[last].text.end, Side::Close, gap);
+            }
+        }
     }
 
     // ---- Quotes, blocks of code, rules ---------------------------------------------------------------------
@@ -2483,6 +2529,20 @@ mod tests {
         }
     }
 
+    /// The same for a cursor without a word.
+    #[test]
+    fn cursor_after_backslash() {
+        for (button, m) in STYLES {
+            press(button, "C:\\dir\\¦", &format!("C:\\dir\\\\{m}¦{m}"));
+            press(button, &format!("C:\\dir\\\\{m}¦{m}"), "C:\\dir\\\\¦");
+            press(button, "\\¦ б", &format!("\\\\{m}¦{m} б"));
+            press(button, "\\\\¦", &format!("\\\\{m}¦{m}"));
+            // The escaped character stays escaped.
+            toggle(button, "¦\\*", &format!("{m}¦{m}\\*"));
+            press(button, "\\¦*", &format!("{m}¦{m}\\*"));
+        }
+    }
+
     /// Found by `random_texts`: nothing can be done with the backslash, and the button did nothing.
     #[test]
     fn backslash_before_a_space() {
@@ -2537,6 +2597,36 @@ mod tests {
         for text in ["1.а", "2025", "-а", "**а** б", "`а`", "[а](u)", "<b>а</b>", "1\\. а", "==", "[ ] а"] {
             press(Heading(2), &format!("## {text}¦"), &format!("{text}¦"));
         }
+    }
+
+    /// What is below does not make the text a heading again.
+    #[test]
+    fn heading_above_a_rule() {
+        for (on, off) in [
+            ("## а¦\n---\nб", "а¦\n\n---\nб"),
+            ("## а ##¦\n---", "а¦\n\n---"),
+            ("## а¦\n===", "а¦\n\n==="),
+            ("## а¦\n-", "а¦\n\n-"),
+            ("а¦\n---\n---", "а¦\n\n---"),
+            ("## а¦\nб\n---", "а¦\n\nб\n---"),
+            ("> ## а¦\n> ---", "> а¦\n>\n> ---"),
+            ("- ## а¦\n  ---", "- а¦\n\n  ---"),
+            ("‹## а\n## б›\n---", "‹а\nб›\n\n---"),
+        ] {
+            press(Heading(2), on, off);
+            press(Heading(0), on, off);
+            assert!(is_pressed(Heading(0), off), "{off}");
+            // The next presses do not take the rule away. A heading takes the place of a list item.
+            if !off.starts_with('-') {
+                let again = changed(off, |p| p.press(Heading(2))).unwrap();
+                press(Heading(2), &again, off);
+            }
+        }
+        // These are not a line under a heading.
+        for below in ["***", "\n---", "    ---", "б"] {
+            press(Heading(2), &format!("## а¦\n{below}"), &format!("а¦\n{below}"));
+        }
+        press(Heading(2), "> ## а¦\n---", "> а¦\n---");
     }
 
     /// The YAML block selected with the rest of the text, as with ⌘A, does not count.

@@ -399,10 +399,9 @@ impl<'a> Page<'a> {
 
     fn link(&mut self, r: Bytes, l: &NodeLink, node: &'a AstNode<'a>) {
         let source = &self.text[r.clone()];
-        let Some(end) = node.last_child().map(|c| self.map.bytes(c.data.borrow().sourcepos).end) else {
-            // Without a text there would be nothing left to see.
-            return;
-        };
+        // Without a text there would be nothing left to see.
+        let Some(last) = node.last_child().filter(|_| !blank(node)) else { return };
+        let end = self.map.bytes(last.data.borrow().sourcepos).end;
         if source.starts_with('<') && source.ends_with('>') && source.len() > 2 {
             self.style(r.start + 1..r.end - 1, Style::Link);
             self.hide(r.start..r.start + 1);
@@ -453,6 +452,15 @@ impl<'a> Page<'a> {
             self.add(r, What::Widget(image), None);
         }
     }
+}
+
+/// There is nothing in a link but spaces and line breaks.
+fn blank<'a>(link: &'a AstNode<'a>) -> bool {
+    link.children().all(|c| match &c.data.borrow().value {
+        NodeValue::Text(t) => t.trim().is_empty(),
+        NodeValue::SoftBreak | NodeValue::LineBreak => true,
+        _ => false,
+    })
 }
 
 #[cfg(test)]
@@ -694,6 +702,7 @@ mod tests {
         check("> [a\n> ](u)", "a\n", &[(QUOTE, "> [a\n> ](u)"), (LINK, "a\n")]);
         // Without a text nothing would be left to see.
         stays("[](u) [a] [b][c] [d](e f)", &[]);
+        stays("[ ](u) [  ](u \"t\") [\n](u)\n- [ ](u)", &[]);
     }
 
     #[test]
@@ -782,7 +791,7 @@ mod tests {
                     edges.by_ref().find(|e| matches!(e, NodeEdge::End(e) if e.same_node(n)));
                 }
                 // Not hidden without a text.
-                NodeValue::Link(_) if n.first_child().is_none() => out += &source(n),
+                NodeValue::Link(_) if blank(n) => out += &source(n),
                 _ => {}
             }
         }
