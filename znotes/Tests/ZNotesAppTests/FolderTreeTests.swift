@@ -639,6 +639,86 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertNotNil(row(beside))
     }
 
+    private func append(_ text: String, to path: String) throws {
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+    }
+
+    /// The size changed while its column was off, and the order did not: the column shows it as it is now.
+    func testColumnTurnedOnShowsWhatIsKnownNow() throws {
+        for byStats in [TreeSort.name, .size] {
+            let a = try file("a", "1")
+            try file("b", "123456789")
+            showRoot()
+            tree.isActive = { true }
+            panelWidth(500)
+            // Something makes the dates and sizes be checked.
+            choose(column: .created)
+            if byStats == .size { choose(sort: .size) }
+            XCTAssertEqual(cells(a).count, 1)
+            try append("2345", to: a)
+            waitUntil("checked", 4) { tree.model.listing(of: root)?.files.first { $0.name == "a" }?.size == 5 }
+            choose(column: .size)
+            XCTAssertEqual(cells(a).last, TreeColumns.sizeText(5), "\(byStats)")
+            choose(column: .size)
+            choose(column: .created)
+            choose(sort: .name)
+        }
+    }
+
+    /// The same when the column had no room and gets it.
+    func testColumnThatGetsRoomShowsWhatIsKnownNow() throws {
+        let a = try file("a", "1")
+        showRoot()
+        tree.isActive = { true }
+        panelWidth(140)
+        choose(sort: .size)
+        choose(column: .size)
+        XCTAssertEqual(tree.shownColumns, [])
+        XCTAssertEqual(cells(a), [])
+        try append("2345", to: a)
+        waitUntil("checked", 4) { tree.model.listing(of: root)?.files.first { $0.name == "a" }?.size == 5 }
+        panelWidth(500)
+        XCTAssertEqual(cells(a), [TreeColumns.sizeText(5)])
+    }
+
+    /// FR-16: a file that moves to another place in the order does not take the scroll position with it.
+    func testScrollStaysWhenRowsAtTheTopMove() throws {
+        for i in 0..<90 { try setDate(try file(String(format: "f%02d", i)), Double(100_000 - i)) }
+        showRoot()
+        tree.isActive = { true }
+        choose(sort: .modified)
+        let clip = tree.view.scrollView.contentView
+        func top() -> String { tree.node(at: outline.row(at: NSPoint(x: 1, y: clip.bounds.minY + 1)))?.key ?? "" }
+        func scroll(to path: String) {
+            clip.scroll(to: NSPoint(x: 0, y: outline.rect(ofRow: row(path)!).minY))
+            tree.view.scrollView.reflectScrolledClipView(clip)
+            XCTAssertEqual(top(), path)
+        }
+
+        // The row at the top moves away: the ones under it stay where they are.
+        scroll(to: root + "/f45")
+        var y = clip.bounds.minY, before = row(root + "/f45")!
+        try setDate(root + "/f45", 200_000)
+        waitUntil("moved", 4) { row(root + "/f45")! < before }
+        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+        // The one that was above comes into the place the moved one has left.
+        XCTAssertEqual(top(), root + "/f44")
+        XCTAssertEqual(row(root + "/f46"), before + 1)
+
+        // Every row on the screen has changed: the offset stays.
+        scroll(to: root + "/f60")
+        y = clip.bounds.minY
+        before = row(root + "/f60")!
+        let visible = outline.rows(in: outline.visibleRect)
+        let paths = (visible.location..<NSMaxRange(visible)).compactMap { tree.node(at: $0)?.entry?.path }
+        for (i, path) in paths.enumerated() { try setDate(path, Double(300_000 - i)) }
+        waitUntil("moved", 4) { paths.allSatisfy { row($0)! < before } }
+        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+    }
+
     // MARK: Opening and marks
 
     /// The end of a long name is on the screen: the name gets shorter in the middle.

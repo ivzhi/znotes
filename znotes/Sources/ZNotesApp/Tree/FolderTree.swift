@@ -211,7 +211,12 @@ final class FolderTree: NSObject {
         view.header.show(shown, right: cell?.maxX ?? 0)
         guard shown != shownColumns else { return }
         shownColumns = shown
-        outline.enumerateAvailableRowViews { view, _ in (view.view(atColumn: 0) as? TreeEntryView)?.columns = shown }
+        // With the entry of now: a date or a size that changed while its column was not shown has not reached the view.
+        outline.enumerateAvailableRowViews { view, row in
+            guard let cell = view.view(atColumn: 0) as? TreeEntryView, let entry = node(at: row)?.entry else { return }
+            cell.columns = shown
+            cell.show(entry.file, path: entry.path, state: entry.state)
+        }
     }
 
     /// Real path → has unsaved changes.
@@ -298,13 +303,40 @@ final class FolderTree: NSObject {
         }
         let selected = keys(at: outline.selectedRowIndexes)
         let clip = view.scrollView.contentView, top = clip.bounds.minY
-        let firstRow = top > 0 ? outline.row(at: NSPoint(x: 1, y: top + 1)) : -1
-        let first = node(at: firstRow).map { ($0.key, top - outline.rect(ofRow: firstRow).minY) }
+        let anchors = top > 0 ? anchors(from: top) : []
         guard sync(root, FilePath.root, folders) else { return }
         // The outline remembers numbers of rows.
         let rows = selected.isEmpty ? IndexSet() : IndexSet((0..<outline.numberOfRows).filter { selected.contains(node(at: $0)!.key) })
         if rows != outline.selectedRowIndexes { outline.selectRowIndexes(rows, byExtendingSelection: false) }
-        if let (key, offset) = first, let row = row(of: key) { scroll(to: outline.rect(ofRow: row).minY + offset) }
+        if top > 0 { scroll(to: position(of: anchors) ?? top) }
+    }
+
+    /// A row on the screen, and how far the screen starts below its top.
+    private struct Anchor {
+        let key: String
+        let offset: CGFloat
+        let stat: FileStat?
+    }
+
+    /// The rows on the screen, from the top down.
+    private func anchors(from top: CGFloat) -> [Anchor] {
+        let first = outline.row(at: NSPoint(x: 1, y: top + 1))
+        guard first >= 0 else { return [] }
+        let bottom = top + view.scrollView.contentView.bounds.height
+        return (first..<outline.numberOfRows).lazy.prefix { self.outline.rect(ofRow: $0).minY < bottom }.compactMap { row in
+            self.node(at: row).map { Anchor(key: $0.key, offset: top - self.outline.rect(ofRow: row).minY, stat: $0.entry?.file.stat) }
+        }
+    }
+
+    /// Where to scroll to so that the first row with the same date and size stays where it was. One with another may
+    /// have gone to another place in the order, and the screen does not follow it. Nil: there is no such row.
+    private func position(of anchors: [Anchor]) -> CGFloat? {
+        for anchor in anchors {
+            if let row = row(of: anchor.key), node(at: row)?.entry?.file.stat == anchor.stat {
+                return outline.rect(ofRow: row).minY + anchor.offset
+            }
+        }
+        return nil
     }
 
     /// True: rows came, went or moved.
