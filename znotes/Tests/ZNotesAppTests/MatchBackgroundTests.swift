@@ -177,6 +177,40 @@ final class MatchBackgroundTests: XCTestCase {
         XCTAssertEqual(try marked(all), [])
     }
 
+    /// AC-19 (FR-26): a match of nothing but the CR of a CRLF, or a LF, is seen at the end of its line with invisibles
+    /// off, and a jump selects exactly it.
+    func testMatchesOfLineBreaks() async throws {
+        make("one\r\ntwo\r\n\r\nend", name: "a.txt")
+        XCTAssertFalse(editor.invisiblesShown)
+        let bar = FindBar(frame: NSRect(x: 0, y: 0, width: 600, height: 60))
+        bar.editor = editor
+        bar.show(replace: false)
+        bar.specialsBox.state = .on
+        bar.findField.stringValue = "\\r"
+        bar.refresh()
+        spin(until: 5) { bar.statusText.contains("3") }
+        spin()
+        XCTAssertEqual(try marked(all), [3, 8, 10])
+        await bar.find(forward: true)?.value
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 3, length: 1))
+        await bar.find(forward: true)?.value
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 8, length: 1))
+        // A LF has its place too; `marked` leaves LF out, so ask what was drawn.
+        bar.findField.stringValue = "\\n"
+        bar.refresh()
+        spin()
+        spin()
+        var shown: [Int] = []
+        let tlm = try XCTUnwrap(tv.textLayoutManager)
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: []) { fragment in
+            if let f = fragment as? InvisiblesLayoutFragment, let place = f.characterRange {
+                shown += (f.shownMatches ?? []).map { place.location + $0.location }
+            }
+            return true
+        }
+        XCTAssertEqual(shown, [4, 9, 11])
+    }
+
     /// Characters of several UTF-16 units have the background from edge to edge, painted once, and their neighbors do not.
     func testMatchesOfComposedCharacters() throws {
         for query in ["😀", "❤️", "b😀c", "👨‍👩‍👧", "🇫🇷", "и\u{306}", "xи\u{306}y", "e\u{301}\u{323}"] {

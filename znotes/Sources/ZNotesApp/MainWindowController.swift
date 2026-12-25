@@ -328,6 +328,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         sideSplit.autoresizingMask = [.width, .height]
         editorHost.addSubview(findBar)
         findBar.onLayoutChange = { [weak self] in self?.layoutEditorArea() }
+        findBar.specialsBox.state = app.settings.searchSpecialCharacters ? .on : .off
+        findBar.onSpecialsChange = { [weak app] in app?.rememberSearchSpecialCharacters($0) }
         window.contentView = rootView
         tabBar.delegate = self
         bottomSplit.onChange = { [weak app] in app?.markSessionChanged() }

@@ -184,6 +184,7 @@ enum TestHooks {
             wc.findBar.findField.stringValue = step.path ?? ""
             if let rep = step.text { wc.findBar.replaceField.stringValue = rep }
             wc.findBar.regexBox.state = step.flags?.contains("regex") == true ? .on : .off
+            wc.findBar.specialsBox.state = step.flags?.contains("specials") == true ? .on : .off
             wc.findBar.refresh()
             next(0.1)
         case "find-dump":

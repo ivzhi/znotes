@@ -1040,6 +1040,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return true
     }
 
+    /// The checkbox of a search bar: remembered for the next launch and new windows; other open bars keep theirs, as
+    /// with their other checkboxes.
+    func rememberSearchSpecialCharacters(_ on: Bool) {
+        guard settings.searchSpecialCharacters != on else { return }
+        do {
+            try SettingsFile.update(["searchSpecialCharacters"], to: JSONValue(any: on))
+            settings.searchSpecialCharacters = on
+        } catch {
+            reportSettingsWriteError(error)
+        }
+    }
+
     // MARK: Language (settings window)
 
     /// Takes effect at the next launch: the interface never mixes languages.

@@ -1,7 +1,7 @@
 import AppKit
 import ZNotesCore
 
-/// Find / replace bar above the editor: case, whole word, regex (with groups in the replacement), search in
+/// Find / replace bar above the editor: case, whole word, regex (with groups in the replacement), `\n \r \t`, search in
 /// selection, match counter and highlighting of every visible match.
 final class FindBar: NSView, NSTextFieldDelegate {
     static let rowHeight: CGFloat = 30
@@ -12,6 +12,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     let caseBox = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
     let wordBox = NSButton(checkboxWithTitle: L("Слово", "Word", note: "checkbox of the search bar: whole words only"), target: nil, action: nil)
     let regexBox = NSButton(checkboxWithTitle: L("Регулярные", "Regex"), target: nil, action: nil)
+    let specialsBox = NSButton(checkboxWithTitle: L("Спецсимволы", "Escapes", note: "checkbox of the search bar: read \\n, \\r, \\t as characters"),
+                               target: nil, action: nil)
     let selectionBox = NSButton(checkboxWithTitle: L("В выделении", "In Selection"), target: nil, action: nil)
     private var prevButton: NSButton!
     private var nextButton: NSButton!
@@ -23,6 +25,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     /// "In selection" scope captured when the option was turned on.
     private(set) var scope: NSRange?
     var onLayoutChange: (() -> Void)?
+    /// The state of `specialsBox` is remembered between launches: called when it changes.
+    var onSpecialsChange: ((Bool) -> Void)?
     weak var editor: EditorController? {
         didSet {
             if oldValue !== editor {
@@ -59,8 +63,10 @@ final class FindBar: NSView, NSTextFieldDelegate {
         wordBox.toolTip = L("Целое слово", "Whole word")
         regexBox.toolTip = L("Искать по регулярному выражению. Пример: \\d+ находит любое число",
                              "Search with a regular expression. Example: \\d+ finds any number")
+        specialsBox.toolTip = L("\\n — перевод строки LF, \\r — CR, \\t — табуляция, \\\\ — обратная косая черта",
+                                "\\n is a LF line break, \\r is a CR, \\t is a tab, \\\\ is a backslash")
         selectionBox.toolTip = L("Искать только в выделенном фрагменте", "Search only in the selected text")
-        for b in [caseBox, wordBox, regexBox, selectionBox] {
+        for b in optionBoxes {
             b.target = self
             b.action = #selector(optionChanged(_:))
             b.font = .systemFont(ofSize: 11)
@@ -111,7 +117,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private static let pad: CGFloat = 6
     private static let closeWidth: CGFloat = 22
 
-    private var optionBoxes: [NSButton] { [caseBox, wordBox, regexBox, selectionBox] }
+    private var optionBoxes: [NSButton] { [caseBox, wordBox, regexBox, specialsBox, selectionBox] }
     /// The width the title needs in the current language.
     private func titleWidth(_ b: NSButton) -> CGFloat { b.fittingSize.width.rounded(.up) + 2 }
 
@@ -182,17 +188,23 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     // MARK: Showing
 
-    func show(replace: Bool) {
+    func show(replace: Bool) { show(replace: replace, takingSelection: true) }
+
+    private func show(replace: Bool, takingSelection: Bool) {
         let wasHidden = isHidden
         replaceMode = replace || (replaceMode && !wasHidden)
         isHidden = false
-        if let tv = editor?.textView {
+        if takingSelection, let tv = editor?.textView {
             let sel = tv.selectedRange()
             // A short one-line selection becomes the pattern; a multi-line one becomes the search scope.
             if sel.length > 0 {
                 let multiLine = TextCodec.hasLineBreak(tv.text.substring(with: sel))
                 if multiLine { if wasHidden { setScope(sel) } }
-                else if sel.length < 500 { findField.stringValue = tv.text.substring(with: sel) }
+                else if sel.length < 500 {
+                    findField.stringValue = tv.text.substring(with: sel)
+                    // A backslash in the selected text is to be found as it is.
+                    if findField.stringValue.contains("\\") { setSpecials(false) }
+                }
             }
         }
         needsLayout = true
@@ -209,6 +221,12 @@ final class FindBar: NSView, NSTextFieldDelegate {
         editor?.searchHighlight = nil
         onLayoutChange?()
         if let tv = editor?.textView { window?.makeFirstResponder(tv) }
+    }
+
+    private func setSpecials(_ on: Bool) {
+        guard (specialsBox.state == .on) != on else { return }
+        specialsBox.state = on ? .on : .off
+        onSpecialsChange?(on)
     }
 
     private func setScope(_ r: NSRange?) {
@@ -232,7 +250,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     var skipsInPlaceSearch = false
 
     var options: SearchOptions {
-        SearchOptions(caseSensitive: caseBox.state == .on, wholeWord: wordBox.state == .on, regex: regexBox.state == .on)
+        SearchOptions(caseSensitive: caseBox.state == .on, wholeWord: wordBox.state == .on, regex: regexBox.state == .on,
+                      specialCharacters: specialsBox.state == .on)
     }
 
     /// Current search, or nil (empty or invalid pattern; the field turns red for an invalid regex).
@@ -477,11 +496,21 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     private func showCount(_ n: Int, current: Int?) {
-        if n == 0 {
+        if n == 0, looksForEscapes {
+            // In the counter itself: without the pointer over it the user would not know what to turn on.
+            showLabel(L("включите «Спецсимволы»", "try “Escapes”", note: "match counter, no matches: names the checkbox of the search bar"),
+                      problem: true, tip: L("Нет совпадений. Чтобы \\n, \\r и \\t означали перевод строки и табуляцию, включите «Спецсимволы».",
+                                            "No matches. To find line breaks and tabs with \\n, \\r and \\t, turn on “Escapes”."))
+        } else if n == 0 {
             showLabel(L("нет совпадений", "no matches"), problem: !findField.stringValue.isEmpty)
         } else {
             showLabel(current.map { "\($0) / \(n)" } ?? "\(n)")
         }
+    }
+
+    /// `\n`, `\r` or `\t` is searched as two characters.
+    private var looksForEscapes: Bool {
+        !options.regex && !options.specialCharacters && ["\\n", "\\r", "\\t"].contains { findField.stringValue.contains($0) }
     }
 
     /// Reports a search that did not change the text, in the bar and (in a window) as a sheet.
@@ -559,13 +588,21 @@ final class FindBar: NSView, NSTextFieldDelegate {
             case .done(let rep):
                 self.refresh()
                 guard tv.selectedRange() == sel else { return } // moved during the search: leave it there
+                var next: Int?
                 if let rep {
                     let n = (rep as NSString).length
                     tv.apply([TextEdit(sel, rep)], selection: [NSRange(location: sel.location + n, length: 0)],
                              actionName: L("Замена", "Replace", context: "undo"), literal: true)
                     if let s = self.scope { self.scope = NSRange(location: s.location, length: max(0, s.length + n - sel.length)) }
+                    next = sel.location + n
                 }
-                self.find(forward: true)
+                // From the end of the replacement, not from the caret: a caret does not stay inside a CRLF, and before
+                // the pair it would find the replaced character again.
+                if let next, let search = self.makeSearch() {
+                    self.navigate(search, from: next, forward: true, incremental: false)
+                } else {
+                    self.find(forward: true)
+                }
             case .failed(let trouble):
                 self.markFailed(expr, trouble)
                 self.reportNothingReplaced(Self.message(trouble))
@@ -611,7 +648,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     /// Opens the bar with a search moved over from the regex editor (FR-32).
     func load(pattern: String, replacement: String, caseSensitive: Bool) {
-        show(replace: true)
+        show(replace: true, takingSelection: false)
         findField.stringValue = pattern
         replaceField.stringValue = replacement
         regexBox.state = .on
@@ -627,10 +664,12 @@ final class FindBar: NSView, NSTextFieldDelegate {
         guard sel.length > 0 else { return }
         findField.stringValue = tv.text.substring(with: sel)
         regexBox.state = .off
+        setSpecials(false)
         refresh()
     }
 
     @objc private func optionChanged(_ sender: NSButton) {
+        if sender === specialsBox { onSpecialsChange?(sender.state == .on) }
         if sender === selectionBox {
             if sender.state == .on, let tv = editor?.textView, tv.selectedRange().length > 0 {
                 setScope(tv.selectedRange())
