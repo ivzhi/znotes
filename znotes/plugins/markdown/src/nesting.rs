@@ -53,7 +53,7 @@ pub fn limit(html: String, deepest: usize) -> String {
             if !foreign && tag.name == "plaintext" {
                 break;
             }
-            let nests = if left_out.is_empty() { open.before(&tag) } else { !VOID.contains(&tag.name.as_str()) };
+            let nests = if left_out.is_empty() { open.before(&tag) } else { open.may_nest(&tag) };
             if !nests {
                 true
             } else if left_out.is_empty() && open.0.len() < deepest {
@@ -88,6 +88,17 @@ struct Tag {
     slash: bool,
     /// Has an attribute of `<font>`.
     styled: bool,
+}
+
+impl Tag {
+    /// Nothing can be inside. In HTML `/>` means that only for `<svg/>` and `<math/>`.
+    fn empty(&self) -> bool {
+        VOID.contains(&self.name.as_str()) || self.slash && matches!(self.name.as_str(), "svg" | "math")
+    }
+
+    fn ends_foreign(&self) -> bool {
+        ENDS_FOREIGN.contains(&self.name.as_str()) || self.name == "font" && self.styled
+    }
 }
 
 /// The first tag that starts at `at` or later. Comments are skipped. A tag without an end is not a tag.
@@ -323,12 +334,21 @@ impl Open {
         self.0.last().is_some_and(|e| e.foreign)
     }
 
+    /// Something can be inside this element, if it opens here.
+    fn may_nest(&self, tag: &Tag) -> bool {
+        if self.foreign() && !tag.ends_foreign() {
+            !tag.slash
+        } else {
+            !tag.empty()
+        }
+    }
+
     /// Closes what an opening tag closes by itself. `false`: nothing can be inside this element.
     fn before(&mut self, tag: &Tag) -> bool {
         let name = tag.name.as_str();
         if self.foreign() {
-            if !ENDS_FOREIGN.contains(&name) && !(name == "font" && tag.styled) {
-                return !tag.slash;
+            if !tag.ends_foreign() {
+                return self.may_nest(tag);
             }
             // HTML ends the picture.
             while self.foreign() {
@@ -349,6 +369,8 @@ impl Open {
             "button" | "select" => {
                 self.close_from(self.find(&[name], |e| e.scope));
             }
+            // A form inside an open one is skipped.
+            "form" if self.find(&["form"], |_| false).is_some() => return false,
             "option" => self.close_last(&["option"]),
             "optgroup" => self.close_last(&["option", "optgroup"]),
             "rb" | "rp" | "rt" | "rtc" if self.find(&["ruby"], |e| e.scope).is_some() => {
@@ -379,13 +401,23 @@ impl Open {
         if HEADINGS.contains(&name) {
             self.close_last(&HEADINGS);
         }
-        !VOID.contains(&name)
+        !tag.empty()
     }
 
     /// A closing tag. `true` if it has closed an element with everything inside.
     fn close(&mut self, name: &str) -> bool {
         let at = match name {
             _ if FORMATTING.contains(&name) => return self.close_formatting(name),
+            // What was opened in the form and not closed stays open.
+            "form" => {
+                if self.find(&["form"], |e| e.scope).is_some() {
+                    self.close_last(&["dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"]);
+                }
+                if let Some(form) = self.find(&["form"], |e| e.scope) {
+                    self.0.remove(form);
+                }
+                return false;
+            }
             "li" => self.find(&["li"], |e| e.scope || matches!(e.name.as_str(), "ol" | "ul")),
             "p" => self.find(&["p"], |e| e.scope || e.name == "button"),
             _ if HEADINGS.contains(&name) => self.find(&HEADINGS, |e| e.scope),
@@ -438,6 +470,20 @@ mod tests {
         stays(&"<select><option>a<option>b</select><ruby>a<rp>(<rt>b<rp>)</ruby>".repeat(100), 2);
         stays(&"<br><img src=a><hr><input></br></p><td>".repeat(100), 1);
         stays(&"<svg><path d=''/><g/></svg>".repeat(100), 2);
+        stays(&"<form>a<br>".repeat(100), 1);
+        stays(&"<form><p>a</form>".repeat(100), 2);
+    }
+
+    /// `<svg/>` is closed at once: what follows is HTML, not a picture.
+    #[test]
+    fn empty_pictures_have_nothing_inside() {
+        for name in ["svg", "math"] {
+            let rows = format!("<tr><td><{name} class=\"icon\"/><td>name");
+            stays(&("<table>".to_owned() + &rows.repeat(300) + "</table>"), DEEPEST);
+            stays(&format!("<div><{name}/>{}<a href=x>y</a></div>", "x<wbr>".repeat(600)), DEEPEST);
+            // Also where tags are left out already.
+            assert_eq!(cut(&format!("<p><b><{name}/>x</b></p>"), 1), format!("<p><{name}/>x</p>"));
+        }
     }
 
     #[test]
@@ -448,7 +494,15 @@ mod tests {
     /// In a browser one more element stays open after each of these.
     #[test]
     fn closing_tags_that_close_nothing_do_not_make_room() {
-        for piece in ["<b><div></b>", "<span><div></span>", "<div></span>", "<table><td></div>", "<svg><div/>"] {
+        for piece in [
+            "<b><div></b>",
+            "<span><div></span>",
+            "<div></span>",
+            "<table><td></div>",
+            "<svg><div/>",
+            "<form><div></form>",
+            "<svg><wbr>",
+        ] {
             let html = cut(&piece.repeat(1000), 10);
             let opened = (html.matches('<').count()).saturating_sub(2 * html.matches("</").count());
             assert!(opened <= 20, "{piece}: {opened}");
