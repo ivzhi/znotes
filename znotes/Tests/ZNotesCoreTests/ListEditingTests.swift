@@ -124,6 +124,17 @@ final class ListEditingTests: XCTestCase {
         XCTAssertNil(try! ListEditing(text: "1. a\n1. b", lines: LineIndex("1. a\n1. b")).apply(.toggleDone, targets: [0, 1]).edit)
     }
 
+    func testListsThatStartedAloneAreCountedWhenTheyJoin() {
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\nb\n1. c"), "1. a\n2. b\n3. c")
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\nb\n1. c", [1]), "1. a\n2. b\n3. c")
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\nb\n1. c\n1. d", [1]), "1. a\n2. b\n3. c\n4. d")
+    }
+
+    /// As in Markdown: two spaces are not enough to nest under `1. `, so the item belongs to the outer list (README).
+    func testTwoSpacesUnderANumberAreTheSameLevel() {
+        XCTAssertEqual(run(.toggle(.numbered), "1. a\n  1. b\n2. c\nd", [3]), "1. a\n  2. b\n3. c\n4. d")
+    }
+
     // MARK: AC-22, FR-33
 
     func testToggleDoneChecksAllThenUnchecksAll() {
@@ -155,5 +166,403 @@ final class ListEditingTests: XCTestCase {
         XCTAssertEqual(editing.extent(of: .toggle(.checklist), targets: [50]), 50...50)
         XCTAssertEqual(editing.extent(of: .toggle(.numbered), targets: [50]), 0...99)
         XCTAssertEqual(editing.extent(of: .toggleDone, targets: [50]), 50...50)
+    }
+
+    /// The answers are those of a plain walk over the markers, and the walk is not repeated for every location:
+    /// 200 000 carets would take minutes with it.
+    func testLocationsOfManyCarets() throws {
+        func walk(_ markers: [TextEdit], _ location: Int) -> Int {
+            var shift = 0
+            for e in markers {
+                if e.range.length == 0, e.range.location == location { return location + shift + e.delta }
+                if e.range.location >= location { break }
+                if NSMaxRange(e.range) > location { return e.range.location + shift + (e.replacement as NSString).length }
+                shift += e.delta
+            }
+            return location + shift
+        }
+        let small = "a\n- b\n\n1. c\n  d\n10. e" as NSString
+        for kind in [ListKind.checklist, .bulleted, .numbered] {
+            let change = try ListEditing(text: small, lines: LineIndex(small)).apply(.toggle(kind), targets: Array(0..<6))
+            for location in 0...small.length { XCTAssertEqual(change.map(location), walk(change.markers, location), "\(kind) \(location)") }
+        }
+
+        let count = 200_000
+        let text = String(repeating: "ab\n", count: count) as NSString
+        let change = try ListEditing(text: text, lines: LineIndex(text)).apply(.toggle(.bulleted), targets: Array(0..<count))
+        let start = Date()
+        for n in 0..<count where change.map(3 * n + 1) != 5 * n + 3 || change.lineStart(3 * n) != 5 * n { XCTFail("line \(n)"); break }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+    }
+}
+
+// MARK: - Typing
+
+final class ListTypingTests: XCTestCase {
+    private enum Key { case enter, softEnter, tab, backtab, backspace }
+
+    private let styles: [IndentStyle] = [.spaces(2), .spaces(4), .spaces(8), .tabs]
+
+    private func apply(_ typing: ListTyping, to text: NSString) -> NSString {
+        let out = NSMutableString(string: text)
+        // Deleting the text between a lone CR and a lone LF must not join them.
+        if let edit = typing.edit { LineBreakRule.adjust([edit], in: text).apply(to: out) }
+        return out
+    }
+
+    private func press(_ key: Key, _ text: NSString, _ sel: NSRange, _ style: IndentStyle = .spaces(4),
+                       _ ending: LineEnding = .lf) -> ListTyping? {
+        let editing = ListEditing(text: text, lines: LineIndex(text))
+        switch key {
+        case .enter: return editing.newline(replacing: sel, lineEnding: ending)
+        case .softEnter: return editing.softNewline(replacing: sel, lineEnding: ending)
+        case .tab: return editing.nest(sel, style: style)
+        case .backtab: return editing.unnest(sel)
+        case .backspace: return editing.backspace(caret: sel.location)
+        }
+    }
+
+    /// `|` is the caret; two of them are the ends of the selection.
+    private func parse(_ marked: String) -> (NSString, NSRange) {
+        let parts = marked.components(separatedBy: "|")
+        let from = (parts[0] as NSString).length
+        return (parts.joined() as NSString, NSRange(location: from, length: parts.count > 2 ? (parts[1] as NSString).length : 0))
+    }
+
+    private func mark(_ text: NSString, _ sel: NSRange) -> String {
+        let out = NSMutableString(string: text)
+        if sel.length > 0 { out.insert("|", at: NSMaxRange(sel)) }
+        out.insert("|", at: sel.location)
+        return out as String
+    }
+
+    /// Nil when no rule applies.
+    private func type(_ key: Key, _ marked: String, _ style: IndentStyle = .spaces(4), _ ending: LineEnding = .lf) -> String? {
+        let (text, sel) = parse(marked)
+        return press(key, text, sel, style, ending).map { mark(apply($0, to: text), $0.selection) }
+    }
+
+    private func perform(_ command: ListLineCommand, _ marked: String) -> String? {
+        let (text, sel) = parse(marked)
+        return ListEditing(text: text, lines: LineIndex(text)).perform(command, on: sel, lineEnding: .lf)
+            .map { mark(apply($0, to: text), $0.selection) }
+    }
+
+    // MARK: Enter: FR-22, AC-15, AC-16
+
+    func testEnterStartsTheNextItem() {
+        XCTAssertEqual(type(.enter, "1. a|\n2. b\n3. c"), "1. a\n2. |\n3. b\n4. c")
+        XCTAssertEqual(type(.enter, "- [x] мол|око"), "- [x] мол\n- [ ] |око")
+        XCTAssertEqual(type(.enter, "- a|"), "- a\n- |")
+        XCTAssertEqual(type(.enter, "  * a|b"), "  * a\n  * |b")
+        XCTAssertEqual(type(.enter, "\t+ [X] a|"), "\t+ [X] a\n\t+ [ ] |")
+        XCTAssertEqual(type(.enter, "7) a|\n8) b"), "7) a\n8) |\n9) b")
+        XCTAssertEqual(type(.enter, "2026. Итоги|"), "2026. Итоги\n2027. |")
+        XCTAssertEqual(type(.enter, "- |a"), "- \n- |a")
+    }
+
+    func testEnterMovesTheCaretWithLongerNumbers() {
+        let source = (1...9).map { "\($0). x" }.joined(separator: "\n")
+        XCTAssertEqual(type(.enter, source + "|\n10. y"), source + "\n10. |\n11. y")
+    }
+
+    func testEnterInTheIndentOrTheMarkerIsAnOrdinaryOne() {
+        for text in ["|- a", "  |  - a", "-| a", "1|. a", "- [|x] a", "- [x]| a", "text|", "-a|", "---|", ""] {
+            XCTAssertNil(type(.enter, text), text)
+        }
+    }
+
+    func testEnterReplacesTheSelectionInsideAnItem() {
+        XCTAssertEqual(type(.enter, "1. a|bc|d\n2. e"), "1. a\n2. |d\n3. e")
+        XCTAssertEqual(type(.enter, "- |abc|"), "- \n- |")
+        XCTAssertNil(type(.enter, "- a|b\n- c|d"))
+        XCTAssertNil(type(.enter, "-| a|b"))
+    }
+
+    func testEnterUsesTheGivenLineBreak() {
+        XCTAssertEqual(type(.enter, "1. a|\r\n2. b", .spaces(4), .crlf), "1. a\r\n2. |\r\n3. b")
+        XCTAssertEqual(type(.enter, "1. a|\r2. b", .spaces(4), .cr), "1. a\r2. |\r3. b")
+        XCTAssertEqual(type(.softEnter, "1. a|", .spaces(4), .cr), "1. a\r   |")
+    }
+
+    // MARK: Enter without text: FR-23, AC-17
+
+    func testEnterInAnEmptyItemGoesUpAndThenEndsTheList() {
+        for nested in ["  - |", "    - |", "\t- |"] {
+            XCTAssertEqual(type(.enter, "- a\n" + nested), "- a\n- |", nested)
+        }
+        XCTAssertEqual(type(.enter, "- a\n- |"), "- a\n|")
+        XCTAssertEqual(type(.enter, "- [ ]|"), "|")
+        XCTAssertEqual(type(.enter, "1. a\n   1. b\n   2. |\n2. c"), "1. a\n   1. b\n2. |\n3. c")
+        XCTAssertEqual(type(.enter, "1. a\n2. |\n3. c"), "1. a\n|\n3. c", "a list cut off keeps its numbers, as with the button")
+    }
+
+    // MARK: Tab and ⇧Tab: FR-24, FR-25, AC-18, AC-19
+
+    /// The nested item starts where Markdown reads it as nested. The expected texts were checked with comrak, the
+    /// GFM parser of the Markdown plugin.
+    func testTabNestsAsMarkdownReadsItAndBacktabRestores() {
+        let table: [(marker: String, next: String, indents: [String])] = [ // 2, 4, 8 spaces, tab
+            ("1. ", "2. ", ["   ", "    ", "   ", "\t"]),
+            ("- ", "- ", ["  ", "    ", "  ", "\t"]),
+            ("- [ ] ", "- [ ] ", ["  ", "    ", "  ", "\t"]),
+            ("10. ", "11. ", ["    ", "    ", "    ", "\t"]),
+            ("100. ", "101. ", ["     ", "     ", "        ", "\t "]),
+            ("-   ", "-   ", ["    ", "    ", "    ", "\t"]),
+        ]
+        for row in table {
+            for (style, indent) in zip(styles, row.indents) {
+                let numbered = row.next.first!.isNumber
+                let source = "\(row.marker)a\n\(row.next)|b"
+                let nested = "\(row.marker)a\n\(indent)\(numbered ? "1. " : row.next)|b"
+                XCTAssertEqual(type(.tab, source, style), nested, "\(row.marker) \(style)")
+                XCTAssertEqual(type(.backtab, nested, style), source, "\(row.marker) \(style)")
+            }
+        }
+        for (style, indent) in zip(styles, table[0].indents) {
+            let source = "1. a\n2. |b\n3. c", nested = "1. a\n\(indent)1. |b\n2. c"
+            XCTAssertEqual(type(.tab, source, style), nested)
+            XCTAssertEqual(type(.backtab, nested, style), source)
+        }
+    }
+
+    func testTabJoinsTheListUnderTheItemAbove() {
+        XCTAssertEqual(type(.tab, "1. a\n   1. x\n2. |b\n3. c", .spaces(2)), "1. a\n   1. x\n   2. |b\n2. c")
+        XCTAssertEqual(type(.tab, "1. a\n2. |b\n   1. x\n3. c", .spaces(2)), "1. a\n   1. |b\n   2. x\n2. c")
+    }
+
+    func testTabThatCannotNestChangesNothing() {
+        for text in ["|- a\n- b", "1. |a", "- a\n  - |b", "- a\n\n- |b", "- a\ntext\n- |b"] {
+            let (source, sel) = parse(text)
+            XCTAssertEqual(press(.tab, source, sel), ListTyping(edit: nil, selection: sel), text)
+        }
+    }
+
+    func testTabInTheTextIsAnOrdinaryOne() {
+        for text in ["- a\n- b|", "- a\n- |b|", "- a\n|text"] { XCTAssertNil(type(.tab, text), text) }
+    }
+
+    func testTabLeavesTheNestedItems() {
+        XCTAssertEqual(type(.tab, "- a\n|- b\n    - x"), "- a\n    |- b\n    - x")
+        XCTAssertEqual(type(.tab, "- a\n- b\n  |- x\n  - y", .spaces(2)), "- a\n- b\n  |- x\n  - y")
+    }
+
+    func testBacktabWorksFromAnyPlaceOfTheItem() {
+        XCTAssertEqual(type(.backtab, "1. a\n   1. b\n   2. c|d|e\n   3. f\n2. g"),
+                       "1. a\n   1. b\n2. c|d|e\n   1. f\n3. g", "the rest is a new level under the item")
+        XCTAssertEqual(type(.backtab, "- a\n| \t- b"), "- a\n|- b")
+        for text in ["- a|", "    - a|", "text|", "- a\n  |text"] { XCTAssertNil(type(.backtab, text), text) }
+    }
+
+    // MARK: Backspace, ⇧Enter, the check box: FR-26, FR-27, AC-20
+
+    func testBackspaceAfterTheMarkerRemovesIt() {
+        XCTAssertEqual(type(.backspace, "- |a"), "|a")
+        XCTAssertEqual(type(.backspace, "  - [x] |a"), "  |a")
+        XCTAssertEqual(type(.backspace, "1. a\n2. |b\n3. c"), "1. a\n|b\n3. c")
+        for text in ["- a|", "-| a", "|- a", "|a", "- [x]| a"] { XCTAssertNil(type(.backspace, text), text) }
+    }
+
+    func testSoftEnterAlignsWithTheText() {
+        XCTAssertEqual(type(.softEnter, "10. a|b\n11. c"), "10. a\n    |b\n11. c")
+        XCTAssertEqual(type(.softEnter, "\t- [ ] a|"), "\t- [ ] a\n\t      |")
+        XCTAssertNil(type(.softEnter, "|- a"))
+        XCTAssertNil(type(.softEnter, "text|"))
+    }
+
+    func testCheckboxAtALocation() {
+        let text = "x\n  - [ ] a\n- b" as NSString
+        let editing = ListEditing(text: text, lines: LineIndex(text))
+        let found = (-1...text.length + 1).filter { editing.checkbox(at: $0) != nil }
+        XCTAssertEqual(found, [6, 7, 8])
+        XCTAssertEqual(editing.checkbox(at: 7), NSRange(location: 6, length: 3))
+    }
+
+    // MARK: Numbers: FR-29, FR-30, FR-31
+
+    func testTheFirstNumberStaysAndOtherListsDoNotChange() {
+        XCTAssertEqual(type(.enter, "9. z\n\n5. a|\n6. b\n\n1. c"), "9. z\n\n5. a\n6. |\n7. b\n\n1. c")
+        XCTAssertEqual(type(.tab, "5. a\n6. |b\n7. c"), "5. a\n    1. |b\n6. c")
+    }
+
+    func testANewLevelStartsWithOne() {
+        XCTAssertEqual(type(.tab, "- a\n7. |b\n8. c"), "- a\n    1. |b\n7. c")
+        XCTAssertEqual(perform(.indent(unit: "  "), "- a\n|7. b\n8. c|"), "- a\n|  1. b\n  2. c|")
+    }
+
+    func testEqualNumbersStayEqual() {
+        XCTAssertEqual(type(.enter, "1. a|\n1. b"), "1. a\n1. |\n1. b")
+        XCTAssertEqual(type(.tab, "1. a\n1. |b\n1. c"), "1. a\n    1. |b\n1. c")
+        XCTAssertNil(perform(.delete, "1. a\n1. |b\n1. c"))
+    }
+
+    func testDeletingLines() {
+        XCTAssertEqual(perform(.delete, "1. a\n2. |b\n3. c"), "1. a\n|2. c")
+        XCTAssertEqual(perform(.delete, "1. |a\n2. b\n3. c"), "|1. b\n2. c")
+        XCTAssertEqual(perform(.delete, "1. a\n|\n1. b\n2. c"), "1. a\n|2. b\n3. c")
+        XCTAssertNil(perform(.delete, "1. a\n2. |b"))
+        XCTAssertNil(perform(.delete, "- a\n- |b\n- c"))
+    }
+
+    func testMovingLines() {
+        XCTAssertEqual(perform(.moveUp, "1. a\n2. b|\n3. c"), "1. b|\n2. a\n3. c")
+        XCTAssertEqual(perform(.moveDown, "1. |a\n2. b|\n3. c"), "1. c\n2. |a\n3. b|")
+        XCTAssertEqual(perform(.moveUp, "1. a\n\n5. |b\n6. c"), "1. a\n2. |b\n\n5. c")
+        XCTAssertEqual(perform(.moveDown, "1. a|\n\n5. b\n6. c"), "\n5. a|\n6. b\n7. c")
+        XCTAssertNil(perform(.moveUp, "1. a|\n2. b"))
+        XCTAssertNil(perform(.moveDown, "1. a\n2. b|"))
+    }
+
+    func testShiftingSeveralLines() {
+        XCTAssertEqual(perform(.indent(unit: "    "), "1. a\n|2. b\n3. c|\n4. d"), "1. a\n|    1. b\n    2. c|\n2. d")
+        XCTAssertEqual(perform(.outdent(tabWidth: 4), "1. a\n|    1. b\n    2. c|\n2. d"), "1. a\n|2. b\n3. c|\n4. d")
+        XCTAssertNil(perform(.indent(unit: "\t"), "|5. a\n6. b|"), "the whole list goes with its numbers")
+    }
+
+    // MARK: Long lists: AC-24, AC-25
+
+    private func long(_ count: Int) -> NSMutableString {
+        NSMutableString(string: (1...count).map { "\($0). " + String(repeating: "t", count: 110) }.joined(separator: "\n"))
+    }
+
+    private func numbers(_ text: NSString) -> [Int] {
+        let editing = ListEditing(text: text, lines: LineIndex(text))
+        return (0..<editing.lines.lineCount).compactMap { editing.line($0).number }
+    }
+
+    func testAListAtTheLimitIsCounted() throws {
+        let text = long(10_000)
+        XCTAssertGreaterThan(text.length, 1_000_000)
+        let caret = NSRange(location: LineIndex(text).contentEnd(ofLine: 4), length: 0)
+        let out = apply(try XCTUnwrap(press(.enter, text, caret)), to: text)
+        XCTAssertEqual(numbers(out), Array(1...10_001))
+    }
+
+    func testInALongerListOnlyTheItemGetsANumber() throws {
+        let text = long(10_001)
+        let lines = LineIndex(text)
+        let enter = try XCTUnwrap(press(.enter, text, NSRange(location: lines.contentEnd(ofLine: 4), length: 0)))
+        XCTAssertEqual(enter.edit?.replacement, "\n6. ")
+        XCTAssertEqual(numbers(apply(enter, to: text)), Array(1...6) + Array(6...10_001))
+
+        let tab = try XCTUnwrap(press(.tab, text, NSRange(location: lines.start(ofLine: 5000), length: 0)))
+        XCTAssertEqual(numbers(apply(tab, to: text)), Array(1...5000) + [1] + Array(5002...10_001))
+        let back = try XCTUnwrap(press(.backtab, apply(tab, to: text), tab.selection))
+        XCTAssertEqual(apply(back, to: apply(tab, to: text)), text)
+
+        XCTAssertNil(ListEditing(text: text, lines: lines).perform(.delete, on: NSRange(location: 0, length: 0), lineEnding: .lf))
+        let equal = String(repeating: "1. a\n", count: 20_000) as NSString
+        XCTAssertEqual(press(.enter, equal, NSRange(location: 50_004, length: 0))?.edit?.replacement, "\n1. ")
+    }
+
+    // MARK: Random operations
+
+    private struct Random: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// The lines without indents and markers.
+    private func texts(_ text: NSString) -> [String] {
+        let editing = ListEditing(text: text, lines: LineIndex(text))
+        return (0..<editing.lines.lineCount).map { n in
+            let l = editing.line(n), range = editing.lines.contentRange(ofLine: n)
+            let skip = l.isBlank ? range.length : l.indentLength + l.markerLength
+            return text.substring(with: NSRange(location: range.location + skip, length: range.length - skip))
+        }
+    }
+
+    /// The first item whose number does not follow the previous one of its list.
+    private func gap(_ text: NSString) -> String? {
+        let editing = ListEditing(text: text, lines: LineIndex(text))
+        var nesting = ListNesting()
+        var last: [Int: Int] = [:]
+        for n in 0..<editing.lines.lineCount {
+            let l = editing.line(n)
+            guard let list = nesting.add(l), let number = l.number else { continue }
+            if let previous = last[list], number != previous + 1 { return "line \(n + 1): \(number) after \(previous)" }
+            last[list] = number
+        }
+        return nil
+    }
+
+    func testRandomOperationsKeepTheTextsAndTheNumbers() {
+        let breaks: [[LineEnding]] = [[.lf], [.cr], [.crlf], [.lf, .cr, .crlf]]
+        let first = UInt64.random(in: 0..<1 << 40)
+        for seed in first..<first + 400 {
+            if let failure = randomRun(seed: seed, breaks: breaks[Int(seed % 4)], style: styles[Int(seed / 4 % 4)]) {
+                return XCTFail("seed \(seed): \(failure)")
+            }
+        }
+    }
+
+    private func randomRun(seed: UInt64, breaks: [LineEnding], style: IndentStyle) -> String? {
+        var random = Random(state: seed)
+        let source = NSMutableString()
+        var number = 0
+        for i in 0..<Int.random(in: 2...6, using: &random) {
+            if i > 0 {
+                let ending = breaks.randomElement(using: &random)!
+                // After an empty line, a LF right behind a lone CR would make one CRLF of the two and join the lists.
+                source.append((ending == .lf && source.hasSuffix("\r") ? .cr : ending).sequence)
+            }
+            switch Int.random(in: 0..<8, using: &random) {
+            case 0: number = 0
+            case 1: source.append("w\(i)"); number = 0
+            case 2: source.append("- b\(i)")
+            case 3: source.append("- [x] c\(i)")
+            default: number += 1; source.append("\(number). n\(i)")
+            }
+        }
+        var text: NSString = NSString(string: source)
+        var log = [String(text).debugDescription]
+        for _ in 0..<30 {
+            let lines = LineIndex(text)
+            let editing = ListEditing(text: text, lines: lines)
+            let line = Int.random(in: 0..<lines.lineCount, using: &random)
+            let l = editing.line(line), start = lines.start(ofLine: line)
+            let textStart = start + l.indentLength + l.markerLength
+            let sel = NSRange(location: Int.random(in: textStart...max(textStart, lines.contentEnd(ofLine: line)), using: &random), length: 0)
+            let atText = NSRange(location: textStart, length: 0)
+            let ending = breaks.randomElement(using: &random)!
+            let typing: ListTyping?
+            let name: String
+            var sorted = false, removed: Int?
+            switch Int.random(in: 0..<8, using: &random) {
+            case 0, 1: name = "enter"; typing = editing.newline(replacing: sel, lineEnding: ending)
+            case 2, 3: name = "tab"; typing = editing.nest(atText, style: style)
+            case 4: name = "backtab"; typing = editing.unnest(sel)
+            case 5: name = "backspace"; typing = editing.backspace(caret: textStart)
+            case 6:
+                name = "delete"
+                removed = line
+                let plain = LineOperations(text: text, lines: lines).delete(sel)
+                typing = editing.perform(.delete, on: sel, lineEnding: ending) ?? ListTyping(edit: plain.edit, selection: plain.selection)
+            default:
+                name = "move up"
+                sorted = true
+                typing = editing.perform(.moveUp, on: sel, lineEnding: ending)
+                    ?? LineOperations(text: text, lines: lines, lineEnding: ending).moveUp(sel).map { ListTyping(edit: $0.edit, selection: $0.selection) }
+            }
+            guard let typing, typing.edit != nil else { continue }
+            let next = apply(typing, to: text)
+            log.append("\(name) at line \(line + 1): \(String(next).debugDescription)")
+            var before = texts(text), after = texts(next)
+            if let removed { before.remove(at: removed) }
+            if sorted { before.sort(); after.sort() }
+            if before.joined() != after.joined() { return "the texts changed\n" + log.joined(separator: "\n") }
+            if NSMaxRange(typing.selection) > next.length { return "the selection is outside\n" + log.joined(separator: "\n") }
+            // `10. ` is wider than `9. `, so items right under its text are not nested any more (README): not counted here.
+            if numbers(next).contains(where: { $0 > 9 }) { break }
+            if let gap = gap(next) { return gap + "\n" + log.joined(separator: "\n") }
+            text = next
+        }
+        return nil
     }
 }
