@@ -7,6 +7,7 @@
 #   make run       build the app and open it
 #   make measure   launch time and memory of the release app (median of several runs)
 #   make bench-typing  typing latency in a generated 50 MB file (release app)
+#                      (scripts/bench-typing.sh --lists: Enter in long numbered lists)
 #   make markdown  built-in Markdown plugin: fmt, clippy, tests, licenses, build (scripts/markdown.sh)
 #   make bench-markdown  typing and preview latency of the Markdown split (release app)
 #   make install   copy znotes.app to $(APPDIR) and link the `znotes` command into $(BINDIR)

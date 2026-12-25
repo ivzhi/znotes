@@ -13,9 +13,16 @@
 # (RUNS=n): opening, typing at the start, in the middle and at the end, Tab at the end, a 20-line block that includes the
 # long line, session restore (process start → tab ready), replacing the whole text as one edit. Peak memory is
 # ledger_phys_footprint_peak of the process: one value for opening and typing, another for opening and replacing.
+#
+# scripts/bench-typing.sh --lists   200 times Enter at the start of a numbered list: 1 000 items, 9 790 items of 30 and
+# of 100 characters, and as many lines where every tenth item has a nested one. With the 200 new items these lists stay
+# within 10 000 lines, where every key counts the whole list. p95 and the growth of the peak memory (the undo
+# history keeps the rest of the list for every key). Median of 3 runs (RUNS=n).
 set -eu
 cd "$(dirname "$0")/.."
 ONE_LINE=0
+LISTS=0
+if [ "${1:-}" = "--lists" ]; then LISTS=1; shift; fi
 if [ "${1:-}" = "--one-line" ]; then ONE_LINE=1; shift; fi
 SIZE_MB="${1:-50}"
 KIND="${2:-txt}"
@@ -25,6 +32,43 @@ APP=build/znotes.app/Contents/MacOS/znotes
 NO_NAP="-NSAppSleepDisabled YES"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+
+if [ "$LISTS" = 1 ]; then
+  printf 'machine:   %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
+  for kind in "1000 30 0" "9790 30 0" "9790 100 0" "9790 30 10"; do
+    set -- $kind
+    perl -e 'my ($n, $length, $nested) = @ARGV;
+      for (1 .. $n) { print "$_. ", "t" x $length, "\n"; print " " x (2 + length $_), "- nested\n" if $nested && $_ % $nested == 0 }' \
+      "$1" "$2" "$3" > "$TMP/list.txt"
+    head -n "$1" "$TMP/list.txt" > "$TMP/cut" && mv "$TMP/cut" "$TMP/list.txt"
+    r=1
+    while [ "$r" -le "${RUNS:-3}" ]; do
+      rm -rf "$TMP/support"
+      cat > "$TMP/script.json" <<JSON
+[{"op":"open","path":"$TMP/list.txt"},{"op":"wait","ms":500},{"op":"memory","path":"$TMP/before$r"},
+ {"op":"select","range":[3,0]},
+ {"op":"bench","count":200,"at":-1,"intervalMs":10,"name":"insertNewline:","path":"$TMP/enter$r.json"},
+ {"op":"memory","path":"$TMP/after$r"},{"op":"quit"}]
+JSON
+      ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP" $NO_NAP >/dev/null 2>&1 &
+      PID=$!
+      i=0
+      while kill -0 "$PID" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
+      kill "$PID" 2>/dev/null || true
+      [ -f "$TMP/after$r" ] || { echo "benchmark did not finish" >&2; exit 1; }
+      r=$((r + 1))
+    done
+    perl -e '
+      sub get { open(my $h, "<", $_[0]) or die $_[0]; local $/; <$h> }
+      sub median { my @s = sort { $a <=> $b } @_; $s[$#s / 2] }
+      my ($dir, $runs, $n, $length, $nested) = @ARGV;
+      my @p95 = map { get("$dir/enter$_.json") =~ /latencyP95Ms" : ([\d.]+)/; $1 } 1 .. $runs;
+      my @memory = map { get("$dir/after$_") - get("$dir/before$_") } 1 .. $runs;
+      printf "%6d lines, %3d characters%s  Enter p95 %5.1f ms (%s)   memory +%.0f MB\n", $n, $length, $nested ? ", nested" : "        ",
+        median(@p95), join(" ", map { sprintf "%.1f", $_ } @p95), median(@memory)' "$TMP" "${RUNS:-3}" "$1" "$2" "$3"
+  done
+  exit 0
+fi
 
 if [ "$ONE_LINE" = 1 ]; then
   # Waits for the file $1 and then for the app to quit.
