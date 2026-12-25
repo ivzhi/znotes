@@ -223,12 +223,14 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
 
 final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDelegate, NSMenuItemValidation {
     unowned let app: AppController
-    private(set) var documents: [Document] = []
+    private(set) var documents: [Document] = [] {
+        didSet { NotificationCenter.default.post(name: .znOpenFilesChanged, object: nil) }
+    }
     private(set) var activeIndex = 0
     let menuBar: InWindowMenuBar
     let tabBar = TabBarView()
     let editorToolbar: EditorToolbarView
-    /// Empty undo history handed to the window while the terminal has the focus: ⌘Z must not edit the document then.
+    /// Empty undo history handed to the window while the terminal or the tree has the focus: ⌘Z must not edit the document then.
     private let consoleUndoManager = UndoManager()
     private var focusObservation: NSKeyValueObservation?
     private var undoObservers: [NSObjectProtocol] = []
@@ -247,6 +249,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     var isTreeOpenedLast: Bool
     /// The restored tree, kept until its contents exist.
     var pendingTreeState: TreeState
+    /// Contents of the tree; created when it is first shown.
+    var folderTree: FolderTree?
+    /// False while the window is being restored: the disk is read after it is ready.
+    var mayStartTree = false
     private(set) var shownEditor: EditorController?
     /// Plugin panel on screen (see +Plugins).
     var shownPanel: PluginPanel?
@@ -350,6 +356,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         rootView.editorToolbarHeight = app.settings.showToolbar ? EditorToolbarView.height : 0
         tabBar.activeTabColor = Theme.editorBackground(app.settings.colors)
         editorToolbar.setNeedsRefresh()
+        refreshTree()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -452,7 +459,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let clip = editor.scrollView.contentView, center = NotificationCenter.default
         center.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(visibleAreaResized), name: NSView.frameDidChangeNotification, object: clip)
-        editor.textView.onDropFiles = { [weak self] urls in self?.app.open(urls, in: self) }
+        editor.textView.onDropFiles = { [weak self] urls in
+            if let self { self.app.openAskingAboutBigFiles(urls, in: self) }
+        }
         if firstTime {
             editor.restoreViewState()
             restoredDocument = doc.id
@@ -481,6 +490,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         window.title = doc.displayName
         window.representedURL = doc.fileURL
         window.isDocumentEdited = doc.isDirty
+        refreshTree()
     }
 
     private func documentChanged(_ doc: Document) {
@@ -583,7 +593,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     }
 
     func tabBarDidDoubleClickEmptyArea(_ bar: TabBarView) { newDocument(nil) }
-    func tabBar(_ bar: TabBarView, didDropFiles urls: [URL]) { app.open(urls, in: self) }
+    func tabBar(_ bar: TabBarView, didDropFiles urls: [URL]) { app.openAskingAboutBigFiles(urls, in: self) }
 
     func tabBar(_ bar: TabBarView, menuFor index: Int) -> NSMenu? {
         let m = NSMenu()
@@ -729,12 +739,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         docs.forEach { $0.onChange = nil }
         documents.removeAll()
         console = nil
+        folderTree?.stop()
         app.windowClosed(self, state: state, documents: docs)
         panel?.terminateAll()
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
-        focusInConsole ? consoleUndoManager : activeDocument?.undoManager
+        focusInConsole || focusInTree ? consoleUndoManager : activeDocument?.undoManager
     }
     func windowDidResignKey(_ notification: Notification) { app.flushSession() }
     func windowDidBecomeKey(_ notification: Notification) {

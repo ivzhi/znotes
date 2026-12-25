@@ -45,7 +45,9 @@ public final class TreeModel {
     public var pageSize: Int {
         didSet {
             pageSize = min(max(pageSize, Self.pageSizes.lowerBound), Self.pageSizes.upperBound)
-            if oldValue != pageSize { pages = [:] }
+            guard oldValue != pageSize else { return }
+            pages = [:]
+            listings.values.forEach(goToExpandedFolder)
         }
     }
 
@@ -104,7 +106,18 @@ public final class TreeModel {
             return false
         }
         arranged[path] = nil
+        if old == nil { goToExpandedFolder(in: listing) }
         return true
+    }
+
+    /// Pages are not in the session: after a restart, or with pages of another size, a big folder starts at the page
+    /// where the user was, which is the one with the folder expanded last.
+    private func goToExpandedFolder(in listing: DirectoryListing) {
+        let folder = listing.path
+        guard pages[folder] == nil, listing.folders.count > pageSize,
+              let last = expanded.last(where: { FilePath.parent($0) == folder }),
+              let i = arrange(folder, listing).folders.firstIndex(where: { $0.name == FilePath.name(last) }) else { return }
+        setPage(i / pageSize, of: .folders, in: folder)
     }
 
     /// The first listing of the folder does not come for a while.

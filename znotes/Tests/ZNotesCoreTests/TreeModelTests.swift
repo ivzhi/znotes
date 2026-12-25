@@ -140,6 +140,19 @@ final class TreeModelTests: XCTestCase {
         XCTAssertEqual(model.shownFolders, ["/"])
     }
 
+    /// After a restart the expanded folders are there, whatever page they are on.
+    func testFirstPageIsTheOneOfTheExpandedFolder() {
+        let model = TreeModel(expanded: ["/d10", "/d25"], pageSize: 10)
+        model.setListing(DirectoryListing(path: "/", entries: (10..<40).map { folder("d\($0)") }))
+        XCTAssertEqual(names(model).last, "folders 2/3")
+        XCTAssertEqual(model.shownFolders, ["/", "/d25"])
+        model.setPage(0, of: .folders, in: "/")
+        model.setListing(DirectoryListing(path: "/", entries: (10..<41).map { folder("d\($0)") }))
+        XCTAssertEqual(names(model).last, "folders 1/4", "only the first time")
+        model.pageSize = 15
+        XCTAssertEqual(names(model).last, "folders 2/3")
+    }
+
     func testMessages() {
         let model = TreeModel()
         XCTAssertTrue(model.setSlow("/"))

@@ -78,10 +78,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         Theme.apply(settings.theme)
         recent = RecentFiles.load(limit: settings.recentFilesLimit)
         _ = lastFontSize
+        openFiles.onChange = { [weak self] in
+            guard let self else { return }
+            for wc in self.windowControllers { wc.folderTree?.setOpen(self.openFiles.files) }
+        }
+        openFilesObserver = NotificationCenter.default.addObserver(forName: .znOpenFilesChanged, object: nil, queue: nil) { [weak self] _ in
+            self?.openFilesChanged()
+        }
         plugins = PluginHost(app: self) // before the session: tabs carry plugin state
     }
 
     private(set) var plugins: PluginHost?
+
+    // MARK: Open files, for the folder trees
+
+    let openFiles = OpenFiles()
+    private var openFilesObserver: NSObjectProtocol?
+    private var openFilesUpdateScheduled = false
+
+    deinit { if let openFilesObserver { NotificationCenter.default.removeObserver(openFilesObserver) } }
+
+    /// Many tabs may open or close in a row: the trees change once.
+    func openFilesChanged() {
+        guard !openFilesUpdateScheduled, windowControllers.contains(where: { $0.folderTree != nil }) else { return }
+        openFilesUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.openFilesUpdateScheduled = false
+            self.openFiles.update(self.allDocuments.compactMap { doc in
+                doc.fileURL.map { ($0.standardizedFileURL.path, doc.isDirty) }
+            })
+        }
+    }
 
     private var sigtermSource: DispatchSourceSignal?
 
@@ -111,6 +139,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         // (a slow plugin does not delay the window), then the test script runs.
         DispatchQueue.main.async { [self] in
             windowControllers.forEach { $0.startRestoredConsole() }
+            windowControllers.forEach { $0.startRestoredTree() }
             plugins?.loadEnabledPlugins()
             LaunchMetrics.markPluginsReady()
             TestHooks.runScript(self)
@@ -205,6 +234,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func applicationDidBecomeActive(_ notification: Notification) {
         for wc in windowControllers {
             for doc in wc.documents { checkDisk(doc, in: wc) }
+            wc.folderTree?.refresh()
         }
     }
 
@@ -258,7 +288,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             wc.activate(active)
             wc.showWindow(nil)
             wc.documents.forEach { askAboutDisk($0, in: wc) }
-            DispatchQueue.main.async { wc.startRestoredConsole() }
+            DispatchQueue.main.async {
+                wc.startRestoredConsole()
+                wc.startRestoredTree()
+            }
         }
         return true
     }
@@ -373,6 +406,49 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
+    /// Larger files are opened after a question when it was only a click or a drop away.
+    static var bigFileSize: Int64 = 50 << 20
+
+    /// `open` for the folder tree and for dropped files. "Cancel" opens none of them.
+    func openAskingAboutBigFiles(_ urls: [URL], in wc: MainWindowController) {
+        let big = urls.compactMap { url -> (name: String, size: Int64)? in
+            var st = stat()
+            guard stat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, Int64(st.st_size) > Self.bigFileSize,
+                  find(url.standardizedFileURL) == nil else { return nil }
+            return (url.lastPathComponent, Int64(st.st_size))
+        }
+        guard let first = big.first, let window = wc.window else { return open(urls, in: wc) }
+        func text(_ size: Int64) -> String { size.formatted(.byteCount(style: .file).locale(L10n.locale)) }
+        let alert = NSAlert()
+        if big.count == 1 {
+            let size = text(first.size)
+            alert.messageText = L("Файл «\(first.name)» большой: \(size). Открыть его?", "“\(first.name)” is a large file: \(size). Open it?")
+            alert.informativeText = L("Это может занять время и много памяти.", "This may take time and a lot of memory.")
+        } else {
+            alert.messageText = L("Открыть большие файлы?", "Open large files?")
+            alert.informativeText = big.prefix(5).map { "\($0.name): \(text($0.size))" }.joined(separator: "\n") + (big.count > 5 ? "\n…" : "")
+        }
+        alert.addButton(withTitle: L("Открыть", "Open"))
+        alert.addButton(withTitle: L("Отмена", "Cancel"))
+        Alerts.presentSheet(id: "openBigFiles", alert, for: window) { [weak self, weak wc] response in
+            if response == .alertFirstButtonReturn { self?.open(urls, in: wc) }
+        }
+    }
+
+    /// Reading a pipe or a device may never end.
+    struct NotAFile: LocalizedError {
+        var errorDescription: String? {
+            L("это не обычный файл, а канал, сокет или устройство", "it is a pipe, a socket or a device, not a regular file",
+              note: "after “Cannot open <name>: ”")
+        }
+    }
+
+    private static func contents(of url: URL) throws -> Data {
+        var st = stat()
+        if stat(url.path, &st) == 0, st.st_mode & S_IFMT != S_IFREG, st.st_mode & S_IFMT != S_IFDIR { throw NotAFile() }
+        return try Data(contentsOf: url)
+    }
+
     /// Opens files as tabs. An already open file switches to its tab; a tab of a closed window comes with its edits.
     func open(_ urls: [URL], in target: MainWindowController?) {
         if windowControllers.isEmpty { restoreClosedWindows() }
@@ -410,7 +486,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     func readDocument(_ url: URL, encoding: TextEncoding? = nil) throws -> Document {
-        let data = try Data(contentsOf: url)
+        let data = try Self.contents(of: url)
         let fp = FileFingerprint.of(url)
         let decoded = try TextCodec.decode(data, forced: encoding, defaultEncoding: settings.defaultEncoding,
                                            defaultLineEnding: settings.defaultLineEnding)
@@ -429,7 +505,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let typed = doc.isDirty && doc.hasText
         guard saving || !typed else { return false }
         do {
-            let data = try Data(contentsOf: url)
+            let data = try Self.contents(of: url)
             // With edits the encoding is the one chosen for them, not the one the file had.
             let decoded = try TextCodec.decode(data, forced: doc.isDirty ? nil : doc.encoding,
                                                defaultEncoding: settings.defaultEncoding,
@@ -476,7 +552,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             // The path now: the file may have been moved while the question was open.
             guard let self, let url = doc.fileURL else { return }
             do {
-                let data = try Data(contentsOf: url)
+                let data = try Self.contents(of: url)
                 let decoded = try TextCodec.decode(data, forced: encoding, defaultEncoding: self.settings.defaultEncoding,
                                                    defaultLineEnding: self.settings.defaultLineEnding)
                 doc.apply(decoded)
@@ -1011,6 +1087,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
         windowControllers.forEach { $0.applyConsoleSettings() }
         reloadCleanSettingsTabs()
+    }
+
+    // MARK: Folder tree (settings window)
+
+    func setShowHiddenFiles(_ on: Bool) {
+        guard on != settings.showHiddenFiles else { return }
+        updateTreeSetting("showHiddenFiles", on) { $0.showHiddenFiles = on }
+    }
+
+    /// A number out of the limits becomes the nearest one inside.
+    func setTreePageSize(_ n: Double) {
+        let size = AppSettings.pageSize(n)
+        guard size != settings.treePageSize else { return }
+        updateTreeSetting("treePageSize", size) { $0.treePageSize = size }
+    }
+
+    private func updateTreeSetting(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) {
+        if updateSettings(key, value, change) { reloadCleanSettingsTabs() } else { settingsWindow?.sync() }
     }
 
     /// A tab showing settings.json without edits follows the file silently: our own write must not ask

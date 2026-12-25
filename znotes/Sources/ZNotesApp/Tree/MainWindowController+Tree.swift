@@ -37,6 +37,7 @@ extension MainWindowController {
         treeSplit.arrange(minPrimarySize: rest, yielding: yielding.tree)
         sideSplit.arrange(minPrimarySize: treeSplit.isPanelShown ? text : 100, yielding: yielding.plugin)
         if sideSplit.state != plugin { sideSplit.state = plugin }
+        startOrStopTree()
         editorToolbar.setNeedsRefresh()
     }
 
@@ -81,19 +82,26 @@ extension MainWindowController {
         if treeSplit.isPanelShown { collapseTree() } else { expandTree() }
     }
 
+    /// By the user: the tree goes to the file of the active tab. Without one it stays where it was; the first time it
+    /// shows the home folder.
     func expandTree() {
+        mayStartTree = true
+        let isFirst = folderTree == nil && pendingTreeState.expanded.isEmpty
         keepingFirstLine {
             isTreeOpenedLast = true
             treeSplit.state.collapsed = false
             arrangePanels()
         }
-        focusLeavesHiddenPanels()
+        if activeDocument?.fileURL != nil {
+            showCurrentFile()
+        } else if isFirst { folderTree?.reveal(ConsoleState.homeDirectory, expandsLast: true) }
+        window?.makeFirstResponder(folderTree?.outline)
         app.markSessionChanged()
     }
 
     func collapseTree() {
         guard !treeSplit.state.collapsed else { return }
-        let hadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: treeSplit.panel) == true
+        let hadFocus = focusInTree
         keepingFirstLine {
             treeSplit.state.collapsed = true
             arrangePanels()
@@ -102,10 +110,92 @@ extension MainWindowController {
         app.markSessionChanged()
     }
 
+    /// Only when asked: switching tabs does not move the tree.
+    func showCurrentFile() {
+        if let url = activeDocument?.fileURL { folderTree?.reveal(url.standardizedFileURL.path) }
+    }
+
+    // MARK: Contents
+
+    /// A window restored with the tree open reads folders after the window is ready.
+    func startRestoredTree() {
+        mayStartTree = true
+        startOrStopTree()
+    }
+
+    /// The disk is not touched while the tree is not on the screen.
+    private func startOrStopTree() {
+        guard mayStartTree, treeSplit.isPanelShown else { folderTree?.stop(); return }
+        (folderTree ?? makeTree()).start()
+    }
+
+    private func makeTree() -> FolderTree {
+        let settings = app.settings
+        let tree = FolderTree(expanded: pendingTreeState.expanded, showsHidden: settings.showHiddenFiles, pageSize: settings.treePageSize)
+        tree.onChange = { [weak self] in self?.app.markSessionChanged() }
+        tree.onLeave = { [weak self] in self?.focusText() }
+        tree.onShowCurrent = { [weak self] in self?.showCurrentFile() }
+        tree.onOpen = { [weak self] paths in
+            if let self { self.app.openAskingAboutBigFiles(paths.map { URL(fileURLWithPath: $0) }, in: self) }
+        }
+        tree.onPathsRejected = { [weak self] in
+            guard let window = self?.window else { return }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("Пути не скопированы", "The paths were not copied")
+            alert.informativeText = L("В одном из имён есть управляющий символ, например перевод строки. Переименуйте этот файл или папку.",
+                                      "One of the names contains a control character, such as a line break. Rename that file or folder.")
+            Alerts.presentSheet(id: "treePathsRejected", alert, for: window)
+        }
+        tree.view.frame = treeSplit.panel.bounds
+        treeSplit.panel.addSubview(tree.view)
+        folderTree = tree
+        tree.setOpen(app.openFiles.files)
+        app.openFilesChanged()
+        refreshTree()
+        return tree
+    }
+
+    /// Settings, or the active tab.
+    func refreshTree() {
+        guard let tree = folderTree else { return }
+        tree.apply(showsHidden: app.settings.showHiddenFiles, pageSize: app.settings.treePageSize)
+        tree.view.showCurrent.isEnabled = activeDocument?.fileURL != nil
+    }
+
+    var focusInTree: Bool { folderTree != nil && (window?.firstResponder as? NSView)?.isDescendant(of: treeSplit.panel) == true }
+
     // MARK: Session
 
     func treeSessionState() -> TreeState {
-        TreeState(collapsed: treeSplit.state.collapsed, width: treeSplit.state.size, expanded: pendingTreeState.expanded,
+        TreeState(collapsed: treeSplit.state.collapsed, width: treeSplit.state.size, expanded: folderTree?.model.expanded ?? pendingTreeState.expanded,
                   openedLast: isTreeOpenedLast)
+    }
+
+    // MARK: Test dump
+
+    func treeDump() -> [String: Any] {
+        rootView.layoutSubtreeIfNeeded()
+        var d: [String: Any] = ["shown": treeSplit.isPanelShown, "collapsed": treeSplit.state.collapsed, "created": folderTree != nil,
+                                "width": Double(treeSplit.isPanelShown ? treeSplit.panel.frame.width : 0), "focus": focusInTree]
+        guard let tree = folderTree else { return d }
+        d["read"] = tree.monitor.readPaths
+        d["watched"] = tree.monitor.watchedPaths.sorted()
+        d["expanded"] = tree.model.expanded
+        d["selected"] = tree.outline.selectedRowIndexes.compactMap { tree.node(at: $0)?.key.replacingOccurrences(of: "\0", with: "#") }
+        d["rows"] = (0..<tree.outline.numberOfRows).map { i -> [String: Any] in
+            var row: [String: Any] = ["level": tree.outline.level(forRow: i)]
+            switch tree.node(at: i)?.row {
+            case .entry(let path, let file, let state)?:
+                row["path"] = path
+                row["kind"] = "\(file.kind)"
+                row["state"] = "\(state)"
+            case .pager(_, let section, let page, let pages)?: row["pager"] = "\(section) \(page + 1)/\(pages)"
+            case .message(_, let message)?: row["message"] = TreeMessageView.text(message)
+            case nil: break
+            }
+            return row
+        }
+        return d
     }
 }
