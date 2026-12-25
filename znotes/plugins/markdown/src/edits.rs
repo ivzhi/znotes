@@ -1,0 +1,2451 @@
+//! Actions of the toolbox: the text and the selection → edits and the new selection. No AppKit and no host here.
+//!
+//! Lists are not here: they are commands of the host.
+
+use crate::parse::{options, SourceMap};
+use comrak::nodes::{NodeHeading, NodeValue};
+use comrak::{parse_document, Arena};
+use core::ops::Range;
+use std::path::{Component, Path};
+use znotes_plugin::{Edit, Range16};
+
+type Bytes = Range<usize>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Bold,
+    Italic,
+    Strike,
+    Code,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Style(Style),
+    /// 1 to 6; 0 is plain text.
+    Heading(u8),
+    Quote,
+    CodeBlock,
+    Rule,
+    /// Links and images need a form: `Page::form`, then `Page::insert`.
+    Link,
+    Image,
+}
+
+/// Edits of one step of undo, in order and not overlapping, and what is selected after them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub edits: Vec<Edit>,
+    pub selection: Vec<Range16>,
+}
+
+/// What the window of a link or an image starts with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Form {
+    /// The text of the link or the description of the image, as Markdown.
+    pub text: String,
+    pub url: String,
+    /// The window changes what is already in the document.
+    pub existing: bool,
+    /// "Remove link" is possible. A bare address is a link by itself.
+    pub removable: bool,
+}
+
+/// The address for a chosen file: from the folder of the document, or the full path while there is no folder.
+pub fn address(file: &Path, folder: Option<&Path>) -> String {
+    let parts = |p: &Path| -> Vec<String> {
+        let named = |c| matches!(c, Component::Normal(_) | Component::ParentDir);
+        p.components().filter(|c| named(*c)).map(|c| encode(&c.as_os_str().to_string_lossy())).collect()
+    };
+    let file = parts(file);
+    let Some(folder) = folder.map(parts) else {
+        return format!("/{}", file.join("/"));
+    };
+    let same = file.iter().zip(&folder).take_while(|(a, b)| a == b).count();
+    let mut path = vec!["..".to_string(); folder.len() - same];
+    path.extend_from_slice(&file[same..]);
+    // `10:30.txt` would be read as a scheme.
+    let scheme = path.first().is_some_and(|p| p.contains(':'));
+    (if scheme { "./" } else { "" }).to_string() + &path.join("/")
+}
+
+/// Characters of a file name that mean something else in an address or in Markdown.
+fn encode(name: &str) -> String {
+    let special = |c: char| c.is_ascii_control() || " %#?()<>[]\\\"`|*&".contains(c);
+    name.chars().map(|c| if special(c) { format!("%{:02X}", c as u32) } else { c.to_string() }).collect()
+}
+
+/// An address in the parentheses of a link, so that it is read back as it was typed.
+fn destination(url: &str) -> String {
+    let nested = balanced(url, '(', ')');
+    let mut out = String::new();
+    for (i, c) in url.char_indices() {
+        match c {
+            '(' | ')' if !nested => out.extend(['\\', c]),
+            '\\' => out.push_str("\\\\"),
+            // `&copy;` would become ©.
+            '&' if url[i..].contains(';') => out.push_str("&amp;"),
+            '<' | '>' | '`' => out.push_str(&format!("%{:02X}", c as u32)),
+            c if c.is_whitespace() || c.is_control() => {
+                c.encode_utf8(&mut [0; 4]).bytes().for_each(|b| out.push_str(&format!("%{b:02X}")));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The text between the brackets of a link.
+fn label(text: &str) -> String {
+    let text = text.trim().replace("\r\n", " ").replace(['\n', '\r'], " ");
+    let mut out = String::new();
+    if balanced(&text, '[', ']') {
+        out.push_str(&text);
+    } else {
+        for (i, c) in text.char_indices() {
+            if matches!(c, '[' | ']') && !escaped(&text, i) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    if escaped(&out, out.len()) {
+        out.push('\\');
+    }
+    out
+}
+
+fn balanced(text: &str, open: char, close: char) -> bool {
+    let mut depth = 0i32;
+    for (i, c) in text.char_indices().filter(|c| c.1 == open || c.1 == close) {
+        if !escaped(text, i) {
+            depth += if c == open { 1 } else { -1 };
+        }
+        // The parser reads up to 32 nested parentheses.
+        if !(0..=30).contains(&depth) {
+            return false;
+        }
+    }
+    depth == 0
+}
+
+/// An odd number of backslashes before `at`.
+fn escaped(text: &str, at: usize) -> bool {
+    text.as_bytes()[..at].iter().rev().take_while(|b| **b == b'\\').count() % 2 == 1
+}
+
+fn escape_pipes(text: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in text.char_indices() {
+        if c == '|' && !escaped(text, i) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The same characters that ⌘D of the editor takes for a word.
+fn in_word(c: char) -> bool {
+    c == '_' || c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
+}
+
+fn overlap(a: &Bytes, b: &Bytes) -> bool {
+    a.start < b.end && b.start < a.end
+}
+
+fn contains(a: &Bytes, b: &Bytes) -> bool {
+    a.start <= b.start && b.end <= a.end
+}
+
+fn strictly(r: &Bytes, at: usize) -> bool {
+    r.start < at && at < r.end
+}
+
+/// The longest run of backticks.
+fn backticks(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// Columns of a line up to `text.len()`: a tab goes to the next multiple of four.
+fn columns(text: &str) -> usize {
+    text.chars().fold(0, |n, c| if c == '\t' { n + 4 - n % 4 } else { n + 1 })
+}
+
+/// Length of a list marker at the start of `text`, without the space after it.
+fn marker(text: &str) -> Option<usize> {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let mark = text.as_bytes().get(digits)?;
+    let fits = if digits == 0 { b"-+*".contains(mark) } else { b".)".contains(mark) };
+    (fits && matches!(text.as_bytes().get(digits + 1), None | Some(b' ' | b'\t'))).then_some(digits + 1)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SpanKind {
+    Style(Style),
+    /// `url`, `title`, and whether the source has only the address.
+    Link(String, String, bool),
+    Image(String, String),
+    Html,
+}
+
+/// An inline node: `outer` with its marks, `inner` without them.
+#[derive(Debug)]
+struct Span {
+    kind: SpanKind,
+    outer: Bytes,
+    inner: Bytes,
+}
+
+impl Span {
+    fn is(&self, style: Style) -> bool {
+        self.kind == SpanKind::Style(style)
+    }
+
+    /// Nothing can be formatted inside.
+    fn atom(&self) -> bool {
+        !matches!(self.kind, SpanKind::Style(Style::Bold | Style::Italic | Style::Strike) | SpanKind::Link(_, _, false))
+    }
+
+    fn marks(&self) -> [Bytes; 2] {
+        [self.outer.start..self.inner.start, self.inner.end..self.outer.end]
+    }
+
+    fn crosses(&self, r: &Bytes) -> bool {
+        overlap(&self.outer, r) && !contains(r, &self.outer) && !contains(&self.inner, r)
+    }
+}
+
+#[derive(Debug)]
+enum BlockKind {
+    /// A paragraph or a heading.
+    Text(Option<NodeHeading>),
+    /// Cells: line and range.
+    Table(Vec<(usize, Bytes)>),
+    Rule,
+    Code {
+        fenced: bool,
+        closed: bool,
+        offset: usize,
+    },
+    Html,
+    /// The YAML block at the top of the file.
+    Front,
+}
+
+/// A block without other blocks inside.
+#[derive(Debug)]
+struct Block {
+    kind: BlockKind,
+    first: usize,
+    last: usize,
+    start: usize,
+    spans: Vec<Span>,
+}
+
+impl Block {
+    fn setext(&self) -> bool {
+        matches!(self.kind, BlockKind::Text(Some(ref h)) if h.setext)
+    }
+
+    fn code(&self) -> bool {
+        matches!(self.kind, BlockKind::Code { .. })
+    }
+
+    /// Actions with blocks have nothing to do inside.
+    fn closed_to_blocks(&self) -> bool {
+        matches!(self.kind, BlockKind::Code { .. } | BlockKind::Table(_) | BlockKind::Front)
+    }
+
+    /// `===` under a heading.
+    fn underline(&self, line: usize) -> bool {
+        self.setext() && line == self.last
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct Line {
+    /// Without the line break.
+    text: Bytes,
+    block: Option<usize>,
+    quotes: usize,
+    /// List items that start here.
+    items: usize,
+    task: bool,
+}
+
+/// What stands in a line before its text.
+#[derive(Debug, Default)]
+struct Prefix {
+    /// The first `>` with the space after it.
+    quote: Option<Bytes>,
+    /// Nothing but spaces before that `>`.
+    leading: bool,
+    /// After the last `>`.
+    tail: usize,
+    /// There is a list marker after the last `>`.
+    marker: bool,
+    /// `#` of a heading start here.
+    hashes: usize,
+    content: usize,
+}
+
+/// Where an inserted text leaves a position that is exactly there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Side {
+    /// The position stays before the text. Only the start of a selection goes after it.
+    Close,
+    /// The position goes after the text. Only the end of a selection stays before it.
+    Open,
+    /// A cursor goes inside, this far.
+    Pair(usize),
+}
+
+#[derive(Debug, Default)]
+struct Ops {
+    deleted: Vec<Bytes>,
+    inserted: Vec<(usize, Side, String)>,
+}
+
+impl Ops {
+    fn delete(&mut self, r: Bytes) {
+        if !r.is_empty() {
+            self.deleted.push(r);
+        }
+    }
+
+    fn insert(&mut self, at: usize, side: Side, text: impl Into<String>) {
+        self.inserted.push((at, side, text.into()));
+    }
+
+    fn map(&self, at: usize, bias: Option<Side>) -> usize {
+        let gone: usize = self.deleted.iter().map(|d| at.clamp(d.start, d.end) - d.start).sum();
+        let new = self.inserted.iter().map(|(p, side, text)| match (p.cmp(&at), side, bias) {
+            (core::cmp::Ordering::Less, ..) => text.len(),
+            (core::cmp::Ordering::Greater, ..) | (_, _, Some(Side::Close)) => 0,
+            (_, _, Some(_)) | (_, Side::Open, None) => text.len(),
+            (_, Side::Pair(inside), None) => *inside,
+            (_, Side::Close, None) => 0,
+        });
+        at - gone + new.sum::<usize>()
+    }
+
+    /// `selection`: in the old text.
+    fn finish(mut self, page: &Page, selection: &[Bytes]) -> Option<Change> {
+        // Two cursors may be between the same marks.
+        self.deleted.sort_by_key(|d| d.start);
+        self.deleted.dedup_by(|next, last| {
+            let same = next.start < last.end;
+            if same {
+                last.end = last.end.max(next.end);
+            }
+            same
+        });
+        let selection = selection.iter().map(|s| {
+            if s.is_empty() {
+                let at = self.map(s.start, None);
+                return at..at;
+            }
+            let start = self.map(s.start, Some(Side::Open));
+            start..self.map(s.end, Some(Side::Close)).max(start)
+        });
+        let selection = selection.collect();
+        self.finish_with(page, selection)
+    }
+
+    /// `selection`: in the new text.
+    fn finish_with(mut self, page: &Page, selection: Vec<Bytes>) -> Option<Change> {
+        self.deleted.sort_by_key(|d| d.start);
+        self.inserted.sort_by_key(|i| (i.0, i.1));
+        let mut edits: Vec<(Bytes, String)> = Vec::new();
+        let mut deleted = self.deleted.iter().cloned().peekable();
+        let mut inserted = self.inserted.iter().peekable();
+        loop {
+            let from = deleted.peek().map(|d| d.start);
+            let (range, text) = match inserted.next_if(|i| from.is_none_or(|f| i.0 <= f)) {
+                Some(i) => (i.0..i.0, i.2.as_str()),
+                None => match deleted.next() {
+                    Some(d) => (d, ""),
+                    None => break,
+                },
+            };
+            match edits.last_mut() {
+                Some(last) if range.start <= last.0.end => {
+                    last.0.end = last.0.end.max(range.end);
+                    last.1.push_str(text);
+                }
+                _ => edits.push((range, text.to_string())),
+            }
+        }
+        edits.retain(|e| page.text[e.0.clone()] != e.1);
+        if edits.is_empty() {
+            return None;
+        }
+        // Positions of the new text, which nobody has yet: count UTF-16 units over the old text and the edits.
+        let to_utf16 = |at: usize| {
+            let (mut old, mut new, mut units) = (0, 0, 0);
+            for (range, text) in &edits {
+                if at <= new + range.start - old {
+                    break;
+                }
+                new += range.start - old;
+                units += page.utf16(range.start) - page.utf16(old);
+                old = range.end;
+                if at < new + text.len() {
+                    return units + znotes_plugin::utf16_len(&text[..at - new]);
+                }
+                new += text.len();
+                units += znotes_plugin::utf16_len(text);
+            }
+            units + page.utf16(old + at - new) - page.utf16(old)
+        };
+        let units = |s: &Bytes| Range16::new(to_utf16(s.start), to_utf16(s.end) - to_utf16(s.start));
+        let selection = selection.iter().map(units).collect();
+        let edits = edits.into_iter().map(|(r, text)| Edit::new(page.map.index.range16(r), text)).collect();
+        Some(Change { edits, selection })
+    }
+}
+
+/// What a style does with one cursor or one piece of the selected text.
+#[derive(Debug)]
+enum Target {
+    /// The marks around it are not a node for the parser: there is nothing between them, or it does not see them.
+    Pair([Bytes; 2]),
+    On(Bytes),
+    Off(Bytes),
+    /// A cursor without a word.
+    Empty(usize),
+}
+
+/// Where a link or an image goes: into a block, over its span or over a range.
+struct Spot<'p> {
+    block: Option<usize>,
+    span: Option<&'p Span>,
+    range: Bytes,
+    /// The cursor or the selected text.
+    selected: Bytes,
+}
+
+/// A parsed document with its selection: which buttons are pressed and available, and what they do.
+pub struct Page<'a> {
+    text: &'a str,
+    map: SourceMap,
+    lines: Vec<Line>,
+    blocks: Vec<Block>,
+    /// List items: the first and the last line, and where the marker is.
+    items: Vec<(usize, usize, usize)>,
+    /// Blocks of the document itself: the first and the last line, and whether a line after them would still be inside.
+    tops: Vec<(usize, usize, bool)>,
+    selection: Vec<Bytes>,
+}
+
+impl<'a> Page<'a> {
+    pub fn new(text: &'a str, selection: &[Range16]) -> Page<'a> {
+        let map = SourceMap::new(text);
+        let ends = map.lines.iter().skip(1).copied().chain([text.len()]);
+        let lines = map.lines.iter().zip(ends).enumerate().map(|(i, (&start, end))| {
+            let line = &text[start..end];
+            let body = if i + 1 < map.lines.len() { line.trim_end_matches(['\r', '\n']) } else { line };
+            Line { text: start..start + body.len(), ..Line::default() }
+        });
+        let lines = lines.collect();
+        let bytes = |r: &Range16| map.index.to_utf8(r.start)..map.index.to_utf8(r.end());
+        let selection = selection.iter().map(bytes).collect();
+        let mut page = Page { text, map, lines, blocks: Vec::new(), items: Vec::new(), tops: Vec::new(), selection };
+        page.parse();
+        page
+    }
+
+    fn parse(&mut self) {
+        let arena = Arena::new();
+        let root = parse_document(&arena, self.text, &options());
+        let count = self.lines.len();
+        // How many quotes start and end at every line: nested ones may be many.
+        let mut quotes = vec![0isize; count + 1];
+        for n in root.descendants().skip(1) {
+            let data = n.data.borrow();
+            let at = data.sourcepos;
+            let first = (at.start.line.max(1) - 1).min(count - 1);
+            let last = (at.end.line.max(1) - 1).clamp(first, count - 1);
+            let bytes = self.map.bytes(at);
+            let bytes = bytes.start.min(self.text.len())..bytes.end.min(self.text.len());
+            if n.parent().is_some_and(|p| p.same_node(root)) {
+                let open = matches!(&data.value, NodeValue::CodeBlock(c) if c.fenced && !c.closed);
+                self.tops.push((first, last, open));
+            }
+            let kind = match &data.value {
+                NodeValue::BlockQuote => {
+                    quotes[first] += 1;
+                    quotes[last + 1] -= 1;
+                    continue;
+                }
+                NodeValue::Item(_) | NodeValue::TaskItem(_) => {
+                    self.lines[first].items += 1;
+                    self.lines[first].task |= matches!(data.value, NodeValue::TaskItem(_));
+                    self.items.push((first, last, bytes.start));
+                    continue;
+                }
+                NodeValue::TableCell => {
+                    if let Some(Block { kind: BlockKind::Table(cells), .. }) = self.blocks.last_mut() {
+                        cells.push((first, bytes));
+                    }
+                    continue;
+                }
+                NodeValue::Paragraph => BlockKind::Text(None),
+                NodeValue::Heading(h) => BlockKind::Text(Some(h.clone())),
+                NodeValue::Table(_) => BlockKind::Table(Vec::new()),
+                NodeValue::ThematicBreak(_) => BlockKind::Rule,
+                NodeValue::CodeBlock(c) => {
+                    BlockKind::Code { fenced: c.fenced, closed: c.closed, offset: c.fence_offset }
+                }
+                NodeValue::HtmlBlock(_) => BlockKind::Html,
+                NodeValue::FrontMatter(_) => BlockKind::Front,
+                value => {
+                    let end = n.last_child().map(|c| self.map.bytes(c.data.borrow().sourcepos).end);
+                    if let (Some(span), Some(block)) = (self.span(value, bytes, end), self.blocks.last_mut()) {
+                        block.spans.push(span);
+                    }
+                    continue;
+                }
+            };
+            for line in &mut self.lines[first..=last] {
+                line.block = Some(self.blocks.len());
+            }
+            self.blocks.push(Block { kind, first, last, start: bytes.start, spans: Vec::new() });
+        }
+        let mut depth = 0;
+        for (line, change) in self.lines.iter_mut().zip(quotes) {
+            depth += change;
+            line.quotes = depth as usize;
+        }
+    }
+
+    /// `end`: of the last child. `None`: not a node with marks, or its marks are not where they should be.
+    fn span(&self, value: &NodeValue, outer: Bytes, end: Option<usize>) -> Option<Span> {
+        let source = self.text.get(outer.clone())?;
+        let around = |n: usize| outer.start + n..outer.end.saturating_sub(n).max(outer.start + n);
+        let framed = |marks: &[&str]| {
+            let mark = marks.iter().find(|m| source.len() >= 2 * m.len() && source.starts_with(**m))?;
+            source.ends_with(mark).then(|| around(mark.len()))
+        };
+        // From the bracket to the one after the last child.
+        let bracketed = |open: &str| {
+            let start = outer.start + open.len();
+            let end = end.unwrap_or(start).max(start);
+            let close = self.text.get(end..outer.end)?;
+            let close = end + close.len() - close.trim_start().len();
+            (source.starts_with(open) && self.text[close..].starts_with(']')).then_some(start..close)
+        };
+        let whole = outer.start..outer.start;
+        let (kind, inner) = match value {
+            NodeValue::Strong(_) => (SpanKind::Style(Style::Bold), framed(&["**", "__"])?),
+            NodeValue::Emph(_) => (SpanKind::Style(Style::Italic), framed(&["*", "_"])?),
+            NodeValue::Strikethrough(_) => (SpanKind::Style(Style::Strike), framed(&["~~", "~"])?),
+            NodeValue::Code(c) => {
+                let mut inner = framed(&[&"`".repeat(c.num_backticks)])?;
+                // One space on both sides belongs to the marks.
+                let text = &self.text[inner.clone()];
+                if text.len() > 2 && text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty() {
+                    inner = inner.start + 1..inner.end - 1;
+                }
+                (SpanKind::Style(Style::Code), inner)
+            }
+            NodeValue::Link(l) => match bracketed("[") {
+                Some(inner) => (SpanKind::Link(l.url.clone(), l.title.clone(), false), inner),
+                None => {
+                    let inner = if source.starts_with('<') { around(1) } else { outer.clone() };
+                    (SpanKind::Link(l.url.clone(), String::new(), true), inner)
+                }
+            },
+            NodeValue::Image(l) => (SpanKind::Image(l.url.clone(), l.title.clone()), bracketed("![")?),
+            NodeValue::HtmlInline(_) => (SpanKind::Html, whole),
+            _ => return None,
+        };
+        Some(Span { kind, outer, inner })
+    }
+
+    // ---- What the toolbox asks -----------------------------------------------------------------------------
+
+    /// FR-W12: the whole selection is already like this.
+    pub fn pressed(&self, button: Button) -> bool {
+        match button {
+            Button::Style(style) => {
+                let targets = self.targets(style);
+                !targets.is_empty() && targets.iter().all(|t| matches!(t.1, Target::On(_) | Target::Pair(_)))
+            }
+            Button::Heading(level) => {
+                let lines = self.heading_lines();
+                !lines.is_empty() && lines.iter().all(|l| self.level(*l) == level)
+            }
+            Button::Quote => {
+                let mut lines = self.touched().filter(|l| !self.blank(*l)).peekable();
+                lines.peek().is_some() && self.blocks_allowed() && lines.all(|l| self.prefix(l).quote.is_some())
+            }
+            Button::CodeBlock => self.all_in(Block::code),
+            Button::Rule => false,
+            Button::Link | Button::Image => self.spot(button).is_some_and(|s| s.span.is_some()),
+        }
+    }
+
+    /// FR-W16.
+    pub fn enabled(&self, button: Button) -> bool {
+        match button {
+            Button::Style(style) => !self.targets(style).is_empty(),
+            Button::Heading(_) => !self.heading_lines().is_empty(),
+            Button::Quote => self.blocks_allowed(),
+            Button::CodeBlock => self.all_in(Block::code) || self.blocks_allowed(),
+            Button::Rule => self.blocks_allowed() && self.rule_line().is_some(),
+            Button::Link | Button::Image => self.spot(button).is_some(),
+        }
+    }
+
+    /// `None`: nothing to change. Links and images go through `insert`.
+    pub fn press(&self, button: Button) -> Option<Change> {
+        if !self.enabled(button) {
+            return None;
+        }
+        match button {
+            Button::Style(style) => self.style(style),
+            Button::Heading(level) => self.heading(if self.pressed(button) { 0 } else { level }),
+            Button::Quote => self.quote(),
+            Button::CodeBlock if self.pressed(button) => self.remove_fences(),
+            Button::CodeBlock => self.add_fences(),
+            Button::Rule => self.rule(),
+            Button::Link | Button::Image => None,
+        }
+    }
+
+    // ---- Lines ---------------------------------------------------------------------------------------------
+
+    fn utf16(&self, at: usize) -> u32 {
+        self.map.index.to_utf16(at)
+    }
+
+    fn source(&self, line: usize) -> &'a str {
+        &self.text[self.lines[line].text.clone()]
+    }
+
+    fn blank(&self, line: usize) -> bool {
+        self.source(line).trim().is_empty()
+    }
+
+    fn line_at(&self, at: usize) -> usize {
+        self.map.lines.partition_point(|l| *l <= at) - 1
+    }
+
+    fn block(&self, line: usize) -> Option<&Block> {
+        self.lines[line].block.map(|b| &self.blocks[b])
+    }
+
+    /// The line break to insert next to a line.
+    fn newline(&self, line: usize) -> &'a str {
+        let after =
+            |l: usize| &self.text[self.lines[l].text.end..*self.map.lines.get(l + 1).unwrap_or(&self.text.len())];
+        [line, line.saturating_sub(1)].into_iter().map(after).find(|b| !b.is_empty()).unwrap_or("\n")
+    }
+
+    /// Lines of a selection. A selection that ends at the start of a line does not touch it.
+    fn span_lines(&self, r: &Bytes) -> (usize, usize) {
+        let (first, last) = (self.line_at(r.start), self.line_at(r.end));
+        (first, if last > first && r.end == self.lines[last].text.start { last - 1 } else { last })
+    }
+
+    fn touched(&self) -> impl Iterator<Item = usize> + '_ {
+        self.selection.iter().flat_map(|s| {
+            let (first, last) = self.span_lines(s);
+            first..=last
+        })
+    }
+
+    /// All the lines with text are in such blocks; without such lines, all the empty ones.
+    fn all_in(&self, fits: fn(&Block) -> bool) -> bool {
+        let inside = |l: usize| self.block(l).is_some_and(fits);
+        let mut filled = self.touched().filter(|l| !self.blank(*l)).peekable();
+        if filled.peek().is_some() {
+            filled.all(inside)
+        } else {
+            !self.selection.is_empty() && self.touched().all(inside)
+        }
+    }
+
+    fn blocks_allowed(&self) -> bool {
+        !self.selection.is_empty() && !self.all_in(Block::closed_to_blocks)
+    }
+
+    fn prefix(&self, line: usize) -> Prefix {
+        let l = &self.lines[line];
+        let bytes = self.text.as_bytes();
+        let end = l.text.end;
+        let skip = |mut i: usize| {
+            while i < end && matches!(bytes[i], b' ' | b'\t') {
+                i += 1;
+            }
+            i
+        };
+        let (mut quotes, mut items) = (l.quotes, l.items);
+        let mut p = Prefix { tail: l.text.start, ..Prefix::default() };
+        let (mut i, mut marked) = (l.text.start, false);
+        loop {
+            i = skip(i);
+            if quotes > 0 && i < end && bytes[i] == b'>' {
+                quotes -= 1;
+                let after = i + 1 + usize::from(i + 1 < end && bytes[i + 1] == b' ');
+                if p.quote.is_none() {
+                    p.quote = Some(i..after);
+                    p.leading = !marked;
+                }
+                p.tail = after;
+                p.marker = false;
+                i = after;
+            } else if let Some(n) = marker(&self.text[i..end]).filter(|_| items > 0) {
+                items -= 1;
+                marked = true;
+                p.marker = true;
+                i += n;
+            } else {
+                break;
+            }
+        }
+        if l.task && self.text[i..end].starts_with('[') {
+            i = skip((i + 3).min(end));
+        }
+        p.hashes = i;
+        if matches!(self.block(line), Some(Block { kind: BlockKind::Text(Some(h)), .. }) if !h.setext) {
+            i = skip(i + self.text[i..end].bytes().take_while(|b| *b == b'#').count());
+        }
+        p.content = i;
+        p
+    }
+
+    /// Text of a line that can be formatted: without markers, spaces around and closing `#`.
+    fn content(&self, line: usize, p: &Prefix) -> Bytes {
+        let mut text = self.text[p.content..self.lines[line].text.end].trim_end();
+        if matches!(self.block(line), Some(Block { kind: BlockKind::Text(Some(h)), .. }) if h.closed) {
+            text = text.trim_end_matches('#').trim_end();
+        }
+        p.content..p.content + text.len()
+    }
+
+    /// The same for every cell of a row, or for the whole line.
+    fn contents(&self, line: usize) -> Vec<Bytes> {
+        match self.block(line) {
+            Some(b) if b.underline(line) => Vec::new(),
+            Some(Block { kind: BlockKind::Text(_), .. }) => vec![self.content(line, &self.prefix(line))],
+            Some(Block { kind: BlockKind::Table(cells), .. }) => {
+                let row = &cells[cells.partition_point(|c| c.0 < line)..];
+                row.iter().take_while(|c| c.0 == line).map(|c| c.1.clone()).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn trim(&self, r: Bytes) -> Bytes {
+        let text = &self.text[r.clone()];
+        let start = r.end - text.trim_start().len();
+        start..(r.start + text.trim_end().len()).max(start)
+    }
+
+    // ---- Bold, italic, strikethrough, code -----------------------------------------------------------------
+
+    /// Pieces of the selected text, or cursors when nothing is selected, with their blocks.
+    fn places(&self, style: Style) -> Vec<(Option<usize>, Bytes)> {
+        if self.selection.iter().all(Range::is_empty) {
+            let cursors = self.selection.iter().filter_map(|s| self.cursor(s.start));
+            return cursors.map(|at| (self.lines[self.line_at(at)].block, at..at)).collect();
+        }
+        let (mut out, mut marks) = (Vec::new(), Vec::new());
+        for s in self.selection.iter().filter(|s| !s.is_empty()) {
+            let (first, last) = self.span_lines(s);
+            for line in first..=last {
+                for part in self.contents(line) {
+                    let part = part.start.max(s.start)..part.end.min(s.end);
+                    if part.start >= part.end || self.text[part.clone()].trim().is_empty() {
+                        continue;
+                    }
+                    let block = self.lines[line].block;
+                    let part = self.without_halves(style, block, part);
+                    if part.is_empty() { &mut marks } else { &mut out }.push((block, part));
+                }
+            }
+        }
+        // Only marks are selected: the same as a cursor there.
+        if out.is_empty() {
+            marks
+        } else {
+            out
+        }
+    }
+
+    /// Without spaces at the edges, and without marks there if their other half is not in the range.
+    fn without_halves(&self, style: Style, block: Option<usize>, mut r: Bytes) -> Bytes {
+        loop {
+            let mut next = self.trim(r.clone());
+            for s in self.spans(block, r.start) {
+                if !overlap(&s.outer, &next) || contains(&next, &s.outer) {
+                    continue;
+                }
+                for m in s.marks() {
+                    if m.contains(&next.start) {
+                        next.start = m.end.min(next.end);
+                    }
+                    if m.start < next.end && next.end <= m.end {
+                        next.end = m.start.max(next.start);
+                    }
+                }
+            }
+            // A backslash at the end would take away the meaning of the mark after it.
+            if style != Style::Code && escaped(&self.text[next.clone()], next.len()) {
+                next.end -= 1;
+            }
+            if next == r {
+                return r;
+            }
+            r = next;
+        }
+    }
+
+    /// The nearest place of the line where text can be. `None`: there is none.
+    fn cursor(&self, at: usize) -> Option<usize> {
+        let line = self.line_at(at);
+        // Marks without a text between them may look like a rule or like the start of a code block.
+        if self.only_marks(line, at) {
+            return Some(at);
+        }
+        let mut parts = self.contents(line);
+        if let Some(Block { kind: BlockKind::Text(h), .. }) = self.block(line) {
+            // After a space at the end of the line too.
+            if let Some(part) = parts.first_mut().filter(|_| !h.as_ref().is_some_and(|h| h.closed)) {
+                part.end = self.lines[line].text.end;
+            }
+        }
+        if let Some(part) = parts.iter().find(|p| at <= p.end).or(parts.last()) {
+            return Some(at.clamp(part.start, part.end));
+        }
+        let content = self.prefix(line).content;
+        let empty = self.block(line).is_none() && self.text[content..self.lines[line].text.end].trim().is_empty();
+        empty.then_some(at.max(content))
+    }
+
+    fn only_marks(&self, line: usize, at: usize) -> bool {
+        // Whatever follows `~~~~` in its line, all of it is a start of a code block.
+        let whole = match self.block(line) {
+            Some(Block { kind: BlockKind::Rule, .. }) => true,
+            Some(Block { kind: BlockKind::Code { fenced: true, closed: false, .. }, first, .. }) if *first == line => {
+                false
+            }
+            _ => return false,
+        };
+        let Some((_, marks)) = self.surrounding(None, &(at..at)).pop() else {
+            return false;
+        };
+        let text = &self.lines[line].text;
+        let markers = |c: char| c.is_ascii_digit() || " \t>-+*.)".contains(c);
+        let before = self.text[text.start..marks[0].start].chars().all(markers);
+        before && (!whole || self.text[marks[1].end..text.end].trim().is_empty())
+    }
+
+    /// Marks right around a range that the parser did not take for marks, from the inner ones out.
+    fn surrounding(&self, block: Option<usize>, r: &Bytes) -> Vec<(Style, [Bytes; 2])> {
+        let line = &self.lines[self.line_at(r.start)].text;
+        let (mut start, mut end) = (r.start, r.end);
+        let mut out = Vec::new();
+        loop {
+            // Past the marks that the parser knows.
+            if let Some(s) = self.spans(block, r.start).iter().find(|s| s.inner == (start..end) && s.outer != s.inner) {
+                (start, end) = (s.outer.start, s.outer.end);
+                continue;
+            }
+            let last = self.text[line.start.min(start)..start].chars().next_back();
+            let Some(c) = last.filter(|c| "*~`".contains(*c)) else { break };
+            let before = &self.text[line.start..start];
+            let left = before.len() - before.trim_end_matches(c).len();
+            let left = left - usize::from(escaped(before, before.len() - left));
+            let after = &self.text[end.min(line.end)..line.end];
+            let right = after.len() - after.trim_start_matches(c).len();
+            let mut n = left.min(right);
+            let marks = |n: usize| [start - n..start, end..end + n];
+            let known = |m: &Bytes| self.spans(block, r.start).iter().any(|s| s.marks().iter().any(|k| overlap(k, m)));
+            if n == 0 || marks(n).iter().any(known) {
+                break;
+            }
+            match c {
+                '`' => out.push((Style::Code, marks(n))),
+                '~' => {
+                    n = n.min(2);
+                    out.push((Style::Strike, marks(n)));
+                }
+                _ => {
+                    n = n.min(3);
+                    if n != 2 {
+                        out.push((Style::Italic, marks(1)));
+                    }
+                    if n != 1 {
+                        out.push((Style::Bold, [start - n..start - n + 2, end + n - 2..end + n]));
+                    }
+                }
+            }
+            (start, end) = (start - n, end + n);
+            if left != right {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Nodes of a block; in a table, only of the row with `at`.
+    fn spans(&self, block: Option<usize>, at: usize) -> &[Span] {
+        let Some(block) = block.map(|b| &self.blocks[b]) else {
+            return &[];
+        };
+        let BlockKind::Table(_) = block.kind else {
+            return &block.spans;
+        };
+        let row = &self.lines[self.line_at(at)].text;
+        let first = block.spans.partition_point(|s| s.outer.start < row.start);
+        let last = block.spans.partition_point(|s| s.outer.start < row.end);
+        &block.spans[first..last]
+    }
+
+    fn targets(&self, style: Style) -> Vec<(Option<usize>, Target)> {
+        self.places(style).into_iter().map(|(block, r)| (block, self.target(style, block, r))).collect()
+    }
+
+    fn target(&self, style: Style, block: Option<usize>, r: Bytes) -> Target {
+        let pair = || self.surrounding(block, &r).into_iter().find(|p| p.0 == style).map(|p| Target::Pair(p.1));
+        if !r.is_empty() {
+            return if self.covered(style, block, &r) { Target::On(r) } else { pair().unwrap_or(Target::Off(r)) };
+        }
+        if let Some(pair) = pair() {
+            return pair;
+        }
+        let word = self.word(block, r.start);
+        let at = self.outside_marks(block, r.start);
+        let spans = self.spans(block, at);
+        let on = |word: &Bytes| {
+            let span = spans.iter().find(|s| s.is(style) && (strictly(&s.outer, at) || contains(&s.outer, word)));
+            span.map(|s| Target::On(s.outer.clone()))
+        };
+        if !word.is_empty() {
+            return on(&word).unwrap_or(Target::Off(word));
+        }
+        let near = |s: &&Span| s.is(style) && s.outer.start <= at && at <= s.outer.end;
+        let near = spans.iter().find(near).map(|s| Target::On(s.outer.clone()));
+        near.unwrap_or(Target::Empty(at))
+    }
+
+    /// The word at a cursor, without marks. In what cannot be formatted in part, all of it.
+    fn word(&self, block: Option<usize>, at: usize) -> Bytes {
+        let spans = self.spans(block, at);
+        let solid = |s: &&Span| {
+            let link = matches!(s.kind, SpanKind::Link(..)) && s.marks().iter().any(|m| strictly(m, at));
+            link || s.atom() && strictly(&s.outer, at)
+        };
+        if let Some(s) = spans.iter().find(solid) {
+            return s.outer.clone();
+        }
+        let at = self.outside_marks(block, at);
+        let word = self.bare_word(block, at);
+        if !word.is_empty() {
+            return word;
+        }
+        // Marks are hidden in the document: a cursor next to them is next to the word inside.
+        type Edge = fn(&Span) -> (usize, usize);
+        let edges: [Edge; 2] = [|s| (s.outer.start, s.inner.start), |s| (s.outer.end, s.inner.end)];
+        for edge in edges {
+            let mut near = at;
+            let next = |near| spans.iter().find(|s| !s.inner.is_empty() && edge(s).0 == near && edge(s).1 != near);
+            while let Some(s) = next(near) {
+                if s.is(Style::Code) {
+                    return s.outer.clone();
+                }
+                near = edge(s).1;
+            }
+            let word = self.bare_word(block, near);
+            if !word.is_empty() {
+                return word;
+            }
+        }
+        at..at
+    }
+
+    fn bare_word(&self, block: Option<usize>, at: usize) -> Bytes {
+        let spans = self.spans(block, at);
+        let free = |i: usize| {
+            !spans.iter().any(|s| s.marks().iter().any(|m| m.contains(&i)) || s.atom() && s.outer.contains(&i))
+        };
+        let line = &self.lines[self.line_at(at)].text;
+        let word = |(i, c): &(usize, char)| in_word(*c) && free(*i);
+        let before = self.text[line.start..at].char_indices().rev().map(|(i, c)| (line.start + i, c));
+        let after = self.text[at..line.end].char_indices().map(|(i, c)| (at + i, c));
+        let start = before.take_while(word).last().map_or(at, |c| c.0);
+        start..after.take_while(word).last().map_or(at, |(i, c)| i + c.len_utf8())
+    }
+
+    /// A cursor between the characters of a mark goes to the text next to it.
+    fn outside_marks(&self, block: Option<usize>, at: usize) -> usize {
+        self.spans(block, at).iter().fold(at, |at, s| {
+            let [open, close] = s.marks();
+            match at {
+                at if strictly(&open, at) => open.end,
+                at if strictly(&close, at) => close.start,
+                at => at,
+            }
+        })
+    }
+
+    /// FR-W15: all the text of the range has the style. Marks and spaces do not count.
+    fn covered(&self, style: Style, block: Option<usize>, r: &Bytes) -> bool {
+        let spans = self.spans(block, r.start);
+        let mut at = r.start;
+        let mut found = false;
+        while at < r.end {
+            let inside = spans.iter().filter(|s| s.is(style) && s.inner.contains(&at)).map(|s| s.inner.end).max();
+            let mark = || spans.iter().flat_map(Span::marks).find(|m| m.contains(&at)).map(|m| m.end);
+            let c = self.text[at..].chars().next().unwrap_or(' ');
+            at = match inside {
+                Some(end) => {
+                    found = true;
+                    end
+                }
+                None if c.is_whitespace() => at + c.len_utf8(),
+                None => match mark() {
+                    Some(end) => end,
+                    None => return false,
+                },
+            };
+        }
+        found || spans.iter().any(|s| s.is(style) && overlap(&s.outer, r))
+    }
+
+    fn style(&self, style: Style) -> Option<Change> {
+        let targets = self.targets(style);
+        let remove = targets.iter().all(|t| matches!(t.1, Target::On(_) | Target::Pair(_)));
+        let mut selection = self.selection.clone();
+        let cursors = selection.iter().all(Range::is_empty);
+        // A cursor in the marker of a line goes to where the empty pair will be.
+        for s in selection.iter_mut().filter(|_| cursors) {
+            let Some(at) = self.cursor(s.start) else { continue };
+            if let Target::Empty(at) = self.target(style, self.lines[self.line_at(at)].block, at..at) {
+                *s = at..at;
+            }
+        }
+        let mut ops = Ops::default();
+        // Ranges of one block are changed together: they may share a node.
+        let mut ranges: Vec<(&[Span], Vec<Bytes>)> = Vec::new();
+        let mut push = |block, r: Bytes| {
+            let spans = self.spans(block, r.start);
+            match ranges.last_mut() {
+                Some(last) if core::ptr::eq(last.0, spans) => last.1.push(r),
+                _ => ranges.push((spans, vec![r])),
+            }
+        };
+        for (block, target) in targets {
+            match target {
+                Target::Pair(marks) if remove => marks.into_iter().for_each(|m| ops.delete(m)),
+                Target::Empty(at) => {
+                    // `-` and `#` need a space after them.
+                    let line = self.line_at(at);
+                    let before = &self.text[self.lines[line].text.start..at];
+                    let tight =
+                        at == self.prefix(line).content && !before.is_empty() && !before.ends_with([' ', '\t', '>']);
+                    let mark = Self::mark(style);
+                    let open = format!("{}{mark}", if tight { " " } else { "" });
+                    ops.insert(at, Side::Pair(open.len()), format!("{open}{mark}"));
+                }
+                Target::On(r) if remove => push(block, r),
+                Target::Off(r) => push(block, r),
+                Target::Pair(_) | Target::On(_) => {}
+            }
+        }
+        for (spans, ranges) in ranges {
+            if remove {
+                self.remove(style, spans, ranges, &mut ops);
+            } else {
+                self.add(style, spans, ranges, &mut ops);
+            }
+        }
+        ops.finish(self, &selection)
+    }
+
+    fn mark(style: Style) -> &'static str {
+        match style {
+            Style::Bold => "**",
+            Style::Italic => "*",
+            Style::Strike => "~~",
+            Style::Code => "`",
+        }
+    }
+
+    fn add(&self, style: Style, spans: &[Span], ranges: Vec<Bytes>, ops: &mut Ops) {
+        let mut merged: Vec<Bytes> = Vec::new();
+        for mut r in ranges {
+            // The same style inside and next to the range becomes one with it.
+            loop {
+                let mut next = self.whole_atoms(spans, r.clone());
+                for s in spans {
+                    let same = s.is(style) && s.outer.start <= next.end && next.start <= s.outer.end;
+                    if same || self.glued(style, spans, s, &next) {
+                        next = next.start.min(s.outer.start)..next.end.max(s.outer.end);
+                    }
+                }
+                if next == r {
+                    break;
+                }
+                r = next;
+            }
+            match merged.last_mut() {
+                Some(last) if r.start <= last.end => *last = last.start.min(r.start)..last.end.max(r.end),
+                _ => merged.push(r),
+            }
+        }
+        for r in merged {
+            let gone: Vec<&Span> = spans.iter().filter(|s| s.is(style) && contains(&r, &s.outer)).collect();
+            gone.iter().flat_map(|s| s.marks()).for_each(|m| ops.delete(m));
+            self.wrap(style, spans, &gone, r, ops);
+        }
+    }
+
+    fn remove(&self, style: Style, spans: &[Span], ranges: Vec<Bytes>, ops: &mut Ops) {
+        let ranges: Vec<Bytes> = ranges.into_iter().map(|r| self.whole_atoms_but(style, spans, r)).collect();
+        let hit = |s: &&Span| s.is(style) && ranges.iter().any(|r| overlap(&s.outer, r));
+        let touched: Vec<Bytes> = spans.iter().filter(hit).map(|s| s.outer.clone()).collect();
+        let gone = spans.iter().filter(|s| s.is(style) && touched.iter().any(|t| contains(t, &s.outer)));
+        let gone: Vec<&Span> = gone.collect();
+        gone.iter().flat_map(|s| s.marks()).for_each(|m| ops.delete(m));
+        // What is left of the outermost nodes.
+        for s in &gone {
+            if gone.iter().any(|o| o.outer != s.outer && contains(&o.outer, &s.outer)) {
+                continue;
+            }
+            let mut from = s.inner.start;
+            for r in ranges.iter().filter(|r| overlap(&s.outer, r)) {
+                if from < r.start {
+                    self.wrap(style, spans, &gone, from..r.start.min(s.inner.end), ops);
+                }
+                from = from.max(r.end);
+            }
+            if from < s.inner.end {
+                self.wrap(style, spans, &gone, from..s.inner.end, ops);
+            }
+        }
+    }
+
+    fn whole_atoms(&self, spans: &[Span], mut r: Bytes) -> Bytes {
+        for s in spans.iter().filter(|s| s.atom()) {
+            if overlap(&s.outer, &r) {
+                r = r.start.min(s.outer.start)..r.end.max(s.outer.end);
+            }
+        }
+        r
+    }
+
+    /// Code may be removed from a part of its text.
+    fn whole_atoms_but(&self, style: Style, spans: &[Span], r: Bytes) -> Bytes {
+        if style == Style::Code {
+            r
+        } else {
+            self.whole_atoms(spans, r)
+        }
+    }
+
+    /// The range crosses a mark in the middle of a word: `**` on both sides of that mark would not be read.
+    fn glued(&self, style: Style, spans: &[Span], s: &Span, r: &Bytes) -> bool {
+        if style == Style::Code || !matches!(s.kind, SpanKind::Style(_)) || !s.crosses(r) {
+            return false;
+        }
+        let [open, close] = s.marks();
+        let mark = |at: usize| spans.iter().any(|s| s.marks().iter().any(|m| m.contains(&at)));
+        let text = |c: Option<(usize, char)>| c.is_some_and(|(i, c)| !c.is_whitespace() && !mark(i));
+        let after = |at: usize| self.text[at..].char_indices().next().map(|(i, c)| (at + i, c));
+        contains(r, &open) && r.start < open.start && text(self.text[..open.start].char_indices().next_back())
+            || contains(r, &close) && close.end < r.end && text(after(close.end))
+    }
+
+    /// Puts marks around the text of a range. A node that the range crosses is not broken: its marks stay outside.
+    fn wrap(&self, style: Style, spans: &[Span], gone: &[&Span], r: Bytes, ops: &mut Ops) {
+        let gone: Vec<Bytes> = gone.iter().flat_map(|s| s.marks()).filter(|m| !m.is_empty()).collect();
+        let cut = |s: &&Span| s.crosses(&r) && !gone.contains(&s.marks()[0]);
+        let mut cuts: Vec<Bytes> = spans.iter().filter(cut).flat_map(Span::marks).filter(|m| overlap(m, &r)).collect();
+        cuts.sort_by_key(|c| c.start);
+        cuts.push(r.end..r.end);
+        let mut from = r.start;
+        for cut in cuts {
+            if from < cut.start {
+                self.wrap_piece(style, &gone, from..cut.start, ops);
+            }
+            from = from.max(cut.end);
+        }
+    }
+
+    fn wrap_piece(&self, style: Style, gone: &[Bytes], piece: Bytes, ops: &mut Ops) {
+        let mut r = piece.clone();
+        loop {
+            let mut next = self.trim(r.clone());
+            for m in gone {
+                if m.contains(&next.start) {
+                    next.start = m.end.min(next.end);
+                }
+                if m.start < next.end && next.end <= m.end {
+                    next.end = m.start.max(next.start);
+                }
+            }
+            if style != Style::Code && escaped(&self.text[next.clone()], next.len()) {
+                next.end -= 1;
+            }
+            if next == r {
+                break;
+            }
+            r = next;
+        }
+        if r.is_empty() {
+            return;
+        }
+        if self.text[r.start..].starts_with(|c: char| c.is_ascii_punctuation()) && escaped(self.text, r.start) {
+            r.start -= 1;
+        }
+        let mut mark = Self::mark(style).to_string();
+        let (mut before, mut after) = ("", "");
+        if style == Style::Code {
+            let mut text = String::new();
+            let mut from = r.start;
+            let mut inside: Vec<&Bytes> = gone.iter().filter(|m| contains(&r, m)).collect();
+            inside.sort_by_key(|m| m.start);
+            for m in inside {
+                text.push_str(&self.text[from..m.start.max(from)]);
+                from = from.max(m.end);
+            }
+            text.push_str(&self.text[from..r.end]);
+            mark = "`".repeat(backticks(&text) + 1);
+            if text.starts_with('`') || text.ends_with('`') {
+                (before, after) = (" ", " ");
+            }
+        }
+        // The new marks replace the old ones there, and the selection goes inside.
+        while let Some(m) = gone.iter().find(|m| m.end == r.start && piece.start <= m.start) {
+            r.start = m.start;
+        }
+        while let Some(m) = gone.iter().find(|m| m.start == r.end && m.end <= piece.end) {
+            r.end = m.end;
+        }
+        ops.insert(r.start, Side::Open, format!("{mark}{before}"));
+        ops.insert(r.end, Side::Close, format!("{after}{mark}"));
+    }
+
+    // ---- Headings ------------------------------------------------------------------------------------------
+
+    /// The lines that become headings, one for a heading with `===`. Without a line with text, the first empty one.
+    fn heading_lines(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for line in self.touched() {
+            if let Some(b @ Block { kind: BlockKind::Text(_), .. }) = self.block(line) {
+                out.push(if b.setext() { b.first } else { line });
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        if out.is_empty() {
+            let empty = |l: &usize| self.block(*l).is_none() && self.prefix(*l).content == self.lines[*l].text.end;
+            out.extend(self.touched().next().filter(empty));
+        }
+        out
+    }
+
+    fn level(&self, line: usize) -> u8 {
+        match self.block(line) {
+            Some(Block { kind: BlockKind::Text(Some(h)), .. }) => h.level,
+            _ => 0,
+        }
+    }
+
+    fn heading(&self, level: u8) -> Option<Change> {
+        let lines = self.heading_lines();
+        // Without the marker of its item a nested line would become a block of code.
+        let mut nested = vec![0isize; self.lines.len() + 2];
+        for (first, last, _) in self.items.iter().filter(|i| lines.binary_search(&i.0).is_ok()) {
+            nested[first + 1] += 1;
+            nested[last + 1] -= 1;
+        }
+        let mut depth = 0;
+        nested.iter_mut().for_each(|n| {
+            depth += *n;
+            *n = depth;
+        });
+        let mark = "#".repeat(level.into()) + " ";
+        let mut ops = Ops::default();
+        for line in lines {
+            let p = self.prefix(line);
+            let block = self.block(line);
+            if level > 0 {
+                let from = if p.marker || nested[line] > 0 { p.tail } else { p.hashes };
+                ops.delete(from..p.content);
+                ops.insert(p.content, Side::Open, mark.clone());
+            } else {
+                ops.delete(p.hashes..p.content);
+            }
+            match block {
+                Some(b) if b.setext() => {
+                    for next in b.first + 1..b.last {
+                        if level > 0 {
+                            let end = self.content(next - 1, &self.prefix(next - 1)).end;
+                            ops.insert(end, Side::Close, " ");
+                            ops.delete(end..self.prefix(next).content);
+                        }
+                    }
+                    ops.delete(self.lines[b.last - 1].text.end..self.lines[b.last].text.end);
+                }
+                Some(Block { kind: BlockKind::Text(Some(h)), .. }) if h.closed => {
+                    ops.delete(self.content(line, &p).end..self.lines[line].text.end);
+                }
+                _ => {}
+            }
+        }
+        ops.finish(self, &self.selection)
+    }
+
+    // ---- Quotes, blocks of code, rules ---------------------------------------------------------------------
+
+    /// Whole lines of the selections: without empty ones around, and with all of a block that cannot be divided.
+    fn groups(&self, whole: fn(&Block) -> bool) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for s in &self.selection {
+            let (mut first, mut last) = self.span_lines(s);
+            if (first..=last).any(|l| !self.blank(l)) {
+                while self.blank(first) {
+                    first += 1;
+                }
+                while self.blank(last) {
+                    last -= 1;
+                }
+            }
+            if let Some(b) = self.block(first).filter(|b| whole(b)) {
+                first = b.first;
+            }
+            if let Some(b) = self.block(last).filter(|b| whole(b)) {
+                last = b.last;
+            }
+            // The YAML block stays the first in the file.
+            if let Some(b) = self.block(first).filter(|b| matches!(b.kind, BlockKind::Front)) {
+                first = b.last + 1;
+                while first < last && self.blank(first) {
+                    first += 1;
+                }
+            }
+            match out.last_mut() {
+                _ if first > last => {}
+                Some(o) if first <= o.1 + 1 && last + 1 >= o.0 => *o = (o.0.min(first), o.1.max(last)),
+                _ => out.push((first, last)),
+            }
+        }
+        out
+    }
+
+    /// Spaces that keep new marks inside the list item with all these lines.
+    fn indent(&self, first: usize, last: usize) -> &'a str {
+        let around = self.items.iter().rfind(|i| i.0 < first && last <= i.1);
+        let Some((line, _, at)) = around else {
+            return "";
+        };
+        let head = &self.text[self.lines[*line].text.start..*at];
+        let rest = &self.text[*at..self.lines[*line].text.end];
+        let mark = marker(rest).unwrap_or(1);
+        let spaces = rest[mark..].bytes().take_while(|b| *b == b' ').count();
+        let width = columns(head) + mark + if (1..=4).contains(&spaces) { spaces } else { 1 };
+        let mut common: Option<&str> = None;
+        for l in (first..=last).filter(|l| !self.blank(*l) || first == last) {
+            let source = self.source(l);
+            let mut n = source.len() - source.trim_start_matches([' ', '\t']).len();
+            while columns(&source[..n]) > width {
+                n -= 1;
+            }
+            let same = common.map_or(n, |c| c.bytes().zip(source[..n].bytes()).take_while(|(a, b)| a == b).count());
+            common = Some(&source[..same]);
+        }
+        common.unwrap_or("")
+    }
+
+    fn quote(&self) -> Option<Change> {
+        let mut ops = Ops::default();
+        if self.pressed(Button::Quote) {
+            // The rest of a paragraph would stay in the quote without its first lines.
+            for (first, last) in self.groups(|_| true) {
+                (first..=last).filter_map(|l| self.prefix(l).quote).for_each(|q| ops.delete(q));
+            }
+        } else {
+            for (first, last) in self.groups(|b| !matches!(b.kind, BlockKind::Text(_)) || b.setext()) {
+                let indent = self.indent(first, last);
+                for line in first..=last {
+                    let p = self.prefix(line);
+                    let text = &self.lines[line].text;
+                    if self.blank(line) {
+                        ops.delete(text.clone());
+                        ops.insert(text.end, Side::Open, format!("{indent}>{}", if first == last { " " } else { "" }));
+                    } else if p.quote.is_none() || !p.leading {
+                        ops.insert(text.start + indent.len(), Side::Open, "> ");
+                    }
+                }
+            }
+        }
+        ops.finish(self, &self.selection)
+    }
+
+    fn add_fences(&self) -> Option<Change> {
+        let mut ops = Ops::default();
+        for (first, last) in self.groups(|b| !matches!(b.kind, BlockKind::Text(_)) || b.setext()) {
+            let nl = self.newline(first);
+            let (start, end) = (self.lines[first].text.start, self.lines[last].text.end);
+            let fence = "`".repeat(3.max(backticks(&self.text[start..end]) + 1));
+            let p = self.prefix(first);
+            if first == last && p.content == end {
+                // An empty line, maybe of a quote or a list item: the block is inside.
+                let marks = &self.text[start..end];
+                let (from, before) = if marks.trim().is_empty() {
+                    (start, self.indent(first, last).to_string())
+                } else {
+                    let marks = if marks.ends_with([' ', '\t']) { marks.to_string() } else { format!("{marks} ") };
+                    (end, marks.chars().map(|c| if c == '>' || c == '\t' { c } else { ' ' }).collect())
+                };
+                ops.delete(from..end);
+                let gap = if marks.trim().is_empty() {
+                    before.as_str()
+                } else if marks.ends_with([' ', '\t']) {
+                    ""
+                } else {
+                    " "
+                };
+                let open = format!("{gap}{fence}{nl}{before}");
+                ops.insert(end, Side::Pair(open.len()), format!("{open}{nl}{before}{fence}"));
+            } else {
+                let indent = self.indent(first, last);
+                ops.insert(start, Side::Open, format!("{indent}{fence}{nl}"));
+                ops.insert(end, Side::Close, format!("{nl}{indent}{fence}"));
+            }
+        }
+        ops.finish(self, &self.selection)
+    }
+
+    fn remove_fences(&self) -> Option<Change> {
+        let mut blocks: Vec<usize> = self.touched().filter_map(|l| self.lines[l].block).collect();
+        blocks.sort_unstable();
+        blocks.dedup();
+        let mut ops = Ops::default();
+        for b in blocks.into_iter().map(|b| &self.blocks[b]) {
+            let BlockKind::Code { fenced, closed, offset } = b.kind else { continue };
+            let line = |l: usize| &self.lines[l].text;
+            let head = &self.text[line(b.first).start..line(b.first).end];
+            let at = b.start - line(b.first).start;
+            let fence = at + head[at..].len() - head[at..].trim_start_matches([' ', '\t']).len();
+            let width = columns(&head[..fence]).saturating_sub(if fenced { offset } else { 4 });
+            // Where the code starts in a line: after the marks of the quotes and items around.
+            let code = |l: usize, width: usize| {
+                let source = self.source(l);
+                let inside = |i: usize, c: char| columns(&source[..i]) < width && " \t>".contains(c);
+                line(l).start + source.char_indices().find(|(i, c)| !inside(*i, *c)).map_or(source.len(), |c| c.0)
+            };
+            if !fenced {
+                for l in b.first..=b.last {
+                    let from = if l == b.first { line(l).start + fence.saturating_sub(4) } else { code(l, width) };
+                    let to = if l == b.first { line(l).start + fence } else { code(l, width + 4) };
+                    ops.delete(from.min(to)..to);
+                }
+                continue;
+            }
+            let from = line(b.first).start + fence - offset.min(fence);
+            let last = if closed { b.last - 1 } else { b.last };
+            if last > b.first {
+                let to = code(b.first + 1, width);
+                let next = line(b.first + 1).start;
+                // The same spaces and marks in both lines: the next line keeps its own, maybe with a cursor there.
+                let same = self.text[line(b.first).start..from] == self.text[next..to];
+                ops.delete(if same { line(b.first).start..next } else { from..to });
+                ops.delete(line(last).end..line(b.last).end);
+            } else {
+                ops.delete(from..line(b.last).end);
+            }
+        }
+        ops.finish(self, &self.selection)
+    }
+
+    /// The last line of the block with the end of the selection. `None`: a line after it would be code.
+    fn rule_line(&self) -> Option<usize> {
+        let line = self.selection.iter().map(|s| self.span_lines(s).1).max()?;
+        match self.tops.iter().find(|t| t.0 <= line && line <= t.1) {
+            Some((_, _, true)) => None,
+            Some((_, last, _)) => (line..=*last).rev().find(|l| !self.blank(*l)).or(Some(line)),
+            None if self.blank(line) => Some(line),
+            // A definition of a link is not a block for the parser.
+            None => (line..self.lines.len()).take_while(|l| !self.blank(*l) && self.lines[*l].block.is_none()).last(),
+        }
+    }
+
+    fn rule(&self) -> Option<Change> {
+        let line = self.rule_line()?;
+        let nl = self.newline(line);
+        let before = if self.blank(line) { "" } else { nl };
+        let after = if self.lines.len() > line + 1 && self.blank(line + 1) { "" } else { nl };
+        let mut ops = Ops::default();
+        ops.insert(self.lines[line].text.end, Side::Close, format!("{before}{nl}---{after}"));
+        ops.finish(self, &self.selection)
+    }
+
+    // ---- Links and images ----------------------------------------------------------------------------------
+
+    /// `None`: not available. That is so for several selections and lines, and where Markdown is not read.
+    fn spot(&self, button: Button) -> Option<Spot<'_>> {
+        let ([s], Button::Link | Button::Image) = (self.selection.as_slice(), button) else {
+            return None;
+        };
+        let selected = if s.is_empty() { s.clone() } else { self.trim(s.clone()) };
+        let line = self.line_at(selected.start);
+        if line != self.line_at(selected.end) {
+            return None;
+        }
+        let selected = if selected.is_empty() {
+            let at = self.cursor(selected.start)?;
+            at..at
+        } else {
+            let parts = self.contents(line);
+            let part = parts.iter().find(|p| overlap(p, &selected))?;
+            let clipped = part.start.max(selected.start)..part.end.min(selected.end);
+            // Only markers may be left out, not a part of another cell.
+            if parts.iter().filter(|p| overlap(p, &selected)).count() > 1 {
+                return None;
+            }
+            self.trim(clipped)
+        };
+        let block = self.lines[line].block;
+        let spans = self.spans(block, selected.start);
+        let mut range = selected.clone();
+        let wanted = |s: &&Span| match s.kind {
+            SpanKind::Link(..) => button == Button::Link,
+            SpanKind::Image(..) => button == Button::Image,
+            _ => false,
+        };
+        let inside = |s: &&Span| match range.is_empty() {
+            true => strictly(&s.outer, range.start),
+            false => contains(&s.outer, &range),
+        };
+        let mut span = spans.iter().filter(wanted).rfind(inside);
+        if span.is_none() && range.is_empty() {
+            let at = range.start;
+            let word = self.word(block, at);
+            if word.is_empty() || button == Button::Image {
+                span = spans.iter().filter(wanted).find(|s| s.outer.start == at || s.outer.end == at);
+            }
+            if button == Button::Link {
+                range = word;
+            } else {
+                let solid = |s: &&Span| {
+                    strictly(&s.outer, at)
+                        && (s.atom() || matches!(s.kind, SpanKind::Link(..)) && !contains(&s.inner, &range))
+                };
+                range = spans.iter().find(solid).map_or(range.clone(), |s| s.outer.end..s.outer.end);
+            }
+            if range.is_empty() {
+                let at = self.outside_marks(block, range.start);
+                range = at..at;
+            }
+        }
+        if let Some(span) = span {
+            return Some(Spot { block, span: Some(span), range: span.outer.clone(), selected });
+        }
+        // Brackets take whole nodes.
+        while let Some(s) = spans.iter().find(|s| !range.is_empty() && s.crosses(&range)) {
+            range = range.start.min(s.outer.start)..range.end.max(s.outer.end);
+        }
+        Some(Spot { block, span: None, range, selected })
+    }
+
+    /// Links inside a range: there are no links in links.
+    fn links_in(&self, spot: &Spot) -> Vec<&Span> {
+        let link = |s: &&Span| matches!(s.kind, SpanKind::Link(_, _, false)) && contains(&spot.range, &s.outer);
+        self.spans(spot.block, spot.range.start).iter().filter(link).collect()
+    }
+
+    fn in_table(&self, spot: &Spot) -> bool {
+        spot.block.is_some_and(|b| matches!(self.blocks[b].kind, BlockKind::Table(_)))
+    }
+
+    /// `None`: the button is not available.
+    pub fn form(&self, button: Button) -> Option<Form> {
+        let spot = self.spot(button)?;
+        let plain = |text: &str| if self.in_table(&spot) { text.replace("\\|", "|") } else { text.to_string() };
+        let Some(span) = spot.span else {
+            let mut text = String::new();
+            let mut from = spot.range.start;
+            if button == Button::Link {
+                for link in self.links_in(&spot) {
+                    text.push_str(&self.text[from..link.outer.start]);
+                    text.push_str(&self.text[link.inner.clone()]);
+                    from = link.outer.end;
+                }
+            }
+            text.push_str(&self.text[from..spot.range.end]);
+            return Some(Form { text: plain(&text), url: String::new(), existing: false, removable: false });
+        };
+        // The text may take several lines of a quote.
+        let mut text = String::new();
+        for line in self.line_at(span.inner.start)..=self.line_at(span.inner.end) {
+            let part = &self.lines[line].text;
+            let start = if part.start <= span.inner.start { span.inner.start } else { self.prefix(line).content };
+            text += if text.is_empty() { "" } else { " " };
+            text += self.text[start..part.end.min(span.inner.end).max(start)].trim_end_matches(['\r', '\n']);
+        }
+        let (url, removable) = match &span.kind {
+            SpanKind::Link(url, _, auto) => (url, !auto),
+            SpanKind::Image(url, _) => (url, false),
+            _ => return None,
+        };
+        Some(Form { text: plain(&text), url: url.clone(), existing: true, removable })
+    }
+
+    /// Puts a link or an image in the document, or changes the one that is there. `None`: no address, or nothing new.
+    pub fn insert(&self, button: Button, text: &str, url: &str) -> Option<Change> {
+        let form = self.form(button)?;
+        let spot = self.spot(button)?;
+        let url = url.trim();
+        if url.is_empty() {
+            return None;
+        }
+        let cell = |s: String| if self.in_table(&spot) { escape_pipes(&s) } else { s };
+        let written =
+            |text: &str| cell(label(if text.trim().is_empty() && button == Button::Link { url } else { text }));
+        let close = |title: &str| {
+            let title = if title.is_empty() {
+                String::new()
+            } else {
+                format!(" \"{}\"", title.replace('\\', "\\\\").replace('"', "\\\""))
+            };
+            cell(format!("]({}{title})", destination(url)))
+        };
+        let open = if button == Button::Link { "[" } else { "![" };
+        let mut ops = Ops::default();
+        let mut selected = spot.selected.clone();
+        // A new text of the link becomes selected if the old one was.
+        let mut replaced = None;
+        match spot.span {
+            Some(Span { kind: SpanKind::Link(old, _, true), outer, .. }) => {
+                if text == form.text && url == old {
+                    return None;
+                }
+                let text = if text == form.text { url } else { text };
+                ops.insert(outer.start, Side::Close, format!("{open}{}{}", written(text), close("")));
+                ops.delete(outer.clone());
+                selected = outer.end..outer.end;
+            }
+            Some(Span { kind: SpanKind::Link(old, title, _) | SpanKind::Image(old, title), outer, inner }) => {
+                if text != form.text {
+                    let text = written(text);
+                    replaced = Some((inner.start, 0, text.len()));
+                    ops.insert(inner.start, Side::Close, text);
+                    ops.delete(inner.clone());
+                }
+                if url != old {
+                    ops.insert(inner.end, Side::Close, close(title));
+                    ops.delete(inner.end..outer.end);
+                }
+            }
+            _ => {
+                let r = spot.range.clone();
+                // `!` before a link would make an image of it.
+                let bang = self.text[..r.start].ends_with('!') && !escaped(self.text, r.start - 1);
+                if bang && button == Button::Link {
+                    ops.insert(r.start - 1, Side::Close, "\\");
+                }
+                if text == form.text && written(text) == cell(form.text.clone()) && !r.is_empty() {
+                    ops.insert(r.start, Side::Open, open);
+                    ops.insert(r.end, Side::Close, close(""));
+                    if button == Button::Link {
+                        self.links_in(&spot).iter().flat_map(|s| s.marks()).for_each(|m| ops.delete(m));
+                    }
+                } else {
+                    let text = written(text);
+                    replaced = Some((r.start, open.len(), text.len()));
+                    ops.insert(r.start, Side::Open, format!("{open}{text}{}", close("")));
+                    ops.delete(r.clone());
+                    if spot.selected.is_empty() {
+                        selected = r.end..r.end;
+                    }
+                }
+            }
+        }
+        match replaced.filter(|_| !spot.selected.is_empty()) {
+            Some((at, open, len)) => {
+                let start = ops.map(at, Some(Side::Close)) + open;
+                let selected = start..start + len;
+                ops.finish_with(self, vec![selected])
+            }
+            None => ops.finish(self, &[selected]),
+        }
+    }
+
+    /// "Remove link": only its text stays.
+    pub fn unlink(&self) -> Option<Change> {
+        self.form(Button::Link).filter(|f| f.removable)?;
+        let spot = self.spot(Button::Link)?;
+        let mut ops = Ops::default();
+        spot.span?.marks().into_iter().for_each(|m| ops.delete(m));
+        ops.finish(self, &[spot.selected])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Style::*;
+    use super::*;
+    use Button::{CodeBlock, Heading, Image, Link, Quote, Rule};
+
+    const BOLD: Button = Button::Style(Bold);
+    const ITALIC: Button = Button::Style(Italic);
+    const STRIKE: Button = Button::Style(Strike);
+    const CODE: Button = Button::Style(Code);
+
+    /// `¦` is a cursor, `‹` and `›` are the ends of a selected text.
+    fn read(marked: &str) -> (String, Vec<Range16>) {
+        let (mut text, mut at, mut start, mut selection) = (String::new(), 0, 0, Vec::new());
+        for c in marked.chars() {
+            match c {
+                '¦' => selection.push(Range16::new(at, 0)),
+                '‹' => start = at,
+                '›' => selection.push(Range16::new(start, at - start)),
+                c => {
+                    text.push(c);
+                    at += c.len_utf16() as u32;
+                }
+            }
+        }
+        (text, selection)
+    }
+
+    fn write(text: &str, selection: &[Range16]) -> String {
+        assert!(selection.windows(2).all(|s| s[0].end() <= s[1].start), "{text:?} {selection:?}");
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut out = String::new();
+        let mut from = 0;
+        let mut put = |at: u32, mark: &str| {
+            out += &String::from_utf16(&units[from..at as usize]).unwrap();
+            out += mark;
+            from = at as usize;
+        };
+        for s in selection {
+            if s.is_empty() {
+                put(s.start, "¦");
+            } else {
+                put(s.start, "‹");
+                put(s.end(), "›");
+            }
+        }
+        put(units.len() as u32, "");
+        out
+    }
+
+    fn apply(text: &str, change: &Change) -> String {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let mut end = units.len();
+        for e in change.edits.iter().rev() {
+            assert!(e.range.end() as usize <= end, "{change:?}");
+            end = e.range.start as usize;
+            units.splice(e.range.start as usize..e.range.end() as usize, e.text.encode_utf16());
+        }
+        String::from_utf16(&units).unwrap()
+    }
+
+    fn changed(marked: &str, action: impl Fn(&Page) -> Option<Change>) -> Option<String> {
+        let (text, selection) = read(marked);
+        let change = action(&Page::new(&text, &selection))?;
+        Some(write(&apply(&text, &change), &change.selection))
+    }
+
+    /// The same with every kind of line break.
+    fn check(action: impl Fn(&Page) -> Option<Change>, before: &str, after: &str) {
+        for eol in ["\n", "\r", "\r\n"] {
+            let got = changed(&before.replace('\n', eol), &action);
+            // A single line has nothing to take the line break from.
+            let new = if before.contains('\n') { eol } else { "\n" };
+            assert_eq!(got, Some(after.replace('\n', new)), "{before:?} with {eol:?}");
+        }
+    }
+
+    fn press(button: Button, before: &str, after: &str) {
+        check(|p| p.press(button), before, after);
+    }
+
+    /// There and back.
+    fn toggle(button: Button, off: &str, on: &str) {
+        press(button, off, on);
+        press(button, on, off);
+        assert!(!is_pressed(button, off) && is_pressed(button, on), "{off:?}");
+    }
+
+    fn is_pressed(button: Button, marked: &str) -> bool {
+        let (text, selection) = read(marked);
+        Page::new(&text, &selection).pressed(button)
+    }
+
+    fn is_enabled(button: Button, marked: &str) -> bool {
+        let (text, selection) = read(marked);
+        Page::new(&text, &selection).enabled(button)
+    }
+
+    const STYLES: [(Button, &str); 4] = [(BOLD, "**"), (ITALIC, "*"), (STRIKE, "~~"), (CODE, "`")];
+
+    // ---- FR-W14, the row of bold, italic, strikethrough and code -------------------------------------------
+
+    /// AC-W3.
+    #[test]
+    fn style_without_selection() {
+        for (button, m) in STYLES {
+            press(button, "а сло¦во б", &format!("а {m}сло¦во{m} б"));
+            press(button, "¦слово", &format!("{m}¦слово{m}"));
+            press(button, "слово¦", &format!("{m}слово¦{m}"));
+            press(button, "¦", &format!("{m}¦{m}"));
+            press(button, "а\n\n¦\n\nб", &format!("а\n\n{m}¦{m}\n\nб"));
+            press(button, "слово ¦", &format!("слово {m}¦{m}"));
+            press(button, "¦😀", &format!("{m}¦{m}😀"));
+            press(button, &format!("{m}¦{m}😀"), "¦😀");
+            press(button, "😀 ¦ 😀", &format!("😀 {m}¦{m} 😀"));
+            press(button, "- ¦", &format!("- {m}¦{m}"));
+            press(button, "-¦", &format!("- {m}¦{m}"));
+            press(button, "¦> - а", &format!("¦> - {m}а{m}"));
+        }
+    }
+
+    /// AC-W2.
+    #[test]
+    fn style_with_selection() {
+        for (button, m) in STYLES {
+            press(button, "‹слово ›", &format!("‹{m}слово{m} ›").replacen(&format!("‹{m}"), &format!("{m}‹"), 1));
+            press(button, "а‹ 😀 б ›в", &format!("а‹ {m}😀 б{m} ›в"));
+            press(button, "а ‹б› в", &format!("а {m}‹б›{m} в"));
+        }
+    }
+
+    /// AC-W2, the second press.
+    #[test]
+    fn style_again() {
+        for (button, m) in STYLES {
+            for before in
+                ["‹слово ›", "‹ слово›", "‹😀 слово›", "а ‹б› в", "а ¦ в", "¦", "- ¦", "> - ¦", "сло¦во", "сл‹ов›о"]
+            {
+                let once = changed(before, |p| p.press(button)).unwrap();
+                assert!(is_pressed(button, &once) && !is_pressed(button, before), "{once:?}");
+                press(button, &once, before);
+            }
+            press(button, &format!("а {m}б в¦ г{m}"), "а б в¦ г");
+            press(button, &format!("а ‹{m}б{m}›"), "а ‹б›");
+            press(button, &format!("‹а {m}б{m}›"), &format!("{m}‹а б›{m}"));
+        }
+        // The other marks of the same style.
+        press(BOLD, "__‹а›__", "‹а›");
+        press(ITALIC, "_а¦_", "а¦");
+        press(STRIKE, "~‹а›~", "‹а›");
+        press(BOLD, "‹**а** __б__›", "‹а б›");
+        // The parser does not read marks between a punctuation character and a letter, but they are removed too.
+        toggle(BOLD, "а‹«б»›в", "а**‹«б»›**в");
+        // Only the selected part.
+        press(BOLD, "**а ‹б› в**", "**а** ‹б› **в**");
+        press(BOLD, "__а‹б›в__", "**а**‹б›**в**");
+        press(CODE, "`а ‹б›`", "`а` ‹б›");
+    }
+
+    /// AC-W4.
+    #[test]
+    fn style_of_several_lines() {
+        for (button, m) in STYLES {
+            press(button, "‹- a\n\nb›", &format!("‹- {m}a{m}\n\n{m}b›{m}"));
+            press(button, &format!("‹- {m}a{m}\n\n{m}b{m}›"), "‹- a\n\nb›");
+            press(
+                button,
+                "‹# а\n> б\n>\n> 1. в\n- [ ] г\n  - 😀 д\n›",
+                &format!("‹# {m}а{m}\n> {m}б{m}\n>\n> 1. {m}в{m}\n- [ ] {m}г{m}\n  - {m}😀 д{m}\n›"),
+            );
+            press(button, "а ‹б\nв› г", &format!("а {m}‹б{m}\n{m}в›{m} г"));
+        }
+        // Some of it is already bold.
+        press(BOLD, "‹- **a**\n- b›", "‹- **a**\n- **b›**");
+        // What has no text to format stays.
+        press(BOLD, "‹а\n\n---\n\n```\nб\n```\n\nв\n===›", "**‹а**\n\n---\n\n```\nб\n```\n\n**в**\n===›");
+        press(BOLD, "‹|а|б в|\n|-|-|\n|1||›", "‹|**а**|**б в**|\n|-|-|\n|**1**||›");
+    }
+
+    // ---- FR-W14, the row of headings -----------------------------------------------------------------------
+
+    #[test]
+    fn heading_without_selection() {
+        for level in 1..=6 {
+            let mark = "#".repeat(level);
+            press(Heading(level as u8), "а\nсло¦во 😀\nб", &format!("а\n{mark} сло¦во 😀\nб"));
+        }
+        press(Heading(2), "¦", "## ¦");
+        press(Heading(2), "- ¦", "## ¦");
+        press(Heading(2), "¦а", "## ¦а");
+    }
+
+    #[test]
+    fn heading_with_selection() {
+        press(Heading(1), "‹слово›", "# ‹слово›");
+        press(Heading(1), "а ‹б в› г", "# а ‹б в› г");
+        press(Heading(3), "а ‹б\nв› г", "### а ‹б\n### в› г");
+    }
+
+    /// AC-W5.
+    #[test]
+    fn heading_again() {
+        press(Heading(2), "## A¦", "A¦");
+        press(Heading(3), "A¦", "### A¦");
+        press(Heading(3), "## A¦", "### A¦");
+        press(Heading(0), "## A¦", "A¦");
+        press(Heading(4), "## A ##¦", "#### A¦");
+        press(Heading(2), "## A¦ ##", "A¦");
+        press(Heading(2), "- ## A¦", "- A¦");
+        press(Heading(2), "За¦головок\n===\nб", "## За¦головок\nб");
+        press(Heading(1), "За¦головок\n===", "За¦головок");
+        press(Heading(2), "а\nб\n---¦", "а\nб¦");
+        press(Heading(3), "> а\n> б¦\n> ===", "> ### а б¦");
+        press(Heading(1), "‹# а\n## б›", "‹# а\n# б›");
+        toggle(Heading(1), "‹а\nб›", "# ‹а\n# б›");
+        assert_eq!(changed("а¦", |p| p.press(Heading(0))), None);
+        assert!(is_pressed(Heading(0), "а¦") && !is_pressed(Heading(0), "# а¦"));
+    }
+
+    #[test]
+    fn heading_of_several_lines() {
+        press(Heading(2), "‹а\n\n- б\n> в\n> 1. г\n- [x] д›", "## ‹а\n\n## б\n> ## в\n> ## г\n## д›");
+        // Nested items without their parents.
+        press(Heading(1), "‹- а\n  - б\n    - в\n\n      г›", "‹# а\n# б\n# в\n\n# г›");
+        press(Heading(1), "- а\n\n  б¦", "- а\n\n  # б¦");
+        press(Heading(1), "‹а\n\n```\nб\n```\n---\n|в|\n|-|›", "# ‹а\n\n```\nб\n```\n---\n|в|\n|-|›");
+    }
+
+    // ---- FR-W14, the row of quotes -------------------------------------------------------------------------
+
+    #[test]
+    fn quote_without_selection() {
+        press(Quote, "а\n\nсло¦во 😀\n\nб", "а\n\n> сло¦во 😀\n\nб");
+        press(Quote, "¦", "> ¦");
+        press(Quote, "- а¦", "> - а¦");
+        press(Quote, "- а\n  - б¦", "- а\n  > - б¦");
+    }
+
+    #[test]
+    fn quote_with_selection() {
+        press(Quote, "‹а\n\n\nб›", "> ‹а\n>\n>\n> б›");
+        press(Quote, "‹\nа\n›б", "‹\n> а\n›б");
+        press(Quote, "|а|\n|-|\n|1|\n\n‹б›", "|а|\n|-|\n|1|\n\n> ‹б›");
+        press(Quote, "‹а\n\n|б|›\n|-|\n|1|", "> ‹а\n>\n> |б|›\n> |-|\n> |1|");
+    }
+
+    #[test]
+    fn quote_again() {
+        toggle(Quote, "‹а\n\nб›", "> ‹а\n>\n> б›");
+        toggle(Quote, "‹а›", "> ‹а›");
+        press(Quote, "> > а¦", "> а¦");
+        press(Quote, ">а¦", "а¦");
+        press(Quote, "- > а¦", "- а¦");
+        // Not a half of a paragraph: the rest would keep it in the quote.
+        press(Quote, "> а\n> б¦\n>\n> в", "а\nб¦\n>\n> в");
+    }
+
+    #[test]
+    fn quote_of_several_lines() {
+        press(Quote, "‹# а\n- б\n  - в\n\n```\nг\n```›", "> ‹# а\n> - б\n>   - в\n>\n> ```\n> г\n> ```›");
+        // One level, although a part has it.
+        press(Quote, "‹> а\n\nб›", "‹> а\n>\n> б›");
+    }
+
+    // ---- FR-W14, the row of code blocks --------------------------------------------------------------------
+
+    #[test]
+    fn code_block_without_selection() {
+        press(CodeBlock, "¦", "```\n¦\n```");
+        press(CodeBlock, "а\n¦\nб", "а\n```\n¦\n```\nб");
+        press(CodeBlock, "а\nсло¦во 😀\nб", "а\n```\nсло¦во 😀\n```\nб");
+        press(CodeBlock, "> ¦", "> ```\n> ¦\n> ```");
+        press(CodeBlock, "- ¦", "- ```\n  ¦\n  ```");
+        press(CodeBlock, "- а\n\n  б¦", "- а\n\n  ```\n  б¦\n  ```");
+    }
+
+    #[test]
+    fn code_block_with_selection() {
+        press(CodeBlock, "а ‹б› в", "```\nа ‹б› в\n```");
+        // FR-W15.
+        press(CodeBlock, "‹```\nа\n```\nб›", "````\n‹```\nа\n```\nб›\n````");
+        press(CodeBlock, "‹а ```` б›", "`````\n‹а ```` б›\n`````");
+    }
+
+    #[test]
+    fn code_block_again() {
+        for off in ["¦", "¦а", "‹а\n\n    б›", "> ¦", "- ¦", "> а¦", "- а¦\n- б", "- а\n\n  ‹б\n  в›"]
+        {
+            let on = changed(off, |p| p.press(CodeBlock)).unwrap();
+            toggle(CodeBlock, off, &on);
+        }
+        press(CodeBlock, "~~~ rust\nа¦\nб\n~~~\nв", "а¦\nб\nв");
+        press(CodeBlock, "> ```\n>  а¦\n>\n> б\n> ```", ">  а¦\n>\n> б");
+        press(CodeBlock, "- ```\n  а¦\n  ```\n- б", "- а¦\n- б");
+        press(CodeBlock, "```\nа¦", "а¦");
+        press(CodeBlock, "а\n\n    б¦\n      в", "а\n\nб¦\n  в");
+        press(CodeBlock, "‹```\nа\n```\n\n```\nб\n```›", "‹а\n\nб›");
+    }
+
+    #[test]
+    fn code_block_of_several_lines() {
+        press(CodeBlock, "‹# а\n\n- б\n> в›\nг", "```\n‹# а\n\n- б\n> в›\n```\nг");
+    }
+
+    // ---- FR-W14, the row of links --------------------------------------------------------------------------
+
+    fn link(text: &'static str, url: &'static str) -> impl Fn(&Page) -> Option<Change> {
+        move |p| p.insert(Link, text, url)
+    }
+
+    fn image(text: &'static str, url: &'static str) -> impl Fn(&Page) -> Option<Change> {
+        move |p| p.insert(Image, text, url)
+    }
+
+    fn form(button: Button, marked: &str) -> Option<(String, String, bool, bool)> {
+        let (text, selection) = read(marked);
+        Page::new(&text, &selection).form(button).map(|f| (f.text, f.url, f.existing, f.removable))
+    }
+
+    fn new(text: &str) -> Option<(String, String, bool, bool)> {
+        Some((text.into(), String::new(), false, false))
+    }
+
+    fn old(text: &str, url: &str) -> Option<(String, String, bool, bool)> {
+        Some((text.into(), url.into(), true, true))
+    }
+
+    #[test]
+    fn link_without_selection() {
+        assert_eq!(form(Link, "а сло¦во 😀"), new("слово"));
+        check(link("слово", "u"), "а сло¦во 😀", "а [сло¦во](u) 😀");
+        check(link("другое", "u"), "а сло¦во 😀", "а [другое](u)¦ 😀");
+        assert_eq!(form(Link, "а ¦ б"), new(""));
+        check(link("т", "u"), "а ¦ б", "а [т](u)¦ б");
+        check(link("", "http://x.y"), "¦", "[http://x.y](http://x.y)¦");
+        assert_eq!(changed("а¦", link("а", " ")), None);
+        check(link("а", "u"), "ой!а¦", "ой\\![а¦](u)");
+    }
+
+    #[test]
+    fn link_with_selection() {
+        assert_eq!(form(Link, "‹ два 😀 ›слова"), new("два 😀"));
+        check(link("два 😀", "u"), "‹ два 😀 ›слова", " [‹два 😀›](u) слова");
+        check(link("три", "u"), "‹ два 😀 ›слова", " [‹три›](u) слова");
+        assert_eq!(form(Link, "‹а **б› в**"), new("а **б в**"));
+        check(link("а **б в**", "u"), "‹а **б› в**", "[‹а **б› в**](u)");
+        // A link inside would not let the new one be a link.
+        assert_eq!(form(Link, "‹а [б](v) в›"), new("а б в"));
+        check(link("а б в", "u"), "‹а [б](v) в›", "[‹а б в›](u)");
+        check(link("а]б", "u"), "‹а]б›", "[‹а\\]б›](u)");
+        check(link("а|б", "u|v"), "|‹а\\|б›|\n|-|", "|[‹а\\|б›](u\\|v)|\n|-|");
+    }
+
+    #[test]
+    fn link_again() {
+        assert_eq!(form(Link, "[сло¦во](u \"т\")"), old("слово", "u"));
+        assert_eq!(form(Link, "[слово](¦u)"), old("слово", "u"));
+        assert_eq!(form(Link, "[‹сло›во](u)"), old("слово", "u"));
+        assert!(is_pressed(Link, "[сло¦во](u)") && !is_pressed(Link, "сло¦во [а](u)"));
+        check(link("слово", "v"), "[сло¦во](u \"т\")", "[сло¦во](v \"т\")");
+        check(link("имя", "u"), "[‹слово›](u \"т\")", "[‹имя›](u \"т\")");
+        check(link("имя", "v"), "[сло¦во](u)", "[имя¦](v)");
+        assert_eq!(changed("[сло¦во](u)", link("слово", "u")), None);
+        check(link("а", "v"), "[а¦][б]\n\n[б]: u", "[а¦](v)\n\n[б]: u");
+        check(link("а б", "v"), "> [а¦\n> б](u)", "> [а¦\n> б](v)");
+        check(|p| p.unlink(), "я [**сло¦во**](u \"т\") 😀", "я **сло¦во** 😀");
+        check(|p| p.unlink(), "[а¦][б]\n\n[б]: u", "а¦\n\n[б]: u");
+        // A bare address.
+        assert_eq!(form(Link, "http://a¦.b"), Some(("http://a.b".into(), "http://a.b".into(), true, false)));
+        assert_eq!(changed("http://a¦.b", |p| p.unlink()), None);
+        check(link("а", "http://a.b"), "<http://a¦.b> в", "[а](http://a.b)¦ в");
+        check(link("http://a.b", "http://c.d"), "http://a¦.b в", "[http://c.d](http://c.d)¦ в");
+    }
+
+    #[test]
+    fn link_of_several_lines() {
+        for text in ["‹а\nб›", "‹а› ‹б›", "¦а ¦б"] {
+            assert!(!is_enabled(Link, text) && form(Link, text).is_none(), "{text:?}");
+            assert_eq!(changed(text, link("а", "u")), None);
+        }
+        assert!(is_enabled(Link, "‹а\n›б"));
+    }
+
+    // ---- FR-W14, the row of images -------------------------------------------------------------------------
+
+    #[test]
+    fn image_without_selection() {
+        assert_eq!(form(Image, "слово ¦"), new(""));
+        check(image("кот 😀", "а.png"), "слово ¦", "слово ![кот 😀](а.png)¦");
+        check(image("", "а.png"), "¦", "![](а.png)¦");
+        check(image("", "а.png"), "[а](¦u) б", "[а](u)![](а.png)¦ б");
+    }
+
+    #[test]
+    fn image_with_selection() {
+        assert_eq!(form(Image, "а ‹мой 😀› б"), new("мой 😀"));
+        check(image("мой 😀", "u"), "а ‹мой 😀› б", "а ![‹мой 😀›](u) б");
+        check(image("не мой", "u"), "а ‹мой 😀› б", "а ![‹не мой›](u) б");
+    }
+
+    #[test]
+    fn image_again() {
+        assert_eq!(form(Image, "![ко¦т](u \"т\")"), Some(("кот".into(), "u".into(), true, false)));
+        assert!(is_pressed(Image, "![ко¦т](u)") && !is_pressed(Link, "![ко¦т](u)"));
+        check(image("кот", "v"), "![ко¦т](u \"т\")", "![ко¦т](v \"т\")");
+        check(image("пёс", "u"), "[![‹кот›](u)](w)", "[![‹пёс›](u)](w)");
+    }
+
+    #[test]
+    fn image_of_several_lines() {
+        for text in ["‹а\nб›", "‹а› ‹б›", "¦а ¦б"] {
+            assert!(!is_enabled(Image, text) && form(Image, text).is_none(), "{text:?}");
+        }
+    }
+
+    // ---- FR-W14, the row of rules --------------------------------------------------------------------------
+
+    #[test]
+    fn rule_without_selection() {
+        press(Rule, "а¦\nб\nв", "а¦\nб\nв\n\n---\n");
+        press(Rule, "а¦ 😀\n\nв", "а¦ 😀\n\n---\n\nв");
+        press(Rule, "# а¦\nв", "# а¦\n\n---\n\nв");
+        press(Rule, "- а¦\n- б\n\n  в\n\n\nг", "- а¦\n- б\n\n  в\n\n---\n\n\nг");
+        press(Rule, "> а¦\n> б", "> а¦\n> б\n\n---\n");
+        press(Rule, "а\n¦\nб", "а\n¦\n---\n\nб");
+        // `---` in the first line could begin a YAML block.
+        press(Rule, "¦", "¦\n---\n");
+        press(Rule, "[а]: u¦\nб", "[а]: u¦\n\n---\n\nб");
+    }
+
+    #[test]
+    fn rule_with_selection() {
+        press(Rule, "‹а› б\n\nв", "‹а› б\n\n---\n\nв");
+    }
+
+    #[test]
+    fn rule_again() {
+        press(Rule, "а¦\n\n---\n\nб", "а¦\n\n---\n\n---\n\nб");
+        press(Rule, "---¦\nб", "---¦\n\n---\n\nб");
+        assert!(!is_pressed(Rule, "---¦"));
+    }
+
+    #[test]
+    fn rule_after_several_lines() {
+        press(Rule, "‹а\n\nб›\nв\n\nг", "‹а\n\nб›\nв\n\n---\n\nг");
+        press(Rule, "‹а›\n\n‹б›\n\nв", "‹а›\n\n‹б›\n\n---\n\nв");
+    }
+
+    // ---- States and other rules ----------------------------------------------------------------------------
+
+    const ALL: [Button; 11] = [BOLD, ITALIC, STRIKE, CODE, Heading(0), Heading(2), Quote, CodeBlock, Rule, Link, Image];
+
+    /// FR-W12.
+    #[test]
+    fn pressed_buttons() {
+        let pressed = |marked: &str| ALL.into_iter().filter(|b| is_pressed(*b, marked)).collect::<Vec<_>>();
+        assert_eq!(pressed("а¦"), [Heading(0)]);
+        assert_eq!(pressed("> ## **_а¦_** б"), [BOLD, ITALIC, Heading(2), Quote]);
+        assert_eq!(pressed("~~[`а¦`](u)~~"), [STRIKE, CODE, Heading(0), Link]);
+        assert_eq!(pressed("```\nа¦\n```"), [CodeBlock]);
+        assert_eq!(pressed("![а¦](u)"), [Heading(0), Image]);
+        assert_eq!(pressed("**а** ¦ **б**"), [Heading(0)]);
+        assert_eq!(pressed("‹**а** **б**\n\n- **в**›"), [BOLD, Heading(0)]);
+        assert_eq!(pressed("‹## а\n## б›"), [Heading(2)]);
+        // FR-W15: a part of the selection is not enough.
+        assert_eq!(pressed("‹**а** б›"), [Heading(0)]);
+        assert_eq!(pressed("‹## а\nб›"), []);
+        assert_eq!(pressed("‹> а\n\nб›"), [Heading(0)]);
+        assert_eq!(pressed("‹```\nа\n```\nб›"), [Heading(0)]);
+    }
+
+    /// FR-W16.
+    #[test]
+    fn available_buttons() {
+        let off = |marked: &str| ALL.into_iter().filter(|b| !is_enabled(*b, marked)).collect::<Vec<_>>();
+        let blocks = [Heading(0), Heading(2), Quote, CodeBlock, Rule];
+        assert_eq!(off("а¦"), []);
+        assert_eq!(off("¦"), []);
+        assert_eq!(off("- ¦"), []);
+        for code in
+            ["```\nа¦\n```", "``¦`\nа\n```", "```\n¦\n```", "    а¦", "> ~~~\n> ‹а\n> б›\n> ~~~", "```\n**¦**\n```"]
+        {
+            assert_eq!(off(code), ALL.into_iter().filter(|b| *b != CodeBlock).collect::<Vec<_>>(), "{code:?}");
+        }
+        assert_eq!(off("---\nа¦: b\n---"), ALL);
+        assert_eq!(off("|а¦|\n|-|"), blocks);
+        assert_eq!(off("‹а› ‹б›"), [Link, Image]);
+        assert_eq!(off("¦а\n¦б"), [Link, Image]);
+        assert_eq!(off("‹а\nб›"), [Link, Image]);
+    }
+
+    /// FR-W15.
+    #[test]
+    fn longer_marks_of_code() {
+        toggle(CODE, "‹а`б›", "``‹а`б›``");
+        press(CODE, "‹а``б`›", "``` ‹а``б`› ```");
+        press(CODE, "``` ‹а``б`› ```", "‹а``б`›");
+        press(CODE, "‹`а` б›", "`‹а б›`");
+    }
+
+    /// FR-W15: one node instead of several.
+    #[test]
+    fn partly_formatted() {
+        press(BOLD, "‹а **б** в›", "**‹а б в›**");
+        press(BOLD, "‹а **б› в**", "**‹а б› в**");
+        press(BOLD, "**а**б¦", "**аб¦**");
+        press(ITALIC, "‹а _б_›", "*‹а б›*");
+    }
+
+    /// Other nodes stay whole.
+    #[test]
+    fn marks_inside_marks() {
+        toggle(BOLD, "*‹а›*", "***‹а›***");
+        toggle(ITALIC, "**а ‹б›**", "**а *‹б›***");
+        toggle(ITALIC, "**‹а› б**", "***‹а›* б**");
+        press(BOLD, "‹а *б› в*", "**‹а** ***б›** в*");
+        press(BOLD, "[а ‹б](u) в›", "[а **‹б**](u) **в›**");
+        press(BOLD, "[а](u¦v)", "**[а](u¦v)**");
+        press(BOLD, "а `б¦ в`", "а **`б¦ в`**");
+        press(BOLD, "![а¦](u)", "**![а¦](u)**");
+        press(BOLD, "_а¦_", "_**а¦**_");
+        // A backslash belongs to the character after it.
+        press(BOLD, "а\\‹*б›", "а**\\‹*б›**");
+        press(BOLD, "‹а\\›*б", "**‹а**\\›*б");
+    }
+
+    /// FR-W16: every cursor and piece on its own.
+    #[test]
+    fn several_selections() {
+        press(BOLD, "а¦ б¦\n¦в", "**а¦** **б¦**\n**¦в**");
+        press(BOLD, "‹аб›в\n‹гд›е\n¦", "**‹аб›**в\n**‹гд›**е\n¦");
+        press(BOLD, "**‹аб›**в\n**‹гд›**е", "‹аб›в\n‹гд›е");
+        press(ITALIC, "а¦б¦в", "*а¦б¦в*");
+        press(Quote, "¦а\n\n¦б\nв¦", "> ¦а\n\n> ¦б\n> в¦");
+    }
+
+    /// AC-W8, the path; FR-W17.
+    #[test]
+    fn addresses_of_files() {
+        let at = |file: &str, folder: &str| address(Path::new(file), Some(Path::new(folder)));
+        assert_eq!(at("/docs/img/мой кот.png", "/docs"), "img/мой%20кот.png");
+        assert_eq!(at("/docs/a.png", "/docs/"), "a.png");
+        assert_eq!(at("/a/b/c.png", "/a/d/e"), "../../b/c.png");
+        assert_eq!(at("/x/c.png", "/a"), "../x/c.png");
+        assert_eq!(at("/a/10:30.png", "/a"), "./10:30.png");
+        assert_eq!(address(Path::new("/мои фото/a.png"), None), "/мои%20фото/a.png");
+    }
+
+    /// FR-W17: the parser reads the same address, and the same file is found by it.
+    #[test]
+    fn addresses_are_read_back() {
+        let root = crate::files::tests::Folder::new("edits");
+        for name in [
+            "мой кот.png",
+            "а (1).png",
+            "а)(.png",
+            "100%25.png",
+            "a#b?.png",
+            "a&amp;b.png",
+            "a\\b`c.png",
+            "[<\">].png",
+            "a|b*.png",
+        ] {
+            let file = root.file(name);
+            let url = address(&file, Some(&root.0));
+            for before in ["¦", "|¦ |\n|-|"] {
+                let after = changed(before, |p| p.insert(Image, "x", &url)).unwrap().replace(")¦", "¦)");
+                assert_eq!(form(Image, &after), Some(("x".into(), url.clone(), true, false)), "{after}");
+            }
+            assert_eq!(crate::files::find(&url, Some(&root.0)), crate::files::Found::File(file));
+        }
+        for url in
+            ["http://a.b/c_(d)", "http://a.b/(c", "http://a.b/c)", "a?b=1&copy;=2", "a\\*b", "a|b", "a*b*", "ф_ы_"]
+        {
+            for before in ["¦", "|¦ |\n|-|"] {
+                let after = changed(before, |p| p.insert(Link, "x", url)).unwrap().replace(")¦", "¦)");
+                assert_eq!(form(Link, &after), old("x", url), "{after}");
+            }
+        }
+        check(link("x", "http://a.b/мой кот"), "¦", "[x](http://a.b/мой%20кот)¦");
+    }
+
+    /// Random numbers. `SEED` repeats a failed run.
+    fn random() -> impl FnMut(usize) -> usize {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64;
+        let mut state = std::env::var("SEED").map_or(now, |s| s.parse().unwrap());
+        println!("SEED={state}");
+        move |n| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        }
+    }
+
+    /// One or two selections or cursors.
+    fn random_selection(text: &str, random: &mut impl FnMut(usize) -> usize) -> Vec<Range16> {
+        let inside = |i: &usize| !(text[..*i].ends_with('\r') && text[*i..].starts_with('\n'));
+        let ends: Vec<usize> = text.char_indices().map(|c| c.0).chain([text.len()]).filter(inside).collect();
+        let mut at: Vec<usize> = (0..[2, 2, 2, 4][random(4)]).map(|_| ends[random(ends.len())]).collect();
+        at.sort_unstable();
+        if random(3) == 0 {
+            at[1] = at[0];
+        }
+        let units = |i: usize| znotes_plugin::utf16_len(&text[..i]);
+        let mut out: Vec<_> = at.chunks(2).map(|c| Range16::new(units(c[0]), units(c[1]) - units(c[0]))).collect();
+        out.dedup();
+        out
+    }
+
+    fn letters(text: &str) -> String {
+        text.chars().filter(|c| c.is_alphabetic()).collect()
+    }
+
+    fn selected_letters(text: &str, selection: &[Range16]) -> Vec<String> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        selection
+            .iter()
+            .map(|s| letters(&String::from_utf16_lossy(&units[s.start as usize..s.end() as usize])))
+            .collect()
+    }
+
+    /// Any text and any selection, mostly broken Markdown: all the letters stay, and so do the selected ones.
+    #[test]
+    fn random_texts() {
+        const PIECES: [&str; 40] = [
+            "а", "б в", "c", "😀", " ", " ", "\n", "\n", "\n\n", "\r", "\r\n", "**", "**", "*", "*", "_", "__", "~~",
+            "~", "`", "``", "```\n", "~~~", "- ", "1. ", "- [ ] ", "> ", ">", "# ", "## ", "===", "---", "[", "](u)",
+            "![", "|", "|-|", "    ", "\\", "<b>",
+        ];
+        let mut random = random();
+        for _ in 0..2_000 {
+            let text: String = (0..random(14) + 1).map(|_| PIECES[random(PIECES.len())]).collect();
+            let selection = random_selection(&text, &mut random);
+            let page = Page::new(&text, &selection);
+            for button in ALL {
+                let marked = write(&text, &selection);
+                let form = page.form(button);
+                let change = match &form {
+                    Some(f) => page.insert(button, &f.text, "z"),
+                    None => page.press(button),
+                };
+                assert!(button == Heading(0) || change.is_some() == page.enabled(button), "{button:?} {marked:?}");
+                let Some(change) = change else { continue };
+                let new = apply(&text, &change);
+                // An address is replaced, and the language of a code block goes away with its marks.
+                if form.is_none() && !(button == CodeBlock && page.pressed(button)) {
+                    let after = write(&new, &change.selection);
+                    assert_eq!(letters(&new), letters(&text), "{button:?} {marked:?} {after:?}");
+                    let (new, old) = (selected_letters(&new, &change.selection), selected_letters(&text, &selection));
+                    assert_eq!(new, old, "{button:?} {marked:?} {after:?}");
+                }
+            }
+        }
+    }
+
+    /// Correct Markdown: a press turns a style on or off for the parser too, and the other styles stay as they were.
+    #[test]
+    fn random_styles() {
+        const PIECES: [&str; 16] = [
+            "аб",
+            "в г",
+            "😀",
+            "**д е**",
+            "*ж з*",
+            "~~и к~~",
+            "`л м`",
+            "**н *о п* р**",
+            "*с **т у***",
+            "[ф х](u)",
+            "[**ц** ч](u)",
+            "~~ш *щ*~~",
+            "__э__",
+            "_ю_",
+            "\n",
+            "\n\n",
+        ];
+        const STARTS: [&str; 5] = ["", "", "- ", "> ", "## "];
+        let mut random = random();
+        for _ in 0..2_000 {
+            let mut text = STARTS[random(STARTS.len())].to_string();
+            for _ in 0..random(8) + 1 {
+                let piece = PIECES[random(PIECES.len())];
+                text += piece;
+                text += if piece.starts_with('\n') { STARTS[random(STARTS.len())] } else { " " };
+            }
+            let selection = random_selection(&text, &mut random);
+            // Something to press on, and not two cursors around one place.
+            let filled = selected_letters(&text, &selection).iter().all(|s| !s.is_empty());
+            if !filled && !(selection.len() == 1 && selection[0].is_empty()) {
+                continue;
+            }
+            let page = Page::new(&text, &selection);
+            for (button, _) in STYLES {
+                let Some(change) = page.press(button) else { continue };
+                let new = apply(&text, &change);
+                let after = Page::new(&new, &change.selection);
+                let marked = (write(&text, &selection), write(&new, &change.selection));
+                assert_ne!(after.pressed(button), page.pressed(button), "{button:?} {marked:?}");
+                for (other, _) in STYLES.iter().filter(|b| b.0 != button) {
+                    // In code there is no other formatting.
+                    if button != CODE {
+                        assert_eq!(after.pressed(*other), page.pressed(*other), "{button:?} {other:?} {marked:?}");
+                    }
+                }
+                let again = after.press(button).unwrap();
+                let back = Page::new(&apply(&new, &again), &again.selection).pressed(button);
+                assert_eq!(back, page.pressed(button), "{button:?} twice {marked:?}");
+            }
+        }
+    }
+
+    /// Correct Markdown: blocks are on after a press for the parser too, and the second press returns the text.
+    #[test]
+    fn random_blocks() {
+        const PIECES: [&str; 14] = [
+            "абв\n",
+            "абв\nгд\n",
+            "\n",
+            "\n",
+            "\n# еж\n",
+            "\nзи\n===\n\n",
+            "- кл\n",
+            "- мн\n  - оп\n",
+            "\n1. рс\n\n   ту\n",
+            "\n> фх\n> - цч\n\n",
+            "\n```\nшщ\n\n  эю\n```\n",
+            "\n|я|а|\n|-|-|\n|б||\n\n",
+            "\n---\n\n",
+            "- [ ] вг\n",
+        ];
+        let mut random = random();
+        for _ in 0..2_000 {
+            let text: String = (0..random(6) + 1).map(|_| PIECES[random(PIECES.len())]).collect();
+            let eol = ["\n", "\r", "\r\n"][random(3)];
+            let text = text.replace('\n', eol);
+            let selection = random_selection(&text, &mut random);
+            let page = Page::new(&text, &selection);
+            for button in [Heading(2), Quote, CodeBlock] {
+                // The end of a selection after a marker that goes away would be at the start of the line, not in it.
+                let end = selection[0].end() as usize;
+                let letter = text.encode_utf16().nth(end.max(1) - 1).is_some_and(|u| u > 127);
+                if page.pressed(button) || selection.len() > 1 || !(selection[0].is_empty() || letter) {
+                    continue;
+                }
+                let Some(change) = page.press(button) else { continue };
+                let new = apply(&text, &change);
+                let after = Page::new(&new, &change.selection);
+                let marked = (write(&text, &selection), write(&new, &change.selection));
+                assert!(after.pressed(button), "{button:?} {marked:?}");
+                assert_eq!(
+                    selected_letters(&new, &change.selection),
+                    selected_letters(&text, &selection),
+                    "{marked:?}"
+                );
+                if button == CodeBlock || button == Quote && !text.contains('>') {
+                    let again = after.press(button).unwrap();
+                    assert_eq!((&apply(&new, &again), &again.selection), (&text, &selection), "{button:?} {marked:?}");
+                }
+            }
+        }
+    }
+}
