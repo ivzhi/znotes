@@ -5,7 +5,7 @@ use crate::modes::{self, Mode, Opening};
 use crate::read;
 use crate::strings;
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
-use crate::tab::{quote, Fail, Reading, Tab, Waiting};
+use crate::tab::{quote, Fail, Reading, Tab, Waiting, WATCH};
 use crate::view::{self, Msg, View};
 use crate::worker::{Out, Worker};
 use crate::{links, parse, testing};
@@ -21,8 +21,6 @@ use znotes_plugin::*;
 
 /// Web views kept for tabs that are not on the screen now, and those that are. Others are made again when needed.
 const LIVE_PAGES: usize = 4;
-/// Without an answer for so long, the web view is closed.
-const HUNG: Duration = Duration::from_secs(10);
 /// How long a message above the text stays.
 const NOTE: Duration = Duration::from_secs(4);
 /// A call whose answer nobody waits for.
@@ -788,8 +786,8 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         if let Some(v) = &mut tab.view {
             v.open_page(&title, tab.web_images, emit);
-            tab.waiting = Some(Waiting { id, hidden: false });
-            self.worker.call_later(key, id, HUNG);
+            tab.waiting = Some(Waiting::new(id, false));
+            self.worker.call_later(key, id, WATCH);
         }
         self.drop_old_pages();
     }
@@ -859,11 +857,10 @@ impl App {
                 }
                 let on_screen = tab.on_screen;
                 let Some(w) = tab.waiting.as_mut().filter(|w| w.id == tag) else { return };
-                if on_screen && !w.hidden {
+                if w.watch(on_screen) {
                     self.lost_page(key, Fail::Hung);
                 } else {
-                    w.hidden = !on_screen;
-                    self.worker.call_later(key, tag, HUNG);
+                    self.worker.call_later(key, tag, WATCH);
                 }
             }
         }
@@ -879,8 +876,8 @@ impl App {
             return;
         };
         v.call(id, &js);
-        tab.waiting = Some(Waiting { id, hidden: !tab.on_screen });
-        self.worker.call_later(key, id, HUNG);
+        tab.waiting = Some(Waiting::new(id, !tab.on_screen));
+        self.worker.call_later(key, id, WATCH);
     }
 
     /// There is something to see, even if it is an empty document.

@@ -47,6 +47,11 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         "test-kill" => view.kill_page(),
         // As a portion that never ends.
         "test-hang" => app.send(key, Some("while (true) {}".into())),
+        // znotes stands still for longer than a page may be silent. The page answers soon after that.
+        "test-freeze" => {
+            app.send(key, Some("await new Promise((r) => setTimeout(r, 11500)); return ''".into()));
+            std::thread::sleep(std::time::Duration::from_secs(11));
+        }
         "test-panic-handler" => {
             PANIC_NEXT.store(true, Ordering::Relaxed);
             view.call(next, "return ''");

@@ -897,6 +897,17 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertTrue("\(try XCTUnwrap(json("ui.ui")["menu"]))".contains("Refresh Preview"))
     }
 
+    // 17: znotes itself stands still for 11 s, as when macOS holds its drawing. That is not the fault of the page: it stays.
+    func testFreezeIsNotAHungPage() throws {
+        try launch([open(try file("a.md", "text")), command("mode-split"), until("document.body.textContent", "text"),
+                    command("test-freeze"), state("\"busy\":false"), md("after"),
+                    ["op": "type", "text": "edit "], until("document.body.textContent", "edit text"), md("edited")])
+        for name in ["after.md", "edited.md"] {
+            XCTAssertEqual(try json(name)["fail"] as? String, "", name)
+            XCTAssertEqual(try json(name)["pages"] as? Int, 1, name)
+        }
+    }
+
     // 19, NFR-6: a panic in a handler that WebKit calls turns the plugin off; znotes and the text live on.
     func testPanicInAHandler() throws {
         try launch([open(try file("a.md", "text")), command("mode-split"), until("document.body.textContent", "text"),
