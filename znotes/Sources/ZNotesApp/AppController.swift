@@ -408,21 +408,43 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         return doc
     }
 
-    /// Lazily reads a clean tab restored from the session.
-    func loadFromDisk(_ doc: Document, in wc: MainWindowController?) {
-        guard let url = doc.fileURL else { doc.needsLoadFromDisk = false; return }
-        doc.needsLoadFromDisk = false
+    /// Lazily reads a tab restored from the session. Text typed before the file could be read is left alone, unless the
+    /// user is saving it: then it moves to a new tab, and this one shows the file. False: the file has not been read.
+    @discardableResult
+    func loadFromDisk(_ doc: Document, in wc: MainWindowController?, saving: Bool = false) -> Bool {
+        guard let url = doc.fileURL else { doc.needsLoadFromDisk = false; return true }
+        let typed = doc.isDirty && doc.hasText
+        guard saving || !typed else { return false }
         do {
             let data = try Data(contentsOf: url)
-            let decoded = try TextCodec.decode(data, forced: doc.encoding, defaultEncoding: settings.defaultEncoding,
+            // With edits the encoding is the one chosen for them, not the one the file had.
+            let decoded = try TextCodec.decode(data, forced: doc.isDirty ? nil : doc.encoding,
+                                               defaultEncoding: settings.defaultEncoding,
                                                defaultLineEnding: settings.defaultLineEnding)
+            if typed {
+                guard let wc, let i = wc.index(of: doc) else { return false }
+                let kept = makeUntitledDocument(text: doc.text)
+                kept.isDirty = true
+                wc.addDocument(kept, activate: false, at: i + 1)
+            }
             doc.apply(decoded, initialLoad: true)
             doc.fingerprint = FileFingerprint.of(url)
             doc.isDirty = false
         } catch {
-            showError(L("Не удалось прочитать \(url.path): \(error.localizedDescription)",
-                        "Cannot read \(url.path): \(error.localizedDescription)"), in: wc)
+            let known = doc.loadFailed
+            doc.loadFailed = true
+            if saving || !known {
+                showError(L("Не удалось прочитать \(url.path): \(error.localizedDescription)",
+                            "Cannot read \(url.path): \(error.localizedDescription)"), in: wc)
+            }
+            return false
         }
+        if doc.wasShown, let editor = doc.editor { // the empty tab was on the screen
+            if editor.scrollView.window != nil { editor.restoreViewState() } else { doc.wasShown = false }
+        }
+        wc?.scheduleStatusUpdate()
+        markSessionChanged()
+        return true
     }
 
     /// Re-reads a file from disk, optionally with a specific encoding.
@@ -456,6 +478,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     func save(_ doc: Document, in wc: MainWindowController, saveAs: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard let window = wc.window else { completion?(false); return }
+        // The tab does not have the text of its file. Only what was typed there may be saved, and only where no file is.
+        if doc.needsLoadFromDisk, let url = doc.fileURL, !doc.isDirty || !saveAs && FileFingerprint.of(url) != nil {
+            let typed = doc.isDirty && doc.hasText
+            guard loadFromDisk(doc, in: wc, saving: true), !typed else { completion?(false); return }
+        }
         if saveAs || doc.fileURL == nil {
             let panel = NSSavePanel.make()
             panel.nameFieldStringValue = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
@@ -515,6 +542,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Writes the file without questions. Nil: saved.
     private func write(_ doc: Document, to url: URL) -> SaveFailure? {
+        if doc.needsLoadFromDisk, Self.shows(url)(doc), FileFingerprint.of(url) != nil { return .unknownVersion }
         let data: Data
         do {
             data = try TextCodec.encode(doc.text, encoding: doc.encoding, hasBOM: doc.hasBOM, lineEnding: doc.lineEnding)
@@ -526,6 +554,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         doc.fileURL = url
         if wasUntitled { doc.untitledNumber = nil }
         doc.fingerprint = FileFingerprint.of(url)
+        doc.needsLoadFromDisk = false
         doc.mixedLineEndings = false
         doc.isDirty = false
         noteRecent(url)
@@ -580,6 +609,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Compares the document with its file on disk and asks what to do if the file changed.
     func checkDisk(_ doc: Document, in wc: MainWindowController, restoredSession: Bool = false) {
+        if doc.needsLoadFromDisk, doc.loadFailed { loadFromDisk(doc, in: wc); return }
         guard let url = doc.fileURL, !doc.needsLoadFromDisk, let known = doc.fingerprint,
               !promptingDocs.contains(doc.id), let window = wc.window else { return }
         if wc.isAskingToClose { // the window checks its files again if it stays open
@@ -724,6 +754,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                            encoding: ts.encoding, hasBOM: ts.hasBOM, lineEnding: ts.lineEnding,
                            isDirty: ts.isDirty || (url != nil))
         doc.fingerprint = ts.fingerprint
+        // The text was typed while the file could not be read, or the file was gone.
+        doc.needsLoadFromDisk = url != nil && ts.fingerprint == nil
         doc.indentOverride = ts.indent
         doc.needsDiskCheckOnShow = url != nil
         applyViewState(ts, to: doc)
@@ -1002,7 +1034,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         if let window = wc?.window, window.isVisible, window.attachedSheet == nil {
             alert.beginSheetModal(for: window)
         } else if !testMode {
-            alert.runModal()
+            Alerts.present(id: "error", alert)
         } else {
             Alerts.note(id: "error")
             NSLog("znotes: \(message)")
@@ -1017,6 +1049,8 @@ final class FileWatcher {
     private var source: DispatchSourceFileSystemObject?
     private var pending: DispatchWorkItem?
     private var cancelled = false
+    /// The file could not be opened: when it can be again, that is a change too.
+    private var wasAway = false
 
     init(url: URL, onChange: @escaping () -> Void) {
         self.url = url
@@ -1028,10 +1062,11 @@ final class FileWatcher {
         guard !cancelled else { return }
         let fd = open(url.path, O_EVTONLY)
         guard fd >= 0 else {
+            wasAway = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.arm() }
             return
         }
-        let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend],
+        let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend, .attrib],
                                                           queue: .main)
         s.setEventHandler { [weak self, weak s] in
             guard let self, let s else { return }
@@ -1045,6 +1080,10 @@ final class FileWatcher {
         s.setCancelHandler { close(fd) }
         s.resume()
         source = s
+        if wasAway {
+            wasAway = false
+            schedule()
+        }
     }
 
     private func schedule() {
