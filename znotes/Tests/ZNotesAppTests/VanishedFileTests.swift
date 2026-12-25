@@ -131,6 +131,33 @@ final class VanishedFileTests: XCTestCase {
         XCTAssertGreaterThan(bar.height(forWidth: 420), 40)
     }
 
+    /// Ten long names take all four lines: where the typed text went must still be visible.
+    func testOtherMessageComesBeforeALongList() throws {
+        let bar = NoticeBar()
+        bar.missing = (0..<10).map { MissingFile(id: UUID(), name: String(repeating: "long name ", count: 12) + "\($0)", path: "/\($0)", textIsInTab: true) }
+        let list = bar.text
+        bar.message = "The text is in the next tab."
+        XCTAssertEqual(bar.text, "The text is in the next tab.\n" + list)
+        XCTAssertLessThan(bar.height(forWidth: 420), 90)
+        bar.missing = []
+        XCTAssertEqual(bar.text, "The text is in the next tab.")
+    }
+
+    /// The only vanished file is saved at once: the next one gets a delay of its own, not the rest of the old one.
+    func testDelayStartsAnewAfterTheOnlyFileWasSaved() throws {
+        let a = try open("a.txt", watched: false), b = try open("b.txt", watched: false)
+        try FileManager.default.removeItem(at: a.fileURL!)
+        app.checkDisk(a, in: wc)
+        pause(0.3)
+        XCTAssertEqual(save(a), true)
+        try FileManager.default.removeItem(at: b.fileURL!)
+        app.checkDisk(b, in: wc)
+        let reported = Date()
+        waitUntil("the message") { !self.wc.noticeBar.text.isEmpty }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(reported), AppController.vanishedFilesDelay - 0.02)
+        XCTAssertFalse(wc.noticeBar.text.contains("a.txt"), wc.noticeBar.text)
+    }
+
     /// Another editor writes a temporary file and renames it over the old one.
     func testReplacedFileIsNotReported() throws {
         setenv("ZNOTES_TEST_ALERT_ANSWER", "changedOnDisk=second", 1)

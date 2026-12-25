@@ -34,6 +34,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var promptingDocs = Set<UUID>()
     /// Files that vanished a moment ago: one message for all of them.
     private var vanishedFiles: [MissingFile] = []
+    private var vanishedFilesTimer: DispatchWorkItem?
     /// Asks where to save a file with this name, starting in the folder and saying why. Tests answer instead of the panel.
     var chooseSavePlace: (String, URL?, String?, NSWindow, @escaping (URL?) -> Void) -> Void = { name, folder, message, window, done in
         let panel = NSSavePanel.make()
@@ -724,7 +725,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func report(_ file: MissingFile) {
         vanishedFiles.append(file)
         guard vanishedFiles.count == 1 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.vanishedFilesDelay) { [weak self] in self?.showVanishedFiles() }
+        let timer = DispatchWorkItem { [weak self] in self?.showVanishedFiles() }
+        vanishedFilesTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.vanishedFilesDelay, execute: timer)
     }
 
     private func showVanishedFiles() {
@@ -757,6 +760,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// The file is there again, or the tab is gone.
     private func dropNotice(about doc: Document) {
         vanishedFiles.removeAll { $0.id == doc.id }
+        if vanishedFiles.isEmpty { vanishedFilesTimer?.cancel() } // the next file gets the whole delay
         for wc in windowControllers { wc.noticeBar.missing.removeAll { $0.id == doc.id } }
     }
 
