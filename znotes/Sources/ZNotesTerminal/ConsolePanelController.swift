@@ -112,6 +112,7 @@ final class ConsolePanelController: NSObject, ConsolePanel {
     var onLastTabClosed: (() -> Void)?
     var onCollapseRequested: (() -> Void)?
     var onSelectionChange: (() -> Void)?
+    var onFilesRejected: (() -> Void)?
     var view: AnyObject { root }
 
     init(context: ConsoleContext) {
@@ -185,6 +186,7 @@ final class ConsolePanelController: NSObject, ConsolePanel {
         s.onExit = { [weak self] s in self?.sessionEnded(s) }
         s.onMetaChange = { [weak self] _ in self?.refreshStrip(); self?.onChange?() }
         s.view.onSelectionChange = { [weak self] in self?.onSelectionChange?() }
+        s.view.onFilesRejected = { [weak self] in self?.onFilesRejected?() }
         sessions.append(s)
         s.start(settings: context.settings, localeIdentifier: context.localeIdentifier, appVersion: context.appVersion)
     }

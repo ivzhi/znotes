@@ -1055,6 +1055,11 @@
         "en": "October",
         "text": ""
       },
+      "One of the names contains a control character, such as a line break. Rename that file or folder.": {
+        "ru": "В одном из имён есть управляющий символ, например перевод строки. Переименуйте этот файл или папку.",
+        "en": "One of the names contains a control character, such as a line break. Rename that file or folder.",
+        "text": ""
+      },
       "Open Folder in External Terminal": {
         "ru": "Открыть папку во внешнем терминале",
         "en": "Open Folder in External Terminal",
@@ -1684,6 +1689,11 @@
           "{0}": "version number",
           "{1}": "version number"
         },
+        "text": ""
+      },
+      "The paths were not inserted into the terminal": {
+        "ru": "Пути не вставлены в терминал",
+        "en": "The paths were not inserted into the terminal",
         "text": ""
       },
       "The pattern is too complex for this text.": {
