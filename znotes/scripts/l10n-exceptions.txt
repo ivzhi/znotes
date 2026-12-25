@@ -16,6 +16,7 @@ Sources/ZNotesPlugins/PluginRuntime.swift | L10n.text | the runtime's own L, in 
 Sources/ZNotesApp/TestHooks.swift | * | only for tests
 Sources/ZNotesApp/UITexts.swift | * | only for tests
 Sources/ZNotesApp/TypingBench.swift | * | only for measurements
+Sources/ZNotesApp/PerfBench.swift | * | only for measurements
 Sources/ZNotesApp/Menus+Transforms.swift | Base64 | name of a format
 Sources/ZNotesApp/Menus.swift | Tab | name of a key
 Sources/ZNotesApp/Plugins/PluginQuestions.swift | id: {0} | key of plugin.json
