@@ -8,6 +8,18 @@ final class TreeEntryView: NSTableCellView {
     private let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
     let marker = MarkerView()
+    /// Values of the columns, as many as `columns`.
+    private(set) var values: [NSTextField] = []
+    var columns: [TreeColumn] = [] {
+        didSet {
+            guard oldValue != columns else { return }
+            showValues()
+            needsLayout = true
+        }
+    }
+    private var entry: FileEntry?
+    /// The tooltip without the values of the columns.
+    private var nameTip = ""
     /// "open", "not saved", "link": what is not the name.
     private(set) var stateWords: [String] = []
 
@@ -46,8 +58,9 @@ final class TreeEntryView: NSTableCellView {
         var tip = entry.name
         if let target = entry.linkTarget { tip += " → " + target }
         if !words.isEmpty { tip += "\n" + words.joined(separator: ", ") }
-        toolTip = tip
-        color()
+        nameTip = tip
+        self.entry = entry
+        showValues()
         needsLayout = true
     }
 
@@ -57,6 +70,29 @@ final class TreeEntryView: NSTableCellView {
         icon.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
         // A fixed color: the one of the marker does not change with the selection.
         label.textColor = marker.isHidden ? .labelColor : MarkerView.textColor
+        for value in values { value.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor }
+    }
+
+    private func showValues() {
+        while values.count < columns.count {
+            let field = NSTextField(labelWithString: "")
+            field.font = TreeColumns.font
+            field.alignment = .right
+            field.lineBreakMode = .byClipping
+            addSubview(field)
+            values.append(field)
+        }
+        while values.count > columns.count { values.removeLast().removeFromSuperview() }
+        var spoken: [String] = []
+        if let entry {
+            for (column, field) in zip(columns, values) {
+                field.stringValue = TreeColumns.text(column, entry)
+                if !field.stringValue.isEmpty { spoken.append(TreeColumns.title(column) + ": " + TreeColumns.fullText(column, entry)) }
+            }
+        }
+        setAccessibilityHelp(spoken.joined(separator: ", "))
+        toolTip = spoken.isEmpty ? nameTip : nameTip + "\n\n" + spoken.joined(separator: "\n")
+        color()
     }
 
     override func layout() {
@@ -65,9 +101,15 @@ final class TreeEntryView: NSTableCellView {
         icon.frame = NSRect(x: 0, y: (h - 16) / 2, width: 18, height: 16)
         // Not `intrinsicContentSize`: it leaves out the margins of the cell, and the name would be cut.
         let size = label.cell?.cellSize ?? .zero, x: CGFloat = 21
-        let room = max(0, bounds.width - x - 5)
+        let room = max(0, bounds.width - x - 5 - TreeColumns.width(columns))
         label.frame = NSRect(x: x, y: ((h - size.height) / 2).rounded(), width: min(size.width.rounded(.up) + 1, room), height: size.height)
         marker.frame = NSRect(x: x - 2, y: 1, width: label.frame.width + 5, height: h - 2)
+        var right = bounds.width - 5
+        for (column, field) in zip(columns, values).reversed() {
+            let width = TreeColumns.width(column), height = field.intrinsicContentSize.height
+            field.frame = NSRect(x: right - width, y: ((h - height) / 2).rounded(), width: width, height: height)
+            right -= width
+        }
     }
 
     // MARK: Icons

@@ -22,6 +22,10 @@
         "ru": "Мою версию",
         "text": "Mantener la mía"
       },
+      "@column:Size": {
+        "ru": "Размер",
+        "text": "Tamaño"
+      },
       "@font:System": {
         "ru": "Системный",
         "text": "Del sistema"
@@ -29,6 +33,14 @@
       "@menu:Quit": {
         "ru": "Выход",
         "text": "Salir"
+      },
+      "@sort:Name": {
+        "ru": "По имени",
+        "text": "Nombre"
+      },
+      "@sort:Size": {
+        "ru": "По размеру",
+        "text": "Tamaño"
       },
       "@stop:Cancel": {
         "ru": "Отменить",
@@ -77,6 +89,10 @@
       "Add or Subtract": {
         "ru": "Прибавить или вычесть",
         "text": "Sumar o restar"
+      },
+      "Add to Favorites": {
+        "ru": "Добавить в избранное",
+        "text": "Añadir a favoritos"
       },
       "After a restart znotes will be in another language: {0}.": {
         "ru": "После перезапуска язык znotes будет другим: {0}.",
@@ -242,6 +258,10 @@
         "ru": "Закрыть сообщение",
         "text": "Cerrar el mensaje"
       },
+      "Columns": {
+        "ru": "Колонки",
+        "text": "Columnas"
+      },
       "Commands:": {
         "ru": "Команды:",
         "text": "Comandos:"
@@ -262,6 +282,10 @@
         "ru": "Не удалось открыть {0}: {1}",
         "text": "No se ha podido abrir {0}: {1}"
       },
+      "Created": {
+        "ru": "Создан",
+        "text": "Creado"
+      },
       "Cut": {
         "ru": "Вырезать",
         "text": "Cortar"
@@ -281,6 +305,14 @@
       "Date Calculator…": {
         "ru": "Калькулятор дат…",
         "text": "Calculadora de fechas…"
+      },
+      "Date Created": {
+        "ru": "По дате создания",
+        "text": "Fecha de creación"
+      },
+      "Date Modified": {
+        "ru": "По дате изменения",
+        "text": "Fecha de modificación"
       },
       "Days": {
         "ru": "Дни",
@@ -373,6 +405,10 @@
       "External Terminal": {
         "ru": "Внешний терминал",
         "text": "Terminal externo"
+      },
+      "Favorite Folders": {
+        "ru": "Избранные папки",
+        "text": "Carpetas favoritas"
       },
       "February": {
         "ru": "февраля",
@@ -738,6 +774,10 @@
         "ru": "Режим",
         "text": "Modo"
       },
+      "Modified": {
+        "ru": "Изменён",
+        "text": "Modificado"
+      },
       "Monospaced Font": {
         "ru": "Моноширинный шрифт",
         "text": "Tipo de letra monoespaciado"
@@ -1058,6 +1098,10 @@
         "ru": "Удалить",
         "text": "Eliminar"
       },
+      "Remove from Favorites": {
+        "ru": "Убрать из избранного",
+        "text": "Quitar de favoritos"
+      },
       "Remove plugin “{0}”?": {
         "ru": "Удалить плагин «{0}»?",
         "text": "¿Eliminar el plugin «{0}»?"
@@ -1249,6 +1293,10 @@
       "Size": {
         "ru": "Размер",
         "text": "Tamaño"
+      },
+      "Sort Files By": {
+        "ru": "Сортировать файлы",
+        "text": "Ordenar archivos por"
       },
       "Source: {0}": {
         "ru": "Источник: {0}",
@@ -1545,6 +1593,10 @@
       "Transformations": {
         "ru": "Преобразования",
         "text": "Transformaciones"
+      },
+      "Tree View Options": {
+        "ru": "Вид дерева",
+        "text": "Opciones de vista del árbol"
       },
       "Typing": {
         "ru": "Ввод",
@@ -1873,6 +1925,10 @@
       "today": {
         "ru": "сегодня",
         "text": "hoy"
+      },
+      "unavailable": {
+        "ru": "недоступна",
+        "text": "no disponible"
       },
       "unexpected return code {0}": {
         "ru": "неожиданный код возврата {0}",

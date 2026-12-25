@@ -46,6 +46,22 @@ final class FolderTree: NSObject {
     var onChange: (() -> Void)?
     /// The paths have a character a shell cannot be given.
     var onPathsRejected: (() -> Void)?
+    /// Chosen in the view menu.
+    var onSort: ((TreeSort) -> Void)?
+    var onToggleColumn: ((TreeColumn) -> Void)?
+    /// These folders are to be added (true) or removed.
+    var onFavorite: (([String], Bool) -> Void)?
+    var isFavorite: ((String) -> Bool)?
+
+    /// The chosen columns; `shownColumns` are those there is room for.
+    private var columns: [TreeColumn] = []
+    private(set) var shownColumns: [TreeColumn] = []
+    private var timer: Timer?
+    /// Dates and sizes are checked only while znotes is the active application.
+    var isActive: () -> Bool = { NSApp.isActive }
+    /// Under 2 s: a change is on the screen not later than that, with the time of the question.
+    static let checkInterval: TimeInterval = 1.5
+    private let availability = FolderAvailability()
 
     init(expanded: [String], showsHidden: Bool, pageSize: Int, monitor: FolderMonitor = FolderMonitor()) {
         model = TreeModel(expanded: expanded, showsHidden: showsHidden, pageSize: pageSize)
@@ -79,6 +95,22 @@ final class FolderTree: NSObject {
         outline.onTurnSelected = { [weak self] in self?.turnSelectedPager($0) ?? false }
         outline.onSelectAll = { [weak self] in self?.selectAllEntries() }
         outline.hasMenu = { [weak self] in self?.node(at: $0)?.entry != nil }
+        view.viewOptions.target = self
+        view.viewOptions.action = #selector(showViewOptions(_:))
+        view.onLayout = { [weak self] in self?.updateColumns() }
+        view.favorites.onOpen = { [weak self] path in
+            guard let self else { return }
+            self.reveal(path, expandsLast: true)
+            self.view.window?.makeFirstResponder(self.outline)
+        }
+        view.favorites.onRemove = { [weak self] in self?.onFavorite?([$0], false) }
+        view.favorites.onCopyPath = { [weak self] in self?.copyPaths([$0]) }
+        availability.onChange = { [weak self] in
+            if let self { self.view.favorites.setAvailable(self.availability.isAvailable) }
+        }
+        monitor.onStats = { [weak self] folder, stats in
+            if let self, self.model.update(stats, in: folder) { self.sync([folder]) }
+        }
         outline.onUserEvent = { [weak self] in
             self?.model.cancelReveal()
             self?.showWhenRead = nil
@@ -99,12 +131,48 @@ final class FolderTree: NSObject {
         isRunning = true
         sync()
         monitor.show(model.shownFolders)
+        availability.check(view.favorites.items.map(\.path))
+        let timer = Timer(timeInterval: Self.checkInterval, repeats: true) { [weak self] _ in self?.check() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// What no folder watch tells: dates and sizes of files, and whether the favorite folders are there.
+    private func check() {
+        availability.check(view.favorites.items.map(\.path))
+        if isActive() { checkStats() }
+    }
+
+    private func checkStats() {
+        guard isRunning, model.usesStats else { return }
+        var wanted: [String: [String: FileEntry]] = [:]
+        // The order is of the whole folder, also of the files on other pages or out of sight.
+        if model.sort != .name {
+            for folder in model.shownFolders {
+                for e in model.listing(of: folder)?.files ?? [] { wanted[folder, default: [:]][e.name] = e }
+            }
+        }
+        if !columns.isEmpty {
+            let visible = outline.rows(in: outline.visibleRect)
+            for row in visible.location..<NSMaxRange(visible) {
+                if let entry = node(at: row)?.entry { wanted[FilePath.parent(entry.path), default: [:]][entry.file.name] = entry.file }
+            }
+        }
+        for (folder, entries) in wanted { monitor.check(folder, Array(entries.values)) }
+    }
+
+    func setFavorites(_ paths: [String]) {
+        view.favorites.show(paths)
+        view.favorites.setAvailable(availability.isAvailable)
+        if isRunning { availability.check(paths) }
     }
 
     /// Nothing is read any more.
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        timer?.invalidate()
+        timer = nil
         model.cancelReveal()
         monitor.stop()
     }
@@ -112,11 +180,38 @@ final class FolderTree: NSObject {
     /// The user is back in znotes: folders that are not watched may have changed.
     func refresh() { if isRunning { monitor.refresh() } }
 
-    func apply(showsHidden: Bool, pageSize: Int) {
-        guard model.showsHidden != showsHidden || model.pageSize != pageSize else { return }
+    func apply(showsHidden: Bool, pageSize: Int, sort: TreeSort = .name, columns: [TreeColumn] = []) {
+        let viewChanged = self.columns != columns || model.sort != sort
+        guard model.showsHidden != showsHidden || model.pageSize != pageSize || viewChanged else { return }
         model.showsHidden = showsHidden
         model.pageSize = pageSize
+        model.sort = sort
+        self.columns = columns
+        model.columns = Set(columns)
         folderSetChanged()
+        updateColumns()
+        // What is known may be as old as the reading of the folder.
+        if viewChanged { checkStats() }
+    }
+
+    // MARK: Columns
+
+    /// Columns go from the right while a name would have less than `TreeColumns.minNameWidth`. The same ones in all
+    /// rows, so that they stay under each other: the most indented row decides.
+    private func updateColumns() {
+        var indented: (level: Int, row: Int)?
+        if !columns.isEmpty {
+            for row in 0..<outline.numberOfRows where node(at: row)?.entry != nil {
+                let level = outline.level(forRow: row)
+                if level > indented?.level ?? -1 { indented = (level, row) }
+            }
+        }
+        let cell = indented.map { outline.frameOfCell(atColumn: 0, row: $0.row) }
+        let shown = cell.map { TreeColumns.fitting(columns, cellWidth: $0.width) } ?? []
+        view.header.show(shown, right: cell?.maxX ?? 0)
+        guard shown != shownColumns else { return }
+        shownColumns = shown
+        outline.enumerateAvailableRowViews { view, _ in (view.view(atColumn: 0) as? TreeEntryView)?.columns = shown }
     }
 
     /// Real path → has unsaved changes.
@@ -197,7 +292,10 @@ final class FolderTree: NSObject {
     /// Brings the rows of these folders (nil: all) up to date. What is selected and what is on the screen stays.
     private func sync(_ folders: Set<String>? = nil) {
         isSyncing = true
-        defer { isSyncing = false }
+        defer {
+            isSyncing = false
+            updateColumns()
+        }
         let selected = keys(at: outline.selectedRowIndexes)
         let clip = view.scrollView.contentView, top = clip.bounds.minY
         let firstRow = top > 0 ? outline.row(at: NSPoint(x: 1, y: top + 1)) : -1
@@ -216,7 +314,7 @@ final class FolderTree: NSObject {
             let rows = model.rows(in: folder)
             if rows.count == node.children.count, zip(rows, node.children).allSatisfy({ $0.key == $1.key }) {
                 for (row, child) in zip(rows, node.children) {
-                    let same = child.row!.looksLike(row)
+                    let same = model.looksSame(child.row!, row)
                     child.row = row
                     if !same { outline.reloadItem(child) }
                 }
@@ -229,14 +327,21 @@ final class FolderTree: NSObject {
         for child in node.children {
             guard let path = child.folder else { continue }
             if model.isExpanded(path) {
-                if sync(child, path, folders) { moved = true }
+                // From the top down: the outline cannot expand a folder inside one that is collapsed yet.
+                var rowsOf = folders
                 if !outline.isItemExpanded(child) {
+                    if child.children.isEmpty {
+                        child.children = children(model.rows(in: path), reusing: [])
+                        outline.reloadItem(child, reloadChildren: true)
+                    }
                     outline.expandItem(child)
                     moved = true
+                    // The rows it had before it was collapsed may be old.
+                    rowsOf = nil
                 }
+                if sync(child, path, rowsOf) { moved = true }
             } else if outline.isItemExpanded(child) {
                 outline.collapseItem(child)
-                child.children = []
                 moved = true
             }
         }
@@ -303,6 +408,23 @@ final class FolderTree: NSObject {
 
     @objc private func showCurrentClicked(_ sender: Any?) { onShowCurrent?() }
 
+    @objc private func showViewOptions(_ sender: NSButton) {
+        makeViewMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
+    }
+
+    func makeViewMenu() -> NSMenu {
+        TreeViewOptions.menu(sort: model.sort, columns: columns, target: self,
+                             sortAction: #selector(sortChosen(_:)), columnAction: #selector(columnChosen(_:)))
+    }
+
+    @objc private func sortChosen(_ item: NSMenuItem) {
+        if let sort = (item.representedObject as? String).flatMap(TreeSort.init) { onSort?(sort) }
+    }
+
+    @objc private func columnChosen(_ item: NSMenuItem) {
+        if let column = (item.representedObject as? String).flatMap(TreeColumn.init) { onToggleColumn?(column) }
+    }
+
     private func selectAllEntries() {
         outline.selectRowIndexes(IndexSet((0..<outline.numberOfRows).filter { node(at: $0)?.entry != nil }), byExtendingSelection: false)
     }
@@ -312,12 +434,24 @@ final class FolderTree: NSObject {
         for (title, action) in [(L("Открыть", "Open"), #selector(openFromMenu(_:))), (L("Скопировать путь", "Copy Path"), #selector(copyPathFromMenu(_:)))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
+        for (title, action) in [(L("Добавить в избранное", "Add to Favorites"), #selector(addFavorite(_:))),
+                                (L("Убрать из избранного", "Remove from Favorites"), #selector(removeFavorite(_:)))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
         return menu
     }
 
     @objc private func openFromMenu(_ sender: Any?) { open(entriesForMenu) }
 
     @objc private func copyPathFromMenu(_ sender: Any?) { copyPaths(entriesForMenu.compactMap { $0.entry?.path }) }
+
+    /// The folders the menu is about that are (true) or are not among the favorites.
+    private func folders(favorite: Bool) -> [String] {
+        entriesForMenu.compactMap(\.folder).filter { (isFavorite?($0) ?? false) == favorite }
+    }
+
+    @objc private func addFavorite(_ sender: Any?) { onFavorite?(folders(favorite: false), true) }
+    @objc private func removeFavorite(_ sender: Any?) { onFavorite?(folders(favorite: true), false) }
 
     /// One path as it is; several as words for a shell, the same text a drop on the terminal gives.
     func copyPaths(_ paths: [String]) {
@@ -329,6 +463,14 @@ final class FolderTree: NSObject {
 
 extension FolderTree: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        // For folders only, and each of the two only where it has something to do.
+        if item.action == #selector(addFavorite(_:)) || item.action == #selector(removeFavorite(_:)) {
+            let any = !folders(favorite: item.action == #selector(removeFavorite(_:))).isEmpty
+            item.isHidden = !any
+            return any
+        }
+        // The choices of the view menu are about the tree, not about a row.
+        if item.action == #selector(sortChosen(_:)) || item.action == #selector(columnChosen(_:)) { return true }
         let nodes = entriesForMenu
         return item.action == #selector(openFromMenu(_:)) ? nodes.contains { $0.folder == nil } : !nodes.isEmpty
     }
@@ -356,6 +498,7 @@ extension FolderTree: NSOutlineViewDelegate {
         switch row {
         case .entry(let path, let entry, let state):
             let v = outline.makeView(withIdentifier: TreeEntryView.id, owner: nil) as? TreeEntryView ?? TreeEntryView()
+            v.columns = shownColumns
             v.show(entry, path: path, state: state)
             return v
         case .pager(let folder, let section, let page, let pages):
@@ -385,7 +528,8 @@ extension FolderTree: NSOutlineViewDelegate {
         guard !isSyncing, let node = notification.userInfo?["NSObject"] as? Node, let path = node.folder else { return }
         // What is known about the folder is shown at once.
         model.expand(path)
-        node.children = children(model.rows(in: path), reusing: [])
+        // Rows it had before it was collapsed are brought up to date after the outline has expanded it.
+        if node.children.isEmpty { node.children = children(model.rows(in: path), reusing: []) }
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) {
@@ -394,10 +538,14 @@ extension FolderTree: NSOutlineViewDelegate {
         onChange?()
     }
 
+    /// The rows of a collapsed folder stay in its node: the outline remembers which folders among them are expanded and
+    /// does not keep the objects, so a new one at the address of a released one would be taken for an expanded folder.
     func outlineViewItemDidCollapse(_ notification: Notification) {
         guard !isSyncing, let node = notification.userInfo?["NSObject"] as? Node, let path = node.folder else { return }
+        // The outline first reports the expanded folders inside the one being collapsed. They stay expanded in the model
+        // and come back with it, unless ⌥ asks to collapse them all.
+        if let above = outline.parent(forItem: node), !outline.isItemExpanded(above), NSApp.currentEvent?.modifierFlags.contains(.option) != true { return }
         model.collapse(path)
-        node.children = []
         model.forgetHiddenListings()
         folderSetChanged()
         onChange?()
