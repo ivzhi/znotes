@@ -312,6 +312,7 @@ public enum TextCodec {
     public static func firstUnencodable(in text: String, as encoding: TextEncoding) -> UnencodableCharacter? {
         guard let table = SingleByteTable.table(for: encoding) else { return nil }
         var line = 1, column = 1, offset = 0
+        var afterCR = false
         for character in text {
             // Foundation may store a character the table lacks scalar by scalar (decomposed «й» in Windows-1251).
             let fits = character.unicodeScalars.allSatisfy { table.byte(for: $0) != nil }
@@ -320,12 +321,14 @@ public enum TextCodec {
                 if !fits && table.byte(for: scalar) == nil {
                     return UnencodableCharacter(scalar: scalar, line: line, column: column, utf16Offset: offset)
                 }
-                if scalar == "\n" {
-                    line += 1
+                // A LF, a CR or a CRLF ends a line.
+                if scalar == "\n" || scalar == "\r" {
+                    if !(afterCR && scalar == "\n") { line += 1 }
                     column = 1
                 } else {
                     column += scalar.utf16.count
                 }
+                afterCR = scalar == "\r"
                 offset += scalar.utf16.count
             }
         }
