@@ -26,6 +26,8 @@ public final class FolderMonitor {
     private let watches: FolderWatches
     /// The value: read once more, it has changed in the meantime.
     private var reading: [String: Bool] = [:]
+    /// One for each folder being read: it belongs to this reading and not to the next one.
+    private var slowTimers: [String: DispatchWorkItem] = [:]
     private var lastRead: [String: Date] = [:]
     private var scheduled: [String: DispatchWorkItem] = [:]
 
@@ -99,13 +101,16 @@ public final class FolderMonitor {
                 self?.finish(listing, watch, triedToWatch: needsWatch)
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.slowDelay) { [weak self] in
-            if let self, self.reading[path] != nil, self.known.contains(path) { self.onSlow?(path) }
+        let timer = DispatchWorkItem { [weak self] in
+            if let self, self.known.contains(path) { self.onSlow?(path) }
         }
+        slowTimers[path] = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.slowDelay, execute: timer)
     }
 
     private func finish(_ listing: DirectoryListing, _ watch: FolderWatch?, triedToWatch: Bool) {
         let path = listing.path, again = reading.removeValue(forKey: path) ?? false
+        slowTimers.removeValue(forKey: path)?.cancel()
         if triedToWatch, watch == nil { unwatchable.insert(path) }
         guard known.contains(path) else { return } // collapsed in the meantime
         onListing?(listing)

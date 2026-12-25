@@ -224,6 +224,31 @@ final class FolderReadingTests: XCTestCase {
         monitor.stop()
     }
 
+    /// The time of a reading that is over does not count for the next one of the same folder.
+    func testSlowReadingIsReportedOnceAndNotTooEarly() throws {
+        let release = DispatchSemaphore(value: 0), blocks = Log()
+        let monitor = FolderMonitor { path in
+            if !blocks.all.isEmpty { release.wait() }
+            return DirectoryListing.read(path)
+        }
+        var seen = 0, slow: [Date] = []
+        monitor.onListing = { _ in seen += 1 }
+        monitor.onSlow = { _ in slow.append(Date()) }
+        monitor.show([root])
+        waitUntil("the first reading") { seen == 1 }
+        RunLoop.main.run(until: Date().addingTimeInterval(FolderMonitor.slowDelay / 2))
+        blocks.add("now")
+        let start = Date()
+        monitor.refresh()
+        waitUntil("it is slow") { !slow.isEmpty }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(slow.first).timeIntervalSince(start), FolderMonitor.slowDelay)
+        RunLoop.main.run(until: Date().addingTimeInterval(FolderMonitor.slowDelay * 1.5))
+        XCTAssertEqual(slow.count, 1)
+        release.signal()
+        waitUntil("it answers") { seen == 2 }
+        monitor.stop()
+    }
+
     /// NFR-2: the main thread does not wait while a big folder is read and sorted.
     func testBigFolder() throws {
         for i in 0..<10_000 { XCTAssertTrue(FileManager.default.createFile(atPath: root + "/file \(i).txt", contents: nil)) }
