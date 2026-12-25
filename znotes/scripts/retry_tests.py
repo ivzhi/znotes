@@ -4,8 +4,8 @@
 A run is repeated only if it is certain what failed: XCTest reached its end and every failure belongs to a test.
 A failed build, a crash or a failure outside a test is an error at once. A repeated test has to pass: a skip is an error.
 SwiftPM 6.3 runs a process for every test target and names the failed ones, so a process that fails after its tests passed
-is an error too. SwiftPM 6.1 runs all targets in one process and does not print its exit code: if a test failed in the same
-run, such an exit is not visible.
+is an error too. No version prints the exit code: if a test failed in the same process, such an exit is not visible.
+In SwiftPM 6.1 that is any failed test, because all targets run in one process.
 The report (REPORT and the GitHub summary) names the repeated tests; it stays empty if nothing was repeated.
 """
 from __future__ import annotations
