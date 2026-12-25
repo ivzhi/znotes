@@ -22,6 +22,18 @@ extension NSRange {
         let b = end <= edited.location ? end : end >= oldEnd ? end + delta : NSMaxRange(edited)
         return NSRange(location: a, length: max(0, b - a))
     }
+
+    func contains(_ r: NSRange) -> Bool { location <= r.location && NSMaxRange(r) <= NSMaxRange(self) }
+
+    /// They overlap, or one ends where the other starts.
+    func touches(_ r: NSRange) -> Bool { location <= NSMaxRange(r) && r.location <= NSMaxRange(self) }
+
+    /// What is left of the range without `r`: up to two parts, before and after it.
+    func parts(outside r: NSRange) -> [NSRange] {
+        guard NSIntersectionRange(self, r).length > 0 else { return length > 0 ? [self] : [] }
+        return [NSRange(location: location, length: max(0, r.location - location)),
+                NSRange(location: NSMaxRange(r), length: max(0, NSMaxRange(self) - NSMaxRange(r)))].filter { $0.length > 0 }
+    }
 }
 
 /// Matches of the find bar around the visible text, in order. The editor finds them; layout fragments only draw.
@@ -68,6 +80,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     var matches: MatchList?
     /// What the last drawing showed, relative to the fragment; nil before the first one.
     private(set) var shownMatches: [NSRange]?
+
+    /// Nothing on the screen shows the fragment any more.
+    func forgetDrawing() { shownMatches = nil }
 
     /// Place of the fragment in the text.
     var characterRange: NSRange? {

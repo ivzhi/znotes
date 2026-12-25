@@ -29,7 +29,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private(set) var settings: AppSettings
     private(set) var highlighter: SyntaxHighlighter?
     /// Find-bar matches to highlight (set by the find bar; nil when it is closed).
-    var searchHighlight: TextSearch? { didSet { invalidateHighlights() } }
+    var searchHighlight: TextSearch? { didSet { matchedRange = nil; scheduleHighlighting() } }
     private var bracketPair: (Int, Int)?
     /// Shared with this editor's layout fragments: they draw invisibles only while it is on.
     private let invisiblesFlag = InvisiblesFlag()
@@ -341,7 +341,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let language = settings.syntaxHighlighting ? document.language : nil
         guard language?.id != highlighter?.language.id else { return }
         highlighter = language.map(SyntaxHighlighter.init)
-        highlighter?.onFilled = { [weak self] in self?.invalidateHighlights() }
+        languageIsNew = true
+        highlighter?.onFilled = { [weak self] in self?.colorsChanged() }
         highlighter?.source = { [weak textView] in textView?.text ?? "" }
     }
 
@@ -463,7 +464,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         highlighter?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)
         matchList.textEdited(r, changeInLength: storage.changeInLength)
         textView.moveDrawnRows(byEdit: r, changeInLength: storage.changeInLength)
-        attributedParts = attributedParts.map { $0.shifted(byEdit: r, changeInLength: storage.changeInLength) }
+        func moved(_ range: NSRange) -> NSRange { range.shifted(byEdit: r, changeInLength: storage.changeInLength) }
+        coloredRange = coloredRange.map(moved)
+        for i in shownColors.indices { shownColors[i].range = moved(shownColors[i].range) }
+        attributedParts = attributedParts.map(moved)
+        shownBrackets = shownBrackets.map(moved)
+        uncheckedRange = uncheckedRange.map { NSUnionRange(moved($0), r) } ?? r
+        colorsMayDiffer = true
+        matchedRange = nil
         if let onTextEdited {
             let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
             onTextEdited(old, textView.text.substring(with: r))
@@ -494,7 +502,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     func textDidChange(_ notification: Notification) {
         unreportedHistoryChange = false
-        invalidateHighlights()
+        colorsChanged()
         guard !suppressChanges else { return }
         document.textDidChange()
     }
@@ -507,7 +515,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     @objc private func boundsChanged() {
         ruler.needsDisplay = true
-        invalidateHighlights()
+        scheduleHighlighting()
         onScroll?()
     }
 
@@ -523,12 +531,45 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     static let paragraphColors = 1_000
 
-    private var highlightScheduled = false
-    /// Where our rendering attributes are now. Changing them draws the whole paragraph again, so lines that have none
-    /// are left alone: drawing a line of 10 000 characters twice for every key would make typing uneven.
-    private var attributedParts: [NSRange] = []
+    /// Characters whose syntax color was set or removed since the launch, in all tabs. Tests check that an action touches
+    /// only the colors that change.
+    nonisolated(unsafe) static var recolored = 0
 
+    private var highlightScheduled = false
+    /// The syntax colors here are `shownColors`; nothing is done while the screen stays inside and `colorsMayDiffer` is off.
+    private var coloredRange: NSRange?
+    private var shownColors: [ColorRun] = []
+    /// The text, its language or what the highlighter knows has changed: the colors on the screen are compared again.
+    private var colorsMayDiffer = false
+    /// Here TextKit may have other colors than `shownColors`: characters get the attributes of their neighbors when they
+    /// are typed. It is asked only about this part, as reading the attributes back is slow.
+    private var uncheckedRange: NSRange?
+    /// `matchList` has the matches of this part of the text; nil when they have to be found again.
+    private var matchedRange: NSRange?
+    /// Where our rendering attributes may be: also outside `coloredRange`, where they may be outdated. They are compared
+    /// again when that place gets on the screen.
+    private var attributedParts: [NSRange] = []
+    /// Attributes of the places passed while scrolling are removed at once when there are more characters than this.
+    private static let mostAttributed = 100_000
+    /// The colors of another language, or of none, are everywhere in `attributedParts`.
+    private var languageIsNew = false
+    /// Characters that have the background of the bracket pair.
+    private var shownBrackets: [NSRange] = []
+
+    /// Compares everything around the screen again, with what TextKit really has.
     func invalidateHighlights() {
+        uncheckedRange = NSRange(location: 0, length: textView.text.length)
+        matchedRange = nil
+        colorsChanged()
+    }
+
+    private func colorsChanged() {
+        colorsMayDiffer = true
+        scheduleHighlighting()
+    }
+
+    /// After a scroll or a move of the caret, which change no colors by themselves.
+    private func scheduleHighlighting() {
         guard !highlightScheduled else { return }
         highlightScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -553,37 +594,120 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     private func highlightVisibleText() {
-        guard scrollView.window != nil || !wasInWindow, let tlm = textView.textLayoutManager else { return }
+        guard scrollView.window != nil || !wasInWindow else { return }
         // The view lays out the place it was scrolled to first. When we lay text out there before it, macOS 15 sometimes
         // makes the view as low as the window for a moment, and the scroll position jumps to the top.
         textView.layoutSubtreeIfNeeded()
-        let ns = textView.text
-        for part in attributedParts {
-            guard let tr = textRange(NSIntersectionRange(part, NSRange(location: 0, length: ns.length))), !tr.isEmpty else { continue }
-            tlm.removeRenderingAttribute(.foregroundColor, for: tr)
-            tlm.removeRenderingAttribute(.backgroundColor, for: tr)
+        guard let screen = visibleCharacterRange(margin: 0), let around = visibleCharacterRange(), around.length > 0 else { return }
+        let unchecked = uncheckedRange
+        updateSyntaxColors(screen: screen, around: around)
+        if matchedRange?.contains(screen) != true {
+            let old = matchList.ranges
+            matchList.ranges = searchHighlight?.matches(in: textView.text, range: around, limit: 5000).filter { $0.length > 0 } ?? []
+            matchedRange = around
+            if !old.isEmpty || !matchList.ranges.isEmpty { redrawMatches(in: around) }
         }
-        attributedParts = []
-        guard let r = visibleCharacterRange(), r.length > 0 else { return }
+        updateBracketAttributes(in: around, unchecked: unchecked)
+    }
+
+    private func updateSyntaxColors(screen: NSRange, around: NSRange) {
+        if !colorsMayDiffer, let known = coloredRange, known.contains(screen) { return }
+        let known = coloredRange.flatMap { $0.touches(around) ? $0 : nil }
+        let added = known.map { around.parts(outside: $0) } ?? [around]
+        if !colorsMayDiffer, let known {
+            // Scrolled on: only the part that was not there.
+            for part in added {
+                let new = updateRenderingColors(in: part, unchecked: [part])
+                shownColors.insert(contentsOf: new, at: part.location < known.location ? 0 : shownColors.count)
+            }
+            coloredRange = NSUnionRange(known, around)
+            added.forEach(updateParagraphColors)
+        } else {
+            // One character more on both sides of an edit: TextKit may have joined its attributes with the neighbors'.
+            let edited = uncheckedRange.map { NSIntersectionRange(NSRange(location: max(0, $0.location - 1), length: $0.length + 2), around) }
+            shownColors = updateRenderingColors(in: around, unchecked: added + (edited.map { $0.length > 0 ? [$0] : [] } ?? []))
+            coloredRange = around
+            updateParagraphColors(in: around)
+        }
+        colorsMayDiffer = false
+        uncheckedRange = nil
+        guard languageIsNew || attributedParts.reduce(0, { $0 + $1.length }) > Self.mostAttributed else { return }
+        languageIsNew = false
+        for part in attributedParts { part.parts(outside: around).forEach(removeColors) }
+        attributedParts = highlighter == nil ? [] : [around]
+        shownColors = ColorRun.clipped(shownColors, to: around)
+        coloredRange = around
+    }
+
+    /// Changes the colors in `r` only where they differ from the ones there: every change draws the paragraph again.
+    /// Returns the new ones. The ones there are `shownColors`, and in the `unchecked` parts what TextKit has.
+    private func updateRenderingColors(in r: NSRange, unchecked: [NSRange]) -> [ColorRun] {
+        guard let tlm = textView.textLayoutManager else { return [] }
+        var shown = ColorRun.clipped(shownColors, to: r)
+        for part in unchecked where part.length > 0 {
+            shown = shown.flatMap { run in run.range.parts(outside: part).map { ColorRun(range: $0, color: run.color) } }
+            guard attributedParts.contains(where: { NSIntersectionRange($0, part).length > 0 }) else { continue }
+            let at = shown.firstIndex { $0.range.location >= part.location } ?? shown.count
+            shown.insert(contentsOf: renderingColors(.foregroundColor, in: part), at: at)
+        }
+        var wanted: [ColorRun] = []
         if let highlighter {
             for part in lineIndex.ranges(in: r, withoutLinesLongerThan: Self.paragraphColors) {
-                attributedParts.append(part)
-                for t in highlighter.tokens(in: ns, range: part) {
-                    if let tr = textRange(t.range) { tlm.addRenderingAttribute(.foregroundColor, value: Theme.color(for: t.kind), for: tr) }
-                }
+                for t in highlighter.tokens(in: textView.text, range: part) { wanted.append(ColorRun(range: t.range, color: Theme.color(for: t.kind))) }
             }
         }
-        updateParagraphColors(in: r)
-        matchList.ranges = searchHighlight?.matches(in: ns, range: r, limit: 5000).filter { $0.length > 0 } ?? []
-        redrawMatches(in: r)
-        if let (a, b) = bracketPair {
-            for p in [a, b] where NSLocationInRange(p, r) {
-                if let tr = textRange(NSRange(location: p, length: 1)) {
-                    attributedParts.append(NSRange(location: p, length: 1))
-                    tlm.addRenderingAttribute(.backgroundColor, value: Theme.bracket, for: tr)
-                }
-            }
+        for change in ColorRun.changes(from: shown, to: wanted) {
+            guard let range = textRange(change.range) else { continue }
+            Self.recolored += change.range.length
+            if let color = change.color { tlm.addRenderingAttribute(.foregroundColor, value: color, for: range) }
+            else { tlm.removeRenderingAttribute(.foregroundColor, for: range) }
         }
+        if !wanted.isEmpty { noteAttributes(in: r) }
+        return wanted
+    }
+
+    private func noteAttributes(in r: NSRange) {
+        if let i = attributedParts.firstIndex(where: { $0.touches(r) }) { attributedParts[i] = NSUnionRange(attributedParts[i], r) }
+        else { attributedParts.append(r) }
+    }
+
+    private func removeColors(in r: NSRange) {
+        guard let range = textRange(r), !range.isEmpty else { return }
+        textView.textLayoutManager?.removeRenderingAttribute(.foregroundColor, for: range)
+    }
+
+    /// The colors TextKit has in `r` now.
+    private func renderingColors(_ key: NSAttributedString.Key, in r: NSRange) -> [ColorRun] {
+        guard let tlm = textView.textLayoutManager, let start = textRange(NSRange(location: r.location, length: 0))?.location else { return [] }
+        var runs: [ColorRun] = []
+        tlm.enumerateRenderingAttributes(from: start, reverse: false) { _, attributes, range in
+            let a = r.location + tlm.offset(from: start, to: range.location)
+            guard a < NSMaxRange(r) else { return false }
+            guard let color = attributes[key] as? NSColor else { return true }
+            let run = NSIntersectionRange(NSRange(location: a, length: tlm.offset(from: range.location, to: range.endLocation)), r)
+            if run.length > 0 { runs.append(ColorRun(range: run, color: color)) }
+            return true
+        }
+        return runs
+    }
+
+    private func updateBracketAttributes(in r: NSRange, unchecked: NSRange?) {
+        guard let tlm = textView.textLayoutManager else { return }
+        let wanted = (bracketPair.map { [$0.0, $0.1] } ?? []).map { NSRange(location: $0, length: 1) }.filter { r.contains($0) }
+        guard unchecked != nil || wanted != shownBrackets else { return }
+        // An edit may leave the background on the characters next to the bracket.
+        var shown = shownBrackets
+        if let unchecked, !shown.isEmpty {
+            let edited = NSIntersectionRange(NSRange(location: max(0, unchecked.location - 1), length: unchecked.length + 2), r)
+            if edited.length > 0 { shown += renderingColors(.backgroundColor, in: edited).map(\.range) }
+        }
+        for old in shown where !wanted.contains(old) {
+            if let tr = textRange(old), !tr.isEmpty { tlm.removeRenderingAttribute(.backgroundColor, for: tr) }
+        }
+        for new in wanted where unchecked != nil || !shownBrackets.contains(new) {
+            if let tr = textRange(new) { tlm.addRenderingAttribute(.backgroundColor, value: Theme.bracket, for: tr) }
+        }
+        shownBrackets = wanted
     }
 
     /// An edit above (an opened comment) can change the colors of a line TextKit already has: it asks for the paragraph again.
@@ -627,7 +751,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             let frame = f.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
             let center = NSPoint(x: frame.midX, y: frame.midY)
             let own = views.filter { textView.convert($0.bounds, from: $0).insetBy(dx: -1, dy: -1).contains(center) && $0.frame.height < frame.height + 40 }
-            if own.isEmpty { tlm.invalidateLayout(for: f.rangeInElement) } else { own.forEach { $0.needsDisplay = true } }
+            if !own.isEmpty { own.forEach { $0.needsDisplay = true } }
+            else if frame.intersects(textView.visibleRect) { tlm.invalidateLayout(for: f.rangeInElement) }
+            // Scrolled away together with its view. It gets a new one, drawn anew, when it comes back; a new layout now
+            // would be repeated on every key.
+            else { f.forgetDrawing() }
         }
     }
 
@@ -638,7 +766,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if settings.highlightBrackets, sel.length == 0, !textView.hasMultiSelection {
             bracketPair = BracketMatcher.match(in: textView.text, caret: sel.location)
         }
-        if old.map({ [$0.0, $0.1] }) != bracketPair.map({ [$0.0, $0.1] }) { invalidateHighlights() }
+        if old.map({ [$0.0, $0.1] }) != bracketPair.map({ [$0.0, $0.1] }) { scheduleHighlighting() }
     }
 
     // MARK: NSTextLayoutManagerDelegate
