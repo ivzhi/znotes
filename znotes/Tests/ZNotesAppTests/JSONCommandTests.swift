@@ -179,6 +179,31 @@ final class JSONCommandTests: XCTestCase {
         XCTAssertNil(found)
     }
 
+    /// "Reopen Closed Tab" may replace a tab, and free its editor, while the text of that tab is checked.
+    @MainActor
+    func testTabFreedWhileItsTextIsChecked() async throws {
+        weak var freedDocument: Document?
+        weak var freedEditor: EditorController?
+        let diagnostics: JSONDiagnostics = autoreleasepool {
+            open("[" + String(repeating: "1,", count: 2_000_000) + "1", name: "a.json")
+            freedDocument = document
+            freedEditor = editor
+            return editor.jsonDiagnostics
+        }
+        while !diagnostics.checking { try await Task.sleep(for: .milliseconds(1)) }
+        autoreleasepool {
+            window.contentView = nil
+            window.close()
+            window = nil
+            editor = nil
+            document = nil
+        }
+        XCTAssertNil(freedDocument)
+        XCTAssertNil(freedEditor)
+        await diagnostics.finish()
+        XCTAssertNil(diagnostics.error)
+    }
+
     @MainActor
     func testUnderlineAtTheEndOfTheText() async {
         open("[1", name: "a.json")

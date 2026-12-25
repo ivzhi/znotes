@@ -54,21 +54,27 @@ extension JSONError.Kind {
 final class JSONDiagnostics {
     static let pause = Duration.milliseconds(400)
 
-    private unowned let editor: EditorController
+    /// Weak, both: a tab may be closed and freed while its text is checked, and the check keeps this object alive.
+    private weak var editor: EditorController?
+    private weak var document: Document?
     private(set) var error: JSONProblem?
     private var active = false
     private var pending: Task<Void, Never>?
+    /// The text is being checked in the background right now.
+    private(set) var checking = false
 
-    init(editor: EditorController) { self.editor = editor }
+    init(editor: EditorController) {
+        self.editor = editor
+        document = editor.document
+    }
 
     deinit { pending?.cancel() }
 
     /// The language of the tab or the settings may have changed.
     func configure() {
-        let document = editor.document
-        // `.jsonc` is not JSON (it has comments), unless the user says it is.
+        guard let editor, let document else { return }
+        // `.jsonc` has comments and is not JSON: it gets the language only by the user's choice.
         let wanted = editor.settings.validateJSON && document.language?.id == "json"
-            && (document.languageOverride != nil || document.fileURL?.pathExtension.lowercased() != "jsonc")
         guard wanted != active else { return }
         active = wanted
         textChanged()
@@ -91,14 +97,16 @@ final class JSONDiagnostics {
     func finish() async { await pending?.value }
 
     private func check() async {
-        let version = editor.document.contentVersion
-        let text = editor.textView.string
+        // No strong reference to the tab is kept across the `await`.
+        guard let version = document?.contentVersion, let text = editor?.textView.string else { return }
         let worker = Task.detached(priority: .utility) { () -> JSONError? in
             do { try JSONScanner.check(text) } catch { return error as? JSONError }
             return nil
         }
+        checking = true
+        defer { checking = false }
         let found = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-        guard !Task.isCancelled, editor.document.contentVersion == version else { return }
+        guard !Task.isCancelled, document?.contentVersion == version, let editor else { return }
         // An empty document is not a mistake while it is typed.
         show(found.flatMap { $0.kind == .empty ? nil : JSONProblem($0, from: 0, in: editor.lineIndex) })
     }
@@ -106,7 +114,7 @@ final class JSONDiagnostics {
     private func show(_ problem: JSONProblem?) {
         guard problem != error else { return }
         error = problem
-        editor.textView.errorMark = problem?.offset
-        editor.onSelectionChange?() // the status bar
+        editor?.textView.errorMark = problem?.offset
+        editor?.onSelectionChange?() // the status bar
     }
 }
