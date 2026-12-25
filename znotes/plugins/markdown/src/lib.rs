@@ -2,6 +2,9 @@
 
 mod app;
 mod diff;
+// Only for its tests until the toolbox has buttons.
+#[cfg(test)]
+mod edits;
 mod files;
 mod html;
 mod images;
