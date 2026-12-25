@@ -9,6 +9,8 @@ struct EditorOptions {
     /// Known language of the file (Enter after an opening bracket indents).
     var language: SyntaxLanguage?
     var highlightCurrentLine = true
+    /// Enter in a list starts the next item (`continueLists` of the settings).
+    var continueLists = true
 }
 
 /// Pasteboard marker: the string on the pasteboard was copied from a block selection.
@@ -28,6 +30,12 @@ final class ZTextView: NSTextView {
     /// Clipboard used by copy/cut/paste (tests use a private pasteboard).
     var pasteboard = NSPasteboard.general
     var options = EditorOptions() { didSet { needsDisplay = true } }
+    /// Modifiers of the key being handled: ⇧Enter comes as the same command as Enter. Tests put their own here, as
+    /// `currentEvent` is only set by the event loop.
+    var keyModifiers: () -> NSEvent.ModifierFlags = {
+        guard let event = NSApp.currentEvent, event.type == .keyDown else { return [] }
+        return event.modifierFlags
+    }
 
     /// Extra scrollable space after the longest line when wrapping is off.
     var lineEndingMargin: CGFloat = 0
@@ -265,8 +273,8 @@ final class ZTextView: NSTextView {
 
     private var columns: Columns { Columns(tabWidth: options.tabWidth) }
     private var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns) }
-    private var lineOps: LineOperations { LineOperations(text: text, lines: lineIndex) }
-    private var autoIndent: AutoIndent {
+    var lineOps: LineOperations { LineOperations(text: text, lines: lineIndex) }
+    var autoIndent: AutoIndent {
         AutoIndent(text: text, lines: lineIndex, style: options.indent, tabWidth: options.tabWidth, language: options.language)
     }
 
@@ -295,9 +303,10 @@ final class ZTextView: NSTextView {
 
     // MARK: Batch edits
 
-    /// Applies non-overlapping edits as one undoable change and selects `selection` afterwards.
+    /// Applies non-overlapping edits as one undoable change and selects `selection` afterwards, scrolling to it unless
+    /// `scrolls` is false.
     @discardableResult
-    func apply(_ edits: [TextEdit], selection: [NSRange]? = nil, actionName: String? = nil) -> Bool {
+    func apply(_ edits: [TextEdit], selection: [NSRange]? = nil, actionName: String? = nil, scrolls: Bool = true) -> Bool {
         let sorted = edits.sorted { $0.range.location < $1.range.location }
         guard !sorted.isEmpty, let storage = textStorage else { return false }
         breakUndoCoalescing()
@@ -319,10 +328,20 @@ final class ZTextView: NSTextView {
         if let actionName { undoManager?.setActionName(actionName) }
         if let selection, !selection.isEmpty {
             internalSelection(selection.map { NSValue(range: $0) })
-            reveal(selection[0])
+            if scrolls { reveal(selection[0]) }
         }
         recordSelection(selectedRange(), restoredBy: .redo)
         return true
+    }
+
+    /// Replaces characters by as many others. The selection, the block, the carets and the scroll position stay.
+    func replaceInPlace(_ edit: TextEdit, actionName: String) {
+        let block = self.block, extra = extraRanges
+        apply([edit], selection: [selectedRange()], actionName: actionName, scrolls: false)
+        guard block != nil || !extra.isEmpty else { return }
+        self.block = block
+        extraRanges = extra
+        multiSelectionChanged()
     }
 
     /// Scrolls to a selection, unless it is so large that finding its place would lay out the whole of it (tens of
@@ -457,6 +476,7 @@ final class ZTextView: NSTextView {
             addCaret(at: characterIndexForInsertion(at: point))
             return
         }
+        if flags.isEmpty, trackCheckbox(from: event, at: point) { return }
         selectingLines = event.clickCount >= 3
         defer { selectingLines = false }
         super.mouseDown(with: event) // returns when the button is released
@@ -577,6 +597,7 @@ final class ZTextView: NSTextView {
             return
         }
         let sel = selectedRange()
+        if continueList(sel) { return }
         let ins = autoIndent.newline(replacing: sel)
         if ins.caretOffset == (ins.edit.replacement as NSString).length {
             insertText(ins.edit.replacement, replacementRange: sel)
@@ -598,8 +619,9 @@ final class ZTextView: NSTextView {
     override func deleteBackward(_ sender: Any?) {
         if let b = block { applyBlock(blockEditor.deleteBackward(b), actionName: L("Удаление", "Delete")); return }
         if !extraRanges.isEmpty { applyCarets(MultiCursor.deleteBackward(ranges: allRanges, in: text), actionName: L("Удаление", "Delete")); return }
-        // Backspace in the spaces at the start of a line goes back one indent level (FR-7).
         let sel = selectedRange()
+        if sel.length == 0, typeInList({ $0.backspace(caret: sel.location) }, actionName: L("Удаление", "Delete")) { return }
+        // Backspace in the spaces at the start of a line goes back one indent level (FR-7).
         if sel.length == 0, !hasMarkedText(), let e = autoIndent.backspace(caret: sel.location) {
             apply([e], selection: [NSRange(location: e.range.location, length: 0)], actionName: L("Удаление", "Delete"))
             return
@@ -617,11 +639,17 @@ final class ZTextView: NSTextView {
         if hasMultiSelection { insertText(tabText(atColumn: block?.startColumn ?? 0), replacementRange: NSRange(location: NSNotFound, length: 0)); return }
         let sel = selectedRange()
         if sel.length > 0, lineOps.lineSpan(sel).count > 1 || lineOps.coversWholeLines(sel) { indentLines(sender); return }
+        if typeInList({ $0.nest(sel, style: options.indent) }, actionName: L("Отступ", "Indent", context: "undo")) { return }
         let col = lineColumn(of: sel.location).column
         insertText(tabText(atColumn: col), replacementRange: sel)
     }
 
-    override func insertBacktab(_ sender: Any?) { outdentLines(sender) }
+    override func insertBacktab(_ sender: Any?) {
+        let sel = selectedRange()
+        if lineOps.lineSpan(sel).count == 1,
+           typeInList({ $0.unnest(sel) }, actionName: L("Отступ", "Outdent", context: "undo")) { return }
+        outdentLines(sender)
+    }
 
     /// A tab, or spaces up to the next indent level.
     private func tabText(atColumn col: Int) -> String { options.indent.tabInsertion(atColumn: col) }
@@ -728,8 +756,10 @@ final class ZTextView: NSTextView {
 
     // MARK: Line commands
 
-    private func applyLineOp(_ r: LineOperations.Result?, _ name: String) {
+    /// With `list`, the numbers and the nesting of the lists around are kept, too.
+    private func applyLineOp(_ r: LineOperations.Result?, _ name: String, list: ListLineCommand? = nil) {
         guard let r else { NSSound.beep(); return }
+        if let list, performInList(list, actionName: name) { return }
         collapseMultiSelection()
         apply([r.edit], selection: [r.selection], actionName: name)
     }
@@ -853,18 +883,20 @@ final class ZTextView: NSTextView {
         applyLineOp(lineOps.duplicate(sel), L("Дублировать строку", "Duplicate Line"))
     }
 
-    @objc func deleteLine(_ sender: Any?) { applyLineOp(lineOps.delete(selectedRange()), L("Удалить строку", "Delete Line")) }
-    @objc func moveLineUp(_ sender: Any?) { applyLineOp(lineOps.moveUp(selectedRange()), L("Переместить строку", "Move Line")) }
-    @objc func moveLineDown(_ sender: Any?) { applyLineOp(lineOps.moveDown(selectedRange()), L("Переместить строку", "Move Line")) }
+    @objc func deleteLine(_ sender: Any?) { applyLineOp(lineOps.delete(selectedRange()), L("Удалить строку", "Delete Line"), list: .delete) }
+    @objc func moveLineUp(_ sender: Any?) { applyLineOp(lineOps.moveUp(selectedRange()), L("Переместить строку", "Move Line"), list: .moveUp) }
+    @objc func moveLineDown(_ sender: Any?) { applyLineOp(lineOps.moveDown(selectedRange()), L("Переместить строку", "Move Line"), list: .moveDown) }
 
     @objc func indentLines(_ sender: Any?) {
-        applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent", context: "undo"))
+        applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent", context: "undo"),
+                    list: .indent(unit: options.indent.unit))
     }
 
     @objc func outdentLines(_ sender: Any?) {
-        let r = lineOps.outdent(selectedRange(), tabWidth: options.indent.levelWidth(tabWidth: options.tabWidth))
+        let width = options.indent.levelWidth(tabWidth: options.tabWidth)
+        let r = lineOps.outdent(selectedRange(), tabWidth: width)
         if r.edit.replacement == text.substring(with: r.edit.range) { return }
-        applyLineOp(r, L("Отступ", "Outdent", context: "undo"))
+        applyLineOp(r, L("Отступ", "Outdent", context: "undo"), list: .outdent(tabWidth: width))
     }
 
     private func changeCase(_ mode: CaseChange) {

@@ -209,6 +209,7 @@ final class PluginHost: PluginHostUI {
         case Keys.up: return "up"
         case Keys.down: return "down"
         case "\t": return "tab"
+        case "\r": return "return"
         default: return k.lowercased()
         }
     }
