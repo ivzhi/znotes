@@ -855,11 +855,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             }
             return
         }
-        doc.encoding = e
-        if e.bom == nil { doc.hasBOM = false } else if e == .utf16LE || e == .utf16BE { doc.hasBOM = true }
-        doc.isDirty = true
+        doc.convert(to: e)
         scheduleStatusUpdate()
-        app.markSessionChanged() // isDirty may already be true, so its observer does not fire
+        app.markSessionChanged() // isDirty may stay the same, so its observer does not fire
     }
 
     @objc func reinterpretEncoding(_ sender: Any?) {
@@ -870,10 +868,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     @objc func toggleBOM(_ sender: Any?) {
         guard let doc = activeDocument, doc.encoding.bom != nil else { return }
-        doc.hasBOM.toggle()
-        doc.isDirty = true
+        doc.toggleBOM()
         scheduleStatusUpdate()
-        app.markSessionChanged() // isDirty may already be true, so its observer does not fire
+        app.markSessionChanged() // isDirty may stay the same, so its observer does not fire
     }
 
     @objc func goToLine(_ sender: Any?) {

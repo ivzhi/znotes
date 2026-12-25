@@ -43,6 +43,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     var onScroll: (() -> Void)?
     /// Every change of the characters: range before the edit and the inserted text (plugins' TEXT_CHANGED).
     var onTextEdited: ((NSRange, String) -> Void)?
+    /// Before every change of the characters: the range and the length of its replacement. The text is still the old one.
+    var willReplaceText: ((NSRange, Int) -> Void)?
 
     init(document: Document, text: String, settings: AppSettings) {
         self.document = document
@@ -55,7 +57,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
         // TextKit 2 stack.
         let contentStorage = SoftContentStorage()
-        contentStorage.textStorage = ZSoftTextStorage() // divides very long lines for TextKit
+        let storage = ZSoftTextStorage()
+        contentStorage.textStorage = storage // divides very long lines for TextKit
         let layoutManager = NSTextLayoutManager()
         contentStorage.addTextLayoutManager(layoutManager)
         let container = NSTextContainer(size: NSSize(width: 800, height: CGFloat.greatestFiniteMagnitude))
@@ -102,6 +105,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         applyTypography()
         textView.string = text
         lineIndex.rebuild(textView.text)
+        storage.willReplaceCharacters = { [weak self] range, length in self?.willReplaceText?(range, length) }
 
         scrollView.documentView = textView
         ruler.clientView = textView
