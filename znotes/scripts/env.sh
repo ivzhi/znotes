@@ -4,3 +4,5 @@ if [ -z "${DEVELOPER_DIR:-}" ] && xcode-select -p 2>/dev/null | grep -q CommandL
     if [ -d "$x/Contents/Developer" ]; then export DEVELOPER_DIR="$x/Contents/Developer"; break; fi
   done
 fi
+# znotes is arm64-only. ZNOTES_ARCH=x86_64 is for CI on Intel runners, when GitHub gives no Apple Silicon one.
+ARCH=${ZNOTES_ARCH:-arm64}

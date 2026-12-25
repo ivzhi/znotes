@@ -26,7 +26,7 @@ enum Fixture {
         } else {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-            p.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1", "-Wall",
+            p.arguments = ["clang", "-dynamiclib", "-O1", "-Wall",
                            "-I", include.path,
                            packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
                            "-o", lib.path] + defines.map { "-D" + $0 }

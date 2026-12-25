@@ -255,7 +255,7 @@ final class PanelE2ETests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        p.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1",
+        p.arguments = ["clang", "-dynamiclib", "-O1",
                        "-I", packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
                        packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
                        "-o", folder.appendingPathComponent("libfixture.dylib").path] + (panels ? ["-DFIX_PANELS"] : [])

@@ -102,7 +102,7 @@ final class PluginHostTests: PluginTestCase {
         // Back again (same image, new instance and handle).
         let again = try runtime.enable(inst.id)
         XCTAssertNotEqual(again.handle, oldHandle)
-        XCTAssertEqual(runtime.commands.commands(of: inst.id).count, 26)
+        XCTAssertEqual(runtime.commands.commands(of: inst.id).count, 28)
         XCTAssertEqual(runtime.toolbarItems(for: d).map(\.id), ["upper-button"])
         XCTAssertEqual(store.record(inst.id)?.enabled, true)
         // Enabled state survives a restart.
@@ -322,7 +322,7 @@ final class PluginHostTests: PluginTestCase {
         XCTAssertEqual(runtime.commands.conflicts(of: "dev.znotes.b").first?.owner, "dev.znotes.a")
         XCTAssertEqual(runtime.commands.conflicts(of: "dev.znotes.c").first?.owner, CommandRegistry.hostOwner)
         XCTAssertNil(runtime.commands.command(for: Shortcut(parsing: "cmd+shift+u")!))
-        XCTAssertEqual(runtime.commands.commands(of: "dev.znotes.b").count, 26, "the command itself is registered")
+        XCTAssertEqual(runtime.commands.commands(of: "dev.znotes.b").count, 28, "the command itself is registered")
 
         // Return codes of register_command (called from outside a plugin callback, on the main thread).
         let b = try XCTUnwrap(runtime.instances["dev.znotes.b"])

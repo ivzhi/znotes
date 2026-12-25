@@ -35,7 +35,7 @@ final class PluginDocumentTests: XCTestCase {
         let pkg = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        cc.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1",
+        cc.arguments = ["clang", "-dynamiclib", "-O1",
                         "-I", pkg.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
                         pkg.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
                         "-o", src.appendingPathComponent("libfixture.dylib").path]

@@ -225,9 +225,19 @@ static void handler(int sig, siginfo_t *info, void *uc_) {
         pthread_t t = pthread_self();
         uintptr_t hi = (uintptr_t)pthread_get_stackaddr_np(t);
         uintptr_t lo = hi - (uintptr_t)pthread_get_stacksize_np(t);
+#if defined(__arm64__)
         uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
         uintptr_t lr = (uintptr_t)arm_thread_state64_get_lr(uc->uc_mcontext->__ss);
         uintptr_t fp = (uintptr_t)arm_thread_state64_get_fp(uc->uc_mcontext->__ss);
+#elif defined(__x86_64__) /* only for CI on Intel runners: the app is arm64 */
+        uintptr_t pc = (uintptr_t)uc->uc_mcontext->__ss.__rip;
+        uintptr_t fp = (uintptr_t)uc->uc_mcontext->__ss.__rbp;
+        /* No LR: in a function without a frame, or after a call to a bad address, the return address is on top of the stack. */
+        uintptr_t sp = (uintptr_t)uc->uc_mcontext->__ss.__rsp;
+        uintptr_t lr = sp >= lo && sp <= hi - sizeof(uintptr_t) && !(sp & 7) ? *(const uintptr_t *)sp : 0;
+#else
+#error "CrashGuard: read the registers of this architecture"
+#endif
         uint32_t slot = zcg_attribute(pc, lr, fp, lo, hi);
         /* Another thread crashed outside plugin code: the main thread's mark does not apply. */
         if (slot || !on_main) atomic_store(&state->blamed, slot ? slot : ZCG_HOST);

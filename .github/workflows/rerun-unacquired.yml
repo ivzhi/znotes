@@ -41,6 +41,8 @@ jobs:
 
           WORKFLOW = ".github/workflows/znotes.yml"
           MARKER = "was not acquired by Runner"
+          INTEL = "build-and-test-intel"  # checks the commit when macos-15 gives no runner (znotes.yml)
+          INTEL_CHOICE = "intel-needed"  # only decides whether INTEL runs
           MAX_ATTEMPTS = 4  # manual re-runs count too
 
 
@@ -97,12 +99,15 @@ jobs:
                   return False, checks
 
               jobs = api(f"/actions/runs/{run_id}/jobs", filter="latest", per_page=100)["jobs"]
-              bad = [job for job in jobs if job["conclusion"] not in ("success", "skipped")]
+              bad = [job for job in jobs if job["conclusion"] not in ("success", "skipped") and job["name"] != INTEL_CHOICE]
               checks.append((bool(bad) and all(unacquired(api, job) for job in bad),
                              f"every unsuccessful job ({len(bad)}) got no runner and ran no steps"))
               checks.append((run["run_attempt"] < MAX_ATTEMPTS, f"attempt {run['run_attempt']} of {MAX_ATTEMPTS}"))
 
               if run["event"] == "pull_request":
+                  # A push goes on without this rule: the main branch still has to pass on arm64.
+                  passed = any(job["name"] == INTEL and job["conclusion"] == "success" for job in jobs)
+                  checks.append((not passed, "the commit has not passed on Intel"))
                   checks.append((open_pull_request(api, run), "an open pull request still has this commit at its head"))
               elif run["event"] == "push":
                   ref = api("/git/ref/heads/" + urllib.parse.quote(run["head_branch"]))

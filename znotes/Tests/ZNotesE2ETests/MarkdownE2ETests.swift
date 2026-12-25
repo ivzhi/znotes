@@ -1104,7 +1104,7 @@ final class MarkdownE2ETests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        p.arguments = ["clang", "-dynamiclib", "-arch", "arm64", "-O1", "-DFIX_PANELS",
+        p.arguments = ["clang", "-dynamiclib", "-O1", "-DFIX_PANELS",
                        "-I", packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
                        packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
                        "-o", folder.appendingPathComponent("libfixture.dylib").path]
