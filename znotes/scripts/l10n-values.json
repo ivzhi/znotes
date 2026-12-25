@@ -94,6 +94,11 @@
     "Invalid id “{0}”: use lowercase letters and digits separated by dots, e.g. dev.znotes.uppercase.": [
       "id from plugin.json"
     ],
+    "JSON: Ln {0}, Col {1}: {2}": [
+      "line number",
+      "column number",
+      "why the text is not JSON"
+    ],
     "Language code: {0}": [
       "code, such as pt-BR"
     ],

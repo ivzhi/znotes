@@ -279,13 +279,14 @@ final class StatusBarView: NSView {
         // In a narrow window the caret position is more important than the language.
         languageButton.isHidden = languageButton.frame.minX < 140
         let right = languageButton.isHidden ? indentButton.frame.minX : languageButton.frame.minX
-        position.frame = NSRect(x: 10, y: (h - 15) / 2, width: max(0, min(420, right - 14)), height: 15)
+        position.frame = NSRect(x: 10, y: (h - 15) / 2, width: max(0, min(700, right - 14)), height: 15)
     }
 
     func update(line: Int, column: Int, selected: Int, document: Document?) {
         var s = selected > 0
             ? L("Стр \(line), кол \(column)  (выделено \(selected))", "Ln \(line), Col \(column)  (\(selected) selected)")
             : L("Стр \(line), кол \(column)", "Ln \(line), Col \(column)")
+        if let error = document?.editor?.jsonDiagnostics.error { s += "  · " + error.message }
         if document?.editor?.caretLineHasNoColors == true { s += L("  · длинная строка без подсветки", "  · long line, no highlighting") }
         position.stringValue = s
         guard let doc = document else { return }
