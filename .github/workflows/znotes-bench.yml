@@ -45,6 +45,10 @@ jobs:
       - name: Typing latency in a 50 MB file
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/bench-typing.sh
+      # The table is also in the summary of the run.
+      - name: Speed of actions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/bench-actions.py
       - name: Markdown split
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/bench-markdown.sh 1

@@ -17,6 +17,7 @@ import ZNotesPlugins
 ///   `window-grow` (size: points added to the height of the window),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-text` (range: the line of this offset comes to the top),
 ///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+/// Speed: `bench` (typing, see TypingBench), `perf` (name, count, intervalMs, path: repeats one action, see PerfBench).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
 ///   `write-file` (path, text) and `remove-file` (path) as another program, `answer` (name: first, second or third button of
 ///   the sheet on the screen; without `ZNOTES_TEST_ALERT_ANSWER` sheets are real). These and `open`, `new`, `dump`, `mark`, `wait`, `quit`
@@ -117,6 +118,13 @@ enum TestHooks {
                 TypingBench.run(tv, window: wc.window, count: step.count ?? 200, at: step.at ?? 0.5,
                                 intervalMs: step.intervalMs ?? 30, command: step.name, text: step.text, output: step.path) { next(0) }
             } else { next(0) }
+        case "perf":
+            // `name`: one of the actions of PerfBench. An unknown one ends the run: there would be numbers for nothing.
+            guard PerfBench.run(step.name ?? "", count: step.count ?? 20, intervalMs: step.intervalMs ?? 50, text: step.text,
+                                app: app, wc: wc, output: step.path, done: { next(0.05) }) else {
+                NSLog("znotes test: cannot measure \(step.name ?? "nothing")")
+                exit(3)
+            }
         case "replace-all":
             // The whole text becomes the contents of the file `path`, as one edit; `name` gets the time in ms.
             if let p = step.path, let data = FileManager.default.contents(atPath: p), let tv = wc.activeDocument?.editor?.textView {

@@ -251,6 +251,12 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     private func applyTypography() {
+        // NSTextView keeps the attributes a composition (input method, dead key) began with and brings them back when
+        // it ends: everything typed after that would have the old size. So the composition ends first.
+        if textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+        }
         typographyMonospaced = document.monospaced
         let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()

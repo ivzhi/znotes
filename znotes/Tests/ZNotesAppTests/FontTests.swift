@@ -52,6 +52,34 @@ final class FontTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
+    /// A dead key or an input method leaves marked text. NSTextView brings the attributes from its start back when it
+    /// ends, so a size changed meanwhile must not leave anything typed later in the old one.
+    func testSizeChangeDuringCompositionLeavesOneSize() {
+        for delta in [1.0, -1, 0] {
+            app.changeFontSize(by: 0)
+            if delta == 0 { app.changeFontSize(by: 3) }
+            add(text: "first\nsecond\n")
+            doc.undoManager.groupsByEvent = true
+            spin()
+            tv.setSelectedRange(NSRange(location: 5, length: 0))
+            tv.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: tv.selectedRange())
+            spin()
+            app.changeFontSize(by: delta)
+            XCTAssertFalse(tv.hasMarkedText(), "the composition has ended, \(delta)")
+            XCTAssertEqual(tv.string, "first´\nsecond\n", "\(delta)")
+            tv.setSelectedRange(NSRange(location: tv.text.length, length: 0))
+            tv.insertText("third", replacementRange: tv.selectedRange())
+            spin()
+            let size = CGFloat(app.effectiveSettings.fontSize)
+            let storage = tv.textStorage!
+            storage.enumerateAttribute(.font, in: NSRange(location: 0, length: storage.length)) { font, range, _ in
+                XCTAssertEqual((font as? NSFont)?.pointSize, size,
+                               "\(delta): \((storage.string as NSString).substring(with: range).debugDescription)")
+            }
+            XCTAssertEqual((tv.typingAttributes[.font] as? NSFont)?.pointSize, size, "\(delta)")
+        }
+    }
+
     private func writeSettings(_ json: String) throws {
         try Data(json.utf8).write(to: AppPaths.settingsFile)
         app.reloadSettings()
