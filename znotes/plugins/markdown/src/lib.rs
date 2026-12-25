@@ -18,6 +18,8 @@ mod read;
 mod strings;
 mod sync;
 mod tab;
+#[cfg(test)]
+mod table;
 mod testing;
 mod view;
 mod worker;
