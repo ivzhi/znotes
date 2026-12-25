@@ -39,6 +39,9 @@
     "Changed: {0}. If you don't save, the files stay as they are and your edits stay in the tabs.": [
       "names of files, separated by commas"
     ],
+    "Convert Whole File to {0}": [
+      "LF, CRLF or CR"
+    ],
     "Could not open {0}: {1}": [
       "name of the app",
       "what went wrong"
@@ -85,6 +88,9 @@
     "Group {0}": [
       "number of the group"
     ],
+    "In the text: {0}.": [
+      "counts of line endings, like “CRLF — 3, LF — 1”"
+    ],
     "Install plugin “{0}”?": [
       "name of the plugin"
     ],
@@ -104,6 +110,9 @@
     ],
     "Line 1–{0}. A column may follow: 120:5": [
       "number of the last line"
+    ],
+    "Line endings. New lines: {0}.": [
+      "LF, CRLF or CR"
     ],
     "Ln {0}, Col {1}": [
       "line number",
@@ -184,9 +193,6 @@
     ],
     "The file cannot be read as {0}": [
       "name of the encoding"
-    ],
-    "The file had mixed line endings; saving converts them to {0}": [
-      "LF, CRLF or CR"
     ],
     "The file {0} is too large.": [
       "name of the file"

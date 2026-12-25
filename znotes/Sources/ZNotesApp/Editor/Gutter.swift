@@ -4,9 +4,10 @@ import ZNotesCore
 /// Draws spaces, tabs, line breaks, NBSP and other invisible characters on top of a paragraph's text.
 final class InvisiblesFlag {
     var on = false
-    var lineEnding: LineEnding = .lf
     var labelFont = NSFont.systemFont(ofSize: 9)
     var labelWidth: CGFloat = 0
+    /// Of the font of the text; kept also while invisibles are off.
+    var spaceWidth: CGFloat = 0
 
     func configure(for font: NSFont) {
         labelFont = .systemFont(ofSize: font.pointSize * 0.7, weight: .semibold)
@@ -124,6 +125,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 first = nil
             }
             let box = line.typographicBounds
+            markBreaks(of: line, left: &left, right: &right)
             var k = i
             while k < shown.count, shown[k].location < NSMaxRange(r) {
                 let m = NSIntersectionRange(shown[k], r)
@@ -143,6 +145,27 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         }
     }
 
+    /// A break has no width of its own. Each of its characters gets the place of a space after the text of the line, so
+    /// that a match with nothing but a LF, or with the CR of a CRLF, can be seen.
+    private func markBreaks(of line: NSTextLineFragment, left: inout [CGFloat], right: inout [CGFloat]) {
+        guard let flag, let text = (textElement as? NSTextParagraph)?.attributedString.string as NSString? else { return }
+        let r = line.characterRange
+        var first = NSMaxRange(r)
+        while first > r.location, first <= text.length, [0x0A, 0x0D].contains(text.character(at: first - 1)) { first -= 1 }
+        guard first < NSMaxRange(r) else { return }
+        let width = flag.spaceWidth * CGFloat(NSMaxRange(r) - first)
+        var x = line.typographicBounds.minX + line.locationForCharacter(at: first).x
+        // Inside the edge when the line fills the whole width.
+        if let container = textLayoutManager?.textContainer, container.widthTracksTextView {
+            x = min(x, container.size.width - layoutFragmentFrame.minX - width)
+        }
+        for c in first..<NSMaxRange(r) {
+            left[c - r.location] = x
+            x += flag.spaceWidth
+            right[c - r.location] = x
+        }
+    }
+
     override func draw(at point: CGPoint, in context: CGContext) {
         drawMatches(at: point, in: context)
         super.draw(at: point, in: context)
@@ -150,7 +173,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         let str = paragraph.attributedString.string as NSString
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        struct SymbolKey: Hashable { let kind: Invisibles.Kind; let font: NSFont }
+        struct SymbolKey: Hashable { let kind: Invisibles.Kind; let ending: LineEnding; let font: NSFont }
         var symbols: [SymbolKey: CTLine] = [:]
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1) // the view is flipped
         for line in textLineFragments {
@@ -160,7 +183,10 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
             let origin = line.typographicBounds.origin
             for i in r.location..<NSMaxRange(r) {
-                guard let kind = Invisibles.kind(of: str.character(at: i)) else { continue }
+                let c = str.character(at: i)
+                guard let kind = Invisibles.kind(of: c) else { continue }
+                if c == 0x0A, i > 0, str.character(at: i - 1) == 0x0D { continue } // the CR has the label of the pair
+                let ending: LineEnding = c != 0x0D ? .lf : i + 1 < str.length && str.character(at: i + 1) == 0x0A ? .crlf : .cr
                 let p = line.locationForCharacter(at: i)
                 let color = Invisibles.isSuspicious(kind) ? Theme.suspiciousInvisible : Theme.invisible
                 let symbolFont = kind == .lineBreak ? flag.labelFont : font
@@ -173,9 +199,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                     continue
                 }
                 // A paragraph has many symbols of a few kinds: each is typeset once, that takes longer than drawing it.
-                let key = SymbolKey(kind: kind, font: symbolFont)
+                let key = SymbolKey(kind: kind, ending: ending, font: symbolFont)
                 let symbol = symbols[key] ?? CTLineCreateWithAttributedString(NSAttributedString(
-                    string: Invisibles.symbol(for: kind, lineEnding: flag.lineEnding), attributes: [.font: symbolFont, .foregroundColor: color]))
+                    string: Invisibles.symbol(for: kind, lineEnding: ending), attributes: [.font: symbolFont, .foregroundColor: color]))
                 symbols[key] = symbol
                 // AppKit puts the baseline of a string at the rounded ascender.
                 context.textPosition = CGPoint(x: x, y: y + symbolFont.ascender.rounded())
@@ -184,10 +210,10 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         }
     }
 
-    // Symbols may stick out of a line ending; allow drawing a little beyond the text.
+    // Symbols and matched line breaks may stick out of a line ending; allow drawing a little beyond the text.
     override var renderingSurfaceBounds: CGRect {
-        guard let flag, flag.on else { return super.renderingSurfaceBounds }
-        return super.renderingSurfaceBounds.insetBy(dx: -flag.labelWidth, dy: 0)
+        guard let flag else { return super.renderingSurfaceBounds }
+        return super.renderingSurfaceBounds.insetBy(dx: -(flag.on ? max(flag.labelWidth, 2 * flag.spaceWidth) : 2 * flag.spaceWidth), dy: 0)
     }
 }
 

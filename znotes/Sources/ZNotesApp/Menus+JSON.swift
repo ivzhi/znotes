@@ -46,7 +46,7 @@ extension ZTextView {
             if text.length == 0 { runner.showMessage(L("Документ пуст", "The document is empty")) }
             return Task {}
         }
-        let indent = options.indent
+        let indent = options.indent, lineBreak = lineEnding.sequence
         let name: String
         switch command {
         case .format: name = L("Форматировать JSON", "Format JSON")
@@ -63,7 +63,7 @@ extension ZTextView {
                     do {
                         let result: String
                         switch command {
-                        case .format: result = try JSONFormatter.format(part, indent: indent, lineBreak: "\n")
+                        case .format: result = try JSONFormatter.format(part, indent: indent, lineBreak: lineBreak)
                         case .compact: result = try JSONFormatter.compact(part)
                         case .validate:
                             try JSONScanner.check(part)

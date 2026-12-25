@@ -69,6 +69,29 @@ public final class LineIndex {
         return NSRange(location: s, length: contentEnd(ofLine: line) - s)
     }
 
+    /// There are breaks of another kind than `ending`.
+    public func hasBreaks(otherThan ending: LineEnding) -> Bool { count(of: ending) < lineCount - 1 }
+
+    /// Where `location` is after every break became `ending`: on the same line, at the same distance from its start.
+    /// A place between the CR and the LF of a pair goes to the end of the line.
+    public func location(_ location: Int, afterConvertingTo ending: LineEnding) -> Int {
+        let line = self.line(at: location), size = ending == .crlf ? 2 : 1
+        var pairs = 0
+        for l in 0..<line where packed[l + 1] & 3 == Self.crlf { pairs += 1 }
+        let moved = line * size - (line + pairs)
+        return min(location, contentEnd(ofLine: line)) + moved
+    }
+
+    /// From the first to the last break of another kind than `ending`; nil when there is none.
+    public func rangeOfBreaks(otherThan ending: LineEnding) -> NSRange? {
+        guard hasBreaks(otherThan: ending) else { return nil }
+        let own = ending == .lf ? Self.lf : ending == .crlf ? Self.crlf : Self.cr
+        guard let first = packed.dropFirst().firstIndex(where: { $0 & 3 != own }),
+              let last = packed.lastIndex(where: { $0 & 3 != own && $0 & 3 != 0 }) else { return nil }
+        let start = contentEnd(ofLine: first - 1)
+        return NSRange(location: start, length: (packed[last] >> 2) - start)
+    }
+
     /// Parts of `range` outside the lines longer than `limit`, in order; neighboring short lines stay together.
     public func ranges(in range: NSRange, withoutLinesLongerThan limit: Int) -> [NSRange] {
         var out: [NSRange] = []

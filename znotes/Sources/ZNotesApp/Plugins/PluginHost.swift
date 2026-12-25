@@ -15,7 +15,8 @@ extension Document: PluginDocument {
     func pluginApply(_ edits: [(range: NSRange, text: String)], undoName: String) {
         // A background tab gets its editor now: the edit is undoable there and its changes count (`revision`).
         let editor = makeEditorIfNeeded(settings: PluginHost.shared?.app.effectiveSettings ?? AppSettings())
-        editor.textView.apply(edits.map { TextEdit($0.range, $0.text) }, actionName: undoName)
+        // A lone LF means a new line: plugins made before files kept their breaks know no other.
+        editor.textView.apply(edits.map { TextEdit($0.range, TextCodec.convertLoneFeeds($0.text, to: lineEnding)) }, actionName: undoName)
     }
 
     func pluginSelection() -> PluginSelection {

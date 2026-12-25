@@ -330,8 +330,7 @@ final class EditorTests: XCTestCase {
         settings.wrapLines = false
         settings.showInvisibles = false
         settings.fontSize = 20
-        make(String(repeating: "x", count: 200) + "\nlast", settings: settings)
-        doc.lineEnding = .crlf
+        make(String(repeating: "x", count: 200) + "\r\nlast", settings: settings)
         window.display()
         let manager = try XCTUnwrap(tv.textLayoutManager)
         let right = tv.textContainerOrigin.x + manager.usageBoundsForTextContainer.maxX
@@ -356,8 +355,7 @@ final class EditorTests: XCTestCase {
         settings.wrapLines = false
         settings.showInvisibles = true
         settings.fontSize = 20
-        make(String(repeating: "x", count: 200) + "\nlast", settings: settings)
-        doc.lineEnding = .crlf
+        make(String(repeating: "x", count: 200) + "\r\nlast", settings: settings)
         let manager = try XCTUnwrap(tv.textLayoutManager)
 
         func checkWidth() throws -> CGFloat {
@@ -391,48 +389,6 @@ final class EditorTests: XCTestCase {
         settings.fontSize = 20
         editor.apply(settings: settings)
         XCTAssertEqual(try checkWidth(), original)
-    }
-
-    func testLineEndingSnapshotsChangeAndRoundTrip() throws {
-        var settings = AppSettings()
-        settings.showInvisibles = true
-        make("first\n\nlast", settings: settings)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        func snapshot() throws -> Data {
-            window.displayIfNeeded()
-            TestHooks.snapshot(editor.scrollView, to: file.path)
-            return try Data(contentsOf: file)
-        }
-        let lf = try snapshot()
-        doc.lineEnding = .crlf
-        XCTAssertNotEqual(try snapshot(), lf)
-        doc.lineEnding = .lf
-        XCTAssertEqual(try snapshot(), lf)
-    }
-
-    func testInvisibleLabelsFollowDocumentAndReload() throws {
-        var settings = AppSettings()
-        settings.showInvisibles = true
-        settings.fontSize = 32
-        let first = Document(text: "a\n\nlast", lineEnding: .cr)
-        let second = Document(text: "b\n", lineEnding: .lf)
-        func flag(_ document: Document) throws -> InvisiblesFlag {
-            let editor = document.makeEditorIfNeeded(settings: settings)
-            let manager = try XCTUnwrap(editor.textView.textLayoutManager)
-            manager.ensureLayout(for: manager.documentRange)
-            let fragment = manager.textLayoutFragment(for: manager.documentRange.location)
-            return try XCTUnwrap((fragment as? InvisiblesLayoutFragment)?.flag)
-        }
-        let state = try flag(first)
-        XCTAssertEqual(state.lineEnding, .cr)
-        XCTAssertLessThan(state.labelFont.pointSize, 32)
-        XCTAssertGreaterThan(state.labelWidth, 12)
-        first.lineEnding = .crlf
-        XCTAssertEqual(state.lineEnding, .crlf)
-        XCTAssertEqual(try flag(second).lineEnding, .lf)
-        first.apply(try TextCodec.decode(Data("a\nb".utf8)))
-        XCTAssertEqual(try flag(first).lineEnding, .lf)
     }
 
     func testInvisiblesFollowSettingsAndViewMenu() {
@@ -508,8 +464,7 @@ extension EditorTests {
         settings.wrapLines = false
         settings.showInvisibles = true
         let rows = String(repeating: "row\n", count: 500)
-        make(rows + String(repeating: "x", count: 300) + "\n", settings: settings)
-        doc.lineEnding = .crlf
+        make(rows + String(repeating: "x", count: 300) + "\r\n", settings: settings)
         window.display()
         let manager = try XCTUnwrap(tv.textLayoutManager)
         let start = try XCTUnwrap(manager.location(manager.documentRange.location, offsetBy: rows.count))

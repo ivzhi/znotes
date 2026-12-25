@@ -190,7 +190,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
             let sel = tv.selectedRange()
             // A short one-line selection becomes the pattern; a multi-line one becomes the search scope.
             if sel.length > 0 {
-                let multiLine = tv.text.range(of: "\n", options: [], range: sel).location != NSNotFound
+                let multiLine = TextCodec.hasLineBreak(tv.text.substring(with: sel))
                 if multiLine { if wasHidden { setScope(sel) } }
                 else if sel.length < 500 { findField.stringValue = tv.text.substring(with: sel) }
             }
@@ -521,7 +521,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
             case .done(let m?):
                 if incremental {
                     tv.collapseMultiSelection()
-                    tv.setSelectedRange(m)
+                    tv.selectExactly(m)
                     tv.scrollRangeToVisible(m)
                 } else {
                     self.select(m, in: tv)
@@ -539,7 +539,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     private func select(_ m: NSRange, in tv: ZTextView) {
         tv.collapseMultiSelection()
-        tv.setSelectedRange(m)
+        tv.selectExactly(m)
         tv.scrollRangeToVisible(m)
         tv.showFindIndicator(for: m)
         refresh()
@@ -562,7 +562,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
                 if let rep {
                     let n = (rep as NSString).length
                     tv.apply([TextEdit(sel, rep)], selection: [NSRange(location: sel.location + n, length: 0)],
-                             actionName: L("Замена", "Replace", context: "undo"))
+                             actionName: L("Замена", "Replace", context: "undo"), literal: true)
                     if let s = self.scope { self.scope = NSRange(location: s.location, length: max(0, s.length + n - sel.length)) }
                 }
                 self.find(forward: true)
@@ -594,7 +594,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
                 tv.collapseMultiSelection()
                 let keep = tv.selectedRange()
                 tv.apply([edit], selection: [NSRange(location: min(keep.location, tv.text.length + edit.delta), length: 0)],
-                         actionName: L("Заменить все", "Replace All"))
+                         actionName: L("Заменить все", "Replace All"), literal: true)
                 if let s = self.scope { self.scope = NSRange(location: s.location, length: max(0, s.length + edit.delta)) }
                 self.refresh()
                 self.showLabel(L("заменено: \(result.count)", "replaced: \(result.count)"))

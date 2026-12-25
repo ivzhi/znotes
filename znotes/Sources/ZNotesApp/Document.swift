@@ -17,12 +17,10 @@ final class Document {
     var untitledNumber: Int?
     var encoding: TextEncoding
     var hasBOM: Bool
-    var lineEnding: LineEnding {
-        didSet {
-            if oldValue != lineEnding { editor?.lineEndingChanged() }
-        }
-    }
-    var mixedLineEndings = false
+    /// The kind of break for new lines of this tab. The breaks in the text stay as they are.
+    private(set) var lineEnding: LineEnding { didSet { editor?.textView.lineEnding = lineEnding } }
+    /// The user chose `lineEnding`; otherwise it follows the file when that is read again.
+    private(set) var lineEndingChosen = false
     var isDirty: Bool {
         didSet {
             guard oldValue != isDirty else { return }
@@ -47,7 +45,7 @@ final class Document {
     /// The editor has been put on screen once (restored selection and scroll are applied then).
     var wasShown = false
     private var initialLoad = false
-    let undoManager = UndoManager()
+    let undoManager = EditorUndoManager()
 
     /// Which of the two fonts the tab is shown in ("Monospaced Font"); kept in the session, never changes the text.
     var monospaced = true {
@@ -83,6 +81,8 @@ final class Document {
     var restoredScrollY: Double = 0
     /// The same place by its line; nil in a session of an older version and in a file opened just now.
     var restoredTop: ScrollAnchor?
+    /// `restoredSelection` comes from a version that turned all breaks into LF: it is moved once the file is read.
+    var restoredSelectionCountsLF = false
     /// The file on disk has not been read yet (tab restored from the session): the tab must not be saved over it.
     var needsLoadFromDisk = false
     /// Reading it failed: tried again when the file changes or the tab is shown, without repeating the message.
@@ -95,7 +95,7 @@ final class Document {
     var onChange: ((Document) -> Void)?
 
     init(id: UUID = UUID(), text: String = "", fileURL: URL? = nil, untitledNumber: Int? = nil,
-         encoding: TextEncoding = .utf8, hasBOM: Bool = false, lineEnding: LineEnding = .lf, isDirty: Bool = false) {
+         encoding: TextEncoding = .utf8, hasBOM: Bool = false, lineEnding: LineEnding = .lf, lineEndingChosen: Bool = false, isDirty: Bool = false) {
         self.id = id
         self.pendingText = text
         self.fileURL = fileURL
@@ -103,6 +103,7 @@ final class Document {
         self.encoding = encoding
         self.hasBOM = hasBOM
         self.lineEnding = lineEnding
+        self.lineEndingChosen = lineEndingChosen
         self.isDirty = isDirty
     }
 
@@ -147,6 +148,7 @@ final class Document {
         let e = EditorController(document: self, text: pendingText, settings: settings)
         pendingText = ""
         editor = e
+        undoManager.textView = e.textView
         // Wherever the editor is created (shown tab or a plugin edit in a background tab), changes reach plugins.
         e.onTextEdited = { [weak self] range, text in self?.textEdited(range, text) }
         return e
@@ -167,19 +169,28 @@ final class Document {
 
     func notifyChange() { onChange?(self) }
 
+    /// New lines get this break from now on. Neither the text nor `isDirty` changes.
+    func chooseLineEnding(_ ending: LineEnding) {
+        lineEnding = ending
+        lineEndingChosen = true
+    }
+
+    /// Another tab takes over the choice of this one.
+    func copyLineEnding(from other: Document) { (lineEnding, lineEndingChosen) = (other.lineEnding, other.lineEndingChosen) }
+
     struct VanishedFile {
         let version: FileFingerprint
         fileprivate let hadEdits: Bool
         fileprivate let state: SavedState
     }
 
-    /// What ⌘S would write: the text and the choices of the status bar.
+    /// What ⌘S would write: the text and its encoding.
     fileprivate struct SavedState: Equatable {
-        var contentVersion: Int, encoding: TextEncoding, hasBOM: Bool, lineEnding: LineEnding, mixedLineEndings: Bool
+        var contentVersion: Int, encoding: TextEncoding, hasBOM: Bool
     }
 
     private var savedState: SavedState {
-        SavedState(contentVersion: contentVersion, encoding: encoding, hasBOM: hasBOM, lineEnding: lineEnding, mixedLineEndings: mixedLineEndings)
+        SavedState(contentVersion: contentVersion, encoding: encoding, hasBOM: hasBOM)
     }
 
     /// The file was deleted or moved away: only the tab has the text now.
@@ -210,6 +221,7 @@ final class Document {
     /// The tab leaves the screen with its window or alone. Selection and scroll are kept as after a restart: the editor may
     /// get another size, or another text from the disk, before it is shown again.
     func keepViewState() {
+        if wasShown { restoredSelectionCountsLF = false }
         (restoredSelection, restoredScrollY, restoredTop) = (selection, scrollY, top)
         wasShown = false
     }
@@ -231,9 +243,28 @@ final class Document {
         needsIndentDetection = true
         encoding = decoded.encoding
         hasBOM = decoded.hasBOM
-        lineEnding = decoded.lineEnding
-        mixedLineEndings = decoded.mixedLineEndings
+        if !lineEndingChosen { lineEnding = decoded.lineEnding }
+        if restoredSelectionCountsLF {
+            restoredSelectionCountsLF = false
+            let moved = TextCodec.selection([restoredSelection.location, restoredSelection.length], fromLFTo: decoded.text)
+            restoredSelection = NSRange(location: moved[0], length: moved[1])
+        }
         text = decoded.text
         editor?.refreshIndent()
+    }
+}
+
+/// Undo and redo change the text at old offsets, so unfinished input is accepted first (`finishComposition`).
+final class EditorUndoManager: UndoManager {
+    weak var textView: ZTextView?
+
+    override func undo() {
+        textView?.finishComposition()
+        super.undo()
+    }
+
+    override func redo() {
+        textView?.finishComposition()
+        super.redo()
     }
 }
