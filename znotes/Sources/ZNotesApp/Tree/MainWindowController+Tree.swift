@@ -147,6 +147,13 @@ extension MainWindowController {
                                       "One of the names contains a control character, such as a line break. Rename that file or folder.")
             Alerts.presentSheet(id: "treePathsRejected", alert, for: window)
         }
+        tree.onSort = { [weak self] in self?.app.setTreeSort($0) }
+        tree.onToggleColumn = { [weak self] in self?.app.toggleTreeColumn($0) }
+        tree.onFavorite = { [weak self] paths, add in
+            self?.app.changeFavorites { favorites in paths.forEach { add ? favorites.add($0) : favorites.remove($0) } }
+        }
+        tree.isFavorite = { [weak self] in self?.app.favorites.contains($0) ?? false }
+        tree.setFavorites(app.favorites.paths)
         tree.view.frame = treeSplit.panel.bounds
         treeSplit.panel.addSubview(tree.view)
         folderTree = tree
@@ -159,7 +166,8 @@ extension MainWindowController {
     /// Settings, or the active tab.
     func refreshTree() {
         guard let tree = folderTree else { return }
-        tree.apply(showsHidden: app.settings.showHiddenFiles, pageSize: app.settings.treePageSize)
+        tree.apply(showsHidden: app.settings.showHiddenFiles, pageSize: app.settings.treePageSize,
+                   sort: app.settings.treeSort, columns: app.settings.treeColumns)
         tree.view.showCurrent.isEnabled = activeDocument?.fileURL != nil
     }
 
@@ -180,6 +188,9 @@ extension MainWindowController {
                                 "width": Double(treeSplit.isPanelShown ? treeSplit.panel.frame.width : 0), "focus": focusInTree]
         guard let tree = folderTree else { return d }
         d["read"] = tree.monitor.readPaths
+        d["sort"] = tree.model.sort.rawValue
+        d["columns"] = tree.shownColumns.map(\.rawValue)
+        d["favorites"] = tree.view.favorites.items.map { ["path": $0.path, "title": $0.title, "available": $0.isAvailable] as [String: Any] }
         d["watched"] = tree.monitor.watchedPaths.sorted()
         d["expanded"] = tree.model.expanded
         d["selected"] = tree.outline.selectedRowIndexes.compactMap { tree.node(at: $0)?.key.replacingOccurrences(of: "\0", with: "#") }

@@ -15,7 +15,8 @@ import ZNotesPlugins
 /// Folder tree: `tree-toggle`, `tree-wait` (path: a row; name: its state `open`, `unsaved` or `closed`; text `gone`: no such row), `tree-expand` and `tree-collapse` (path),
 ///   `tree-select` (paths; confirm: drawn as in an active window), `tree-open` (path; as a double click), `tree-page` (path: folder; name: `folders` or `files`; index: from 0),
 ///   `tree-current` (its button), `tree-drag` (name: `editor`, `tabs` or `terminal`: the selected rows are dropped there), `tree-size` (size),
-///   `window-width` (size). The state of the tree is in the dump.
+///   `window-width` (size), `tree-sort` (name: `name`, `created`, `modified`, `size`), `tree-column` (name: the column to turn
+///   on or off), `tree-favorite` (path). The state of the tree is in the dump.
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
 ///   `tab-language` (name: a language of the text, as chosen in the status bar; none: by extension),
 ///   `window-grow` (size: points added to the height of the window),
@@ -265,6 +266,15 @@ enum TestHooks {
             next(0.05)
         case "tree-page":
             wc.folderTree?.turn(step.path ?? "/", step.name == "folders" ? .folders : .files, to: step.index ?? 0)
+            next(0.05)
+        case "tree-sort":
+            if let sort = step.name.flatMap(TreeSort.init) { app.setTreeSort(sort) }
+            next(0.05)
+        case "tree-column":
+            if let column = step.name.flatMap(TreeColumn.init) { app.toggleTreeColumn(column) }
+            next(0.05)
+        case "tree-favorite":
+            if let path = step.path { app.changeFavorites { $0.add(path) } }
             next(0.05)
         case "tree-current":
             wc.folderTree?.view.showCurrent.performClick(nil)

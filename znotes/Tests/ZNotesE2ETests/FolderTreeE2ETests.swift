@@ -60,6 +60,19 @@ final class FolderTreeE2ETests: LanguageE2ECase {
         XCTAssertEqual(tree["selected"] as? [String], [], "where it was, not at the file")
     }
 
+    /// AC-17, AC-20: the columns, the order and the favorite folders after a restart, in every window.
+    func testViewAndFavoritesSurviveARestart() throws {
+        let a = try folder("a"), x = try file("x.txt")
+        try run([step("open", ["path": x]), step("tree-toggle"), step("tree-size", ["size": 500]), step("tree-wait", ["path": x]),
+                 step("tree-column", ["name": "modified"]), step("tree-column", ["name": "size"]), step("tree-sort", ["name": "size"]),
+                 step("tree-favorite", ["path": a]), step("wait", ["ms": 300])])
+        try run([step("tree-wait", ["path": x]), dumpStep("after.json")])
+        let tree = try part("tree", "after.json")
+        XCTAssertEqual(tree["columns"] as? [String], ["modified", "size"])
+        XCTAssertEqual(tree["sort"] as? String, "size")
+        XCTAssertEqual((tree["favorites"] as? [[String: Any]])?.compactMap { $0["path"] as? String }, [a])
+    }
+
     /// Sessions of older versions, and a damaged part about the tree.
     func testSessionWithoutTheTreeAndWithADamagedOne() throws {
         let a = try file("a.txt", "saved")

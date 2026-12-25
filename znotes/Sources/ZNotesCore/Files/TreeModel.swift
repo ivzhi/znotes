@@ -1,5 +1,14 @@
 import Foundation
 
+/// The order of files in the tree. Folders are always by name.
+public enum TreeSort: String, Codable, Sendable, CaseIterable {
+    /// Newest or biggest first for all but the name.
+    case name, created, modified, size
+}
+
+/// What may be shown next to a name, from left to right.
+public enum TreeColumn: String, Codable, Sendable, CaseIterable { case created, modified, size }
+
 /// The tree of folders without its views: what is expanded, in which order rows go and what is on the page. The disk is
 /// read by others (`FolderMonitor`) and comes here as listings. Used on the main thread only.
 ///
@@ -40,6 +49,18 @@ public final class TreeModel {
     }
 
     public static let pageSizes = 10...100
+
+    public var sort: TreeSort = .name {
+        didSet {
+            guard oldValue != sort else { return }
+            arranged = [:]
+            // The first page is the one with the newest or the biggest.
+            for folder in pages.keys { pages[folder]?.files = 0 }
+        }
+    }
+    public var columns: Set<TreeColumn> = []
+    /// Dates or sizes are on the screen or in the order.
+    public var usesStats: Bool { sort != .name || !columns.isEmpty }
 
     public var showsHidden: Bool { didSet { if oldValue != showsHidden { arranged = [:] } } }
     public var pageSize: Int {
@@ -100,7 +121,7 @@ public final class TreeModel {
         let path = listing.path, wasSlow = slow.remove(path) != nil
         let old = listings.updateValue(listing, forKey: path)
         readSinceReveal.insert(path)
-        if let old, !wasSlow, old.looksLike(listing) {
+        if let old, !wasSlow, old.looksLike(listing, stats: usesStats) {
             // Dates and sizes may be other ones.
             arranged[path] = nil
             return false
@@ -108,6 +129,27 @@ public final class TreeModel {
         arranged[path] = nil
         if old == nil { goToExpandedFolder(in: listing) }
         return true
+    }
+
+    /// Dates and sizes of some files are other ones now. False: the folder is not known.
+    public func update(_ stats: [String: FileStat], in folder: String) -> Bool {
+        guard listings[folder] != nil, !stats.isEmpty else { return false }
+        listings[folder]?.update(stats)
+        arranged[folder] = nil
+        return true
+    }
+
+    /// Nothing the user sees is different, with the columns there are.
+    public func looksSame(_ a: Row, _ b: Row) -> Bool {
+        guard a.looksLike(b) else { return false }
+        guard case .entry(_, let x, _) = a, case .entry(_, let y, _) = b else { return true }
+        return columns.allSatisfy { column in
+            switch column {
+            case .created: x.created == y.created
+            case .modified: x.modified == y.modified
+            case .size: x.size == y.size
+            }
+        }
     }
 
     /// Pages are not in the session: after a restart, or with pages of another size, a big folder starts at the page
@@ -202,6 +244,20 @@ public final class TreeModel {
         return unsaved ? .unsaved : .open
     }
 
+    /// The listing is by name already: equal dates and sizes keep that order.
+    private func sorted(_ entries: [FileEntry]) -> [FileEntry] {
+        let value: (FileEntry) -> Double
+        switch sort {
+        case .name: return entries
+        case .created: value = { $0.created ?? -.infinity }
+        case .modified: value = { $0.modified ?? -.infinity }
+        case .size: value = { Double($0.size) }
+        }
+        // Numbers and places are sorted, not the entries with their strings.
+        let keys = entries.enumerated().map { (value($0.element), $0.offset) }
+        return keys.sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 < $1.1 }.map { entries[$0.1] }
+    }
+
     /// Without the hidden ones, the open files first.
     private func arrange(_ folder: String, _ listing: DirectoryListing) -> (folders: [FileEntry], files: [FileEntry]) {
         if let done = arranged[folder] { return done }
@@ -213,7 +269,7 @@ public final class TreeModel {
         for e in listing.files {
             if isOpen(e) { first.append(e) } else if isShown(e) { rest.append(e) }
         }
-        let result = (folders: listing.folders.filter(isShown), files: first + rest)
+        let result = (folders: listing.folders.filter(isShown), files: sorted(first) + sorted(rest))
         arranged[folder] = result
         return result
     }

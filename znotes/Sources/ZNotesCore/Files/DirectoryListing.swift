@@ -32,9 +32,27 @@ public struct FileEntry: Equatable, Sendable {
 
     public var isLink: Bool { linkTarget != nil }
 
+    /// What the columns of the tree show and what files are sorted by.
+    public var stat: FileStat {
+        get { FileStat(created: created, modified: modified, size: size) }
+        set { (created, modified, size) = (newValue.created, newValue.modified, newValue.size) }
+    }
+
     /// Everything the tree shows without the columns of dates and size.
     func looksLike(_ other: FileEntry) -> Bool {
         name == other.name && kind == other.kind && linkTarget == other.linkTarget && linkedPath == other.linkedPath && isHidden == other.isHidden
+    }
+}
+
+public struct FileStat: Equatable, Sendable {
+    public var created: Double?
+    public var modified: Double?
+    public var size: Int64
+
+    public init(created: Double?, modified: Double?, size: Int64) {
+        self.created = created
+        self.modified = modified
+        self.size = size
     }
 }
 
@@ -51,9 +69,9 @@ public struct DirectoryListing: Sendable {
     /// As asked for; `realPath` has no links in it.
     public let path: String
     public let realPath: String
-    public let folders: [FileEntry]
+    public private(set) var folders: [FileEntry]
     /// Files and `other`.
-    public let files: [FileEntry]
+    public private(set) var files: [FileEntry]
     public let failure: Failure?
 
     public init(path: String, realPath: String? = nil, entries: [FileEntry] = [], failure: Failure? = nil) {
@@ -74,9 +92,33 @@ public struct DirectoryListing: Sendable {
         }
     }
 
-    func looksLike(_ other: DirectoryListing) -> Bool {
-        failure == other.failure && realPath == other.realPath
-            && folders.elementsEqual(other.folders) { $0.looksLike($1) } && files.elementsEqual(other.files) { $0.looksLike($1) }
+    /// `stats`: dates and sizes are on the screen or in the order.
+    func looksLike(_ other: DirectoryListing, stats: Bool) -> Bool {
+        func same(_ a: FileEntry, _ b: FileEntry) -> Bool { a.looksLike(b) && (!stats || a.stat == b.stat) }
+        return failure == other.failure && realPath == other.realPath
+            && folders.elementsEqual(other.folders, by: same) && files.elementsEqual(other.files, by: same)
+    }
+
+    /// New dates and sizes by names; the names stay.
+    mutating func update(_ stats: [String: FileStat]) {
+        for i in folders.indices { if let new = stats[folders[i].name] { folders[i].stat = new } }
+        for i in files.indices { if let new = stats[files[i].name] { files[i].stat = new } }
+    }
+
+    /// Asks the disk again about these entries of `folder`: those with another date or size now. A folder is not told
+    /// that a file inside it has grown. Asks the disk: never on the main thread.
+    public static func changedStats(of entries: [FileEntry], in folder: String) -> [String: FileStat] {
+        guard let dir = opendir(folder) else { return [:] }
+        defer { closedir(dir) }
+        let real = FilePath.real(folder) ?? folder
+        let mounts = Mounts()
+        var changed: [String: FileStat] = [:]
+        for old in entries {
+            let new = entry(old.name, type: Int32(DT_UNKNOWN), in: dir, realFolder: real, mounts)
+            // Without an answer the entry has no date: the old one is better than nothing.
+            if new.modified != nil, new.stat != old.stat { changed[old.name] = new.stat }
+        }
+        return changed
     }
 
     /// Reads the folder itself, nothing inside its folders.

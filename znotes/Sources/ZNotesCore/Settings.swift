@@ -13,6 +13,7 @@ public enum AppPaths {
     public static var sessionDirectory: URL { supportDirectory.appendingPathComponent("session", isDirectory: true) }
     public static var settingsFile: URL { supportDirectory.appendingPathComponent("settings.json") }
     public static var recentFile: URL { supportDirectory.appendingPathComponent("recent.json") }
+    public static var favoritesFile: URL { supportDirectory.appendingPathComponent("favorites.json") }
 }
 
 /// User settings stored as hand-editable JSON. Unknown or missing keys fall back to defaults.
@@ -47,6 +48,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var showHiddenFiles = false
     /// Files (and folders) of one folder on a page of the folder tree.
     public var treePageSize = 100
+    /// The order of files in the folder tree.
+    public var treeSort: TreeSort = .name
+    /// Columns of the folder tree next to the name.
+    public var treeColumns: [TreeColumn] = []
     public var wrapLines = true
     public var showLineNumbers = true
     public var highlightCurrentLine = true
@@ -89,6 +94,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar
         showHiddenFiles = (try? c.decodeIfPresent(Bool.self, forKey: .showHiddenFiles)) ?? d.showHiddenFiles
         treePageSize = Self.pageSize((try? c.decodeIfPresent(Double.self, forKey: .treePageSize)) ?? Double(d.treePageSize))
+        treeSort = (try? c.decodeIfPresent(TreeSort.self, forKey: .treeSort)) ?? d.treeSort
+        // A word znotes does not know costs only itself.
+        let columns = (try? c.decodeIfPresent([String].self, forKey: .treeColumns)) ?? []
+        treeColumns = TreeColumn.allCases.filter { columns.contains($0.rawValue) }
         wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? d.wrapLines
         showLineNumbers = (try? c.decodeIfPresent(Bool.self, forKey: .showLineNumbers)) ?? d.showLineNumbers
         highlightCurrentLine = (try? c.decodeIfPresent(Bool.self, forKey: .highlightCurrentLine)) ?? d.highlightCurrentLine

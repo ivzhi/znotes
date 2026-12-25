@@ -365,6 +365,360 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertLessThan(took, 2, "1 s in a release build, checked by the E2E test")
     }
 
+    // MARK: Sorting, columns, favorites
+
+    private func fileNames() -> [String] { rows().filter { !$0.contains(" ") } }
+    private func cells(_ path: String) -> [String] {
+        guard let i = row(path), let v = outline.view(atColumn: 0, row: i, makeIfNecessary: true) as? TreeEntryView else { return [] }
+        return v.values.map(\.stringValue)
+    }
+    /// The items of the view menu: the sort orders first, then the columns.
+    private func choose(sort: TreeSort) {
+        let menu = tree.makeViewMenu()
+        menu.performActionForItem(at: menu.items.firstIndex { $0.representedObject as? String == sort.rawValue }!)
+    }
+    private func choose(column: TreeColumn) {
+        let menu = tree.makeViewMenu()
+        menu.performActionForItem(at: menu.items.lastIndex { $0.representedObject as? String == column.rawValue }!)
+    }
+    private var openTitle: String { L("Открыть", "Open") }
+    private var copyTitle: String { L("Скопировать путь", "Copy Path") }
+    private var addTitle: String { L("Добавить в избранное", "Add to Favorites") }
+    private var removeTitle: String { L("Убрать из избранного", "Remove from Favorites") }
+    private func panelWidth(_ width: CGFloat) {
+        wc.treeSplit.setPosition(width, ofDividerAt: 0)
+        wc.rootView.layoutSubtreeIfNeeded()
+    }
+    private func setDate(_ path: String, _ seconds: Double) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: path)
+    }
+
+    /// AC-16, FR-28: one menu, applied at once, in every window.
+    func testSortMenu() throws {
+        let a = try file("a", "1"), b = try file("b", "123"), c = try file("c", "12")
+        try folder("z")
+        try folder("y")
+        try setDate(a, 3000)
+        try setDate(b, 1000)
+        try setDate(c, 2000)
+        showRoot()
+        let second = window()
+        second.toggleTree(nil)
+        second.folderTree!.reveal(root, expandsLast: true)
+        XCTAssertEqual(tree.view.viewOptions.toolTip, L("Вид дерева", "Tree View Options"))
+        choose(sort: .size)
+        XCTAssertEqual(rows(), ["y", "z", "b", "c", "a"])
+        XCTAssertEqual(AppSettings.load().treeSort, .size)
+        XCTAssertEqual(second.folderTree!.model.sort, .size)
+        XCTAssertEqual(tree.makeViewMenu().items.filter { $0.state == .on }.map(\.title), [TreeViewOptions.title(.size)])
+        choose(sort: .modified)
+        XCTAssertEqual(rows(), ["y", "z", "a", "c", "b"])
+        choose(sort: .name)
+        XCTAssertEqual(rows(), ["y", "z", "a", "b", "c"])
+    }
+
+    /// AC-17, FR-27: the columns and the order are there after a restart.
+    func testColumnsComeBack() throws {
+        let a = try file("a.txt", "12345")
+        try setDate(a, 86_400 * 40)
+        showRoot()
+        panelWidth(500)
+        choose(column: .modified)
+        choose(column: .size)
+        choose(sort: .modified)
+        XCTAssertEqual(tree.shownColumns, [.modified, .size])
+        XCTAssertEqual(tree.view.header.labels.map(\.stringValue), [TreeColumns.title(.modified), TreeColumns.title(.size)])
+        wc.rootView.layoutSubtreeIfNeeded()
+        XCTAssertEqual(tree.view.scrollView.frame.minY, tree.view.header.frame.maxY, "the titles are above the rows, not under them")
+        XCTAssertEqual(tree.view.header.frame.height, TreeColumnsHeader.height)
+        // The same after the width alone has changed what fits.
+        panelWidth(140)
+        XCTAssertEqual(tree.view.scrollView.frame.minY, TreePanelView.headerHeight)
+        panelWidth(500)
+        XCTAssertEqual(tree.view.scrollView.frame.minY, tree.view.header.frame.maxY)
+        XCTAssertEqual(cells(a), [TreeColumns.dateText(Date(timeIntervalSince1970: 86_400 * 40)), TreeColumns.sizeText(5)])
+        XCTAssertEqual(AppSettings.load().treeColumns, [.modified, .size])
+        app.reloadSettings()
+        let restarted = AppSettings.load()
+        XCTAssertEqual(restarted.treeColumns, [.modified, .size])
+        XCTAssertEqual(restarted.treeSort, .modified)
+        choose(column: .modified)
+        choose(column: .size)
+        XCTAssertEqual(tree.shownColumns, [])
+        XCTAssertTrue(tree.view.header.isHidden)
+        XCTAssertEqual(cells(a), [])
+    }
+
+    /// FR-29: the right columns go first, the name keeps 100 points and is cut in the middle.
+    func testColumnsInANarrowPanel() throws {
+        let name = "a very long name of a file that cannot fit anywhere.txt"
+        let path = try file(name)
+        showRoot()
+        TreeColumn.allCases.forEach { choose(column: $0) }
+        var seen: [[TreeColumn]] = []
+        for width in stride(from: CGFloat(700), through: 140, by: -20) {
+            panelWidth(width)
+            if seen.last != tree.shownColumns { seen.append(tree.shownColumns) }
+            let v = try XCTUnwrap(outline.view(atColumn: 0, row: row(path)!, makeIfNecessary: true) as? TreeEntryView)
+            v.layoutSubtreeIfNeeded()
+            if !tree.shownColumns.isEmpty { XCTAssertGreaterThanOrEqual(v.label.frame.width, TreeColumns.minNameWidth - 1, "\(width)") }
+            XCTAssertEqual(v.label.lineBreakMode, .byTruncatingMiddle)
+            XCTAssertTrue(v.toolTip!.hasPrefix(name))
+        }
+        XCTAssertEqual(seen, [[.created, .modified, .size], [.created, .modified], [.created], []])
+    }
+
+    /// A file grows in another program: the size and the order follow in 2 s.
+    func testGrowingFileIsSeen() throws {
+        let a = try file("a", "1"), b = try file("b", "123")
+        showRoot()
+        tree.isActive = { true }
+        panelWidth(500)
+        choose(column: .size)
+        choose(sort: .size)
+        XCTAssertEqual(rows(), ["b", "a"])
+        XCTAssertEqual(cells(a), [TreeColumns.sizeText(1)])
+        pause(0.5)
+        let reads = tree.monitor.readPaths.filter { $0 == root }.count
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: a))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("456789".utf8))
+        try handle.close()
+        waitUntil("the new size and order", 2) { rows() == ["a", "b"] && cells(a) == [TreeColumns.sizeText(7)] }
+        XCTAssertEqual(tree.monitor.readPaths.filter { $0 == root }.count, reads, "the folder itself did not change")
+        XCTAssertEqual(cells(b), [TreeColumns.sizeText(3)])
+    }
+
+    /// Not the active application: nothing is asked.
+    func testSizesAreNotCheckedInTheBackground() throws {
+        let a = try file("a", "1")
+        showRoot()
+        tree.isActive = { false }
+        choose(sort: .size)
+        pause(0.3)
+        try FileHandle(forWritingTo: URL(fileURLWithPath: a)).write(contentsOf: Data("12345".utf8))
+        pause(2)
+        XCTAssertEqual(tree.model.listing(of: root)?.files.first?.size, 1)
+    }
+
+    func testBigFolderSortedBySizeDoesNotStopTheWindow() throws {
+        try folder("big")
+        for i in 0..<10_000 { XCTAssertTrue(FileManager.default.createFile(atPath: root + "/big/file \(i)", contents: nil)) }
+        showRoot()
+        tree.isActive = { true }
+        panelWidth(500)
+        choose(sort: .size)
+        let item = outline.item(atRow: row(root + "/big")!)
+        outline.expandItem(item)
+        waitUntil("the first page") { rows(root + "/big").count == 101 }
+        let grown = root + "/big/file 9000"
+        var longest = 0.0, last = Date()
+        let timer = Timer(timeInterval: 0.002, repeats: true) { _ in
+            longest = max(longest, Date().timeIntervalSince(last))
+            last = Date()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        try Data("grown".utf8).write(to: URL(fileURLWithPath: grown))
+        waitUntil("first in the order", 3) { rows(root + "/big").first == "file 9000" }
+        pause(1.8)
+        timer.invalidate()
+        XCTAssertLessThan(longest, 0.1)
+    }
+
+    /// AC-20, FR-34 – FR-36.
+    func testFavorites() throws {
+        let sub = try folder("one/two"), a = try file("a.txt")
+        showRoot()
+        XCTAssertTrue(tree.view.favorites.isHidden, "an empty list takes no room")
+        let top = tree.view.scrollView.frame.minY
+        func menuTitles() -> [String] {
+            let menu = outline.menu!
+            menu.update()
+            return menu.items.filter { !$0.isHidden }.map(\.title)
+        }
+        select(a)
+        XCTAssertEqual(menuTitles(), [openTitle, copyTitle])
+        select(root + "/one")
+        XCTAssertEqual(menuTitles(), [openTitle, copyTitle, addTitle])
+        let second = window()
+        second.toggleTree(nil)
+        outline.menu!.performActionForItem(at: outline.menu!.items.firstIndex { $0.title == addTitle }!)
+        XCTAssertEqual(menuTitles(), [openTitle, copyTitle, removeTitle])
+        wc.rootView.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(tree.view.scrollView.frame.minY, top)
+        XCTAssertEqual(second.folderTree!.view.favorites.items.map(\.path), [root + "/one"])
+        XCTAssertEqual(Favorites.load().paths, [root + "/one"])
+
+        tree.reveal(sub, expandsLast: true)
+        waitUntil("expanded") { !tree.model.isRevealing }
+        outline.collapseItem(outline.item(atRow: row(root + "/one")!))
+        tree.view.favorites.open(row: 0)
+        waitUntil("gone to") { selected == [root + "/one"] && row(sub) != nil }
+
+        let menu = NSMenu()
+        tree.view.favorites.fill(menu, row: 0)
+        XCTAssertEqual(menu.items.map(\.title), [removeTitle, copyTitle])
+        menu.performActionForItem(at: 0)
+        XCTAssertEqual(Favorites.load().paths, [])
+        XCTAssertTrue(tree.view.favorites.isHidden)
+        XCTAssertTrue(second.folderTree!.view.favorites.isHidden)
+    }
+
+    /// FR-36, FR-37.
+    func testLongListOfFavoritesAndSameNames() throws {
+        for i in 0..<40 { try folder("p\(i)/same") }
+        showRoot()
+        app.changeFavorites { favorites in (0..<40).forEach { favorites.add(root + "/p\($0)/same") } }
+        wc.rootView.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(tree.view.favorites.frame.height, tree.view.bounds.height * 0.4)
+        XCTAssertGreaterThan(tree.view.scrollView.frame.height, tree.view.bounds.height * 0.5)
+        XCTAssertEqual(tree.view.favorites.items[3].title, "same")
+        XCTAssertEqual(tree.view.favorites.items[3].detail, "p3")
+        XCTAssertEqual(FavoritesView.items(["/a/x", "/b/y"]).map(\.detail), ["", ""])
+    }
+
+    /// AC-21, FR-37: a folder that goes away is pale and works again when it is back.
+    func testUnavailableFavorite() throws {
+        let disk = try folder("disk/projects")
+        showRoot()
+        app.changeFavorites { $0.add(disk) }
+        try FileManager.default.moveItem(atPath: root + "/disk", toPath: root + "/away")
+        waitUntil("pale", 4) { tree.view.favorites.items.first?.isAvailable == false }
+        tree.view.favorites.open(row: 0)
+        XCTAssertFalse(tree.model.isRevealing)
+        try FileManager.default.moveItem(atPath: root + "/away", toPath: root + "/disk")
+        waitUntil("back", 4) { tree.view.favorites.items.first?.isAvailable == true }
+        tree.view.favorites.open(row: 0)
+        waitUntil("gone to") { selected == [disk] }
+    }
+
+    func testDiskThatDoesNotAnswerIsAskedOnce() {
+        let release = DispatchSemaphore(value: 0), count = NSLock()
+        nonisolated(unsafe) var asked = 0
+        let availability = FolderAvailability { _ in
+            count.lock()
+            asked += 1
+            count.unlock()
+            release.wait()
+            return true
+        }
+        availability.check(["/dead"])
+        XCTAssertTrue(availability.isAvailable("/dead"))
+        pause(1.1)
+        availability.check(["/dead"])
+        availability.check(["/dead"])
+        XCTAssertFalse(availability.isAvailable("/dead"))
+        XCTAssertEqual(asked, 1)
+        release.signal()
+        waitUntil("an answer") { availability.isAvailable("/dead") }
+    }
+
+    /// Collapsing a folder with expanded ones inside: they come back with it, also when the tree goes there by itself.
+    func testExpandedFoldersInsideACollapsedOne() throws {
+        let beside = try file("beside")
+        try folder("one/two")
+        let x = try file("one/two/x.txt")
+        showRoot()
+        for path in [root + "/one", root + "/one/two"] {
+            outline.expandItem(outline.item(atRow: row(path)!))
+            waitUntil(path) { tree.model.listing(of: path) != nil }
+        }
+        waitUntil("x") { row(x) != nil }
+        for byTree in [false, true] {
+            outline.collapseItem(outline.item(atRow: row(root + "/one")!))
+            XCTAssertNil(row(x))
+            XCTAssertTrue(tree.model.isExpanded(root + "/one/two"), "remembered")
+            try file("one/two/new \(byTree)")
+            if byTree {
+                tree.reveal(root + "/one", expandsLast: true)
+            } else {
+                outline.expandItem(outline.item(atRow: row(root + "/one")!))
+            }
+            waitUntil("back, with what has changed") { row(x) != nil && row(root + "/one/two/new \(byTree)") != nil }
+        }
+        XCTAssertNotNil(row(beside))
+    }
+
+    private func append(_ text: String, to path: String) throws {
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: path))
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+    }
+
+    /// The size changed while its column was off, and the order did not: the column shows it as it is now.
+    func testColumnTurnedOnShowsWhatIsKnownNow() throws {
+        for byStats in [TreeSort.name, .size] {
+            let a = try file("a", "1")
+            try file("b", "123456789")
+            showRoot()
+            tree.isActive = { true }
+            panelWidth(500)
+            // Something makes the dates and sizes be checked.
+            choose(column: .created)
+            if byStats == .size { choose(sort: .size) }
+            XCTAssertEqual(cells(a).count, 1)
+            try append("2345", to: a)
+            waitUntil("checked", 4) { tree.model.listing(of: root)?.files.first { $0.name == "a" }?.size == 5 }
+            choose(column: .size)
+            XCTAssertEqual(cells(a).last, TreeColumns.sizeText(5), "\(byStats)")
+            choose(column: .size)
+            choose(column: .created)
+            choose(sort: .name)
+        }
+    }
+
+    /// The same when the column had no room and gets it.
+    func testColumnThatGetsRoomShowsWhatIsKnownNow() throws {
+        let a = try file("a", "1")
+        showRoot()
+        tree.isActive = { true }
+        panelWidth(140)
+        choose(sort: .size)
+        choose(column: .size)
+        XCTAssertEqual(tree.shownColumns, [])
+        XCTAssertEqual(cells(a), [])
+        try append("2345", to: a)
+        waitUntil("checked", 4) { tree.model.listing(of: root)?.files.first { $0.name == "a" }?.size == 5 }
+        panelWidth(500)
+        XCTAssertEqual(cells(a), [TreeColumns.sizeText(5)])
+    }
+
+    /// FR-16: a file that moves to another place in the order does not take the scroll position with it.
+    func testScrollStaysWhenRowsAtTheTopMove() throws {
+        for i in 0..<90 { try setDate(try file(String(format: "f%02d", i)), Double(100_000 - i)) }
+        showRoot()
+        tree.isActive = { true }
+        choose(sort: .modified)
+        let clip = tree.view.scrollView.contentView
+        func top() -> String { tree.node(at: outline.row(at: NSPoint(x: 1, y: clip.bounds.minY + 1)))?.key ?? "" }
+        func scroll(to path: String) {
+            clip.scroll(to: NSPoint(x: 0, y: outline.rect(ofRow: row(path)!).minY))
+            tree.view.scrollView.reflectScrolledClipView(clip)
+            XCTAssertEqual(top(), path)
+        }
+
+        // The row at the top moves away: the ones under it stay where they are.
+        scroll(to: root + "/f45")
+        var y = clip.bounds.minY, before = row(root + "/f45")!
+        try setDate(root + "/f45", 200_000)
+        waitUntil("moved", 4) { row(root + "/f45")! < before }
+        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+        // The one that was above comes into the place the moved one has left.
+        XCTAssertEqual(top(), root + "/f44")
+        XCTAssertEqual(row(root + "/f46"), before + 1)
+
+        // Every row on the screen has changed: the offset stays.
+        scroll(to: root + "/f60")
+        y = clip.bounds.minY
+        before = row(root + "/f60")!
+        let visible = outline.rows(in: outline.visibleRect)
+        let paths = (visible.location..<NSMaxRange(visible)).compactMap { tree.node(at: $0)?.entry?.path }
+        for (i, path) in paths.enumerated() { try setDate(path, Double(300_000 - i)) }
+        waitUntil("moved", 4) { paths.allSatisfy { row($0)! < before } }
+        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+    }
+
     // MARK: Opening and marks
 
     /// The end of a long name is on the screen: the name gets shorter in the middle.

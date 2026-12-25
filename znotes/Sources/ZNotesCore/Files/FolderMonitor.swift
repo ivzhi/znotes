@@ -11,6 +11,10 @@ public final class FolderMonitor {
 
     public var onListing: ((DirectoryListing) -> Void)?
     public var onSlow: ((String) -> Void)?
+    /// Dates and sizes found by `check`.
+    public var onStats: ((String, [String: FileStat]) -> Void)?
+    /// A folder on a disk that does not answer is not asked again while the first question waits.
+    private var checking = Set<String>()
     /// Folders read so far, for tests.
     public private(set) var readPaths: [String] = []
     public var watchedPaths: Set<String> { watches.paths.intersection(shown) }
@@ -72,6 +76,19 @@ public final class FolderMonitor {
         stale = Set(shown.dropFirst())
         unwatchable = []
         start(root)
+    }
+
+    /// Asks about dates and sizes of some entries of a shown folder.
+    public func check(_ folder: String, _ entries: [FileEntry]) {
+        guard known.contains(folder), !entries.isEmpty, checking.insert(folder).inserted else { return }
+        queue.async { [weak self] in
+            let changed = DirectoryListing.changedStats(of: entries, in: folder)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.checking.remove(folder)
+                if !changed.isEmpty, self.known.contains(folder) { self.onStats?(folder, changed) }
+            }
+        }
     }
 
     /// Reads one shown folder again.

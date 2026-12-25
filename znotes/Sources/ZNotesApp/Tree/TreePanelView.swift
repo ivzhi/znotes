@@ -6,6 +6,10 @@ final class TreePanelView: NSView {
     static let headerHeight: CGFloat = 26
     let title = NSTextField(labelWithString: L("Файлы", "Files", note: "title of the panel with the folder tree"))
     let showCurrent = NSButton()
+    let viewOptions = NSButton()
+    let favorites = FavoritesView()
+    let header = TreeColumnsHeader()
+    var onLayout: (() -> Void)?
     let scrollView = NSScrollView()
 
     init(outline: NSOutlineView) {
@@ -21,11 +25,22 @@ final class TreePanelView: NSView {
         showCurrent.refusesFirstResponder = true
         showCurrent.toolTip = name
         showCurrent.setAccessibilityLabel(name)
+        let options = L("Вид дерева", "Tree View Options", note: "button over the folder tree: a menu with the sort order and the columns")
+        viewOptions.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: options)
+        viewOptions.imagePosition = .imageOnly
+        viewOptions.isBordered = false
+        viewOptions.refusesFirstResponder = true
+        viewOptions.toolTip = options
+        viewOptions.setAccessibilityLabel(options)
+        header.isHidden = true
+        favorites.isHidden = true
+        favorites.onResize = { [weak self] in self?.needsLayout = true }
+        header.onChange = { [weak self] in self?.needsLayout = true }
         scrollView.documentView = outline
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
-        [title, showCurrent, scrollView].forEach(addSubview)
+        [title, viewOptions, showCurrent, favorites, header, scrollView].forEach(addSubview)
         autoresizingMask = [.width, .height]
     }
 
@@ -38,14 +53,36 @@ final class TreePanelView: NSView {
         bounds.fill()
         NSColor.separatorColor.setFill()
         NSRect(x: 0, y: Self.headerHeight - 1, width: bounds.width, height: 1).fill()
+        if !favorites.isHidden { NSRect(x: 0, y: favorites.frame.maxY, width: bounds.width, height: 1).fill() }
     }
 
     override func layout() {
         super.layout()
+        place()
+        let hadHeader = !header.isHidden
+        onLayout?()
+        // The width decides which columns there are, and they decide about their titles: a request for another layout
+        // made from inside this one would be lost.
+        if hadHeader == header.isHidden { place() }
+    }
+
+    private func place() {
         let h = Self.headerHeight - 1, text = title.intrinsicContentSize.height
         showCurrent.frame = NSRect(x: bounds.width - 30, y: 0, width: 24, height: h)
-        title.frame = NSRect(x: 10, y: ((h - text) / 2).rounded(), width: max(0, bounds.width - 44), height: text)
-        scrollView.frame = NSRect(x: 0, y: Self.headerHeight, width: bounds.width, height: max(0, bounds.height - Self.headerHeight))
+        viewOptions.frame = NSRect(x: bounds.width - 56, y: 0, width: 24, height: h)
+        title.frame = NSRect(x: 10, y: ((h - text) / 2).rounded(), width: max(0, bounds.width - 70), height: text)
+        var y = Self.headerHeight
+        if !favorites.isHidden {
+            // A long list scrolls and leaves most of the panel to the tree.
+            let height = favorites.height(within: (max(0, bounds.height - y) * 0.4).rounded(.down))
+            favorites.frame = NSRect(x: 0, y: y, width: bounds.width, height: height)
+            y += height + 1
+        }
+        if !header.isHidden {
+            header.frame = NSRect(x: 0, y: y, width: bounds.width, height: TreeColumnsHeader.height)
+            y += TreeColumnsHeader.height
+        }
+        scrollView.frame = NSRect(x: 0, y: y, width: bounds.width, height: max(0, bounds.height - y))
         (scrollView.documentView as? NSOutlineView)?.sizeLastColumnToFit()
         needsDisplay = true
     }

@@ -77,6 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         settings = AppSettings.load()
         Theme.apply(settings.theme)
         recent = RecentFiles.load(limit: settings.recentFilesLimit)
+        favorites = Favorites.load()
         _ = lastFontSize
         openFiles.onChange = { [weak self] in
             guard let self else { return }
@@ -961,6 +962,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         plugins?.runtime.restoreTabState(doc.id, ts.plugins)
     }
 
+    // MARK: Favorite folders of the trees
+
+    private(set) var favorites = Favorites()
+
+    /// Adds, removes or renames; every tree shows the new list.
+    func changeFavorites(_ change: (inout Favorites) -> Void) {
+        var changed = favorites
+        change(&changed)
+        guard changed != favorites else { return }
+        favorites = changed
+        favorites.save()
+        windowControllers.forEach { $0.folderTree?.setFavorites(favorites.paths) }
+    }
+
     // MARK: Settings, recent, misc
 
     private func noteRecent(_ url: URL) {
@@ -1101,6 +1116,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let size = AppSettings.pageSize(n)
         guard size != settings.treePageSize else { return }
         updateTreeSetting("treePageSize", size) { $0.treePageSize = size }
+    }
+
+    func setTreeSort(_ sort: TreeSort) {
+        guard sort != settings.treeSort else { return }
+        updateTreeSetting("treeSort", sort.rawValue) { $0.treeSort = sort }
+    }
+
+    func toggleTreeColumn(_ column: TreeColumn) {
+        let columns = TreeColumn.allCases.filter { settings.treeColumns.contains($0) != ($0 == column) }
+        updateTreeSetting("treeColumns", columns.map(\.rawValue)) { $0.treeColumns = columns }
     }
 
     private func updateTreeSetting(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) {

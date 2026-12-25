@@ -28,6 +28,12 @@
         "note": "Answers the question “Which one to keep?”",
         "text": ""
       },
+      "@column:Size": {
+        "ru": "Размер",
+        "en": "Size",
+        "note": "column of the folder tree: size of a file",
+        "text": ""
+      },
       "@font:System": {
         "ru": "Системный",
         "en": "System",
@@ -36,6 +42,18 @@
       "@menu:Quit": {
         "ru": "Выход",
         "en": "Quit",
+        "text": ""
+      },
+      "@sort:Name": {
+        "ru": "По имени",
+        "en": "Name",
+        "note": "sort order of files in the folder tree",
+        "text": ""
+      },
+      "@sort:Size": {
+        "ru": "По размеру",
+        "en": "Size",
+        "note": "sort order of files in the folder tree",
         "text": ""
       },
       "@stop:Cancel": {
@@ -94,6 +112,11 @@
       "Add or Subtract": {
         "ru": "Прибавить или вычесть",
         "en": "Add or Subtract",
+        "text": ""
+      },
+      "Add to Favorites": {
+        "ru": "Добавить в избранное",
+        "en": "Add to Favorites",
         "text": ""
       },
       "All characters restored.": {
@@ -313,6 +336,11 @@
         "en": "Close the message",
         "text": ""
       },
+      "Columns": {
+        "ru": "Колонки",
+        "en": "Columns",
+        "text": ""
+      },
       "Commands:": {
         "ru": "Команды:",
         "en": "Commands:",
@@ -342,6 +370,12 @@
         },
         "text": ""
       },
+      "Created": {
+        "ru": "Создан",
+        "en": "Created",
+        "note": "column of the folder tree: date of creation of a file",
+        "text": ""
+      },
       "Cut": {
         "ru": "Вырезать",
         "en": "Cut",
@@ -365,6 +399,18 @@
       "Date Calculator…": {
         "ru": "Калькулятор дат…",
         "en": "Date Calculator…",
+        "text": ""
+      },
+      "Date Created": {
+        "ru": "По дате создания",
+        "en": "Date Created",
+        "note": "sort order of files in the folder tree",
+        "text": ""
+      },
+      "Date Modified": {
+        "ru": "По дате изменения",
+        "en": "Date Modified",
+        "note": "sort order of files in the folder tree",
         "text": ""
       },
       "Days": {
@@ -477,6 +523,11 @@
       "External Terminal": {
         "ru": "Внешний терминал",
         "en": "External Terminal",
+        "text": ""
+      },
+      "Favorite Folders": {
+        "ru": "Избранные папки",
+        "en": "Favorite Folders",
         "text": ""
       },
       "February": {
@@ -980,6 +1031,12 @@
         "en": "Mode",
         "text": ""
       },
+      "Modified": {
+        "ru": "Изменён",
+        "en": "Modified",
+        "note": "column of the folder tree: date of the last change of a file",
+        "text": ""
+      },
       "Monospaced Font": {
         "ru": "Моноширинный шрифт",
         "en": "Monospaced Font",
@@ -1375,6 +1432,11 @@
         },
         "text": ""
       },
+      "Remove from Favorites": {
+        "ru": "Убрать из избранного",
+        "en": "Remove from Favorites",
+        "text": ""
+      },
       "Remove…": {
         "ru": "Удалить…",
         "en": "Remove…",
@@ -1626,6 +1688,11 @@
       "Size": {
         "ru": "Размер",
         "en": "Size",
+        "text": ""
+      },
+      "Sort Files By": {
+        "ru": "Сортировать файлы",
+        "en": "Sort Files By",
         "text": ""
       },
       "Source: {0}": {
@@ -2053,6 +2120,12 @@
       "Transformations": {
         "ru": "Преобразования",
         "en": "Transformations",
+        "text": ""
+      },
+      "Tree View Options": {
+        "ru": "Вид дерева",
+        "en": "Tree View Options",
+        "note": "button over the folder tree: a menu with the sort order and the columns",
         "text": ""
       },
       "Typing": {
@@ -2493,6 +2566,12 @@
       "today": {
         "ru": "сегодня",
         "en": "today",
+        "text": ""
+      },
+      "unavailable": {
+        "ru": "недоступна",
+        "en": "unavailable",
+        "note": "a favorite folder that is not there now, e.g. its disk is not connected",
         "text": ""
       },
       "unexpected return code {0}": {
