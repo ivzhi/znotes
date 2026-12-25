@@ -29,7 +29,7 @@
 | `library` | да | имя файла `.dylib` в корне папки: `^[A-Za-z0-9._-]+\.dylib$`, не начинается с точки |
 | `description` | нет | как `name` |
 | `authors` | нет | список строк |
-| `permissions` | нет | описание для пользователя (хост их не проверяет): `editor.read`, `editor.write`, `ui`, `files.read`, `files.write`, `network`, `process`; неизвестные показываются как есть |
+| `permissions` | нет | описание для пользователя (хост их не проверяет): `editor.read`, `editor.write`, `ui`, `files.read`, `files.write`, `network`, `process`; неизвестные показываются как написаны в манифесте, в кавычках и с пометкой «неизвестное разрешение» |
 | `activation` | нет | `"global"` (по умолчанию), `"manual"`, `{"extensions": ["md"]}` |
 | `settings` | нет | `key`, `type` (`bool`, `int`, `double`, `string`), `default`, `title`. Ключи с `host.` заняты самим znotes ([api.md](api.md), «Настройки») |
 

@@ -1746,6 +1746,10 @@
         "ru": "неожиданный код возврата {0}",
         "text": "código de retorno inesperado: {0}"
       },
+      "unknown permission “{0}”": {
+        "ru": "неизвестное разрешение «{0}»",
+        "text": "permissão desconhecida “{0}”"
+      },
       "write files": {
         "ru": "изменять файлы",
         "text": "modificar arquivos"
