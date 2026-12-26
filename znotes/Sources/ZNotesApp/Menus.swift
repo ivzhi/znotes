@@ -61,6 +61,7 @@ import ZNotesCore
     @objc optional func toggleSyntaxHighlighting(_ sender: Any?)
     @objc optional func toggleIndentWithSpaces(_ sender: Any?)
     @objc optional func toggleJSONValidation(_ sender: Any?)
+    @objc optional func toggleAutoCompletion(_ sender: Any?)
     @objc optional func setTabWidth(_ sender: Any?)
     @objc optional func setTheme(_ sender: Any?)
     @objc optional func toggleTree(_ sender: Any?)
@@ -186,6 +187,7 @@ enum MenuBuilder {
         m.addItem(transformsMenu())
         m.addItem(jsonMenu())
         m.addItem(fixEncodingMenuItem())
+        completionItems().forEach(m.addItem)
         return m
     }
 

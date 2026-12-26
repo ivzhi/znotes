@@ -1,0 +1,13 @@
+import AppKit
+import ZNotesCore
+
+extension MenuBuilder {
+    static func completionItems() -> [NSMenuItem] {
+        let complete = NSMenuItem(title: L("Дополнить слово", "Complete Word"), action: #selector(NSTextView.complete(_:)),
+                                  keyEquivalent: "\u{1b}")
+        complete.keyEquivalentModifierMask = .option
+        let automatic = NSMenuItem(title: L("Дополнять при наборе", "Complete While Typing"),
+                                   action: #selector(ZNotesActions.toggleAutoCompletion(_:)), keyEquivalent: "")
+        return [complete, automatic]
+    }
+}

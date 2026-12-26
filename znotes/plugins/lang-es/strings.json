@@ -46,6 +46,10 @@
         "ru": "Отменить",
         "text": "Cancelar"
       },
+      "@undo:Completion": {
+        "ru": "Дополнение",
+        "text": "Autocompletado"
+      },
       "@undo:Indent": {
         "ru": "Отступ",
         "text": "Sangría"
@@ -277,6 +281,18 @@
       "Compact JSON": {
         "ru": "Сжать JSON",
         "text": "Compactar JSON"
+      },
+      "Complete While Typing": {
+        "ru": "Дополнять при наборе",
+        "text": "Autocompletar al escribir"
+      },
+      "Complete Word": {
+        "ru": "Дополнить слово",
+        "text": "Completar palabra"
+      },
+      "Completions": {
+        "ru": "Варианты дополнения",
+        "text": "Sugerencias"
       },
       "Convert Whole File to {0}": {
         "ru": "Привести весь файл к {0}",

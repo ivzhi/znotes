@@ -43,6 +43,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var continueLists = true
     /// Tabs with the language JSON are checked while the text is typed.
     public var validateJSON = true
+    /// The list of words opens by itself while code is typed.
+    public var autoComplete = true
     public var showInvisibles = false
     /// The "Escapes" checkbox of the search bar.
     public var searchSpecialCharacters = false
@@ -95,6 +97,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         tabWidth = min(16, max(1, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
         continueLists = (try? c.decodeIfPresent(Bool.self, forKey: .continueLists)) ?? d.continueLists
         validateJSON = (try? c.decodeIfPresent(Bool.self, forKey: .validateJSON)) ?? d.validateJSON
+        autoComplete = (try? c.decodeIfPresent(Bool.self, forKey: .autoComplete)) ?? d.autoComplete
         showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
         searchSpecialCharacters = (try? c.decodeIfPresent(Bool.self, forKey: .searchSpecialCharacters)) ?? d.searchSpecialCharacters
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar

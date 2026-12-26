@@ -5,6 +5,8 @@
 #   jsline     middle and end of a JS line of 10 000 characters, the longest one with syntax colors
 #   json50k    middle and end of a JSON line of 50 000 characters; json50k-check: with pauses, so it is checked
 #   json       middle of a JSON file of the same size, keys 600 ms apart: each one starts a check of the whole file
+#   words      middle of the JS file and of the JSON line of 50 000 characters, typing words the list of completions
+#              opens for (in the long line it does not open by itself)
 #   findline   middle of a line of 10 000 characters with 2 500 visible matches of the find bar; nomatch: with none.
 #              Both also with line wrapping off (-nowrap).
 # For every keystroke it measures key → text view → window redrawn, plus how late a 4 ms main-thread heartbeat fires
@@ -180,6 +182,7 @@ cat > "$TMP/script.json" <<JSON
  {"op":"bench","count":100,"at":-1,"intervalMs":30,"path":"$TMP/block.json"},
  {"op":"open","path":"$TMP/big.js"},{"op":"wait","ms":1500},
  {"op":"bench","count":100,"at":0.5,"intervalMs":30,"text":"/* a */ ","path":"$TMP/comment.json"},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"text":" ret temp con fun ","path":"$TMP/words.json"},
  {"op":"open","path":"$TMP/jsline.js"},{"op":"wait","ms":500},
  {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/jsline-middle.json"},
  {"op":"bench","count":100,"at":0.99,"intervalMs":30,"path":"$TMP/jsline-end.json"},
@@ -187,6 +190,7 @@ cat > "$TMP/script.json" <<JSON
  {"op":"bench","count":100,"at":0.5,"intervalMs":30,"path":"$TMP/json50k-middle.json"},
  {"op":"bench","count":100,"at":1.0,"intervalMs":30,"path":"$TMP/json50k-end.json"},
  {"op":"bench","count":20,"at":0.5,"intervalMs":600,"path":"$TMP/json50k-check.json"},
+ {"op":"bench","count":100,"at":0.5,"intervalMs":30,"text":" tex val nam ","path":"$TMP/words-line.json"},
  {"op":"open","path":"$TMP/big.json"},{"op":"wait","ms":2000},
  {"op":"bench","count":20,"at":0.5,"intervalMs":600,"path":"$TMP/json.json"},
  {"op":"open","path":"$TMP/longline.txt"},{"op":"find","path":"zz"},{"op":"wait","ms":500},
@@ -221,7 +225,7 @@ run_script "$TMP/findline-nowrap.json"
 printf 'machine:   %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
 printf 'file:      %s MB\n' "$(du -m "$TMP/big.swift" | cut -f1)"
 awk -v a="$(cat "$TMP/t0")" -v b="$(cat "$TMP/t1")" 'BEGIN { printf "open:      %.0f ms (read, decode, line index, editor)\n", (b - a) * 1000 }'
-for f in middle end block comment jsline-middle jsline-end json50k-middle json50k-end json50k-check json nomatch findline nomatch-nowrap findline-nowrap; do
+for f in middle end block comment words jsline-middle jsline-end json50k-middle json50k-end json50k-check words-line json nomatch findline nomatch-nowrap findline-nowrap; do
   printf '%-16s' "$f:"
   sed -nE 's/.*"((latency|heartbeat)[A-Za-z0-9]*)" : ([0-9.]+).*/\1=\3/p' "$TMP/$f.json" |
     awk -F= '{ printf "%s %.1f ms  ", $1, $2 } END { print "" }'
