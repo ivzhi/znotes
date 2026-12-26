@@ -1,0 +1,422 @@
+import AppKit
+import XCTest
+
+/// End-to-end tests of the WYSIWYG mode of the Markdown plugin. Buttons, restarts, closed tabs, files and Undo in all three modes
+/// are in `MarkdownE2ETests`. The names in comments are criteria of the requirements (AC-…) and of the plan (numbers).
+final class MarkdownWysiwygE2ETests: MarkdownTestCase {
+    private var formatted: [String: Any] { state("\"formatted\":true") }
+    private func select(_ location: Int, _ length: Int = 0) -> [String: Any] { ["op": "select", "range": [location, length]] }
+    private func action(_ name: String) -> [String: Any] { ["op": "action", "name": name + ":"] }
+    private func key(_ name: String) -> [String: Any] { ["op": "command", "name": name + ":"] }
+    private func type(_ text: String) -> [String: Any] { ["op": "type", "text": text] }
+    private func at(_ part: String, _ text: String) -> Int { (text as NSString).range(of: part).location }
+    private func shown(_ name: String) throws -> String { try XCTUnwrap(json(name + ".ui")["shownText"] as? String) }
+    private func text(_ name: String) throws -> String { try XCTUnwrap(json(name + ".ui")["text"] as? String) }
+    private func images(_ name: String) throws -> [String: String] { try XCTUnwrap(json(name + ".md")["images"] as? [String: String]) }
+    private func visible(_ name: String) throws -> NSRange {
+        let r = try XCTUnwrap(json(name + ".ui")["visibleRange"] as? [Int])
+        return NSRange(location: r[0], length: r[1])
+    }
+
+    /// Like `launch`, with a clipboard of its own.
+    private func launchWithPasteboard(_ steps: [[String: Any]], _ use: (NSPasteboard) throws -> Void) throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("znotes-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        try launch(steps, env: ["ZNOTES_TEST_PASTEBOARD": board.name.rawValue])
+        try use(board)
+    }
+
+    // MARK: The mode
+
+    // AC-C3 for this mode, AC-W1, 2: a new file opens in it, marks are hidden but on the caret's line. In English.
+    func testNewFileOpensFormatted() throws {
+        let text = "# A\n\n**b** c"
+        let a = try file("a.md", text), b = try file("b.md", text)
+        try launch([open(a), ["op": "toolbarClick", "name": "wysiwyg"], formatted, ui("a")], env: ["ZNOTES_LANG": "en"])
+        try launch([open(b), formatted, ui("first"), select(at("c", text)), ui("third"), command("open-link"), pause(200), ui("no-link")],
+                   env: ["ZNOTES_LANG": "en"])
+        XCTAssertEqual(try pressed("a"), ["wysiwyg"])
+        XCTAssertEqual(try shown("first"), "# A\n\nb c")
+        XCTAssertEqual(try shown("third"), "A\n\n**b** c")
+        for s in ["first", "third"] {
+            XCTAssertEqual(try self.text(s), text)
+            XCTAssertEqual(try json(s + ".ui")["dirty"] as? Bool, false)
+        }
+        let menu = titles(try XCTUnwrap(json("first.ui")["menu"] as? [[String: Any]]))
+        XCTAssertTrue(menu.contains("WYSIWYG") && menu.contains("Open Link"), "\(menu)")
+        let buttons = try XCTUnwrap(json("no-link.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
+        XCTAssertEqual(buttons, ["Source", "Split", "WYSIWYG", "The cursor is not on a link"])
+    }
+
+    // AC-W11, FR-W5: what is not finished and HTML are shown, and can be edited.
+    func testUnfinishedMarkup() throws {
+        let text = "x\n\n**open and `half\n\n<div>\n**b**\n</div>\n\n[a]: http://a.example\n\n``` swift\ncode **b**"
+        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, ui("0"),
+                    select(at("half", text)), type("!"), formatted, select(0), ui("1")])
+        // The fence of an open block is a mark like any other: there is one, and it is the whole construction.
+        for part in ["**open and `half", "<div>\n**b**\n</div>", "[a]: http://a.example", "code **b**"] {
+            XCTAssertTrue(try shown("0").contains(part), part)
+        }
+        XCTAssertEqual(try self.text("1"), text.replacingOccurrences(of: "half", with: "!half"))
+        XCTAssertTrue(try shown("1").contains("**open and `!half"))
+    }
+
+    // 8, FR-C6: the caret's line stays on the screen in both directions; if it was not there, the first line stays.
+    func testModeChangeKeepsThePlace() throws {
+        let long = (0..<300).map { "## Heading \($0)\n\n**\($0)** " + String(repeating: "[long](http://a.example/long/address) line ", count: 12) }.joined(separator: "\n\n")
+        let caret = at("**150**", long) + 4
+        try launch([open(try file("a.md", long)), ["op": "scroll", "at": 0.5], pause(200), ui("far-0"),
+                    command("mode-wysiwyg"), formatted, pause(200), ui("far-1"), command("mode-source"), pause(200), ui("far-2"),
+                    select(caret - 1), key("moveRight"), pause(100), ui("near-0"),
+                    command("mode-wysiwyg"), formatted, pause(200), ui("near-1"), command("mode-source"), pause(200), ui("near-2")])
+        for n in 1...2 {
+            XCTAssertLessThan(try abs(visible("far-\(n)").location - visible("far-0").location), 600, "within a paragraph, \(n)")
+        }
+        for n in 0...2 { XCTAssertTrue(try visible("near-\(n)").contains(caret), "\(n)") }
+        XCTAssertEqual(try json("near-2.ui")["selection"] as? [Int], [caret, 0])
+    }
+
+    // 24, AC-C6: without the plugin there is the source; the text and Undo are the same. With it again the mode is back.
+    func testDisableAndEnable() throws {
+        try launch([open(try file("a.md", "x\n\n**b**")), type("y"), command("mode-wysiwyg"), formatted, ui("before"),
+                    ["op": "disablePlugin", "name": id], ui("off"),
+                    ["op": "enablePlugin", "name": id], pause(200), formatted, ui("on"), md("on"), action("undo"), ui("undone")])
+        XCTAssertEqual(try shown("before"), "yx\n\nb")
+        XCTAssertEqual(try shown("off"), "yx\n\n**b**")
+        XCTAssertEqual(try toolbar("off"), [])
+        XCTAssertEqual(try json("off.ui")["canUndo"] as? Bool, true)
+        XCTAssertEqual(try shown("on"), "yx\n\nb")
+        XCTAssertEqual(try json("on.md")["mode"] as? String, "wysiwyg")
+        XCTAssertEqual(try text("undone"), "x\n\n**b**")
+    }
+
+    // MARK: Editing
+
+    // 11, FR-W7: the clipboard gets the source with the marks that are not shown.
+    func testCopyGivesTheSource() throws {
+        let text = "x\n\n**bold** [link](http://a.example) `c`\n\nend"
+        let line = "**bold** [link](http://a.example) `c`"
+        try launchWithPasteboard([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, ui("0"),
+                                  // Upwards: the caret is in the line above, but both ends of a selection show their lines; so take all.
+                                  action("selectAll"), action("copy"), ["op": "key", "name": "cmd+c"], pause(200)]) { board in
+            XCTAssertFalse(try shown("0").contains("**"))
+            XCTAssertEqual(board.string(forType: .string), text)
+        }
+        try launchWithPasteboard([select(0, at("end", text)), ui("1"), action("copy"), pause(200)]) { board in
+            XCTAssertFalse(try shown("1").contains(line), "the line in the middle has hidden marks")
+            XCTAssertEqual(board.string(forType: .string), "x\n\n\(line)\n\n")
+        }
+    }
+
+    // 12, AC-W9, FR-W19: the search sees the source; a match in a hidden address shows the line and is selected.
+    func testFind() throws {
+        let text = "x\n\n**кот** кот\n\n[x](http://кот.рф)\n"
+        let dump = { (n: String) in ["op": "find-dump", "path": self.path(n)] as [String: Any] }
+        let next = action("findNextMatch")
+        try launch([open(try file("a.md", text)), ["op": "find", "path": "кот"], pause(200), dump("source"),
+                    command("mode-wysiwyg"), formatted, ["op": "find", "path": "кот"], pause(200), dump("found"),
+                    ui("1"), next, pause(100), ui("2"), next, pause(100), ui("3"), next, pause(100), ui("4")])
+        XCTAssertEqual(try json("found")["status"] as? String, try json("source")["status"] as? String)
+        XCTAssertTrue(try XCTUnwrap(json("found")["status"] as? String).contains("3"))
+        var matches: Set<Int> = []
+        for n in 1...4 {
+            let selection = try XCTUnwrap(json("\(n).ui")["selection"] as? [Int])
+            guard selection[1] > 0 else { continue } // the first one may be only marked until "Next"
+            matches.insert(selection[0])
+            XCTAssertEqual((text as NSString).substring(with: NSRange(location: selection[0], length: selection[1])), "кот")
+            if selection[0] > at("[x]", text) {
+                XCTAssertTrue(try shown("\(n)").contains("[x](http://кот.рф)"))
+                XCTAssertTrue(try shown("\(n)").contains("\nкот кот"))
+            } else {
+                XCTAssertTrue(try shown("\(n)").contains("**кот** кот"))
+                XCTAssertFalse(try shown("\(n)").contains("рф"))
+            }
+        }
+        XCTAssertEqual(matches, [at("кот**", text), at("кот\n", text), at("кот.рф", text)])
+    }
+
+    // 13: the same text as in the source, one step of Undo.
+    func testReplaceAll() throws {
+        let text = "x\n\n**кот** кот\n\n[x](http://кот.рф)\n\n`кот`\n"
+        for mode in ["source", "wysiwyg"] {
+            try launch([open(try file(mode + ".md", text)), command("mode-" + mode)] + (mode == "wysiwyg" ? [formatted] : [])
+                + [["op": "find", "path": "кот", "text": "пёс"], action("replaceAllMatches"), pause(200), ui(mode),
+                   action("undo"), pause(100), ui(mode + "-undone")])
+            XCTAssertEqual(try self.text(mode), text.replacingOccurrences(of: "кот", with: "пёс"), mode)
+            XCTAssertEqual(try self.text(mode + "-undone"), text, mode)
+            XCTAssertEqual(try json(mode + "-undone.ui")["canUndo"] as? Bool, false, mode)
+        }
+    }
+
+    // 14, FR-W10: with the mouse and with the keyboard. One character changes; the selection and the scroll position stay.
+    func testCheckBox() throws {
+        let text = (0..<200).map { "- [\($0 % 3 == 0 ? "x" : " ")] item **\($0)**" }.joined(separator: "\n")
+        let box = at("[ ] item **100**", text), caret = at("**101**", text)
+        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, select(caret, 3), ["op": "scroll-text", "range": [at("- [ ] item **95**", text), 0]],
+                    pause(200), ui("0"), ["op": "click", "range": [box]], ui("1"), action("undo"), ui("2"),
+                    // The command works on the line of the caret, as the menu does.
+                    select(at("**100**", text)), action("toggleListItemDone"), ui("3"), action("undo"), ui("4")])
+        let done = (text as NSString).replacingCharacters(in: NSRange(location: box, length: 3), with: "[x]")
+        XCTAssertEqual(try self.text("1"), done)
+        XCTAssertEqual(try json("1.ui")["selection"] as? [Int], [caret, 3])
+        XCTAssertEqual(try visible("1"), try visible("0"))
+        XCTAssertEqual(try self.text("2"), text)
+        XCTAssertEqual(try json("2.ui")["canUndo"] as? Bool, false, "it was one step")
+        XCTAssertEqual(try self.text("3"), done)
+        XCTAssertEqual(try self.text("4"), text)
+    }
+
+    // 14, AC-15…AC-21 of the lists, FR-W10: every key does to a list the same as in the source.
+    func testListsAsInTheSource() throws {
+        let text = "1. a\n2. b\n3. c\n\n- [x] milk\n- [ ] **bread**\n\n9. nine\n   - deep\n10. ten\n\n- one\n- two\n"
+        func end(_ part: String) -> [String: Any] { select(at(part, text) + (part as NSString).length) }
+        let enter = key("insertNewline"), tab = key("insertTab"), backTab = key("insertBacktab"), back = key("deleteBackward")
+        let cases: [(String, [[String: Any]])] = [
+            ("enter", [end("1. a"), enter, type("new")]),
+            ("enter in a check list", [end("- [x] mi"), enter]),
+            ("enter after a mark", [end("- [ ] **bread**"), enter, type("*i*"), enter]),
+            ("enter in an empty item", [end("- two"), enter, enter]),
+            ("enter in an empty nested item", [end("   - deep"), enter, enter]),
+            ("tab", [select(at("2. b", text) + 3), tab]),
+            ("tab and back", [select(at("2. b", text) + 3), tab, backTab]),
+            ("tab on several lines", [select(at("2. b", text), 9), tab]),
+            ("backspace", [select(at("**bread", text)), back]),
+            ("soft enter", [end("10. te"), key("insertLineBreak")]),
+            ("numbers after the end", [end("9. nine"), enter, type("x")]),
+            ("list by the button", [select(0, 4), action("toggleBulletedList")]),
+            ("check list by the button", [select(at("- one", text), 11), action("toggleChecklist")]),
+        ]
+        var results: [String: [String]] = [:]
+        for mode in ["source", "wysiwyg"] {
+            var steps = [open(try file(mode + ".md", text)), command("mode-" + mode)]
+            for (i, c) in cases.enumerated() {
+                steps += (mode == "wysiwyg" ? [formatted] : []) + c.1 + [ui("\(mode)-\(i)")]
+                // Back to the beginning for the next one.
+                steps.append(["op": "replace-all", "path": try file("original", text).path])
+            }
+            try launch(steps)
+            results[mode] = try cases.indices.map { try self.text("\(mode)-\($0)") + "|\(try json("\(mode)-\($0).ui")["selection"] ?? "")" }
+        }
+        for (i, c) in cases.enumerated() {
+            XCTAssertEqual(results["wysiwyg"]?[i], results["source"]?[i], c.0)
+            if c.0 != "tab and back" { XCTAssertFalse(results["wysiwyg"]?[i].hasPrefix(text + "|") ?? true, "nothing happened: \(c.0)") }
+        }
+    }
+
+    // AC-W10, FR-W21: columns of a block are those of the source.
+    func testTypingInABlock() throws {
+        let text = "abcdefgh\nab**cd**efgh\nabcdefgh\n"
+        for mode in ["source", "wysiwyg"] {
+            try launch([open(try file(mode + ".md", text)), command("mode-" + mode)] + (mode == "wysiwyg" ? [formatted] : [])
+                + [["op": "block", "range": [0, 5, 2, 5]], type("x"), ui(mode)])
+        }
+        XCTAssertEqual(try self.text("wysiwyg"), "abcdexfgh\nab**cxd**efgh\nabcdexfgh\n")
+        XCTAssertEqual(try self.text("wysiwyg"), try self.text("source"))
+    }
+
+    // 3, FR-S12, FR-W8: everything of this mode without the mouse. ⇧⌘M goes round; commands are in the menu.
+    func testKeyboard() throws {
+        let next: [String: Any] = ["op": "key", "name": "shift+cmd+m"]
+        try launch([open(try file("a.md", "x\n\n**b**")), next, md("1"), next, formatted, md("2"), ui("2"), next, md("3")])
+        XCTAssertEqual(try (1...3).map { try json("\($0).md")["mode"] as? String }, ["split", "wysiwyg", "source"])
+        let menu = try XCTUnwrap(json("2.ui")["menu"] as? [[String: Any]])
+        func item(_ title: String, _ items: [[String: Any]]) -> [String: Any]? {
+            items.lazy.compactMap { $0["title"] as? String == title ? $0 : item(title, $0["items"] as? [[String: Any]] ?? []) }.first
+        }
+        for title in ["WYSIWYG", "Открыть ссылку", "Загрузить картинки", "Обновить рендер", "Следующий режим"] {
+            XCTAssertEqual(try XCTUnwrap(item(title, menu), title)["enabled"] as? Bool, true, title)
+        }
+    }
+
+    // MARK: Links
+
+    // 15, FR-W8, FR-S15: "Open Link" does with every kind of link what the preview does.
+    func testLinks() throws {
+        let long = (0..<250).map { "## Section \($0)\n\ntext\n\n" }.joined()
+        try FileManager.default.createDirectory(atPath: path("Tool.app/Contents"), withIntermediateDirectories: true)
+        _ = try file("notes.txt", "x")
+        let other = try file("другой.md", long)
+        let links = ["https://a.example/x", "mailto:a@b.c", "Tool.app", "notes.txt", "javascript:alert(1)", "x-other:y", "none.md", "#none",
+                     "#section-200", "%D0%B4%D1%80%D1%83%D0%B3%D0%BE%D0%B9.md#section-120"]
+        let text = links.enumerated().map { "**x** [l\($0.offset)](<\($0.element)>) y" }.joined(separator: "\n") + "\n\n" + long
+        let go = { (n: Int) in [self.select(self.at("[l\(n)]", text) + 2), self.command("open-link"), self.pause(150)] }
+        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted]
+            + (0..<6).flatMap(go) + [md("opened"), ui("opened")]
+            // A click only puts the caret; so does one on the text around.
+            + [select(0), ["op": "click", "range": [at("[l0]", text) + 2]], pause(200), md("clicked"), ui("clicked"),
+               select(at(" y\n", text) + 2), command("open-link"), pause(200), ui("no-link")]
+            + go(6) + [ui("no-file")] + go(7) + [ui("no-heading")] + go(8) + [pause(300), ui("heading")] + go(9) + [pause(500), ui("other")])
+        let opened = ["https://a.example/x", "mailto:a@b.c", "reveal \(path("Tool.app"))", "reveal \(path("notes.txt"))"]
+        XCTAssertEqual(try json("opened.md")["opened"] as? [String], opened)
+        XCTAssertEqual(try json("clicked.md")["opened"] as? [String], opened, "a click opens nothing")
+        XCTAssertEqual((try json("clicked.ui")["selection"] as? [Int])?[1], 0)
+        XCTAssertTrue(try shown("clicked").contains("**x** [l0](<https://a.example/x>)"), "the caret is in the line")
+        let titles = { (s: String) in try XCTUnwrap(self.json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String } }
+        XCTAssertEqual(try titles("no-link").last, "Курсор стоит не на ссылке")
+        XCTAssertEqual(try titles("no-file").last, "Файл не найден: none.md")
+        XCTAssertEqual(try titles("no-heading").last, "Раздел не найден: none")
+        XCTAssertTrue(try visible("heading").contains(at("## Section 200\n", text)))
+        XCTAssertEqual(try self.text("other"), try String(contentsOf: other, encoding: .utf8))
+        XCTAssertTrue(try visible("other").contains(at("## Section 120\n", long)))
+    }
+
+    // MARK: Images
+
+    // 16, AC-S4, FR-S13: paths from the folder of the file; a frame with the text and the path instead of what cannot be shown.
+    func testLocalImages() throws {
+        let folder = "Мои заметки/"
+        _ = try png(folder + "img/a.png", 200, 100)
+        _ = try png("b c.jpg", 60, 30)
+        _ = try file(folder + "схема.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='40'><rect width='80' height='40'/></svg>")
+        _ = try file(folder + "text.png", "not an image")
+        let text = "x\n\n![alt a](img/a.png)\n\n![b](../b%20c.jpg)\n\n![c](схема.svg)\n\n![t](text.png)\n"
+        try launch([open(try file(folder + "a.md", text)), command("mode-wysiwyg"), formatted, state("\"img/a.png\":\"image (200"),
+                    state("\"../b%20c.jpg\":\"image (60.0, 30.0)"), state("\"схема.svg\":\"image (80.0, 40.0)"), state("\"text.png\":\"frame"), ui("shown"),
+                    ["op": "delete-file", "path": path(folder + "img/a.png")], command("refresh"), state("\"img/a.png\":\"frame"), md("deleted"),
+                    select(at("img/a", text)), ui("source")])
+        XCTAssertFalse(try shown("shown").contains("!["))
+        XCTAssertTrue(try XCTUnwrap(images("deleted")["img/a.png"]).contains("alt a"))
+        XCTAssertTrue(try XCTUnwrap(images("deleted")["img/a.png"]).contains("img/a.png"))
+        XCTAssertTrue(try XCTUnwrap(images("deleted")["../b%20c.jpg"]).hasPrefix("image"))
+        XCTAssertTrue(try shown("source").contains("![alt a](img/a.png)"))
+    }
+
+    // 16, AC-S5, FR-S14.
+    func testImagesOfAnUnnamedTab() throws {
+        _ = try png("img/a.png", 200, 100)
+        try FileManager.default.createDirectory(atPath: path("other"), withIntermediateDirectories: true)
+        try launch([["op": "new"], ["op": "attachPlugin", "name": id], command("mode-wysiwyg"),
+                    type("![x](img/a.png)\n\n"), state("Сохраните файл, чтобы увидеть картинку"),
+                    ["op": "save-as", "path": path("a.md")], state("\"img/a.png\":\"image (200"), md("saved"),
+                    ["op": "save-as", "path": path("other/a.md")], state("\"img/a.png\":\"frame"),
+                    ["op": "save-as", "path": path("b.md")], state("\"img/a.png\":\"image (200")])
+        XCTAssertEqual(try json("saved.md")["mode"] as? String, "wysiwyg")
+    }
+
+    // 18, AC-S6, NFR-4: no request before "Load"; the permission is for the tab in both modes, until it is closed or znotes quits.
+    func testImagesFromTheWeb() throws {
+        let server = try CountingServer(answer: png("", 200, 100))
+        let u = "http://127.0.0.1:\(server.port)"
+        let a = try file("a.md", "file a\n\n![one](\(u)/1.png)\n\n![two](\(u)/2.png)\n"), b = try file("b.md", "file b\n\n![b](\(u)/b.png)\n")
+        let frames = { (n: Int) in self.until("document.querySelectorAll('.img button').length", "\(n)") }
+        try launch([open(b), command("mode-wysiwyg"), state("b.png\":\"frame+"), open(a), state("1.png\":\"frame+"), state("2.png\":\"frame+"),
+                    pause(500), md("before"), ["op": "mark", "path": path("load")], command("test-press-load"),
+                    state("1.png\":\"image (200"), state("2.png\":\"image (200"),
+                    // The permission is for the split of this tab too.
+                    command("mode-split"), until("document.querySelectorAll('.pic img').length", "2"),
+                    ["op": "select-tab", "index": 0], pause(300), md("other"), ["op": "select-tab", "index": 1], command("mode-wysiwyg"),
+                    state("1.png\":\"image (200"), action("closeTab"), pause(200), ["op": "mark", "path": path("closed")],
+                    action("reopenClosedTab"), state("1.png\":\"frame+"), pause(300)])
+        XCTAssertTrue(try XCTUnwrap(images("other")["\(u)/b.png"]).hasPrefix("frame+"), "only the images of the tab")
+        try launch([state("1.png\":\"frame+"), pause(500), command("mode-split"), frames(2), pause(300)])
+        // The command, and from the split to this mode.
+        let last = server.paths.count
+        try launch([frames(2), command("load-images"), until("document.querySelectorAll('.pic img').length", "2"),
+                    command("mode-wysiwyg"), state("1.png\":\"image (200"), state("2.png\":\"image (200")])
+        XCTAssertGreaterThan(server.paths.count, last)
+        let load = try XCTUnwrap(Double(String(contentsOfFile: path("load"), encoding: .utf8)))
+        let closed = try XCTUnwrap(Double(String(contentsOfFile: path("closed"), encoding: .utf8)))
+        let times = Array(server.times.prefix(last))
+        _ = server.stop()
+        XCTAssertEqual(times.filter { $0 < load || $0 > closed }, [], "requests without the permission")
+        XCTAssertFalse(server.paths.contains("/b.png"))
+    }
+
+    // 19: answers that never end, are too large, lead elsewhere or have links of their own.
+    func testHostileImages() throws {
+        let huge = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 20_000, pixelsHigh: 20_000, bitsPerSample: 1, samplesPerPixel: 1,
+                                                  hasAlpha: false, isPlanar: false, colorSpaceName: .deviceWhite, bytesPerRow: 0, bitsPerPixel: 0)?
+            .representation(using: .png, properties: [:]))
+        let secret = path("secret.png")
+        _ = try png("secret.png", 50, 50)
+        let other = try CountingServer(answer: png("", 10, 10))
+        let o = "http://127.0.0.1:\(other.port)"
+        let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="80" height="40"><style>@import url(\(o)/s.css);</style>
+        <image xlink:href="\(o)/i.png" width="10" height="10"/><image href="file://\(secret)" width="10" height="10"/><rect width="80" height="40"/></svg>
+        """
+        let server = try CountingServer(endless: ["/endless"], reply: { path in
+            switch path {
+            case "/endless": return Data("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n".utf8)
+            case "/huge.png": return CountingServer.reply(huge)
+            case "/file": return CountingServer.reply(Data(), status: "302 Found", headers: "Location: file://\(secret)\r\n")
+            case "/loop": return CountingServer.reply(Data(), status: "302 Found", headers: "Location: /loop\r\n")
+            case "/a.svg": return CountingServer.reply(Data(svg.utf8), type: "image/svg+xml")
+            default: return CountingServer.reply(Data(), status: "404 Not Found")
+            }
+        })
+        let u = "http://127.0.0.1:\(server.port)", names = ["endless", "huge.png", "file", "loop", "none", "a.svg"]
+        let text = "x\n\n" + names.map { "![\($0)](\(u)/\($0))\n\n" }.joined()
+        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), state("a.svg\":\"frame+"),
+                    ["op": "measure-main-latency-start"], command("load-images"),
+                    state("a.svg\":\"image (80.0, 40.0)", timeout: 40)]
+            + names.dropLast().map { state("\($0)\":\"frame ", timeout: 40) }
+            + [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], md("s"), ui("s")])
+        XCTAssertEqual(other.stop(), 0, "an image asks for nothing")
+        _ = server.stop()
+        XCTAssertLessThan(try XCTUnwrap(json("latency")["mainLatencyLongestTurnMs"] as? Double), 100)
+        XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
+    }
+
+    // 20: the tab, the mode or the plugin goes away while images are read, loaded and decoded.
+    func testClosingWhileImagesLoad() throws {
+        let server = try CountingServer(answer: png("", 100, 100), delay: 3)
+        let noise = try png("", 2000, 2000, noise: true) // 16 MB
+        try FileManager.default.createDirectory(atPath: path("img"), withIntermediateDirectories: true)
+        for i in 0..<10 { try noise.write(to: root.appendingPathComponent("img/\(i).png")) }
+        let local = "x\n\n" + (0..<10).map { "![](img/\($0).png)" }.joined(separator: "\n\n")
+        let web = "x\n\n" + (0..<10).map { "![](http://127.0.0.1:\(server.port)/\($0).png)" }.joined(separator: "\n\n")
+        let a = try file("a.md", local), b = try file("b.md", web), waits = state("\"waiting")
+        let close = action("closeTab"), off: [String: Any] = ["op": "disablePlugin", "name": id], on: [String: Any] = ["op": "enablePlugin", "name": id]
+        try launch([open(try file("c.md", "last")), command("mode-wysiwyg"),
+                    open(a), waits, md("local"), close, open(a), waits, command("refresh"), command("refresh"), command("mode-source"), pause(300), close,
+                    open(b), command("mode-wysiwyg"), state("frame+"), command("load-images"), waits, md("web"), close,
+                    open(b), state("frame+"), command("load-images"), waits, off, pause(1500), on, pause(200),
+                    open(a), waits, off, pause(1500), on, pause(200), state("img/0.png\":\"image", timeout: 20), ui("s"), md("s")])
+        XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
+        XCTAssertEqual(try json("s.ui")["text"] as? String, local)
+        _ = server.stop()
+    }
+
+    // MARK: Limits
+
+    // 21: extreme nesting, also at the next launch.
+    func testDeepNesting() throws {
+        let line = try file("line.md", "x\n\n" + String(repeating: ">", count: 50_000) + " **bottom**\n\nafter **b**")
+        let lines = try file("lines.md", "x\n\n" + (0..<100).map { _ in String(repeating: ">", count: 2_000) + " **deep**\n" }.joined() + "\nafter **b**")
+        for (i, f) in [line, lines].enumerated() {
+            try launch([open(f), command("mode-wysiwyg"), state("\"formatted\":true", timeout: 30), ["op": "scroll", "at": 1], pause(300), type("y"), pause(300)])
+            try launch([state("\"formatted\":true", timeout: 30), ["op": "scroll", "at": 1], pause(300), ui("\(i)"), md("\(i)")])
+            XCTAssertEqual(try json("\(i).md")["mode"] as? String, "wysiwyg", "not the source")
+            XCTAssertEqual(try json("\(i).ui")["notifications"] as? [String], [])
+        }
+    }
+
+    // 22, AC-C7, FR-C9: a document that grows over the limit goes to the source, with the reason in words. The choice of the user stays.
+    func testPasteOverTheLimit() throws {
+        let big = try file("big.txt", String(repeating: "- **item** of a list\n", count: 100_000)) // 2.1M
+        try launch([open(try file("small.md", "x\n\n**b**")), command("mode-wysiwyg"), formatted, md("small"),
+                    ["op": "replace-all", "path": big.path], pause(500), md("big"), ui("big"), pause(2000)])
+        XCTAssertEqual(try json("small.md")["mode"] as? String, "wysiwyg")
+        try launch([pause(1000), md("restored"), ui("restored")])
+        for s in ["big", "restored"] {
+            XCTAssertEqual(try json(s + ".md")["mode"] as? String, "source", s)
+            XCTAssertEqual(try json(s + ".md")["last"] as? String, "wysiwyg", s)
+            let titles = try XCTUnwrap(json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
+            XCTAssertTrue(titles.last?.contains("2 млн") == true, "\(titles)")
+            XCTAssertTrue(try shown(s).contains("**item**"))
+        }
+    }
+
+    // 23: the text is on the screen at once, formatted a little later, and the main thread does not wait for the parser.
+    func testLongPasteIsParsedInTheBackground() throws {
+        let long = try file("long.txt", "x\n\n" + String(repeating: "- **item** of a list\n", count: 47_000)) // 1M
+        try launch([open(try file("a.md", "x\n\n**b**")), command("mode-wysiwyg"), formatted, md("0"),
+                    ["op": "replace-all", "path": long.path], md("1"), state("\"formatted\":true", timeout: 30), pause(200), md("2"), ui("2")])
+        let parsed = try ["0", "1", "2"].map { try XCTUnwrap(json($0 + ".md")["parsed"] as? [Int]) }
+        XCTAssertEqual(parsed[2][0], parsed[0][0], "nothing on the main thread")
+        XCTAssertGreaterThan(parsed[2][1], parsed[0][1])
+        XCTAssertEqual(try json("2.md")["mode"] as? String, "wysiwyg")
+        XCTAssertFalse(try shown("2").contains("**"))
+    }
+}
