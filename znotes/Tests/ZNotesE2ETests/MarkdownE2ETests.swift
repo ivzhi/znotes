@@ -3,18 +3,7 @@ import XCTest
 
 /// End-to-end tests of the built-in Markdown plugin: the real app and the real web view.
 /// Needs plugins/markdown/build.sh. The names in comments are criteria of the requirements (AC-…) and of the plan (numbers).
-final class MarkdownE2ETests: XCTestCase {
-    private var root: URL!
-    private let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    private let id = "dev.znotes.markdown"
-
-    override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-markdown-e2e-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    }
-
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
-
+final class MarkdownE2ETests: MarkdownTestCase {
     // MARK: Attaching and modes
 
     // AC-C1, AC-C3, 10: which tabs get the buttons, the mode a file opens in, both also after a restart.
@@ -25,29 +14,31 @@ final class MarkdownE2ETests: XCTestCase {
                     ["op": "toolbarClick", "name": "split"], ui("again"),
                     open(files[1]), ui("txt"), ["op": "attachPlugin", "name": id], ui("txt-on"),
                     open(files[2]), md("second")])
-        XCTAssertEqual(try toolbar("first"), ["source", "split"])
+        XCTAssertEqual(try toolbar("first"), ["source", "split", "wysiwyg"])
         XCTAssertEqual(try json("first.md")["mode"] as? String, "source", "nothing was chosen yet")
         XCTAssertEqual(try pressed("first"), ["source"])
         XCTAssertEqual(try pressed("clicked"), ["split"])
         XCTAssertEqual(try pressed("again"), ["split"], "a click on the current mode does not turn its button off")
         XCTAssertEqual(try toolbar("txt"), [])
-        XCTAssertEqual(try toolbar("txt-on"), ["source", "split"])
+        XCTAssertEqual(try toolbar("txt-on"), ["source", "split", "wysiwyg"])
         XCTAssertEqual(try json("second.md")["mode"] as? String, "split")
 
         try launch([pause(300), open(files[3]), md("third"), ["op": "select-tab", "index": 1], ui("txt-restart")])
         XCTAssertEqual(try json("third.md")["mode"] as? String, "split", "the choice outlives the app")
-        XCTAssertEqual(try toolbar("txt-restart"), ["source", "split"])
+        XCTAssertEqual(try toolbar("txt-restart"), ["source", "split", "wysiwyg"])
     }
 
     // AC-C2: kill -9 keeps modes, the width of the panel and the carets.
     func testModesAndWidthSurviveKill9() throws {
-        let a = try file("a.md", "# a\n\ntext"), b = try file("b.md", "# b\n\ntext")
+        let a = try file("a.md", "# a\n\ntext"), b = try file("b.md", "# b\n\ntext"), c = try file("c.md", "# c\n\n**text**")
         let steps = { (run: String) -> [[String: Any]] in
             [["op": "select-tab", "index": 0], self.ui(run + "-a"), self.md(run + "-a"),
-             ["op": "select-tab", "index": 1], self.ui(run + "-b"), self.md(run + "-b")]
+             ["op": "select-tab", "index": 1], self.ui(run + "-b"), self.md(run + "-b"),
+             ["op": "select-tab", "index": 2], self.state("\"formatted\":true"), self.ui(run + "-c"), self.md(run + "-c")]
         }
         try launch([open(a), command("mode-split"), ["op": "panel-drag", "size": 310], ["op": "select", "range": [5, 2]],
-                    open(b), command("mode-source"), ["op": "select", "range": [6, 0]], pause(2000)] + steps("before")
+                    open(b), command("mode-source"), ["op": "select", "range": [6, 0]],
+                    open(c), command("mode-wysiwyg"), ["op": "select", "range": [2, 1]], pause(2000)] + steps("before")
                     + [["op": "mark", "path": path("ready")], pause(60_000)], killWhen: "ready")
         try launch([pause(300)] + steps("after"))
         for run in ["before", "after"] {
@@ -56,6 +47,9 @@ final class MarkdownE2ETests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(panel(run + "-a")["width"] as? Double), 310, accuracy: 1, run)
             XCTAssertEqual(try json(run + "-a.ui")["selection"] as? [Int], [5, 2], run)
             XCTAssertEqual(try json(run + "-b.ui")["selection"] as? [Int], [6, 0], run)
+            XCTAssertEqual(try json(run + "-c.md")["mode"] as? String, "wysiwyg", run)
+            XCTAssertEqual(try json(run + "-c.ui")["selection"] as? [Int], [2, 1], run)
+            XCTAssertEqual(try json(run + "-c.ui")["shownText"] as? String, "# c\n\ntext", run)
         }
     }
 
@@ -65,7 +59,7 @@ final class MarkdownE2ETests: XCTestCase {
                     command("mode-split"), ["op": "panel-drag", "size": 310], pause(100), ui("before"),
                     ["op": "action", "name": "closeTab:"], pause(200), ui("closed"),
                     ["op": "action", "name": "reopenClosedTab:"], pause(300), ui("after"), md("after")])
-        XCTAssertEqual(try toolbar("closed"), ["source", "split"], "the other tab")
+        XCTAssertEqual(try toolbar("closed"), ["source", "split", "wysiwyg"], "the other tab")
         XCTAssertEqual(try panel("closed")["visible"] as? Bool, false)
         XCTAssertEqual(try json("after.md")["mode"] as? String, "split")
         XCTAssertEqual(try XCTUnwrap(panel("after")["width"] as? Double), try XCTUnwrap(panel("before")["width"] as? Double), accuracy: 1)
@@ -91,10 +85,12 @@ final class MarkdownE2ETests: XCTestCase {
         var steps: [[String: Any]] = []
         for (i, f) in files.enumerated() {
             steps += [open(f.0), command("mode-split"), until("document.querySelector('main').children.length > 0", "true"),
-                      command("mode-next"), command("mode-next"), ui("\(i)"), command("mode-source"), ["op": "save"]]
+                      command("mode-next"), state("\"formatted\":true"), md("\(i)"), ["op": "command", "name": "moveDown:"], ["op": "scroll", "at": 1],
+                      command("mode-next"), ui("\(i)"), command("mode-next"), command("mode-next"), ["op": "save"]]
         }
         try launch(steps)
         for (i, f) in files.enumerated() {
+            XCTAssertEqual(try json("\(i).md")["mode"] as? String, "wysiwyg")
             let s = try json("\(i).ui")
             XCTAssertEqual(s["dirty"] as? Bool, false, f.0.lastPathComponent)
             XCTAssertEqual(s["canUndo"] as? Bool, false, f.0.lastPathComponent)
@@ -105,7 +101,7 @@ final class MarkdownE2ETests: XCTestCase {
     // AC-C5: modes are not a part of the Undo history.
     func testUndoAfterAModeChange() throws {
         try launch([open(try file("a.md", "start ")), ["op": "select", "range": [6, 0]], ["op": "type", "text": "word"],
-                    command("mode-next"), command("mode-next"), ["op": "action", "name": "undo:"], ui("s"), md("s")])
+                    command("mode-next"), command("mode-next"), command("mode-next"), ["op": "action", "name": "undo:"], ui("s"), md("s")])
         XCTAssertEqual(try json("s.ui")["text"] as? String, "start ")
         XCTAssertEqual(try json("s.md")["mode"] as? String, "source")
     }
@@ -132,12 +128,18 @@ final class MarkdownE2ETests: XCTestCase {
         let small = try file("small.md", "x")
         try launch([open(small), command("mode-split"), open(big), pause(200), md("opened"), ui("opened"),
                     command("mode-split"), pause(400), md("split"),
+                    // WYSIWYG is left out of the round and cannot be chosen.
+                    command("mode-next"), command("mode-next"), md("next"), command("mode-wysiwyg"), ["op": "toolbarClick", "name": "wysiwyg"], md("no"),
                     ["op": "type", "text": "new\n\n"], pause(400), md("typed"),
                     command("test-press", "refresh"), state("\"sections\":2", timeout: 40),
                     state("\"busy\":false", timeout: 40), md("shown"), until("document.querySelector('p').textContent", "new")])
         XCTAssertEqual(try json("opened.md")["mode"] as? String, "source", "though the last choice is the split")
         XCTAssertEqual(try json("opened.md")["last"] as? String, "split")
-        XCTAssertEqual(try toolbar("opened"), ["source", "split", "big"])
+        XCTAssertEqual(try toolbar("opened"), ["source", "split", "wysiwyg", "big"])
+        let button = try XCTUnwrap((json("opened.ui")["toolbar"] as? [[String: Any]])?.first { $0["id"] as? String == "wysiwyg" })
+        XCTAssertEqual(button["enabled"] as? Bool, false)
+        for s in ["next", "no"] { XCTAssertEqual(try json(s + ".md")["mode"] as? String, "split", s) }
+        XCTAssertEqual(try json("no.md")["last"] as? String, "split")
         for s in ["split", "typed"] {
             let s = try json(s + ".md")
             XCTAssertEqual(s["sections"] as? Int, 0)
@@ -173,7 +175,7 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(try json("3.md")["mode"] as? String, "source")
         XCTAssertEqual(try json("3.md")["last"] as? String, "split", "only the user's choice counts")
         XCTAssertEqual(try json("4.md")["mode"] as? String, "split", "enabled by hand: the last chosen mode")
-        XCTAssertEqual(try toolbar("5"), ["source", "split"], "enabled by hand stays with any name")
+        XCTAssertEqual(try toolbar("5"), ["source", "split", "wysiwyg"], "enabled by hand stays with any name")
     }
 
     // FR-C6, 7: the caret's line stays on the screen; if it was not there, the first line stays.
@@ -203,18 +205,25 @@ final class MarkdownE2ETests: XCTestCase {
                     ["op": "pluginCommand", "name": "dev.znotes.fixture/panel-side-right"], pause(100), ui("a"), md("a"),
                     open(try file("b.md", "b")), md("b")])
         XCTAssertEqual(try json("a.md")["mode"] as? String, "source")
-        XCTAssertEqual(try pressed("a").filter { ["source", "split"].contains($0) }, ["source"])
+        XCTAssertEqual(try pressed("a").filter { ["source", "split", "wysiwyg"].contains($0) }, ["source"])
         XCTAssertEqual(try json("b.md")["mode"] as? String, "split")
     }
 
     // 9, NFR-3: restored tabs are not read from the disk by the plugin, and there is no web view without a split.
     func testRestoredTabsAreNotRead() throws {
-        let files = try (0..<20).map { try file("\($0).md", "# \($0)") }
-        try launch(files.map(open))
-        try launch([pause(500), ui("s"), md("s")])
-        XCTAssertEqual(try json("s.ui")["tabsReadFromDisk"] as? Int, 1)
-        XCTAssertEqual(try json("s.md")["tabs"] as? Int, 20)
-        XCTAssertEqual(try json("s.md")["pages"] as? Int, 0)
+        let files = try (0..<20).map { try file("\($0).md", "# \($0)\n\n**b**") }
+        for mode in ["source", "split", "wysiwyg"] {
+            try launch([open(files[0]), command("mode-" + mode)] + files.dropFirst().map(open) + [pause(300)], env: ["ZNOTES_SUPPORT_DIR": path(mode)])
+            try launch([pause(500), ui(mode), md(mode), ["op": "select-tab", "index": 3], pause(300), ui(mode + "-next"), md(mode + "-next")],
+                       env: ["ZNOTES_SUPPORT_DIR": path(mode)])
+            XCTAssertEqual(try json(mode + ".ui")["tabsReadFromDisk"] as? Int, 1, mode)
+            XCTAssertEqual(try json(mode + "-next.ui")["tabsReadFromDisk"] as? Int, 2, mode)
+            XCTAssertEqual(try json(mode + ".md")["tabs"] as? Int, 20, mode)
+            XCTAssertEqual(try json(mode + "-next.md")["mode"] as? String, mode)
+            if mode == "source" { XCTAssertEqual(try json(mode + ".md")["pages"] as? Int, 0) }
+        }
+        XCTAssertEqual(try json("wysiwyg.ui")["shownText"] as? String, "# 19\n\nb", "formatted")
+        XCTAssertEqual(try json("wysiwyg-next.ui")["shownText"] as? String, "# 3\n\nb", "formatted when it is shown")
     }
 
     // More than four tabs in the split: only four web views live, and an old tab shows its page again at the same place.
@@ -607,19 +616,6 @@ final class MarkdownE2ETests: XCTestCase {
 
     // MARK: Images
 
-    private func png(_ name: String, _ width: Int, _ height: Int, noise: Bool = false) throws -> Data {
-        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
-                                                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        if noise, let pixels = rep.bitmapData { arc4random_buf(pixels, rep.bytesPerRow * height) }
-        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        if !name.isEmpty {
-            let url = root.appendingPathComponent(name)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url)
-        }
-        return data
-    }
-
     /// Images on the page: natural size → size on the page. And the frames instead of images.
     private let shown = "[...document.querySelectorAll('.pic img')].map(i => { const r = i.getBoundingClientRect(); return `${i.alt} ${i.naturalWidth}x${i.naturalHeight} ${Math.round(r.width)}x${Math.round(r.height)}` }).join()"
     private let frames = "[...document.querySelectorAll('.img')].map(f => [...f.children].map(c => c.textContent).join('|')).join()"
@@ -802,8 +798,8 @@ final class MarkdownE2ETests: XCTestCase {
                        ["https://a.example/x", "mailto:a@b.c", "reveal \(path("Tool.app"))", "reveal \(path("notes.txt"))"])
         XCTAssertEqual(try json("other.ui")["text"] as? String, try String(contentsOf: other, encoding: .utf8))
         let titles = { (s: String) in try XCTUnwrap(self.json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String } }
-        XCTAssertEqual(try titles("above"), ["Исходник", "Сплит", "Раздел не найден: nothing"])
-        XCTAssertEqual(try titles("later"), ["Исходник", "Сплит"])
+        XCTAssertEqual(try titles("above"), ["Исходник", "Сплит", "WYSIWYG", "Раздел не найден: nothing"])
+        XCTAssertEqual(try titles("later"), ["Исходник", "Сплит", "WYSIWYG"])
     }
 
     // The heading of a link is forgotten if its file cannot be opened: later the file may be opened by hand.
@@ -893,7 +889,7 @@ final class MarkdownE2ETests: XCTestCase {
         XCTAssertEqual(try json("editor.ui")["text"] as? String, "edit text")
         XCTAssertEqual(try json("hung.md")["strip"] as? String, "The preview is not responding.")
         let titles = try XCTUnwrap(json("ui.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-        XCTAssertEqual(titles, ["Source", "Split"])
+        XCTAssertEqual(titles, ["Source", "Split", "WYSIWYG"])
         XCTAssertTrue("\(try XCTUnwrap(json("ui.ui")["menu"]))".contains("Refresh Preview"))
     }
 
@@ -972,202 +968,19 @@ final class MarkdownE2ETests: XCTestCase {
     func testMenuShortcutAndStop() throws {
         let big = try file("big.md", String(repeating: "paragraph\n\n", count: 250_000)) // 2.75M, 250 000 blocks
         try launch([open(try file("a.md", "text")), ["op": "key", "name": "shift+cmd+m"], ui("split"), md("split"),
-                    ["op": "key", "name": "shift+cmd+m"], md("source"),
+                    ["op": "key", "name": "shift+cmd+m"], md("wysiwyg"), ["op": "key", "name": "shift+cmd+m"], md("source"),
                     open(big), command("mode-split"), pause(200), command("refresh"), state("\"stop\":true"),
                     until("document.querySelectorAll('p').length > 0", "true", timeout: 30), command("stop"), state("\"busy\":false"), md("stopped")])
         XCTAssertEqual(try json("split.md")["mode"] as? String, "split")
+        XCTAssertEqual(try json("wysiwyg.md")["mode"] as? String, "wysiwyg")
         XCTAssertEqual(try json("source.md")["mode"] as? String, "source")
         let titles = self.titles(try XCTUnwrap(json("split.ui")["menu"] as? [[String: Any]]))
-        for t in ["Исходник", "Сплит", "Следующий режим", "Обновить рендер", "Остановить обновление рендера", "Загрузить картинки", "Перейти в рендер"] {
+        for t in ["Исходник", "Сплит", "WYSIWYG", "Открыть ссылку", "Следующий режим", "Обновить рендер", "Остановить обновление рендера", "Загрузить картинки", "Перейти в рендер"] {
             XCTAssertTrue(titles.contains(t), t)
         }
         let stopped = try json("stopped.md")
         XCTAssertEqual(stopped["strip"] as? String, "Показана часть документа.")
         XCTAssertGreaterThan(try XCTUnwrap(stopped["sections"] as? Int), 0)
         XCTAssertLessThan(try XCTUnwrap(stopped["sections"] as? Int), 250_000)
-    }
-
-    // MARK: Steps
-
-    private func open(_ url: URL) -> [String: Any] { ["op": "open", "path": url.path] }
-    private func pause(_ ms: Int) -> [String: Any] { ["op": "wait", "ms": ms] }
-    /// What the user sees → `<name>.ui`; what the plugin knows → `<name>.md`.
-    private func ui(_ name: String) -> [String: Any] { ["op": "pluginState", "path": path(name + ".ui")] }
-    private func md(_ name: String) -> [String: Any] { command("test-state", path(name + ".md.json")) }
-
-    private func command(_ name: String, _ argument: String? = nil) -> [String: Any] {
-        var step: [String: Any] = ["op": "pluginCommand", "name": "\(id)/\(name)"]
-        if let argument { step["text"] = argument }
-        return step
-    }
-
-    /// Waits until the value of a JavaScript expression in the page contains `want`.
-    private func until(_ js: String, _ want: String, timeout: Double = 10) -> [String: Any] {
-        ["op": "pluginUntil", "name": "\(id)/test-eval", "path": path("until-\(UUID().uuidString)"), "text": js, "pattern": want, "timeout": timeout]
-    }
-
-    private func state(_ want: String, timeout: Double = 10) -> [String: Any] {
-        ["op": "pluginUntil", "name": "\(id)/test-state", "path": path("until-\(UUID().uuidString)"), "pattern": want, "timeout": timeout]
-    }
-
-    /// The value of a JavaScript expression → `<name>.js`.
-    private func eval(_ js: String, _ name: String) -> [String: Any] {
-        ["op": "pluginUntil", "name": "\(id)/test-eval", "path": path(name + ".js"), "text": js, "pattern": ""]
-    }
-
-    // MARK: Results
-
-    private func path(_ name: String) -> String { root.appendingPathComponent(name).path }
-
-    private func file(_ name: String, _ text: String) throws -> URL {
-        let url = root.appendingPathComponent(name)
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        return url
-    }
-
-    private func json(_ name: String) throws -> [String: Any] {
-        let url = root.appendingPathComponent(name.hasSuffix(".md") ? name + ".json" : name)
-        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any], name)
-    }
-
-    private func value(_ name: String) throws -> String { try String(contentsOf: root.appendingPathComponent(name + ".js"), encoding: .utf8) }
-    private func panel(_ name: String) throws -> [String: Any] { try XCTUnwrap(json(name + ".ui")["panel"] as? [String: Any], name) }
-    private func toolbar(_ name: String) throws -> [String] {
-        try XCTUnwrap(json(name + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["id"] as? String }
-    }
-    private func pressed(_ name: String) throws -> [String] {
-        try XCTUnwrap(json(name + ".ui")["toolbar"] as? [[String: Any]]).filter { $0["on"] as? Bool == true }.compactMap { $0["id"] as? String }
-    }
-    private func titles(_ menu: [[String: Any]]) -> [String] {
-        menu.flatMap { [$0["title"] as? String ?? ""] + titles($0["items"] as? [[String: Any]] ?? []) }
-    }
-
-    // MARK: App
-
-    private func wait(for name: String) {
-        let deadline = Date().addingTimeInterval(60)
-        while !FileManager.default.fileExists(atPath: path(name)), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-    }
-
-    private func launch(_ steps: [[String: Any]], env extra: [String: String] = [:], killWhen: String? = nil,
-                        file: StaticString = #filePath, line: UInt = #line) throws {
-        let script = root.appendingPathComponent("script-\(UUID().uuidString).json")
-        try JSONSerialization.data(withJSONObject: steps + [["op": "quit"]]).write(to: script)
-        let log = root.appendingPathComponent("log")
-        FileManager.default.createFile(atPath: log.path, contents: nil)
-        let p = Process()
-        p.executableURL = try binary()
-        var env = ProcessInfo.processInfo.environment
-        env["ZNOTES_SUPPORT_DIR"] = path("support")
-        env["ZNOTES_BUILTIN_PLUGINS_DIR"] = try dist().path
-        env["ZNOTES_LANG"] = "ru"
-        env["ZNOTES_TEST_SCRIPT"] = script.path
-        p.environment = env.merging(extra) { $1 }
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = try FileHandle(forWritingTo: log)
-        try p.run()
-        if let killWhen {
-            wait(for: killWhen)
-            kill(p.processIdentifier, SIGKILL)
-            p.waitUntilExit()
-            return
-        }
-        let deadline = Date().addingTimeInterval(90)
-        while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit", file: file, line: line) }
-        let why = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").filter { $0.contains("znotes") }.suffix(4).joined(separator: "\n") ?? ""
-        XCTAssertEqual(p.terminationReason, .exit, why, file: file, line: line)
-        XCTAssertEqual(p.terminationStatus, 0, "a wait step timed out: \(why)", file: file, line: line)
-    }
-
-    private func dist() throws -> URL {
-        let dist = packageRoot.appendingPathComponent("plugins/markdown/dist")
-        guard FileManager.default.fileExists(atPath: dist.appendingPathComponent("\(id)/plugin.json").path) else {
-            if ProcessInfo.processInfo.environment["ZNOTES_RUST_REQUIRED"] == "1" { XCTFail("the Markdown plugin is not built") }
-            throw XCTSkip("the Markdown plugin is not built (plugins/markdown/build.sh)")
-        }
-        return dist
-    }
-
-    private func binary() throws -> URL {
-        let env = ProcessInfo.processInfo.environment
-        if let p = env["ZNOTES_BINARY"] { return URL(fileURLWithPath: p) }
-        let candidate = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("znotes")
-        if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
-        if env["ZNOTES_E2E_REQUIRED"] == "1" { XCTFail("znotes binary not found at \(candidate.path)") }
-        throw XCTSkip("znotes binary not built")
-    }
-
-    /// The C fixture with two panels in every tab.
-    private func cFixture() throws -> URL {
-        let folder = root.appendingPathComponent("fixture-plugin")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        p.arguments = ["clang", "-dynamiclib", "-O1", "-DFIX_PANELS",
-                       "-I", packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include").path,
-                       packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
-                       "-o", folder.appendingPathComponent("libfixture.dylib").path]
-        try p.run()
-        p.waitUntilExit()
-        XCTAssertEqual(p.terminationStatus, 0)
-        _ = try file("fixture-plugin/plugin.json", """
-        {"id": "dev.znotes.fixture", "name": "Fixture", "version": "1.0.0", "api_version": 1, "library": "libfixture.dylib",
-         "permissions": ["editor.read", "editor.write", "ui"], "activation": "global"}
-        """)
-        return folder
-    }
-}
-
-/// Counts connections to a local port. With `answer`: a web server that has this PNG at every address.
-private final class CountingServer {
-    let port: UInt16
-    private let socket: Int32
-    private var accepted: [Double] = []
-    private let lock = NSLock()
-    private let done = DispatchSemaphore(value: 0)
-
-    /// When the connections came (Unix time).
-    var times: [Double] { lock.withLock { accepted } }
-
-    init(answer: Data? = nil, delay: Double = 0) throws {
-        socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let s = socket
-        let bound = withUnsafeMutablePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, size) == 0 && listen(s, 64) == 0 && getsockname(s, $0, &size) == 0 }
-        }
-        guard bound else { throw POSIXError(.EADDRNOTAVAIL) }
-        port = UInt16(bigEndian: address.sin_port)
-        Thread.detachNewThread { [self] in
-            while true {
-                let c = accept(socket, nil, nil)
-                if c < 0 { break }
-                lock.withLock { accepted.append(Date().timeIntervalSince1970) }
-                guard let answer else { close(c); continue }
-                Thread.detachNewThread {
-                    var on: Int32 = 1
-                    setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-                    var request = [UInt8](repeating: 0, count: 8192)
-                    _ = recv(c, &request, request.count, 0)
-                    Thread.sleep(forTimeInterval: delay)
-                    let head = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: \(answer.count)\r\nConnection: close\r\n\r\n"
-                    let all = Data(head.utf8) + answer
-                    _ = all.withUnsafeBytes { send(c, $0.baseAddress, $0.count, 0) }
-                    close(c)
-                }
-            }
-            done.signal()
-        }
-    }
-
-    func stop() -> Int {
-        shutdown(socket, SHUT_RDWR)
-        close(socket)
-        _ = done.wait(timeout: .now() + 2)
-        return times.count
     }
 }

@@ -1,9 +1,11 @@
 #!/bin/sh
 # The Markdown split in the release app: typing latency with the preview open, time from a pause to the new preview,
-# first opening of the split, documents of 1, 2, 4 and 12 million characters.
-# Usage: scripts/bench-markdown.sh [runs]   (default 5; typing takes min(runs, 3) runs of 200 keys). Medians are printed.
+# first opening of the split, documents of 1, 2, 4 and 12 million characters. And WYSIWYG: typing and switching to it.
+# Usage: scripts/bench-markdown.sh [--wysiwyg] [runs]   (default 5; typing takes min(runs, 3) runs of 200 keys). Medians are
+# printed. --wysiwyg: only that mode.
 set -eu
 cd "$(dirname "$0")/.."
+if [ "${1:-}" = "--wysiwyg" ]; then export PART=wysiwyg; shift; fi
 RUNS="${1:-5}"
 [ -x build/znotes.app/Contents/MacOS/znotes ] || { echo "build the app first: make app" >&2; exit 1; }
 printf 'machine: %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
@@ -89,7 +91,7 @@ class Run:
 
 
 def report(name, values, unit="ms"):
-    print(f"{name:<46} {statistics.median(values):8.1f} {unit}   (min {min(values):.1f}, max {max(values):.1f}, runs {len(values)})", flush=True)
+    print(f"{name:<52} {statistics.median(values):8.1f} {unit}   (min {min(values):.1f}, max {max(values):.1f}, runs {len(values)})", flush=True)
 
 
 WATCH = """(globalThis.last = 0, new MutationObserver(() => last = performance.timeOrigin + performance.now())
@@ -137,9 +139,37 @@ def large(name, text, runs):
     print(f"{name}: sections shown {sections[0]}, message: {s['strip'] or 'none'}", flush=True)
 
 
+def wysiwyg(name, text, runs):
+    """Goals: typing p95 of 16 ms, 500 ms to switch, no longer stall on the way."""
+    p95, longest, plain, switches, stalls, at_once = [], [], [], [], [], []
+    keys = "some **bold** text and `code` more "
+    for _ in range(runs):
+        r = Run(text)
+        bench = {"op": "bench", "count": 200, "at": 0.5, "intervalMs": 30, "text": keys}
+        r.go([{**bench, "path": r.path("source.json")}, {"op": "scroll", "at": 0}, {"op": "measure-main-latency-start"}, r.mark("t0"),
+              command("mode-wysiwyg"), r.state('"formatted":true'), r.mark("t1"), {"op": "wait", "ms": 200},
+              {"op": "measure-main-latency-stop"}, {"op": "find-dump", "path": r.path("stall.json")}, {**bench, "path": r.path("bench.json")}])
+        b = r.read("bench.json")
+        at_once.append(100 * b["keysDrawnWithDecorations"] / b["keystrokes"])
+        p95.append(b["latencyP95Ms"])
+        longest.append(b["latencyMaxMs"])
+        plain.append(r.read("source.json")["latencyP95Ms"])
+        switches.append((r.read("t1") - r.read("t0")) * 1000)
+        stalls.append(r.read("stall.json")["mainLatencyLongestTurnMs"])
+    report(f"{name}: switch to WYSIWYG (to within 50 ms)", switches)
+    report(f"{name}: longest stall on the way", stalls)
+    report(f"{name}: typing p95 in WYSIWYG", p95)
+    report(f"{name}: typing max in WYSIWYG", longest)
+    # The others are drawn with the decorations znotes has moved, and get theirs from the background right after that.
+    report(f"{name}: keys formatted in the same drawing", at_once, "% ")
+    report(f"{name}: typing p95 in the source", plain)
+
+
 part = os.environ.get("PART", "all")
 if part in ("all", "typing"):
     typing("5 000 lines", document(lines=5000), min(RUNS, 3), RUNS)
+if part in ("all", "wysiwyg"):
+    wysiwyg("5 000 lines", document(lines=5000), min(RUNS, 3))
 if part in ("all", "threshold"):
     # The threshold itself: just below it the preview still follows the typing.
     typing("2M characters", document(characters=1_999_000), RUNS, RUNS)

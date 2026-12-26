@@ -182,9 +182,10 @@ final class LanguageTests: PluginTestCase {
             let inst = try start("dev.znotes.markdown", language)
             let shown = runtime.commands.commands(of: inst.id).map { runtime.text($0.title, of: inst) }
                 + runtime.toolbarItems(for: d).map(\.title) + [inst.manifest.description, inst.manifest.settings[0].title].map { runtime.text($0!, of: inst) }
-            XCTAssertEqual(shown.count, 11)
+            XCTAssertEqual(shown.count, 14)
             for text in shown {
                 XCTAssertTrue(text.hasPrefix(mark), text)
+                if text == "WYSIWYG" { continue } // in every language
                 XCTAssertEqual(text.contains { ("а"..."я").contains($0) }, language == "ru", text)
             }
             let panel = try XCTUnwrap(runtime.panels.values.first { $0.pluginID == inst.id })

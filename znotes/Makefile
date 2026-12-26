@@ -12,7 +12,7 @@
 #                  decorations of that key (release app and the Rust example)
 #   make bench-actions  speed of the everyday actions of the editor next to their goals (release app)
 #   make markdown  built-in Markdown plugin: fmt, clippy, tests, licenses, build (scripts/markdown.sh)
-#   make bench-markdown  typing and preview latency of the Markdown split (release app)
+#   make bench-markdown  typing and preview latency of the Markdown split, typing in WYSIWYG (release app)
 #   make install   copy znotes.app to $(APPDIR) and link the `znotes` command into $(BINDIR)
 #   make sdk-test  Rust SDK: bindings check, fmt, clippy, tests, example and template build (scripts/sdk.sh)
 #   make example-plugin  build the Rust example into sdk/rust/examples/uppercase/dist/uppercase/
