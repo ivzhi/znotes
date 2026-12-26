@@ -130,4 +130,153 @@ final class ScrollRestoreTests: XCTestCase {
             XCTAssertEqual(doc.restoredTop != nil, kept)
         }
     }
+
+    // MARK: A hidden tab
+
+    /// A long text with lines of different lengths, scrolled to its middle and hidden the way a window hides a tab. Then
+    /// TextKit estimates its heights anew: the same height is another line.
+    private func hideScrolled(estimatesChange: Bool = true) throws -> ScrollAnchor {
+        doc = Document(text: (0..<40_000).map { "line \($0) " + String(repeating: "abc def ", count: $0 * 7 % 17) }.joined(separator: "\n"))
+        doc.wasShown = true
+        editor = doc.makeEditorIfNeeded(settings: AppSettings())
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        show()
+        window.display()
+        editor.scroll(toY: (editor.textView.frame.height - 400) * 0.6)
+        spin(0.2)
+        let shown = try XCTUnwrap(doc.top)
+        XCTAssertGreaterThan(shown.line, 10_000)
+        editor.willHide()
+        editor.scrollView.removeFromSuperview()
+        if estimatesChange { try estimateAgain() }
+        return shown
+    }
+
+    private func show() {
+        editor.scrollView.frame = window.contentView!.bounds
+        window.contentView!.addSubview(editor.scrollView)
+        editor.willShow()
+    }
+
+    private func estimateAgain() throws {
+        let manager = try XCTUnwrap(editor.textView.textLayoutManager), y = clip.bounds.minY
+        manager.invalidateLayout(for: manager.documentRange)
+        editor.textView.layoutViewport()
+        XCTAssertEqual(clip.bounds.minY, y)
+    }
+
+    private func drawnTop() throws -> (line: Int, column: Int) {
+        let row = try XCTUnwrap(editor.textView.visibleRows().first), line = editor.lineIndex.line(at: row.range.location)
+        return (line, row.range.location - editor.lineIndex.start(ofLine: line))
+    }
+
+    func testAHiddenTabKeepsItsRow() throws {
+        let shown = try hideScrolled(), drawn = try drawnTop()
+        XCTAssertNotEqual(drawn.line, shown.line, "the estimates did not change: the test checks nothing")
+        XCTAssertEqual(doc.top, shown)
+        doc.keepViewState() // closed, or its window
+        XCTAssertEqual(doc.restoredTop, shown)
+    }
+
+    func testAHiddenTabIsShownAtItsRow() throws {
+        let shown = try hideScrolled()
+        show()
+        spin()
+        XCTAssertEqual(try drawnTop().line, shown.line)
+        XCTAssertEqual(try drawnTop().column, shown.column)
+        XCTAssertEqual(try XCTUnwrap(doc.top).dy, shown.dy, accuracy: 1)
+        // From here on the user scrolls.
+        scroll(by: 400)
+        XCTAssertGreaterThan(try XCTUnwrap(doc.top).line, shown.line)
+    }
+
+    /// Nothing has moved: showing the tab scrolls nothing.
+    func testShowingATabDoesNotScroll() throws {
+        _ = try hideScrolled(estimatesChange: false)
+        let y = clip.bounds.minY
+        show()
+        spin(0.2)
+        XCTAssertEqual(clip.bounds.minY, y, accuracy: 0.5) // a whole pixel
+    }
+
+    /// Lines added above by a plugin or by another program move the row down with its text.
+    func testTheRowOfAHiddenTabMovesWithTheText() throws {
+        let shown = try hideScrolled()
+        editor.textView.textStorage!.replaceCharacters(in: NSRange(location: 0, length: 0), with: "a\nb\nc\n")
+        XCTAssertEqual(try XCTUnwrap(doc.top).line, shown.line + 3)
+        XCTAssertEqual(try XCTUnwrap(doc.top).column, shown.column)
+    }
+
+    private func line(_ n: Int) -> NSRange { editor.lineIndex.contentRange(ofLine: n) }
+
+    /// Several edits at once: the storage names only the range from the first to the last, and the row is inside it.
+    func testEditsAroundTheRowOfAHiddenTab() throws {
+        let shown = try hideScrolled()
+        doc.pluginApply([(NSRange(location: 0, length: 0), "a\nb\n"), (line(39_999), "the end")], undoName: "Edit")
+        try estimateAgain()
+        XCTAssertEqual(try XCTUnwrap(doc.top).line, shown.line + 2)
+        XCTAssertEqual(try XCTUnwrap(doc.top).column, shown.column)
+        show()
+        spin()
+        XCTAssertEqual(try drawnTop().line, shown.line + 2)
+    }
+
+    /// A plugin that formats a file replaces all of it.
+    func testReplacingAllOfAHiddenTabKeepsTheLine() throws {
+        let shown = try hideScrolled()
+        doc.pluginApply([(NSRange(location: 0, length: doc.text.utf16.count), doc.text.replacingOccurrences(of: "abc", with: "xyz"))], undoName: "Format")
+        try estimateAgain()
+        XCTAssertEqual(try XCTUnwrap(doc.top).line, shown.line)
+        XCTAssertEqual(try XCTUnwrap(doc.top).column, shown.column)
+        show()
+        spin()
+        XCTAssertEqual(try drawnTop().line, shown.line)
+        XCTAssertEqual(try drawnTop().column, shown.column)
+    }
+
+    /// The text gets so much shorter that its end is above the height the tab was scrolled to.
+    func testTheRowOfAHiddenTabWhenMostOfTheTextAboveIsRemoved() throws {
+        let shown = try hideScrolled(), removed = shown.line - 1_000
+        doc.pluginApply([(NSRange(location: 0, length: editor.lineIndex.start(ofLine: removed)), "")], undoName: "Remove")
+        XCTAssertEqual(try XCTUnwrap(doc.top).line, 1_000)
+        show()
+        spin()
+        XCTAssertEqual(try drawnTop().line, 1_000)
+    }
+
+    func testMovingAHiddenPlaceByEdits() {
+        func moved(_ offset: Int, _ edits: TextEdit...) -> Int {
+            var top = HiddenTop(offset: offset, dy: 0, y: 0)
+            top.move(byEdits: edits)
+            return top.offset
+        }
+        let r = { (a: Int, b: Int) in NSRange(location: a, length: b) }
+        XCTAssertEqual(moved(50, TextEdit(r(0, 10), "abc"), TextEdit(r(90, 5), "")), 43)
+        XCTAssertEqual(moved(50, TextEdit(r(50, 0), "abc")), 50, "put in at the row: it starts there")
+        XCTAssertEqual(moved(50, TextEdit(r(40, 10), "")), 40, "ends at the row")
+        XCTAssertEqual(moved(50, TextEdit(r(0, 0), "ab"), TextEdit(r(40, 20), "123456789012345")), 52)
+        XCTAssertEqual(moved(50, TextEdit(r(0, 0), "ab"), TextEdit(r(40, 20), "123")), 45, "not past the replacement")
+        XCTAssertEqual(moved(0, TextEdit(r(0, 5), "")), 0)
+    }
+
+    /// Read again from the disk: the line of the same number, as in the tab on the screen.
+    func testAReplacedTextOfAHiddenTabKeepsTheLine() throws {
+        let shown = try hideScrolled()
+        editor.replaceAllText("new\n" + doc.text)
+        try estimateAgain()
+        XCTAssertEqual(try XCTUnwrap(doc.top).line, shown.line)
+    }
+
+    /// A plugin scrolls the hidden tab: that is its place now.
+    func testAScrolledHiddenTabGetsANewRow() throws {
+        _ = try hideScrolled()
+        doc.pluginScroll(to: editor.lineIndex.start(ofLine: 500), center: false)
+        XCTAssertEqual(try XCTUnwrap(doc.top).line, 500)
+        try estimateAgain()
+        XCTAssertEqual(try XCTUnwrap(doc.top).line, 500)
+        show()
+        spin(0.2)
+        XCTAssertEqual(try drawnTop().line, 500)
+    }
 }

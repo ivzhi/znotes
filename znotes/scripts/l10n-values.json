@@ -373,6 +373,9 @@
       "how many files there are",
       "name of the file"
     ],
+    "{0} line break": [
+      "LF, CR or CRLF"
+    ],
     "{0} was not found. Choose another in View › Terminal › External Terminal": [
       "name of the app"
     ],

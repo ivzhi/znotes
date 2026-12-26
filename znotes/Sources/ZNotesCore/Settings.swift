@@ -45,6 +45,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var validateJSON = true
     /// The list of words opens by itself while code is typed.
     public var autoComplete = true
+    /// In HTML `>` after an opening tag adds the closing one.
+    public var closeHTMLTags = true
     public var showInvisibles = false
     /// The "Escapes" checkbox of the search bar.
     public var searchSpecialCharacters = false
@@ -98,6 +100,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         continueLists = (try? c.decodeIfPresent(Bool.self, forKey: .continueLists)) ?? d.continueLists
         validateJSON = (try? c.decodeIfPresent(Bool.self, forKey: .validateJSON)) ?? d.validateJSON
         autoComplete = (try? c.decodeIfPresent(Bool.self, forKey: .autoComplete)) ?? d.autoComplete
+        closeHTMLTags = (try? c.decodeIfPresent(Bool.self, forKey: .closeHTMLTags)) ?? d.closeHTMLTags
         showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
         searchSpecialCharacters = (try? c.decodeIfPresent(Bool.self, forKey: .searchSpecialCharacters)) ?? d.searchSpecialCharacters
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar

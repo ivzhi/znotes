@@ -62,6 +62,7 @@ import ZNotesCore
     @objc optional func toggleIndentWithSpaces(_ sender: Any?)
     @objc optional func toggleJSONValidation(_ sender: Any?)
     @objc optional func toggleAutoCompletion(_ sender: Any?)
+    @objc optional func toggleHTMLTagClosing(_ sender: Any?)
     @objc optional func setTabWidth(_ sender: Any?)
     @objc optional func setTheme(_ sender: Any?)
     @objc optional func toggleTree(_ sender: Any?)
