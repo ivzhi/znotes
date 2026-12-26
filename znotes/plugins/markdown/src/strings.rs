@@ -52,6 +52,48 @@ texts! {
     NO_FILE: "Файл не найден: {}", "File not found: {}";
     NO_HEADING: "Раздел не найден: {}", "Section not found: {}";
     CHECK: "Отметить пункт", "Toggle Done";
+    // note: name of the list with the levels of headings, and a button's name when the selected lines have different levels
+    HEADING: "Заголовок", "Heading";
+    // note: a line that is not a heading, first in the list of heading levels
+    PLAIN_TEXT: "Обычный текст", "Plain Text";
+    HEADING_LEVEL: "Заголовок {}", "Heading {}";
+    BOLD: "Жирный", "Bold";
+    ITALIC: "Курсив", "Italic";
+    STRIKETHROUGH: "Зачёркнутый", "Strikethrough";
+    // note: a piece of code inside a line
+    CODE: "Код", "Code";
+    BULLETED_LIST: "Маркированный список", "Bulleted List";
+    NUMBERED_LIST: "Нумерованный список", "Numbered List";
+    CHECKLIST: "Чеклист", "Checklist";
+    QUOTE: "Цитата", "Quote";
+    CODE_BLOCK: "Блок кода", "Code Block";
+    // note: a horizontal line between parts of a text
+    RULE: "Линия", "Horizontal Line";
+    // note: a command that opens a window
+    LINK_COMMAND: "Ссылка…", "Link…";
+    // note: a command that opens a window
+    IMAGE_COMMAND: "Картинка…", "Image…";
+    // note: title of a window
+    LINK: "Ссылка", "Link";
+    // note: title of a window
+    IMAGE: "Картинка", "Image";
+    // note: field: the text of a link
+    LINK_TEXT: "Текст", "Text";
+    // note: field: where a link leads
+    ADDRESS: "Адрес", "Address";
+    // note: field: text shown instead of an image
+    DESCRIPTION: "Описание", "Description";
+    FILE_OR_ADDRESS: "Файл или адрес", "File or address";
+    // note: button that opens a window to choose a file
+    CHOOSE: "Выбрать…", "Choose…";
+    INSERT: "Вставить", "Insert";
+    DONE: "Готово", "Done";
+    CANCEL: "Отмена", "Cancel";
+    REMOVE_LINK: "Убрать ссылку", "Remove Link";
+    NOT_SAVED: "Документ ещё не сохранён", "The document is not saved yet";
+    NOT_SAVED_MORE: "После сохранения путь к картинке будет коротким, от папки документа.", "Once it is saved, the path to the image will be short, from the folder of the document.";
+    SAVE_DOCUMENT: "Сохранить документ", "Save Document";
+    INSERT_FULL_PATH: "Вставить полный путь", "Insert Full Path";
     BIG_SHORT: "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке", "Over 2 million characters: no WYSIWYG, the preview is updated by hand";
     BIG: "Документ больше 2 млн символов: рендер обновляется по кнопке.", "Over 2 million characters: the preview is updated by hand.";
     PARTIAL: "Показана часть документа.", "Part of the document is shown.";
