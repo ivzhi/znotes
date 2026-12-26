@@ -86,7 +86,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
     let dotAllBox = NSButton(checkboxWithTitle: L("Точка включает перевод строки", "Dot matches line breaks"), target: nil, action: nil)
     let extendedBox = NSButton(checkboxWithTitle: L("Свободная запись", "Free spacing"), target: nil, action: nil)
     let statusLabel = NSTextField(wrappingLabelWithString: "")
-    let testView = NSTextView()
+    let testView = PlainTextView()
     let previewView = NSTextView()
     let table = NSTableView()
     private var cheatSheetButton: NSButton!

@@ -79,7 +79,7 @@ enum UITexts {
 
     private static func clipped(in content: NSView) -> [(text: String, why: String, place: String)] {
         var out: [(text: String, why: String, place: String)] = []
-        var shown: [(text: String, view: NSView, frame: NSRect)] = []
+        var shown: [(text: String, pane: SettingsPane?, frame: NSRect)] = []
 
         /// The size the text needs and whether it is shown in full in another way when it does not get it.
         func needs(_ view: NSView) -> (text: String, size: NSSize, hasWayOut: Bool)? {
@@ -122,10 +122,11 @@ enum UITexts {
                 if view.enclosingScrollView == nil || pane != nil {
                     let room = pane.map { $0.convert($0.bounds, to: content) } ?? content.bounds
                     if !room.insetBy(dx: -1, dy: -1).contains(frame) { out.append((text, "outside the window", here)) }
-                    if let other = shown.first(where: { $0.frame.insetBy(dx: 1, dy: 1).intersects(frame.insetBy(dx: 1, dy: 1)) }) {
+                    // What is scrolled away does not cover the texts around the section.
+                    if let other = shown.first(where: { $0.pane === pane && $0.frame.insetBy(dx: 1, dy: 1).intersects(frame.insetBy(dx: 1, dy: 1)) }) {
                         out.append((text, "over “\(other.text)”", here))
                     }
-                    shown.append((text, view, frame))
+                    shown.append((text, pane, frame))
                 }
                 return
             }
