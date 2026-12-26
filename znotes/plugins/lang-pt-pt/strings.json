@@ -174,9 +174,21 @@
         "ru": "Авторы: {0}",
         "text": "Autores: {0}"
       },
+      "Black": {
+        "ru": "Чёрный",
+        "text": "Preto"
+      },
       "Block selection: ⌥ + mouse drag or ⌥⇧ + arrow keys. Typing, ⌫, ⌘C/⌘X/⌘V work on the block.": {
         "ru": "Блочное выделение: ⌥ + перетаскивание мышью или ⌥⇧ + стрелки. Набор, ⌫, ⌘C/⌘X/⌘V работают блоком.",
         "text": "Seleção em bloco: ⌥ + arrastar com o rato ou ⌥⇧ + setas. Escrever, ⌫ e ⌘C/⌘X/⌘V atuam no bloco."
+      },
+      "Blue": {
+        "ru": "Синий",
+        "text": "Azul"
+      },
+      "Bright": {
+        "ru": "Яркие",
+        "text": "Brilhantes"
       },
       "Bring All to Front": {
         "ru": "Все окна — на передний план",
@@ -346,6 +358,10 @@
         "ru": "Закрыть сообщение",
         "text": "Fechar a mensagem"
       },
+      "Colors": {
+        "ru": "Цвета",
+        "text": "Cores"
+      },
       "Columns": {
         "ru": "Колонки",
         "text": "Colunas"
@@ -402,13 +418,29 @@
         "ru": "Создан",
         "text": "Criado"
       },
+      "Custom Colors": {
+        "ru": "Свои цвета",
+        "text": "Cores personalizadas"
+      },
       "Cut": {
         "ru": "Вырезать",
         "text": "Cortar"
       },
+      "Cyan": {
+        "ru": "Голубой",
+        "text": "Ciano"
+      },
       "Dark": {
         "ru": "Тёмная",
         "text": "Escuro"
+      },
+      "Dark (in use)": {
+        "ru": "Тёмная (сейчас)",
+        "text": "Escuro (em uso)"
+      },
+      "Dark theme": {
+        "ru": "Тёмная тема",
+        "text": "Tema escuro"
       },
       "Date": {
         "ru": "Дата",
@@ -445,6 +477,10 @@
       "Decode {0}": {
         "ru": "Декодировать {0}",
         "text": "Descodificar {0}"
+      },
+      "Default": {
+        "ru": "По умолчанию",
+        "text": "Predefinição"
       },
       "Delete": {
         "ru": "Удаление",
@@ -497,6 +533,14 @@
       "Editor": {
         "ru": "Редактор",
         "text": "Editor"
+      },
+      "Editor background": {
+        "ru": "Фон редактора",
+        "text": "Fundo do editor"
+      },
+      "Editor text": {
+        "ru": "Текст редактора",
+        "text": "Texto do editor"
       },
       "Empty: the same as in the editor.": {
         "ru": "Пусто — как в редакторе.",
@@ -706,6 +750,10 @@
         "ru": "Перейти к вкладке",
         "text": "Ir para o separador"
       },
+      "Green": {
+        "ru": "Зелёный",
+        "text": "Verde"
+      },
       "Group {0}": {
         "ru": "Группа {0}",
         "text": "Grupo {0}"
@@ -898,6 +946,14 @@
         "ru": "Светлая",
         "text": "Claro"
       },
+      "Light (in use)": {
+        "ru": "Светлая (сейчас)",
+        "text": "Claro (em uso)"
+      },
+      "Light theme": {
+        "ru": "Светлая тема",
+        "text": "Tema claro"
+      },
       "Line 1–{0}. A column may follow: 120:5": {
         "ru": "Строка 1–{0}. Можно указать колонку: 120:5",
         "text": "Linha 1–{0}. Pode acrescentar a coluna: 120:5"
@@ -941,6 +997,10 @@
       "Looking for Applications…": {
         "ru": "Поиск программ…",
         "text": "A procurar aplicações…"
+      },
+      "Magenta": {
+        "ru": "Пурпурный",
+        "text": "Magenta"
       },
       "Main font": {
         "ru": "Основной шрифт",
@@ -1122,6 +1182,10 @@
         "ru": "Плагины не установлены. «Установить из папки…» добавит плагин.",
         "text": "Nenhum plugin instalado. «Instalar de uma pasta…» adiciona um."
       },
+      "Normal": {
+        "ru": "Обычные",
+        "text": "Normais"
+      },
       "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.": {
         "ru": "Не действует: для этого языка используется плагин «{0}» ({1}). Чтобы использовать этот, выключите тот.",
         "text": "Não está em uso: o plugin «{0}» ({1}) é usado para este idioma. Para usar este, desative o outro."
@@ -1129,6 +1193,10 @@
       "Not in use: this language is built into znotes, a plugin does not replace it.": {
         "ru": "Не действует: этот язык встроен в znotes, плагин его не заменяет.",
         "text": "Não está em uso: este idioma já vem no znotes e nenhum plugin o substitui."
+      },
+      "Not saved. Enter a color as #RRGGBB.": {
+        "ru": "Не сохранено. Введите цвет в виде #RRGGBB.",
+        "text": "Não guardado. Introduza uma cor como #RRGGBB."
       },
       "Not saved. Enter a number from {0} to {1}.": {
         "ru": "Не сохранено. Введите число от {0} до {1}.",
@@ -1358,6 +1426,10 @@
         "ru": "Недавних файлов",
         "text": "Ficheiros recentes"
       },
+      "Red": {
+        "ru": "Красный",
+        "text": "Vermelho"
+      },
       "Redo": {
         "ru": "Повторить",
         "text": "Refazer"
@@ -1453,6 +1525,10 @@
       "Replace with": {
         "ru": "Заменить на",
         "text": "Substituir por"
+      },
+      "Replace your colors with the scheme “{0}”?": {
+        "ru": "Заменить свои цвета схемой «{0}»?",
+        "text": "Substituir as suas cores pelo esquema “{0}”?"
       },
       "Replacement": {
         "ru": "Замена",
@@ -1557,6 +1633,10 @@
       "Save with Encoding": {
         "ru": "Сохранять в кодировке",
         "text": "Guardar com a codificação"
+      },
+      "Scheme": {
+        "ru": "Схема",
+        "text": "Esquema"
       },
       "Scrollback lines": {
         "ru": "Строк прокрутки",
@@ -1754,9 +1834,21 @@
         "ru": "Терминал",
         "text": "Terminal"
       },
+      "Terminal background": {
+        "ru": "Фон терминала",
+        "text": "Fundo do terminal"
+      },
       "Terminal font": {
         "ru": "Шрифт терминала",
         "text": "Tipo de letra do terminal"
+      },
+      "Terminal palette": {
+        "ru": "Палитра терминала",
+        "text": "Paleta do terminal"
+      },
+      "Terminal text": {
+        "ru": "Текст терминала",
+        "text": "Texto do terminal"
       },
       "Terminal “{0}” was not found.": {
         "ru": "Терминал «{0}» не найден.",
@@ -1769,6 +1861,14 @@
       "Text changed. Result discarded.": {
         "ru": "Текст изменился. Результат не применён.",
         "text": "O texto mudou. O resultado foi descartado."
+      },
+      "Text in the editor": {
+        "ru": "Текст в редакторе",
+        "text": "Texto no editor"
+      },
+      "Text in the terminal": {
+        "ru": "Текст в терминале",
+        "text": "Texto no terminal"
       },
       "The JSON is valid": {
         "ru": "JSON корректен",
@@ -1918,9 +2018,9 @@
         "ru": "Таблица функций плагина слишком мала, размер в байтах: {0}.",
         "text": "A tabela de funções do plugin é demasiado pequena; tamanho em bytes: {0}."
       },
-      "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.": {
-        "ru": "Плагин собран под черновую ревизию API {0}, нужна {1} — пересоберите плагин.",
-        "text": "O plugin foi compilado para a revisão preliminar {0} da API e é necessária a {1}: volte a compilá-lo."
+      "The plugin is built for draft API revision {0}, the final revision {1} is required — rebuild the plugin with the current SDK.": {
+        "ru": "Плагин собран под черновую ревизию API {0}, а нужна финальная, {1} — пересоберите плагин с новым SDK.",
+        "text": "O plugin foi compilado para a revisão preliminar {0} da API e é necessária a final, a {1}: volte a compilá-lo com o SDK atual."
       },
       "The plugin library points outside its folder.": {
         "ru": "Библиотека плагина указывает за пределы его папки.",
@@ -1994,6 +2094,10 @@
         "ru": "В тексте переводов строк нет.",
         "text": "O texto não tem quebras de linha."
       },
+      "The text is hard to read on this background: the contrast is {0}:1, reading needs at least {1}:1.": {
+        "ru": "Текст плохо виден на этом фоне: контраст {0}:1, для чтения нужно от {1}:1.",
+        "text": "O texto é difícil de ler neste fundo: o contraste é de {0}:1 e a leitura exige pelo menos {1}:1."
+      },
       "The text is still in the tab.": {
         "ru": "Текст остался во вкладке.",
         "text": "O texto continua no separador."
@@ -2013,6 +2117,10 @@
       "Theme": {
         "ru": "Тема",
         "text": "Tema"
+      },
+      "Theme whose colors are changed": {
+        "ru": "Тема, цвета которой меняются",
+        "text": "Tema cujas cores são alteradas"
       },
       "There is already a file “{0}” on disk that znotes has not read.": {
         "ru": "На диске уже есть файл «{0}», которого znotes не читал.",
@@ -2190,6 +2298,10 @@
         "ru": "Прочитан как",
         "text": "Foi lido como"
       },
+      "White": {
+        "ru": "Белый",
+        "text": "Branco"
+      },
       "Whole word": {
         "ru": "Целое слово",
         "text": "Palavra inteira"
@@ -2214,6 +2326,10 @@
         "ru": "Годы",
         "text": "Anos"
       },
+      "Yellow": {
+        "ru": "Жёлтый",
+        "text": "Amarelo"
+      },
       "You do not have permission to put the file into this folder.": {
         "ru": "Нет прав, чтобы перенести файл в эту папку.",
         "text": "Não tem permissão para colocar o ficheiro nesta pasta."
@@ -2229,6 +2345,14 @@
       "Your choice of the language is kept in the settings and works again when the plugin is back.": {
         "ru": "Выбор языка в настройках сохранится и снова начнёт действовать, когда плагин появится.",
         "text": "O idioma escolhido mantém-se nas definições e volta a ser usado quando o plugin estiver disponível."
+      },
+      "Your colors of the dark theme will be lost. The light theme will not change.": {
+        "ru": "Ваши цвета тёмной темы не сохранятся. Светлая тема не изменится.",
+        "text": "As suas cores do tema escuro serão perdidas. O tema claro não mudará."
+      },
+      "Your colors of the light theme will be lost. The dark theme will not change.": {
+        "ru": "Ваши цвета светлой темы не сохранятся. Тёмная тема не изменится.",
+        "text": "As suas cores do tema claro serão perdidas. O tema escuro não mudará."
       },
       "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.": {
         "ru": "Ваши правки остались во вкладках. Сохраните эти файлы по ⌘S или выберите «Не сохранять».",
@@ -2558,9 +2682,17 @@
         "ru": "Сочетания клавиш znotes",
         "text": "Atalhos de teclado do znotes"
       },
+      "{0} (dark theme)": {
+        "ru": "{0} (тёмная тема)",
+        "text": "{0} (tema escuro)"
+      },
       "{0} (default)": {
         "ru": "{0} (по умолчанию)",
         "text": "{0} (predefinida)"
+      },
+      "{0} (light theme)": {
+        "ru": "{0} (светлая тема)",
+        "text": "{0} (tema claro)"
       },
       "{0} (not available)": {
         "ru": "{0} (недоступен)",
@@ -2629,6 +2761,14 @@
       "{0} {1}, {2}": {
         "ru": "{1} {0} {2}",
         "text": "{1} de {0} de {2}"
+      },
+      "{0}, bright": {
+        "ru": "{0}, яркий",
+        "text": "{0}, brilhante"
+      },
+      "{0}, normal": {
+        "ru": "{0}, обычный",
+        "text": "{0}, normal"
       },
       "— not matched": {
         "ru": "— не участвовала",

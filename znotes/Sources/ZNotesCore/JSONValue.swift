@@ -121,7 +121,7 @@ public enum SettingsFile {
     }
 
     /// Sets (or removes, with nil) the subtree at `path`, e.g. ["plugins", "dev.znotes.uppercase"].
-    static func set(_ node: JSONValue, _ path: ArraySlice<String>, _ value: JSONValue?) -> JSONValue {
+    public static func set(_ node: JSONValue, _ path: ArraySlice<String>, _ value: JSONValue?) -> JSONValue {
         guard let key = path.first else { return value ?? .null }
         var o = node.objectValue ?? [:]
         if path.count == 1 {

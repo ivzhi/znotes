@@ -203,6 +203,9 @@
     "Remove plugin “{0}”?": [
       "name of the plugin"
     ],
+    "Replace your colors with the scheme “{0}”?": [
+      "name of the scheme"
+    ],
     "Reset the section “{0}”?": [
       "name of a section of the settings window"
     ],
@@ -309,7 +312,7 @@
     "The plugin function table is too small, size in bytes: {0}.": [
       "how many bytes"
     ],
-    "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.": [
+    "The plugin is built for draft API revision {0}, the final revision {1} is required — rebuild the plugin with the current SDK.": [
       "revision the plugin has",
       "revision znotes needs"
     ],
@@ -338,6 +341,10 @@
     ],
     "The text contains characters that {0} cannot represent.": [
       "name of the encoding"
+    ],
+    "The text is hard to read on this background: the contrast is {0}:1, reading needs at least {1}:1.": [
+      "contrast of the two colors, such as 2.3",
+      "the smallest good contrast, 4.5"
     ],
     "The translation is incomplete: texts translated: {0} of {1} ({2}%). The others are shown in English:": [
       "how many are translated",
@@ -411,8 +418,14 @@
     "unknown permission “{0}”": [
       "name of the permission, written by the author of the plugin"
     ],
+    "{0} (dark theme)": [
+      "name of a color setting"
+    ],
     "{0} (default)": [
       "name of the application"
+    ],
+    "{0} (light theme)": [
+      "name of a color setting"
     ],
     "{0} (not available)": [
       "name of the language, in that language"
@@ -455,6 +468,12 @@
       "name of the month",
       "day of the month",
       "year"
+    ],
+    "{0}, bright": [
+      "name of a color"
+    ],
+    "{0}, normal": [
+      "name of a color"
     ],
     "“Rename” names the new file “{0}”.": [
       "the new name of the file"

@@ -10,9 +10,6 @@ final class SettingsWindowTests: XCTestCase {
     private var app: AppController!
     private var window: SettingsWindowController { app.settingsWindow! }
 
-    /// Settings of the section that is still to be made (IVZH-198). The one who adds them removes them here.
-    private let notInTheWindowYet = SettingsCatalog.entries.filter { $0.section == .colors }.map(\.id)
-
     override func setUpWithError() throws {
         _ = NSApplication.shared
         support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-window-\(UUID().uuidString.prefix(8))")
@@ -68,7 +65,7 @@ final class SettingsWindowTests: XCTestCase {
             }
         }
         XCTAssertEqual(Set(found).count, found.count, "each one once")
-        XCTAssertEqual(Set(found).symmetricDifference(SettingsCatalog.entries.map(\.id)), Set(notInTheWindowYet))
+        XCTAssertEqual(Set(found), Set(SettingsCatalog.entries.map(\.id)))
     }
 
     /// AC-18: every control of a section can be reached from the list with Tab, and the list with the arrows.
@@ -81,7 +78,7 @@ final class SettingsWindowTests: XCTestCase {
             panel.recalculateKeyViewLoop()
             var reached: [NSView] = [], next = window.sectionList.nextKeyView
             while let view = next, view !== window.sectionList, reached.count < 500 { reached.append(view); next = view.nextKeyView }
-            for row in window.pane(section.id).rows {
+            for row in window.pane(section.id).rows where !row.view.isHiddenOrHasHiddenAncestor {
                 for control in row.controls { XCTAssertTrue(reached.contains(control), "\(row.entry.id): \(type(of: control))") }
             }
             XCTAssertTrue(reached.contains(window.openFileButton), section.id.rawValue)
@@ -205,7 +202,7 @@ final class SettingsWindowTests: XCTestCase {
     /// AC-9, FR-16, for every setting of the window: the default is written, the rest of the file stays.
     func testResetWritesTheDefault() throws {
         let changed = AppSettings.changedForTests
-        for entry in SettingsCatalog.entries where !notInTheWindowYet.contains(entry.id) {
+        for entry in SettingsCatalog.entries {
             try write("{}")
             let button = window.row(entry.id).resetButton
             XCTAssertTrue(button.isHidden, entry.id)
@@ -288,6 +285,7 @@ private extension AppSettings {
         (s.terminal.shell, s.terminal.shellArgs, s.terminal.env) = ("/bin/sh", ["-u"], ["A": "1"])
         (s.terminal.scrollbackLines, s.terminal.optionAsMeta, s.terminal.allowClipboardWrite) = (100, true, true)
         s.terminal.externalTerminal = "com.googlecode.iterm2"
+        (s.colors.light, s.colors.dark) = (.dark, .light)
         return s
     }
 }

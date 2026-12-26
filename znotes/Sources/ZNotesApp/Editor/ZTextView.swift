@@ -26,7 +26,7 @@ extension NSPasteboard.PasteboardType {
 
 /// Plain-text NSTextView on TextKit 2 with block (column) selection, multiple carets, line commands and
 /// one-step-undo batch edits. Everything else (typing, IME, plain selection) is stock NSTextView.
-final class ZTextView: NSTextView {
+final class ZTextView: PlainTextView {
     /// Files dropped onto the editor open as tabs instead of being inserted as text.
     var onDropFiles: (([URL]) -> Void)?
     /// Background of the selected text in the active window: of the plain selection, the block and the extra selections.
