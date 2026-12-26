@@ -152,7 +152,12 @@ public final class LineIndex {
             let next: unichar = pos + n < length ? s.character(at: pos + n) : 0
             buffer.withUnsafeMutableBufferPointer { buf in
                 s.getCharacters(buf.baseAddress!, range: NSRange(location: pos, length: n))
-                for k in 0..<n {
+                // `while`, not `for`: the tests run a debug build, where the iterator of a range is not inlined, and this
+                // loop goes over the whole file.
+                var i = 0
+                while i < n {
+                    let k = i
+                    i += 1
                     let c = buf[k]
                     if c > 0x0D {
                         afterCR = false
