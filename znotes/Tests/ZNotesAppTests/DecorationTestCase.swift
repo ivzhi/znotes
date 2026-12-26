@@ -10,6 +10,9 @@ final class DecorationTestWindow: NSWindow {
     var events: [NSEvent] = []
     /// Runs before the view gets its next event.
     var onNext: () -> Void = {}
+    /// Tests run in an app that is not active, so none of its windows is really the key one. nil: as the system says.
+    var key: Bool?
+    override var isKeyWindow: Bool { key ?? super.isKeyWindow }
 
     override func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?, inMode mode: RunLoop.Mode,
                             dequeue: Bool) -> NSEvent? {

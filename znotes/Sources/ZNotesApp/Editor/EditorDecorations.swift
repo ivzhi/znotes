@@ -470,7 +470,21 @@ final class EditorDecorations {
         return new
     }
 
-    var textHasFocus: Bool { textView.window?.isKeyWindow == true && textView.hasTextFocus }
+    private var textHasFocus: Bool { textView.window?.isKeyWindow == true && textView.hasTextFocus }
+
+    /// Of a selected table: the same as the plain selection of the text around it.
+    var selectionColor: NSColor { textHasFocus ? textView.selectionColor : .unemphasizedSelectedTextBackgroundColor }
+
+    func selectionColorChanged() {
+        cellEditor?.selectedTextAttributes[.backgroundColor] = textView.selectionColor
+        cellEditor?.needsDisplay = true
+        focusChanged()
+    }
+
+    /// The window or the text became active or stopped being it: selected tables have another color.
+    func focusChanged() {
+        for grid in grids.values where grid.isTaken { grid.needsDisplay = true }
+    }
 
     /// TextKit asks how much place a grid takes. Its view is made then, so tables far from the screen have none.
     func tableSize(_ id: DecorationStore.WidgetID, room: CGFloat) -> NSSize? { grid(for: id)?.size(in: room) }
@@ -552,6 +566,7 @@ final class EditorDecorations {
         // A hidden view gets no focus. It is put in its place after the layout.
         if grid.isHidden { grid.isHidden = false }
         editor.insertionPointColor = textView.insertionPointColor
+        editor.selectedTextAttributes[.backgroundColor] = textView.selectionColor
         placeCellEditor()
         editor.show(grid.attributedText(of: cell.index), at: cell.shown, selection: textView.selectedRange(), typing: typing)
         editor.needsDisplay = true
