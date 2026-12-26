@@ -197,6 +197,30 @@ final class BreakFieldTests: XCTestCase {
         }
     }
 
+    /// Inside `[…]` and `\Q…\E` there are no groups: the label adds no characters to search for.
+    func testLabelInsideClassAndQuote() async {
+        let cases = [
+            ("[", "*]", "f(x)__y"), ("(?x)[", "]", "f(x)__y"), ("[^", "*]", "____\r\n_"),
+            ("[]", "*]", "f(x)__y"), ("[\\[", "*]", "f(x)__y"), ("[[a]", "*]", "f(x)__y"), ("[\\", "*]", "f(x)__y"),
+            ("(?x) # [\n", "+", "f(x)_y"), ("\\[|", "+", "f(x)_y"),
+            ("\\Q", "\\E", "f(x)_y"), ("(?x)\\Q", "\\E", "f(x)_y"), ("\\Q[\\E|", "+", "f(x)_y"),
+        ]
+        for (before, after, expected) in cases {
+            make("f(x)\r\ny")
+            bar.show(replace: true)
+            bar.regexBox.performClick(nil)
+            // Typed text around one label of a CRLF; a raw LF ends a comment.
+            let field = NSMutableAttributedString(string: before)
+            field.append(LineBreakAttachment.string("\r\n", attributes: [:]))
+            field.append(NSAttributedString(string: after))
+            bar.findField.attributedStringValue = field
+            bar.replaceField.value = "_"
+            await bar.startReplaceAll()?.value
+            XCTAssertEqual(Array(tv.string.utf16), Array(expected.utf16), before + "⏎" + after)
+            window.close()
+        }
+    }
+
     /// VoiceOver names the break instead of reading an attachment character.
     func testVoiceOver() throws {
         make("-")

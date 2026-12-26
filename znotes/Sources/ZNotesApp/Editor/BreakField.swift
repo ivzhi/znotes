@@ -41,20 +41,27 @@ final class BreakField: NSTextField {
         // With the flag `x` a regular expression skips line breaks written as they are.
         let extended = value.range(of: #"\(\?[imsuw]*x"#, options: .regularExpression) != nil
         var out = ""
+        var place = ExpressionPlace(extended: extended)
         shown.enumerateAttribute(.attachment, in: NSRange(location: 0, length: shown.length)) { found, range, _ in
             guard let ending = (found as? LineBreakAttachment)?.ending else {
-                out += (shown.string as NSString).substring(with: range)
+                let text = (shown.string as NSString).substring(with: range)
+                place.read(text)
+                out += text
                 return
             }
             // Attachments of one kind side by side are one run.
             for i in range.location..<NSMaxRange(range) {
-                // `\` before a break would escape the first character of what is written for it.
-                if out.reversed().prefix(while: { $0 == "\\" }).count % 2 == 1 { out.removeLast() }
                 var piece = ending.sequence
-                if extended { piece = ending.sequence.utf16.map { String(format: "\\x{%02X}", $0) }.joined() }
-                // `+` after a CRLF is for the pair, not for its LF.
-                let next = i + 1 < shown.length ? (shown.string as NSString).substring(with: NSRange(location: i + 1, length: 1)) : ""
-                if ending == .crlf, extended || ["?", "*", "+", "{"].contains(next) { piece = "(?:" + piece + ")" }
+                // Between `\Q` and `\E` everything is literal as it is: an escape or a group would be searched as text.
+                if !place.isQuoted {
+                    // `\` before a break would escape the first character of what is written for it.
+                    if place.isEscaped { out.removeLast() }
+                    if extended { piece = ending.sequence.utf16.map { String(format: "\\x{%02X}", $0) }.joined() }
+                    // `+` after a CRLF is for the pair, not for its LF. Inside `[…]` there are no groups.
+                    let next = i + 1 < shown.length ? (shown.string as NSString).substring(with: NSRange(location: i + 1, length: 1)) : ""
+                    if ending == .crlf, !place.isInClass, extended || ["?", "*", "+", "{"].contains(next) { piece = "(?:" + piece + ")" }
+                }
+                place.readBreak()
                 out += piece
             }
         }
@@ -65,6 +72,56 @@ final class BreakField: NSTextField {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byClipping
         return [.font: font ?? .systemFont(ofSize: 12), .foregroundColor: textColor ?? .textColor, .paragraphStyle: paragraph]
+    }
+}
+
+/// Where in a regular expression its text has got to, as far as it matters for what may stand for a line break.
+private struct ExpressionPlace {
+    /// The flag `x`: `#` starts a comment, where brackets mean nothing.
+    let extended: Bool
+    private(set) var isEscaped = false
+    private(set) var isQuoted = false
+    var isInClass: Bool { depth > 0 }
+    private var depth = 0
+    /// 2 right after `[`, 1 after `[^`: a `]` there is one of the characters of the class.
+    private var opening = 0
+    private var isComment = false
+
+    mutating func read(_ text: String) {
+        for c in text.unicodeScalars {
+            if isQuoted {
+                if isEscaped, c == "E" { isQuoted = false }
+                isEscaped = isQuoted && c == "\\"
+                continue
+            }
+            if isComment {
+                isComment = c != "\n" && c != "\r"
+                continue
+            }
+            let opened = opening
+            opening = 0
+            if isEscaped {
+                isEscaped = false
+                isQuoted = c == "Q"
+            } else if c == "\\" {
+                isEscaped = true
+            } else if c == "[" {
+                depth += 1
+                opening = 2
+            } else if c == "^", opened == 2 {
+                opening = 1
+            } else if c == "]", depth > 0, opened == 0 {
+                depth -= 1
+            } else if c == "#", extended, depth == 0 {
+                isComment = true
+            }
+        }
+    }
+
+    /// A break was written in its place: it takes an escape before it and is a character of a class.
+    mutating func readBreak() {
+        if !isQuoted { isEscaped = false }
+        opening = 0
     }
 }
 
