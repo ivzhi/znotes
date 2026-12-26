@@ -90,6 +90,41 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try text("undone"), "x\n\n**b**")
     }
 
+    // Two windows: the plugin hears of the active tab of only one. Both tabs are formatted when it is turned on and after a
+    // restart, other tabs are not read; and the button works in either window.
+    func testTwoWindows() throws {
+        let files = try (0..<4).map { try file("\($0).md", "x\n\n**b\($0)**") }
+        func both(_ name: String) -> [[String: Any]] {
+            (0..<2).map { ["op": "pluginState", "path": path("\(name)-\($0).ui"), "window": $0] }
+        }
+        func on(_ window: Int, _ step: [String: Any]) -> [String: Any] { step.merging(["window": window]) { $1 } }
+        var steps: [[String: Any]] = [on(0, open(files[0])), on(0, command("mode-wysiwyg")), on(0, open(files[1]))]
+        steps += [["op": "action", "name": "newWindow:"], pause(300), on(1, open(files[2])), on(1, open(files[3])), pause(300)]
+        steps += both("opened")
+        steps += [["op": "disablePlugin", "name": id], pause(200)]
+        steps += both("off")
+        steps += [["op": "enablePlugin", "name": id], pause(500)]
+        steps += both("on")
+        steps.append(pause(500))
+        try launch(steps)
+        steps = [pause(700)]
+        steps += both("restarted")
+        for w in 0..<2 { steps.append(on(w, command("mode-source"))) }
+        steps += both("source")
+        for w in 0..<2 { steps += [on(w, ["op": "toolbarClick", "name": "wysiwyg"]), pause(200)] }
+        steps += both("clicked")
+        try launch(steps)
+        for w in 0..<2 {
+            for s in ["opened", "on", "restarted", "clicked"] {
+                XCTAssertFalse(try shown("\(s)-\(w)").contains("**"), "\(s), window \(w)")
+                XCTAssertTrue(try text("\(s)-\(w)").contains("**"), "\(s), window \(w)")
+            }
+            for s in ["off", "source"] { XCTAssertTrue(try shown("\(s)-\(w)").contains("**"), "\(s), window \(w)") }
+        }
+        let read = try (0..<2).map { try XCTUnwrap(json("restarted-\($0).ui")["tabsReadFromDisk"] as? Int) }
+        XCTAssertLessThanOrEqual(read.max() ?? 9, 1, "only the tab on the screen")
+    }
+
     // MARK: Editing
 
     // 11, FR-W7: the clipboard gets the source with the marks that are not shown.
@@ -166,6 +201,30 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("2.ui")["canUndo"] as? Bool, false, "it was one step")
         XCTAssertEqual(try self.text("3"), done)
         XCTAssertEqual(try self.text("4"), text)
+    }
+
+    // 14: every box that is drawn works, also where znotes itself sees no check list.
+    func testEveryKindOfCheckBox() throws {
+        let items = ["- [ ] a", "1. [ ] a", "1) [ ] a", "> - [ ] a", "- - [ ] a", "-   [ ] a", "* [ ] a", "+ [ ] a", "\t1. [ ] a", "- a\n    1. [x] a"]
+        let text = "x\n\n" + items.joined(separator: "\n\n<!-- -->\n\n") + "\n"
+        var steps: [[String: Any]] = [open(try file("a.md", text)), command("mode-wysiwyg"), formatted, ui("0")]
+        let expression = try NSRegularExpression(pattern: "\\[[ x]\\] a")
+        let boxes = expression.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).map(\.range.location)
+        for b in boxes { steps += [["op": "scroll-text", "range": [b, 0]], ["op": "click", "range": [b]], formatted] }
+        steps.append(ui("1"))
+        for _ in boxes { steps += [action("undo"), pause(50)] }
+        steps.append(ui("2"))
+        try launch(steps)
+        XCTAssertEqual(boxes.count, items.count)
+        let drawn = try shown("0")
+        for (i, item) in items.enumerated() where i != 8 {
+            let mark = item.contains("[x]") ? "[x]" : "[ ]"
+            XCTAssertFalse(drawn.contains(item.components(separatedBy: "\n").last!), item)
+            XCTAssertEqual(try self.text("1").components(separatedBy: "\n\n<!-- -->\n\n")[i].trimmingCharacters(in: ["x", "\n"]),
+                           item.replacingOccurrences(of: mark, with: mark == "[x]" ? "[ ]" : "[x]"), item)
+        }
+        XCTAssertEqual(try self.text("2"), text)
+        XCTAssertEqual(try json("2.ui")["canUndo"] as? Bool, false, "one step for each")
     }
 
     // 14, AC-15…AC-21 of the lists, FR-W10: every key does to a list the same as in the source.

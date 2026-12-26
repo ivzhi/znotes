@@ -211,12 +211,19 @@ final class MarkdownE2ETests: MarkdownTestCase {
 
     // 9, NFR-3: restored tabs are not read from the disk by the plugin, and there is no web view without a split.
     func testRestoredTabsAreNotRead() throws {
-        let files = try (0..<20).map { try file("\($0).md", "# \($0)") }
-        try launch(files.map(open))
-        try launch([pause(500), ui("s"), md("s")])
-        XCTAssertEqual(try json("s.ui")["tabsReadFromDisk"] as? Int, 1)
-        XCTAssertEqual(try json("s.md")["tabs"] as? Int, 20)
-        XCTAssertEqual(try json("s.md")["pages"] as? Int, 0)
+        let files = try (0..<20).map { try file("\($0).md", "# \($0)\n\n**b**") }
+        for mode in ["source", "split", "wysiwyg"] {
+            try launch([open(files[0]), command("mode-" + mode)] + files.dropFirst().map(open) + [pause(300)], env: ["ZNOTES_SUPPORT_DIR": path(mode)])
+            try launch([pause(500), ui(mode), md(mode), ["op": "select-tab", "index": 3], pause(300), ui(mode + "-next"), md(mode + "-next")],
+                       env: ["ZNOTES_SUPPORT_DIR": path(mode)])
+            XCTAssertEqual(try json(mode + ".ui")["tabsReadFromDisk"] as? Int, 1, mode)
+            XCTAssertEqual(try json(mode + "-next.ui")["tabsReadFromDisk"] as? Int, 2, mode)
+            XCTAssertEqual(try json(mode + ".md")["tabs"] as? Int, 20, mode)
+            XCTAssertEqual(try json(mode + "-next.md")["mode"] as? String, mode)
+            if mode == "source" { XCTAssertEqual(try json(mode + ".md")["pages"] as? Int, 0) }
+        }
+        XCTAssertEqual(try json("wysiwyg.ui")["shownText"] as? String, "# 19\n\nb", "formatted")
+        XCTAssertEqual(try json("wysiwyg-next.ui")["shownText"] as? String, "# 3\n\nb", "formatted when it is shown")
     }
 
     // More than four tabs in the split: only four web views live, and an old tab shows its page again at the same place.

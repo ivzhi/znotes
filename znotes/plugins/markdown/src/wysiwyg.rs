@@ -65,11 +65,12 @@ pub struct Look {
     images: HashMap<String, Loaded>,
     views: HashMap<u64, ImageView>,
     area: Area,
+    /// Known since the first parsing: the question reads the tab from the disk.
     folder: Option<PathBuf>,
 }
 
 impl Look {
-    pub fn new(folder: Option<PathBuf>) -> Look {
+    pub fn new() -> Look {
         Look {
             rev: 0,
             marks: Vec::new(),
@@ -81,7 +82,7 @@ impl Look {
             images: HashMap::new(),
             views: HashMap::new(),
             area: SOME_AREA,
-            folder,
+            folder: None,
         }
     }
 
@@ -231,6 +232,9 @@ impl App {
         let id = self.id();
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.mode == Some(Mode::Wysiwyg) && !t.big) else { return };
         let (doc, Some(look)) = (tab.doc, &mut tab.look) else { return };
+        if look.rev == 0 {
+            look.folder = crate::app::folder_of(doc);
+        }
         if look.job != 0 {
             return; // its answer will be for an old text, and then this one is taken
         }
@@ -312,12 +316,16 @@ impl App {
         self.forget_images(key);
     }
 
-    /// A click on a check box. znotes changes the text: the selection and the scroll position stay.
+    /// A click on a check box changes one character: the selection and the scroll position stay. The command of znotes would
+    /// not do: it knows fewer kinds of items than the parser (not `1. [ ]`, not one in a quote), and says nothing then.
     pub fn widget_used(&mut self, doc: Doc, id: u64) {
         let Some(look) = self.tabs.get(&doc.handle()).and_then(|t| t.look.as_ref()) else { return };
         let Some((range, Kind::CheckBox)) = look.identity.find(id) else { return };
+        let mark = Range16::new(range.start + 1, 1);
+        let Ok(now) = doc.text_range(mark) else { return };
+        let edit = Edit::new(mark, if now == " " { "x" } else { " " });
         // The answer to every change is a new layer, so an older one means that the text has changed again.
-        match doc.run_host_command(look.rev, HostCommand::ToggleDone, Some(range)) {
+        match doc.apply_edits(look.rev, &[edit], &strings::CHECK.get(self.host)) {
             Ok(()) | Err(Error::STALE_REV) => {}
             Err(e) => self.host.log(LogLevel::Warn, &format!("the check box does not change: {e}")),
         }
@@ -456,6 +464,7 @@ impl App {
             None if matches!(image.load, Load::Ready(_)) => return,
             None => image.load = Load::Failed,
         }
+        self.sharpen(key); // the window may have become wider meanwhile
         self.send_layer(key);
     }
 
@@ -464,6 +473,14 @@ impl App {
         let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
         let Some(area) = look.views.values().find_map(ImageView::area).filter(|a| *a != look.area) else { return };
         look.area = area;
+        self.sharpen(key);
+        self.send_layer(key);
+    }
+
+    /// Images decoded for a narrower window are decoded again.
+    fn sharpen(&mut self, key: u64) {
+        let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
+        let area = look.area;
         let mut again = Vec::new();
         for image in look.images.values_mut().filter(|i| matches!(i.load, Load::Ready(_)) && i.pixels < area.pixels()) {
             if let Some(data) = &image.data {
@@ -475,7 +492,6 @@ impl App {
         for (task, data) in again {
             self.start_decoding(key, task, data, area.pixels());
         }
-        self.send_layer(key);
     }
 }
 
@@ -484,7 +500,7 @@ mod tests {
     use super::*;
 
     fn look(text: &str) -> Look {
-        let mut look = Look::new(None);
+        let mut look = Look::new();
         look.take(1, decorate::decorations(text));
         look
     }

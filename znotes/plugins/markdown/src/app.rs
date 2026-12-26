@@ -163,13 +163,9 @@ impl App {
             }
             Event::ActiveDocChanged(doc) => {
                 if let Some(doc) = doc {
-                    self.seen.insert(doc.handle());
-                    if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
-                        self.decide(doc, false)?;
-                    }
+                    self.shown(doc)?;
                     self.measure(doc.handle());
                     self.set_toolbar(doc.handle())?;
-                    self.look_again(doc.handle());
                 }
                 self.look_at_screen();
                 self.reach_goal();
@@ -186,6 +182,10 @@ impl App {
                 self.text_changed(doc)?;
             }
             Event::Scroll(doc) => {
+                // The active tab of another window: `ActiveDocChanged` comes for one window only.
+                if !self.seen.contains(&doc.handle()) {
+                    self.shown(doc)?;
+                }
                 self.source_moved(doc.handle());
                 self.fit_images(doc.handle());
             }
@@ -313,6 +313,7 @@ impl App {
         if !mode.allows(self.tabs[&key].big) {
             return Ok(()); // the reason is next to the buttons
         }
+        self.seen.insert(key); // also in a window that was not the active one when the plugin started
         if self.last.mode != mode {
             if let Err(e) = self.last.set(mode) {
                 self.host.log(LogLevel::Warn, &format!("the last mode is not saved: {e}"));
@@ -337,9 +338,10 @@ impl App {
         let caret = if self.seen.contains(&key) { caret().filter(|c| in_sight(*c)) } else { None };
         panel.set_visible(mode == Mode::Split)?;
         if mode == Mode::Wysiwyg {
-            tab.look = Some(Look::new(folder_of(doc)));
-            // A tab restored from the session has not been read yet: its turn comes when it is shown.
-            if doc.visible_range().is_ok() {
+            tab.look = Some(Look::new());
+            // A tab restored from the session may not have been read from the disk yet, and any question about its text
+            // reads it: its turn comes when it is shown.
+            if self.seen.contains(&key) {
                 self.decorate(key);
             }
         } else {
@@ -353,7 +355,17 @@ impl App {
         Ok(())
     }
 
-    /// The tab is shown: the text may not have been formatted yet.
+    /// The user sees the tab, so it has been read from the disk.
+    fn shown(&mut self, doc: Doc) -> Result<()> {
+        self.seen.insert(doc.handle());
+        if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
+            self.decide(doc, false)?;
+        }
+        self.look_again(doc.handle());
+        Ok(())
+    }
+
+    /// The text may not have been formatted yet, or has changed since.
     fn look_again(&mut self, key: u64) {
         let Some(tab) = self.tabs.get(&key) else { return };
         let old = |l: &Look| tab.doc.info().is_ok_and(|i| i.rev != l.rev || l.rev == 0);
