@@ -146,11 +146,11 @@ public struct TextSearch {
         return String(out)
     }
 
-    /// Whether the pattern can find nothing but line breaks: real ones, and in a regular expression also `\n` and `\r`,
-    /// each with `?`, `*` or `+`.
+    /// Whether the pattern can find nothing but line breaks: real ones, and in a regular expression also `\n`, `\r`,
+    /// `\x{0A}`, `\x{0D}` and a CRLF in a group, each with `?`, `*` or `+`.
     private static func isOnlyLineBreaks(_ pattern: String, regex: Bool) -> Bool {
         guard regex else { return pattern.utf16.allSatisfy { $0 == 0x0A || $0 == 0x0D } }
-        return pattern.range(of: #"^(?:(?:\\[nr]|[\n\r])[?*+]?)+$"#, options: .regularExpression) != nil
+        return (pattern as NSString).range(of: #"^(?:(?:\\[nr]|\\x\{0[AD]\}|\(\?:(?:\r\n|\\x\{0D\}\\x\{0A\})\)|[\n\r])[?*+]?)+$"#, options: .regularExpression).location != NSNotFound
     }
 
     /// `\1` → `$1`; `\\` stays a literal backslash, `\n`, `\r` and `\t` become LF, CR and a tab.

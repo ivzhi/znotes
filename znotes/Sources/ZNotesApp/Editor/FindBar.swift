@@ -6,8 +6,8 @@ import ZNotesCore
 final class FindBar: NSView, NSTextFieldDelegate {
     static let rowHeight: CGFloat = 30
 
-    let findField = NSTextField()
-    let replaceField = NSTextField()
+    let findField = BreakField()
+    let replaceField = BreakField()
     private let countLabel = NSTextField(labelWithString: "")
     let caseBox = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
     let wordBox = NSButton(checkboxWithTitle: L("Слово", "Word", note: "checkbox of the search bar: whole words only"), target: nil, action: nil)
@@ -201,14 +201,18 @@ final class FindBar: NSView, NSTextFieldDelegate {
         isHidden = false
         if takingSelection, let tv = editor?.textView {
             let sel = tv.selectedRange()
-            // A short one-line selection becomes the pattern; a multi-line one becomes the search scope.
+            // A short selection of one line, or of line breaks only, becomes the pattern; text with line breaks
+            // becomes the search scope.
             if sel.length > 0 {
-                let multiLine = TextCodec.hasLineBreak(tv.text.substring(with: sel))
-                if multiLine { if wasHidden { setScope(sel) } }
-                else if sel.length < 500 {
-                    findField.stringValue = tv.text.substring(with: sel)
+                let selected = tv.text.substring(with: sel)
+                let hasBreak = TextCodec.hasLineBreak(selected)
+                let onlyBreaks = hasBreak && selected.utf16.allSatisfy { $0 == 0x0A || $0 == 0x0D }
+                if sel.length < 500, onlyBreaks || !hasBreak {
+                    findField.value = selected
                     // A backslash in the selected text is to be found as it is.
-                    if findField.stringValue.contains("\\") { setSpecials(false) }
+                    if selected.contains("\\") { setSpecials(false) }
+                } else if wasHidden, hasBreak {
+                    setScope(sel)
                 }
             }
         }
@@ -262,7 +266,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     /// Current search, or nil (empty or invalid pattern; the field turns red for an invalid regex).
     func makeSearch() -> TextSearch? {
         do {
-            let s = try TextSearch(pattern: findField.stringValue, replacement: replaceField.stringValue, options: options)
+            let s = try TextSearch(pattern: searchPattern, replacement: replaceField.value, options: options)
             findField.textColor = .textColor
             return s
         } catch {
@@ -276,7 +280,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
         let options: SearchOptions
     }
 
-    private var expression: Expression { Expression(pattern: findField.stringValue, options: options) }
+    private var searchPattern: String { findField.pattern(regex: options.regex) }
+    private var expression: Expression { Expression(pattern: searchPattern, options: options) }
     private enum Trouble: Equatable {
         case slowHighlight
         case slowSearch(seconds: Int)
@@ -296,7 +301,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     private func request(for job: Job) -> Request {
-        Request(expression: expression, replacement: job == .replace ? replaceField.stringValue : nil, scope: scope)
+        Request(expression: expression, replacement: job == .replace ? replaceField.value : nil, scope: scope)
     }
 
     private enum Job { case count, navigate, replace }
@@ -515,7 +520,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     /// `\n`, `\r` or `\t` is searched as two characters.
     private var looksForEscapes: Bool {
-        !options.regex && !options.specialCharacters && ["\\n", "\\r", "\\t"].contains { findField.stringValue.contains($0) }
+        !options.regex && !options.specialCharacters && ["\\n", "\\r", "\\t"].contains { findField.value.contains($0) }
     }
 
     /// Reports a search that did not change the text, in the bar and (in a window) as a sheet.
@@ -654,8 +659,10 @@ final class FindBar: NSView, NSTextFieldDelegate {
     /// Opens the bar with a search moved over from the regex editor (FR-32).
     func load(pattern: String, replacement: String, caseSensitive: Bool) {
         show(replace: true, takingSelection: false)
-        findField.stringValue = pattern
-        replaceField.stringValue = replacement
+        findField.value = pattern
+        // Where a label would change what the expression means, the breaks stay as they are.
+        if findField.pattern(regex: true) != pattern { findField.stringValue = pattern }
+        replaceField.value = replacement
         regexBox.state = .on
         wordBox.state = .off
         caseBox.state = caseSensitive ? .on : .off
@@ -667,7 +674,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         guard let tv = editor?.textView else { return }
         let sel = tv.selectedRange()
         guard sel.length > 0 else { return }
-        findField.stringValue = tv.text.substring(with: sel)
+        findField.value = tv.text.substring(with: sel)
         regexBox.state = .off
         setSpecials(false)
         refresh()

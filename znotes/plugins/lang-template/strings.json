@@ -2819,6 +2819,15 @@
         },
         "text": ""
       },
+      "{0} line break": {
+        "ru": "перевод строки {0}",
+        "en": "{0} line break",
+        "note": "VoiceOver: a line break in the search or replacement field",
+        "values": {
+          "{0}": "LF, CR or CRLF"
+        },
+        "text": ""
+      },
       "{0} was not found. Choose another in View › Terminal › External Terminal": {
         "ru": "{0} не найден, выберите другой в Вид › Терминал › Внешний терминал",
         "en": "{0} was not found. Choose another in View › Terminal › External Terminal",
