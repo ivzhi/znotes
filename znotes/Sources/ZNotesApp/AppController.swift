@@ -203,6 +203,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// The quit in progress is a restart.
     private var restarting = false
+    /// The app may be gone in a moment: an error has to wait for the user.
+    private(set) var quitting = false
 
     /// Quits with all the questions of quitting and starts again; "Cancel" in any of them keeps the app running.
     func restart() {
@@ -211,7 +213,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        defer { restarting = false }
+        quitting = true
+        defer { (restarting, quitting) = (false, false) }
         settingsWindow?.window?.makeFirstResponder(nil) // a font size still being typed counts
         if settings.askToSaveOnQuit, !confirmQuitWithChangedFiles() { return .terminateCancel }
         if !confirmQuitWithRunningConsoleProcesses() { return .terminateCancel }

@@ -149,13 +149,13 @@ final class ToolTipTests: XCTestCase {
         }
     }
 
-    /// FR-21: "Escapes" is off at first, and new windows and the next launch get the last state.
     /// Changes that follow each other quickly are written together.
     private var savedSettings: AppSettings {
         app.settingsStore.flush()
         return AppSettings.load()
     }
 
+    /// FR-21: "Escapes" is off at first, and new windows and the next launch get the last state.
     func testEscapesCheckboxIsRemembered() throws {
         let first = openWindow()
         XCTAssertEqual(first.findBar.specialsBox.state, .off)

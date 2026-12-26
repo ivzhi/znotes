@@ -209,6 +209,19 @@ final class SettingsFileTests: XCTestCase {
         chmod(support.path, 0o755)
     }
 
+    /// A sheet would vanish with the app: the user has to see that the last change is lost.
+    func testFailedWriteAtQuitWaitsForTheUser() throws {
+        try XCTSkipIf(getuid() == 0)
+        for size in 14...20 { app.setBaseFontSize(Double(size)) }
+        chmod(url.path, 0o444)
+        chmod(support.path, 0o555)
+        let before = Alerts.shown.count
+        XCTAssertEqual(app.applicationShouldTerminate(NSApp), .terminateNow)
+        XCTAssertEqual(Alerts.shown.dropFirst(before).filter { $0 == "settingsWriteFailed" }.count, 1)
+        XCTAssertNil(wc.window?.attachedSheet)
+        chmod(support.path, 0o755)
+    }
+
     func testClosingTheWindowWritesWhatWaits() throws {
         app.showSettings(nil)
         for size in 14...20 { app.setBaseFontSize(Double(size)) }

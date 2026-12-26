@@ -79,6 +79,11 @@ extension AppController {
             a.alertStyle = .warning
             a.addButton(withTitle: "OK")
             Alerts.present(id: "settingsParseError", a)
+        } else if quitting {
+            let a = NSAlert()
+            a.messageText = error.localizedDescription
+            a.alertStyle = .warning
+            Alerts.present(id: "settingsWriteFailed", a)
         } else {
             showError(error.localizedDescription, in: keyWindowController)
         }
