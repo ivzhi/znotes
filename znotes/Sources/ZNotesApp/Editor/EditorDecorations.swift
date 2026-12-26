@@ -110,13 +110,37 @@ final class EditorDecorations {
     //
     // Only for the arrows and the mouse; everything else puts the caret exactly where it was told to.
 
-    /// Where an arrow key that was to put the caret at `target` puts it.
-    func arrowStop(from: Int, to target: Int) -> Int { isInLongLine(target) ? target : store.arrowStop(from: from, to: target) }
+    /// Where an arrow key that was to put the caret at `target` puts it. Not on a line that takes no place: the caret
+    /// would not be seen there.
+    func arrowStop(from: Int, to target: Int) -> Int {
+        guard !store.isEmpty, !isInLongLine(target) else { return target }
+        let isForward = target >= from
+        var at = store.arrowStop(from: from, to: target)
+        while hasNoPlace(at) {
+            let line = lines.line(at: at)
+            // Nothing is seen up to the end of the text: only there, for typing.
+            guard isForward ? line + 1 < lines.lineCount : line > 0 else { return isForward ? lines.length : 0 }
+            let next = isForward ? lines.start(ofLine: line + 1) : NSMaxRange(lines.contentRange(ofLine: line - 1))
+            if isInLongLine(next) { return next }
+            at = store.arrowStop(from: at, to: next)
+        }
+        return at
+    }
 
-    /// Both edges of what is hidden around `location`; the same place twice outside of it.
-    func edges(around location: Int) -> (before: Int, after: Int) {
+    /// Both edges of what is hidden around `location`; the same place twice outside of it. An edge where the caret would
+    /// not be seen does not count.
+    func edges(around location: Int, forCaret: Bool = false) -> (before: Int, after: Int) {
         guard !store.isEmpty, !isInLongLine(location) else { return (location, location) }
-        return (store.arrowStop(from: location + 1, to: location), store.arrowStop(from: location, to: location))
+        let before = store.arrowStop(from: location + 1, to: location), after = store.arrowStop(from: location, to: location)
+        guard forCaret, before != after else { return (before, after) }
+        if hasNoPlace(after) { return (before, before) }
+        return hasNoPlace(before) ? (after, after) : (before, after)
+    }
+
+    /// The line at `location` is hidden whole, and stays so with the caret there.
+    private func hasNoPlace(_ location: Int) -> Bool {
+        guard let rect = textView.caretRect(at: location), rect.height < 1 else { return false }
+        return !store.isRevealed(byCaretAt: location, lines: lines)
     }
 
     private func isInLongLine(_ location: Int) -> Bool { lines.contentRange(ofLine: lines.line(at: location)).length > ZSoftLongLine }

@@ -764,7 +764,8 @@ final class ZTextView: NSTextView {
 
     /// The edge of the hidden text around `location` that is nearer to `point`.
     private func outsideHidden(_ location: Int, near point: NSPoint) -> Int {
-        guard let (before, after) = decorations?.edges(around: location), before != after else { return location }
+        guard let (before, after) = decorations?.edges(around: location, forCaret: true) else { return location }
+        guard before != after else { return before }
         guard let a = caretRect(at: before), let b = caretRect(at: after) else { return before }
         return abs(b.minX - point.x) < abs(a.minX - point.x) ? after : before
     }

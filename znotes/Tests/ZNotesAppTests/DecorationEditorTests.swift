@@ -145,6 +145,84 @@ final class DecorationEditorTests: DecorationTestCase {
         XCTAssertEqual(editor.ruler.visibleLines().map(\.line), Array(0...7))
     }
 
+    /// The last lines of such a widget take no place: the caret would not be seen there.
+    func testCaretIsSeenAroundAWidgetOfSeveralLines() {
+        make("a\n1\n2\n3\nb")
+        let table = range("1\n2\n3"), below = range("b").location
+        set([widget(.custom, table, height: 80)])
+        func expect(_ at: Int, _ what: String, line: UInt = #line) {
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: at, length: 0), what, line: line)
+            XCTAssertGreaterThan(tv.caretRect(at: tv.selectedRange().location)?.height ?? 0, 5, what, line: line)
+        }
+        for key in [#selector(NSResponder.moveRight(_:)), #selector(NSResponder.moveDown(_:))] {
+            select(table.location)
+            press(key)
+            expect(below, "\(key)")
+        }
+        for key in [#selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveUp(_:))] {
+            select(below)
+            press(key)
+            expect(table.location, "\(key)")
+        }
+        select(table.location)
+        press(#selector(NSResponder.moveDownAndModifySelection(_:)))
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: table.location, length: below - table.location))
+        select(0)
+        let row = tv.drawnRows.first { $0.range.location == table.location }!
+        for x in [30, 550] as [CGFloat] {
+            drag([NSPoint(x: x, y: row.minY + 40)])
+            expect(table.location, "click at \(x)")
+        }
+        // Exactly where it was told to.
+        select(NSMaxRange(table))
+        XCTAssertEqual(tv.selectedRange().location, NSMaxRange(table))
+    }
+
+    func testCaretGoesOverALineThatIsHiddenWhole() {
+        make("a\n```\nb\n```")
+        set([Decoration(.hide, range("```"), reveal: .never), Decoration(.hide, range("```", 1), reveal: .never)])
+        press(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(tv.selectedRange().location, range("b").location)
+        press(#selector(NSResponder.moveUp(_:)))
+        XCTAssertEqual(tv.selectedRange().location, 1)
+        // Nothing is seen below: the end of the text can be reached all the same.
+        select(range("b").location + 1)
+        press(#selector(NSResponder.moveRight(_:)))
+        XCTAssertEqual(tv.selectedRange().location, tv.text.length)
+        // Revealed by the caret, the line is a place for it.
+        set([Decoration(.hide, range("```"), reveal: .onItsLines)])
+        select(0)
+        press(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(tv.selectedRange().location, range("```").location)
+        XCTAssertGreaterThan(tv.caretRect(at: tv.selectedRange().location)?.height ?? 0, 5)
+    }
+
+    /// TextKit corrects the heights above the screen also in the layouts after the one for the new width.
+    func testTopRowKeepsItsPlaceWhenTheWidthChanges() {
+        for hasWidgets in [true, false] {
+            let long = String(repeating: "word and word ", count: 20)
+            make((0..<200).map { "\($0) \(long)" }.joined(separator: "\n"), size: NSSize(width: 500, height: 400))
+            set(!hasWidgets ? [] : stride(from: 3, to: 200, by: 7).map {
+                widget(id: UInt64($0), .custom, editor.lineIndex.contentRange(ofLine: $0), height: 90)
+            })
+            editor.scroll(toY: tv.frame.height / 2)
+            settle()
+            editor.scroll(toY: tv.visibleRows().first!.minY + 5)
+            settle()
+            let offset = tv.visibleRows().first!.range.location
+            for width in [700, 900, 600, 1000, 500] as [CGFloat] {
+                window.setContentSize(NSSize(width: width, height: 400))
+                window.layoutIfNeeded()
+                for when in ["at once", "later", "after more layouts"] {
+                    let row = tv.drawnRows.first { NSLocationInRange(offset, $0.range) }
+                    XCTAssertEqual(tv.visibleRect.minY - (row?.minY ?? 0), 5, accuracy: 1, "\(width), widgets: \(hasWidgets), \(when)")
+                    settle()
+                    if when == "later" { tv.needsLayout = true; settle() }
+                }
+            }
+        }
+    }
+
     func testWidgetOfOneLineTakesItsHeight() {
         make("a\n---\nb")
         for height in [80, 5] as [Float] {
@@ -245,6 +323,12 @@ final class DecorationEditorTests: DecorationTestCase {
         editor.apply(settings: settings)
         settle()
         XCTAssertEqual(attribute(.font, at: 3, as: NSFont.self)?.familyName, "Monaco")
+        // The text around in the proportional font.
+        doc.monospaced = false
+        editor.fontChoiceChanged()
+        settle()
+        XCTAssertEqual(attribute(.font, at: 3, as: NSFont.self)?.familyName, "Monaco")
+        XCTAssertNotEqual(attribute(.font, at: 0, as: NSFont.self)?.familyName, "Monaco")
     }
 
     func testStyles() {

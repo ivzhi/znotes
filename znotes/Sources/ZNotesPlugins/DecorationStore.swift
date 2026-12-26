@@ -483,6 +483,17 @@ public final class DecorationStore {
         }
     }
 
+    /// Whether a caret at `location` shows a source in its line. Changes nothing.
+    public func isRevealed(byCaretAt location: Int, lines: LineIndex) -> Bool {
+        let place = NSRange(location: location, length: 0), line = Self.lines(from: location, to: location, lines)
+        let focus = Focus(places: [place], lines: [line])
+        var found = false
+        visit(line) { _, item in
+            if Self.overlaps([line], item.decoration.range), focus.reveals(item.decoration) { found = true }
+        }
+        return found
+    }
+
     private func focus(in lines: LineIndex) -> Focus {
         Focus(places: Self.joined(places),
               lines: Self.joined(places.map { Self.lines(from: $0.location, to: NSMaxRange($0), lines) }), isMultiple: isMultiple)
