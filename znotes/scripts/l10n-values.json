@@ -264,6 +264,9 @@
     "The name “{0}” is already taken.": [
       "the new name of the file or folder"
     ],
+    "The oldest recent files will be removed from the list: {0}.": [
+      "number of files"
+    ],
     "The plugin failed to initialize (code {0}).": [
       "error number"
     ],

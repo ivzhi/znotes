@@ -124,9 +124,35 @@ final class SettingsResetTests: XCTestCase {
         window.show(.fonts)
         let size = SettingsCatalog.entry("fontSize")!
         window.pane(.fonts).entriesToReset = [size]
+        XCTAssertTrue(window.resetSectionButton.isEnabled)
         window.resetSectionButton.performClick(nil)
         XCTAssertEqual(try file(), withDefaults([size], in: root))
         XCTAssertFalse(window.resetSectionButton.isEnabled, "nothing of its own is left to reset")
+        window.pane(.fonts).entriesToReset = [SettingsCatalog.entry("fontName")!]
+        XCTAssertTrue(window.resetSectionButton.isEnabled, "the button follows at once")
+    }
+
+    /// The question says how many recent files will be lost, and only when some will be.
+    func testQuestionTellsAboutLostRecentFiles() throws {
+        let limit = AppSettings().recentFilesLimit
+        for (files, lost) in [(limit, false), (limit + 4, true)] {
+            app.setSetting("recentFilesLimit", .number(50))
+            app.recent.clear()
+            for i in 0..<files { app.recent.add("/\(i)") }
+            for button in [window.resetSectionButton, window.resetAllButton] {
+                answer("second")
+                button.performClick(nil)
+                XCTAssertEqual(window.lastResetQuestion.contains(": 4."), lost, window.lastResetQuestion)
+                XCTAssertEqual(app.recent.paths.count, files, "cancelled")
+            }
+        }
+        app.setSetting("fontSize", .number(20))
+        window.show(.fonts)
+        window.resetSectionButton.performClick(nil)
+        XCTAssertFalse(window.lastResetQuestion.contains(": 4."), "another section")
+        answer("first")
+        window.resetAllButton.performClick(nil)
+        XCTAssertEqual(app.recent.paths.count, limit)
     }
 
     /// AC-20: no question where nothing is changed; the buttons follow the settings and the section.

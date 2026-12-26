@@ -1746,6 +1746,10 @@
         "ru": "Имя «{0}» уже занято.",
         "text": "El nombre «{0}» ya está en uso."
       },
+      "The oldest recent files will be removed from the list: {0}.": {
+        "ru": "Из списка недавних файлов пропадут самые старые: {0}.",
+        "text": "Se quitarán de la lista los archivos recientes más antiguos: {0}."
+      },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
         "text": "Las rutas no se han copiado"

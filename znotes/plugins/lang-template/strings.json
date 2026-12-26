@@ -2356,6 +2356,14 @@
         },
         "text": ""
       },
+      "The oldest recent files will be removed from the list: {0}.": {
+        "ru": "Из списка недавних файлов пропадут самые старые: {0}.",
+        "en": "The oldest recent files will be removed from the list: {0}.",
+        "values": {
+          "{0}": "number of files"
+        },
+        "text": ""
+      },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
         "en": "The paths were not copied",

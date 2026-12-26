@@ -13,7 +13,7 @@ extension SettingsWindowController {
         endTyping() // a text still being typed counts: it is in the list, too
         let entries = pane(section).entriesToReset, changed = Self.changed(entries, in: app.settings)
         guard !changed.isEmpty, !app.settingsStore.isUnreadable, let title = sections.first(where: { $0.id == section })?.title else { return }
-        let list = changed.map { "• " + name(of: $0) }.joined(separator: "\n")
+        let list = changed.map { "• " + name(of: $0) }.joined(separator: "\n") + lostRecentFiles(changed)
         let alert = NSAlert()
         alert.messageText = L("Сбросить раздел «\(title)»?", "Reset the section “\(title)”?")
         alert.informativeText = L("Значения по умолчанию получат:\n\(list)\n\nОтменить сброс нельзя.",
@@ -30,12 +30,19 @@ extension SettingsWindowController {
             let names = changed.filter { $0.section == id }.map(name(of:)).joined(separator: ", ")
             if names.isEmpty { return nil }
             return "• " + (sections.first { $0.id == id }.map { $0.title + ": " } ?? "") + names
-        }.joined(separator: "\n")
+        }.joined(separator: "\n") + lostRecentFiles(changed)
         let alert = NSAlert()
         alert.messageText = L("Сбросить все настройки?", "Reset all settings?")
         alert.informativeText = L("Значения по умолчанию получат:\n\(list)\n\nПлагины и их настройки не изменятся. Отменить сброс нельзя.",
                                   "These will get their default values:\n\(list)\n\nPlugins and their settings will not change. This cannot be undone.")
         reset(SettingsCatalog.entries, changed: changed, asking: alert, id: "resetAllSettings")
+    }
+
+    /// A shorter list of recent files loses its end for good: the name of the setting alone does not say so.
+    private func lostRecentFiles(_ changed: [SettingsCatalog.Entry]) -> String {
+        let lost = app.recent.paths.count - AppSettings().recentFilesLimit
+        guard lost > 0, changed.contains(where: { $0.id == "recentFilesLimit" }) else { return "" }
+        return "\n\n" + L("Из списка недавних файлов пропадут самые старые: \(lost).", "The oldest recent files will be removed from the list: \(lost).")
     }
 
     /// As the setting is called in the window; by its key when the window does not show it.
@@ -46,6 +53,7 @@ extension SettingsWindowController {
 
     private func reset(_ entries: [SettingsCatalog.Entry], changed: [SettingsCatalog.Entry], asking alert: NSAlert, id: String) {
         alert.alertStyle = .warning
+        lastResetQuestion = alert.informativeText
         alert.addButton(withTitle: L("Сбросить", "Reset")).hasDestructiveAction = true
         alert.addButton(withTitle: L("Отмена", "Cancel")).keyEquivalent = "\u{1b}"
         guard Alerts.present(id: id, alert) == .alertFirstButtonReturn else { return }

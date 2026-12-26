@@ -30,6 +30,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     let resetSectionButton = NSButton()
     let resetAllButton = NSButton()
     let openFileButton = NSButton()
+    /// For tests: what the last question about a reset said.
+    var lastResetQuestion = ""
 
     init(app: AppController) {
         self.app = app
