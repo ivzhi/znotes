@@ -325,7 +325,7 @@ extension PluginRuntime {
         return t
     }()
 
-    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings", "decorations", "host.commands"]
+    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings", "decorations", "decorations.widget.table", "host.commands"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in

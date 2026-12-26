@@ -100,6 +100,45 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertEqual(host.set_decorations!(inst.handle, h, 1, 0, ZnArray(ptr: nil, n: 3, elem_size: 80)), ZnStatus(ZN_ERR_INVALID_ARG))
     }
 
+    func testTableReachesTheEditor() throws {
+        func cell(_ start: UInt32, _ length: UInt32, missing: Bool = false) -> ZnTableCell {
+            var c = ZnTableCell()
+            c.place = ZnRange(start: start, len: length)
+            c.range = ZnRange(start: start, len: length)
+            c.flags = missing ? UInt32(ZN_TABLE_CELL_MISSING) : 0
+            return c
+        }
+        func send(_ cells: [ZnTableCell], size: Int = MemoryLayout<ZnTable>.size) -> ZnStatus {
+            let aligns: [UInt32] = [ZN_TABLE_ALIGN_NONE.rawValue, ZN_TABLE_ALIGN_CENTER.rawValue]
+            return aligns.withUnsafeBytes { a in
+                cells.withUnsafeBytes { c in
+                    var table = ZnTable()
+                    table.struct_size = UInt32(size)
+                    table.aligns = ZnArray(ptr: a.baseAddress, n: 2, elem_size: 4)
+                    table.cells = ZnArray(ptr: c.baseAddress, n: cells.count, elem_size: MemoryLayout<ZnTableCell>.stride)
+                    return withUnsafePointer(to: table) { p in
+                        var x = raw(ZN_DECO_WIDGET, 2, 9, id: 1)
+                        x.widget_kind = ZN_WIDGET_TABLE.rawValue
+                        x.widget_data = UnsafeRawPointer(p)
+                        return self.send([x])
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(send([cell(3, 2), cell(6, 0), cell(7, 1), cell(8, 0, missing: true)]), ZnStatus(ZN_OK))
+        let table = try XCTUnwrap(layer()?.first?.table)
+        XCTAssertEqual(table.alignments, [.none, .center])
+        XCTAssertEqual(table.cells.map(\.range), [NSRange(location: 1, length: 2), NSRange(location: 4, length: 0), NSRange(location: 5, length: 1), NSRange(location: 6, length: 0)])
+        XCTAssertEqual(table.cells.map { $0.missing != nil }, [false, false, false, true])
+        for broken in [[cell(3, 2)], [], [cell(1, 2), cell(5, 1)], [cell(3, 2), cell(10, 9)], [cell(6, 2), cell(3, 1)]] {
+            XCTAssertEqual(send(broken), ZnStatus(ZN_ERR_INVALID_ARG))
+        }
+        XCTAssertEqual(send([cell(3, 2), cell(6, 1)], size: 8), ZnStatus(ZN_ERR_INVALID_ARG))
+        var x = raw(ZN_DECO_WIDGET, 2, 9)
+        x.widget_kind = ZN_WIDGET_TABLE.rawValue
+        XCTAssertEqual(self.send([x]), ZnStatus(ZN_ERR_INVALID_ARG), "no data")
+    }
+
     func testOnlyOnTheMainThread() {
         let (host, plugin, doc) = (self.host, inst.handle, h)
         var answers: [ZnStatus] = []

@@ -182,7 +182,7 @@ final class LanguageTests: PluginTestCase {
             let inst = try start("dev.znotes.markdown", language)
             let shown = runtime.commands.commands(of: inst.id).map { runtime.text($0.title, of: inst) }
                 + runtime.toolbarItems(for: d).map(\.title) + [inst.manifest.description, inst.manifest.settings[0].title].map { runtime.text($0!, of: inst) }
-            XCTAssertEqual(shown.count, 33)
+            XCTAssertEqual(shown.count, 46)
             for text in shown {
                 XCTAssertTrue(text.hasPrefix(mark), text)
                 if text == "WYSIWYG" { continue } // in every language
@@ -244,7 +244,7 @@ final class LanguageTests: PluginTestCase {
     // MARK: Plugins built before the change
 
     func testPluginBuiltWithTheOldHeader() throws {
-        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 2)
+        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 3)
         XCTAssertEqual(MemoryLayout<ZnHostApiV1>.offset(of: \.translate), 248, "the size of the table before the change")
         // The header without `translate` and what was added after it.
         let include = root.appendingPathComponent("old-include")

@@ -400,6 +400,89 @@ public struct ZNotesDoc: Equatable, Hashable {
 
 // MARK: Decorations
 
+/// The grid of `ZNotesDecoration.Widget.table`.
+public struct ZNotesTable: Equatable {
+    public struct Cell: Equatable {
+        /// Everything between the separators, with the spaces around the text.
+        public var place: ZNotesRange
+        /// The text without spaces and tabs around it, or where to type it.
+        public var range: ZNotesRange
+        /// The row is too short and has no such cell: what the first typed text needs around it.
+        public var missing: Missing?
+
+        public init(place: ZNotesRange, range: ZNotesRange, missing: Missing? = nil) {
+            self.place = place
+            self.range = range
+            self.missing = missing
+        }
+    }
+
+    public struct Missing: Equatable {
+        public var before: String
+        public var after: String
+
+        public init(before: String, after: String) {
+            self.before = before
+            self.after = after
+        }
+    }
+
+    /// One for every column.
+    public var aligns: [ZnTableAlign]
+    /// Row by row, the header first; every row has a cell for every column.
+    public var cells: [Cell]
+
+    public init(aligns: [ZnTableAlign], cells: [Cell]) {
+        self.aligns = aligns
+        self.cells = cells
+    }
+}
+
+/// A table in the types of the ABI, with everything it points to.
+final class RawTable {
+    let table = UnsafeMutablePointer<ZnTable>.allocate(capacity: 1)
+    private let aligns: UnsafeMutableBufferPointer<UInt32>
+    private let cells: UnsafeMutableBufferPointer<ZnTableCell>
+    private var texts: [UnsafeMutableBufferPointer<UInt8>] = []
+
+    init(_ t: ZNotesTable) {
+        aligns = .allocate(capacity: t.aligns.count)
+        _ = aligns.initialize(from: t.aligns.map(\.rawValue))
+        cells = .allocate(capacity: t.cells.count)
+        var raw: [ZnTableCell] = []
+        for c in t.cells {
+            var r = ZnTableCell()
+            r.place = c.place.raw
+            r.range = c.range.raw
+            if let m = c.missing {
+                r.flags = UInt32(ZN_TABLE_CELL_MISSING)
+                r.before = str(m.before)
+                r.after = str(m.after)
+            }
+            raw.append(r)
+        }
+        _ = cells.initialize(from: raw)
+        table.initialize(to: ZnTable(
+            struct_size: UInt32(MemoryLayout<ZnTable>.size), reserved: 0,
+            aligns: ZnArray(ptr: UnsafeRawPointer(aligns.baseAddress), n: aligns.count, elem_size: MemoryLayout<UInt32>.stride),
+            cells: ZnArray(ptr: UnsafeRawPointer(cells.baseAddress), n: cells.count, elem_size: MemoryLayout<ZnTableCell>.stride)))
+    }
+
+    private func str(_ s: String) -> ZnStr {
+        let text = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: s.utf8.count)
+        _ = text.initialize(from: s.utf8)
+        texts.append(text)
+        return ZnStr(ptr: UnsafeRawPointer(text.baseAddress)?.assumingMemoryBound(to: CChar.self), len: text.count)
+    }
+
+    deinit {
+        table.deallocate()
+        aligns.deallocate()
+        cells.deallocate()
+        texts.forEach { $0.deallocate() }
+    }
+}
+
 /// How a part of the text looks in the editor, see `ZNotesDoc.setDecorations`. The text itself does not change.
 public struct ZNotesDecoration: Equatable {
     /// When what is hidden shows its source.
@@ -417,6 +500,10 @@ public struct ZNotesDecoration: Equatable {
         case rule
         /// A view of the plugin, see `ZNotesPlugin.makeWidgetView`.
         case custom
+        /// A grid with cells to edit; ask for the capability `decorations.widget.table`. The range of the decoration is the
+        /// lines of the table without the last line break. `ZNotesEvent.widget` asks for a change of its rows with a
+        /// `ZnTableAction`.
+        case table(ZNotesTable)
     }
 
     public enum Kind: Equatable {
@@ -441,6 +528,7 @@ public struct ZNotesDecoration: Equatable {
         self.kind = kind
     }
 
+    /// `widget_data` is empty: see `RawTable`.
     var raw: ZnDecoration {
         var d = ZnDecoration()
         d.deco_id = id
@@ -471,6 +559,7 @@ public struct ZNotesDecoration: Equatable {
                 d.widget_flags = checked ? UInt32(ZN_WIDGET_CHECKED) : 0
             case .rule: d.widget_kind = ZN_WIDGET_HRULE.rawValue
             case .custom: d.widget_kind = ZN_WIDGET_CUSTOM.rawValue
+            case .table: d.widget_kind = ZN_WIDGET_TABLE.rawValue
             }
         }
         switch reveal {
@@ -500,10 +589,20 @@ public enum ZNotesHostCommand: String {
 public extension ZNotesDoc {
     /// Puts `decorations` in place of everything `layer` had. A layer made for an older revision is dropped.
     func setDecorations(_ decorations: [ZNotesDecoration], layer: UInt32, revision: UInt64) throws {
-        let raw = decorations.map(\.raw)
-        try raw.withUnsafeBufferPointer { p in
-            let arr = ZnArray(ptr: UnsafeRawPointer(p.baseAddress), n: p.count, elem_size: MemoryLayout<ZnDecoration>.stride)
-            try ZNotesError.check(host.table.set_decorations(host.me, handle, revision, layer, arr))
+        var tables: [RawTable] = []
+        let raw = decorations.map { d in
+            var raw = d.raw
+            if case let .widget(.table(table), _, _, _) = d.kind {
+                tables.append(RawTable(table))
+                raw.widget_data = UnsafeRawPointer(tables[tables.count - 1].table)
+            }
+            return raw
+        }
+        try withExtendedLifetime(tables) {
+            try raw.withUnsafeBufferPointer { p in
+                let arr = ZnArray(ptr: UnsafeRawPointer(p.baseAddress), n: p.count, elem_size: MemoryLayout<ZnDecoration>.stride)
+                try ZNotesError.check(host.table.set_decorations(host.me, handle, revision, layer, arr))
+            }
         }
     }
 

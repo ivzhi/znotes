@@ -95,6 +95,7 @@ extension EditorController {
 
     /// Called before the tab leaves the screen, while the rows are the ones the user sees.
     func willHide() {
+        textView.finishComposition()
         hiddenTop = nil
         let clip = scrollView.contentView.bounds
         guard clip.height > 0 else { return }

@@ -35,7 +35,7 @@ extension ZTextView {
     @objc func validateJSON(_ sender: Any?) { startJSON(.validate) }
 
     private func startJSON(_ command: JSONCommand) {
-        guard let editor = delegate as? EditorController else { return }
+        guard !isRefusedInCell(#selector(formatJSON(_:))), let editor = delegate as? EditorController else { return }
         runJSON(command, runner: .shared(for: editor.document))
     }
 

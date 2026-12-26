@@ -1,4 +1,4 @@
-//! Windows of the toolbox: a link, an image, and the question where an image of a new document is. They are sheets of the
+//! Windows of the toolbox: a link, an image, the size of a new table, and the question where an image of a new document is. They are sheets of the
 //! document's window.
 //!
 //! AppKit calls the handlers directly, past the host: they only put the answer into the main queue.
@@ -7,6 +7,7 @@ use crate::app::{folder_of, later, App};
 use crate::edits::{self, Button, Page};
 use crate::strings::{self, Text};
 use crate::tab::quote;
+use crate::table;
 use crate::toolbox::{apply, read, undo_name};
 use crate::view::guarded;
 use block2::RcBlock;
@@ -27,6 +28,9 @@ struct Ivars {
     host: Host,
     form: u64,
     ok: Retained<NSButton>,
+    /// The size of a table.
+    numbers: bool,
+    text: Retained<NSTextField>,
     url: Retained<NSTextField>,
 }
 
@@ -60,10 +64,17 @@ define_class!(
 );
 
 impl Handler {
-    /// There is nothing to insert without an address.
+    /// There is nothing to insert without an address, and a table has at least one cell under its header.
     fn check(&self) {
-        self.ivars().ok.setEnabled(!self.ivars().url.stringValue().to_string().trim().is_empty());
+        let Ivars { ok, numbers, text, url, .. } = self.ivars();
+        let [text, url] = [text, url].map(|f| f.stringValue().to_string());
+        ok.setEnabled(if *numbers { size(&text).is_some() && size(&url).is_some() } else { !url.trim().is_empty() });
     }
+}
+
+/// A number of columns or rows.
+fn size(text: &str) -> Option<usize> {
+    text.trim().parse().ok().filter(|n| table::NEW_SIZE.contains(n))
 }
 
 /// A sheet on the screen. It goes away with this value.
@@ -179,7 +190,7 @@ fn field(name: &str, value: &str, y: f64, width: f64, mtm: MainThreadMarker) -> 
     f
 }
 
-/// Two fields one under the other, and "Choose…" for the file of an image.
+/// Two fields one under the other, and "Choose…" for the file of an image. For a table: the numbers of columns and rows.
 fn fields(
     host: Host,
     id: u64,
@@ -188,9 +199,12 @@ fn fields(
     sheet: &Sheet,
     mtm: MainThreadMarker,
 ) -> Option<Fields> {
-    let image = button == Button::Image;
-    let (first, second) =
-        if image { (strings::DESCRIPTION, strings::FILE_OR_ADDRESS) } else { (strings::LINK_TEXT, strings::ADDRESS) };
+    let (image, numbers) = (button == Button::Image, button == Button::Table);
+    let (first, second) = match button {
+        Button::Image => (strings::DESCRIPTION, strings::FILE_OR_ADDRESS),
+        Button::Table => (strings::COLUMNS, strings::ROWS),
+        _ => (strings::LINK_TEXT, strings::ADDRESS),
+    };
     let (first, second) = (first.get(host), second.get(host));
     let root = NSView::new(mtm);
     let choose = image.then(|| {
@@ -210,12 +224,14 @@ fn fields(
     }
     root.setFrameSize(NSSize::new(WIDTH, 2.0 * (FIELD + LABEL) + GAP));
 
-    let ivars = Ivars { host, form: id, ok: sheet.button(0)?, url: url.clone() };
+    let ivars = Ivars { host, form: id, ok: sheet.button(0)?, numbers, text: text.clone(), url: url.clone() };
     // SAFETY: a plain `init` of NSObject.
     let handler: Retained<Handler> = unsafe { msg_send![super(Handler::alloc(mtm).set_ivars(ivars)), init] };
     // SAFETY: `Fields` keeps the handler as long as the views are used.
     unsafe {
-        url.setDelegate(Some(ProtocolObject::from_ref(&*handler)));
+        for f in [&text, &url] {
+            f.setDelegate(Some(ProtocolObject::from_ref(&*handler)));
+        }
         if let Some(b) = &choose {
             b.setTarget(Some(&handler));
             let height = b.frame().size.height;
@@ -232,13 +248,13 @@ fn fields(
     sheet.alert.setAccessoryView(Some(&root));
     sheet.alert.layout();
     // The selected text is there already: what is missing is the address.
-    let start = if was.text.is_empty() && !image { &text } else { &url };
+    let start = if numbers || was.text.is_empty() && !image { &text } else { &url };
     sheet.alert.window().setInitialFirstResponder(Some(start));
     Some(Fields { text, url, handler })
 }
 
 impl App {
-    /// The window of a link or an image. In the document nothing changes before the answer.
+    /// The window of a link, an image or a new table. In the document nothing changes before the answer.
     pub fn open_form(&mut self, key: u64, button: Button) -> Result<()> {
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
         let (text, _, selection) = read(doc)?;
@@ -252,7 +268,11 @@ impl App {
             return Ok(());
         }
         let id = self.id();
-        let title = if button == Button::Link { &strings::LINK } else { &strings::IMAGE };
+        let title = match button {
+            Button::Link => &strings::LINK,
+            Button::Table => &strings::TABLE,
+            _ => &strings::IMAGE,
+        };
         let mut buttons = LINK_BUTTONS[..if was.removable { 3 } else { 2 }].to_vec();
         if was.existing {
             buttons[0] = &strings::DONE;
@@ -359,14 +379,23 @@ impl App {
     }
 
     fn insert(&self, key: u64, w: &Wanted) -> Result<()> {
-        self.change(key, w, &undo_name(self.host, w.button), |page| page.insert(w.button, &w.text, &w.url))
+        self.change(key, w, &undo_name(self.host, w.button), |page, text, selection| match w.button {
+            Button::Table => table::insert(text, selection, size(&w.text)?, size(&w.url)?),
+            _ => page.insert(w.button, &w.text, &w.url),
+        })
     }
 
     fn remove_link(&self, key: u64, w: &Wanted) -> Result<()> {
-        self.change(key, w, &strings::REMOVE_LINK.get(self.host), |page| page.unlink())
+        self.change(key, w, &strings::REMOVE_LINK.get(self.host), |page, _, _| page.unlink())
     }
 
-    fn change(&self, key: u64, w: &Wanted, name: &str, f: impl FnOnce(&Page) -> Option<edits::Change>) -> Result<()> {
+    fn change(
+        &self,
+        key: u64,
+        w: &Wanted,
+        name: &str,
+        f: impl FnOnce(&Page, &str, &[Range16]) -> Option<edits::Change>,
+    ) -> Result<()> {
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
         let (text, rev, selection) = read(doc)?;
         let page = Page::new(&text, &selection);
@@ -375,7 +404,7 @@ impl App {
             self.host.log(LogLevel::Warn, "nothing is inserted: the text has changed");
             return Ok(());
         }
-        f(&page).map_or(Ok(()), |change| apply(doc, rev, change, name))
+        f(&page, &text, &selection).map_or(Ok(()), |change| apply(doc, rev, change, name))
     }
 }
 

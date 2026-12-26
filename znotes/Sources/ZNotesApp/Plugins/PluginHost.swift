@@ -340,7 +340,7 @@ final class PluginHost: PluginHostUI {
     /// and other fields the same keys mean something else.
     func mayTakeKeys(_ pluginID: String, in wc: MainWindowController) -> Bool {
         guard let doc = wc.activeDocument, let focus = wc.window?.firstResponder as? NSView else { return false }
-        if focus === doc.editor?.textView { return true }
+        if doc.editor?.textView.hasTextFocus == true { return true }
         guard let panel = runtime.visiblePanel(for: doc), panel.pluginID == pluginID, let view = panel.view as? NSView else { return false }
         return focus.isDescendant(of: view)
     }
