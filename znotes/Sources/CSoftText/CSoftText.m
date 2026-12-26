@@ -521,6 +521,7 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
 - (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s {
     [self checkRange:r];
     NSUInteger n = s.length;
+    if (_willReplaceCharacters) _willReplaceCharacters(r, (NSInteger)n);
     [self moveRunsReplacing:r withLength:n];
     [_characters replaceCharactersInRange:r withString:s];
     [self charactersChangedIn:r length:n];
@@ -529,6 +530,7 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
 - (void)replaceCharactersInRange:(NSRange)r withAttributedString:(NSAttributedString *)s {
     [self checkRange:r];
     NSUInteger n = s.length;
+    if (_willReplaceCharacters) _willReplaceCharacters(r, (NSInteger)n);
     [self moveRunsReplacing:r withLength:n];
     [_characters replaceCharactersInRange:r withString:s.string];
     [s enumerateAttributesInRange:NSMakeRange(0, n) options:0 usingBlock:^(NSDictionary *attributes, NSRange part, BOOL *stop) {

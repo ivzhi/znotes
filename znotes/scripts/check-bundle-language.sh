@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 APP=$(pwd)/build/znotes.app
 [ -x "$APP/Contents/MacOS/znotes" ] || { echo "build the app first: make app" >&2; exit 1; }
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# After a failure some apps may still run, and one that hangs would stay for good.
+trap '{ kill -KILL $(jobs -pr) && wait; } 2>/dev/null || true; rm -rf "$TMP"' EXIT
 fail() { echo "check-bundle-language: $*" >&2; exit 1; }
 
 # run <name> <languages of macOS> <setting> <steps>
@@ -18,18 +19,30 @@ run() {
   printf '{"settingsVersion": 1, "language": "%s"}' "$3" > "$TMP/$1/settings.json"
   printf '%s' "$4" > "$TMP/$1.script"
   ZNOTES_SUPPORT_DIR="$TMP/$1" ZNOTES_TEST_SCRIPT="$TMP/$1.script" "$APP/Contents/MacOS/znotes" -AppleLanguages "$2" 2>"$TMP/$1.log" &
+  echo $! > "$TMP/$1.pid"
 }
 texts() { printf '[{"op": "system-texts", "path": "%s"}, {"op": "quit"}]' "$TMP/$1.json"; }
 # The same, and `LANG` of the console.
 texts_and_lang() {
   printf '[{"op": "system-texts", "path": "%s"}, {"op": "console-toggle"}, {"op": "console-send", "text": "echo L=$LANG=\\n"}, ' "$TMP/$1.json"
-  printf '{"op": "console-wait-for", "text": "UTF-8="}, {"op": "dump", "path": "%s"}, {"op": "quit"}]' "$TMP/$1.dump"
+  printf '{"op": "console-wait-for", "text": "UTF-8=", "timeout": 60}, {"op": "dump", "path": "%s"}, {"op": "quit"}]' "$TMP/$1.dump"
 }
 lang() { wait_for "$TMP/$1.dump"; plutil -extract console.activeText raw "$TMP/$1.dump" | sed -n 's/.*L=\([^=$]*UTF-8\)=.*/\1/p' | head -1; }
-wait_for() { # <file>
+# Long, for a busy machine; an app that has ended without the file is not waited for.
+wait_for() { # <file>: $TMP/<name>.<extension>
+  pid=$(basename "$1")
+  pid=$(cat "$TMP/${pid%.*}.pid" 2>/dev/null) || pid=
   i=0
-  while [ ! -s "$1" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
-  [ -s "$1" ] || { cat "$TMP"/*.log >&2; fail "no $(basename "$1")"; }
+  while [ ! -s "$1" ] && [ $i -lt 1800 ]; do
+    [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ ! -s "$1" ] || return 0
+  cat "$TMP"/*.log >&2
+  [ $i -ge 1800 ] || fail "no $(basename "$1"): the app has ended without it"
+  # znotes itself starts the app after a restart: whether that one still runs is not known.
+  fail "no $(basename "$1") in 3 minutes${pid:+: the app hangs}"
 }
 # expect <name> <language> <open> <save> <undo> <a word of the error>
 expect() {
@@ -106,6 +119,7 @@ panels() {
 JSON
   ZNOTES_LANG=${name%-remote} ZNOTES_SUPPORT_DIR="$TMP/$name" ZNOTES_TEST_SCRIPT="$TMP/$name.script" \
     "$APP/Contents/MacOS/znotes" -AppleLanguages '("en")' "$@" 2>"$TMP/$name.log" &
+  echo $! > "$TMP/$name.pid"
 }
 panels de
 panels ka
@@ -114,6 +128,7 @@ panels de-remote -NSUseRemoteSavePanel YES
 expect de de Öffnen Sichern Widerrufen "konnte nicht"
 expect ka ka Open Save Undo "couldn"
 for name in de ka de-remote; do
+  # The app itself stops with an error when a panel does not select, save or open the file in time.
   wait_for "$TMP/$name.state"
   drawn=$(plutil -extract panelInProcess raw "$TMP/$name.json")
   if [ "$name" = de-remote ]; then
