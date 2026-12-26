@@ -70,7 +70,7 @@ final class SnippetEditorTests: XCTestCase {
         type("for")
         XCTAssertEqual(completion.items.first, "for")
         XCTAssertEqual(completion.snippetRows.first, 0)
-        enter()
+        tab()
         let inserted = "func main() {\n\tfor i := 0; i < n; i++ {\n\t\t\n\t}\n}\n"
         XCTAssertEqual(view.string, inserted)
         XCTAssertEqual(selected, "0")
@@ -82,6 +82,91 @@ final class SnippetEditorTests: XCTestCase {
         // After the last field Tab indents again.
         tab()
         XCTAssertEqual(beforeCaret, "func main() {\n\tfor i := 0; i < 10; i++ {\n\t\t\t")
+    }
+
+    // IVZH-209: the abbreviation typed in full is left as it is by Enter.
+    func testSQLEnterBreaksTheLineAndTabPutsTheSnippet() {
+        // Alone in the list, and with another word under it.
+        for text in ["|", "selection\n|"] {
+            open(text, name: "a.sql")
+            let before = view.string
+            type("select")
+            XCTAssertEqual(completion.snippetRows.first, 0, text)
+            enter()
+            XCTAssertEqual(view.string, before + "select\n", text)
+            XCTAssertEqual(completion.items, [], text)
+            XCTAssertNil(view.snippet, text)
+
+            open(text, name: "a.sql")
+            type("select")
+            tab()
+            XCTAssertTrue(view.string.hasPrefix(before + "select "), view.string)
+            XCTAssertNotNil(view.snippet, text)
+        }
+    }
+
+    func testHTMLEnterAfterAWordThatIsAnAbbreviationBreaksTheLine() {
+        open("<body>\n  |\n</body>", name: "a.html")
+        type("<p>Fill in the form")
+        XCTAssertEqual(completion.snippetRows, [0])
+        enter()
+        XCTAssertEqual(view.string, "<body>\n  <p>Fill in the form\n  </p>\n</body>")
+    }
+
+    func testPythonEnterAfterIfBreaksTheLineWithItsIndent() {
+        open("    |", name: "a.py")
+        type("if")
+        XCTAssertEqual(completion.snippetRows.first, 0)
+        enter()
+        XCTAssertEqual(view.string, "    if\n    ")
+    }
+
+    func testArrowsThenEnterPutTheSnippet() {
+        // Away from the snippet and back to it, and a list of one row.
+        for (text, keys) in [("selection\n|", 2), ("|", 1)] {
+            open(text, name: "a.sql")
+            type("select")
+            for _ in 0..<keys { key(#selector(NSResponder.moveDown(_:))) }
+            XCTAssertEqual(completion.selected, 0, text)
+            enter()
+            XCTAssertNotNil(view.snippet, text)
+        }
+        open("formula = 1\n|", name: "a.py")
+        type("for")
+        key(#selector(NSResponder.moveUp(_:)))
+        enter()
+        XCTAssertEqual(view.string, "formula = 1\nformula")
+    }
+
+    func testTheArrowsAreForgottenWhenTheListChanges() {
+        open("|", name: "a.py")
+        type("i")
+        shortcut()
+        key(#selector(NSResponder.moveDown(_:)))
+        type("f")
+        enter()
+        XCTAssertEqual(view.string, "if\n")
+    }
+
+    func testAListOpenedByTheShortcutHasTheSameRules() {
+        open("if|", name: "a.py")
+        shortcut()
+        XCTAssertEqual(completion.snippetRows.first, 0)
+        enter()
+        XCTAssertEqual(view.string, "if\n")
+        open("if|", name: "a.py")
+        shortcut()
+        tab()
+        XCTAssertEqual(selected, "condition")
+    }
+
+    func testAClickPutsTheSnippetTypedInFull() {
+        open("|", name: "a.py")
+        type("if")
+        document.undoManager.beginUndoGrouping()
+        completion.click(row: 0)
+        document.undoManager.endUndoGrouping()
+        XCTAssertEqual(selected, "condition")
     }
 
     func testOneUndoRightAfterTheSnippetTakesItAway() {
@@ -112,7 +197,7 @@ final class SnippetEditorTests: XCTestCase {
     func testShiftTabAndEsc() {
         open("    |", name: "a.py")
         type("for")
-        enter()
+        tab()
         XCTAssertEqual(view.string, "    for item in items:\n        pass")
         XCTAssertEqual(selected, "item")
         tab()
@@ -132,7 +217,7 @@ final class SnippetEditorTests: XCTestCase {
     func testFieldsFollowWhatIsTypedAndDeleted() {
         open("|", name: "a.js")
         type("function")
-        enter()
+        tab()
         type("sum")
         tab()
         type("a, bb")
@@ -149,7 +234,7 @@ final class SnippetEditorTests: XCTestCase {
     func testAnEmptyFieldAndOneDeleted() {
         open("|", name: "a.rs")
         type("fn")
-        enter()
+        tab()
         tab()
         XCTAssertEqual(view.selectedRange(), NSRange(location: 8, length: 0))
         type("x: u8")
@@ -162,7 +247,7 @@ final class SnippetEditorTests: XCTestCase {
     func testAChangeOutsideTheFieldEndsTheFields() {
         open("|", name: "a.js")
         type("if")
-        enter()
+        tab()
         XCTAssertNotNil(view.snippet)
         view.setSelectedRange(NSRange(location: view.text.length, length: 0))
         type(";")
@@ -172,7 +257,7 @@ final class SnippetEditorTests: XCTestCase {
     func testAKeyWithTheCaretElsewhereIsForTheText() {
         open("|", name: "a.js")
         type("if")
-        enter()
+        tab()
         view.setSelectedRange(NSRange(location: view.text.length, length: 0))
         tab()
         XCTAssertNil(view.snippet)
@@ -183,7 +268,7 @@ final class SnippetEditorTests: XCTestCase {
     func testTheListTakesTabBeforeTheFields() {
         open("counter = 0\n|", name: "a.js")
         type("while")
-        enter()
+        tab()
         type("cou")
         XCTAssertEqual(completion.items, ["counter"])
         tab()
@@ -197,7 +282,7 @@ final class SnippetEditorTests: XCTestCase {
     func testEscClosesTheListAndThenTheFields() {
         open("counter = 0\n|", name: "a.js")
         type("while")
-        enter()
+        tab()
         type("cou")
         escape()
         XCTAssertEqual(completion.items, [])
@@ -209,7 +294,7 @@ final class SnippetEditorTests: XCTestCase {
     func testTheLineBreaksOfTheFile() {
         open("a = 1\r\n|", name: "a.py")
         type("if")
-        enter()
+        tab()
         XCTAssertEqual(Array(view.string.utf8), Array("a = 1\r\nif condition:\r\n    pass".utf8))
         XCTAssertEqual(selected, "condition")
         tab()
@@ -267,7 +352,7 @@ final class SnippetEditorTests: XCTestCase {
     func testAnHTMLSnippet() {
         open("<body>\n  |\n</body>", name: "a.html")
         type("ul")
-        enter()
+        tab()
         XCTAssertEqual(view.string, "<body>\n  <ul>\n      <li>item</li>\n      <li></li>\n  </ul>\n</body>")
         XCTAssertEqual(selected, "item")
     }

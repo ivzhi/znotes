@@ -42,6 +42,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// Which of them are snippets.
     var snippetRows: IndexSet { IndexSet(entries.indices.filter { entries[$0].snippet != nil }) }
     private(set) var selected = 0
+    /// ↑ or ↓ was pressed in the list as it is now.
+    private var arrowed = false
     private var panel: CompletionPanel?
     private var observers: [NSObjectProtocol] = []
 
@@ -116,8 +118,14 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         // ⇧Enter and ⇧Tab come as the same or other commands and are for the text.
         let shifted = view.keyModifiers().contains(.shift)
         switch selector {
-        case #selector(NSResponder.moveUp(_:)): select((selected + entries.count - 1) % entries.count)
-        case #selector(NSResponder.moveDown(_:)): select((selected + 1) % entries.count)
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)):
+            let step = selector == #selector(NSResponder.moveUp(_:)) ? entries.count - 1 : 1
+            arrowed = true
+            select((selected + step) % entries.count)
+        // Enter after an abbreviation typed in full is for the text, the snippet is for Tab.
+        case #selector(NSResponder.insertNewline(_:)) where !shifted && !arrowed && selected == 0 && isAbbreviationTyped(current, in: view):
+            close()
+            return false
         case #selector(NSResponder.insertNewline(_:)) where !shifted, #selector(NSResponder.insertTab(_:)) where !shifted:
             accept()
         case #selector(NSResponder.cancelOperation(_:)):
@@ -216,7 +224,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// The snippet typed in full comes first, the rest after the words.
     private func show(_ current: Session, typed: String) {
         let words = current.collector.matches(current.candidates, typed: typed)
-        let key = current.collector.language?.ignoresCase == true ? typed.lowercased() : typed
+        let key = key(for: typed, in: current)
         let snippets = current.snippets.filter { $0.trigger.hasPrefix(key) }
         func entry(_ s: Snippet) -> Entry { Entry(word: s.trigger, snippet: s) }
         let found = snippets.filter { $0.trigger == key }.map(entry) + words.map { Entry(word: $0) }
@@ -224,6 +232,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         guard !found.isEmpty, let view = current.view else { return hide() }
         entries = found
         selected = 0
+        arrowed = false
         let panel = self.panel ?? makePanel()
         panel.table.reloadData()
         select(0)
@@ -231,6 +240,18 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         if !isOnScreen(current, in: view) { view.scrollRangeToVisible(NSRange(location: current.caret, length: 0)) }
         observe(view)
         place(panel, in: view)
+    }
+
+    /// The word under the caret is the whole abbreviation of the first row.
+    private func isAbbreviationTyped(_ current: Session, in view: ZTextView) -> Bool {
+        guard let trigger = entries.first?.snippet?.trigger else { return false }
+        let typed = view.text.substring(with: NSRange(location: current.start, length: current.caret - current.start))
+        return trigger == key(for: typed, in: current)
+    }
+
+    /// What the abbreviations are compared with.
+    private func key(for typed: String, in current: Session) -> String {
+        current.collector.language?.ignoresCase == true ? typed.lowercased() : typed
     }
 
     private func isOnScreen(_ current: Session, in view: ZTextView) -> Bool {
