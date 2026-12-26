@@ -139,9 +139,11 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
     func testReplaceAll() throws {
         let text = "x\n\n**кот** кот\n\n[x](http://кот.рф)\n\n`кот`\n"
         for mode in ["source", "wysiwyg"] {
-            try launch([open(try file(mode + ".md", text)), command("mode-" + mode)] + (mode == "wysiwyg" ? [formatted] : [])
-                + [["op": "find", "path": "кот", "text": "пёс"], action("replaceAllMatches"), pause(200), ui(mode),
-                   action("undo"), pause(100), ui(mode + "-undone")])
+            var steps: [[String: Any]] = [open(try file(mode + ".md", text)), command("mode-" + mode)]
+            if mode == "wysiwyg" { steps.append(formatted) }
+            steps += [["op": "find", "path": "кот", "text": "пёс"], action("replaceAllMatches"), pause(200), ui(mode),
+                      action("undo"), pause(100), ui(mode + "-undone")]
+            try launch(steps)
             XCTAssertEqual(try self.text(mode), text.replacingOccurrences(of: "кот", with: "пёс"), mode)
             XCTAssertEqual(try self.text(mode + "-undone"), text, mode)
             XCTAssertEqual(try json(mode + "-undone.ui")["canUndo"] as? Bool, false, mode)
@@ -188,9 +190,11 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         ]
         var results: [String: [String]] = [:]
         for mode in ["source", "wysiwyg"] {
-            var steps = [open(try file(mode + ".md", text)), command("mode-" + mode)]
+            var steps: [[String: Any]] = [open(try file(mode + ".md", text)), command("mode-" + mode)]
             for (i, c) in cases.enumerated() {
-                steps += (mode == "wysiwyg" ? [formatted] : []) + c.1 + [ui("\(mode)-\(i)")]
+                if mode == "wysiwyg" { steps.append(formatted) }
+                steps += c.1
+                steps.append(ui("\(mode)-\(i)"))
                 // Back to the beginning for the next one.
                 steps.append(["op": "replace-all", "path": try file("original", text).path])
             }
@@ -207,8 +211,10 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
     func testTypingInABlock() throws {
         let text = "abcdefgh\nab**cd**efgh\nabcdefgh\n"
         for mode in ["source", "wysiwyg"] {
-            try launch([open(try file(mode + ".md", text)), command("mode-" + mode)] + (mode == "wysiwyg" ? [formatted] : [])
-                + [["op": "block", "range": [0, 5, 2, 5]], type("x"), ui(mode)])
+            var steps: [[String: Any]] = [open(try file(mode + ".md", text)), command("mode-" + mode)]
+            if mode == "wysiwyg" { steps.append(formatted) }
+            steps += [["op": "block", "range": [0, 5, 2, 5]], type("x"), ui(mode)]
+            try launch(steps)
         }
         XCTAssertEqual(try self.text("wysiwyg"), "abcdexfgh\nab**cxd**efgh\nabcdexfgh\n")
         XCTAssertEqual(try self.text("wysiwyg"), try self.text("source"))
@@ -239,13 +245,24 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let links = ["https://a.example/x", "mailto:a@b.c", "Tool.app", "notes.txt", "javascript:alert(1)", "x-other:y", "none.md", "#none",
                      "#section-200", "%D0%B4%D1%80%D1%83%D0%B3%D0%BE%D0%B9.md#section-120"]
         let text = links.enumerated().map { "**x** [l\($0.offset)](<\($0.element)>) y" }.joined(separator: "\n") + "\n\n" + long
-        let go = { (n: Int) in [self.select(self.at("[l\(n)]", text) + 2), self.command("open-link"), self.pause(150)] }
-        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted]
-            + (0..<6).flatMap(go) + [md("opened"), ui("opened")]
-            // A click only puts the caret; so does one on the text around.
-            + [select(0), ["op": "click", "range": [at("[l0]", text) + 2]], pause(200), md("clicked"), ui("clicked"),
-               select(at(" y\n", text) + 2), command("open-link"), pause(200), ui("no-link")]
-            + go(6) + [ui("no-file")] + go(7) + [ui("no-heading")] + go(8) + [pause(300), ui("heading")] + go(9) + [pause(500), ui("other")])
+        func go(_ n: Int) -> [[String: Any]] { [select(at("[l\(n)]", text) + 2), command("open-link"), pause(150)] }
+        // Step by step: Swift 6.1 cannot check the types of one long sum in time.
+        var steps: [[String: Any]] = [open(try file("a.md", text)), command("mode-wysiwyg"), formatted]
+        for n in 0..<6 { steps += go(n) }
+        steps += [md("opened"), ui("opened")]
+        // A click only puts the caret; so does one on the text around.
+        let link: Int = at("[l0]", text) + 2, around: Int = at(" y\n", text) + 2
+        steps += [select(0), ["op": "click", "range": [link]], pause(200), md("clicked"), ui("clicked")]
+        steps += [select(around), command("open-link"), pause(200), ui("no-link")]
+        steps += go(6)
+        steps.append(ui("no-file"))
+        steps += go(7)
+        steps.append(ui("no-heading"))
+        steps += go(8)
+        steps += [pause(300), ui("heading")]
+        steps += go(9)
+        steps += [pause(500), ui("other")]
+        try launch(steps)
         let opened = ["https://a.example/x", "mailto:a@b.c", "reveal \(path("Tool.app"))", "reveal \(path("notes.txt"))"]
         XCTAssertEqual(try json("opened.md")["opened"] as? [String], opened)
         XCTAssertEqual(try json("clicked.md")["opened"] as? [String], opened, "a click opens nothing")
@@ -349,11 +366,12 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         })
         let u = "http://127.0.0.1:\(server.port)", names = ["endless", "huge.png", "file", "loop", "none", "a.svg"]
         let text = "x\n\n" + names.map { "![\($0)](\(u)/\($0))\n\n" }.joined()
-        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), state("a.svg\":\"frame+"),
-                    ["op": "measure-main-latency-start"], command("load-images"),
-                    state("a.svg\":\"image (80.0, 40.0)", timeout: 40)]
-            + names.dropLast().map { state("\($0)\":\"frame ", timeout: 40) }
-            + [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], md("s"), ui("s")])
+        var steps: [[String: Any]] = [open(try file("a.md", text)), command("mode-wysiwyg"), state("a.svg\":\"frame+"),
+                                      ["op": "measure-main-latency-start"], command("load-images"),
+                                      state("a.svg\":\"image (80.0, 40.0)", timeout: 40)]
+        for name in names.dropLast() { steps.append(state("\(name)\":\"frame ", timeout: 40)) }
+        steps += [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], md("s"), ui("s")]
+        try launch(steps)
         XCTAssertEqual(other.stop(), 0, "an image asks for nothing")
         _ = server.stop()
         XCTAssertLessThan(try XCTUnwrap(json("latency")["mainLatencyLongestTurnMs"] as? Double), 100)
