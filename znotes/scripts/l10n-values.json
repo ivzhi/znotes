@@ -190,6 +190,9 @@
     "Replace your colors with the scheme “{0}”?": [
       "name of the scheme"
     ],
+    "Reset the section “{0}”?": [
+      "name of a section of the settings window"
+    ],
     "Reset: {0}": [
       "name of a setting"
     ],
@@ -264,6 +267,9 @@
     "The name “{0}” is already taken.": [
       "the new name of the file or folder"
     ],
+    "The oldest recent files will be removed from the list: {0}.": [
+      "number of files"
+    ],
     "The plugin failed to initialize (code {0}).": [
       "error number"
     ],
@@ -317,6 +323,12 @@
     ],
     "There is already a file “{0}” on disk that znotes has not read.": [
       "name of the file"
+    ],
+    "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.": [
+      "list of settings, a line for each section"
+    ],
+    "These will get their default values:\n{0}\n\nThis cannot be undone.": [
+      "list of settings, one on a line"
     ],
     "Unknown external terminal “{0}”. Choose one in View › Terminal › External Terminal.": [
       "id of the app"
@@ -375,6 +387,12 @@
     ],
     "unknown permission “{0}”": [
       "name of the permission, written by the author of the plugin"
+    ],
+    "{0} (dark theme)": [
+      "name of a color setting"
+    ],
+    "{0} (light theme)": [
+      "name of a color setting"
     ],
     "{0} (not available)": [
       "name of the language, in that language"

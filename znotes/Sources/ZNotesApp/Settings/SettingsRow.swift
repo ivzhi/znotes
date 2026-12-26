@@ -9,6 +9,8 @@ class SettingsRow: NSObject {
     unowned let app: AppController
     let entry: SettingsCatalog.Entry
     let title: String
+    /// In a list of settings of several sections or themes.
+    var fullName: String { title }
     /// nil: the control has its own title.
     private(set) var caption: NSTextField?
     /// What stands in the column of the controls.

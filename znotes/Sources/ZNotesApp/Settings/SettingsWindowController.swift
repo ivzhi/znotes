@@ -20,14 +20,18 @@ final class SettingsPanel: NSPanel {
 /// "Settings…" (⌘,): the list of sections on the left, the chosen one on the right. The controls show the settings in
 /// effect and are off while settings.json cannot be read.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    private unowned let app: AppController
+    unowned let app: AppController
     let sections = SettingsSection.all
     private(set) var section: SettingsCatalog.Section = .general
     private var panes: [SettingsCatalog.Section: SettingsPane] = [:]
     let sectionList = NSTableView()
     private let scroll = NSScrollView()
     let unreadableWarning = NSTextField(wrappingLabelWithString: "")
+    let resetSectionButton = NSButton()
+    let resetAllButton = NSButton()
     let openFileButton = NSButton()
+    /// For tests: what the last question about a reset said.
+    var lastResetQuestion = ""
 
     init(app: AppController) {
         self.app = app
@@ -72,9 +76,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         unreadableWarning.textColor = .systemRed
         unreadableWarning.stringValue = AppController.unreadableSettingsMessage
         openFileButton.title = L("Открыть settings.json", "Open settings.json")
-        openFileButton.bezelStyle = .rounded
-        openFileButton.target = self
         openFileButton.action = #selector(openFile(_:))
+        resetSectionButton.title = L("Сбросить раздел", "Reset Section")
+        resetSectionButton.action = #selector(resetSection(_:))
+        resetAllButton.title = L("Сбросить все настройки…", "Reset All Settings…")
+        resetAllButton.action = #selector(resetAll(_:))
+        for button in [resetSectionButton, resetAllButton, openFileButton] {
+            button.bezelStyle = .rounded
+            button.target = self
+        }
+        let buttons = NSStackView()
+        buttons.setViews([resetSectionButton, resetAllButton], in: .leading)
+        buttons.setViews([openFileButton], in: .trailing)
 
         let border = NSBox(), line = NSBox()
         for box in [border, line] {
@@ -82,7 +95,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             box.title = "" // "Title", also when it is not shown
         }
         // The scroll view takes the room the message leaves.
-        let bottom = NSStackView(views: [unreadableWarning, openFileButton])
+        let bottom = NSStackView(views: [unreadableWarning, buttons])
         bottom.orientation = .vertical
         bottom.alignment = .leading
         bottom.spacing = 8
@@ -109,7 +122,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             line.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             bottom.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 12),
             bottom.leadingAnchor.constraint(equalTo: scroll.leadingAnchor, constant: 20),
-            bottom.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -20),
+            bottom.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            buttons.widthAnchor.constraint(equalTo: bottom.widthAnchor),
             bottom.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
         ])
         window?.contentView = content
@@ -130,8 +144,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     func show(_ id: SettingsCatalog.Section) {
         let pane = pane(id)
         guard scroll.documentView !== pane else { return }
-        // A text still being typed counts.
-        if let editor = window?.firstResponder as? NSView, editor.isDescendant(of: scroll) { window?.makeFirstResponder(sectionList) }
+        endTyping()
         if id != section { panes[section]?.leave() }
         section = id
         pane.translatesAutoresizingMaskIntoConstraints = false
@@ -145,6 +158,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         if let i = sections.firstIndex(where: { $0.id == id }), sectionList.selectedRow != i {
             sectionList.selectRowIndexes([i], byExtendingSelection: false)
         }
+    }
+
+    /// A text still being typed counts, and a color still on its way from the color panel.
+    func endTyping() {
+        defer { applyChanges() }
+        if let editor = window?.firstResponder as? NSView, editor.isDescendant(of: scroll) { window?.makeFirstResponder(sectionList) }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { sections.count }
@@ -173,8 +192,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     /// Brings the controls to the settings in effect (also after the file was edited or a write failed). A hidden section
     /// follows when it is shown.
     func sync() {
-        unreadableWarning.isHidden = !app.settingsStore.isUnreadable
+        let locked = app.settingsStore.isUnreadable
+        unreadableWarning.isHidden = !locked
         pane(section).sync()
+        enable(resetSectionButton, !locked && !Self.changed(pane(section).entriesToReset, in: app.settings).isEmpty)
+        enable(resetAllButton, !locked && !Self.changed(SettingsCatalog.entries, in: app.settings).isEmpty)
+    }
+
+    /// Every section that has been shown; what was refused is forgotten.
+    func syncAll() {
+        panes.values.forEach { $0.sync(finished: true) }
+        sync()
+    }
+
+    /// A button that is off must not keep the focus.
+    private func enable(_ button: NSButton, _ on: Bool) {
+        if !on, window?.firstResponder === button { window?.makeFirstResponder(sectionList) }
+        button.isEnabled = on
     }
 
     /// Before settings.json is written for the last time: at quit, on the way to another app.
@@ -188,11 +222,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         return true
     }
 
-    /// What was refused is forgotten.
     func windowWillClose(_ notification: Notification) {
         panes[section]?.leave()
         app.settingsStore.flush()
-        panes.values.forEach { $0.sync(finished: true) }
+        syncAll()
     }
 }
 

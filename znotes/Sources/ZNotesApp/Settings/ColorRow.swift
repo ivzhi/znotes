@@ -127,6 +127,10 @@ final class ColorRow: SettingsRow {
         connect()
     }
 
+    override var fullName: String {
+        entry.path[1] == ColorTheme.light.rawValue ? L("\(title) (светлая тема)", "\(title) (light theme)") : L("\(title) (тёмная тема)", "\(title) (dark theme)")
+    }
+
     private func connect() {
         for (i, cell) in cells.enumerated() {
             cell.onPick = { [unowned self] color in

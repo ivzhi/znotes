@@ -88,6 +88,7 @@ final class ColorsPane: SettingsPane {
         }
         theme = new
         for (theme, grid) in grids { grid.isHidden = theme != new }
+        entriesToReset = shownRows.map(\.entry)
         sync()
     }
 
@@ -174,6 +175,7 @@ final class ColorsPane: SettingsPane {
         switch name {
         case .standard: L("По умолчанию", "Default", note: "a ready set of colors")
         case .solarized: "Solarized"
+        case .nord: "Nord"
         }
     }
 

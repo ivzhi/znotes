@@ -35,6 +35,15 @@ final class ColorSettingsTests: XCTestCase {
                         "#657B83", "#C72421", "#5E6C00", "#826200", "#1D6BA2", "#BD2971", "#1E726C", "#6C8086"])
     }
 
+    func testNordHasTheAgreedColors() {
+        let c = ThemeColors.nord
+        XCTAssertEqual([c.editorBackground, c.editorText, c.terminalBackground, c.terminalText].map(\.string),
+                       ["#242933", "#E5E9F0", "#2E3440", "#D8DEE9"])
+        XCTAssertEqual(c.terminalAnsi.map(\.string),
+                       ["#4C566A", "#D08B92", "#A3BE8C", "#EBCB8B", "#81A1C1", "#B793B1", "#88C0D0", "#D8DEE9",
+                        "#8490A8", "#D89FA5", "#B7CCA5", "#F2DEB5", "#97B1CC", "#C3A5BE", "#A4CFDB", "#ECEFF4"])
+    }
+
     /// NFR-5, for every scheme of both themes.
     func testSchemesAreReadable() {
         XCTAssertEqual(HexColor(rgb: 0).contrast(with: HexColor(rgb: 0xFFFFFF)), 21, accuracy: 0.01)

@@ -1935,6 +1935,29 @@
         "en": "Reset",
         "text": ""
       },
+      "Reset All Settings…": {
+        "ru": "Сбросить все настройки…",
+        "en": "Reset All Settings…",
+        "text": ""
+      },
+      "Reset Section": {
+        "ru": "Сбросить раздел",
+        "en": "Reset Section",
+        "text": ""
+      },
+      "Reset all settings?": {
+        "ru": "Сбросить все настройки?",
+        "en": "Reset all settings?",
+        "text": ""
+      },
+      "Reset the section “{0}”?": {
+        "ru": "Сбросить раздел «{0}»?",
+        "en": "Reset the section “{0}”?",
+        "values": {
+          "{0}": "name of a section of the settings window"
+        },
+        "text": ""
+      },
       "Reset: {0}": {
         "ru": "Сбросить: {0}",
         "en": "Reset: {0}",
@@ -2468,6 +2491,14 @@
         },
         "text": ""
       },
+      "The oldest recent files will be removed from the list: {0}.": {
+        "ru": "Из списка недавних файлов пропадут самые старые: {0}.",
+        "en": "The oldest recent files will be removed from the list: {0}.",
+        "values": {
+          "{0}": "number of files"
+        },
+        "text": ""
+      },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
         "en": "The paths were not copied",
@@ -2695,6 +2726,22 @@
       "There were no unsaved changes.": {
         "ru": "Несохранённых правок не было.",
         "en": "There were no unsaved changes.",
+        "text": ""
+      },
+      "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nПлагины и их настройки не изменятся. Отменить сброс нельзя.",
+        "en": "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.",
+        "values": {
+          "{0}": "list of settings, a line for each section"
+        },
+        "text": ""
+      },
+      "These will get their default values:\n{0}\n\nThis cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nОтменить сброс нельзя.",
+        "en": "These will get their default values:\n{0}\n\nThis cannot be undone.",
+        "values": {
+          "{0}": "list of settings, one on a line"
+        },
         "text": ""
       },
       "They will be terminated on quit.": {
@@ -3384,6 +3431,22 @@
       "znotes keyboard shortcuts": {
         "ru": "Сочетания клавиш znotes",
         "en": "znotes keyboard shortcuts",
+        "text": ""
+      },
+      "{0} (dark theme)": {
+        "ru": "{0} (тёмная тема)",
+        "en": "{0} (dark theme)",
+        "values": {
+          "{0}": "name of a color setting"
+        },
+        "text": ""
+      },
+      "{0} (light theme)": {
+        "ru": "{0} (светлая тема)",
+        "en": "{0} (light theme)",
+        "values": {
+          "{0}": "name of a color setting"
+        },
         "text": ""
       },
       "{0} (not available)": {

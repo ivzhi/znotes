@@ -44,3 +44,4 @@ Sources/ZNotesApp/ProcessLanguage.swift | AppleLanguages | key of the macOS sett
 Sources/ZNotesApp/Menus+JSON.swift | JSON | name of the format
 Sources/ZNotesApp/Settings/ColorsPane.swift | Solarized | name of a color scheme
 Sources/ZNotesApp/Settings/ColorsPane.swift | Aa  | a sample of a color, not a word
+Sources/ZNotesApp/Settings/ColorsPane.swift | Nord | name of a color scheme

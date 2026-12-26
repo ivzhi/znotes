@@ -70,6 +70,14 @@ public struct ThemeColors: Equatable, Sendable {
         terminalAnsi: [0x073642, 0xAE201D, 0x536000, 0x725600, 0x1A5E8F, 0xA62463, 0x1A645E, 0x586E75,
                        0x657B83, 0xC72421, 0x5E6C00, 0x826200, 0x1D6BA2, 0xBD2971, 0x1E726C, 0x6C8086].map(HexColor.init(rgb:)))
 
+    /// Nord. The terminal has its background and the editor a darker one; the other way round the editor would look as with
+    /// the default colors. The colors of the text are lighter than the original ones where those are hard to read.
+    static let nord = ThemeColors(
+        editorBackground: HexColor(rgb: 0x242933), editorText: HexColor(rgb: 0xE5E9F0),
+        terminalBackground: HexColor(rgb: 0x2E3440), terminalText: HexColor(rgb: 0xD8DEE9),
+        terminalAnsi: [0x4C566A, 0xD08B92, 0xA3BE8C, 0xEBCB8B, 0x81A1C1, 0xB793B1, 0x88C0D0, 0xD8DEE9,
+                       0x8490A8, 0xD89FA5, 0xB7CCA5, 0xF2DEB5, 0x97B1CC, 0xC3A5BE, 0xA4CFDB, 0xECEFF4].map(HexColor.init(rgb:)))
+
     /// Takes the valid keys of a JSON object; a missing or wrong one keeps the color of `defaults`.
     /// `terminalAnsi` must have 16 entries, a wrong entry keeps the default of its position.
     init(json: JSONValue?, defaults: ThemeColors) {
@@ -104,7 +112,7 @@ public enum ColorTheme: String, CaseIterable, Sendable { case light, dark }
 
 /// A ready set of colors for one theme. settings.json has only the colors: which scheme they are is found by comparing.
 public struct ColorScheme: Equatable, Sendable {
-    public enum Name: Sendable { case standard, solarized }
+    public enum Name: Sendable { case standard, solarized, nord }
     public let name: Name
     public let colors: ThemeColors
 
@@ -113,7 +121,7 @@ public struct ColorScheme: Equatable, Sendable {
     public static func all(for theme: ColorTheme) -> [ColorScheme] {
         switch theme {
         case .light: [ColorScheme(name: .standard, colors: .light), ColorScheme(name: .solarized, colors: .solarized)]
-        case .dark: [ColorScheme(name: .standard, colors: .dark)]
+        case .dark: [ColorScheme(name: .standard, colors: .dark), ColorScheme(name: .nord, colors: .nord)]
         }
     }
 

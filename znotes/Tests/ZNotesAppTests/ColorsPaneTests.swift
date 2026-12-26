@@ -88,8 +88,52 @@ final class ColorsPaneTests: XCTestCase {
             XCTAssertEqual(hex(doc.editor?.textView.backgroundColor), "#2E3440")
         }
         XCTAssertFalse(doc.isDirty)
+        // The other half: the dark theme. A terminal without a shell gets the colors as an open one does.
+        let session = ConsoleSession(cwd: "/", settings: TerminalSettings(), font: .monospacedSystemFont(ofSize: 13, weight: .regular))
+        defer { ConsoleRegistry.shared.remove(session) }
+        let terminal = session.view
+        terminal.appearance = NSAppearance(named: .darkAqua)
         pane.show(.dark)
+        XCTAssertEqual(pane.schemePopUp.itemTitles, [L("По умолчанию", "Default", note: "a ready set of colors"), "Nord"])
         XCTAssertEqual(pane.schemePopUp.indexOfSelectedItem, 0)
+        choose("Nord")
+        XCTAssertEqual(questions, before)
+        XCTAssertEqual(try saved().light, .solarized)
+        XCTAssertEqual(try saved().dark, .nord)
+        NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
+            XCTAssertEqual(hex(doc.editor?.textView.backgroundColor), "#242933")
+        }
+        terminal.colors = app.settings.colors
+        XCTAssertEqual(hex(terminal.nativeBackgroundColor), "#2E3440")
+        XCTAssertEqual(hex(terminal.nativeForegroundColor), "#D8DEE9")
+    }
+
+    /// "Reset Section" and "Reset All Settings…": the section is one theme, and the question says which one.
+    func testResetOfTheSectionLeavesTheOtherTheme() throws {
+        let window = app.settingsWindow!
+        type("#102030", into: row(.light, "editorText").cells[0])
+        pane.show(.dark)
+        XCTAssertFalse(window.resetSectionButton.isEnabled, "nothing of the dark theme is changed")
+        type("#FFEEDD", into: row(.dark, "editorText").cells[0])
+        let light = try saved().light
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "second", 1)
+        window.resetAllButton.performClick(nil)
+        for row in [row(.light, "editorText"), row(.dark, "editorText")] { XCTAssertTrue(window.lastResetQuestion.contains(row.fullName), row.fullName) }
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "first", 1)
+        // A color still on its way from the color panel is reset, too, and does not come back.
+        pick(0x101010, in: row(.dark, "editorBackground").cells[0])
+        pick(0x111111, in: row(.dark, "editorBackground").cells[0])
+        window.resetSectionButton.performClick(nil)
+        XCTAssertTrue(window.lastResetQuestion.contains(row(.dark, "editorBackground").fullName))
+        XCTAssertFalse(window.lastResetQuestion.contains(row(.light, "editorText").fullName))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertEqual(try saved().dark, .dark)
+        XCTAssertEqual(try saved().light, light)
+        XCTAssertFalse(window.resetSectionButton.isEnabled)
+        pane.show(.light)
+        XCTAssertTrue(window.resetSectionButton.isEnabled)
+        window.resetSectionButton.performClick(nil)
+        XCTAssertEqual(try saved(), ColorSettings())
     }
 
     /// AC-7: the other theme keeps its scheme, the sample of the dark theme is there while the light one is changed.
