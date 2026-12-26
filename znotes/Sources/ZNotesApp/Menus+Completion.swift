@@ -8,6 +8,8 @@ extension MenuBuilder {
         complete.keyEquivalentModifierMask = .option
         let automatic = NSMenuItem(title: L("Дополнять при наборе", "Complete While Typing"),
                                    action: #selector(ZNotesActions.toggleAutoCompletion(_:)), keyEquivalent: "")
-        return [complete, automatic]
+        let tags = NSMenuItem(title: L("Закрывать HTML-теги", "Close HTML Tags"),
+                              action: #selector(ZNotesActions.toggleHTMLTagClosing(_:)), keyEquivalent: "")
+        return [complete, automatic, tags]
     }
 }

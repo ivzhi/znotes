@@ -13,6 +13,8 @@ struct EditorOptions {
     var continueLists = true
     /// The list of words opens by itself (`autoComplete` of the settings).
     var autoComplete = true
+    /// `>` of an HTML tag adds the closing one (`closeHTMLTags` of the settings).
+    var closeHTMLTags = true
 }
 
 /// Pasteboard marker: the string on the pasteboard was copied from a block selection.
@@ -43,6 +45,8 @@ final class ZTextView: NSTextView {
     var options = EditorOptions() { didSet { needsDisplay = true } }
     /// Where the text stops being JSON: the character there is underlined. Set by `JSONDiagnostics`.
     var errorMark: Int? { didSet { if oldValue != errorMark { needsDisplay = true } } }
+    /// The fields of the snippet being filled in.
+    var snippet: SnippetSession?
     /// Modifiers of the key being handled: ⇧Enter comes as the same command as Enter. Tests put their own here, as
     /// `currentEvent` is only set by the event loop.
     var keyModifiers: () -> NSEvent.ModifierFlags = {
@@ -964,6 +968,17 @@ final class ZTextView: NSTextView {
         }
         finishComposition(unlessIn: replacementRange)
         composing { super.insertText(string, replacementRange: replacementRange) }
+        if s == ">" { closeHTMLTag() }
+    }
+
+    /// A typed `>` that ends an opening tag adds the closing one after the caret (FR-46).
+    private func closeHTMLTag() {
+        guard options.closeHTMLTags, options.language?.id == "html", !hasMarkedText(), selectedRange().length == 0,
+              let scanner = (delegate as? EditorController)?.scanner else { return }
+        let caret = selectedRange().location
+        guard caret > 0, let tag = HTMLTags.closingTag(in: text, greaterThanAt: caret - 1, scanner: scanner) else { return }
+        apply([TextEdit(NSRange(location: caret, length: 0), tag)], selection: [NSRange(location: caret, length: 0)],
+              actionName: L("Ввод", "Typing"))
     }
 
     /// Dictation programs and other assistive tools insert text this way.
@@ -1091,7 +1106,8 @@ final class ZTextView: NSTextView {
 
     override func doCommand(by selector: Selector) {
         // Ahead of the other meanings of Enter, Tab, Esc and the arrows. An input method takes its keys before.
-        if MainActor.assumeIsolated({ CompletionController.shared.handle(selector, in: self) }) { return }
+        // The list of completions first, then the fields of a snippet.
+        if MainActor.assumeIsolated({ CompletionController.shared.handle(selector, in: self) || snippet?.handle(selector) == true }) { return }
         if hasMultiSelection {
             if selector == #selector(cancelOperation(_:)) { collapseMultiSelection(); return }
             let name = NSStringFromSelector(selector)
