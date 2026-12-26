@@ -29,7 +29,7 @@ extern "C" {
 #endif
 
 #define ZN_ABI_VERSION 1u
-#define ZN_ABI_DRAFT_REVISION 2u
+#define ZN_ABI_DRAFT_REVISION 3u
 
 /* ---- Status codes ------------------------------------------------------------------------------------------ */
 
@@ -182,10 +182,42 @@ enum {
 typedef enum ZnWidgetKind {
     ZN_WIDGET_CHECKBOX = 0, ZN_WIDGET_HRULE = 1, ZN_WIDGET_CUSTOM = 2,
     ZN_WIDGET_IMAGE = 3,  /* reserved: capability "decorations.widget.image" */
-    ZN_WIDGET_TABLE = 4   /* reserved: capability "decorations.widget.table" */
+    ZN_WIDGET_TABLE = 4   /* a grid with cells to edit, see ZnTable; capability "decorations.widget.table" */
 } ZnWidgetKind;
 
 enum { ZN_WIDGET_CHECKED = 1u << 0 };
+
+typedef enum ZnTableAlign {
+    ZN_TABLE_ALIGN_NONE = 0, ZN_TABLE_ALIGN_LEFT = 1, ZN_TABLE_ALIGN_CENTER = 2, ZN_TABLE_ALIGN_RIGHT = 3
+} ZnTableAlign;
+
+enum { ZN_TABLE_CELL_MISSING = 1u << 0 };
+
+/* A cell of a TABLE. Ranges are those of the text and lie inside the decoration. */
+typedef struct ZnTableCell {
+    ZnRange place;    /* everything between the separators, with the spaces around the text */
+    ZnRange range;    /* the text without spaces and tabs around it; len = 0: where to type it */
+    uint32_t flags;   /* ZN_TABLE_CELL_* */
+    uint32_t reserved;
+    ZnStr before;     /* MISSING: the row is too short and has no such cell. What the first typed text needs around it */
+    ZnStr after;
+} ZnTableCell;
+
+/* `widget_data` of a TABLE. The range of its decoration is the lines of the table without the last line break. The host
+ * draws the grid, edits the text of the cells and keeps `|` in it escaped; the plugin changes rows and columns. HIDE and
+ * STYLE inside a cell change its look; the cell with the cursor shows its source. */
+typedef struct ZnTable {
+    uint32_t struct_size;
+    uint32_t reserved;
+    ZnArray aligns;   /* uint32_t (ZnTableAlign), one for every column */
+    ZnArray cells;    /* ZnTableCell, row by row, the header first; every row has a cell for every column */
+} ZnTable;
+
+/* `value` of a WIDGET event of a TABLE. The cursor is in one of its cells; the plugin changes the text. */
+typedef enum ZnTableAction {
+    ZN_TABLE_ADD_ROW = 1,    /* Tab in the last cell: a row below, the cursor goes to its first cell */
+    ZN_TABLE_DELETE_ROW = 2  /* the row with the cursor; never the header */
+} ZnTableAction;
 
 /* Theme colour tokens (0 = none). The host maps them to light/dark colours. */
 typedef enum ZnColorToken {
@@ -207,7 +239,7 @@ typedef struct ZnDecoration {
     uint32_t widget_kind;  /* ZnWidgetKind (WIDGET) */
     uint32_t widget_flags; /* ZN_WIDGET_* */
     float widget_width;    /* hint in points (CUSTOM), 0 = the rest of the line; the host lays out the real rectangle */
-    const void *widget_data; /* reserved for IMAGE/TABLE */
+    const void *widget_data; /* TABLE: ZnTable; reserved for IMAGE */
     /* HIDE, WIDGET: the source is shown while the cursor is in this range, its ends included. len = 0: no range of
      * its own, ZN_DECO_REVEAL_ON_CARET_LINE decides by the lines of the decoration. */
     ZnRange reveal_range;
@@ -231,7 +263,8 @@ typedef enum ZnEventType {
     ZN_EV_PANEL_VISIBILITY = 10, /* doc, panel, value (0/1) */
     ZN_EV_PANEL_DESTROYED = 11,  /* doc, panel */
     ZN_EV_WIDGET = 12,           /* doc, deco_id, value (action), text (payload). CHECKBOX: a click, value is the state it
-                                  * would get (1 checked, 0 not); the plugin changes the text itself */
+                                  * would get (1 checked, 0 not); the plugin changes the text itself. TABLE: value is a
+                                  * ZnTableAction */
     ZN_EV_APP_WILL_TERMINATE = 13,
     ZN_EV_HOST_COMMAND_DONE = 14 /* doc, key (command name), value (1 done, 0 cancelled or failed) */
 } ZnEventType;
@@ -346,6 +379,7 @@ typedef struct ZnPluginApiV1 {
 #define ZN_EDIT_MIN_SIZE sizeof(ZnEdit)
 #define ZN_RANGE_MIN_SIZE sizeof(ZnRange)
 #define ZN_TOOLBAR_ITEM_MIN_SIZE (offsetof(ZnToolbarItem, command_id) + sizeof(ZnStr))
+#define ZN_TABLE_CELL_MIN_SIZE (offsetof(ZnTableCell, after) + sizeof(ZnStr))
 #define ZN_DECORATION_MIN_SIZE (offsetof(ZnDecoration, bar_token) + sizeof(uint32_t))
 #define ZN_DOC_STATE_MAX 4096
 
