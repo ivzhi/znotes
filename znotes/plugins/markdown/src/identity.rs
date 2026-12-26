@@ -4,6 +4,9 @@
 use std::collections::HashMap;
 use znotes_plugin::Range16;
 
+/// `a\n-` in UTF-16 units: letters typed one by one are never a whole table.
+const SHORTEST_TABLE: u32 = 3;
+
 /// What has to be the same for an object to stay itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
@@ -11,6 +14,7 @@ pub enum Kind {
     Rule,
     /// With its address.
     Image(String),
+    Table,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,32 +28,35 @@ struct Object {
 pub struct Identity {
     /// In the order of the text. They do not overlap.
     objects: Vec<Object>,
+    /// Texts put in the document since the last parse.
+    new: Vec<Range16>,
     last: u64,
 }
 
 impl Identity {
     /// `range` of the text got replaced by `length` units.
     pub fn edited(&mut self, range: Range16, length: u32) {
-        self.objects.retain_mut(|o| {
-            let r = o.range;
-            if r.end() <= range.start {
-                return true;
-            }
-            if r.start >= range.end() {
-                o.range.start = r.start - range.len + length;
-                return true;
-            }
-            // The new text belongs to the object that was changed inside. At its edges it does not.
-            let start = if r.start <= range.start { r.start } else { range.start + length };
-            let end = if r.end() >= range.end() { r.end() - range.len + length } else { range.start };
-            o.range = Range16::new(start, end.saturating_sub(start));
-            end > start
-        });
+        self.objects.retain_mut(|o| moved(&mut o.range, range, length));
+        self.new.retain_mut(|r| moved(r, range, length));
+        if length >= SHORTEST_TABLE {
+            self.new.push(Range16::new(range.start, length));
+        }
+    }
+
+    /// All of this range was put in the document at once after the last parse. Ask before `assign`.
+    pub fn is_new(&self, range: Range16) -> bool {
+        self.new.iter().any(|n| n.start <= range.start && range.end() <= n.end())
+    }
+
+    /// The largest number given so far.
+    pub fn last(&self) -> u64 {
+        self.last
     }
 
     /// Takes the objects of the text as it is now, in its order, and returns their numbers.
     pub fn assign(&mut self, now: Vec<(Range16, Kind)>) -> Vec<u64> {
         let old = std::mem::take(&mut self.objects);
+        self.new.clear();
         let mut free = vec![true; old.len()];
         let mut ids = vec![None; now.len()];
         let starts: HashMap<u32, usize> = old.iter().enumerate().map(|(i, o)| (o.range.start, i)).collect();
@@ -88,6 +95,22 @@ impl Identity {
     pub fn find(&self, id: u64) -> Option<(Range16, &Kind)> {
         self.objects.iter().find(|o| o.id == id).map(|o| (o.range, &o.kind))
     }
+}
+
+/// `range` of the text got replaced by `length` units. `false`: nothing is left of the object at `r`.
+fn moved(r: &mut Range16, range: Range16, length: u32) -> bool {
+    if r.end() <= range.start {
+        return true;
+    }
+    if r.start >= range.end() {
+        r.start = r.start - range.len + length;
+        return true;
+    }
+    // The new text belongs to the object that was changed inside. At its edges it does not.
+    let start = if r.start <= range.start { r.start } else { range.start + length };
+    let end = if r.end() >= range.end() { r.end() - range.len + length } else { range.start };
+    *r = Range16::new(start, end.saturating_sub(start));
+    end > start
 }
 
 #[cfg(test)]
@@ -134,6 +157,24 @@ mod tests {
         let before = ids.objects.iter().map(|o| o.id).collect::<Vec<_>>();
         assert_eq!(ids.assign(vec![at(3, image("a"))]), [before[0]]);
         assert_eq!(ids.assign(vec![at(50, image("a"))]), [ids.last], "nothing in common");
+    }
+
+    /// What was put in the document at once, and what was typed.
+    #[test]
+    fn new_texts() {
+        let mut ids = Identity::default();
+        ids.edited(Range16::new(5, 0), 10);
+        assert!(ids.is_new(Range16::new(5, 10)) && ids.is_new(Range16::new(6, 3)) && !ids.is_new(Range16::new(4, 5)));
+        // It moves with the text, and grows when it is edited inside.
+        ids.edited(Range16::new(0, 0), 1);
+        ids.edited(Range16::new(8, 0), 1);
+        assert!(ids.is_new(Range16::new(6, 11)) && !ids.is_new(Range16::new(5, 3)));
+        ids.assign(vec![]);
+        assert!(!ids.is_new(Range16::new(6, 11)));
+        for at in 0..9 {
+            ids.edited(Range16::new(at, 0), 1);
+        }
+        assert!(!ids.is_new(Range16::new(0, 9)));
     }
 
     #[test]

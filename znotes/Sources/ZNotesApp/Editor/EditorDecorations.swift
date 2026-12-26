@@ -36,7 +36,15 @@ final class EditorDecorations {
     /// Decorations of the paragraph at `range`. None in a very long line: TextKit has it in pieces.
     func placed(in range: NSRange) -> [DecorationStore.Placed] {
         guard !store.isEmpty, lines.contentRange(ofLine: lines.line(at: range.location)).length <= ZSoftLongLine else { return [] }
-        return store.decorations(in: range)
+        let placed = store.decorations(in: range)
+        guard store.hasTables else { return placed }
+        // A grid stands for everything in it. Its source is shown with all of its markup.
+        let tables = placed.filter(\.decoration.isTable)
+        guard !tables.isEmpty else { return placed }
+        return placed.filter { p in
+            guard !p.decoration.isTable, let table = tables.first(where: { NSIntersectionRange($0.decoration.range, p.decoration.range).length > 0 }) else { return true }
+            return table.isRevealed && p.decoration.kind != .hide
+        }
     }
 
     /// Lines with decorations in `range`: sorted, without gaps between neighbors.
@@ -55,21 +63,31 @@ final class EditorDecorations {
     // MARK: Layers
 
     func set(_ decorations: [Decoration], layer: DecorationStore.LayerID, revision: UInt64) throws {
+        // The grid with the unfinished text goes: the text stays in the document, and this layer is for the text before it.
+        if let cell = composedCell, cell.table.layer == layer, !decorations.contains(where: { $0.isTable && $0.id == cell.table.id }) { cellEditor?.finishComposition() }
         apply(try store.replace(layer, with: decorations, revision: revision, lines: lines))
         // A new layer may have another view for a widget that got none.
         widgetsWithoutView = widgetsWithoutView.filter { $0.layer != layer }
         layerRevision = revision
     }
 
-    func clear(_ layer: DecorationStore.LayerID) { apply(store.clear(layer, lines: lines)) }
+    func clear(_ layer: DecorationStore.LayerID) {
+        if composedCell?.table.layer == layer { cellEditor?.finishComposition() }
+        apply(store.clear(layer, lines: lines))
+    }
 
-    func removeLayers(of plugin: String) { apply(store.removeLayers(of: plugin, lines: lines)) }
+    func removeLayers(of plugin: String) {
+        if composedCell?.table.layer.plugin == plugin { cellEditor?.finishComposition() }
+        apply(store.removeLayers(of: plugin, lines: lines))
+    }
 
     private func apply(_ change: DecorationStore.Change) {
         for id in change.releasedWidgets {
             widgetsWithoutView.remove(id)
             if let widget = widgetViews.removeValue(forKey: id) { release(widget) }
+            goneTables += grids[id] == nil ? [] : [id]
         }
+        noteTables(in: change.lines)
         redraw(change.lines)
     }
 
@@ -79,13 +97,20 @@ final class EditorDecorations {
     func textEdited(_ edited: NSRange, changeInLength delta: Int, revision: UInt64) {
         outdated = outdated.map { $0.shifted(byEdit: edited, changeInLength: delta) }
         let edits = textView.editsBeingApplied?.map { DecorationStore.Edit($0.range, length: $0.replacement.utf16.count) }
+        matchRange = nil
+        if let old = chosen { chosen?.caret = NSRange(location: old.caret, length: 0).shifted(byEdit: edited, changeInLength: delta).location }
+        staleCells = staleCells.map { $0.shifted(byEdit: edited, changeInLength: delta) }
+        if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing { historyEdit = edited }
         // TextKit asks for the edited paragraph again anyway.
-        redraw(store.edit(edits ?? [.init(NSRange(location: edited.location, length: edited.length - delta), length: edited.length)],
-                          revision: revision, lines: lines))
+        let gone = store.edit(edits ?? [.init(NSRange(location: edited.location, length: edited.length - delta), length: edited.length)],
+                              revision: revision, lines: lines, text: textView.text, table: expected.map { ($0.id, $0.change.grid) })
+        noteTables(in: [edited] + gone)
+        redraw(gone)
     }
 
     func selectionChanged() {
         selectionIsNew = true
+        showTakenTables()
         flush()
     }
 
@@ -139,7 +164,7 @@ final class EditorDecorations {
 
     /// The line at `location` is hidden whole, and stays so with the caret there.
     private func hasNoPlace(_ location: Int) -> Bool {
-        guard let rect = textView.caretRect(at: location), rect.height < 1 else { return false }
+        guard shownTable(at: NSRange(location: location, length: 0)) == nil, let rect = textView.caretRect(at: location), rect.height < 1 else { return false }
         return !store.isRevealed(byCaretAt: location, lines: lines)
     }
 
@@ -155,7 +180,7 @@ final class EditorDecorations {
 
     /// Brings the screen up to date. During an edit TextKit must not hear of another one, so it waits until the edit is over.
     func flush() {
-        guard selectionIsNew && holds == 0 || !outdated.isEmpty else { return }
+        guard selectionIsNew && holds == 0 || !outdated.isEmpty || tablesAreStale else { return }
         guard let storage = textView.textStorage, storage.editedMask.isEmpty, !textView.isLayingOut else {
             guard !flushScheduled else { return }
             flushScheduled = true
@@ -167,8 +192,13 @@ final class EditorDecorations {
         }
         if selectionIsNew, holds == 0 {
             selectionIsNew = false
-            outdated += store.select(selection, lines: lines)
+            let selection = selection, first = selection.ranges.first ?? NSRange(location: 0, length: 0)
+            if let open = openTable, store.table(at: first)?.id != open { openTable = nil }
+            if first != matchRange { matchRange = nil }
+            outdated += store.select(selection, isMatch: matchRange != nil, openTable: openTable, lines: lines)
+            tablesAreStale = tablesAreStale || store.hasTables || cell != nil
         }
+        if holds == 0, tablesAreStale { updateTables() }
         guard !outdated.isEmpty else { return }
         let changed = Self.joined(outdated, length: lines.length)
         outdated = []
@@ -209,7 +239,8 @@ final class EditorDecorations {
         guard textView.window != nil else { return nil }
         let visible = textView.visibleRect, rows = textView.rows(in: visible)
         guard let top = rows.first else { return nil }
-        let caret = textView.selectedRange().location
+        // The cell grows below the caret, or together with it: the top of the grid is what stays.
+        let caret = activeCell?.range.location ?? textView.selectedRange().location
         let line = lines.start(ofLine: lines.line(at: min(caret, lines.length)))
         let row = rows.first { $0.range.location == line } ?? rows.first { NSLocationInRange(caret, $0.range) } ?? top
         return start < row.range.location ? (row.range.location, row.minY - visible.minY) : nil
@@ -263,7 +294,7 @@ final class EditorDecorations {
               let at = content.location(content.documentRange.location, offsetBy: start + widget.at),
               let fragment = manager.textLayoutFragment(for: at) else { return nil }
         let r = fragment.frameForTextAttachment(at: at), origin = textView.textContainerOrigin
-        guard !r.isEmpty else { return nil }
+        guard !r.isEmpty, r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else { return nil }
         return r.offsetBy(dx: fragment.layoutFragmentFrame.minX + origin.x, dy: fragment.layoutFragmentFrame.minY + origin.y)
     }
 
@@ -279,10 +310,18 @@ final class EditorDecorations {
 
     /// Called after every layout of the visible text.
     func placeViews() {
-        guard !store.isEmpty || !widgetViews.isEmpty else { return }
+        guard !store.isEmpty || !widgetViews.isEmpty || !grids.isEmpty else { return }
         var shown: Set<DecorationStore.WidgetID> = [], lastParagraph = -1
         for row in textView.drawnRows where row.paragraph.location != lastParagraph {
             lastParagraph = row.paragraph.location
+            for w in row.look?.widgets ?? [] where w.kind == .table {
+                shown.insert(w.id)
+                guard let grid = grids[w.id], let frame = rect(of: w, inParagraphAt: row.paragraph.location) else { continue }
+                grid.place(at: frame, visible: textView.visibleRect)
+                if grid.superview !== textView { textView.addSubview(grid) }
+                if grid.isHidden { grid.isHidden = false }
+                if cell?.table == w.id { placeCellEditor() }
+            }
             for w in row.look?.widgets ?? [] where w.kind == .custom {
                 shown.insert(w.id)
                 guard let view = widgetViews[w.id]?.view as? NSView else { request(w.id); continue }
@@ -291,6 +330,11 @@ final class EditorDecorations {
                 if view.frame != frame { view.frame = frame }
                 if view.isHidden { view.isHidden = false }
             }
+        }
+        for (id, grid) in grids where !shown.contains(id) && !grid.isHidden {
+            // The view with the focus has to stay visible, or it would lose it: it is only moved away with its row.
+            if cell?.table == id, grid.superview != nil { continue }
+            grid.isHidden = true
         }
         for (id, widget) in widgetViews where !shown.contains(id) {
             if let view = widget.view as? NSView, !view.isHidden { view.isHidden = true }
@@ -316,6 +360,319 @@ final class EditorDecorations {
                 self.placeViews()
             }
         }
+    }
+
+    // MARK: Tables
+
+    /// Grids asked for so far. One lives until its table goes from the layer.
+    private var grids: [DecorationStore.WidgetID: TableGridView] = [:]
+    private var goneTables: [DecorationStore.WidgetID] = []
+    /// Where cells may look different.
+    private var staleCells: [NSRange] = []
+    private var tablesAreStale = false
+    private var stylesAreStale = false
+    /// The one with the cursor, as it is on the screen now.
+    private var cell: TableCell?
+    private(set) var cellEditor: TableCellEditor?
+    /// The cell the cursor went to: the missing cells of a row are all in one place of the text.
+    private var chosen: (index: Int, caret: Int)?
+    /// The user asked for the source of this table with the mouse.
+    private var openTable: DecorationStore.WidgetID?
+    /// The current match of a search, while it is selected.
+    private var matchRange: NSRange?
+    /// The edit of a cell being made.
+    private var expected: (id: DecorationStore.WidgetID, change: TableGrid.Change)?
+    /// What Undo or Redo changed last.
+    var historyEdit: NSRange?
+    /// Where the text of the composition will go, or a finished one has just gone.
+    private var composedCell: TableCell? { cellEditor?.isComposing == true ? cell : nil }
+
+    var hasTables: Bool { store.hasTables }
+
+    /// The table shown as a grid that `range` touches.
+    func shownTable(at range: NSRange) -> DecorationStore.PlacedTable? {
+        store.table(at: range).flatMap { $0.isRevealed ? nil : $0 }
+    }
+
+    /// The first grid an arrow meets on its way.
+    func firstTable(on way: NSRange, forward: Bool) -> DecorationStore.PlacedTable? {
+        let found = store.decorations(in: NSRange(location: way.location, length: way.length + 1)).filter { $0.decoration.isTable && !$0.isRevealed }
+        guard let d = forward ? found.first : found.last else { return nil }
+        return store.table(DecorationStore.WidgetID(layer: d.layer, id: d.decoration.id))
+    }
+
+    /// The cell with the cursor of the main text view. The edges of a table are in its first and last cells.
+    var activeCell: TableCell? {
+        guard store.hasTables, !textView.hasMultiSelection else { return nil }
+        let selection = textView.selectedRange()
+        guard matchRange != selection || selection.length == 0, let table = shownTable(at: selection), table.id != openTable,
+              table.range.location <= selection.location, NSMaxRange(selection) <= NSMaxRange(table.range) else { return nil }
+        let base = table.range.location
+        let known = expected?.id == table.id ? expected?.change.cell : chosen.flatMap { $0.caret == selection.location ? $0.index : nil }
+        guard let index = table.grid.cell(at: NSRange(location: selection.location - base, length: selection.length), known: known) else { return nil }
+        return TableCell(table: table.id, range: table.range, grid: table.grid, index: index,
+                         shown: table.grid.shown(index, selection: selection, in: textView.text, at: base))
+    }
+
+    /// The next caret goes to this cell of the table.
+    func choose(_ index: Int) { nextCell = index }
+    private var nextCell: Int?
+
+    /// Called by the text view for every new selection.
+    func caretMoved() {
+        let caret = textView.selectedRange().location
+        if let next = nextCell { chosen = (next, caret) } else if let expected { chosen = (expected.change.cell, caret) } else if chosen?.caret != caret { chosen = nil }
+        nextCell = nil
+    }
+
+    /// The edit about to be made in a cell, and nil after it.
+    func expect(_ change: TableGrid.Change?, in table: DecorationStore.WidgetID) { expected = change.map { (table, $0) } }
+
+    /// The selection that comes next is a match of a search: a table with it shows its source.
+    func selectingMatch(_ range: NSRange) { matchRange = range }
+
+    /// Shows the source of a table until the cursor leaves it.
+    private func open(_ id: DecorationStore.WidgetID) {
+        cellEditor?.finishComposition()
+        openTable = id
+        selectionIsNew = true
+        flush()
+    }
+
+    private func noteTables(in ranges: [NSRange]) {
+        guard store.hasTables || !grids.isEmpty || cell != nil, !ranges.isEmpty || !goneTables.isEmpty else { return }
+        staleCells += ranges
+        tablesAreStale = true
+    }
+
+    /// The font, the colors or the tab width are others.
+    func stylesChanged() {
+        style = nil
+        guard !grids.isEmpty else { return }
+        stylesAreStale = true
+        tablesAreStale = true
+        flush()
+    }
+
+    /// Only the background of the editor is another: the tables draw it, their cells stay as they are.
+    func backgroundChanged() {
+        style = nil
+        for grid in grids.values { grid.needsDisplay = true }
+    }
+
+    private var style: TableGridView.Style?
+    var cellStyle: TableGridView.Style {
+        if let style { return style }
+        let font = textView.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+        let new = TableGridView.Style(styler: editor?.styler ?? DecorationStyler(mono: font) { 0 }, font: font, color: textView.textColor ?? .textColor,
+                                      background: textView.backgroundColor)
+        style = new
+        return new
+    }
+
+    var textHasFocus: Bool { textView.window?.isKeyWindow == true && textView.hasTextFocus }
+
+    /// TextKit asks how much place a grid takes. Its view is made then, so tables far from the screen have none.
+    func tableSize(_ id: DecorationStore.WidgetID, room: CGFloat) -> NSSize? { grid(for: id)?.size(in: room) }
+
+    private func grid(for id: DecorationStore.WidgetID) -> TableGridView? {
+        if let known = grids[id] { return known }
+        guard let table = store.table(id) else { return nil }
+        let new = TableGridView(id: id, grid: table.grid, owner: self)
+        grids[id] = new
+        update(new, table, changed: nil)
+        return new
+    }
+
+    private func update(_ grid: TableGridView, _ table: DecorationStore.PlacedTable, changed: [NSRange]?) {
+        let active = cell.flatMap { cell -> TableGridView.Active? in
+            guard cell.table == table.id else { return nil }
+            let composed = cellEditor.flatMap { $0.isComposing ? NSAttributedString(attributedString: $0.attributedString()) : nil }
+            return .init(cell: cell.index, shown: cell.shown, composed: composed)
+        }
+        grid.update(table.grid, start: table.range.location, active: active, changed: changed, isRestyled: stylesAreStale, text: textView.text, style: cellStyle) { range in
+            store.decorations(in: range).map(\.decoration).filter { $0.kind == .style || $0.kind == .hide }
+        }
+    }
+
+    /// Brings the grids and the editor of the cell in line with the text and the selection.
+    private func updateTables() {
+        tablesAreStale = false
+        for id in goneTables where !store.hasWidget(id) {
+            guard let grid = grids.removeValue(forKey: id) else { continue }
+            if cell?.table == id { leaveCell() }
+            grid.removeFromSuperview()
+        }
+        goneTables = []
+        // An input method keeps its cell until it is done.
+        if cellEditor?.isComposing != true || activeCell?.table != cell?.table {
+            let new = activeCell
+            if let old = cell, old.table != new?.table, let grid = grids[old.table], let table = store.table(old.table) {
+                cell = nil
+                redrawIfResized(grid, table) { update(grid, table, changed: []) }
+            }
+            cell = new
+        } else if let now = activeCell, let old = cell {
+            // The text above may have changed.
+            cell = now
+            cell?.index = old.index
+        }
+        let changed = staleCells
+        staleCells = []
+        for (id, grid) in grids {
+            guard let table = store.table(id) else { continue }
+            let isNear = changed.contains { $0.location <= NSMaxRange(table.range) && NSMaxRange($0) >= table.range.location }
+            guard isNear || stylesAreStale || cell?.table == id || grid.start != table.range.location else { continue }
+            redrawIfResized(grid, table) { update(grid, table, changed: changed) }
+        }
+        stylesAreStale = false
+        showCell()
+        showTakenTables()
+    }
+
+    /// The text gets another place for a grid that has another size now.
+    private func redrawIfResized(_ grid: TableGridView, _ table: DecorationStore.PlacedTable, _ change: () -> Void) {
+        let old = grid.currentSize
+        change()
+        guard grid.currentSize != old, !table.isRevealed else { return }
+        let line = lines.line(at: table.range.location), start = lines.start(ofLine: line)
+        outdated.append(NSRange(location: start, length: (line + 1 < lines.lineCount ? lines.start(ofLine: line + 1) : lines.length) - start))
+    }
+
+    private func showCell() {
+        guard let cell, let grid = grid(for: cell.table) else { return leaveCell() }
+        let editor = cellEditor ?? TableCellEditor(owner: textView)
+        cellEditor = editor
+        if editor.superview !== grid { grid.addSubview(editor) }
+        var typing: [NSAttributedString.Key: Any] = [.font: cellStyle.font, .foregroundColor: cellStyle.color]
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = switch cell.grid.alignments[cell.column] { case .center: .center; case .right: .right; default: .left }
+        typing[.paragraphStyle] = paragraph
+        if grid.superview == nil { textView.addSubview(grid) }
+        // A hidden view gets no focus. It is put in its place after the layout.
+        if grid.isHidden { grid.isHidden = false }
+        editor.insertionPointColor = textView.insertionPointColor
+        placeCellEditor()
+        editor.show(grid.attributedText(of: cell.index), at: cell.shown, selection: textView.selectedRange(), typing: typing)
+        editor.needsDisplay = true
+        takeFocus()
+    }
+
+    private func placeCellEditor() {
+        guard let cell, let editor = cellEditor, let grid = editor.superview as? TableGridView, grid.id == cell.table else { return }
+        let frame = grid.textRect(of: cell.index)
+        if editor.frame != frame { editor.frame = frame }
+    }
+
+    /// Only from the text: a search field or a terminal keeps the focus.
+    func takeFocus() {
+        guard cell != nil, let editor = cellEditor, let window = textView.window, window.firstResponder === textView else { return }
+        window.makeFirstResponder(editor)
+    }
+
+    private func leaveCell() {
+        cell = nil
+        guard let editor = cellEditor, editor.superview != nil else { return }
+        if let window = textView.window, window.firstResponder === editor { window.makeFirstResponder(textView) }
+        editor.removeFromSuperview()
+    }
+
+    /// The letters an input method has not finished may need another line.
+    func compositionChanged() {
+        guard let cell else { return }
+        staleCells.append(cell.shown)
+        tablesAreStale = true
+        flush()
+    }
+
+    /// Accepts what an input method has not finished in a cell. Returns the edit of the document it was: places after it moved.
+    func finishCellComposition() -> [TextEdit] {
+        guard let editor = cellEditor, editor.isComposing else { return [] }
+        let before = textView.text.copy() as! NSString
+        editor.finishComposition()
+        let edit = CellText.difference(before, textView.text)
+        return edit.range.length == 0 && edit.replacement.isEmpty ? [] : [edit]
+    }
+
+    /// A selection made in the text takes a table whole, also while the button is still down.
+    private func showTakenTables() {
+        guard !grids.isEmpty else { return }
+        let ranges = textView.hasMultiSelection ? [] : [textView.selectedRange()].filter { $0.length > 0 }
+        for (id, grid) in grids {
+            guard !ranges.isEmpty, let table = store.table(id) else { grid.isTaken = false; continue }
+            grid.isTaken = ranges.contains { NSIntersectionRange($0, table.range).length > 0 } && activeCell?.table != id
+        }
+    }
+
+    // MARK: Places in a grid
+
+    /// Of a character in a cell, in the coordinates of the text view; nil when its table is not shown as a grid.
+    func caretRectInTable(at location: Int) -> NSRect? {
+        guard store.hasTables, !textView.isLayingOut, let table = shownTable(at: NSRange(location: location, length: 0)), let grid = grids[table.id],
+              grid.superview === textView, !grid.isHidden else { return nil }
+        if let cell, cell.table == table.id, let editor = cellEditor, editor.superview === grid, cell.shown.location <= location, location <= NSMaxRange(cell.shown) {
+            return textView.convert(editor.caretRect(at: location), from: editor)
+        }
+        guard let i = table.grid.cell(at: NSRange(location: location - table.range.location, length: 0)) else { return nil }
+        var r = textView.convert(grid.textRect(of: i), from: grid)
+        r.size.width = 0
+        return r
+    }
+
+    /// The place under or above `x` of the text view in the cell with the cursor, in its first or last line.
+    func location(x: CGFloat, inFirstLine: Bool) -> Int? {
+        flush()
+        guard cell != nil, let editor = cellEditor, editor.superview != nil else { return nil }
+        let height = editor.caretRect(at: editor.place.location).height
+        return editor.location(at: NSPoint(x: editor.convert(NSPoint(x: x, y: 0), from: textView).x, y: inFirstLine ? height / 2 : editor.bounds.maxY - height / 2))
+    }
+
+    func column(x: CGFloat, of table: DecorationStore.PlacedTable) -> Int? {
+        guard let grid = grids[table.id], grid.superview === textView else { return nil }
+        return grid.cell(at: NSPoint(x: x - grid.frame.minX, y: 0)) % table.grid.columns
+    }
+
+    func headerHeight(of row: DrawnRow) -> CGFloat? {
+        row.look?.widgets.first { $0.kind == .table }.flatMap { grids[$0.id]?.headerHeight }
+    }
+
+    // MARK: Mouse in a grid
+
+    func press(_ event: NSEvent, in grid: TableGridView) {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let index = grid.cell(at: grid.convert(event.locationInWindow, from: nil))
+        if flags.contains(.option) || flags.contains(.command) {
+            // Columns of the source, or one more caret: both need the source.
+            enter(index, of: grid)
+            open(grid.id)
+            textView.window?.makeFirstResponder(textView)
+            textView.layoutViewport()
+            return textView.mouseDown(with: event)
+        }
+        if flags.contains(.shift), cell?.table != grid.id { return textView.mouseDown(with: event) }
+        if !(flags.contains(.shift) && cell?.index == index) { enter(index, of: grid) }
+        cellEditor?.track(event)
+    }
+
+    /// Puts the cursor into the cell and gives it the focus.
+    func enter(_ index: Int, of grid: TableGridView) {
+        cellEditor?.finishComposition()
+        guard let table = store.table(grid.id), !table.isRevealed, table.grid.cells.indices.contains(index) else { return }
+        MainActor.assumeIsolated { CompletionController.shared.close(for: textView) }
+        if cell?.table != grid.id || cell?.index != index {
+            textView.collapseMultiSelection()
+            choose(index)
+            textView.setSelectedRange(NSRange(location: table.range.location + NSMaxRange(table.grid.cells[index].range), length: 0))
+            selectionIsNew = true
+            flush()
+        }
+        if let editor = cellEditor, editor.superview != nil { textView.window?.makeFirstResponder(editor) }
+    }
+
+    func menu(for event: NSEvent, in grid: TableGridView) -> NSMenu? {
+        let index = grid.cell(at: grid.convert(event.locationInWindow, from: nil))
+        if cell?.table != grid.id || cell?.index != index { enter(index, of: grid) }
+        return cellEditor?.menu(for: event)
     }
 
     private func isShown(_ id: DecorationStore.WidgetID) -> Bool {

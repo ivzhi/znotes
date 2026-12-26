@@ -69,6 +69,27 @@ texts! {
     CODE_BLOCK: "Блок кода", "Code Block";
     // note: a horizontal line between parts of a text
     RULE: "Линия", "Horizontal Line";
+    // note: a command that opens a window with the size of a new table
+    TABLE_COMMAND: "Таблица…", "Table…";
+    // note: title of a window, and of the list of actions with the table
+    TABLE: "Таблица", "Table";
+    // note: field: a number from 1 to 10
+    COLUMNS: "Колонки (от 1 до 10)", "Columns (1 to 10)";
+    // note: field: a number from 1 to 10; the row with the header is not counted
+    ROWS: "Строки под заголовком (от 1 до 10)", "Rows under the header (1 to 10)";
+    ROW_ABOVE: "Вставить строку выше", "Insert Row Above";
+    ROW_BELOW: "Вставить строку ниже", "Insert Row Below";
+    COLUMN_LEFT: "Вставить колонку слева", "Insert Column Left";
+    COLUMN_RIGHT: "Вставить колонку справа", "Insert Column Right";
+    DELETE_ROW: "Удалить строку таблицы", "Delete Table Row";
+    DELETE_COLUMN: "Удалить колонку таблицы", "Delete Table Column";
+    DELETE_TABLE: "Удалить таблицу", "Delete Table";
+    ALIGN_LEFT: "Выровнять колонку по левому краю", "Align Column Left";
+    ALIGN_CENTER: "Выровнять колонку по центру", "Align Column Center";
+    ALIGN_RIGHT: "Выровнять колонку по правому краю", "Align Column Right";
+    ALIGN_NONE: "Убрать выравнивание колонки", "Clear Column Alignment";
+    // note: the Markdown text of the table instead of its grid
+    TABLE_SOURCE: "Показать исходник таблицы", "Show Table Source";
     // note: a command that opens a window
     LINK_COMMAND: "Ссылка…", "Link…";
     // note: a command that opens a window

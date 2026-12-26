@@ -113,6 +113,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(historyChanged), name: name, object: document.undoManager)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(applySelectionColor),
+                                               name: NSColor.systemColorsDidChangeNotification, object: nil)
         applyColors()
         applyTypography()
         textView.string = text
@@ -284,7 +286,12 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.backgroundColor = background
         scrollView.backgroundColor = background
         ruler.background = background
+        decorations.backgroundChanged()
+        applySelectionColor()
     }
+
+    /// Also when the user picks another highlight color in System Settings.
+    @objc private func applySelectionColor() { textView.selectionColor = Theme.selection(settings.colors) }
 
     private func applyTypography() {
         // NSTextView keeps the attributes a composition (input method, dead key) began with and brings them back when
@@ -314,6 +321,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         ruler.font = NSFont.monospacedDigitSystemFont(ofSize: max(9, font.pointSize - 2), weight: .regular)
         ruler.invalidateThickness()
+        decorations.stylesChanged()
         textView.forgetWidth()
     }
 
@@ -492,6 +500,10 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// tab is not marked as changed and the session keeps the text from before the undo.
     @objc private func historyChanged() {
         if unreportedHistoryChange { textView.didChangeText() }
+        if let edited = decorations.historyEdit {
+            decorations.historyEdit = nil
+            textView.returnToCell(changed: edited)
+        }
     }
 
     /// Undo and redo bring characters back together with the font, color and paragraph style they had when they
@@ -525,6 +537,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     @objc private func boundsChanged() {
         ruler.needsDisplay = true
         scheduleHighlighting()
+        decorations.placeViews()
         onScroll?()
     }
 
@@ -798,11 +811,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     /// Also at the size of a tab with another font: styles only take the family from `mono`.
-    private var styler: DecorationStyler {
-        DecorationStyler(mono: Self.font(settings)) { [weak textView] in
+    var styler: DecorationStyler {
+        DecorationStyler(mono: Self.font(settings), visibleWidth: { [weak textView] in
             guard let textView else { return 0 }
             return max(1, textView.visibleWidth - 2 * textView.textContainerInset.width - 2 * (textView.textContainer?.lineFragmentPadding ?? 0))
-        }
+        }, tableSize: { [weak decorations] in decorations?.tableSize($0, room: $1) })
     }
 
     // MARK: Caret position
@@ -884,7 +897,7 @@ enum Theme {
     // Dark variants are lighter than the system colors, which are too dim on the gray-blue background (3.4:1).
     private static let keyword = dynamic(light: .systemPink, dark: color(0xFF8FB5))
     private static let string = dynamic(light: .systemRed, dark: color(0xFF9A85))
-    private static let comment = dynamic(light: .systemGray, dark: color(0x9AA5BA))
+    private static let comment = dynamic(light: .systemGray, dark: color(0xB4BED0))
     private static let number = dynamic(light: .systemBlue, dark: color(0x8EC2FF))
     private static let tag = dynamic(light: color(0x00727A), dark: color(0x6FD6C9))
     private static let attribute = dynamic(light: color(0x8A5A00), dark: color(0xE5C07B))
@@ -899,6 +912,29 @@ enum Theme {
 
     static func editorText(_ c: ColorSettings) -> NSColor {
         dynamic(light: color(c.light.editorText), dark: color(c.dark.editorText))
+    }
+
+    /// Contrast of the selection with the dark background: the colors of the highlighting still read on it.
+    static let selectionContrast = 1.45
+
+    /// Background of the selected text in the active window. The system color is too bright for the colored text of the dark
+    /// theme (comments had 2.5:1), so there it is softened; the hue chosen in macOS stays.
+    static func selection(_ c: ColorSettings) -> NSColor {
+        dynamic(light: .selectedTextBackgroundColor, dark: NSColor(name: nil) { appearance in
+            softened(.selectedTextBackgroundColor, on: c.dark.editorBackground, appearance)
+        })
+    }
+
+    /// The system selection color may be translucent: with the graphite highlight it is white at 25%.
+    static func softened(_ system: NSColor, on background: HexColor, _ appearance: NSAppearance) -> NSColor {
+        var result = system
+        appearance.performAsCurrentDrawingAppearance {
+            guard let s = system.usingColorSpace(.sRGB) else { return }
+            func byte(_ v: CGFloat) -> UInt32 { UInt32((min(max(v, 0), 1) * 255).rounded()) }
+            let opaque = HexColor(rgb: byte(s.redComponent) << 16 | byte(s.greenComponent) << 8 | byte(s.blueComponent))
+            result = color(opaque.softened(opacity: Double(s.alphaComponent), on: background, contrast: selectionContrast))
+        }
+        return result
     }
 
     private static func color(_ rgb: UInt32) -> NSColor { color(HexColor(rgb: rgb)) }

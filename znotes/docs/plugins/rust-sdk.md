@@ -93,6 +93,7 @@ if host.has_capability("host.commands") {
 
 - Слой действует для одной ревизии текста: ставьте его на `Event::DocAttached` и на каждое `Event::TextChanged`.
 - Щелчок по `WidgetKind::Checkbox` приходит как `Event::Widget { id, action, .. }`: `action` — 1, если отметить, 0 — снять. Текст меняет плагин.
+- `WidgetKind::Table(Arc<Table>)` — таблица с правкой в ячейках ([правила](api.md#декорации)); спросите `has_capability("decorations.widget.table")`. Текст ячеек меняет znotes, строки — плагин: `action` в `Event::Widget` — `sys::ZN_TABLE_ADD_ROW` или `sys::ZN_TABLE_DELETE_ROW`.
 - Вид для `WidgetKind::Custom` возвращает `Plugin::create_widget_view`. С `appkit` это `Some(view.into())` для `Retained<NSView>`, без него — `WidgetView::from_raw`. Перед тем как znotes отпустит вид, вызывается `Plugin::will_release_widget_view`.
 
 Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; без него на кнопке название элемента. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже.

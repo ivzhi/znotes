@@ -58,6 +58,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::borrow::Cow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
 
 // ---- Errors ------------------------------------------------------------------------------------------------
 
@@ -533,7 +534,8 @@ impl Doc {
 
     /// Puts `decorations` in place of everything `layer` had. A layer made for an older `rev` is dropped.
     pub fn set_decorations(&self, rev: u64, layer: u32, decorations: &[Decoration]) -> Result<()> {
-        let raw: Vec<ZnDecoration> = decorations.iter().map(Decoration::raw).collect();
+        let mut tables = Vec::new();
+        let raw: Vec<ZnDecoration> = decorations.iter().map(|d| d.raw(&mut tables)).collect();
         Error::check(call!(self.host.api, set_decorations(self.host.me, self.handle, rev, layer, array(&raw))))
     }
 
@@ -719,7 +721,7 @@ impl<'a> ToolbarItem<'a> {
 pub use sys::{ZnColorToken as ColorToken, ZnDecoration};
 
 /// How a part of the text looks in the editor, see [`Doc::set_decorations`]. The text itself does not change.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Decoration {
     /// Unique within the layer; a widget that keeps its id keeps its view.
     pub id: u64,
@@ -727,7 +729,7 @@ pub struct Decoration {
     pub kind: DecorationKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DecorationKind {
     Style {
         /// `sys::ZN_STYLE_*`.
@@ -767,7 +769,7 @@ pub enum Reveal {
     Inside(Range16),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WidgetKind {
     /// A click gives [`Event::Widget`] with the state it would get: 1 checked, 0 not. The plugin changes the text.
     Checkbox {
@@ -776,6 +778,59 @@ pub enum WidgetKind {
     Rule,
     /// A view of the plugin, see [`Plugin::create_widget_view`].
     Custom,
+    /// A grid with cells to edit; ask `has_capability("decorations.widget.table")`. The range of the decoration is the
+    /// lines of the table without the last line break. [`Event::Widget`] asks for a change of its rows with one of
+    /// `sys::ZN_TABLE_ADD_ROW` and `sys::ZN_TABLE_DELETE_ROW`.
+    Table(Arc<Table>),
+}
+
+/// The grid of a [`WidgetKind::Table`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Table {
+    /// `sys::ZN_TABLE_ALIGN_*`, one for every column.
+    pub aligns: Vec<sys::ZnTableAlign>,
+    /// Row by row, the header first; every row has a cell for every column.
+    pub cells: Vec<TableCell>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCell {
+    /// Everything between the separators, with the spaces around the text.
+    pub place: Range16,
+    /// The text without spaces and tabs around it, or where to type it.
+    pub range: Range16,
+    /// The row is too short and has no such cell: what the first typed text needs before and after it.
+    pub missing: Option<[String; 2]>,
+}
+
+/// A table in the types of the ABI. It borrows the texts of the [`Table`].
+struct RawTable {
+    _cells: Vec<sys::ZnTableCell>,
+    table: sys::ZnTable,
+}
+
+impl Table {
+    fn raw(&self) -> Box<RawTable> {
+        let cell = |c: &TableCell| {
+            let [before, after] = c.missing.as_ref().map_or(["", ""], |m| [&m[0], &m[1]]);
+            sys::ZnTableCell {
+                place: c.place.raw(),
+                range: c.range.raw(),
+                flags: if c.missing.is_some() { sys::ZN_TABLE_CELL_MISSING } else { 0 },
+                reserved: 0,
+                before: zstr(before),
+                after: zstr(after),
+            }
+        };
+        let cells: Vec<_> = self.cells.iter().map(cell).collect();
+        let table = sys::ZnTable {
+            struct_size: core::mem::size_of::<sys::ZnTable>() as u32,
+            reserved: 0,
+            aligns: array(&self.aligns),
+            cells: array(&cells),
+        };
+        Box::new(RawTable { _cells: cells, table })
+    }
 }
 
 /// An `NSView` for a [`WidgetKind::Custom`]. znotes becomes its owner. With the `appkit` feature it is made
@@ -792,13 +847,16 @@ impl WidgetView {
 }
 
 impl Decoration {
-    fn raw(&self) -> ZnDecoration {
+    /// The result points into the decoration and into `tables`, where the cells of a table go: both have to outlive it.
+    /// Boxed, because a decoration keeps the address of its table while `tables` grows.
+    #[allow(clippy::vec_box)]
+    fn raw(&self, tables: &mut Vec<Box<RawTable>>) -> ZnDecoration {
         // SAFETY: a struct of integers, floats and a pointer: all zeros is "nothing".
         let mut d: ZnDecoration = unsafe { core::mem::zeroed() };
         d.deco_id = self.id;
         d.range = self.range.raw();
-        let reveal = match self.kind {
-            DecorationKind::Style { flags, font_scale, fg, bg } => {
+        let reveal = match &self.kind {
+            &DecorationKind::Style { flags, font_scale, fg, bg } => {
                 d.kind = sys::ZN_DECO_STYLE;
                 d.style_flags = flags;
                 d.font_scale = font_scale;
@@ -806,11 +864,11 @@ impl Decoration {
                 d.bg_token = bg;
                 Reveal::Never
             }
-            DecorationKind::Hide { reveal } => {
+            &DecorationKind::Hide { reveal } => {
                 d.kind = sys::ZN_DECO_HIDE;
                 reveal
             }
-            DecorationKind::Block { bg, bar } => {
+            &DecorationKind::Block { bg, bar } => {
                 d.kind = sys::ZN_DECO_BLOCK;
                 d.bg_token = bg;
                 d.bar_token = bar;
@@ -818,17 +876,23 @@ impl Decoration {
             }
             DecorationKind::Widget { widget, reveal, width, height } => {
                 d.kind = sys::ZN_DECO_WIDGET;
-                d.widget_width = width;
-                d.widget_height = height;
+                d.widget_width = *width;
+                d.widget_height = *height;
                 match widget {
                     WidgetKind::Checkbox { checked } => {
                         d.widget_kind = sys::ZN_WIDGET_CHECKBOX;
-                        d.widget_flags = if checked { sys::ZN_WIDGET_CHECKED } else { 0 };
+                        d.widget_flags = if *checked { sys::ZN_WIDGET_CHECKED } else { 0 };
                     }
                     WidgetKind::Rule => d.widget_kind = sys::ZN_WIDGET_HRULE,
                     WidgetKind::Custom => d.widget_kind = sys::ZN_WIDGET_CUSTOM,
+                    WidgetKind::Table(table) => {
+                        d.widget_kind = sys::ZN_WIDGET_TABLE;
+                        tables.push(table.raw());
+                        d.widget_data =
+                            tables.last().map_or(core::ptr::null(), |t| core::ptr::from_ref(&t.table).cast());
+                    }
                 }
-                reveal
+                *reveal
             }
         };
         match reveal {
@@ -1187,7 +1251,8 @@ mod tests {
         let around = Range16::new(0, 9);
         let widget = |reveal| {
             let widget = WidgetKind::Checkbox { checked: true };
-            Decoration { id: 7, range, kind: DecorationKind::Widget { widget, reveal, width: 1.0, height: 80.0 } }.raw()
+            Decoration { id: 7, range, kind: DecorationKind::Widget { widget, reveal, width: 1.0, height: 80.0 } }
+                .raw(&mut Vec::new())
         };
         let d = widget(Reveal::Inside(around));
         assert_eq!((d.deco_id, d.range.start, d.range.len), (7, 2, 3));
@@ -1197,6 +1262,31 @@ mod tests {
         let d = widget(Reveal::OnCaretLine);
         assert_eq!((d.flags, d.reveal_range.len), (sys::ZN_DECO_REVEAL_ON_CARET_LINE, 0));
         assert_eq!(widget(Reveal::Never).flags, 0);
+    }
+
+    #[test]
+    fn a_table_goes_with_its_cells() {
+        let cell =
+            |start, missing| TableCell { place: Range16::new(start, 3), range: Range16::new(start + 1, 1), missing };
+        let missing = Some([" | ".to_string(), " |".to_string()]);
+        let table = Table { aligns: vec![0, sys::ZN_TABLE_ALIGN_RIGHT], cells: vec![cell(1, None), cell(5, missing)] };
+        let widget = WidgetKind::Table(Arc::new(table));
+        let kind = DecorationKind::Widget { widget, reveal: Reveal::Never, width: 0.0, height: 0.0 };
+        let mut tables = Vec::new();
+        let decoration = Decoration { id: 7, range: Range16::new(0, 9), kind };
+        let d = decoration.raw(&mut tables);
+        assert_eq!(d.widget_kind, sys::ZN_WIDGET_TABLE);
+        // SAFETY: `decoration` and `tables` keep everything alive.
+        unsafe {
+            let t = &*d.widget_data.cast::<sys::ZnTable>();
+            assert_eq!(t.struct_size as usize, core::mem::size_of::<sys::ZnTable>());
+            assert_eq!((t.aligns.n, t.aligns.elem_size, t.cells.n), (2, 4, 2));
+            assert_eq!(*t.aligns.ptr.cast::<u32>().add(1), sys::ZN_TABLE_ALIGN_RIGHT);
+            let cells = core::slice::from_raw_parts(t.cells.ptr.cast::<sys::ZnTableCell>(), 2);
+            assert_eq!((cells[0].flags, cells[0].place.start, cells[0].range.start, cells[0].range.len), (0, 1, 2, 1));
+            assert_eq!(cells[1].flags, sys::ZN_TABLE_CELL_MISSING);
+            assert_eq!((from_zstr(cells[1].before), from_zstr(cells[1].after)), (" | ", " |"));
+        }
     }
 
     #[test]

@@ -961,7 +961,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             return doc != nil
         case #selector(ZNotesListActions.toggleChecklist(_:)), #selector(ZNotesListActions.toggleBulletedList(_:)),
              #selector(ZNotesListActions.toggleNumberedList(_:)), #selector(ZNotesListActions.toggleListItemDone(_:)):
-            return doc?.editor?.textView.isEditable == true
+            return doc?.editor?.textView.isEditable == true && doc?.editor?.textView.isInTableCell != true
         case #selector(ZNotesActions.setLineEnding(_:)):
             item.state = (doc.map { LineEnding.allCases.indices.contains(item.tag) && LineEnding.allCases[item.tag] == $0.lineEnding } ?? false) ? .on : .off
             return doc != nil

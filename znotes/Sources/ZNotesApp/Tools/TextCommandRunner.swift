@@ -31,7 +31,8 @@ final class TextCommandRunner {
         self.report = report
     }
 
-    /// Replaces each of `ranges` with what `work` makes of it.
+    /// Replaces each of `ranges` with what `work` makes of it. They are the selection now: when it is in a cell of a table, the
+    /// result goes there by the rules of cells, wherever the cursor is by then.
     @discardableResult
     func run(
         ranges: [NSRange],
@@ -39,7 +40,8 @@ final class TextCommandRunner {
         work: @escaping @Sendable (String) throws -> String,
         failure: @escaping (Error) -> String
     ) -> Task<Void, Never> {
-        run(
+        let cell = document?.editor?.textView.tableCell
+        return run(
             work: { snapshot in
                 let source = snapshot as NSString
                 return try ranges.map { range in
@@ -52,6 +54,11 @@ final class TextCommandRunner {
             completion: { view, edits in
                 guard let first = edits.first else { return }
                 let selection = NSRange(location: first.range.location, length: first.replacement.utf16.count)
+                // The text is still the same, so the cell is where it was.
+                if let cell {
+                    view.changeCell(first.range, to: first.replacement, actionName: actionName, selects: true, in: cell)
+                    return
+                }
                 view.setBlock(nil)
                 view.apply(edits, selection: [selection], actionName: actionName)
             })
@@ -101,7 +108,7 @@ final class TextCommandRunner {
     /// cancelled. While it goes on, nothing is applied: that would end it, and its end may move line breaks.
     private func isCurrent(_ revision: UInt64) -> Bool {
         guard let document else { return false }
-        guard document.revision == revision, document.editor?.textView.hasMarkedText() != true else {
+        guard document.revision == revision, document.editor?.textView.isComposing != true else {
             showMessage(L("Текст изменился. Результат не применён.", "Text changed. Result discarded."))
             return false
         }

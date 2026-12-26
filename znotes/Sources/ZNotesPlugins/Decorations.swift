@@ -1,4 +1,5 @@
 import Foundation
+import ZNotesCore
 import ZNotesPluginABI
 
 /// The view of a CUSTOM widget (an NSView), made by the plugin and owned by the host.
@@ -28,11 +29,15 @@ extension PluginRuntime {
         var decorations: [Decoration] = []
         decorations.reserveCapacity(raw.count)
         for d in raw {
-            let decoration = Decoration(d)
+            var decoration = Decoration(d)
             // Of a newer version of the ABI: nothing is known about its other fields.
             guard decoration.isKnown else { continue }
             guard Self.validRange(decoration.range, in: text) else { return ZnStatus(ZN_ERR_OUT_OF_RANGE) }
             if case .inside(let r) = decoration.reveal, !Self.validRange(r, in: text) { return ZnStatus(ZN_ERR_OUT_OF_RANGE) }
+            if decoration.widgetKind == .table, decoration.kind == .widget {
+                guard let table = readTable(d.widget_data, in: decoration.range) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                decoration.table = table
+            }
             decorations.append(decoration)
         }
         do {
@@ -41,6 +46,32 @@ extension PluginRuntime {
             return ZnStatus(error as? DecorationStore.Refusal == .outOfRange ? ZN_ERR_OUT_OF_RANGE : ZN_ERR_STALE_REV)
         }
         return ZnStatus(ZN_OK)
+    }
+
+    /// `widget_data` of a TABLE. nil: broken, or a cell is outside of the table or out of order.
+    private func readTable(_ data: UnsafeRawPointer?, in range: NSRange) -> TableGrid? {
+        guard let data, data.loadUnaligned(as: UInt32.self) >= UInt32(MemoryLayout<ZnTable>.size) else { return nil }
+        let raw = data.loadUnaligned(as: ZnTable.self)
+        let minCell = MemoryLayout<ZnTableCell>.offset(of: \ZnTableCell.after)! + MemoryLayout<ZnStr>.size
+        guard let aligns = readArray(raw.aligns, minElem: MemoryLayout<UInt32>.size, as: UInt32.self),
+              let cells = readArray(raw.cells, minElem: minCell, as: ZnTableCell.self) else { return nil }
+        var last = 0
+        func relative(_ r: ZnRange, inside outer: NSRange) -> NSRange? {
+            let r = NSRange(location: Int(r.start), length: Int(r.len))
+            return r.location >= outer.location && NSMaxRange(r) <= NSMaxRange(outer) ? NSRange(location: r.location - range.location, length: r.length) : nil
+        }
+        var out: [TableGrid.Cell] = []
+        out.reserveCapacity(cells.count)
+        for c in cells {
+            guard let place = relative(c.place, inside: range),
+                  let text = relative(c.range, inside: NSRange(location: Int(c.place.start), length: Int(c.place.len))),
+                  let before = string(c.before), let after = string(c.after) else { return nil }
+            let isMissing = c.flags & UInt32(ZN_TABLE_CELL_MISSING) != 0
+            guard place.location >= last || isMissing else { return nil }
+            last = max(last, NSMaxRange(place))
+            out.append(.init(place: place, range: text, missing: isMissing ? .init(before: before, after: after) : nil))
+        }
+        return TableGrid(alignments: aligns.map { TableGrid.Alignment(rawValue: $0) ?? .none }, cells: out)
     }
 
     func clearDecorations(_ inst: PluginInstance, _ doc: PluginDocument, layer: UInt32) -> ZnStatus {
@@ -91,11 +122,17 @@ extension PluginRuntime {
         }
     }
 
-    /// The user acted on a widget the host draws. CHECKBOX: `action` is the state it would get, 1 or 0.
+    /// The user acted on a widget the host draws. CHECKBOX: `action` is the state it would get, 1 or 0. TABLE: one of
+    /// `TableAction`.
     public func widgetUsed(_ id: DecorationStore.WidgetID, in doc: PluginDocument, action: Double) {
         guard let inst = instances[id.layer.plugin], inst.alive, isTold(inst, doc) else { return }
         send(ZN_EV_WIDGET, doc: doc, to: [inst], { $0.deco_id = id.id; $0.value = action })
     }
+}
+
+/// What the user wants of the rows of a table. The cursor is in one of its cells.
+public enum TableAction: Double {
+    case addRow = 1, deleteRow = 2
 }
 
 public extension Decoration {

@@ -29,6 +29,13 @@ extension NSPasteboard.PasteboardType {
 final class ZTextView: PlainTextView {
     /// Files dropped onto the editor open as tabs instead of being inserted as text.
     var onDropFiles: (([URL]) -> Void)?
+    /// Background of the selected text in the active window: of the plain selection, the block and the extra selections.
+    var selectionColor = NSColor.selectedTextBackgroundColor {
+        didSet {
+            selectedTextAttributes[.backgroundColor] = selectionColor
+            needsDisplay = true
+        }
+    }
     /// Called when the block selection or the extra carets change (status bar, redraw).
     var onMultiSelectionChange: (() -> Void)?
 
@@ -154,6 +161,13 @@ final class ZTextView: PlainTextView {
 
     private var isCancelling = false
 
+    /// With the cursor in a table its cell has the focus. Not at once: this is called in the middle of a change of focus.
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        if isInTableCell { DispatchQueue.main.async { [weak self] in self?.decorations?.takeFocus() } }
+        return true
+    }
+
     override func resignFirstResponder() -> Bool {
         MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
         return super.resignFirstResponder()
@@ -166,6 +180,12 @@ final class ZTextView: PlainTextView {
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         finishComposition(unlessIn: replacementRange)
+        // The first letter of an input method under a table: its text must not become a row.
+        if !hasMarkedText(), let (above, below) = breaksUnderTable(at: self.selectedRange()) {
+            let caret = self.selectedRange().location + above.delta
+            apply(below.map { above.range == $0.range ? [TextEdit(above.range, above.replacement + $0.replacement)] : [above, $0] } ?? [above],
+                  selection: [NSRange(location: caret, length: 0)], actionName: L("Ввод", "Typing"))
+        }
         let marked = hasMarkedText() ? markedRange() : self.selectedRange()
         let replaced = replacementRange.location == NSNotFound ? marked : replacementRange
         examine([replaced])
@@ -178,9 +198,21 @@ final class ZTextView: PlainTextView {
     /// Accepts the unfinished text of an input method or a dead key as it is. Any other change of the text needs this
     /// first: the input would go on at its old place, which may be the middle of a CRLF by then. No character changes.
     func finishComposition() {
+        shiftsOfComposition = decorations?.finishCellComposition() ?? []
         guard hasMarkedText() else { return }
         inputContext?.discardMarkedText()
         unmarkText()
+    }
+
+    /// The unfinished text of a cell is not in the document. Accepting it moves what is after it: the places the caller has are
+    /// those of the text before.
+    private var shiftsOfComposition: [TextEdit] = []
+
+    private func afterComposition(_ r: NSRange) -> NSRange {
+        guard let e = shiftsOfComposition.first else { return r }
+        func moved(_ at: Int) -> Int { at >= NSMaxRange(e.range) && at > e.range.location ? at + e.delta : at }
+        let start = moved(r.location)
+        return NSRange(location: start, length: max(0, moved(NSMaxRange(r)) - start))
     }
 
     /// An insertion at `range`, away from the unfinished text, is such a change too.
@@ -467,6 +499,15 @@ final class ZTextView: PlainTextView {
     // down either, to a place outside of it. So the view gets wide enough first.
     override func scrollRangeToVisible(_ range: NSRange) {
         topToPutBack = nil // somebody wants another place
+        if textStorage?.editedMask.isEmpty ?? true, isInTableCell, range.length <= Self.listBackgroundThreshold {
+            decorations?.flush()
+            // The table may not be on the screen yet.
+            if let rect = decorations?.caretRectInTable(at: NSMaxRange(range)), !needsLayout || rect.intersects(visibleRect) { scrollToVisible(rect.insetBy(dx: -4, dy: -6)); return }
+            super.scrollRangeToVisible(NSRange(location: tableCell?.range.location ?? range.location, length: 0))
+            layoutViewport()
+            if let rect = decorations?.caretRectInTable(at: NSMaxRange(range)) { scrollToVisible(rect.insetBy(dx: -4, dy: -6)) }
+            return
+        }
         // During an edit TextKit must not lay anything out.
         guard isHorizontallyResizable, textStorage?.editedMask.isEmpty ?? true, NSMaxRange(range) <= text.length,
               let start = laidOutCaretRect(at: range.location) else { return super.scrollRangeToVisible(range) }
@@ -544,17 +585,24 @@ final class ZTextView: PlainTextView {
         return urls ?? []
     }
 
+    /// Text cannot be dropped on a grid: it would go in front of the whole table.
+    private func isOverTable(_ info: NSDraggingInfo) -> Bool {
+        decorations?.widget(at: convert(info.draggingLocation, from: nil))?.kind == .table
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         fileURLs(sender).isEmpty ? super.draggingEntered(sender) : .copy
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        fileURLs(sender).isEmpty ? super.draggingUpdated(sender) : .copy
+        guard fileURLs(sender).isEmpty else { return .copy }
+        return isOverTable(sender) ? [] : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = fileURLs(sender)
         guard !urls.isEmpty else {
+            if isOverTable(sender) { return false }
             isDropping = true
             dropsOwnText = sender.draggingSource is ZTextView
             defer { (isDropping, dropsOwnText, droppedEnd) = (false, false, nil) }
@@ -572,7 +620,9 @@ final class ZTextView: PlainTextView {
     func apply(_ edits: [TextEdit], selection: [NSRange]? = nil, actionName: String? = nil, scrolls: Bool = true,
                literal: Bool = false) -> Bool {
         finishComposition()
-        var sorted = edits.sorted { $0.range.location < $1.range.location }
+        let selection = selection?.map(afterComposition)
+        var sorted = edits.map { TextEdit(afterComposition($0.range), $0.replacement) }.sorted { $0.range.location < $1.range.location }
+        shiftsOfComposition = []
         if !literal { sorted = LineBreakRule.adjust(sorted, in: text) }
         guard !sorted.isEmpty, let storage = textStorage else { return false }
         breakUndoCoalescing()
@@ -642,6 +692,7 @@ final class ZTextView: PlainTextView {
     private func recordSelection(_ range: NSRange, restoredBy step: HistoryStep) {
         undoManager?.registerUndo(withTarget: self) { view in
             if let manager = view.undoManager, step == .undo ? manager.isUndoing : manager.isRedoing {
+                view.decorations?.historyEdit = nil // the caret is where it was
                 let location = min(range.location, view.text.length)
                 view.selectExactly(NSRange(location: location, length: min(range.length, view.text.length - location)))
                 view.reveal(view.selectedRange())
@@ -662,10 +713,17 @@ final class ZTextView: PlainTextView {
             extraRanges = []
             multiSelectionChanged()
         }
+        var ranges = ranges
+        if decorations?.cellEditor?.isComposing == true {
+            finishComposition()
+            ranges = ranges.map { NSValue(range: afterComposition($0.rangeValue)) }
+            shiftsOfComposition = []
+        }
         let old = ranges.count == 1 && selectedRanges.count == 1 ? selectedRange() : nil
-        let ranges = ranges == selectedRanges ? ranges : ranges.map { NSValue(range: outsideCRLF($0.rangeValue, from: old)) }
+        ranges = ranges == selectedRanges ? ranges : ranges.map { NSValue(range: outsideCRLF($0.rangeValue, from: old)) }
         let hadHalf = halfBreaks
         super.setSelectedRanges(selectingLines ? wholeLongLines(ranges) : ranges, affinity: affinity, stillSelecting: stillSelecting)
+        decorations?.caretMoved()
         // While a change is made the caret moves ahead of `didChangeText`, which looks at it.
         if pendingChange == nil { MainActor.assumeIsolated { CompletionController.shared.selectionChanged(in: self) } }
         if hadHalf != halfBreaks { needsDisplay = true }
@@ -678,6 +736,13 @@ final class ZTextView: PlainTextView {
         selectsHalves = true
         setSelectedRange(range)
         selectsHalves = false
+    }
+
+    /// The same, and a table with the match shows its source.
+    func selectMatch(_ range: NSRange) {
+        decorations?.selectingMatch(range)
+        selectExactly(range)
+        decorations?.selectionChanged()
     }
 
     /// A CRLF is one character, and no end of a selection stays inside it. ⇧← and ⇧→ of AppKit take a pair from the
@@ -943,6 +1008,12 @@ final class ZTextView: PlainTextView {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let s = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        if let cell = tableCell, !hasMarkedText(), replacementRange.location == NSNotFound || cell.shown.contains(replacementRange) {
+            changeCell(replacementRange.location == NSNotFound ? selectedRange() : replacementRange, to: s)
+            return
+        }
+        if !hasMarkedText(), replacementRange.location == NSNotFound || replacementRange == selectedRange(),
+           typeUnderTable(keepsBreaks ? s : withOwnBreaks(s), at: selectedRange()) { return }
         let hasBreak = TextCodec.hasLineBreak(s)
         // Typed and dictated lines get the break of the tab.
         if hasBreak, !keepsBreaks {
@@ -970,6 +1041,10 @@ final class ZTextView: PlainTextView {
         composing { super.insertText(string, replacementRange: replacementRange) }
         if s == ">" { closeHTMLTag() }
     }
+
+    /// What AppKit does with typed text, without the rules above (`changeCell`).
+    func typePlain(_ s: String, at range: NSRange) { keepingBreaks { composing { super.insertText(s, replacementRange: range) } } }
+    func typeBackspace() { super.deleteBackward(nil) }
 
     /// A typed `>` that ends an opening tag adds the closing one after the caret (FR-46).
     private func closeHTMLTag() {
@@ -1023,6 +1098,7 @@ final class ZTextView: PlainTextView {
 
     /// Enter: keeps the indent of the line, adds a level after an opening bracket, works at every caret (FR-5, 6, 9).
     override func insertNewline(_ sender: Any?) {
+        if !hasMarkedText(), doCellCommand(#selector(insertNewline(_:))) { return }
         if hasMarkedText() { super.insertNewline(sender); return }
         if block != nil { collapseMultiSelection() }
         if !extraRanges.isEmpty {
@@ -1060,6 +1136,7 @@ final class ZTextView: PlainTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if doCellCommand(#selector(deleteBackward(_:))) { return }
         if let b = block { applyBlock(blockEditor.deleteBackward(b), actionName: L("Удаление", "Delete")); return }
         if !extraRanges.isEmpty { applyCarets(MultiCursor.deleteBackward(ranges: allRanges, in: text), actionName: L("Удаление", "Delete")); return }
         let sel = selectedRange()
@@ -1073,12 +1150,14 @@ final class ZTextView: PlainTextView {
     }
 
     override func deleteForward(_ sender: Any?) {
+        if doCellCommand(#selector(deleteForward(_:))) { return }
         if let b = block { applyBlock(blockEditor.deleteForward(b), actionName: L("Удаление", "Delete")); return }
         if !extraRanges.isEmpty { applyCarets(MultiCursor.deleteForward(ranges: allRanges, in: text), actionName: L("Удаление", "Delete")); return }
         super.deleteForward(sender)
     }
 
     override func insertTab(_ sender: Any?) {
+        if doCellCommand(#selector(insertTab(_:))) { return }
         if hasMultiSelection { insertText(tabText(atColumn: block?.startColumn ?? 0), replacementRange: NSRange(location: NSNotFound, length: 0)); return }
         let sel = selectedRange()
         if sel.length > 0, lineOps.lineSpan(sel).count > 1 || lineOps.coversWholeLines(sel) { indentLines(sender); return }
@@ -1088,6 +1167,7 @@ final class ZTextView: PlainTextView {
     }
 
     override func insertBacktab(_ sender: Any?) {
+        if doCellCommand(#selector(insertBacktab(_:))) { return }
         let sel = selectedRange()
         if lineOps.lineSpan(sel).count == 1,
            typeInList({ $0.unnest(sel) }, actionName: L("Отступ", "Outdent", context: "undo")) { return }
@@ -1108,6 +1188,7 @@ final class ZTextView: PlainTextView {
         // Ahead of the other meanings of Enter, Tab, Esc and the arrows. An input method takes its keys before.
         // The list of completions first, then the fields of a snippet.
         if MainActor.assumeIsolated({ CompletionController.shared.handle(selector, in: self) || snippet?.handle(selector) == true }) { return }
+        if doCellCommand(selector) { return }
         if hasMultiSelection {
             if selector == #selector(cancelOperation(_:)) { collapseMultiSelection(); return }
             let name = NSStringFromSelector(selector)
@@ -1121,12 +1202,15 @@ final class ZTextView: PlainTextView {
         let name = NSStringFromSelector(selector)
         guard let decorations, name.hasPrefix("move") || name.hasPrefix("page") else { super.doCommand(by: selector); return }
         // The key goes over what is hidden now; its line may be revealed after that.
-        decorations.holdingReveal {
-            if extendJumpedSelection(selector) { return }
-            let old = selectedRange()
+        let goToTable = decorations.holdingReveal { () -> (() -> Void)? in
+            if extendJumpedSelection(selector) { return nil }
+            let old = selectedRange(), caret = decorations.hasTables ? caretRect(at: old.location) : nil
             super.doCommand(by: selector)
-            jumpHidden(from: old)
+            let goToTable = enterTable(from: old, caret: caret, by: selector)
+            if goToTable == nil { jumpHidden(from: old) }
+            return goToTable
         }
+        goToTable?()
     }
 
     // MARK: Clipboard
@@ -1150,7 +1234,8 @@ final class ZTextView: PlainTextView {
             pasteboard.setString("1", forType: .znotesText)
             return
         }
-        guard selectedRange().length > 0 else { super.copy(sender); return }
+        decorations?.cellEditor?.finishComposition()
+        guard selectedRange().length > 0 else { if !isInTableCell { super.copy(sender) }; return }
         pasteboard.clearContents()
         writeSelection(to: pasteboard, types: writablePasteboardTypes)
     }
@@ -1193,6 +1278,12 @@ final class ZTextView: PlainTextView {
             return
         }
         let sel = selectedRange()
+        if isInTableCell {
+            guard sel.length > 0 else { return }
+            copy(sender)
+            changeCell(sel, to: "", actionName: L("Вырезать", "Cut"))
+            return
+        }
         guard sel.length > 0, isEditable, !hasMarkedText() else { super.cut(sender); return }
         copy(sender)
         apply([TextEdit(sel, "")], selection: [NSRange(location: sel.location, length: 0)], actionName: L("Вырезать", "Cut"))
@@ -1207,6 +1298,11 @@ final class ZTextView: PlainTextView {
     private func pastePlain(_ sender: Any?) {
         let pb = pasteboard
         guard let clip = string(from: pb) else { return }
+        finishComposition()
+        if isInTableCell {
+            changeCell(selectedRange(), to: clip, actionName: L("Вставка", "Paste", context: "undo"))
+            return
+        }
         if let b = block {
             applyBlock(blockEditor.paste(clip, into: b), actionName: L("Вставка", "Paste", context: "undo"))
             return
@@ -1244,6 +1340,7 @@ final class ZTextView: PlainTextView {
     }
 
     override func selectAll(_ sender: Any?) {
+        if let cell = tableCell { setSelectedRange(cell.shown); return }
         collapseMultiSelection()
         super.selectAll(sender)
     }
@@ -1366,7 +1463,12 @@ final class ZTextView: PlainTextView {
     }
 
     @objc func duplicateLine(_ sender: Any?) {
+        if isRefusedInCell(#selector(duplicateLine(_:))) { return }
         let sel = selectedRange()
+        if isInTableCell {
+            changeCell(NSRange(location: NSMaxRange(sel), length: 0), to: text.substring(with: sel), actionName: L("Дублировать", "Duplicate"), selects: true)
+            return
+        }
         // With a selection inside one line, duplicate just the selection (like Notepad++).
         if sel.length > 0, NSMaxRange(sel) <= lineIndex.contentEnd(ofLine: lineIndex.line(at: sel.location)) {
             let s = text.substring(with: sel)
@@ -1377,16 +1479,28 @@ final class ZTextView: PlainTextView {
         applyLineOp(lineOps.duplicate(sel), L("Дублировать строку", "Duplicate Line"))
     }
 
-    @objc func deleteLine(_ sender: Any?) { applyLineOp(lineOps.delete(selectedRange()), L("Удалить строку", "Delete Line"), list: .delete) }
-    @objc func moveLineUp(_ sender: Any?) { applyLineOp(lineOps.moveUp(selectedRange()), L("Переместить строку", "Move Line"), list: .moveUp) }
-    @objc func moveLineDown(_ sender: Any?) { applyLineOp(lineOps.moveDown(selectedRange()), L("Переместить строку", "Move Line"), list: .moveDown) }
+    @objc func deleteLine(_ sender: Any?) {
+        if isRefusedInCell(#selector(deleteLine(_:))) { return }
+        if isInTableCell { deleteTableRow(); return }
+        applyLineOp(lineOps.delete(selectedRange()), L("Удалить строку", "Delete Line"), list: .delete)
+    }
+    @objc func moveLineUp(_ sender: Any?) {
+        if isRefusedInCell(#selector(moveLineUp(_:))) { return }
+        applyLineOp(lineOps.moveUp(selectedRange()), L("Переместить строку", "Move Line"), list: .moveUp)
+    }
+    @objc func moveLineDown(_ sender: Any?) {
+        if isRefusedInCell(#selector(moveLineDown(_:))) { return }
+        applyLineOp(lineOps.moveDown(selectedRange()), L("Переместить строку", "Move Line"), list: .moveDown)
+    }
 
     @objc func indentLines(_ sender: Any?) {
+        if isRefusedInCell(#selector(indentLines(_:))) { return }
         applyLineOp(lineOps.indent(selectedRange(), unit: options.indent.unit), L("Отступ", "Indent", context: "undo"),
                     list: .indent(unit: options.indent.unit))
     }
 
     @objc func outdentLines(_ sender: Any?) {
+        if isRefusedInCell(#selector(outdentLines(_:))) { return }
         let width = options.indent.levelWidth(tabWidth: options.tabWidth)
         let r = lineOps.outdent(selectedRange(), tabWidth: width)
         if r.edit.replacement == text.substring(with: r.edit.range) { return }
@@ -1394,6 +1508,11 @@ final class ZTextView: PlainTextView {
     }
 
     private func changeCase(_ mode: CaseChange) {
+        if isRefusedInCell(#selector(makeUpperCase(_:))) { return }
+        if isInTableCell {
+            if let edit = lineOps.changeCase(selectedRange(), to: mode)?.edit { changeCell(edit.range, to: edit.replacement, actionName: L("Регистр", "Change Case"), selects: true) }
+            return
+        }
         if block != nil || !extraRanges.isEmpty {
             // Every part of a multi-selection.
             let ranges = block.map { blockEditor.segments($0).map(\.range) } ?? MultiCursor.normalize(allRanges)
@@ -1415,6 +1534,7 @@ final class ZTextView: PlainTextView {
 
     /// Caret rectangle at a character location, in view coordinates.
     func caretRect(at location: Int) -> NSRect? {
+        if let inTable = decorations?.caretRectInTable(at: location) { return inTable }
         guard let tlm = textLayoutManager, let tcm = tlm.textContentManager,
               let loc = tcm.location(tcm.documentRange.location, offsetBy: location) else { return nil }
         var rect: NSRect?
@@ -1444,7 +1564,7 @@ final class ZTextView: PlainTextView {
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
         decorations?.drawBlocks(in: rect)
-        if options.highlightCurrentLine, !hasMultiSelection, selectedRange().length == 0,
+        if options.highlightCurrentLine, !hasMultiSelection, selectedRange().length == 0, !isInTableCell,
            let caret = caretRect(at: selectedRange().location) {
             let line = NSRect(x: rect.minX, y: caret.minY, width: rect.width, height: max(caret.height, 1))
             if line.intersects(rect) {
@@ -1463,7 +1583,7 @@ final class ZTextView: PlainTextView {
             // Inside the edge when the line fills the whole width.
             mark.origin.x = min(mark.minX, visibleRect.maxX - spaceWidth)
             mark.size.width = spaceWidth
-            (window?.isKeyWindow == true && window?.firstResponder === self ? NSColor.selectedTextBackgroundColor
+            (window?.isKeyWindow == true && window?.firstResponder === self ? selectionColor
                                                                             : .unemphasizedSelectedTextBackgroundColor).setFill()
             mark.fill()
         }
@@ -1487,7 +1607,7 @@ final class ZTextView: PlainTextView {
     private func drawMultiSelection(in dirty: NSRect) {
         let visible = visibleRect.union(dirty)
         if let b = block {
-            let color = (window?.isKeyWindow == true ? NSColor.selectedTextBackgroundColor
+            let color = (window?.isKeyWindow == true ? selectionColor
                                                      : NSColor.unemphasizedSelectedTextBackgroundColor)
             for line in b.lines where line < lineIndex.lineCount {
                 guard let a = columnRect(line: line, column: b.startColumn) else { continue }
@@ -1505,7 +1625,7 @@ final class ZTextView: PlainTextView {
         }
         for r in extraRanges {
             if r.length > 0 {
-                NSColor.selectedTextBackgroundColor.setFill()
+                (window?.isKeyWindow == true ? selectionColor : NSColor.selectedTextBackgroundColor).setFill()
                 guard let tlm = textLayoutManager, let tcm = tlm.textContentManager,
                       let s = tcm.location(tcm.documentRange.location, offsetBy: r.location),
                       let e = tcm.location(s, offsetBy: r.length), let tr = NSTextRange(location: s, end: e) else { continue }
@@ -1529,6 +1649,7 @@ final class ZTextView: PlainTextView {
     }
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let allowed = allowsInCell(item.action) { return allowed }
         switch item.action {
         case #selector(moveLineUp(_:)), #selector(moveLineDown(_:)), #selector(duplicateLine(_:)), #selector(deleteLine(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)), #selector(makeUpperCase(_:)), #selector(makeLowerCase(_:)),
@@ -1539,6 +1660,7 @@ final class ZTextView: PlainTextView {
             return isEditable && pasteboard.availableType(from: [.string]) != nil
         case #selector(copy(_:)), #selector(cut(_:)):
             if hasMultiSelection { return true }
+            if let selected = selectionInCell { return selected.length > 0 && (isEditable || item.action == #selector(copy(_:))) }
             return super.validateMenuItem(item)
         default:
             return super.validateMenuItem(item)

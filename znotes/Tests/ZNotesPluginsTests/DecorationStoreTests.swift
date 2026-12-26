@@ -37,7 +37,7 @@ final class DecorationStoreTests: XCTestCase {
             let from = edits.map(\.range.location).min()!, to = edits.map { NSMaxRange($0.range) }.max()! + delta
             lines.update(text, editedRange: NSRange(location: from, length: to - from), changeInLength: delta)
             return texts(store.edit(edits.map { DecorationStore.Edit($0.range, length: ($0.replacement as NSString).length) },
-                                    revision: store.revision + 1, lines: lines))
+                                    revision: store.revision + 1, lines: lines, text: text))
         }
 
         @discardableResult
@@ -117,7 +117,7 @@ final class DecorationStoreTests: XCTestCase {
     func testUnknownKindsAreSkippedAndOthersStay() throws {
         let p = Page("one two three four")
         let change = try p.put([bold(p.range("one")), Decoration(Decoration.Kind(rawValue: 9), p.range("two")),
-                                widget(1, p.range("three"), Decoration.WidgetKind(rawValue: 4)),
+                                widget(1, p.range("three"), Decoration.WidgetKind(rawValue: 3)),
                                 widget(2, p.range("four")), widget(2, p.range("one")), bold(NSRange(location: 3, length: 0))])
         XCTAssertEqual(p.shown, ["one", "four"])
         XCTAssertEqual(change.skipped, 3, "two unknown kinds and an id that is taken; an empty range is nothing to draw")
@@ -706,5 +706,76 @@ final class DecorationStoreTests: XCTestCase {
             XCTAssertLessThan(examined { _ = p.store.arrowStop(from: at, to: at + 1) }, 1_000, "arrow")
         }
         XCTAssertGreaterThan(examined { _ = p.all }, 14_000, "the counter counts")
+    }
+
+    // MARK: Tables
+
+    private let grid = TableGrid(alignments: [.none, .right], cells: [2, 6, 20, 24].map {
+        TableGrid.Cell(place: NSRange(location: $0 - 1, length: 3), range: NSRange(location: $0, length: 1))
+    })!
+
+    /// "x\n" + a table 2×2 + "\nend"
+    private func tablePage() throws -> (Page, NSRange) {
+        let page = Page("x\n| a | b |\n|--|--|\n| 1 | 2 |\nend")
+        var d = Decoration(id: 5, .widget, NSRange(location: 2, length: 27))
+        d.widgetKind = .table
+        d.table = grid
+        XCTAssertEqual(try page.put([d]).skipped, 0)
+        return (page, d.range)
+    }
+
+    func testEditInACellKeepsTheTable() throws {
+        let (page, _) = try tablePage()
+        XCTAssertEqual(page.edit(NSRange(location: 5, length: 0), "bc"), [], "no line is drawn as the source")
+        let id = DecorationStore.WidgetID(layer: main, id: 5)
+        var table = try XCTUnwrap(page.store.table(id))
+        XCTAssertEqual(page.texts([table.range]), ["| abc | b |\n|--|--|\n| 1 | 2 |"])
+        XCTAssertEqual(table.grid.cells.map { page.text.substring(with: NSRange(location: table.range.location + $0.range.location, length: $0.range.length)) },
+                       ["abc", "b", "1", "2"])
+        // Two places of one cell (bold), and an edit above.
+        page.edit([TextEdit(NSRange(location: 4, length: 0), "**"), TextEdit(NSRange(location: 7, length: 0), "**"), TextEdit(NSRange(location: 0, length: 1), "")])
+        table = try XCTUnwrap(page.store.table(id))
+        XCTAssertEqual(page.texts([table.range]), ["| **abc** | b |\n|--|--|\n| 1 | 2 |"])
+        XCTAssertEqual(table.grid.cells[0].range, NSRange(location: 2, length: 7))
+    }
+
+    func testEditOfTheTableTakesItOff() throws {
+        for (r, new) in [(NSRange(location: 5, length: 0), "|"), (NSRange(location: 5, length: 2), ""), (NSRange(location: 14, length: 1), "")] {
+            let (page, _) = try tablePage()
+            XCTAssertEqual(page.edit(r, new).count, 1)
+            XCTAssertNil(page.store.table(.init(layer: main, id: 5)))
+            XCTAssertTrue(page.store.hasWidget(.init(layer: main, id: 5)), "the next layer can bring it back")
+        }
+    }
+
+    // FR-W19, FR-W21, FR-W22
+    func testWhatRevealsATable() throws {
+        let (page, range) = try tablePage()
+        func revealed(_ s: PluginSelection, isMatch: Bool = false, open: Bool = false) -> Bool {
+            _ = page.store.select(s, isMatch: isMatch, openTable: open ? .init(layer: main, id: 5) : nil, lines: page.lines)
+            return !page.revealed.isEmpty
+        }
+        func one(_ at: Int, _ length: Int = 0) -> PluginSelection { PluginSelection(kind: .linear, ranges: [NSRange(location: at, length: length)]) }
+        XCTAssertFalse(revealed(one(5)), "a cursor is in a cell")
+        XCTAssertFalse(revealed(one(4, 1)), "a part of a cell")
+        XCTAssertFalse(revealed(one(0, page.text.length)), "the whole table")
+        XCTAssertFalse(revealed(one(range.location, range.length)))
+        XCTAssertTrue(revealed(one(4, 5)), "two cells")
+        XCTAssertTrue(revealed(one(0, 5)), "an end inside")
+        XCTAssertTrue(revealed(one(4, 1), isMatch: true))
+        XCTAssertFalse(revealed(one(0, 1), isMatch: true))
+        XCTAssertTrue(revealed(one(5), open: true))
+        XCTAssertFalse(revealed(one(0), open: true), "the cursor has left it")
+        XCTAssertTrue(revealed(PluginSelection(kind: .block, ranges: [NSRange(location: 15, length: 0)])))
+        XCTAssertTrue(revealed(PluginSelection(kind: .multi, ranges: [NSRange(location: 0, length: 0), NSRange(location: 5, length: 0)])))
+    }
+
+    func testTableWithTheSameGridIsNotDrawnAgain() throws {
+        let (page, _) = try tablePage()
+        page.edit(NSRange(location: 0, length: 0), "yy")
+        var same = Decoration(id: 5, .widget, NSRange(location: 4, length: 27))
+        same.widgetKind = .table
+        same.table = grid
+        XCTAssertEqual(try page.put([same]), DecorationStore.Change())
     }
 }

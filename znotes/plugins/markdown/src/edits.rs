@@ -39,6 +39,8 @@ pub enum Button {
     /// Links and images need a form: `Page::form`, then `Page::insert`.
     Link,
     Image,
+    /// `Page` knows only whether a new one may come here. What it does is in `table`.
+    Table,
 }
 
 /// Edits of one step of undo, in order and not overlapping, and what is selected after them.
@@ -48,7 +50,10 @@ pub struct Change {
     pub selection: Vec<Range16>,
 }
 
-/// What the window of a link or an image starts with.
+/// Columns and rows without the header.
+const NEW_TABLE: [usize; 2] = [3, 2];
+
+/// What the window of a link or an image starts with. For a table: the numbers of columns and rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Form {
     /// The text of the link or the description of the image, as Markdown.
@@ -692,7 +697,7 @@ impl<'a> Page<'a> {
                 lines.peek().is_some() && self.blocks_allowed() && lines.all(|l| self.quoted(l))
             }
             Button::CodeBlock => self.all_in(Block::code),
-            Button::Rule => false,
+            Button::Rule | Button::Table => false,
             // Pressed when the command of the host would remove the markers.
             Button::List(list) => {
                 let mut lines = self.touched().filter(|l| !self.blank(*l)).peekable();
@@ -711,7 +716,15 @@ impl<'a> Page<'a> {
             Button::CodeBlock => self.all_in(Block::code) || self.blocks_allowed(),
             Button::Rule => self.blocks_allowed() && self.rule_line().is_some(),
             Button::Link | Button::Image => self.spot(button).is_some(),
+            Button::Table => {
+                self.selection.len() == 1 && !self.touched().any(|l| self.block(l).is_some_and(Block::closed_to_blocks))
+            }
         }
+    }
+
+    /// The selection is in a table, which may be shown as a grid or not.
+    pub fn in_grid(&self) -> bool {
+        self.all_in(|b| matches!(b.kind, BlockKind::Table(_)))
     }
 
     /// `None`: nothing to change. Links and images go through `insert`, lists through the host.
@@ -726,7 +739,7 @@ impl<'a> Page<'a> {
             Button::CodeBlock if self.pressed(button) => self.remove_fences(),
             Button::CodeBlock => self.add_fences(),
             Button::Rule => self.rule(),
-            Button::List(_) | Button::Link | Button::Image => None,
+            Button::List(_) | Button::Link | Button::Image | Button::Table => None,
         }
     }
 
@@ -1856,6 +1869,10 @@ impl<'a> Page<'a> {
 
     /// `None`: the button is not available.
     pub fn form(&self, button: Button) -> Option<Form> {
+        if button == Button::Table {
+            let [text, url] = NEW_TABLE.map(|n| n.to_string());
+            return self.enabled(button).then_some(Form { text, url, existing: false, removable: false });
+        }
         let spot = self.spot(button)?;
         let plain = |text: &str| if self.in_table(&spot) { text.replace("\\|", "|") } else { text.to_string() };
         let Some(span) = spot.span else {

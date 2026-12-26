@@ -217,6 +217,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         quitting = true
         defer { (restarting, quitting) = (false, false) }
         settingsWindow?.window?.makeFirstResponder(nil) // a font size still being typed counts
+        for doc in windowControllers.flatMap(\.documents) { doc.editor?.textView.finishComposition() }
         if settings.askToSaveOnQuit, !confirmQuitWithChangedFiles() { return .terminateCancel }
         if !confirmQuitWithRunningConsoleProcesses() { return .terminateCancel }
         flushSettings()
@@ -612,6 +613,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     func save(_ doc: Document, in wc: MainWindowController, saveAs: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard let window = wc.window else { completion?(false); return }
+        doc.editor?.textView.finishComposition()
         // The tab does not have the text of its file. Only what was typed there may be saved, and only where no file is.
         if doc.needsLoadFromDisk, let url = doc.fileURL, !doc.isDirty || !saveAs && FileFingerprint.of(url) != nil {
             let typed = doc.isDirty && doc.hasText
@@ -736,6 +738,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// Saves changed files before their window or the app closes. One failure does not stop the others.
     func saveFiles(_ docs: [Document]) -> [(doc: Document, failure: SaveFailure)] {
         docs.compactMap { doc in
+            doc.editor?.textView.finishComposition()
             relinkReturnedFile(doc)
             guard let url = doc.fileURL else { return nil }
             if let current = FileFingerprint.of(url) {

@@ -39,11 +39,14 @@ final class WidgetAttachment: NSTextAttachment {
     private let font: NSFont
     /// Width of the text on the screen: without wrapping the container has none.
     private let visibleWidth: () -> CGFloat
+    /// The size of a table in this much room.
+    private let tableSize: ((CGFloat) -> NSSize?)?
 
-    init(_ decoration: Decoration, font: NSFont, visibleWidth: @escaping () -> CGFloat) {
+    init(_ decoration: Decoration, font: NSFont, visibleWidth: @escaping () -> CGFloat, tableSize: ((CGFloat) -> NSSize?)? = nil) {
         self.decoration = decoration
         self.font = font
         self.visibleWidth = visibleWidth
+        self.tableSize = tableSize
         super.init(data: nil, ofType: nil)
     }
 
@@ -53,6 +56,7 @@ final class WidgetAttachment: NSTextAttachment {
                                    proposedLineFragment line: CGRect, position: CGPoint) -> CGRect {
         let height = decoration.widgetHeight > 0 ? CGFloat(decoration.widgetHeight) : font.ascender - font.descender
         let room = max(1, min(line.width, visibleWidth()))
+        if let size = tableSize?(room) { return CGRect(x: 0, y: 0, width: min(size.width, room), height: size.height) }
         let width: CGFloat = switch decoration.widgetKind {
         case .checkbox: ceil(font.pointSize * 1.4)
         case .rule: 1 // drawn up to the edge of the text, see `drawBlocks`
@@ -71,6 +75,7 @@ struct DecorationStyler {
     /// The monospaced font of the settings (`ZN_STYLE_MONO`).
     let mono: NSFont
     let visibleWidth: () -> CGFloat
+    var tableSize: (DecorationStore.WidgetID, CGFloat) -> NSSize? = { _, _ in nil }
 
     private static let hiddenFont = NSFont.systemFont(ofSize: 0.01)
 
@@ -108,7 +113,7 @@ struct DecorationStyler {
                 let coversLine = r.location == 0 && r.length >= content.length
                 let isLarger = whole.location < range.location || NSMaxRange(whole) > NSMaxRange(content)
                 // The break has a height, too. It goes when nothing else is left of the line.
-                if coversLine, isLarger || d.widgetHeight > 0 { r.length = range.length }
+                if coversLine, isLarger || d.widgetHeight > 0 || d.isTable { r.length = range.length }
                 let isStart = whole.location >= range.location && !look.hidden.contains { NSIntersectionRange($0, r).length > 0 }
                 let font = s.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont ?? mono
                 hide(r, s, &look)
@@ -117,14 +122,52 @@ struct DecorationStyler {
                 let pair = first.length > 1 && UTF16.isLeadSurrogate((s.string as NSString).character(at: r.location))
                 let one = NSRange(location: r.location, length: 1)
                 s.replaceCharacters(in: NSRange(location: r.location, length: pair ? 2 : 1), with: pair ? "\u{FFFC}\u{200B}" : "\u{FFFC}")
-                s.addAttribute(.attachment, value: WidgetAttachment(d, font: font, visibleWidth: visibleWidth), range: one)
-                look.widgets.append(.init(id: .init(layer: p.layer, id: d.id), kind: d.widgetKind,
+                let id = DecorationStore.WidgetID(layer: p.layer, id: d.id), size = tableSize
+                s.addAttribute(.attachment, value: WidgetAttachment(d, font: font, visibleWidth: visibleWidth,
+                                                                    tableSize: d.isTable ? { size(id, $0) } : nil), range: one)
+                look.widgets.append(.init(id: id, kind: d.widgetKind,
                                           isChecked: d.isChecked, at: r.location))
             default: break
             }
         }
         return look
     }
+
+    /// `s` is the text of one cell of a table, and the ranges of `marks` are in it. With `showsSource` nothing is hidden;
+    /// without it `s` is what is read: no markup, and a line break for every `<br>`.
+    func applyToCell(_ marks: [Decoration], isHeader: Bool, showsSource: Bool, to s: NSMutableAttributedString) {
+        let whole = NSRange(location: 0, length: s.length)
+        guard whole.length > 0 else { return }
+        var look = ParagraphLook()
+        if isHeader {
+            var bold = Decoration(.style, whole)
+            bold.styleFlags = Decoration.Styles.bold.rawValue
+            style(bold, whole, s, &look)
+        }
+        var gone: [(range: NSRange, new: String)] = [], code: [NSRange] = []
+        for d in marks {
+            let r = NSIntersectionRange(d.range, whole)
+            guard r.length > 0 else { continue }
+            if d.kind == .style {
+                style(d, r, s, &look)
+                if d.styles.contains(.mono) { code.append(r) }
+            } else if d.kind == .hide, !showsSource { gone.append((r, "")) }
+        }
+        for b in look.backgrounds { if let color = Theme.color(token: b.color) { s.addAttribute(.backgroundColor, value: color, range: b.range) } }
+        guard !showsSource else { return }
+        if s.string.contains("<") {
+            for m in Self.lineBreak.matches(in: s.string, range: whole) where !code.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+                gone.append((m.range, "\n"))
+            }
+        }
+        var end = Int.max
+        for g in gone.sorted(by: { $0.range.location > $1.range.location }) where NSMaxRange(g.range) <= end {
+            s.replaceCharacters(in: g.range, with: g.new)
+            end = g.range.location
+        }
+    }
+
+    private static let lineBreak = try! NSRegularExpression(pattern: "<br\\s*/?>", options: .caseInsensitive)
 
     private func hide(_ r: NSRange, _ s: NSMutableAttributedString, _ look: inout ParagraphLook) {
         // A widget there keeps its place.

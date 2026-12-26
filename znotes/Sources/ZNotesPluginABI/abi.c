@@ -16,6 +16,8 @@ static const ZnLayoutRow rows[] = {
     { "ZnDecoration", sizeof(ZnDecoration) }, ROW(ZnDecoration, range), ROW(ZnDecoration, kind), ROW(ZnDecoration, font_scale),
     ROW(ZnDecoration, bar_token), ROW(ZnDecoration, widget_width), ROW(ZnDecoration, widget_data),
     ROW(ZnDecoration, reveal_range), ROW(ZnDecoration, widget_height),
+    { "ZnTableCell", sizeof(ZnTableCell) }, ROW(ZnTableCell, range), ROW(ZnTableCell, before), ROW(ZnTableCell, after),
+    { "ZnTable", sizeof(ZnTable) }, ROW(ZnTable, aligns), ROW(ZnTable, cells),
     { "ZnEvent", sizeof(ZnEvent) }, ROW(ZnEvent, doc), ROW(ZnEvent, range), ROW(ZnEvent, text), ROW(ZnEvent, deco_id), ROW(ZnEvent, key),
     { "ZnHostApiV1", sizeof(ZnHostApiV1) }, ROW(ZnHostApiV1, log), ROW(ZnHostApiV1, apply_edits), ROW(ZnHostApiV1, register_command),
     ROW(ZnHostApiV1, panel_create), ROW(ZnHostApiV1, set_decorations), ROW(ZnHostApiV1, setting_string),
@@ -23,7 +25,7 @@ static const ZnLayoutRow rows[] = {
     { "ZnPluginApiV1", sizeof(ZnPluginApiV1) }, ROW(ZnPluginApiV1, ctx), ROW(ZnPluginApiV1, on_command),
     ROW(ZnPluginApiV1, will_release_widget_view),
     { "ZN_PLUGIN_API_V1_MIN_SIZE", ZN_PLUGIN_API_V1_MIN_SIZE }, { "ZN_TOOLBAR_ITEM_MIN_SIZE", ZN_TOOLBAR_ITEM_MIN_SIZE },
-    { "ZN_DECORATION_MIN_SIZE", ZN_DECORATION_MIN_SIZE },
+    { "ZN_TABLE_CELL_MIN_SIZE", ZN_TABLE_CELL_MIN_SIZE }, { "ZN_DECORATION_MIN_SIZE", ZN_DECORATION_MIN_SIZE },
 };
 
 size_t zn_abi_layout_count(void) { return sizeof(rows) / sizeof(rows[0]); }
