@@ -14,8 +14,10 @@ use znotes_plugin::{utf16_len, Edit, Range16, TextIndex};
 /// A larger table stays as it is in the source.
 const MOST_CELLS: usize = 2_000;
 /// Columns and rows of a new table.
-const NEW_SIZE: core::ops::RangeInclusive<usize> = 1..=10;
+pub const NEW_SIZE: core::ops::RangeInclusive<usize> = 1..=10;
 const EMPTY: &str = "  ";
+/// znotes lays out longer lines (UTF-16 units) in its own way and shows nothing in place of them.
+const LONGEST_LINE: u32 = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -31,6 +33,8 @@ pub enum Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
+    /// Everything between the separators, with the spaces around the text.
+    pub place: Range16,
     /// The text without spaces around it, or where to type it.
     pub range: Range16,
     /// The row is too short and has no such cell: what the first typed text needs before and after it.
@@ -65,6 +69,15 @@ struct Line<'a> {
 
 /// A replacement in one line of a table: the line, bytes in it with its line break, and the new text.
 type Patch = (usize, Range<usize>, String);
+
+/// The table with the selection, and the cell where it starts.
+pub fn at<'a>(text: &'a str, selection: &[Range16]) -> Option<(Table<'a>, (usize, usize))> {
+    let [selected] = selection else { return None };
+    let table =
+        tables(text).into_iter().find(|t| t.range().start <= selected.start && selected.end() <= t.range().end())?;
+    let cell = table.cell_at(selected.start)?;
+    Some((table, cell))
+}
 
 /// Tables of the document that can be shown as grids. Those in lists and quotes, with extra cells in a row or with too
 /// many cells are left out.
@@ -164,6 +177,9 @@ impl<'a> Table<'a> {
             Line { start: map.index.to_utf16(start), text, eol }
         });
         let lines: Vec<_> = lines.collect();
+        if lines.iter().any(|l| utf16_len(l.text) > LONGEST_LINE) {
+            return None;
+        }
         let columns = table.num_columns;
         let mut rows = Vec::new();
         for (i, line) in lines.iter().enumerate() {
@@ -194,6 +210,28 @@ impl<'a> Table<'a> {
             cr_above,
             lf_below,
         })
+    }
+
+    /// Its lines without the last line break.
+    pub fn range(&self) -> Range16 {
+        let (first, last) = (&self.lines[0], &self.lines[self.lines.len() - 1]);
+        Range16::new(first.start, last.start + utf16_len(last.text) - first.start)
+    }
+
+    /// Where the hidden backslashes are: in a cell every `|` has one before it.
+    pub fn escapes(&self) -> Vec<Range16> {
+        let mut out = Vec::new();
+        for line in self.lines.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, l)| l) {
+            let (mut escaped, mut at) = (false, line.start);
+            for c in line.text.chars() {
+                if c == '|' && escaped {
+                    out.push(Range16::new(at - 1, 1));
+                }
+                escaped = c == '\\' && !escaped;
+                at += c.len_utf16() as u32;
+            }
+        }
+        out
     }
 
     /// The row and the column of a position. Missing cells are all in one place: it is the first of them.
@@ -476,11 +514,14 @@ impl<'a> Row<'a> {
     fn cell(&self, line: &Line, column: usize) -> Cell {
         let r = self.content(column);
         let range = Range16::new(line.start + utf16_len(&line.text[..r.start]), utf16_len(&line.text[r]));
+        let place = self.places().get(column).map_or(range, |p| {
+            Range16::new(line.start + utf16_len(&line.text[..p.start]), utf16_len(&line.text[p.clone()]))
+        });
         let missing = column.checked_sub(self.cells.len()).map(|empty| {
             let (before, after) = if self.closed { ("", " |") } else { (" |", "") };
             [format!("{before}{} ", format!("{EMPTY}|").repeat(empty)), after.to_string()]
         });
-        Cell { range, missing }
+        Cell { place, range, missing }
     }
 
     /// Adds `|` at the edges of a changed line where the table would break without them. `line`: its number in the

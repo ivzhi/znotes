@@ -3556,6 +3556,21 @@
         "note": "field: where a link leads",
         "text": ""
       },
+      "Align Column Center": {
+        "ru": "Выровнять колонку по центру",
+        "en": "Align Column Center",
+        "text": ""
+      },
+      "Align Column Left": {
+        "ru": "Выровнять колонку по левому краю",
+        "en": "Align Column Left",
+        "text": ""
+      },
+      "Align Column Right": {
+        "ru": "Выровнять колонку по правому краю",
+        "en": "Align Column Right",
+        "text": ""
+      },
       "Bold": {
         "ru": "Жирный",
         "en": "Bold",
@@ -3582,6 +3597,11 @@
         "note": "button that opens a window to choose a file",
         "text": ""
       },
+      "Clear Column Alignment": {
+        "ru": "Убрать выравнивание колонки",
+        "en": "Clear Column Alignment",
+        "text": ""
+      },
       "Code": {
         "ru": "Код",
         "en": "Code",
@@ -3591,6 +3611,27 @@
       "Code Block": {
         "ru": "Блок кода",
         "en": "Code Block",
+        "text": ""
+      },
+      "Columns (1 to 10)": {
+        "ru": "Колонки (от 1 до 10)",
+        "en": "Columns (1 to 10)",
+        "note": "field: a number from 1 to 10",
+        "text": ""
+      },
+      "Delete Table": {
+        "ru": "Удалить таблицу",
+        "en": "Delete Table",
+        "text": ""
+      },
+      "Delete Table Column": {
+        "ru": "Удалить колонку таблицы",
+        "en": "Delete Table Column",
+        "text": ""
+      },
+      "Delete Table Row": {
+        "ru": "Удалить строку таблицы",
+        "en": "Delete Table Row",
         "text": ""
       },
       "Description": {
@@ -3659,9 +3700,29 @@
         "en": "Insert",
         "text": ""
       },
+      "Insert Column Left": {
+        "ru": "Вставить колонку слева",
+        "en": "Insert Column Left",
+        "text": ""
+      },
+      "Insert Column Right": {
+        "ru": "Вставить колонку справа",
+        "en": "Insert Column Right",
+        "text": ""
+      },
       "Insert Full Path": {
         "ru": "Вставить полный путь",
         "en": "Insert Full Path",
+        "text": ""
+      },
+      "Insert Row Above": {
+        "ru": "Вставить строку выше",
+        "en": "Insert Row Above",
+        "text": ""
+      },
+      "Insert Row Below": {
+        "ru": "Вставить строку ниже",
+        "en": "Insert Row Below",
         "text": ""
       },
       "Italic": {
@@ -3762,6 +3823,12 @@
         "en": "Remove Link",
         "text": ""
       },
+      "Rows under the header (1 to 10)": {
+        "ru": "Строки под заголовком (от 1 до 10)",
+        "en": "Rows under the header (1 to 10)",
+        "note": "field: a number from 1 to 10; the row with the header is not counted",
+        "text": ""
+      },
       "Save Document": {
         "ru": "Сохранить документ",
         "en": "Save Document",
@@ -3783,6 +3850,12 @@
         "values": {
           "{}": "name of the section"
         },
+        "text": ""
+      },
+      "Show Table Source": {
+        "ru": "Показать исходник таблицы",
+        "en": "Show Table Source",
+        "note": "the Markdown text of the table instead of its grid",
         "text": ""
       },
       "Source": {
@@ -3815,6 +3888,18 @@
       "Synchronized scrolling": {
         "ru": "Синхронная прокрутка",
         "en": "Synchronized scrolling",
+        "text": ""
+      },
+      "Table": {
+        "ru": "Таблица",
+        "en": "Table",
+        "note": "title of a window, and of the list of actions with the table",
+        "text": ""
+      },
+      "Table…": {
+        "ru": "Таблица…",
+        "en": "Table…",
+        "note": "a command that opens a window with the size of a new table",
         "text": ""
       },
       "Text": {
