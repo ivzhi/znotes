@@ -166,9 +166,10 @@ final class ColorsPaneTests: XCTestCase {
         var changes = 0
         let onChange = app.settingsStore.onChange
         app.settingsStore.onChange = { changes += 1; onChange($0, $1) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3)) // the window is drawn for the first time
         let start = ProcessInfo.processInfo.systemUptime
         var i: UInt32 = 0
-        while ProcessInfo.processInfo.systemUptime - start < 0.55 {
+        while ProcessInfo.processInfo.systemUptime - start < 0.55 || i < 30 {
             i += 1
             pick(0xF00000 + i, in: cell)
             XCTAssertEqual(hex(pane.samples[.light]!.editor.fillColor), HexColor(rgb: 0xF00000 + i).string)
