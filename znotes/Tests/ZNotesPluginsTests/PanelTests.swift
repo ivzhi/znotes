@@ -126,7 +126,7 @@ final class PanelTests: PluginTestCase {
         let d = doc("x")
         let h = runtime.handle(for: d), host = self.host, plugin = inst.handle
         XCTAssertTrue(znstr("panels") { host.has_capability!($0) })
-        XCTAssertFalse(znstr("decorations") { host.has_capability!($0) })
+        XCTAssertFalse(znstr("no.such.thing") { host.has_capability!($0) })
         XCTAssertEqual(create(inst, d, kind: 7).0, invalid)
         XCTAssertEqual(create(inst, d, edge: 7).0, invalid)
         XCTAssertEqual(create(inst, d, id: "").0, invalid)

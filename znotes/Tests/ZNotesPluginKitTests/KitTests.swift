@@ -1,8 +1,7 @@
 import XCTest
 @testable import ZNotesPluginKit
 
-/// The fields the kit fills and reads. znotes answers `ZN_ERR_UNSUPPORTED` without a look at the arguments, so only
-/// these tests see a wrong one.
+/// The fields the kit fills and reads.
 final class KitTests: XCTestCase {
     private struct Run: Equatable {
         var plugin: ZnPlugin, doc: ZnDoc, revision: UInt64, command: String, target: ZNotesRange?
@@ -99,6 +98,35 @@ final class KitTests: XCTestCase {
         table.pointee.struct_size = UInt32(MemoryLayout<ZnHostApiV1>.offset(of: \.run_host_command)!)
         XCTAssertThrowsError(try doc.runHostCommand(.saveFile, baseRevision: 1)) { XCTAssertEqual($0 as? ZNotesError, .unsupported) }
         XCTAssertEqual(Self.runs.count, 2)
+    }
+
+    // MARK: Views of widgets
+
+    private final class Views: ZNotesPlugin {
+        nonisolated(unsafe) static var last: Views?
+        var released: [NSView] = []
+        let view = NSView()
+        init(host: ZNotesHost) throws { Self.last = self }
+        func onCommand(_ id: String, doc: ZNotesDoc?) throws {}
+        func makeWidgetView(id: UInt64, doc: ZNotesDoc) -> NSView? { id == 7 && doc.handle == 2 ? view : nil }
+        func willReleaseWidgetView(_ view: NSView) { released.append(view) }
+    }
+
+    func testWidgetViewsGoThroughThePluginTable() throws {
+        table.pointee.api_version = ZNotesPluginKit.abiVersion
+        table.pointee.draft_revision = ZNotesPluginKit.abiDraftRevision
+        var api = ZnPluginApiV1()
+        api.struct_size = UInt32(MemoryLayout<ZnPluginApiV1>.size)
+        XCTAssertEqual(ZNotesPluginKit.entry(Views.self, table, &api), ZnStatus(ZN_OK))
+        XCTAssertEqual(api.`init`(api.ctx, 1), ZnStatus(ZN_OK))
+        let plugin = try XCTUnwrap(Views.last)
+        defer { Views.last = nil }
+        XCTAssertNil(api.create_widget_view(api.ctx, 2, 8))
+        let made = try XCTUnwrap(api.create_widget_view(api.ctx, 2, 7))
+        api.will_release_widget_view(api.ctx, made)
+        XCTAssertEqual(plugin.released, [plugin.view])
+        XCTAssertTrue(Unmanaged<NSView>.fromOpaque(made).takeRetainedValue() === plugin.view, "the host takes the +1 over")
+        api.`deinit`(api.ctx)
     }
 
     // MARK: Events

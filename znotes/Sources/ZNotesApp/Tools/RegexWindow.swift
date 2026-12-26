@@ -419,7 +419,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
         (?<имя>…)    именованная группа     \\1 \\k<имя>  ссылка на группу
         (?=…) (?!…)  просмотр вперёд        (?<=…) (?<!…)  назад
         (?i) (?s) (?x) (?m)                 флаги внутри выражения
-        Замена: $1 или \\1 — группа, $0 — всё совпадение, \\n и \\t — перевод строки и табуляция
+        Замена: $1 или \\1 — группа, $0 — всё совпадение, \\n, \\r, \\t — LF, CR, табуляция
         """, """
         .            any character          \\d \\w \\s   digit, word, space
         [abc] [^a]   class, negated         [a-z]       range
@@ -430,7 +430,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
         (?<name>…)   named group            \\1 \\k<name> back-reference
         (?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind
         (?i) (?s) (?x) (?m)                 inline flags
-        Replacement: $1 or \\1 — group, $0 — whole match, \\n and \\t — line break and tab
+        Replacement: $1 or \\1 — group, $0 — whole match, \\n, \\r, \\t — LF, CR, tab
         """)
     }
 
@@ -602,7 +602,9 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
             if r.length == 0 { return L("∅ пусто", "∅ empty") }
             var s = text.substring(with: NSRange(location: r.location, length: min(r.length, 200)))
             if r.length > 200 { s += "…" }
-            return "«" + s.replacingOccurrences(of: "\n", with: "⏎").replacingOccurrences(of: "\t", with: "⇥") + "»"
+            // One sign for every break, a CRLF too. By UTF-16: "\r\n" is one Swift Character.
+            for mark in ["\r\n", "\r", "\n"] { s = s.replacingOccurrences(of: mark, with: "⏎", options: .literal) }
+            return "«" + s.replacingOccurrences(of: "\t", with: "⇥") + "»"
         }
         switch id {
         case "index": return "\(row + 1)"

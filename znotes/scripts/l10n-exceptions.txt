@@ -38,6 +38,7 @@ Sources/ZNotesPlugins/PluginLoader.swift | ' not valid for use in process: | wor
 Sources/ZNotesPlugins/PluginLoader.swift | code signature not valid for use in process: | words of a macOS error
 Sources/ZNotesPlugins/PluginStore.swift | Contents/Resources/Plugins | path
 Sources/ZNotesPlugins/LanguagePlugins.swift | Contents/Resources/lang-template | path
+Sources/ZNotesApp/Editor/ZTextView.swift | AndModifySelection: | end of the names of AppKit actions
 Sources/ZNotesApp/AppRestart.swift | /bin/cat >/dev/null; exec "$@" | shell command
 Sources/ZNotesApp/ProcessLanguage.swift | AppleLanguages | key of the macOS settings
 Sources/ZNotesApp/Menus+JSON.swift | JSON | name of the format

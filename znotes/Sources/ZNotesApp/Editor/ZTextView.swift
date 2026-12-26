@@ -32,6 +32,11 @@ final class ZTextView: NSTextView {
     /// Called when the block selection or the extra carets change (status bar, redraw).
     var onMultiSelectionChange: (() -> Void)?
 
+    /// Decorations of plugins, owned by the editor.
+    weak var decorations: EditorDecorations?
+    /// The last selection put over hidden text, with its fixed end.
+    private var jumpedSelection: (range: NSRange, anchor: Int)?
+
     var lineIndex = LineIndex()
     /// The break of every new line made here (`Document.lineEnding`).
     var lineEnding: LineEnding = .lf
@@ -193,6 +198,8 @@ final class ZTextView: NSTextView {
 
     /// An edit made by `apply`.
     private var isApplying = false
+    /// All its replacements, in the text before it: the storage reports only the range from the first to the last.
+    private(set) var editsBeingApplied: [TextEdit]?
     private var editWasAnnounced = false
     private var unannouncedEdit: NSRange?
     /// An input method composes: where its text starts and how much text follows it.
@@ -287,6 +294,7 @@ final class ZTextView: NSTextView {
     /// The wrapped text is about to get another width, and it was laid out for that width (see `EditorController+Width`).
     var beforeWrapWidthChange: (() -> Void)?
     var afterWrapWidthChange: (() -> Void)?
+    var afterLayoutOfSameWidth: (() -> Void)?
     /// Set from the change of the width to the layout that follows.
     var topToPutBack: TopRow?
     /// The last one put back; it counts while that row is at the top of the screen.
@@ -297,7 +305,7 @@ final class ZTextView: NSTextView {
 
     /// Rows of text as they were drawn last, from top to bottom (see `DrawnRow`).
     private(set) var drawnRows: [DrawnRow] = []
-    private var isLayingOut = false
+    private(set) var isLayingOut = false
 
     override func layout() {
         isLayingOut = true
@@ -305,7 +313,7 @@ final class ZTextView: NSTextView {
         super.layout()
         updateViewportWidth()
         recordDrawnRows()
-        if topToPutBack != nil { afterWrapWidthChange?() }
+        if topToPutBack != nil { afterWrapWidthChange?() } else if keptTop != nil { afterLayoutOfSameWidth?() }
         onLayout?()
     }
 
@@ -341,7 +349,13 @@ final class ZTextView: NSTextView {
     }
 
     private func recordDrawnRows() {
+        let hadLook = drawnRows.contains { $0.look != nil }
         drawnRows = DrawnRow.rows(of: self)
+        if let decorations {
+            // The blocks are drawn by the view, not by the paragraphs.
+            if hadLook || drawnRows.contains(where: { $0.look != nil }) { needsDisplay = true }
+            decorations.placeViews()
+        }
         (enclosingScrollView?.verticalRulerView as? LineNumberRuler)?.needsDisplay = true
     }
 
@@ -574,11 +588,13 @@ final class ZTextView: NSTextView {
         guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.range) },
                                replacementStrings: sorted.map(\.replacement)) else { return false }
         let attrs = typingAttributes
+        editsBeingApplied = sorted
         storage.beginEditing()
         for e in sorted.reversed() {
             storage.replaceCharacters(in: e.range, with: NSAttributedString(string: e.replacement, attributes: attrs))
         }
         storage.endEditing()
+        editsBeingApplied = nil
         // A command, not typing, even when it puts one character.
         pendingChange = nil
         didChangeText()
@@ -594,8 +610,18 @@ final class ZTextView: NSTextView {
 
     /// Replaces characters by as many others. The selection, the block, the carets and the scroll position stay.
     func replaceInPlace(_ edit: TextEdit, actionName: String) {
-        let block = self.block, extra = extraRanges
-        apply([edit], selection: [selectedRange()], actionName: actionName, scrolls: false)
+        replace(edit, actionName: actionName) { $0 }
+    }
+
+    /// Replaces characters and keeps the scroll position. The selection, the block and the carets stay at their places in
+    /// the text; `moved` tells where the edit moves an offset.
+    func replace(_ edit: TextEdit, actionName: String, moved: (Int) -> Int) {
+        func after(_ r: NSRange) -> NSRange {
+            let start = moved(r.location)
+            return NSRange(location: start, length: max(0, moved(NSMaxRange(r)) - start))
+        }
+        let block = self.block, extra = extraRanges.map(after)
+        apply([edit], selection: [after(selectedRange())], actionName: actionName, scrolls: false)
         guard block != nil || !extra.isEmpty else { return }
         self.block = block
         extraRanges = extra
@@ -760,6 +786,12 @@ final class ZTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard let decorations else { trackMouse(from: event); return }
+        // The text does not move under the pointer while the button is down.
+        decorations.holdingReveal { trackMouse(from: event) }
+    }
+
+    private func trackMouse(from event: NSEvent) {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let point = convert(event.locationInWindow, from: nil)
         MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
@@ -770,13 +802,69 @@ final class ZTextView: NSTextView {
         }
         if flags == .command, event.clickCount == 1 {
             window?.makeFirstResponder(self)
-            addCaret(at: characterIndexForInsertion(at: point))
+            addCaret(at: outsideHidden(characterIndexForInsertion(at: point), near: point))
             return
         }
-        if flags.isEmpty, trackCheckbox(from: event, at: point) { return }
+        if flags.isEmpty, trackWidget(from: event, at: point) || trackCheckbox(from: event, at: point) { return }
         selectingLines = event.clickCount >= 3
         defer { selectingLines = false }
         super.mouseDown(with: event) // returns when the button is released
+        leaveHidden(near: point)
+    }
+
+    // MARK: Hidden text
+
+    /// The edge of the hidden text around `location` that is nearer to `point`.
+    private func outsideHidden(_ location: Int, near point: NSPoint) -> Int {
+        guard let (before, after) = decorations?.edges(around: location, forCaret: true) else { return location }
+        guard before != after else { return before }
+        guard let a = caretRect(at: before), let b = caretRect(at: after) else { return before }
+        return abs(b.minX - point.x) < abs(a.minX - point.x) ? after : before
+    }
+
+    /// The mouse puts no end of the selection inside hidden text. A selection takes all of it.
+    private func leaveHidden(near point: NSPoint) {
+        guard let decorations, !decorations.isEmpty, !hasMultiSelection else { return }
+        let r = selectedRange()
+        let start = r.length == 0 ? outsideHidden(r.location, near: point) : decorations.edges(around: r.location).before
+        let end = r.length == 0 ? start : decorations.edges(around: NSMaxRange(r)).after
+        let new = NSRange(location: start, length: end - start)
+        if new != r { setSelectedRange(new, affinity: selectionAffinity, stillSelecting: false) }
+    }
+
+    /// An arrow key does not stop inside hidden text, but at its far edge.
+    private func jumpHidden(from old: NSRange) {
+        guard let decorations, !decorations.isEmpty, !hasMultiSelection else { return }
+        let new = selectedRange()
+        guard new != old else { return }
+        // The end that moved: the other one was an end before, too.
+        let ends = [old.location, NSMaxRange(old)]
+        let movedStart = new.length > 0 && ends.contains(NSMaxRange(new)) && !ends.contains(new.location)
+        let to = movedStart ? new.location : NSMaxRange(new)
+        // Where it came from tells only the direction.
+        let from = new.length == 0 && old.length > 0 ? (to <= old.location ? to + 1 : to) : movedStart ? old.location : NSMaxRange(old)
+        let stop = decorations.arrowStop(from: from, to: to)
+        guard stop != to else { return }
+        extendSelection(from: new.length == 0 ? stop : movedStart ? NSMaxRange(new) : new.location, to: stop)
+    }
+
+    private func extendSelection(from anchor: Int, to end: Int) {
+        let r = NSRange(location: min(anchor, end), length: abs(anchor - end))
+        setSelectedRange(r, affinity: end < anchor ? .upstream : .downstream, stillSelecting: false)
+        jumpedSelection = r.length > 0 ? (r, anchor) : nil
+        scrollRangeToVisible(NSRange(location: end, length: 0))
+    }
+
+    /// An arrow with ⇧ after a selection that `jumpHidden` made. AppKit does not know which end of it is fixed.
+    private func extendJumpedSelection(_ selector: Selector) -> Bool {
+        let old = selectedRange()
+        guard let (range, anchor) = jumpedSelection, range == old, NSStringFromSelector(selector).hasSuffix("AndModifySelection:") else { return false }
+        let end = anchor == old.location ? NSMaxRange(old) : old.location
+        setSelectedRange(NSRange(location: end, length: 0))
+        super.doCommand(by: selector)
+        let new = selectedRange(), to = new.location == end ? NSMaxRange(new) : new.location
+        extendSelection(from: anchor, to: decorations?.arrowStop(from: end, to: to) ?? to)
+        return true
     }
 
     private func trackBlockSelection(from event: NSEvent, start: NSPoint, extend: Bool) {
@@ -1030,7 +1118,15 @@ final class ZTextView: NSTextView {
         }
         isCancelling = selector == #selector(cancelOperation(_:))
         defer { isCancelling = false }
-        super.doCommand(by: selector)
+        let name = NSStringFromSelector(selector)
+        guard let decorations, name.hasPrefix("move") || name.hasPrefix("page") else { super.doCommand(by: selector); return }
+        // The key goes over what is hidden now; its line may be revealed after that.
+        decorations.holdingReveal {
+            if extendJumpedSelection(selector) { return }
+            let old = selectedRange()
+            super.doCommand(by: selector)
+            jumpHidden(from: old)
+        }
     }
 
     // MARK: Clipboard
@@ -1347,6 +1443,7 @@ final class ZTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        decorations?.drawBlocks(in: rect)
         if options.highlightCurrentLine, !hasMultiSelection, selectedRange().length == 0,
            let caret = caretRect(at: selectedRange().location) {
             let line = NSRect(x: rect.minX, y: caret.minY, width: rect.width, height: max(caret.height, 1))
