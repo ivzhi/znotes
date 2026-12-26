@@ -180,7 +180,10 @@ final class EditorDecorations {
         textView.needsLayout = true
         editor?.decorationsChanged()
         if let anchor {
-            // The places are the old ones until the text is laid out.
+            // To the row first, which lays it out. Drawing the old place at once makes TextKit look for it by estimates of
+            // the whole text, and in a long one that never ends.
+            editor?.scrollRow(at: anchor.offset) { $0.minY - anchor.y }
+            // The row may have had to move nowhere: the places are the old ones until the text is drawn.
             textView.layoutViewport()
             editor?.scrollRow(at: anchor.offset) { $0.minY - anchor.y }
         }

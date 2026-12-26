@@ -76,6 +76,18 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("near-2.ui")["selection"] as? [Int], [caret, 0])
     }
 
+    // 8: the same far from the start of a longer text, both ways and again. TextKit looked for the old place without an end.
+    func testModeChangeInALongDocument() throws {
+        let long = (0..<1500).map { "## Heading \($0)\n\n**\($0)** " + String(repeating: "[long](http://a.example/long/address) line ", count: 12) }.joined(separator: "\n\n")
+        var steps: [[String: Any]] = [open(try file("a.md", long)), ["op": "scroll", "at": 0.5], pause(200), ui("0")]
+        steps += [command("mode-wysiwyg"), formatted, pause(200), ui("1"), command("mode-source"), pause(200), ui("2")]
+        steps += [command("mode-wysiwyg"), formatted, pause(200), ui("3")]
+        try launch(steps)
+        for n in 1...3 {
+            XCTAssertLessThan(try abs(visible("\(n)").location - visible("0").location), 600, "within a paragraph, \(n)")
+        }
+    }
+
     // 24, AC-C6: without the plugin there is the source; the text and Undo are the same. With it again the mode is back.
     func testDisableAndEnable() throws {
         try launch([open(try file("a.md", "x\n\n**b**")), type("y"), command("mode-wysiwyg"), formatted, ui("before"),
