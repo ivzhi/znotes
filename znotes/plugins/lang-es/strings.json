@@ -78,6 +78,14 @@
         "ru": "Встроенный плагин с id {0} уже есть.",
         "text": "Ya existe un plugin integrado con el id {0}."
       },
+      "A name cannot contain line breaks and other control characters.": {
+        "ru": "В имени не может быть перевода строки и других управляющих символов.",
+        "text": "Un nombre no puede contener saltos de línea ni otros caracteres de control."
+      },
+      "A name cannot contain “/”.": {
+        "ru": "В имени не может быть «/».",
+        "text": "Un nombre no puede contener «/»."
+      },
       "API: v{0}": {
         "ru": "API: v{0}",
         "text": "API: v{0}"
@@ -113,6 +121,10 @@
       "All characters restored.": {
         "ru": "Все символы восстановлены.",
         "text": "Se han recuperado todos los caracteres."
+      },
+      "Another application has just changed this file or folder. Try again.": {
+        "ru": "Файл или папку только что изменила другая программа. Попробуйте ещё раз.",
+        "text": "Otra aplicación acaba de cambiar este archivo o carpeta. Inténtelo de nuevo."
       },
       "Apply": {
         "ru": "Применить",
@@ -190,9 +202,17 @@
         "ru": "Не удалось прочитать {0}: {1}",
         "text": "No se puede leer {0}: {1}"
       },
+      "Cannot rename “{0}”. {1}": {
+        "ru": "Не удалось переименовать «{0}». {1}",
+        "text": "No se puede cambiar el nombre de «{0}». {1}"
+      },
       "Cannot save in {0}": {
         "ru": "Текст нельзя сохранить в {0}",
         "text": "No se puede guardar en {0}"
+      },
+      "Cannot write the session: {0}": {
+        "ru": "Не удалось записать сессию: {0}",
+        "text": "No se puede guardar la sesión: {0}"
       },
       "Change Case": {
         "ru": "Регистр",
@@ -430,6 +450,10 @@
         "ru": "Во весь экран",
         "text": "Usar pantalla completa"
       },
+      "Enter a name.": {
+        "ru": "Введите имя.",
+        "text": "Escriba un nombre."
+      },
       "Error: {0}": {
         "ru": "Ошибка: {0}",
         "text": "Error: {0}"
@@ -505,6 +529,14 @@
       "Find…": {
         "ru": "Найти…",
         "text": "Buscar…"
+      },
+      "First answer the open question.": {
+        "ru": "Сначала ответьте на открытый вопрос.",
+        "text": "Responda primero a la pregunta abierta."
+      },
+      "First answer the question about the file “{0}”.": {
+        "ru": "Сначала ответьте на вопрос о файле «{0}».",
+        "text": "Responda primero a la pregunta sobre el archivo «{0}»."
       },
       "Fix Encoding": {
         "ru": "Исправить кодировку",
@@ -886,6 +918,10 @@
         "ru": "Новое окно",
         "text": "Nueva ventana"
       },
+      "New name": {
+        "ru": "Новое имя",
+        "text": "Nombre nuevo"
+      },
       "New terminal tab (⌃⇧`)": {
         "ru": "Новая вкладка терминала (⌃⇧`)",
         "text": "Nueva pestaña del terminal (⌃⇧`)"
@@ -1166,6 +1202,10 @@
         "ru": "Удалить…",
         "text": "Eliminar…"
       },
+      "Rename": {
+        "ru": "Переименовать",
+        "text": "Cambiar nombre"
+      },
       "Reopen Closed Tab": {
         "ru": "Вернуть закрытую вкладку",
         "text": "Reabrir pestaña cerrada"
@@ -1438,6 +1478,10 @@
         "ru": "JSON корректен",
         "text": "El JSON es válido"
       },
+      "The disk is read-only.": {
+        "ru": "Диск доступен только для чтения.",
+        "text": "El disco es de solo lectura."
+      },
       "The document is empty": {
         "ru": "Документ пуст",
         "text": "El documento está vacío"
@@ -1457,6 +1501,14 @@
       "The folder has no strings.json.": {
         "ru": "В папке нет strings.json.",
         "text": "La carpeta no contiene strings.json."
+      },
+      "The folder has open files: {0} and {1} more. Close their tabs first.": {
+        "ru": "В папке есть открытые файлы: {0} и ещё {1}. Сначала закройте их вкладки.",
+        "text": "La carpeta tiene archivos abiertos: {0} y {1} más. Cierre primero sus pestañas."
+      },
+      "The folder has open files: {0}. Close their tabs first.": {
+        "ru": "В папке есть открытые файлы: {0}. Сначала закройте их вкладки.",
+        "text": "La carpeta tiene archivos abiertos: {0}. Cierre primero sus pestañas."
       },
       "The folder is gone": {
         "ru": "Папки больше нет",
@@ -1485,6 +1537,18 @@
       "The library is built for API v{0}, but plugin.json says v{1}.": {
         "ru": "Библиотека собрана под API v{0}, а в plugin.json указана v{1}.",
         "text": "La biblioteca está compilada para la API v{0}, pero plugin.json indica v{1}."
+      },
+      "The name is too long.": {
+        "ru": "Имя слишком длинное.",
+        "text": "El nombre es demasiado largo."
+      },
+      "The name “{0}” belongs to the system.": {
+        "ru": "Имя «{0}» занято системой.",
+        "text": "El nombre «{0}» está reservado por el sistema."
+      },
+      "The name “{0}” is already taken.": {
+        "ru": "Имя «{0}» уже занято.",
+        "text": "El nombre «{0}» ya está en uso."
       },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
@@ -1558,6 +1622,10 @@
         "ru": "Поиск прерван: за {0} с не нашлось новых совпадений.",
         "text": "Búsqueda detenida: no hay coincidencias nuevas en {0} s."
       },
+      "The session is not on the disk yet. Try again.": {
+        "ru": "Сессия ещё не записана на диск. Попробуйте ещё раз.",
+        "text": "La sesión aún no se ha guardado en el disco. Inténtelo de nuevo."
+      },
       "The strings.json format {0} is unknown. A newer version of znotes may be required.": {
         "ru": "Формат strings.json {0} неизвестен. Возможно, нужна более новая версия znotes.",
         "text": "El formato {0} de strings.json es desconocido. Puede que se necesite una versión más reciente de znotes."
@@ -1625,6 +1693,14 @@
       "This construct is not supported.": {
         "ru": "Эта конструкция не поддерживается.",
         "text": "Esta construcción no es compatible."
+      },
+      "This disk does not accept such a name.": {
+        "ru": "Этот диск не принимает такое имя.",
+        "text": "Este disco no admite ese nombre."
+      },
+      "This file or folder is no longer here.": {
+        "ru": "Здесь больше нет этого файла или папки.",
+        "text": "Este archivo o carpeta ya no está aquí."
       },
       "This is a translation of the interface: the plugin has only texts and no code.": {
         "ru": "Это перевод интерфейса: в плагине только тексты, кода нет.",
@@ -1777,6 +1853,10 @@
       "Years": {
         "ru": "Годы",
         "text": "Años"
+      },
+      "You do not have permission to rename this.": {
+        "ru": "Нет прав, чтобы переименовать.",
+        "text": "No tiene permiso para cambiar este nombre."
       },
       "Your choice of the language is kept in the settings and works again when the plugin is back.": {
         "ru": "Выбор языка в настройках сохранится и снова начнёт действовать, когда плагин появится.",
@@ -2093,6 +2173,10 @@
       "znotes did not quit: some files could not be saved": {
         "ru": "znotes не закрыт: не все файлы удалось сохранить",
         "text": "znotes no se ha cerrado: algunos archivos no se han podido guardar"
+      },
+      "znotes keeps your tabs and unsaved text here.": {
+        "ru": "Здесь znotes хранит вкладки и несохранённый текст.",
+        "text": "znotes guarda aquí sus pestañas y el texto sin guardar."
       },
       "znotes keyboard shortcuts": {
         "ru": "Сочетания клавиш znotes",

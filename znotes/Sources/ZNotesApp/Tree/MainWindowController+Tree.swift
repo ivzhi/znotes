@@ -115,6 +115,15 @@ extension MainWindowController {
         if let url = activeDocument?.fileURL { folderTree?.reveal(url.standardizedFileURL.path) }
     }
 
+    /// Where a tab without a file is offered to be saved. Nil: the tree is not on the screen, has no current folder, or
+    /// that folder is gone from the disk.
+    var treeFolderForSaving: URL? {
+        guard treeSplit.isPanelShown, let path = folderTree?.currentFolder else { return nil }
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
     // MARK: Contents
 
     /// A window restored with the tree open reads folders after the window is ready.
@@ -146,6 +155,10 @@ extension MainWindowController {
             alert.informativeText = L("В одном из имён есть управляющий символ, например перевод строки. Переименуйте этот файл или папку.",
                                       "One of the names contains a control character, such as a line break. Rename that file or folder.")
             Alerts.presentSheet(id: "treePathsRejected", alert, for: window)
+        }
+        tree.onRename = { [weak self] path, name, done in self?.app.relocator.rename(path, to: name, done: done) }
+        tree.onRenameFailed = { [weak self] name, reason in
+            self?.noticeBar.message = L("Не удалось переименовать «\(name)». \(reason)", "Cannot rename “\(name)”. \(reason)")
         }
         tree.onSort = { [weak self] in self?.app.setTreeSort($0) }
         tree.onToggleColumn = { [weak self] in self?.app.toggleTreeColumn($0) }
@@ -187,6 +200,7 @@ extension MainWindowController {
         var d: [String: Any] = ["shown": treeSplit.isPanelShown, "collapsed": treeSplit.state.collapsed, "created": folderTree != nil,
                                 "width": Double(treeSplit.isPanelShown ? treeSplit.panel.frame.width : 0), "focus": focusInTree]
         guard let tree = folderTree else { return d }
+        if let rename = tree.rename { d["renaming"] = ["path": rename.path, "text": rename.field.stringValue, "reason": rename.reason.label.stringValue] }
         d["read"] = tree.monitor.readPaths
         d["sort"] = tree.model.sort.rawValue
         d["columns"] = tree.shownColumns.map(\.rawValue)

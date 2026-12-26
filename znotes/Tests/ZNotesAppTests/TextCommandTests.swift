@@ -7,6 +7,13 @@ import ZNotesCore
 final class TextCommandTests: XCTestCase {
     @MainActor
     private func withEditor(_ text: String, test: (Document, ZTextView) async throws -> Void) async rethrows {
+        let (document, view, window) = makeEditor(text)
+        defer { window.close() }
+        try await test(document, view)
+    }
+
+    @MainActor
+    private func makeEditor(_ text: String) -> (Document, ZTextView, NSWindow) {
         _ = NSApplication.shared
         let document = Document(text: text)
         document.undoManager.groupsByEvent = false
@@ -16,8 +23,7 @@ final class TextCommandTests: XCTestCase {
             styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = editor.scrollView
-        defer { window.close() }
-        try await test(document, editor.textView)
+        return (document, editor.textView, window)
     }
 
     @MainActor
@@ -142,6 +148,88 @@ final class TextCommandTests: XCTestCase {
             XCTAssertEqual(view.string, "edited")
             XCTAssertFalse(message.isEmpty)
         }
+    }
+
+    /// The commands that change the whole text in the background.
+    @MainActor
+    private static let wholeTextCommands: [(name: String, run: (ZTextView, TextCommandRunner) -> Task<Void, Never>?)] = [
+        ("line breaks", { view, runner in (view.delegate as? EditorController)?.convertLineEndings(to: .crlf, runner: runner) }),
+        ("JSON", { view, runner in view.runJSON(.format, runner: runner) }),
+    ]
+
+    private static let json = "{\"a\":\r\n\"bcd\"}\n"
+    private static let none = NSRange(location: NSNotFound, length: 0)
+
+    @MainActor
+    private func compose(_ string: String, in view: ZTextView) {
+        view.setMarkedText(string, selectedRange: NSRange(location: string.utf16.count, length: 0), replacementRange: Self.none)
+    }
+
+    /// Starts each command at `selection`, after the unfinished input `before`, and does `input` while it works. Its
+    /// result is dropped. Not `async`: keys do not come inside a task.
+    @MainActor
+    private func checkInput(
+        _ note: String, selection: NSRange, before: String? = nil, _ expected: String, isComposing: Bool = false,
+        line: UInt = #line, input: (ZTextView) -> Void
+    ) {
+        for command in Self.wholeTextCommands {
+            let note = "\(command.name), \(note)"
+            let (document, view, window) = makeEditor(Self.json)
+            defer { window.close() }
+            var messages: [String] = []
+            let runner = TextCommandRunner(document: document, report: { _, text in messages.append(text) })
+            document.undoManager.beginUndoGrouping()
+            defer { document.undoManager.endUndoGrouping() }
+            view.setSelectedRange(selection)
+            if let before {
+                compose(before, in: view)
+                XCTAssertTrue(view.hasMarkedText(), note, line: line)
+            }
+            guard let task = command.run(view, runner) else { return XCTFail(note, line: line) }
+            // The main thread is busy until `wait`: the input always comes before the result.
+            input(view)
+            let finished = expectation(description: note)
+            Task {
+                await task.value
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 10)
+            XCTAssertEqual(view.string.debugDescription, expected.debugDescription, note, line: line)
+            XCTAssertEqual(view.hasMarkedText(), isComposing, note, line: line)
+            XCTAssertEqual(messages, [L("Текст изменился. Результат не применён.", "Text changed. Result discarded.")], note, line: line)
+        }
+    }
+
+    /// ⌥E or an input method while a command works: the text has a character more than the command knows of.
+    @MainActor
+    func testInputStartedDuringACommand() {
+        let source = Self.json as NSString
+        for caret in [0, 5, 7, 9, source.length] {
+            let at = NSRange(location: caret, length: 0)
+            checkInput(
+                "caret \(caret)", selection: at, source.replacingCharacters(in: at, with: "´"), isComposing: true
+            ) { compose("´", in: $0) }
+        }
+        // The input took the place of the selection, and nothing is unfinished any more.
+        let selection = NSRange(location: 8, length: 3)
+        checkInput("cancelled", selection: selection, source.replacingCharacters(in: selection, with: "")) {
+            compose("´", in: $0)
+            compose("", in: $0)
+        }
+    }
+
+    /// The other way round: the command started with the unfinished input in its text.
+    @MainActor
+    func testInputEndedDuringACommand() {
+        let source = Self.json as NSString, at = NSRange(location: 9, length: 0)
+        let committed = source.replacingCharacters(in: at, with: "é")
+        checkInput("committed", selection: at, before: "´", committed) { $0.insertText("é", replacementRange: Self.none) }
+        checkInput("cancelled", selection: at, before: "かな", Self.json) { compose("", in: $0) }
+        checkInput("cancelled with an empty text", selection: at, before: "かな", Self.json) {
+            $0.insertText("", replacementRange: Self.none)
+        }
+        checkInput("accepted as it is", selection: at, before: "´", source.replacingCharacters(in: at, with: "´")) { $0.unmarkText() }
+        checkInput("still going on", selection: at, before: "´", source.replacingCharacters(in: at, with: "´"), isComposing: true) { _ in }
     }
 
     /// A result in one long line replaces the text at once, without a question; one undo returns the original.

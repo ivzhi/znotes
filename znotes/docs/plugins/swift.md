@@ -69,7 +69,7 @@ func onEvent(_ event: ZNotesEvent) throws {
 
 ## Оформление текста и команды znotes
 
-**Пока не работает:** `doc.setDecorations`, `doc.clearDecorations` и `doc.runHostCommand` бросают `ZNotesError.unsupported`. Правила — в [api.md](api.md#декорации).
+Правила — в [api.md](api.md#декорации).
 
 ```swift
 do {
@@ -83,9 +83,10 @@ do {
 
 - `setDecorations` заменяет слой целиком. Виды: `.style`, `.hide`, `.block`, `.widget`. Когда виден исходный текст, задаёт `Reveal`: `.never`, `.onCaretLine` или `.inside(range)`.
 - `runHostCommand` без `target` работает с текущим выделением. Если вызов не бросил ошибку, команда принята, и после `.saveFile` ровно один раз придёт `.hostCommandDone(doc, command:done:)`. Если бросил, события не будет.
-- Действие с виджетом приходит как `.widget(doc, id:action:payload:)`, `id` — из `ZNotesDecoration`.
+- Действие с виджетом приходит как `.widget(doc, id:action:payload:)`, `id` — из `ZNotesDecoration`. Для `.checkbox` `action` — 1, если отметить, 0 — снять; текст меняет плагин.
+- Вид для `.custom` возвращает `makeWidgetView(id:doc:)`. Перед тем как znotes отпустит вид, вызывается `willReleaseWidgetView(_:)`.
 
-Выбранный пункт списка задаёт `host.setToolbarItemState(id:selected:)`; znotes его пока не показывает. Вызов заменяет состояние целиком, `on` и `disabled` тоже.
+Выбранный пункт списка задаёт `host.setToolbarItemState(id:selected:)`; без него на кнопке название элемента. Вызов заменяет состояние целиком, `on` и `disabled` тоже.
 
 ## Языки
 

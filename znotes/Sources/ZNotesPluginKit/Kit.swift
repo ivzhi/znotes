@@ -13,6 +13,7 @@
 // Swift has no panic recovery: a trap (force unwrap, index out of range) crashes znotes. Return errors instead.
 // See docs/plugins/swift.md.
 
+import AppKit
 @_exported import ZNotesPluginABI
 
 public enum ZNotesPluginKit {
@@ -43,6 +44,13 @@ public enum ZNotesPluginKit {
             return ContextBase.from(ctx).event(ev.pointee)
         }
         table.on_command = { ctx, id, doc in ContextBase.from(ctx).command(id, doc) }
+        table.create_widget_view = { ctx, doc, id in
+            ContextBase.from(ctx).widgetView(doc, id).map { Unmanaged.passRetained($0).toOpaque() }
+        }
+        table.will_release_widget_view = { ctx, view in
+            guard let view else { return }
+            ContextBase.from(ctx).willRelease(Unmanaged<NSView>.fromOpaque(view).takeUnretainedValue())
+        }
         // Write at most the host's capacity.
         let cap = min(Int(out.pointee.struct_size), MemoryLayout<ZnPluginApiV1>.size)
         withUnsafeBytes(of: &table) { src in
@@ -83,12 +91,19 @@ public protocol ZNotesPlugin: AnyObject {
     init(host: ZNotesHost) throws
     func onCommand(_ id: String, doc: ZNotesDoc?) throws
     func onEvent(_ event: ZNotesEvent) throws
+    /// The view of a `.custom` widget that came on the screen; `id` is that of its decoration. nil: its place stays empty.
+    /// The view lives while the widget with this id stays in its layer, also from one layer to the next.
+    func makeWidgetView(id: UInt64, doc: ZNotesDoc) -> NSView?
+    /// znotes is about to let a view of `makeWidgetView` go: drop what still refers to it.
+    func willReleaseWidgetView(_ view: NSView)
     /// When the plugin is disabled (manager, uninstall, reportError, unexpected code). Not on quit: see `.appWillTerminate`.
     func deinitialize()
 }
 
 public extension ZNotesPlugin {
     func onEvent(_ event: ZNotesEvent) throws {}
+    func makeWidgetView(id: UInt64, doc: ZNotesDoc) -> NSView? { nil }
+    func willReleaseWidgetView(_ view: NSView) {}
     func deinitialize() {}
 }
 
@@ -98,6 +113,8 @@ class ContextBase {
     func stop() {}
     func event(_ e: ZnEvent) -> ZnStatus { ZnStatus(ZN_OK) }
     func command(_ id: ZnStr, _ doc: ZnDoc) -> ZnStatus { ZnStatus(ZN_ERR_PLUGIN) }
+    func widgetView(_ doc: ZnDoc, _ id: UInt64) -> NSView? { nil }
+    func willRelease(_ view: NSView) {}
 }
 
 final class Context<P: ZNotesPlugin>: ContextBase {
@@ -133,6 +150,13 @@ final class Context<P: ZNotesPlugin>: ContextBase {
         guard let host, let plugin else { return ZnStatus(ZN_ERR_PLUGIN) }
         return Self.status { try plugin.onCommand(string(id), doc: doc == 0 ? nil : ZNotesDoc(host: host, handle: doc)) }
     }
+
+    override func widgetView(_ doc: ZnDoc, _ id: UInt64) -> NSView? {
+        guard let host else { return nil }
+        return plugin?.makeWidgetView(id: id, doc: ZNotesDoc(host: host, handle: doc))
+    }
+
+    override func willRelease(_ view: NSView) { plugin?.willReleaseWidgetView(view) }
 }
 
 // MARK: Strings
@@ -287,8 +311,8 @@ public struct ZNotesHost {
         }
     }
 
-    /// Sets the state of a toolbar item: it replaces the whole state. `selected` is the chosen option of a dropdown
-    /// (znotes does not show it yet).
+    /// Sets the state of a toolbar item: it replaces the whole state. `selected` is the chosen option of a dropdown;
+    /// without one the button has its title.
     public func setToolbarItemState(id: String, on: Bool = false, disabled: Bool = false, selected: UInt16? = nil,
                                     doc: ZNotesDoc? = nil) throws {
         let state = Self.toolbarState(on: on, disabled: disabled, selected: selected)
@@ -376,8 +400,7 @@ public struct ZNotesDoc: Equatable, Hashable {
 
 // MARK: Decorations
 
-/// How a part of the text looks in the editor. znotes does not draw decorations yet:
-/// `ZNotesDoc.setDecorations` throws `.unsupported`.
+/// How a part of the text looks in the editor, see `ZNotesDoc.setDecorations`. The text itself does not change.
 public struct ZNotesDecoration: Equatable {
     /// When what is hidden shows its source.
     public enum Reveal: Equatable {
@@ -389,8 +412,10 @@ public struct ZNotesDecoration: Equatable {
     }
 
     public enum Widget: Equatable {
+        /// A click gives `ZNotesEvent.widget` with the state it would get: 1 checked, 0 not. The plugin changes the text.
         case checkbox(checked: Bool)
         case rule
+        /// A view of the plugin, see `ZNotesPlugin.makeWidgetView`.
         case custom
     }
 
@@ -474,7 +499,6 @@ public enum ZNotesHostCommand: String {
 
 public extension ZNotesDoc {
     /// Puts `decorations` in place of everything `layer` had. A layer made for an older revision is dropped.
-    /// Not implemented by znotes yet: `.unsupported`.
     func setDecorations(_ decorations: [ZNotesDecoration], layer: UInt32, revision: UInt64) throws {
         let raw = decorations.map(\.raw)
         try raw.withUnsafeBufferPointer { p in
@@ -488,7 +512,7 @@ public extension ZNotesDoc {
     }
 
     /// Runs a command of znotes on `target`, or on the current selection (`nil`; `baseRevision` is then not checked).
-    /// Returning means the command is accepted. Not implemented by znotes yet: `.unsupported`.
+    /// Returning means the command is accepted. An older znotes throws `.unsupported`.
     func runHostCommand(_ command: ZNotesHostCommand, baseRevision: UInt64, target: ZNotesRange? = nil) throws {
         guard let run = host.table.run_host_command else { throw ZNotesError.unsupported }
         try withZnStr(command.rawValue) { id in

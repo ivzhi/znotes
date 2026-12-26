@@ -186,6 +186,14 @@ public struct RecentFiles: Sendable {
 
     public mutating func clear() { paths.removeAll() }
 
+    /// Files were renamed or moved: old path → new path. True: something changed.
+    public mutating func follow(_ moved: [String: String]) -> Bool {
+        guard paths.contains(where: { moved[$0] != nil }) else { return false }
+        var seen = Set<String>()
+        paths = paths.map { moved[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        return true
+    }
+
     public static func load(from url: URL = AppPaths.recentFile, limit: Int = 15) -> RecentFiles {
         let paths = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
         return RecentFiles(paths: Array(paths.prefix(limit)), limit: limit)

@@ -7,11 +7,23 @@ extension ZTextView {
 
     /// Runs a list command on every line touched by the selection, the block or the carets (FR-21).
     /// Returns the background task when the command was large enough to need one.
+    ///
+    /// With `target` it works on the lines of that range (plugins): the selection and the scroll position stay.
     @discardableResult
-    func performListCommand(_ command: ListCommand) -> Task<Void, Never>? {
-        guard isEditable, !hasMarkedText() else { NSSound.beep(); return nil }
-        let block = self.block
-        let ranges = allSelectionRanges
+    func performListCommand(_ command: ListCommand, target: NSRange? = nil) -> Task<Void, Never>? {
+        if target != nil { finishComposition() }
+        guard isEditable, !hasMarkedText() else {
+            if target == nil { NSSound.beep() }
+            return nil
+        }
+        // One check box, however long its line is: never in the background.
+        if let target, command == .toggleDone, target.length > 0,
+           let box = ListEditing(text: text, lines: lineIndex).checkbox(at: target.location), box.contains(target) {
+            toggle(box)
+            return nil
+        }
+        let block = target == nil ? self.block : nil
+        let ranges = target.map { [$0] } ?? allSelectionRanges
         let targets: [Int]
         if let block {
             targets = Array(block.lines.clamped(to: 0...(lineIndex.lineCount - 1)))
@@ -32,7 +44,8 @@ extension ZTextView {
         guard length > Self.listBackgroundThreshold else {
             // Only a cancelled task throws, and this is the main thread.
             if let change = try? editing.apply(command, targets: targets) {
-                finishListCommand(change, block: block, ranges: ranges, actionName: name)
+                if target == nil { finishListCommand(change, block: block, ranges: ranges, actionName: name) }
+                else if let edit = change.edit { replace(edit, actionName: name, moved: change.map) }
             }
             return nil
         }
@@ -46,7 +59,8 @@ extension ZTextView {
             },
             failure: { $0.localizedDescription },
             completion: { view, change in
-                view.finishListCommand(change, block: block, ranges: ranges, actionName: name)
+                if target == nil { view.finishListCommand(change, block: block, ranges: ranges, actionName: name) }
+                else if let edit = change.edit { view.replace(edit, actionName: name, moved: change.map) }
             })
     }
 
@@ -97,7 +111,29 @@ extension ZTextView {
     /// caret, the selection and the scroll position stay (FR-32). Dragging from the box selects as anywhere else.
     /// Returns when the button is released or the drag begins; true when the event is used up.
     func trackCheckbox(from event: NSEvent, at point: NSPoint) -> Bool {
-        guard let window, let box = checkbox(at: point) else { return false }
+        guard let box = checkbox(at: point) else { return false }
+        guard isClick(event, at: point) else { return false }
+        // The text may have changed while the button was down.
+        guard let list = listRules, list.checkbox(at: box.location) == box else { return true }
+        window?.makeFirstResponder(self)
+        toggle(box)
+        return true
+    }
+
+    /// A check box drawn in place of the text: the plugin that put it there hears of the click and changes the text itself.
+    func trackWidget(from event: NSEvent, at point: NSPoint) -> Bool {
+        guard let widget = decorations?.widget(at: point), widget.kind == .checkbox else { return false }
+        guard isClick(event, at: point) else { return false }
+        // The layer may have changed while the button was down.
+        guard let now = decorations?.widget(at: point), now.id == widget.id else { return true }
+        window?.makeFirstResponder(self)
+        decorations?.used(now)
+        return true
+    }
+
+    /// Waits until the button is released, or until the pointer moves away: then it is a drag.
+    private func isClick(_ event: NSEvent, at point: NSPoint) -> Bool {
+        guard let window else { return false }
         while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp { break }
             let moved = convert(next.locationInWindow, from: nil)
@@ -107,13 +143,13 @@ extension ZTextView {
                 return false
             }
         }
-        // The text may have changed while the button was down.
-        guard let list = listRules, list.checkbox(at: box.location) == box else { return true }
-        window.makeFirstResponder(self)
+        return true
+    }
+
+    private func toggle(_ box: NSRange) {
         let mark = NSRange(location: box.location + 1, length: 1)
         replaceInPlace(TextEdit(mark, text.character(at: mark.location) == 0x20 ? "x" : " "),
                        actionName: Self.listActionName(.toggleDone))
-        return true
     }
 
     private static func listActionName(_ command: ListCommand) -> String {

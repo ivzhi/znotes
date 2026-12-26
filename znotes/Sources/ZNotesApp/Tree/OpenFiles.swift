@@ -36,6 +36,9 @@ final class OpenFiles {
         publish()
     }
 
+    /// The file of a tab has another path. Its real one is found at once: the tree must not show the file as closed for a moment.
+    func moved(to path: String) { realPaths[path] = Self.realPath(path) }
+
     /// A deleted file has no real path; the folder it was in has.
     static func realPath(_ path: String) -> String {
         FilePath.real(path) ?? FilePath.real(FilePath.parent(path)).map { FilePath.join($0, FilePath.name(path)) } ?? path

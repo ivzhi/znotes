@@ -273,11 +273,15 @@ extension PluginRuntime {
                 return ZnStatus(ZN_OK)
             }
         }
-        // Decorations: not implemented yet.
-        h.set_decorations = { self_, _, _, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
-        h.clear_decorations = { self_, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
-        // Commands of znotes: not implemented yet.
-        h.run_host_command = { self_, _, _, _, _ in onMain(self_) { _, _ in ZnStatus(ZN_ERR_UNSUPPORTED) } }
+        h.set_decorations = { self_, d, rev, layer, decorations in
+            withDoc(self_, d) { inst, rt, doc in rt.setDecorations(inst, doc, rev: rev, layer: layer, decorations) }
+        }
+        h.clear_decorations = { self_, d, layer in
+            withDoc(self_, d, load: false) { inst, rt, doc in rt.clearDecorations(inst, doc, layer: layer) }
+        }
+        h.run_host_command = { self_, d, baseRev, id, target in
+            withDoc(self_, d) { inst, rt, doc in rt.runHostCommand(inst, doc, baseRev: baseRev, id: id, target: target) }
+        }
 
         h.setting_bool = { self_, key, out in
             setting(self_, key, .bool) { v in
@@ -321,7 +325,7 @@ extension PluginRuntime {
         return t
     }()
 
-    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings"]
+    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings", "decorations", "host.commands"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in

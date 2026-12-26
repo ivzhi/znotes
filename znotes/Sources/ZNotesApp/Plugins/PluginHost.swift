@@ -54,6 +54,14 @@ extension Document: PluginDocument {
         let height = editor.scrollView.contentView.bounds.height
         editor.scrollRow(at: offset) { center ? $0.midY - height / 2 : $0.minY }
     }
+
+    func pluginRunListCommand(_ command: ListCommand, target: NSRange?) {
+        let editor = makeEditorIfNeeded(settings: PluginHost.shared?.app.effectiveSettings ?? AppSettings())
+        // The editor of a tab that was never shown does not have its selection yet.
+        editor.textView.performListCommand(command, target: target ?? (wasShown ? nil : selection))
+    }
+
+    func pluginSave(done: @escaping (Bool) -> Void) -> Bool { Self.saver?(self, done) ?? false }
 }
 
 /// Where TextKit would draw a row of the text now; `DrawnRow` is what is on the screen.
@@ -116,6 +124,17 @@ final class PluginHost: PluginHostUI {
         Document.diskLoader = { [unowned app] doc in
             app.loadFromDisk(doc, in: app.windowControllers.first { $0.documents.contains { $0 === doc } })
         }
+        Document.saver = { [unowned app] doc, done in
+            func window() -> MainWindowController? { app.windowControllers.first { $0.documents.contains { $0 === doc } } }
+            guard window() != nil else { return false }
+            // Later: saving can ask questions, and the plugin is in the middle of a call.
+            DispatchQueue.main.async {
+                guard let wc = window() else { done(false); return }
+                app.save(doc, in: wc, completion: done)
+            }
+            return true
+        }
+        Document.widgetHost = runtime
         Self.shared = self
     }
 

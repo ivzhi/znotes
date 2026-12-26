@@ -68,7 +68,7 @@ final class TextCommandRunner {
         guard let document, let view = document.editor?.textView else { return Task {} }
         cancel()
         let invocation = generation
-        let version = document.contentVersion
+        let revision = document.revision
         let snapshot = view.string
         let worker = Task.detached(priority: .userInitiated) { try work(snapshot) }
         cancelWorker = { worker.cancel() }
@@ -82,7 +82,7 @@ final class TextCommandRunner {
             guard invocation == generation else { return }
             cancelWorker = nil
             progress?.removeFromSuperview()
-            guard isCurrent(version), let view else { return }
+            guard isCurrent(revision), let view else { return }
             switch result {
             case .success(let value): completion(view, value)
             case .failure(let error): showMessage(failure(error))
@@ -97,9 +97,11 @@ final class TextCommandRunner {
         progress?.removeFromSuperview()
     }
 
-    private func isCurrent(_ version: Int) -> Bool {
+    /// Not `contentVersion`: unfinished input (a dead key, an input method) changes the text without it, also when it is
+    /// cancelled. While it goes on, nothing is applied: that would end it, and its end may move line breaks.
+    private func isCurrent(_ revision: UInt64) -> Bool {
         guard let document else { return false }
-        guard document.contentVersion == version else {
+        guard document.revision == revision, document.editor?.textView.hasMarkedText() != true else {
             showMessage(L("Текст изменился. Результат не применён.", "Text changed. Result discarded."))
             return false
         }

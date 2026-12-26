@@ -8,6 +8,8 @@
 #   make measure   launch time and memory of the release app (median of several runs)
 #   make bench-typing  typing latency in a generated 50 MB file (release app)
 #                      (scripts/bench-typing.sh --lists: Enter in long numbered lists)
+#   make measure-typing  typing in a 5 000-line .md with a plugin that decorates it: from a key to the drawing with the
+#                  decorations of that key (release app and the Rust example)
 #   make bench-actions  speed of the everyday actions of the editor next to their goals (release app)
 #   make markdown  built-in Markdown plugin: fmt, clippy, tests, licenses, build (scripts/markdown.sh)
 #   make bench-markdown  typing and preview latency of the Markdown split (release app)
@@ -24,7 +26,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test l10n l10n-check app run measure bench-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check ci clean
+.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check ci clean
 
 build:
 	@$(ENV) swift build --arch $$ARCH
@@ -55,6 +57,9 @@ measure: app
 
 bench-typing: app
 	@scripts/bench-typing.sh
+
+measure-typing: app example-plugin
+	@scripts/measure-typing.py
 
 bench-actions: app
 	@scripts/bench-actions.py

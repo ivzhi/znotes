@@ -1,0 +1,138 @@
+import Foundation
+import ZNotesPluginABI
+
+/// The view of a CUSTOM widget (an NSView), made by the plugin and owned by the host.
+public final class PluginWidgetView {
+    /// nil once it is released.
+    public fileprivate(set) var view: AnyObject?
+    fileprivate let owner: PluginInstance
+
+    fileprivate init(_ view: AnyObject, owner: PluginInstance) {
+        self.view = view
+        self.owner = owner
+    }
+}
+
+/// Decorations: `set_decorations`, `clear_decorations`, the views of CUSTOM widgets and WIDGET events. The document keeps
+/// and draws them.
+extension PluginRuntime {
+    // MARK: Host functions
+
+    func setDecorations(_ inst: PluginInstance, _ doc: PluginDocument, rev: UInt64, layer: UInt32, _ array: ZnArray) -> ZnStatus {
+        // Nothing would ever remove the layer of a plugin that is not attached.
+        guard isTold(inst, doc), !inst.stopping else { return ZnStatus(ZN_ERR_STALE) }
+        let minElem = MemoryLayout<ZnDecoration>.offset(of: \ZnDecoration.bar_token)! + MemoryLayout<UInt32>.size
+        guard let raw = readArray(array, minElem: minElem, as: ZnDecoration.self) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+        guard rev == doc.pluginRevision else { return ZnStatus(ZN_ERR_STALE_REV) }
+        let text = doc.pluginText
+        var decorations: [Decoration] = []
+        decorations.reserveCapacity(raw.count)
+        for d in raw {
+            let decoration = Decoration(d)
+            // Of a newer version of the ABI: nothing is known about its other fields.
+            guard decoration.isKnown else { continue }
+            guard Self.validRange(decoration.range, in: text) else { return ZnStatus(ZN_ERR_OUT_OF_RANGE) }
+            if case .inside(let r) = decoration.reveal, !Self.validRange(r, in: text) { return ZnStatus(ZN_ERR_OUT_OF_RANGE) }
+            decorations.append(decoration)
+        }
+        do {
+            try doc.pluginSetDecorations(decorations, layer: .init(plugin: inst.id, layer: layer), revision: rev)
+        } catch {
+            return ZnStatus(error as? DecorationStore.Refusal == .outOfRange ? ZN_ERR_OUT_OF_RANGE : ZN_ERR_STALE_REV)
+        }
+        return ZnStatus(ZN_OK)
+    }
+
+    func clearDecorations(_ inst: PluginInstance, _ doc: PluginDocument, layer: UInt32) -> ZnStatus {
+        doc.pluginClearDecorations(.init(plugin: inst.id, layer: layer))
+        return ZnStatus(ZN_OK)
+    }
+
+    /// The plugin is being disabled, or detached from one document.
+    func removeDecorations(of inst: PluginInstance, in doc: PluginDocument? = nil) {
+        for d in doc.map({ [$0] }) ?? knownDocuments { d.pluginRemoveDecorations(of: inst.id) }
+    }
+
+    // MARK: From the app
+
+    /// Asks the plugin for the view of a CUSTOM widget. `done` gets nil when there is none. A plugin is never called
+    /// inside another call, so the answer may come later, when the widget is gone: release the view then.
+    public func makeWidgetView(_ id: DecorationStore.WidgetID, in doc: PluginDocument, done: @escaping (PluginWidgetView?) -> Void) {
+        enqueue { [weak self, weak doc] in
+            guard let self, let doc, let inst = self.instances[id.layer.plugin], inst.alive, !inst.stopping, self.isTold(inst, doc),
+                  let create = inst.api.create_widget_view else { done(nil); return }
+            let h = self.handle(for: doc)
+            var made: UnsafeMutableRawPointer?
+            self.callPlugin(inst, checkResult: false) {
+                made = create(inst.api.ctx, h, id.id)
+                return ZnStatus(ZN_OK)
+            }
+            done(made.map { PluginWidgetView(Unmanaged<AnyObject>.fromOpaque($0).takeRetainedValue(), owner: inst) })
+        }
+    }
+
+    /// The widget is gone: tells the plugin, takes the view off the screen with `remove` and lets it go.
+    public func releaseWidgetView(_ widget: PluginWidgetView, remove: @escaping (AnyObject) -> Void) {
+        enqueue { [weak self] in
+            guard let view = widget.view else { return }
+            let inst = widget.owner
+            // After `deinit` the plugin has nothing left to be told with.
+            if inst.alive, let self, let willRelease = inst.api.will_release_widget_view {
+                self.callPlugin(inst, checkResult: false) {
+                    willRelease(inst.api.ctx, Unmanaged.passUnretained(view).toOpaque())
+                    return ZnStatus(ZN_OK)
+                }
+            }
+            // The view may be of a class of the plugin: its code runs here.
+            CrashGuard.plugin(inst.slot) {
+                remove(view)
+                widget.view = nil
+            }
+        }
+    }
+
+    /// The user acted on a widget the host draws. CHECKBOX: `action` is the state it would get, 1 or 0.
+    public func widgetUsed(_ id: DecorationStore.WidgetID, in doc: PluginDocument, action: Double) {
+        guard let inst = instances[id.layer.plugin], inst.alive, isTold(inst, doc) else { return }
+        send(ZN_EV_WIDGET, doc: doc, to: [inst], { $0.deco_id = id.id; $0.value = action })
+    }
+}
+
+public extension Decoration {
+    struct Styles: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let bold = Styles(rawValue: UInt32(ZN_STYLE_BOLD)), italic = Styles(rawValue: UInt32(ZN_STYLE_ITALIC))
+        /// The monospaced font of the settings.
+        public static let mono = Styles(rawValue: UInt32(ZN_STYLE_MONO))
+        public static let strike = Styles(rawValue: UInt32(ZN_STYLE_STRIKE)), underline = Styles(rawValue: UInt32(ZN_STYLE_UNDERLINE))
+    }
+
+    var styles: Styles { Styles(rawValue: styleFlags) }
+
+    var isChecked: Bool { widgetFlags & UInt32(ZN_WIDGET_CHECKED) != 0 }
+
+    /// `ZN_COLOR_*`, without "none".
+    enum Color: UInt32, Sendable {
+        case text = 1, secondary, accent, link, codeBackground, quoteBar, highlight, warning, error
+    }
+}
+
+extension Decoration {
+    init(_ d: ZnDecoration) {
+        func range(_ r: ZnRange) -> NSRange { NSRange(location: Int(r.start), length: Int(r.len)) }
+        func points(_ v: Float) -> Float { v.isFinite && v > 0 ? min(v, 10_000) : 0 }
+        let reveal: Reveal = d.reveal_range.len > 0 ? .inside(range(d.reveal_range))
+            : d.flags & UInt32(ZN_DECO_REVEAL_ON_CARET_LINE) != 0 ? .onItsLines : .never
+        self.init(id: d.deco_id, Kind(rawValue: d.kind), range(d.range), reveal: reveal)
+        styleFlags = d.style_flags
+        fontScale = d.font_scale.isFinite && d.font_scale > 0 ? min(max(d.font_scale, 0.1), 10) : 0
+        foreground = d.fg_token
+        background = d.bg_token
+        bar = d.bar_token
+        widgetKind = WidgetKind(rawValue: d.widget_kind)
+        widgetFlags = d.widget_flags
+        widgetWidth = points(d.widget_width)
+        widgetHeight = points(d.widget_height)
+    }
+}

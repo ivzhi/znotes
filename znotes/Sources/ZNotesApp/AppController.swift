@@ -25,13 +25,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var fontSizeOverride: Double?
     /// Font size the plugins know about.
     private lazy var lastFontSize = effectiveSettings.fontSize
-    private var recent = RecentFiles()
+    private(set) var recent = RecentFiles()
     private(set) var windowControllers: [MainWindowController] = []
     private var closed = ClosedItems()
     private var watchers: [UUID: FileWatcher] = [:]
     private var pendingOpenURLs: [URL] = []
     private var didRestore = false
     private var promptingDocs = Set<UUID>()
+    /// Tabs whose question about saving is open.
+    private var savingDocs = Set<UUID>()
     /// Files that vanished a moment ago: one message for all of them.
     private var vanishedFiles: [MissingFile] = []
     private var vanishedFilesTimer: DispatchWorkItem?
@@ -47,8 +49,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var externalTerminalHostOverride: ExternalTerminalHost?
 
     // Session journal
-    private let store = SessionStore(directory: AppPaths.sessionDirectory, preservesLineEndings: true)
-    private let sessionQueue = DispatchQueue(label: "znotes.session", qos: .utility)
+    let store = SessionStore(directory: AppPaths.sessionDirectory, preservesLineEndings: true)
+    let sessionQueue = DispatchQueue(label: "znotes.session", qos: .utility)
     private var sessionTimer: Timer?
     private var writtenVersions: [UUID: Int] = [:]
     private var sessionSuspended = false
@@ -114,10 +116,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     private var sigtermSource: DispatchSourceSignal?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        TestHooks.redirectPasteboard()
+    /// From here on the session is written.
+    func startSession() {
         restoreSession()
         didRestore = true
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        TestHooks.redirectPasteboard()
+        startSession()
         // SIGTERM (logout, shutdown, `kill`) would end the process without AppKit's terminate path.
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -588,10 +595,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let folderIsGone = !saveAs && Self.folderIsGone(doc)
         if saveAs || doc.fileURL == nil || folderIsGone {
             let name = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
-            let folder = folderIsGone ? nil : doc.fileURL?.deletingLastPathComponent()
+            let folder = folderIsGone ? nil : doc.fileURL.map { $0.deletingLastPathComponent() } ?? wc.treeFolderForSaving
             let message = folderIsGone ? L("Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
                                            "The folder of this file is gone. Choose where to save the file.") : nil
+            savingDocs.insert(doc.id)
             chooseSavePlace(name, folder, message, window) { [weak self] url in
+                self?.savingDocs.remove(doc.id)
                 guard let url, let self else { completion?(false); return }
                 let saved = self.write(doc, to: url, in: wc)
                 completion?(saved)
@@ -611,7 +620,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             alert.informativeText = L("Перезаписать его вашей версией?", "Overwrite it with your version?")
             alert.addButton(withTitle: L("Перезаписать", "Overwrite"))
             alert.addButton(withTitle: L("Отмена", "Cancel"))
+            savingDocs.insert(doc.id)
             Alerts.presentSheet(id: "overwrite", alert, for: window) { [weak self] response in
+                self?.savingDocs.remove(doc.id)
                 guard response == .alertFirstButtonReturn, let self else { completion?(false); return }
                 // The tab may have got another path while the question was open. The answer was about one version of one
                 // file: whatever else is at the new path is asked about again.
@@ -842,6 +853,61 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         for wc in windowControllers { wc.noticeBar.missing.removeAll { $0.id == doc.id } }
     }
 
+    // MARK: Renamed files
+
+    private(set) lazy var relocator = FileRelocator(app: self)
+
+    /// The user has not answered a question about the file of this tab: the answer is about the file at its old path.
+    func isAsking(about doc: Document) -> Bool {
+        if promptingDocs.contains(doc.id) || savingDocs.contains(doc.id) { return true }
+        guard let wc = windowControllers.first(where: { $0.index(of: doc) != nil }) else { return false }
+        return wc.isAskingToClose || wc.window?.attachedSheet != nil
+    }
+
+    /// Everything znotes remembers that leads through the file or folder about to be renamed.
+    func followers(of entry: RenamedEntry) -> [Follower] {
+        let docs = Set((allDocuments + closed.documents).filter { $0.follows(entry) }.compactMap { $0.fileURL?.path })
+        let trees = windowControllers.flatMap { $0.treeSessionState().expanded } + closed.windows.flatMap { $0.sessionState.tree?.expanded ?? [] }
+        let folders = windowControllers.compactMap { $0.folderTree?.currentFolder } // not only expanded ones
+        let lists = Set(recent.paths + favorites.paths + trees + folders).subtracting(docs)
+        return docs.compactMap { Follower($0, entry) } + lists.compactMap { Follower.ofPathWithName($0, entry) }
+    }
+
+    /// The entry has its new name on the disk. Tabs, open and closed, the lists and the trees go with it in one step: no
+    /// check of the disk, save or session comes in between. `paths`: old path → new path.
+    func follow(_ entry: RenamedEntry, _ paths: [String: String]) {
+        for doc in allDocuments + closed.documents where doc.follows(entry) {
+            guard let new = doc.fileURL.flatMap({ paths[$0.path] }) else { continue }
+            openFiles.moved(to: URL(fileURLWithPath: new).standardizedFileURL.path)
+            doc.fileURL = URL(fileURLWithPath: new)
+            guard let wc = windowControllers.first(where: { $0.index(of: doc) != nil }) else { continue }
+            watch(doc) // the old watcher goes with the check it may have put off
+            wc.refreshTabs()
+            wc.refreshTitle()
+            wc.scheduleStatusUpdate()
+        }
+        followInLists(paths)
+        closed.windows.forEach { $0.follow(paths) }
+        for wc in windowControllers {
+            wc.pendingTreeState.follow(paths)
+            wc.folderTree?.renamed(entry.from, to: entry.to, paths: paths)
+        }
+        markSessionChanged()
+    }
+
+    private func followInLists(_ paths: [String: String]) {
+        if recent.follow(paths) { recent.save() }
+        changeFavorites { $0.follow(paths) }
+    }
+
+    /// The renaming whose new paths the session on the disk may not have yet.
+    var unwrittenMove: UUID?
+
+    /// False: before the launch is over, and in tests of single windows.
+    var writesSession: Bool { didRestore }
+    /// znotes is quitting: the last session is written.
+    var isSessionClosed: Bool { sessionSuspended }
+
     // MARK: Session journal
 
     func markSessionChanged() {
@@ -876,9 +942,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
         writtenVersions = writtenVersions.filter { live.contains($0.key) }
         let snapshot = SessionSnapshot(state: state, changedContents: changed, liveContentIDs: live)
+        let move = unwrittenMove, journal = relocator.journal
         let work = { [store] in
             do {
+                if let move { journal.syncRenaming(move) }
                 try store.write(snapshot)
+                if let move {
+                    TestHooks.reached("session")
+                    journal.finish(move)
+                }
             } catch {
                 NSLog("znotes: session write failed: \(error.localizedDescription)")
                 DispatchQueue.main.async { [weak self] in
@@ -894,7 +966,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func orderedWindowControllers() -> [MainWindowController] { windowControllers }
 
     private func restoreSession() {
-        let loaded = store.load()
+        var loaded = store.load()
+        // znotes was killed before the session got the new path of a renamed file.
+        if let move = relocator.journal.recover() {
+            loaded.state.follow(move.paths)
+            followInLists(move.paths)
+            unwrittenMove = move.id
+        }
         for ws in loaded.state.windows {
             let docs = ws.tabs.compactMap { restoreDocument($0, content: loaded.contents[$0.id]) }
             guard !docs.isEmpty else { continue }
@@ -925,7 +1003,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let active = windowControllers.indices.contains(activeIndex) ? windowControllers[activeIndex] : windowControllers.last
         active?.window?.makeKeyAndOrderFront(nil)
         for doc in allDocuments where doc.fileURL != nil { watch(doc) }
-        if !loaded.orphans.isEmpty || loaded.recoveredFromCorruption { DispatchQueue.main.async { self.markSessionChanged() } }
+        if !loaded.orphans.isEmpty || loaded.recoveredFromCorruption || unwrittenMove != nil { DispatchQueue.main.async { self.markSessionChanged() } }
     }
 
     private func restoreDocument(_ ts: TabState, content: String?) -> Document? {
