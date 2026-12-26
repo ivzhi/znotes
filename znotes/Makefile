@@ -36,6 +36,8 @@ test: l10n-check build
 	@python3 -B scripts/test_command.py --quiet
 	@python3 -B scripts/test_retry_tests.py --quiet
 	@python3 -B scripts/test_bench_actions.py --quiet
+	@python3 -B scripts/test_clean_test_temp.py --quiet
+	@python3 -B scripts/clean_test_temp.py
 	@$(ENV) swift test --arch $$ARCH
 
 l10n:

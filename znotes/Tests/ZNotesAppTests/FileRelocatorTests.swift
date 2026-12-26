@@ -16,6 +16,7 @@ final class FileRelocatorTests: XCTestCase {
     override func setUpWithError() throws {
         _ = NSApplication.shared
         support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-move-\(UUID().uuidString.prefix(8))")
+        removeAtExit(support)
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         root = files.standardizedFileURL.path

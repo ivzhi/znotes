@@ -11,6 +11,7 @@ final class PluginDecorationTests: DecorationTestCase {
     nonisolated(unsafe) private static var keepAlive: [Any] = []
     private static let library: URL = {
         let lib = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-decofixture-\(UUID().uuidString).dylib")
+        removeAtExit(lib)
         let pkg = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")

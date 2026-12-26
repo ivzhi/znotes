@@ -15,6 +15,9 @@ python3 -B scripts/test_command.py --quiet
 python3 -B scripts/test_retry_tests.py --quiet
 # The table of make bench-actions (a stub of the app).
 python3 -B scripts/test_bench_actions.py --quiet
+# What killed runs of the tests left in the temporary folder.
+python3 -B scripts/test_clean_test_temp.py --quiet
+python3 -B scripts/clean_test_temp.py
 # Everything is built first, at the same time: Rust (the E2E tests install the example plugin), the tests, the release app.
 # The release build has its own folder: SwiftPM allows one build at a time in a folder.
 RELEASE_BUILD=.build/ci-release

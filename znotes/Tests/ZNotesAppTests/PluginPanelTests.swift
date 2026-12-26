@@ -11,6 +11,7 @@ final class PluginPanelTests: XCTestCase {
     private static let library: URL = {
         let pkg = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let lib = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-panel-fixture-\(UUID().uuidString).dylib")
+        removeAtExit(lib)
         let cc = Process()
         cc.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         cc.arguments = ["clang", "-dynamiclib", "-O1", "-DFIX_PANELS",
