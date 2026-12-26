@@ -24,8 +24,11 @@ make bench-markdown  # набор и обновление рендера на 5 
 make install   # /Applications/znotes.app и команда znotes в /usr/local/bin (APPDIR=… BINDIR=… меняют пути)
 make sdk-test  # Rust SDK плагинов: биндинги, fmt, clippy, тесты, пример и шаблон
 make example-plugin  # собрать пример плагина в sdk/rust/examples/uppercase/dist/uppercase/
+make quick     # быстрая проверка: отладочная сборка и тесты без окон
 make ci        # то же, что запускает CI
 ```
+
+`make quick` собирает код вместе со всеми тестами и запускает те, что не открывают окон: все, кроме `ZNotesAppTests` и `ZNotesE2ETests`. Rust не нужен. На GitHub то же самое делает workflow `znotes-quick` при каждом push в ветку `agent/**`, ещё до PR: ошибки компилятора CI видны через несколько минут. Полную проверку (`make ci`) он не заменяет.
 
 В `make ci` каждый упавший тест повторяется один раз отдельно (`scripts/retry_tests.py`). Прошедшие со второго раза названы в конце вывода и в сводке прогона GitHub; на каждый нужна задача. Сбой сборки, падение процесса тестов и его ненулевой код без упавших тестов не повторяются.
 
