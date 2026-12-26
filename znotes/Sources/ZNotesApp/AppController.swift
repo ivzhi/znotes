@@ -839,7 +839,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// The file is back as it was: the tab belongs to it again. Another file at its place is left alone: ⌘S asks about it.
     private func relinkReturnedFile(_ doc: Document) {
-        guard let known = doc.vanished?.version, let url = doc.fileURL,
+        guard let known = doc.vanished, let url = doc.fileURL,
               let current = FileFingerprint.of(url), current.sameVersion(as: known) else { return }
         doc.fileReturned()
         watch(doc)

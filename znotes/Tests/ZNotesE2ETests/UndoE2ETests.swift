@@ -61,6 +61,23 @@ final class UndoE2ETests: XCTestCase {
         }
     }
 
+    func testUndoneTabIsSavedAlsoAfterRestart() throws {
+        try run(try openAndEdit() + [written, undo, dump("undone")])
+        XCTAssertFalse(try tab("undone").dirty)
+        try Data("changed later".utf8).write(to: URL(fileURLWithPath: path("a.txt")))
+        try run([["op": "wait", "ms": 300], dump("next")])
+        XCTAssertEqual(try tab("next").text, "changed later")
+        XCTAssertFalse(try tab("next").dirty)
+    }
+
+    /// After a restart nobody knows what the file had when the edits began.
+    func testRestoredEditsStayUnsavedWhenTheTextIsTypedBack() throws {
+        try run(try openAndEdit() + [written])
+        try run([["op": "select", "range": [0, 5]], ["op": "command", "name": "deleteBackward:"], dump("back")])
+        XCTAssertEqual(try tab("back").text, "on disk")
+        XCTAssertTrue(try tab("back").dirty)
+    }
+
     // MARK: Helpers
 
     private func openAndEdit() throws -> [[String: Any]] {
