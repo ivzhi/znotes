@@ -1236,6 +1236,11 @@
         },
         "text": ""
       },
+      "Move": {
+        "ru": "Перенести",
+        "en": "Move",
+        "text": ""
+      },
       "Move Line": {
         "ru": "Переместить строку",
         "en": "Move Line",
@@ -1254,6 +1259,34 @@
       "Move to Find": {
         "ru": "Перенести в поиск",
         "en": "Move to Find",
+        "text": ""
+      },
+      "Move {0} files to “{1}”?": {
+        "ru": {
+          "one": "Перенести {0} файл в папку «{1}»?",
+          "few": "Перенести {0} файла в папку «{1}»?",
+          "many": "Перенести {0} файлов в папку «{1}»?"
+        },
+        "en": {
+          "one": "Move {0} file to “{1}”?",
+          "other": "Move {0} files to “{1}”?"
+        },
+        "values": {
+          "{0}": "how many files are being moved",
+          "{1}": "name of the folder"
+        },
+        "forms": {
+          "one": "",
+          "other": ""
+        }
+      },
+      "Move “{0}” to “{1}”?": {
+        "ru": "Перенести «{0}» в папку «{1}»?",
+        "en": "Move “{0}” to “{1}”?",
+        "values": {
+          "{0}": "name of the file",
+          "{1}": "name of the folder"
+        },
         "text": ""
       },
       "Moving Files": {

@@ -48,7 +48,8 @@ final class FileRelocator {
             done(reason)
             guard let self else { return }
             self.isBusy = false
-            if !self.waiting.isEmpty { self.waiting.removeFirst()() }
+            // One that is refused at once starts nothing: then the next one.
+            while !self.isBusy, !self.waiting.isEmpty { self.waiting.removeFirst()() }
         }
         let record = MoveRecord(entry, followers: app.followers(of: entry))
         app.sessionQueue.async { [journal, weak self] in

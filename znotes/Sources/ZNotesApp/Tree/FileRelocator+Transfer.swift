@@ -254,7 +254,8 @@ extension FileRelocator {
     private func end(_ then: () -> Void) {
         (isBusy, isCopying) = (false, false)
         then()
-        if !isBusy, !waiting.isEmpty { waiting.removeFirst()() }
+        // One that is refused at once starts nothing: then the next one.
+        while !isBusy, !waiting.isEmpty { waiting.removeFirst()() }
     }
 
     // MARK: Obstacles

@@ -930,11 +930,40 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// "Paste" of a tree works or does not work now.
     private func refreshToolbars() { windowControllers.forEach { $0.editorToolbar.setNeedsRefresh() } }
 
+    /// The window that asks whether to move the dropped files.
+    private weak var askingToMove: MainWindowController? { didSet { refreshToolbars() } }
+    /// Neither while files are on their way, nor while the question about a drop is open. A closed window asks nothing.
+    var canStartTransfer: Bool { transfer == nil && !windowControllers.contains { $0 === askingToMove } }
+
     func paste(into folder: String, from wc: MainWindowController) {
-        guard transfer == nil, !fileClipboard.paths.isEmpty else { return }
+        guard canStartTransfer, !fileClipboard.paths.isEmpty else { return }
         let files = fileClipboard
         if files.isCut { fileClipboard = FileClipboard() }
-        let transfer = FileTransfer(app: self, files: files.paths, to: folder, isCopy: !files.isCut, in: wc)
+        startTransfer(files.paths, to: folder, isCopy: !files.isCut, from: wc)
+    }
+
+    /// Files dropped on a folder of a tree: one question for all of them, then the same as "Cut" and "Paste".
+    func move(_ files: [String], into folder: String, from wc: MainWindowController) {
+        let files = files.filter { !FileCopy.isSameFolder(FilePath.parent($0), folder) }
+        guard canStartTransfer, !files.isEmpty else { return }
+        askingToMove = wc
+        DispatchQueue.main.async { [weak self, weak wc] in // the drag ends first
+            guard let self, let window = wc?.window else { return }
+            // ↩ and Esc are for the question, also when the files come from another window.
+            window.makeKeyAndOrderFront(nil)
+            Alerts.presentSheet(id: "moveFiles", MoveQuestion.alert(files, to: folder), for: window) { [weak self, weak wc] response in
+                guard response == .alertFirstButtonReturn else { self?.askingToMove = nil; return }
+                FileTransfer.afterSheet(of: wc) {
+                    guard let self, let wc else { return }
+                    self.askingToMove = nil
+                    if self.transfer == nil { self.startTransfer(files, to: folder, isCopy: false, from: wc) }
+                }
+            }
+        }
+    }
+
+    private func startTransfer(_ files: [String], to folder: String, isCopy: Bool, from wc: MainWindowController) {
+        let transfer = FileTransfer(app: self, files: files, to: folder, isCopy: isCopy, in: wc)
         self.transfer = transfer
         transfer.start { [weak self] in self?.transfer = nil }
     }

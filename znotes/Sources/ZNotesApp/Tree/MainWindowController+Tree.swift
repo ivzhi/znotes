@@ -161,8 +161,10 @@ extension MainWindowController {
             self?.noticeBar.message = L("Не удалось переименовать «\(name)». \(reason)", "Cannot rename “\(name)”. \(reason)")
         }
         tree.onCopyFiles = { [weak self] in self?.app.fileClipboard = FileClipboard(paths: $0, isCut: $1) }
-        tree.canPaste = { [weak self] in self.map { $0.app.transfer == nil && !$0.app.fileClipboard.paths.isEmpty } ?? false }
+        tree.canPaste = { [weak self] in self.map { $0.app.canStartTransfer && !$0.app.fileClipboard.paths.isEmpty } ?? false }
         tree.onPaste = { [weak self] in if let self { self.app.paste(into: $0, from: self) } }
+        tree.canDrop = { [weak self] in self.map { $0.app.canStartTransfer && $0.window?.attachedSheet == nil } ?? false }
+        tree.onDrop = { [weak self] files, folder in if let self { self.app.move(files, into: folder, from: self) } }
         tree.setCut(app.fileClipboard.cut)
         tree.onSort = { [weak self] in self?.app.setTreeSort($0) }
         tree.onToggleColumn = { [weak self] in self?.app.toggleTreeColumn($0) }

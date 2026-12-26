@@ -136,6 +136,14 @@
     "Matches: {0}": [
       "how many"
     ],
+    "Move {0} files to “{1}”?": [
+      "how many files are being moved",
+      "name of the folder"
+    ],
+    "Move “{0}” to “{1}”?": [
+      "name of the file",
+      "name of the folder"
+    ],
     "More files: {0}": [
       "how many files are not listed"
     ],

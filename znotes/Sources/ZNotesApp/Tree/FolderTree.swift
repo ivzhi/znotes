@@ -67,6 +67,12 @@ final class FolderTree: NSObject {
     var canPaste: (() -> Bool)?
     /// The files go to this folder.
     var onPaste: ((String) -> Void)?
+    /// May files be moved now?
+    var canDrop: (() -> Bool)?
+    /// Files of a tree are dropped on a folder of this one.
+    var onDrop: (([String], String) -> Void)?
+    /// The drag over the tree now, and its files. Nil: it has something that cannot be moved.
+    private var dragged: (number: Int, files: [String]?)?
     /// Paths of the files that were cut and not pasted yet.
     private var cut = Set<String>()
     /// The old name and the reason, when the field is not there any more to show it.
@@ -107,7 +113,9 @@ final class FolderTree: NSObject {
         outline.doubleAction = #selector(doubleClicked(_:))
         outline.action = #selector(clicked(_:))
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
-        outline.setDraggingSourceOperationMask(.copy, forLocal: true)
+        // The text and the terminal take a copy, a folder of a tree moves.
+        outline.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+        outline.registerForDraggedTypes([.znTreePath])
         outline.setAccessibilityLabel(L("Дерево папок", "Folder Tree"))
         outline.menu = makeMenu()
         outline.onLeave = { [weak self] in self?.onLeave?() }
@@ -667,6 +675,41 @@ extension FolderTree: NSOutlineViewDataSource {
         p.setString(URL(fileURLWithPath: entry.path, isDirectory: entry.file.kind == .folder).absoluteString, forType: .fileURL)
         p.setString(entry.path, forType: .znTreePath)
         return p
+    }
+
+    // MARK: Dropping files on a folder
+
+    /// The outline opens a collapsed folder the drag stays over.
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?,
+                     proposedChildIndex index: Int) -> NSDragOperation {
+        guard let target = dropTarget(info) else { return [] }
+        // Always the folder under the pointer, never a place between rows.
+        outline.setDropItem(target.node, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .move
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let target = dropTarget(info) else { return false }
+        onDrop?(target.files, target.folder)
+        return true
+    }
+
+    private func dropTarget(_ info: NSDraggingInfo) -> (node: Node, folder: String, files: [String])? {
+        // Only from a tree of this znotes, also of another window: Finder and another znotes have no source here.
+        guard info.draggingSource is TreeOutlineView, info.draggingSourceOperationMask.contains(.move), canDrop?() == true,
+              let node = node(at: outline.row(at: outline.convert(info.draggingLocation, from: nil))), let folder = node.folder,
+              let files = draggedFiles(info) else { return nil }
+        return (node, folder, files)
+    }
+
+    /// Asked for on every move of the pointer, so the disk is looked at once.
+    private func draggedFiles(_ info: NSDraggingInfo) -> [String]? {
+        if let dragged, dragged.number == info.draggingSequenceNumber { return dragged.files }
+        let paths = info.draggingPasteboard.pasteboardItems?.compactMap { $0.string(forType: .znTreePath) } ?? []
+        // Folders are not moved, and a link to a folder is one.
+        let hasFolder = paths.contains { RenamedEntry($0, to: $0)?.isFolder == true }
+        dragged = (info.draggingSequenceNumber, paths.isEmpty || hasFolder ? nil : paths)
+        return dragged?.files
     }
 }
 

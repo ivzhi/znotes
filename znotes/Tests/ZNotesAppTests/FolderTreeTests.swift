@@ -875,6 +875,7 @@ final class FolderTreeTests: XCTestCase {
         showRoot()
         waitUntil("open") { rows().contains("a.txt*") }
         select(a, b, c, d)
+        let moveQuestions = { Alerts.shown.filter { $0 == "moveFiles" }.count }, asked = moveQuestions()
         // As in the tree: which of the alphabets comes first depends on the languages of the system.
         let inTree = rows().map { root + "/" + $0.replacingOccurrences(of: "*", with: "") }
         XCTAssertEqual(Array(inTree.prefix(2)), [d, a])
@@ -888,6 +889,8 @@ final class FolderTreeTests: XCTestCase {
         select(a, b)
         XCTAssertTrue(wc.tabBar.performDragOperation(TestDrag(tree)))
         XCTAssertEqual(wc.documents.count, 3)
+        // Nothing of this moves a file or asks about it.
+        XCTAssertEqual(moveQuestions(), asked)
         // Copy Path.
         let general = NSPasteboard.general, saved = general.string(forType: .string)
         defer { MainWindowController.copyToPasteboard(saved ?? "") }

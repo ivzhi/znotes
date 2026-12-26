@@ -14,7 +14,7 @@ import ZNotesPlugins
 ///   the answer fits), `pluginState` (path).
 /// Folder tree: `tree-toggle`, `tree-wait` (path: a row; name: its state `open`, `unsaved` or `closed`; text `gone`: no such row), `tree-expand` and `tree-collapse` (path),
 ///   `tree-select` (paths; confirm: drawn as in an active window), `tree-open` (path; as a double click), `tree-page` (path: folder; name: `folders` or `files`; index: from 0),
-///   `tree-current` (its button), `tree-drag` (name: `editor`, `tabs` or `terminal`: the selected rows are dropped there), `tree-size` (size),
+///   `tree-current` (its button), `tree-drag` (name: `editor`, `tabs`, `terminal` or `folder` with path: the selected rows are dropped there), `tree-size` (size),
 ///   `tree-cut`, `tree-copy` (paths), `tree-paste` (path: a row; goes on when everything is pasted),
 ///   `tree-rename` (path; text: the new name, typed into the row and confirmed with ↩; without it the field stays open),
 ///   `window-width` (size), `tree-sort` (name: `name`, `created`, `modified`, `size`), `tree-column` (name: the column to turn
@@ -348,6 +348,9 @@ enum TestHooks {
             if let tree = wc.folderTree {
                 let drag = TestDrag(tree)
                 switch step.name {
+                case "folder":
+                    drag.hover(tree, step.path)
+                    _ = tree.outline.performDragOperation(drag)
                 case "tabs": _ = wc.tabBar.performDragOperation(drag)
                 case "terminal": if let v = consoleViews(in: wc.bottomSplit.panel).first { _ = v.performDragOperation(drag) }
                 default: _ = wc.activeDocument?.editor?.textView.performDragOperation(drag)
