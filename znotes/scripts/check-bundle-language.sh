@@ -26,9 +26,13 @@ texts_and_lang() {
   printf '{"op": "console-wait-for", "text": "UTF-8="}, {"op": "dump", "path": "%s"}, {"op": "quit"}]' "$TMP/$1.dump"
 }
 lang() { wait_for "$TMP/$1.dump"; plutil -extract console.activeText raw "$TMP/$1.dump" | sed -n 's/.*L=\([^=$]*UTF-8\)=.*/\1/p' | head -1; }
-wait_for() { # <file>
+wait_for() { # <file> [<seconds> <process>]: at most 30 seconds; no longer than the process lives
   i=0
-  while [ ! -s "$1" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+  while [ ! -s "$1" ] && [ $i -lt $((${2:-30} * 10)) ]; do
+    [ -z "${3:-}" ] || kill -0 "$3" 2>/dev/null || break
+    sleep 0.1
+    i=$((i + 1))
+  done
   [ -s "$1" ] || { cat "$TMP"/*.log >&2; fail "no $(basename "$1")"; }
 }
 # expect <name> <language> <open> <save> <undo> <a word of the error>
@@ -106,6 +110,7 @@ panels() {
 JSON
   ZNOTES_LANG=${name%-remote} ZNOTES_SUPPORT_DIR="$TMP/$name" ZNOTES_TEST_SCRIPT="$TMP/$name.script" \
     "$APP/Contents/MacOS/znotes" -AppleLanguages '("en")' "$@" 2>"$TMP/$name.log" &
+  echo $! > "$TMP/$name.pid"
 }
 panels de
 panels ka
@@ -114,7 +119,8 @@ panels de-remote -NSUseRemoteSavePanel YES
 expect de de Öffnen Sichern Widerrufen "konnte nicht"
 expect ka ka Open Save Undo "couldn"
 for name in de ka de-remote; do
-  wait_for "$TMP/$name.state"
+  # The app itself stops with an error when a panel does not select, save or open the file in time.
+  wait_for "$TMP/$name.state" 180 "$(cat "$TMP/$name.pid")"
   drawn=$(plutil -extract panelInProcess raw "$TMP/$name.json")
   if [ "$name" = de-remote ]; then
     [ "$drawn" = false ] || fail "$name: NSUseRemoteSavePanel does not bring the usual panel back"
