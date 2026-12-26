@@ -1,0 +1,31 @@
+name: znotes-quick
+
+# Every push to an agent branch, before a pull request: the build and the fast tests with the compiler of CI.
+# Not required for a merge, that is `build-and-test` of znotes.yml.
+on:
+  push:
+    branches: ["agent/**"]
+    paths: ["znotes/**", ".github/workflows/znotes-quick.yml"]
+
+permissions:
+  contents: read
+
+# A new push cancels the older run of the same branch.
+concurrency:
+  group: znotes-quick-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    # The same runner and Xcode as in znotes.yml: the version of Swift must be the same.
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: znotes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build, tests without a window
+        run: scripts/quick.sh
