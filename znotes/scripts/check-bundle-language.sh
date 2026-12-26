@@ -40,8 +40,9 @@ wait_for() { # <file>: $TMP/<name>.<extension>
   done
   [ ! -s "$1" ] || return 0
   cat "$TMP"/*.log >&2
-  [ $i -lt 1800 ] || fail "no $(basename "$1") in 3 minutes: the app hangs"
-  fail "no $(basename "$1"): the app has ended without it"
+  [ $i -ge 1800 ] || fail "no $(basename "$1"): the app has ended without it"
+  # znotes itself starts the app after a restart: whether that one still runs is not known.
+  fail "no $(basename "$1") in 3 minutes${pid:+: the app hangs}"
 }
 # expect <name> <language> <open> <save> <undo> <a word of the error>
 expect() {
