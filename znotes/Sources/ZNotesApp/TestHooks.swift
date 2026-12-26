@@ -1215,6 +1215,11 @@ enum MainLatency {
     /// moment. It slows down together with the app; `meanWaitMs / referenceMs` is comparable between machines.
     static var referenceMs: Double? { ticks > 0 ? reference / ticks : nil }
     private static var longestTurnMs = 0.0
+    /// The most processor time the main thread took in one turn, in units of `work()` as fast as it ever was meanwhile:
+    /// how much the app does at once, whatever the speed of the machine. Waiting is not in it: neither for a processor
+    /// that others keep busy, nor for a disk or a lock.
+    static var longestTurnWork: Double? { fastestWork < .infinity ? longestTurnCPU / fastestWork : nil }
+    private static var longestTurnCPU = 0.0, fastestWork = Double.infinity
 
     private static var running = false
     private static var started = 0.0, stopped = 0.0, squares = 0.0, ticks = 0.0, reference = 0.0
@@ -1224,6 +1229,7 @@ enum MainLatency {
     static func start() {
         maxMs = 0
         (squares, ticks, reference, longestTurnMs) = (0, 0, 0, 0)
+        (longestTurnCPU, fastestWork) = (0, .infinity)
         started = now()
         stopped = started
         running = true
@@ -1241,7 +1247,7 @@ enum MainLatency {
     /// Work happens between two calls of the run loop's observers; AppKit draws in the observers, between ours.
     private static func measureTurns() {
         observers.forEach(CFRunLoopObserverInvalidate)
-        var turnStart = now(), asleep = false
+        var turnStart = now(), cpuStart = cpuTime(), asleep = false
         let all = CFRunLoopActivity.allActivities.rawValue
         observers = [
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.min) { _, _ in
@@ -1249,9 +1255,11 @@ enum MainLatency {
                 let turn = now() - turnStart
                 squares += turn * turn
                 longestTurnMs = max(longestTurnMs, turn)
+                longestTurnCPU = max(longestTurnCPU, cpuTime() - cpuStart)
             },
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.max) { _, activity in
                 turnStart = now()
+                cpuStart = cpuTime()
                 asleep = activity == .beforeWaiting
             },
         ]
@@ -1259,12 +1267,16 @@ enum MainLatency {
     }
 
     private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
+    /// Of the calling thread, in milliseconds.
+    private static func cpuTime() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
 
     private static func tick(expected: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
             let fired = now()
             maxMs = max(maxMs ?? 0, fired - expected)
+            let cpu = cpuTime()
             work()
+            fastestWork = min(fastestWork, cpuTime() - cpu)
             let done = now()
             reference += done - fired
             ticks += 1
@@ -1285,6 +1297,7 @@ enum MainLatency {
         json["mainLatencyMeanWaitMs"] = meanWaitMs
         json["mainLatencyReferenceMs"] = referenceMs
         json["mainLatencyLongestTurnMs"] = longestTurnMs
+        json["mainLatencyLongestTurnWork"] = longestTurnWork
     }
 }
 

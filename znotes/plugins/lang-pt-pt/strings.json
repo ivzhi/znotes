@@ -406,6 +406,10 @@
         "ru": "По дате создания",
         "text": "Data de criação"
       },
+      "Date Format": {
+        "ru": "Формат даты",
+        "text": "Formato da data"
+      },
       "Date Modified": {
         "ru": "По дате изменения",
         "text": "Data de modificação"
@@ -473,6 +477,10 @@
       "Empty: the same as in the editor.": {
         "ru": "Пусто — как в редакторе.",
         "text": "Vazio: igual ao do editor."
+      },
+      "Empty: the same as in the system. Year: YYYY or YY, month: MM or M, day: DD or D.": {
+        "ru": "Пусто — как в системе. Год — YYYY или YY, месяц — MM или M, день — DD или D.",
+        "text": "Vazio: igual ao sistema. Ano: YYYY ou YY, mês: MM ou M, dia: DD ou D."
       },
       "Enable Again": {
         "ru": "Включить снова",
@@ -1089,6 +1097,10 @@
       "Not saved. Enter a whole number from {0} to {1}.": {
         "ru": "Не сохранено. Введите целое число от {0} до {1}.",
         "text": "Não foi guardado. Introduza um número inteiro de {0} a {1}."
+      },
+      "Not saved. Enter a year, a month and a day, such as YYYY-MM-DD.": {
+        "ru": "Не сохранено. Нужны год, месяц и день, например YYYY-MM-DD.",
+        "text": "Não foi guardado. Introduza ano, mês e dia, por exemplo YYYY-MM-DD."
       },
       "Nothing was replaced.": {
         "ru": "Ничего не заменено.",
@@ -1725,6 +1737,10 @@
       "The folder to paste into is gone.": {
         "ru": "Папки, куда вставляется файл, больше нет.",
         "text": "A pasta onde o ficheiro seria colado já não existe."
+      },
+      "The format is not recognized; the system one is used.": {
+        "ru": "Формат не распознан, используется системный.",
+        "text": "O formato não foi reconhecido; é usado o do sistema."
       },
       "The installed version will be replaced.": {
         "ru": "Установленная версия будет заменена.",

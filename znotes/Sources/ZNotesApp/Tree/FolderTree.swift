@@ -81,6 +81,7 @@ final class FolderTree: NSObject {
     /// The chosen columns; `shownColumns` are those there is room for.
     private var columns: [TreeColumn] = []
     private(set) var shownColumns: [TreeColumn] = []
+    private var dates = TreeDateFormat.system
     private var timer: Timer?
     /// Dates and sizes are checked only while znotes is the active application.
     var isActive: () -> Bool = { NSApp.isActive }
@@ -179,20 +180,20 @@ final class FolderTree: NSObject {
 
     private func checkStats() {
         guard isRunning, model.usesStats else { return }
-        var wanted: [String: [String: FileEntry]] = [:]
+        var wanted: [String: [FileEntry]] = [:]
         // The order is of the whole folder, also of the files on other pages or out of sight.
-        if model.sort != .name {
-            for folder in model.shownFolders {
-                for e in model.listing(of: folder)?.files ?? [] { wanted[folder, default: [:]][e.name] = e }
-            }
+        let wholeFolders = model.sort != .name
+        if wholeFolders {
+            for folder in model.shownFolders { wanted[folder] = model.listing(of: folder)?.files }
         }
         if !columns.isEmpty {
             let visible = outline.rows(in: outline.visibleRect)
             for row in visible.location..<NSMaxRange(visible) {
-                if let entry = node(at: row)?.entry { wanted[FilePath.parent(entry.path), default: [:]][entry.file.name] = entry.file }
+                guard let entry = node(at: row)?.entry, !wholeFolders || entry.file.kind == .folder else { continue }
+                wanted[FilePath.parent(entry.path), default: []].append(entry.file)
             }
         }
-        for (folder, entries) in wanted { monitor.check(folder, Array(entries.values)) }
+        for (folder, entries) in wanted { monitor.check(folder, entries) }
     }
 
     func setFavorites(_ paths: [String]) {
@@ -215,17 +216,20 @@ final class FolderTree: NSObject {
     /// The user is back in znotes: folders that are not watched may have changed.
     func refresh() { if isRunning { monitor.refresh() } }
 
-    func apply(showsHidden: Bool, pageSize: Int, sort: TreeSort = .name, columns: [TreeColumn] = []) {
+    func apply(showsHidden: Bool, pageSize: Int, sort: TreeSort = .name, columns: [TreeColumn] = [],
+               dates: TreeDateFormat = .system) {
+        let datesChanged = self.dates != dates
         let viewChanged = self.columns != columns || model.sort != sort
-        guard model.showsHidden != showsHidden || model.pageSize != pageSize || viewChanged else { return }
+        guard model.showsHidden != showsHidden || model.pageSize != pageSize || viewChanged || datesChanged else { return }
         rename?.leave()
         model.showsHidden = showsHidden
         model.pageSize = pageSize
         model.sort = sort
         self.columns = columns
+        self.dates = dates
         model.columns = Set(columns)
         folderSetChanged()
-        updateColumns()
+        updateColumns(redraw: datesChanged)
         // What is known may be as old as the reading of the folder.
         if viewChanged { checkStats() }
     }
@@ -234,7 +238,7 @@ final class FolderTree: NSObject {
 
     /// Columns go from the right while a name would have less than `TreeColumns.minNameWidth`. The same ones in all
     /// rows, so that they stay under each other: the most indented row decides.
-    private func updateColumns() {
+    private func updateColumns(redraw: Bool = false) {
         var indented: (level: Int, row: Int)?
         if !columns.isEmpty {
             for row in 0..<outline.numberOfRows where node(at: row)?.entry != nil {
@@ -243,13 +247,14 @@ final class FolderTree: NSObject {
             }
         }
         let cell = indented.map { outline.frameOfCell(atColumn: 0, row: $0.row) }
-        let shown = cell.map { TreeColumns.fitting(columns, cellWidth: $0.width) } ?? []
-        view.header.show(shown, right: cell?.maxX ?? 0)
-        guard shown != shownColumns else { return }
+        let shown = cell.map { TreeColumns.fitting(columns, dates, cellWidth: $0.width) } ?? []
+        view.header.show(shown, dates, right: cell?.maxX ?? 0)
+        guard shown != shownColumns || redraw else { return }
         shownColumns = shown
         // With the entry of now: a date or a size that changed while its column was not shown has not reached the view.
         outline.enumerateAvailableRowViews { view, row in
             guard let cell = view.view(atColumn: 0) as? TreeEntryView, let entry = node(at: row)?.entry else { return }
+            cell.dates = dates
             cell.columns = shown
             cell.show(entry.file, path: entry.path, state: entry.state, isCut: cut.contains(entry.path))
         }
@@ -719,6 +724,7 @@ extension FolderTree: NSOutlineViewDelegate {
         switch row {
         case .entry(let path, let entry, let state):
             let v = outline.makeView(withIdentifier: TreeEntryView.id, owner: nil) as? TreeEntryView ?? TreeEntryView()
+            v.dates = dates
             v.columns = shownColumns
             v.show(entry, path: path, state: state, isCut: cut.contains(path))
             return v

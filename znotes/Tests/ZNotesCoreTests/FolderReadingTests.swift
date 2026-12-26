@@ -249,6 +249,35 @@ final class FolderReadingTests: XCTestCase {
         monitor.stop()
     }
 
+    /// NFR-2: while the disk is asked for names, dates and sizes, the main thread goes on. The disk answers only after the
+    /// main thread has done something else, so no clock is needed.
+    func testMainThreadDoesNotWaitForTheDisk() throws {
+        try file("a")
+        let waited = Log()
+        @Sendable func ask(_ what: String) {
+            let turn = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async { turn.signal() }
+            // The time limit only ends the test when the main thread is the one that waits here.
+            if Thread.isMainThread || turn.wait(timeout: .now() + 30) != .success { waited.add(what) }
+        }
+        let monitor = FolderMonitor(read: { path in
+            ask("names")
+            return DirectoryListing.read(path)
+        }, changedStats: { entries, _ in
+            ask("sizes")
+            return [entries[0].name: FileStat(created: 1, modified: 2, size: 3)]
+        })
+        var listing: DirectoryListing?, stats: [String: FileStat]?
+        monitor.onListing = { listing = $0 }
+        monitor.onStats = { stats = $1 }
+        monitor.show([root])
+        waitUntil("the names") { listing != nil }
+        monitor.check(root, try XCTUnwrap(listing).files)
+        waitUntil("the sizes") { stats?["a"]?.size == 3 }
+        XCTAssertEqual(waited.all, [], "asked on the main thread")
+        monitor.stop()
+    }
+
     /// NFR-2: the main thread does not wait while a big folder is read and sorted.
     func testBigFolder() throws {
         for i in 0..<10_000 { XCTAssertTrue(FileManager.default.createFile(atPath: root + "/file \(i).txt", contents: nil)) }
