@@ -14,8 +14,10 @@ use znotes_plugin::{utf16_len, Edit, Range16, TextIndex};
 /// A larger table stays as it is in the source.
 const MOST_CELLS: usize = 2_000;
 /// Columns and rows of a new table.
-const NEW_SIZE: core::ops::RangeInclusive<usize> = 1..=10;
+pub const NEW_SIZE: core::ops::RangeInclusive<usize> = 1..=10;
 const EMPTY: &str = "  ";
+/// znotes lays out longer lines (UTF-16 units) in its own way and shows nothing in place of them.
+const LONGEST_LINE: u32 = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -31,6 +33,8 @@ pub enum Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
+    /// Everything between the separators, with the spaces around the text.
+    pub place: Range16,
     /// The text without spaces around it, or where to type it.
     pub range: Range16,
     /// The row is too short and has no such cell: what the first typed text needs before and after it.
@@ -65,6 +69,15 @@ struct Line<'a> {
 
 /// A replacement in one line of a table: the line, bytes in it with its line break, and the new text.
 type Patch = (usize, Range<usize>, String);
+
+/// The table with the selection, and the cell where it starts.
+pub fn at<'a>(text: &'a str, selection: &[Range16]) -> Option<(Table<'a>, (usize, usize))> {
+    let [selected] = selection else { return None };
+    let table =
+        tables(text).into_iter().find(|t| t.range().start <= selected.start && selected.end() <= t.range().end())?;
+    let cell = table.cell_at(selected.start)?;
+    Some((table, cell))
+}
 
 /// Tables of the document that can be shown as grids. Those in lists and quotes, with extra cells in a row or with too
 /// many cells are left out.
@@ -164,6 +177,9 @@ impl<'a> Table<'a> {
             Line { start: map.index.to_utf16(start), text, eol }
         });
         let lines: Vec<_> = lines.collect();
+        if lines.iter().any(|l| utf16_len(l.text) > LONGEST_LINE) {
+            return None;
+        }
         let columns = table.num_columns;
         let mut rows = Vec::new();
         for (i, line) in lines.iter().enumerate() {
@@ -196,6 +212,28 @@ impl<'a> Table<'a> {
         })
     }
 
+    /// Its lines without the last line break.
+    pub fn range(&self) -> Range16 {
+        let (first, last) = (&self.lines[0], &self.lines[self.lines.len() - 1]);
+        Range16::new(first.start, last.start + utf16_len(last.text) - first.start)
+    }
+
+    /// Where the hidden backslashes are: in a cell every `|` has one before it.
+    pub fn escapes(&self) -> Vec<Range16> {
+        let mut out = Vec::new();
+        for line in self.lines.iter().enumerate().filter(|(i, _)| *i != 1).map(|(_, l)| l) {
+            let (mut escaped, mut at) = (false, line.start);
+            for c in line.text.chars() {
+                if c == '|' && escaped {
+                    out.push(Range16::new(at - 1, 1));
+                }
+                escaped = c == '\\' && !escaped;
+                at += c.len_utf16() as u32;
+            }
+        }
+        out
+    }
+
     /// The row and the column of a position. Missing cells are all in one place: it is the first of them.
     pub fn cell_at(&self, at: u32) -> Option<(usize, usize)> {
         let i = self.lines.iter().position(|l| (l.start..=l.start + utf16_len(l.text)).contains(&at))?;
@@ -206,6 +244,20 @@ impl<'a> Table<'a> {
         let ends = source.places().into_iter().map(|p| line.start + utf16_len(&line.text[..p.end]));
         let last = self.align.len() - 1;
         Some((row, ends.take_while(|end| *end < at).count().min(last)))
+    }
+
+    /// The action in the cell of the selection. Missing cells of a row are all at one place, and the plugin cannot know which
+    /// of them znotes shows the cursor in: no column is changed from there, it could be another one.
+    pub fn change_at(&self, action: Action, cell: (usize, usize), selection: Range16) -> Option<Change> {
+        let at = selection.start;
+        let of_column =
+            !matches!(action, Action::RowAbove | Action::RowBelow | Action::DeleteRow | Action::DeleteTable);
+        let here = self.rows.get(cell.0)?.iter().filter(|c| (c.range.start..=c.range.end()).contains(&at)).count();
+        if of_column && here > 1 {
+            None
+        } else {
+            self.change(action, cell, selection)
+        }
     }
 
     /// FR-T7: what an action does from this cell, in one step of undo. `None`: not available, or nothing to change.
@@ -476,11 +528,14 @@ impl<'a> Row<'a> {
     fn cell(&self, line: &Line, column: usize) -> Cell {
         let r = self.content(column);
         let range = Range16::new(line.start + utf16_len(&line.text[..r.start]), utf16_len(&line.text[r]));
+        let place = self.places().get(column).map_or(range, |p| {
+            Range16::new(line.start + utf16_len(&line.text[..p.start]), utf16_len(&line.text[p.clone()]))
+        });
         let missing = column.checked_sub(self.cells.len()).map(|empty| {
             let (before, after) = if self.closed { ("", " |") } else { (" |", "") };
             [format!("{before}{} ", format!("{EMPTY}|").repeat(empty)), after.to_string()]
         });
-        Cell { range, missing }
+        Cell { place, range, missing }
     }
 
     /// Adds `|` at the edges of a changed line where the table would break without them. `line`: its number in the
@@ -595,7 +650,7 @@ mod tests {
         let (text, selection) = read(marked);
         let (table, cell) =
             tables(&text).into_iter().find_map(|t| Some((t.cell_at(selection.start)?, t)).map(|(c, t)| (t, c)))?;
-        Some(write(&text, &table.change(action, cell, selection)?))
+        Some(write(&text, &table.change_at(action, cell, selection)?))
     }
 
     fn check(action: Action, before: &str, after: &str) {
@@ -738,6 +793,21 @@ mod tests {
         check(DeleteColumn, "|a¦|b|c|\n|-|-|-|\n|1|\n1\n", "|¦b|c|\n|-|-|\n|  |\n|  |\n");
         // The last column.
         check(DeleteColumn, "б\n\n|a|\n|-|\n|1¦|\n\nв", "б\n\n¦\nв");
+    }
+
+    /// Several cells at the place of the cursor: only what does not depend on the column.
+    #[test]
+    fn columns_from_missing_cells() {
+        for row in ["| 1 |¦", "1 |¦", "1¦"] {
+            let text = format!("| a | b | c |\n|---|---|---|\n{row}\n");
+            for action in [ColumnLeft, ColumnRight, DeleteColumn, Align(TableAlignment::Center)] {
+                assert_eq!(act(action, &text), None, "{action:?} {row:?}");
+            }
+            assert!(act(RowBelow, &text).is_some() && act(DeleteRow, &text).is_some(), "{row:?}");
+        }
+        // Only one is missing, or the cursor is in a cell of the text.
+        check(DeleteColumn, "|a|b|c|\n|-|-|-|\n|1|2|¦\n", "|a|b|\n|-|-|\n|1|¦2|\n");
+        check(DeleteColumn, "|a|b|c|\n|-|-|-|\n|1¦|\n|1|2|\n", "|b|c|\n|-|-|\n| ¦ |\n|2|\n");
     }
 
     /// Criterion 63 and the table of the reviewer: rows without `|` at the edges.

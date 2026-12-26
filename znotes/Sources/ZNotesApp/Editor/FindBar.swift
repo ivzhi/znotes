@@ -400,7 +400,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
             if self.request(for: job) != asked { done(.requestChanged); return }
             // A replacement would end unfinished input, and its end may move line breaks. A count or a jump does not change
             // the text, and a count dropped here would start again and again until the input ends.
-            if document.revision != revision || job == .replace && editor.textView.hasMarkedText() { done(.textChanged); return }
+            if document.revision != revision || job == .replace && editor.textView.isComposing { done(.textChanged); return }
             switch budget.stopReason {
             case nil: done(.done(result))
             case .timeLimit: done(.failed(.slowSearch(seconds: Int((limit ?? 0).rounded()))))
@@ -578,7 +578,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
             case .done(let m?):
                 if incremental {
                     tv.collapseMultiSelection()
-                    tv.selectExactly(m)
+                    tv.selectMatch(m)
                     tv.scrollRangeToVisible(m)
                 } else {
                     self.select(m, in: tv)
@@ -596,7 +596,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     private func select(_ m: NSRange, in tv: ZTextView) {
         tv.collapseMultiSelection()
-        tv.selectExactly(m)
+        tv.selectMatch(m)
         tv.scrollRangeToVisible(m)
         tv.showFindIndicator(for: m)
         refresh()

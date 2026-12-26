@@ -38,6 +38,8 @@ enum TypingBench {
             }
             let t0 = CACurrentMediaTime()
             let key = String(chars[i % chars.count])
+            // In a cell of a table its editor has the focus.
+            let tv = window?.firstResponder as? TableCellEditor ?? tv
             if let command { // e.g. insertTab: instead of a character
                 tv.doCommand(by: Selector(command))
             } else if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

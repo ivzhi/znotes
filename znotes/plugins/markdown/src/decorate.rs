@@ -2,14 +2,17 @@
 //! stands. No AppKit and no host here.
 //!
 //! Only what the parser recognized is hidden, and only when its marks are in the text where they should be. Everything
-//! else, tables too, stays as it is in the source.
+//! else stays as it is in the source.
 
 use crate::parse::{options, SourceMap};
+use crate::table::{self, Table};
 use comrak::arena_tree::NodeEdge;
-use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue};
+use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue, TableAlignment};
 use comrak::{parse_document, Arena};
 use core::cmp::Reverse;
 use core::ops::Range;
+use std::sync::Arc;
+use znotes_plugin::sys::{ZN_TABLE_ALIGN_CENTER, ZN_TABLE_ALIGN_LEFT, ZN_TABLE_ALIGN_NONE, ZN_TABLE_ALIGN_RIGHT};
 use znotes_plugin::Range16;
 
 type Bytes = Range<usize>;
@@ -71,6 +74,21 @@ pub enum Widget {
         title: String,
         alt: String,
     },
+    /// Its lines without the last line break. What is styled and hidden in the cells follows.
+    Table(Arc<znotes_plugin::Table>),
+}
+
+/// The cells of a table as znotes takes them.
+fn grid(table: Table) -> znotes_plugin::Table {
+    let align = |a: &TableAlignment| match a {
+        TableAlignment::None => ZN_TABLE_ALIGN_NONE,
+        TableAlignment::Left => ZN_TABLE_ALIGN_LEFT,
+        TableAlignment::Center => ZN_TABLE_ALIGN_CENTER,
+        TableAlignment::Right => ZN_TABLE_ALIGN_RIGHT,
+    };
+    let aligns = table.align.iter().map(align).collect();
+    let cell = |c: table::Cell| znotes_plugin::TableCell { place: c.place, range: c.range, missing: c.missing };
+    znotes_plugin::Table { aligns, cells: table.rows.into_iter().flatten().map(cell).collect() }
 }
 
 /// Decorations in the order of the text, outer ones first.
@@ -309,12 +327,17 @@ impl<'a> Page<'a> {
 
     fn nodes(&mut self, root: &'a AstNode<'a>) {
         let mut quotes = 0;
+        // The table whose cells are looked through, and the backslashes in them.
+        let mut grid: Option<(&'a AstNode<'a>, Vec<Range16>)> = None;
         let mut edges = root.traverse();
         while let Some(edge) = edges.next() {
             let node = match edge {
                 NodeEdge::Start(n) => n,
                 NodeEdge::End(n) => {
                     quotes -= usize::from(matches!(n.data.borrow().value, NodeValue::BlockQuote));
+                    if let Some((_, escapes)) = grid.take_if(|g| n.same_node(g.0)) {
+                        self.hide_escapes(escapes);
+                    }
                     continue;
                 }
             };
@@ -349,11 +372,38 @@ impl<'a> Page<'a> {
                 NodeValue::Image(_) | NodeValue::Table(_) => {
                     if let NodeValue::Image(l) = &data.value {
                         self.image(r, l, node);
+                    } else if let Some(escapes) = self.table(node) {
+                        grid = Some((node, escapes));
+                        continue;
                     }
                     // Nothing inside is formatted.
                     edges.by_ref().find(|e| matches!(e, NodeEdge::End(n) if n.same_node(node)));
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// Puts a grid in place of a table. Returns the backslashes in its cells. `None`: it stays as it is.
+    fn table(&mut self, node: &'a AstNode<'a>) -> Option<Vec<Range16>> {
+        let table = Table::new(self.text, &self.map, node)?;
+        let (range, escapes) = (table.range(), table.escapes());
+        let what = What::Widget(Widget::Table(Arc::new(grid(table))));
+        self.out.push(Decoration { range, what, reveal: None });
+        Some(escapes)
+    }
+
+    /// `\|` of a cell looks like `|`. In the address of a link it is hidden already.
+    fn hide_escapes(&mut self, escapes: Vec<Range16>) {
+        let Some(first) = escapes.first() else { return };
+        let hides = self.out.iter().rev().take_while(|d| !matches!(d.what, What::Widget(Widget::Table(_))));
+        let mut hidden: Vec<Range16> = hides.filter(|d| d.what == What::Hide).map(|d| d.range).collect();
+        hidden.retain(|h| h.end() > first.start);
+        hidden.sort_unstable_by_key(|h| h.start);
+        for e in escapes {
+            let next = hidden.partition_point(|h| h.end() <= e.start);
+            if hidden.get(next).is_none_or(|h| h.start >= e.end()) {
+                self.out.push(Decoration { range: e, what: What::Hide, reveal: None });
             }
         }
     }
@@ -498,7 +548,11 @@ mod tests {
     }
 
     fn replaces(d: &Decoration) -> bool {
-        matches!(d.what, What::Hide | What::Widget(_))
+        matches!(d.what, What::Hide | What::Widget(_)) && !is_table(d)
+    }
+
+    fn is_table(d: &Decoration) -> bool {
+        matches!(d.what, What::Widget(Widget::Table(_)))
     }
 
     /// The text as it is seen when the cursor is somewhere else. Widgets: `☐`, `☑`, `―` and `{address}`.
@@ -519,7 +573,11 @@ mod tests {
 
     /// Styles and blocks with their source.
     fn styled(text: &str) -> Vec<(What, String)> {
-        decorations(text).into_iter().filter(|d| !replaces(d)).map(|d| (d.what, units(text, d.range))).collect()
+        decorations(text)
+            .into_iter()
+            .filter(|d| !replaces(d) && !is_table(d))
+            .map(|d| (d.what, units(text, d.range)))
+            .collect()
     }
 
     /// What is seen and what is styled, the same with every line break.
@@ -771,10 +829,36 @@ mod tests {
         stays("- ```\n  a\n\nb", &[]);
         stays("```\na\n    ```", &[]);
         stays("a\\*b\\* &amp; c  \nd\\\ne", &[]);
-        stays("|**a**|`b`|\n|-|-|\n|[c](d)|![e](f)|", &[]);
+        // An extra cell: not a grid.
+        stays("|**a**|`b`|\n|-|-|\n|[c](d)|2|3\\|", &[]);
+        stays("- |**a**|\n  |-|", &[]);
         // The quote is recognized, its text is not.
         check("> <div>\n> > *a*", "<div>\n> *a*", &[(QUOTE, "> <div>\n> > *a*")]);
         check("> ```\n> a", "```\na", &[(QUOTE, "> ```\n> a")]);
+    }
+
+    /// FR-T2: a grid in place of a table, and the look of the text in its cells.
+    #[test]
+    fn tables() {
+        check(
+            "я\n\n|**a**|`b\\|c` \\\\\\| **d**|\n|-|:-:|\n|[e](f\\|g)|![h](i) ~~j~~|\n\n**k**",
+            "я\n\n|a|b|c \\\\| d|\n|-|:-:|\n|e|![h](i) j|\n\nk",
+            &[(BOLD, "**a**"), (CODE, "`b\\|c`"), (BOLD, "**d**"), (LINK, "e"), (STRIKE, "~~j~~"), (BOLD, "**k**")],
+        );
+        let text = "😀\n\n| а | б |\n|:--|--:|\n| 1 |\n\nв";
+        let all = decorations(text);
+        let [Decoration { range, what: What::Widget(Widget::Table(t)), reveal: None }] = &all[..] else {
+            panic!("{all:?}")
+        };
+        assert_eq!(units(text, *range), "| а | б |\n|:--|--:|\n| 1 |");
+        assert_eq!(t.aligns, [ZN_TABLE_ALIGN_LEFT, ZN_TABLE_ALIGN_RIGHT]);
+        let cells: Vec<_> = t.cells.iter().map(|c| (units(text, c.place), units(text, c.range))).collect();
+        let want = [(" а ", "а"), (" б ", "б"), (" 1 ", "1"), ("", "")];
+        assert_eq!(cells, want.map(|(a, b)| (a.to_string(), b.to_string())));
+        assert_eq!(t.cells[3].missing, Some([" ".to_string(), " |".to_string()]));
+        // znotes shows nothing in place of such lines.
+        let long = |n: usize| decorations(&format!("|{}|\n|-|", "a".repeat(n - 2))).len();
+        assert_eq!((long(10_000), long(10_001)), (1, 0));
     }
 
     /// A block inside a block, with Cyrillic and emoji before every mark.
@@ -881,7 +965,7 @@ mod tests {
             "[r]",
             "\n\n[r]: u\n",
             "|",
-            "|-|",
+            "\n|-|\n",
             "    ",
             "\t",
             "\\",
@@ -889,13 +973,15 @@ mod tests {
             "http://a.b",
         ];
         let mut random = random();
-        let mut hidden = 0;
+        let (mut hidden, mut in_tables) = (0, 0);
         for _ in 0..20_000 {
             let text: String = (0..random(16) + 1).map(|_| PIECES[random(PIECES.len())]).collect();
             let map = SourceMap::new(&text);
             // Every byte that is replaced.
             let mut gone = vec![false; text.len()];
-            for d in decorations(&text) {
+            let all = decorations(&text);
+            let tables: Vec<Range16> = all.iter().filter(|d| is_table(d)).map(|d| d.range).collect();
+            for d in all {
                 assert!(!d.range.is_empty() && d.range.end() <= map.index.len_utf16(), "{text:?} {d:?}");
                 assert!(
                     d.reveal.is_none_or(|r| r.start <= d.range.start && d.range.end() <= r.end()),
@@ -907,6 +993,7 @@ mod tests {
                 }
                 hidden += 1;
                 let r = map.index.to_utf8(d.range.start)..map.index.to_utf8(d.range.end());
+                in_tables += usize::from(tables.iter().any(|t| t.start <= d.range.start && d.range.end() <= t.end()));
                 assert!(!text[r.clone()].contains(['\r', '\n']), "{text:?} {d:?}");
                 assert!(gone[r.clone()].iter().all(|g| !g), "{text:?} {d:?}");
                 // Images are read as their source.
@@ -947,6 +1034,7 @@ mod tests {
             assert!(other.chars().all(|c| matches!(c, '>' | ' ' | '\t')), "{text:?} {other:?}");
         }
         assert!(hidden > 5_000);
+        assert!(in_tables > 20, "{in_tables}");
     }
 
     /// The number of nested quotes a file of 50 KB can have. The main thread has less stack than a worker.

@@ -196,7 +196,7 @@ impl App {
                 self.source_moved(doc.handle());
                 self.fit_images(doc.handle());
             }
-            Event::Widget { doc, id, .. } => self.widget_used(doc, id),
+            Event::Widget { doc, id, action, .. } => self.widget_used(doc, id, action),
             Event::SelectionChanged(doc) => self.selected(doc)?,
             Event::HostCommandDone { doc, command, done } if command == HostCommand::SaveFile.name() => {
                 self.saved(doc, done)?;
@@ -277,7 +277,10 @@ impl App {
             }
             _ => match toolbox::button(id) {
                 Some(button) => self.press(key, button),
-                None => Err(Error::NOT_FOUND),
+                None => {
+                    let action = toolbox::table_action(id).ok_or(Error::NOT_FOUND)?;
+                    self.press_table(key, action)
+                }
             },
         }
     }
@@ -623,6 +626,7 @@ impl App {
     /// Found or selected text must be visible in the page too.
     fn selected(&mut self, doc: Doc) -> Result<()> {
         let key = doc.handle();
+        self.look_at_tables(key);
         self.look_at_buttons(key);
         if !self.tabs.get(&key).is_some_and(|t| t.on_screen) {
             return Ok(());

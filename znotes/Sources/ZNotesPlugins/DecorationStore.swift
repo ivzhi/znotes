@@ -21,6 +21,8 @@ public struct Decoration: Equatable, Sendable {
         public static let checkbox = WidgetKind(rawValue: 0)
         public static let rule = WidgetKind(rawValue: 1)
         public static let custom = WidgetKind(rawValue: 2)
+        /// A grid with cells to edit.
+        public static let table = WidgetKind(rawValue: 4)
     }
 
     /// When a `hide` or a `widget` shows its source. With a block selection or several cursors it does on every line
@@ -48,6 +50,8 @@ public struct Decoration: Equatable, Sendable {
     public var widgetFlags: UInt32 = 0
     public var widgetWidth: Float = 0
     public var widgetHeight: Float = 0
+    /// Of a table; its positions are relative to `range`.
+    public var table: TableGrid?
 
     public init(id: UInt64 = 0, _ kind: Kind, _ range: NSRange, reveal: Reveal = .never) {
         self.id = id
@@ -59,10 +63,12 @@ public struct Decoration: Equatable, Sendable {
     /// Stands in place of the source, so it can be revealed and the cursor goes over it.
     var replacesSource: Bool { kind == .hide || kind == .widget }
 
+    public var isTable: Bool { kind == .widget && widgetKind == .table }
+
     var isKnown: Bool {
         switch kind {
         case .style, .hide, .block: return true
-        case .widget: return [.checkbox, .rule, .custom].contains(widgetKind)
+        case .widget: return [.checkbox, .rule, .custom, .table].contains(widgetKind)
         default: return false
         }
     }
@@ -179,7 +185,15 @@ public final class DecorationStore {
         var id: LayerID
         var chunks: [Chunk]
         /// Widgets of the last taken layer, also those an edit took off: the next layer can bring them back.
-        var widgets: [UInt64: Decoration.WidgetKind]
+        let widgets: [UInt64: Decoration.WidgetKind]
+        let hasTables: Bool
+
+        init(id: LayerID, chunks: [Chunk], widgets: [UInt64: Decoration.WidgetKind]) {
+            self.id = id
+            self.chunks = chunks
+            self.widgets = widgets
+            hasTables = widgets.values.contains(.table)
+        }
 
         /// With positions in the text.
         var items: [Item] {
@@ -195,15 +209,45 @@ public final class DecorationStore {
         var lines: [NSRange] = []
         /// A block or several cursors.
         var isMultiple = false
+        var tables = TableFocus()
 
-        func reveals(_ d: Decoration) -> Bool {
+        func reveals(_ d: Decoration, in layer: LayerID) -> Bool {
             guard d.replacesSource else { return false }
             if isMultiple, DecorationStore.overlaps(lines, d.range) { return true }
+            if d.isTable, !isMultiple { return tables.reveals(d, id: WidgetID(layer: layer, id: d.id)) }
             switch d.reveal {
             case .never: return false
             case .onItsLines: return DecorationStore.overlaps(lines, d.range)
             case .inside(let r): return DecorationStore.touches(places, r)
             }
+        }
+    }
+
+    /// When a table shows its source although the plugin sent a grid. A cursor in it does not count: it is in a cell.
+    public struct TableFocus: Equatable, Sendable {
+        /// An ordinary selection, or the cursor.
+        public var selection = NSRange(location: 0, length: 0)
+        /// The selection is the current match of a search.
+        public var isMatch = false
+        /// The user asked for the source of this one.
+        public var open: WidgetID?
+
+        public init(selection: NSRange = NSRange(location: 0, length: 0), isMatch: Bool = false, open: WidgetID? = nil) {
+            self.selection = selection
+            self.isMatch = isMatch
+            self.open = open
+        }
+
+        fileprivate func reveals(_ d: Decoration, id: WidgetID) -> Bool {
+            let touches = selection.location <= NSMaxRange(d.range) && d.range.location <= NSMaxRange(selection)
+            guard touches else { return false }
+            if open == id { return true }
+            let overlaps = selection.location < NSMaxRange(d.range) && d.range.location < NSMaxRange(selection)
+            guard selection.length > 0, overlaps else { return false }
+            if isMatch { return true }
+            // Taken whole, or a part of one cell. Anything else would not be seen.
+            if selection.location <= d.range.location, NSMaxRange(selection) >= NSMaxRange(d.range) { return false }
+            return d.table?.cell(at: NSRange(location: selection.location - d.range.location, length: selection.length)) == nil
         }
     }
 
@@ -215,6 +259,7 @@ public final class DecorationStore {
     private var layers: [Layer] = []
     private var places: [NSRange] = []
     private var isMultiple = false
+    private var tableFocus = TableFocus()
     /// Chunks and decorations looked at so far. For tests: the work does not grow with the document.
     private(set) var examined = 0
 
@@ -240,7 +285,7 @@ public final class DecorationStore {
             if case .inside(let r) = d.reveal, !Self.isValid(r, length: lines.length) { throw Refusal.outOfRange }
             guard d.range.length > 0 else { continue }
             if d.kind == .widget { widgets[d.id] = d.widgetKind }
-            items.append(Item(decoration: d, isRevealed: focus.reveals(d)))
+            items.append(Item(decoration: d, isRevealed: focus.reveals(d, in: id)))
         }
         if !zip(items, items.dropFirst()).allSatisfy({ $0.start <= $1.start }) {
             items = items.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
@@ -289,11 +334,16 @@ public final class DecorationStore {
     /// An edit inside a style or a block makes it longer or shorter; at its edge the new text stays outside. A `hide` or a
     /// `widget` goes away when an edit changes something inside it; what is between the edits stays. The lines returned are
     /// those of the ones that went away.
-    public func edit(_ edits: [Edit], revision: UInt64, lines: LineIndex) -> [NSRange] {
+    ///
+    /// A table stays when all the edits in it are inside of one cell: `text`, the new one, tells whether it is still a cell.
+    /// The host knows more of an edit it makes in a cell itself: `table` is what the table is after it.
+    public func edit(_ edits: [Edit], revision: UInt64, lines: LineIndex, text: NSString? = nil,
+                     table known: (id: WidgetID, grid: TableGrid)? = nil) -> [NSRange] {
         self.revision = revision
         guard !edits.isEmpty else { return [] }
         let edits = Edits(edits)
         places = places.map(edits.moveSelection)
+        tableFocus.selection = edits.moveSelection(tableFocus.selection)
         var gone: [NSRange] = []
         for l in layers.indices {
             for c in layers[l].chunks.indices {
@@ -303,10 +353,13 @@ public final class DecorationStore {
                     layers[l].chunks[c].base += edits.shift(before: near)
                     continue
                 }
-                let base = layers[l].chunks[c].base
+                let base = layers[l].chunks[c].base, layer = layers[l].id
                 examined += layers[l].chunks[c].items.count
                 layers[l].chunks[c].items = layers[l].chunks[c].items.compactMap { item in
                     var d = item.decoration.moved(by: base)
+                    if d.isTable, let new = edits.table(d, known: known?.id == WidgetID(layer: layer, id: d.id) ? known?.grid : nil, in: text) {
+                        return Item(decoration: new.moved(by: -base), isRevealed: item.isRevealed)
+                    }
                     guard let moved = edits.move(d) else {
                         if d.replacesSource { gone.append(edits.place(ofGone: d.range)) }
                         return nil
@@ -356,6 +409,21 @@ public final class DecorationStore {
                 r = moved
             }
             return shifted(r, near)
+        }
+
+        /// The table after edits inside of one cell; nil: they are not, or none is in the table.
+        func table(_ d: Decoration, known: TableGrid?, in text: NSString?) -> Decoration? {
+            let near = near(d.range), inside = edits[near]
+            guard !inside.isEmpty, let grid = d.table, let text else { return nil }
+            var d = d
+            let shift = shift(before: near)
+            let from = d.range.location
+            d.range.location += shift
+            d.range.length += inside.reduce(0) { $0 + $1.delta }
+            guard d.range.length > 0, inside.allSatisfy({ $0.start >= from }) else { return nil }
+            d.table = known ?? grid.edited(inside.map { NSRange(location: $0.start - from, length: $0.end - $0.start) },
+                                           lengths: inside.map(\.length), in: text, at: d.range.location)
+            return d.table == nil ? nil : d
         }
 
         /// What is now in place of a decoration that went away.
@@ -432,8 +500,9 @@ public final class DecorationStore {
 
     /// The selection changed: returns the lines where a source is shown or hidden now. The selection is taken as it is,
     /// also inside something hidden. While the mouse button is down the editor does not call it.
-    public func select(_ selection: PluginSelection, lines: LineIndex) -> [NSRange] {
+    public func select(_ selection: PluginSelection, isMatch: Bool = false, openTable: WidgetID? = nil, lines: LineIndex) -> [NSRange] {
         isMultiple = selection.kind != .linear
+        tableFocus = TableFocus(selection: selection.ranges.first ?? NSRange(location: 0, length: 0), isMatch: isMatch, open: openTable)
         places = isMultiple ? selection.ranges : selection.ranges.flatMap { r in
             // Only the ends of an ordinary selection count.
             [NSRange(location: r.location, length: 0), NSRange(location: NSMaxRange(r), length: 0)]
@@ -447,7 +516,7 @@ public final class DecorationStore {
                 guard chunk.revealed > 0 || Self.touches(focus.places, chunk.extent) || Self.overlaps(focus.lines, chunk.extent) else { continue }
                 for i in chunk.items.indices {
                     examined += 1
-                    let d = chunk.items[i].decoration.moved(by: chunk.base), isRevealed = focus.reveals(d)
+                    let d = chunk.items[i].decoration.moved(by: chunk.base), isRevealed = focus.reveals(d, in: layers[l].id)
                     guard isRevealed != chunk.items[i].isRevealed else { continue }
                     layers[l].chunks[c].items[i].isRevealed = isRevealed
                     layers[l].chunks[c].revealed += isRevealed ? 1 : -1
@@ -486,17 +555,49 @@ public final class DecorationStore {
     /// Whether a caret at `location` shows a source in its line. Changes nothing.
     public func isRevealed(byCaretAt location: Int, lines: LineIndex) -> Bool {
         let place = NSRange(location: location, length: 0), line = Self.lines(from: location, to: location, lines)
-        let focus = Focus(places: [place], lines: [line])
+        let focus = Focus(places: [place], lines: [line], tables: TableFocus(selection: place))
         var found = false
-        visit(line) { _, item in
-            if Self.overlaps([line], item.decoration.range), focus.reveals(item.decoration) { found = true }
+        visit(line) { layer, item in
+            if Self.overlaps([line], item.decoration.range), focus.reveals(item.decoration, in: layer) { found = true }
         }
         return found
     }
 
+    public struct PlacedTable: Equatable {
+        public var id: WidgetID
+        public var range: NSRange
+        public var grid: TableGrid
+        public var isRevealed: Bool
+    }
+
+    /// The table that touches `range`.
+    public func table(at range: NSRange) -> PlacedTable? {
+        guard hasTables else { return nil }
+        var found: PlacedTable?
+        visit(range) { layer, item in
+            let d = item.decoration
+            guard found == nil, d.isTable, let grid = d.table, d.range.location <= NSMaxRange(range), NSMaxRange(d.range) >= range.location else { return }
+            found = PlacedTable(id: WidgetID(layer: layer, id: d.id), range: d.range, grid: grid, isRevealed: item.isRevealed)
+        }
+        return found
+    }
+
+    public func table(_ id: WidgetID) -> PlacedTable? {
+        guard let layer = layers.first(where: { $0.id == id.layer }), layer.widgets[id.id] == .table else { return nil }
+        for chunk in layer.chunks {
+            for item in chunk.items where item.decoration.isTable && item.decoration.id == id.id {
+                guard let grid = item.decoration.table else { return nil }
+                return PlacedTable(id: id, range: item.decoration.moved(by: chunk.base).range, grid: grid, isRevealed: item.isRevealed)
+            }
+        }
+        return nil
+    }
+
+    public var hasTables: Bool { layers.contains { $0.hasTables } }
+
     private func focus(in lines: LineIndex) -> Focus {
         Focus(places: Self.joined(places),
-              lines: Self.joined(places.map { Self.lines(from: $0.location, to: NSMaxRange($0), lines) }), isMultiple: isMultiple)
+              lines: Self.joined(places.map { Self.lines(from: $0.location, to: NSMaxRange($0), lines) }), isMultiple: isMultiple, tables: tableFocus)
     }
 
     // MARK: Drawing
