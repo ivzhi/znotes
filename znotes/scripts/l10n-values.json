@@ -297,7 +297,7 @@
     "The plugin function table is too small, size in bytes: {0}.": [
       "how many bytes"
     ],
-    "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.": [
+    "The plugin is built for draft API revision {0}, the final revision {1} is required — rebuild the plugin with the current SDK.": [
       "revision the plugin has",
       "revision znotes needs"
     ],

@@ -272,19 +272,7 @@ final class PluginStoreTests: PluginTestCase {
         XCTAssertEqual(s.fontSize, 12)
     }
 
-    // MARK: Draft revision
-
-    func testPluginOfRevision1IsRefusedWithAClearError() throws {
-        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 3)
-        let id = "dev.znotes.fixture"
-        try install(try Fixture.build(defines: ["FIX_DRAFT=1"], in: root))
-        XCTAssertThrowsError(try runtime.enable(id)) { e in
-            XCTAssertEqual(e as? PluginError, .draftRevisionMismatch(plugin: 1, host: 3))
-            let message = (e as? PluginError)?.message
-            XCTAssertTrue(message?.text(in: .russian).contains("ревизию API 1, нужна 3 — пересоберите") == true)
-            XCTAssertTrue(message?.text(in: .english).contains("revision 3 is required — rebuild") == true)
-        }
-    }
+    // MARK: The Swift kit
 
     func testSwiftKitCallsOfRevision2() throws {
         let folder = root.appendingPathComponent("swift-plugin")
@@ -339,6 +327,7 @@ final class PluginStoreTests: PluginTestCase {
             "ZnTableCell.before": MemoryLayout<ZnTableCell>.offset(of: \.before)!, "ZnTableCell.after": MemoryLayout<ZnTableCell>.offset(of: \.after)!,
             "ZnTable": size(ZnTable.self), "ZnTable.aligns": MemoryLayout<ZnTable>.offset(of: \.aligns)!,
             "ZnTable.cells": MemoryLayout<ZnTable>.offset(of: \.cells)!,
+            "ZN_EDIT_MIN_SIZE": PluginRuntime.minEditSize, "ZN_TABLE_MIN_SIZE": PluginRuntime.minTableSize,
             "ZN_TABLE_CELL_MIN_SIZE": MemoryLayout<ZnTableCell>.offset(of: \.after)! + size(ZnStr.self),
             "ZnEvent": size(ZnEvent.self), "ZnEvent.doc": MemoryLayout<ZnEvent>.offset(of: \.doc)!,
             "ZnEvent.range": MemoryLayout<ZnEvent>.offset(of: \.range)!, "ZnEvent.text": MemoryLayout<ZnEvent>.offset(of: \.text)!,

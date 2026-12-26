@@ -14,8 +14,13 @@
  *   and buf_free.
  * - Documents, panels and the plugin itself are opaque uint64 handles; a stale handle gives ZN_ERR_STALE.
  *
- * ABI v1 is a DRAFT until Markdown WYSIWYG editing is merged: incompatible changes bump
- * ZN_ABI_DRAFT_REVISION, and the host loads only plugins built for exactly its draft revision.
+ * ABI v1 is FROZEN. ZN_ABI_DRAFT_REVISION 4 is its final revision and does not change any more: the host loads only
+ * plugins built for it and refuses the drafts before it. Later additions (functions and fields at the end, new enum
+ * values and flags) are found by `struct_size` and has_capability. A change that breaks a plugin built with this header
+ * needs ABI version 2. What may be added: api.md, "Compatibility".
+ * - ZnStr, ZnBuf, ZnArray, ZnRange and ZnBlockRect never grow: they are parts of other structs.
+ * - A plugin fills `reserved` fields and flags it does not know with zeros.
+ * - Every host of the final revision has all functions up to and including run_host_command.
  */
 #ifndef ZNOTES_PLUGIN_H
 #define ZNOTES_PLUGIN_H
@@ -29,7 +34,7 @@ extern "C" {
 #endif
 
 #define ZN_ABI_VERSION 1u
-#define ZN_ABI_DRAFT_REVISION 3u
+#define ZN_ABI_DRAFT_REVISION 4u /* final; the name is kept so that drafts get a clear error */
 
 /* ---- Status codes ------------------------------------------------------------------------------------------ */
 
@@ -344,16 +349,17 @@ typedef struct ZnHostApiV1 {
     ZnStatus (*setting_double)(ZnPlugin self, ZnStr key, double *out);
     ZnStatus (*setting_string)(ZnPlugin self, ZnStr key, ZnBuf *out);
 
-    /* Added without a new draft revision: check that struct_size covers it.
-     * The text of a built-in plugin, given in English, in the interface language (from the active language plugin).
+    /* The text of a built-in plugin, given in English, in the interface language (from the active language plugin).
      * ZN_ERR_NOT_FOUND: no translation, or the plugin is not built in; use your own. See api.md, "Languages". */
     ZnStatus (*translate)(ZnPlugin self, ZnStr en, ZnBuf *out);
 
-    /* Draft revision 2. Runs a command of znotes on a document (capability "host.commands").
+    /* Runs a command of znotes on a document (capability "host.commands").
      * `id`: list.checklist, list.bulleted, list.numbered, list.toggle_done, file.save.
      * `target` NULL = the current selection, `base_rev` is then not checked; with a target a stale `base_rev` is
      * ZN_ERR_STALE_REV. ZN_OK means the command is accepted. See api.md, "Commands of znotes". */
     ZnStatus (*run_host_command)(ZnPlugin self, ZnDoc doc, uint64_t base_rev, ZnStr id, const ZnRange *target);
+
+    /* The end of the final revision of v1. Functions are added below: before a call check that struct_size covers it. */
 } ZnHostApiV1;
 
 /* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */
@@ -375,10 +381,12 @@ typedef struct ZnPluginApiV1 {
 
 /* Smallest plugin table the v1 host accepts: everything up to and including on_command. */
 #define ZN_PLUGIN_API_V1_MIN_SIZE (offsetof(ZnPluginApiV1, on_command) + sizeof(void *))
-/* Smallest elements accepted in arrays. */
-#define ZN_EDIT_MIN_SIZE sizeof(ZnEdit)
+/* Smallest elements accepted in arrays, and the smallest ZnTable. They end at a field of v1 and never at sizeof of a
+ * struct that may grow: a new field must not refuse plugins built before it. */
+#define ZN_EDIT_MIN_SIZE (offsetof(ZnEdit, text) + sizeof(ZnStr))
 #define ZN_RANGE_MIN_SIZE sizeof(ZnRange)
 #define ZN_TOOLBAR_ITEM_MIN_SIZE (offsetof(ZnToolbarItem, command_id) + sizeof(ZnStr))
+#define ZN_TABLE_MIN_SIZE (offsetof(ZnTable, cells) + sizeof(ZnArray))
 #define ZN_TABLE_CELL_MIN_SIZE (offsetof(ZnTableCell, after) + sizeof(ZnStr))
 #define ZN_DECORATION_MIN_SIZE (offsetof(ZnDecoration, bar_token) + sizeof(uint32_t))
 #define ZN_DOC_STATE_MAX 4096

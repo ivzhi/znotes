@@ -244,7 +244,7 @@ final class LanguageTests: PluginTestCase {
     // MARK: Plugins built before the change
 
     func testPluginBuiltWithTheOldHeader() throws {
-        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 3)
+        XCTAssertEqual(ZN_ABI_DRAFT_REVISION, 4)
         XCTAssertEqual(MemoryLayout<ZnHostApiV1>.offset(of: \.translate), 248, "the size of the table before the change")
         // The header without `translate` and what was added after it.
         let include = root.appendingPathComponent("old-include")

@@ -19,13 +19,14 @@ enum Fixture {
 
     static func build(id: String = "dev.znotes.fixture", version: String = "1.0.0", apiVersion: Int = 1,
                       defines: [String] = [], activation: String = "\"global\"", settings: String = "[]",
-                      name: String = #"{"ru": "Фикстура", "en": "Fixture"}"#, include: URL? = nil,
+                      name: String = #"{"ru": "Фикстура", "en": "Fixture"}"#, source: URL? = nil, include: URL? = nil,
                       in root: URL) throws -> URL {
         let folder = root.appendingPathComponent("src-\(id)-\(version)-\(defines.joined().hashValue)-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let lib = folder.appendingPathComponent("libfixture.dylib")
         let include = include ?? packageRoot.appendingPathComponent("Sources/ZNotesPluginABI/include")
-        let key = ([include.path] + defines).joined(separator: " ")
+        let source = source ?? packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c")
+        let key = ([source.path, include.path] + defines).joined(separator: " ")
         if let cached = cache[key] {
             try FileManager.default.copyItem(at: cached, to: lib)
         } else {
@@ -33,7 +34,7 @@ enum Fixture {
             p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
             p.arguments = ["clang", "-dynamiclib", "-O1", "-Wall",
                            "-I", include.path,
-                           packageRoot.appendingPathComponent("Tests/Fixtures/ZNTestPluginC/fixture.c").path,
+                           source.path,
                            "-o", lib.path] + defines.map { "-D" + $0 }
             let err = Pipe()
             p.standardError = err
