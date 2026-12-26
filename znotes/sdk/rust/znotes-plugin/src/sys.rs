@@ -218,6 +218,7 @@ pub struct ZnDecoration {
     pub widget_data: *const ::core::ffi::c_void,
     pub reveal_range: ZnRange,
     pub widget_height: f32,
+    pub reserved: u32,
 }
 pub const ZN_EV_DOC_ATTACHED: ZnEventType = 1;
 pub const ZN_EV_DOC_DETACHED: ZnEventType = 2;

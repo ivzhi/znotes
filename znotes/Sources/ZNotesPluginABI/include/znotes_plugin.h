@@ -19,6 +19,8 @@
  * values and flags) are found by `struct_size` and has_capability. A change that breaks a plugin built with this header
  * needs ABI version 2. What may be added: api.md, "Compatibility".
  * - ZnStr, ZnBuf, ZnArray, ZnRange and ZnBlockRect never grow: they are parts of other structs.
+ * - A struct has no unnamed bytes at its end: a field added there would read garbage of older plugins. `reserved` takes
+ *   them (checked in abi.c).
  * - A plugin fills `reserved` fields and flags it does not know with zeros.
  * - Every host of the final revision has all functions up to and including run_host_command.
  */
@@ -250,6 +252,7 @@ typedef struct ZnDecoration {
     ZnRange reveal_range;
     float widget_height;   /* WIDGET: height in points, 0 = one line. A widget over several lines: the first one has
                             * the height, the others have neither height nor line number */
+    uint32_t reserved;     /* 0 */
 } ZnDecoration;
 
 /* ---- Events ------------------------------------------------------------------------------------------------ */

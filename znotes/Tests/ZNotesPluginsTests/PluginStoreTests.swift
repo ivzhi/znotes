@@ -323,6 +323,7 @@ final class PluginStoreTests: PluginTestCase {
             "ZnDecoration.widget_data": MemoryLayout<ZnDecoration>.offset(of: \.widget_data)!,
             "ZnDecoration.reveal_range": MemoryLayout<ZnDecoration>.offset(of: \.reveal_range)!,
             "ZnDecoration.widget_height": MemoryLayout<ZnDecoration>.offset(of: \.widget_height)!,
+            "ZnDecoration.reserved": MemoryLayout<ZnDecoration>.offset(of: \.reserved)!,
             "ZnTableCell": size(ZnTableCell.self), "ZnTableCell.range": MemoryLayout<ZnTableCell>.offset(of: \.range)!,
             "ZnTableCell.before": MemoryLayout<ZnTableCell>.offset(of: \.before)!, "ZnTableCell.after": MemoryLayout<ZnTableCell>.offset(of: \.after)!,
             "ZnTable": size(ZnTable.self), "ZnTable.aligns": MemoryLayout<ZnTable>.offset(of: \.aligns)!,

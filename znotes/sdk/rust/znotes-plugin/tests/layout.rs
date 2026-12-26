@@ -75,6 +75,7 @@ fn rust_layout_matches_c() {
         ("ZnDecoration.widget_data", offset_of!(ZnDecoration, widget_data)),
         ("ZnDecoration.reveal_range", offset_of!(ZnDecoration, reveal_range)),
         ("ZnDecoration.widget_height", offset_of!(ZnDecoration, widget_height)),
+        ("ZnDecoration.reserved", offset_of!(ZnDecoration, reserved)),
         ("ZnTableCell", size_of::<ZnTableCell>()),
         ("ZnTableCell.range", offset_of!(ZnTableCell, range)),
         ("ZnTableCell.before", offset_of!(ZnTableCell, before)),
