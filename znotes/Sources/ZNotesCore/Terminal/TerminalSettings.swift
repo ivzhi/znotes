@@ -11,6 +11,7 @@ public struct TerminalSettings: Codable, Equatable, Sendable {
     /// Bundle id of the external terminal used by "Open Folder in External Terminal"; nil means Terminal.app.
     public var externalTerminal: String?
     public var scrollbackLines = 5000
+    public static let scrollbackLimits = 0...100_000
     /// ⌥ acts as Meta (⌥B = back one word). Off by default so ⌥-characters can still be typed.
     public var optionAsMeta = false
     /// Programs in the terminal may put text on the clipboard (OSC 52). Off by default.
@@ -18,6 +19,39 @@ public struct TerminalSettings: Codable, Equatable, Sendable {
     /// nil: the editor's monospaced font.
     public var fontName: String?
     public var fontSize: Double?
+
+    /// The settings window and the fields of several lines: one argument, or one `NAME=value`, on each line. Spaces are a part
+    /// of it. Empty lines at the end do not count.
+    public static func arguments(fromLines text: String) -> [String] {
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines
+    }
+
+    public enum EnvironmentLineError: Error, Equatable {
+        /// No "=" or nothing before it.
+        case noName(line: String)
+        case twice(name: String)
+    }
+
+    /// Empty lines do not count. The name ends at the first "=".
+    public static func environment(fromLines text: String) throws -> [String: String] {
+        var env: [String: String] = [:]
+        for line in text.split(whereSeparator: \.isNewline).map(String.init) {
+            guard let equals = line.firstIndex(of: "="), !line[..<equals].allSatisfy(\.isWhitespace) else {
+                throw EnvironmentLineError.noName(line: line)
+            }
+            let name = String(line[..<equals])
+            guard env.updateValue(String(line[line.index(after: equals)...]), forKey: name) == nil else {
+                throw EnvironmentLineError.twice(name: name)
+            }
+        }
+        return env
+    }
+
+    public static func lines(of environment: [String: String]) -> String {
+        environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n")
+    }
 
     public static let defaultExternalTerminal = "com.apple.Terminal"
 
@@ -33,7 +67,7 @@ public struct TerminalSettings: Codable, Equatable, Sendable {
         }
         if let s = d["externalTerminal"] as? String, !s.isEmpty { externalTerminal = s }
         if let n = (d["scrollbackLines"] as? NSNumber), !(d["scrollbackLines"] is Bool) {
-            scrollbackLines = min(100_000, max(0, n.intValue))
+            scrollbackLines = min(Self.scrollbackLimits.upperBound, max(Self.scrollbackLimits.lowerBound, n.intValue))
         }
         if let b = d["optionAsMeta"] as? Bool { optionAsMeta = b }
         if let b = d["allowClipboardWrite"] as? Bool { allowClipboardWrite = b }

@@ -146,7 +146,7 @@ final class SettingsFileTests: XCTestCase {
 
         try good.write(to: url)
         waitUntil("repaired") { window.unreadableWarning.isHidden }
-        XCTAssertEqual(Set(enabled()).count, 14, "every setting of the window")
+        XCTAssertEqual(Set(enabled()).count, SettingsCatalog.entries.filter { $0.section != .colors }.count, "every setting of the window")
         try broken.write(to: url)
         waitUntil("broken again") { !wc.noticeBar.text.isEmpty }
         wc.noticeBar.openSettingsButton.performClick(nil)

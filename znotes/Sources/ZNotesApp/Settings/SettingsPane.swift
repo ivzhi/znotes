@@ -8,7 +8,7 @@ struct SettingsSection {
     let makePane: (AppController) -> SettingsPane
 
     /// The ones that are ready, in the order of the list.
-    static var all: [SettingsSection] { [general, fonts, tree, plugins] }
+    static var all: [SettingsSection] { [general, fonts, editor, tree, terminal, plugins] }
 }
 
 /// The rows of one section, one under another.

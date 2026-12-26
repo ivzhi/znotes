@@ -179,33 +179,78 @@ class PopUpRow: SettingsRow {
     }
 }
 
-/// A number with its limits. One out of them, or something else, is not written: the field keeps it, marked, until it is
-/// corrected or the setting changes in another way.
-final class NumberRow: SettingsRow {
-    let field = NSTextField()
+/// A setting typed into a field. It is written on Enter or when the field is left. Something wrong is not written: the field
+/// keeps it, marked, until it is corrected or the setting changes in another way. Subclasses say what the text means.
+class TextRow: SettingsRow {
+    enum Input { case value(JSONValue), wrong(String) }
+
+    let field: NSTextField
+    /// What `show` has put into the field: any other text there was typed by the user.
+    private var shown = ""
+    /// The value in effect when the text in the field was refused.
+    private var refusedOver: JSONValue?
+    final var isRefused: Bool { refusedOver != nil }
+
+    init(_ app: AppController, _ id: String, _ title: String, field: NSTextField, view: NSView? = nil, controls: [NSControl] = [],
+         note: String? = nil) {
+        self.field = field
+        super.init(app, id, title, view: view ?? field, controls: [field] + controls, note: note)
+        field.target = self
+        field.action = #selector(typed(_:))
+        field.cell?.sendsActionOnEndEditing = true
+    }
+
+    /// The text of a value.
+    func text(of value: JSONValue) -> String { value.stringValue ?? "" }
+
+    func input(_ text: String) -> Input { .value(.string(text)) }
+
+    override func show(_ value: JSONValue, finished: Bool) {
+        if refusedOver == value, !finished { return }
+        refusedOver = nil
+        field.textColor = .controlTextColor
+        field.setAccessibilityHelp(nil)
+        setMessage(nil)
+        if !finished, let typed = field.currentEditor()?.string, typed != shown { return }
+        shown = text(of: value)
+        if field.stringValue != shown { field.stringValue = shown }
+    }
+
+    @objc final func typed(_ sender: Any?) {
+        guard field.stringValue != shown, !app.settingsStore.isUnreadable else { return sync(finished: true) }
+        switch input(field.stringValue) {
+        case .value(let value): choose(value)
+        case .wrong(let why): refuse(why)
+        }
+    }
+
+    final func refuse(_ why: String) {
+        refusedOver = entry.value(in: SettingsCatalog.json(app.settings))
+        field.textColor = .systemRed
+        field.setAccessibilityHelp(why)
+        setMessage(why)
+    }
+}
+
+/// A number with its limits.
+final class NumberRow: TextRow {
     let stepper = NSStepper()
     private let range: ClosedRange<Double>
     private let isWhole: Bool
     /// The setting may be empty; then this is used.
     private let valueWhenEmpty: ((AppSettings) -> Double)?
-    /// What `show` has put into the field: any other text there was typed by the user.
-    private var shown = ""
-    /// The value in effect when the text in the field was refused.
-    private var refusedOver: JSONValue?
 
     init(_ app: AppController, _ id: String, _ title: String, range: ClosedRange<Double>, step: Double = 1, isWhole: Bool,
          valueWhenEmpty: ((AppSettings) -> Double)? = nil, note: String? = nil) {
         (self.range, self.isWhole, self.valueWhenEmpty) = (range, isWhole, valueWhenEmpty)
+        let field = NSTextField()
         let limits = NSTextField(labelWithString: "\(Self.format(range.lowerBound))–\(Self.format(range.upperBound))")
         limits.textColor = .secondaryLabelColor
         let stack = NSStackView(views: [field, stepper, limits])
         stack.spacing = 4
-        super.init(app, id, title, view: stack, controls: [field, stepper], note: note)
+        super.init(app, id, title, field: field, view: stack, controls: [stepper], note: note)
         field.alignment = .right
         field.widthAnchor.constraint(equalToConstant: 60).isActive = true
-        field.target = self
-        field.action = #selector(typed(_:))
-        field.cell?.sendsActionOnEndEditing = true
         stepper.minValue = range.lowerBound
         stepper.maxValue = range.upperBound
         stepper.increment = step
@@ -218,47 +263,35 @@ final class NumberRow: SettingsRow {
         Int(exactly: n).map(String.init) ?? String(n).replacingOccurrences(of: ".", with: L10n.locale.decimalSeparator ?? ".")
     }
 
+    override func text(of value: JSONValue) -> String { value.doubleValue.map(Self.format) ?? "" }
+
     override func show(_ value: JSONValue, finished: Bool) {
         let whenEmpty = valueWhenEmpty?(app.settings)
         stepper.doubleValue = value.doubleValue ?? whenEmpty ?? range.lowerBound
         field.placeholderString = whenEmpty.map(Self.format)
-        if refusedOver == value, !finished { return }
-        refusedOver = nil
-        field.textColor = .controlTextColor
-        field.setAccessibilityHelp(nil)
-        setMessage(nil)
-        if !finished, let typed = field.currentEditor()?.string, typed != shown { return }
-        shown = value.doubleValue.map(Self.format) ?? ""
-        if field.stringValue != shown { field.stringValue = shown }
+        super.show(value, finished: finished)
     }
 
-    /// Both `13,5` and `13.5`, whatever the language is.
-    private func value(of text: String) -> JSONValue? {
-        if text.isEmpty { return valueWhenEmpty == nil ? nil : .null }
-        guard let n = Double(text.replacingOccurrences(of: ",", with: ".")), range.contains(n), !isWhole || n.rounded() == n else { return nil }
-        return .number(n)
+    /// Both `13,5` and `13.5`, whatever the language is. A whole number is digits only: `1,000` is not one.
+    override func input(_ text: String) -> Input {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty, valueWhenEmpty != nil { return .value(.null) }
+        let n = isWhole && !text.allSatisfy({ ("0"..."9").contains($0) }) ? nil : Double(text.replacingOccurrences(of: ",", with: "."))
+        guard let n, range.contains(n) else { return .wrong(wrongNumber) }
+        return .value(.number(n))
     }
 
-    @objc private func typed(_ sender: Any?) {
-        guard field.stringValue != shown, !app.settingsStore.isUnreadable else { return sync(finished: true) }
-        if let value = value(of: field.stringValue.trimmingCharacters(in: .whitespaces)) { choose(value) } else { refuse() }
-    }
-
-    private func refuse() {
-        refusedOver = entry.value(in: SettingsCatalog.json(app.settings))
-        field.textColor = .systemRed
+    private var wrongNumber: String {
         let (low, high) = (Self.format(range.lowerBound), Self.format(range.upperBound))
-        let text = isWhole
+        return isWhole
             ? L("Не сохранено. Введите целое число от \(low) до \(high).", "Not saved. Enter a whole number from \(low) to \(high).")
             : L("Не сохранено. Введите число от \(low) до \(high).", "Not saved. Enter a number from \(low) to \(high).")
-        field.setAccessibilityHelp(text)
-        setMessage(text)
     }
 
     @objc private func stepped(_ sender: Any?) { choose(.number(stepper.doubleValue)) }
 
     override func showEveryText() {
         super.showEveryText()
-        refuse()
+        refuse(wrongNumber)
     }
 }

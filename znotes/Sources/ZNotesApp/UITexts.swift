@@ -122,7 +122,10 @@ enum UITexts {
                 if view.enclosingScrollView == nil || pane != nil {
                     let room = pane.map { $0.convert($0.bounds, to: content) } ?? content.bounds
                     if !room.insetBy(dx: -1, dy: -1).contains(frame) { out.append((text, "outside the window", here)) }
-                    if let other = shown.first(where: { $0.frame.insetBy(dx: 1, dy: 1).intersects(frame.insetBy(dx: 1, dy: 1)) }) {
+                    // What is scrolled out of sight lies under the parts of the window around the scroll view.
+                    if let other = shown.first(where: {
+                        $0.view.enclosingScrollView === view.enclosingScrollView && $0.frame.insetBy(dx: 1, dy: 1).intersects(frame.insetBy(dx: 1, dy: 1))
+                    }) {
                         out.append((text, "over “\(other.text)”", here))
                     }
                     shown.append((text, view, frame))
@@ -143,9 +146,10 @@ enum UITexts {
         func add(_ text: String?, _ place: String) {
             if let text, !text.isEmpty { out.append(["text": text, "place": place]) }
         }
-        /// The list of fonts: the names are not translated, the other items are.
-        func markFonts(from start: Int) {
-            for i in start..<out.count where fontNames.contains(out[i]["text"]!) { out[i]["font"] = "1" }
+        lazy var terminalNames = Set(ExternalTerminals.all.map(\.name))
+        /// A list of fonts or of apps: the names are not translated, the other items are.
+        func mark(_ names: Set<String>, from start: Int) {
+            for i in start..<out.count where names.contains(out[i]["text"]!) { out[i]["name"] = "1" }
         }
         func walk(_ menu: NSMenu, _ place: String) {
             guard seenMenus.insert(ObjectIdentifier(menu)).inserted else { return }
@@ -169,8 +173,9 @@ enum UITexts {
             add(view.accessibilityHelp(), here + " accessibility help")
             let start = out.count
             defer {
-                if view is NSPopUpButton, let id = view.identifier?.rawValue, ["textFontName", "fontName", "terminal.fontName"].contains(id) {
-                    markFonts(from: start)
+                if view is NSPopUpButton, let id = view.identifier?.rawValue {
+                    if ["textFontName", "fontName", "terminal.fontName"].contains(id) { mark(fontNames, from: start) }
+                    if id == "terminal.externalTerminal" { mark(terminalNames, from: start) }
                 }
             }
             if let menu = view.menu, !(view is NSText) { walk(menu, here) } // the menu of a text view belongs to macOS
