@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookUI
 import ZNotesCore
 
 /// The whole panel: a title with a button, the tree under it.
@@ -131,6 +132,14 @@ final class TreeOutlineView: NSOutlineView {
     }
 
     override func selectAll(_ sender: Any?) { onSelectAll?() }
+
+    // MARK: Quick Look
+
+    let preview = TreePreview()
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { preview.begin(panel) }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { preview.end(panel) }
 
     enum FileCommand { case cut, copy, paste }
     var onFileCommand: ((FileCommand) -> Void)?
