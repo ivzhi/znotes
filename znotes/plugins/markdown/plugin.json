@@ -5,8 +5,8 @@
   "api_version": 1,
   "library": "libznotes_markdown.dylib",
   "description": {
-    "ru": "Готовый вид документа рядом с исходником: CommonMark и GFM.",
-    "en": "The rendered document next to its source: CommonMark and GFM."
+    "ru": "Готовый вид документа рядом с исходником и правка в оформленном виде: CommonMark и GFM.",
+    "en": "The rendered document next to its source, and editing in a formatted view: CommonMark and GFM."
   },
   "authors": ["znotes"],
   "permissions": ["editor.read", "editor.write", "ui", "files.read", "network"],

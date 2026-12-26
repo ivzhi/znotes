@@ -68,20 +68,25 @@ struct Ivars {
 
 impl Ivars {
     fn guarded(&self, f: impl FnOnce()) {
-        let run = || {
-            assert!(!PANIC_NEXT.swap(false, Ordering::Relaxed), "asked for by a test");
-            f()
-        };
-        if let Err(p) = catch_unwind(AssertUnwindSafe(run)) {
-            let text = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned());
-            let message = format!("panic in the preview: {}", text.unwrap_or_default());
-            // Later: disabling drops the views, and this handler belongs to one of them.
-            let _ = self.host.post_to_main(move |h| h.report_error(&message));
-        }
+        guarded(self.host, f);
     }
 
     fn send(&self, m: Msg) {
         self.guarded(|| (self.emit)(m));
+    }
+}
+
+/// A handler of a view. A panic in it disables the plugin and goes no further.
+pub fn guarded(host: Host, f: impl FnOnce()) {
+    let run = || {
+        assert!(!PANIC_NEXT.swap(false, Ordering::Relaxed), "asked for by a test");
+        f()
+    };
+    if let Err(p) = catch_unwind(AssertUnwindSafe(run)) {
+        let text = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned());
+        let message = format!("panic in the preview: {}", text.unwrap_or_default());
+        // Later: disabling drops the views, and this handler belongs to one of them.
+        let _ = host.post_to_main(move |h| h.report_error(&message));
     }
 }
 

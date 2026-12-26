@@ -35,6 +35,14 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         }
         return Ok(());
     }
+    if name == "test-slow" {
+        app.worker.set_slow(arg.parse().unwrap_or(0));
+        return Ok(());
+    }
+    if name == "test-press-load" {
+        app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?.press();
+        return Ok(());
+    }
     let next = app.id();
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
     let view = tab.view.as_ref().ok_or(Error::PLUGIN)?;
@@ -73,8 +81,7 @@ fn state(app: &App, key: u64) -> String {
     let mut out = String::from("{");
     let mode = |m: Option<Mode>| match m {
         None => "undecided",
-        Some(Mode::Source) => "source",
-        Some(Mode::Split) => "split",
+        Some(m) => m.name(),
     };
     let pages = app.tabs.values().filter(|t| t.view.as_ref().is_some_and(|v| v.has_web())).count();
     let _ = write!(out, "\"tabs\":{},\"pages\":{pages},\"reads\":{},", app.tabs.len(), app.reads);
@@ -102,6 +109,17 @@ fn state(app: &App, key: u64) -> String {
             t.place,
             t.sync.leader,
         );
+        if let Some(l) = &t.look {
+            let ready = l.job == 0 && t.doc.info().is_ok_and(|i| i.rev == l.rev);
+            let _ = write!(out, ",\"formatted\":{ready},\"parsed\":[{},{}],\"images\":{{", l.parsed.0, l.parsed.1);
+            for (i, (url, what)) in l.state().into_iter().enumerate() {
+                out.push_str(if i > 0 { "," } else { "" });
+                quote(&url, &mut out);
+                out.push(':');
+                quote(&what, &mut out);
+            }
+            out.push('}');
+        }
         let first = t.doc.visible_range().and_then(|v| t.doc.text_range(v)).unwrap_or_default();
         out.push_str(",\"first\":");
         quote(first.lines().next().unwrap_or(""), &mut out);

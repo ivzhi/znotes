@@ -84,6 +84,27 @@ pub fn decorations(text: &str) -> Vec<Decoration> {
     page.out
 }
 
+/// The address of the link at an offset of the text, its ends included.
+pub fn link_at(text: &str, offset: u32) -> Option<String> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, text, &options());
+    let map = SourceMap::new(text);
+    let mut found = None;
+    for n in root.descendants() {
+        let data = n.data.borrow();
+        if let NodeValue::Link(l) = &data.value {
+            let r = map.range(data.sourcepos);
+            if r.start > offset {
+                break;
+            }
+            if offset <= r.end() {
+                found = Some(l.url.clone());
+            }
+        }
+    }
+    found
+}
+
 struct Line {
     /// Without the line break.
     text: Bytes,
@@ -937,6 +958,30 @@ mod tests {
         };
         deep(">".repeat(50_000) + " x", "x");
         deep((">".repeat(2_000) + "\n").repeat(100), "\n");
+    }
+
+    #[test]
+    fn links_by_a_place_in_them() {
+        let text = "я [**b** `c`](d \"t\")[e](f)\n\n[g][h] <http://i> www.j.k ![l](m)\n\n|[n](o)|\n|-|\n\n`[p](q)`\n\n[h]: r\n";
+        let at = |part: &str, shift: usize| {
+            let byte = text.find(part).unwrap() + shift;
+            link_at(text, text[..byte].encode_utf16().count() as u32)
+        };
+        for (part, shift, want) in [
+            ("[**", 0, "d"),
+            ("c`", 1, "d"),
+            ("[e]", 0, "f"),
+            ("(f)", 3, "f"),
+            ("[g]", 1, "r"),
+            ("<h", 3, "http://i"),
+            ("www", 2, "http://www.j.k"),
+            ("[n]", 2, "o"),
+        ] {
+            assert_eq!(at(part, shift).as_deref(), Some(want), "{part}");
+        }
+        for (part, shift) in [("я", 0), ("[l]", 1), ("[p]", 1), ("r\n", 0)] {
+            assert_eq!(at(part, shift), None, "{part}");
+        }
     }
 
     /// How long a document of 5 000 lines takes: `cargo test --release --locked decorate -- --ignored --nocapture`.

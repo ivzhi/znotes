@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 
 /// Larger files are not shown.
-const LARGEST: u64 = 50 * 1024 * 1024;
+pub const LARGEST: u64 = 50 * 1024 * 1024;
 
 /// What the page gets: MIME type and contents.
 pub type Image = (&'static str, Vec<u8>);
