@@ -17,6 +17,12 @@ extension AppController {
         settingsWatcher = FileWatcher(url: AppPaths.settingsFile) { [weak self] in self?.reloadSettings() }
     }
 
+    /// Every change is in settings.json after this, also a color still being picked.
+    func flushSettings(reportingErrors: Bool = true) {
+        settingsWindow?.applyChanges(reportingErrors: reportingErrors)
+        settingsStore.flush(reportingErrors: reportingErrors)
+    }
+
     func reloadSettings() { settingsStore.reload() }
 
     /// The one place where new settings take effect, wherever they came from.
@@ -152,7 +158,7 @@ extension AppController {
 
     /// settings.json as a tab.
     func openSettingsFile() {
-        settingsStore.flush()
+        flushSettings()
         do { try settingsStore.createFileIfMissing() } catch { return reportSettingsWriteError(error) }
         open([AppPaths.settingsFile], in: keyWindowController)
         keyWindowController?.window?.makeKeyAndOrderFront(nil)

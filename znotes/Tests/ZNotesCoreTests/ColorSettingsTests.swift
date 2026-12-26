@@ -26,19 +26,59 @@ final class ColorSettingsTests: XCTestCase {
         XCTAssertEqual([1, 2, 4, 5].map { c.light.terminalAnsi[$0].string }, ["#CD3131", "#107C10", "#0451A5", "#BC05BC"])
     }
 
-    func testDefaultTerminalColorsAreReadable() {
+    func testSolarizedHasTheAgreedColors() {
+        let c = ThemeColors.solarized
+        XCTAssertEqual([c.editorBackground, c.editorText, c.terminalBackground, c.terminalText].map(\.string),
+                       ["#FDF6E3", "#475B62", "#EEE8D5", "#475B62"])
+        XCTAssertEqual(c.terminalAnsi.map(\.string),
+                       ["#073642", "#AE201D", "#536000", "#725600", "#1A5E8F", "#A62463", "#1A645E", "#586E75",
+                        "#657B83", "#C72421", "#5E6C00", "#826200", "#1D6BA2", "#BD2971", "#1E726C", "#6C8086"])
+    }
+
+    func testNordHasTheAgreedColors() {
+        let c = ThemeColors.nord
+        XCTAssertEqual([c.editorBackground, c.editorText, c.terminalBackground, c.terminalText].map(\.string),
+                       ["#242933", "#E5E9F0", "#2E3440", "#D8DEE9"])
+        XCTAssertEqual(c.terminalAnsi.map(\.string),
+                       ["#4C566A", "#D08B92", "#A3BE8C", "#EBCB8B", "#81A1C1", "#B793B1", "#88C0D0", "#D8DEE9",
+                        "#8490A8", "#D89FA5", "#B7CCA5", "#F2DEB5", "#97B1CC", "#C3A5BE", "#A4CFDB", "#ECEFF4"])
+    }
+
+    /// NFR-5, for every scheme of both themes.
+    func testSchemesAreReadable() {
         XCTAssertEqual(HexColor(rgb: 0).contrast(with: HexColor(rgb: 0xFFFFFF)), 21, accuracy: 0.01)
         XCTAssertEqual(HexColor(rgb: 0x0300B2).contrast(with: HexColor(rgb: 0x21252B)), 1.2, accuracy: 0.05)
-        for (name, t) in [("light", ThemeColors.light), ("dark", ThemeColors.dark)] {
-            XCTAssertEqual(t.terminalAnsi.count, 16)
-            XCTAssertGreaterThanOrEqual(t.terminalText.contrast(with: t.terminalBackground), 4.5, name)
-            // Bold text uses the bright colors, so they have to read as well.
-            for i in Array(1...6) + Array(9...14) {
-                XCTAssertGreaterThanOrEqual(t.terminalAnsi[i].contrast(with: t.terminalBackground), 4.5, "\(name) ANSI \(i)")
+        for theme in ColorTheme.allCases {
+            for scheme in ColorScheme.all(for: theme) {
+                let t = scheme.colors, name = "\(theme) \(scheme.name)"
+                XCTAssertEqual(t.terminalAnsi.count, 16, name)
+                XCTAssertGreaterThanOrEqual(t.editorText.contrast(with: t.editorBackground), 4.5, name)
+                XCTAssertGreaterThanOrEqual(t.terminalText.contrast(with: t.terminalBackground), 4.5, name)
+                // Bold text uses the bright colors, so they have to read as well.
+                for i in Array(1...6) + Array(9...14) {
+                    XCTAssertGreaterThanOrEqual(t.terminalAnsi[i].contrast(with: t.terminalBackground), 4.5, "\(name) ANSI \(i)")
+                }
+                for i in [7, 8, 15] {
+                    XCTAssertGreaterThanOrEqual(t.terminalAnsi[i].contrast(with: t.terminalBackground), 3, "\(name) ANSI \(i)")
+                }
+                XCTAssertNotEqual(t.editorBackground, t.terminalBackground, name)
+                if theme == .dark { XCTAssertFalse([t.editorBackground, t.terminalBackground].contains(HexColor(rgb: 0)), name) }
             }
-            for i in [7, 8, 15] {
-                XCTAssertGreaterThanOrEqual(t.terminalAnsi[i].contrast(with: t.terminalBackground), 3, "\(name) ANSI \(i)")
+        }
+    }
+
+    func testSchemesAreFoundByTheirColors() {
+        for theme in ColorTheme.allCases {
+            let all = ColorScheme.all(for: theme)
+            XCTAssertEqual(all.first?.colors, ColorSettings()[theme])
+            for scheme in all {
+                XCTAssertEqual(ColorScheme.of(scheme.colors, in: theme), scheme)
+                XCTAssertEqual(Set(scheme.edits(for: theme).map { $0.path.joined(separator: ".") }),
+                               Set(SettingsCatalog.entries.map(\.id).filter { $0.hasPrefix("colors.\(theme.rawValue).") }))
             }
+            var own = ColorSettings()[theme]
+            own.terminalAnsi[15] = HexColor(rgb: 0x123456)
+            XCTAssertNil(ColorScheme.of(own, in: theme))
         }
     }
 
