@@ -68,62 +68,48 @@ public enum JSONValue: Codable, Equatable, Sendable {
     }
 }
 
-/// Edits of `settings.json` that keep every key the app does not know about (other sections, other plugins,
-/// hand-written values). Key order is not kept: the file is written pretty-printed and sorted.
-/// A file that exists but is not a JSON object (or cannot be read) is never overwritten.
+/// Reads and writes `settings.json` as a whole, with every key the app does not know about (other sections, other plugins,
+/// hand-written values). Key order is not kept: the file is written pretty-printed and sorted. `SettingsStore` does the edits.
 public enum SettingsFile {
-    public enum UpdateError: Error, Equatable {
+    public enum UpdateError: Error, Equatable, LocalizedError {
         /// The file exists but is not a JSON object, or cannot be read. Nothing is written.
         case notParsable(String)
         case writeFailed(String)
-    }
 
-    /// Sets (or removes, with nil) the subtree at `path`, e.g. ["plugins", "dev.znotes.uppercase"].
-    public static func update(_ path: [String], to value: JSONValue?, at url: URL = AppPaths.settingsFile) throws {
-        var root = try read(url)
-        root = set(root, path[...], value)
-        try write(root, to: url)
-    }
-
-    /// Replaces one top-level section.
-    public static func update(section: String, value: Any, at url: URL = AppPaths.settingsFile) throws {
-        try update([section], to: JSONValue(any: value), at: url)
+        public var errorDescription: String? {
+            switch self {
+            case .notParsable(let why): return why
+            case .writeFailed(let why): return L("Не удалось записать settings.json: \(why)", "Cannot write settings.json: \(why)")
+            }
+        }
     }
 
     /// Writes a top-level section only if the file has none.
-    public static func addSection(_ section: String, _ value: JSONValue, at url: URL = AppPaths.settingsFile) throws {
-        let root = try read(url)
+    static func addSection(_ section: String, _ value: JSONValue, at url: URL) throws {
+        let root = try read(url) ?? .object([:])
         guard root[section] == nil else { return }
-        try write(set(root, [section][...], value), to: url)
+        try write(set(root, [section], value), to: url)
     }
 
-    /// Sets some keys inside a section (other keys of the section stay); `nil` values become JSON null.
-    public static func update(section: String, keys: [String: Any?], at url: URL = AppPaths.settingsFile) throws {
-        let root = try read(url)
-        var current = root[section]?.objectValue ?? [:]
-        for (k, v) in keys { current[k] = v.map { JSONValue(any: $0) } ?? .null }
-        try write(set(root, [section][...], .object(current)), to: url)
-    }
-
-    /// `{}` when the file does not exist.
-    private static func read(_ url: URL) throws -> JSONValue {
+    /// nil when there is no file or nothing in it.
+    static func read(_ url: URL) throws -> JSONValue? {
         let data: Data
         do {
             data = try Data(contentsOf: url)
         } catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoSuchFileError {
-            return .object([:])
+            return nil
         } catch {
             throw UpdateError.notParsable(L("Не удалось прочитать settings.json: \(error.localizedDescription)",
                                             "Cannot read settings.json: \(error.localizedDescription)"))
         }
-        if data.isEmpty { return .object([:]) }
+        if data.allSatisfy({ [0x20, 0x09, 0x0A, 0x0D].contains($0) }) { return nil }
         guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: data), case .object = decoded else {
             throw UpdateError.notParsable(L("В settings.json должен быть корректный объект JSON", "settings.json is not a valid JSON object"))
         }
         return decoded
     }
 
-    private static func write(_ root: JSONValue, to url: URL) throws {
+    static func write(_ root: JSONValue, to url: URL) throws {
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -134,7 +120,8 @@ public enum SettingsFile {
         }
     }
 
-    private static func set(_ node: JSONValue, _ path: ArraySlice<String>, _ value: JSONValue?) -> JSONValue {
+    /// Sets (or removes, with nil) the subtree at `path`, e.g. ["plugins", "dev.znotes.uppercase"].
+    static func set(_ node: JSONValue, _ path: ArraySlice<String>, _ value: JSONValue?) -> JSONValue {
         guard let key = path.first else { return value ?? .null }
         var o = node.objectValue ?? [:]
         if path.count == 1 {
@@ -145,4 +132,3 @@ public enum SettingsFile {
         return .object(o)
     }
 }
-

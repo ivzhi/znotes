@@ -41,8 +41,8 @@ final class SettingsPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
-/// "Settings…" (⌘,): the language, the two fonts and their size, the folder tree. Every change is written to settings.json first and applied only
-/// when the write succeeded; the rest of the settings is edited in the file.
+/// "Settings…" (⌘,): the language, the two fonts and their size, the folder tree. The rest of the settings is edited in the
+/// file. The controls show the settings in effect and are off while settings.json cannot be read.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private unowned let app: AppController
     let languagePopUp = NSPopUpButton()
@@ -55,7 +55,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let hiddenFilesBox = NSButton(checkboxWithTitle: L("Показывать скрытые файлы", "Show hidden files"), target: nil, action: nil)
     let pageSizeField = NSTextField()
     let pageSizeStepper = NSStepper()
+    let unreadableWarning = NSTextField(wrappingLabelWithString: "")
     let openFileButton = NSButton()
+    /// What `sync` has put into a field: any other text there was typed by the user.
+    private var shown: [NSTextField: String] = [:]
     /// Read once, when the window is created.
     private let textFonts = FontCatalog.installed(monospacedOnly: false)
     private let monoFonts = FontCatalog.installed(monospacedOnly: true)
@@ -107,7 +110,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         sizeStepper.valueWraps = false
         sizeStepper.target = self
         sizeStepper.action = #selector(sizeStepped(_:))
-        for warning in [textFontWarning, monoFontWarning] {
+        for warning in [textFontWarning, monoFontWarning, unreadableWarning] {
             warning.textColor = .systemRed
             warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             warning.preferredMaxLayoutWidth = 250
@@ -130,6 +133,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         pageSizeStepper.valueWraps = false
         pageSizeStepper.target = self
         pageSizeStepper.action = #selector(pageSizeStepped(_:))
+        unreadableWarning.stringValue = AppController.unreadableSettingsMessage
         openFileButton.title = L("Открыть settings.json", "Open settings.json")
         openFileButton.bezelStyle = .rounded
         openFileButton.target = self
@@ -150,6 +154,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             [label(sizeTitle), size],
             [label(treeTitle), hiddenFilesBox],
             [label(pageTitle), pageSize],
+            [NSGridCell.emptyContentView, unreadableWarning],
             [NSGridCell.emptyContentView, openFileButton],
         ])
         grid.rowSpacing = 8
@@ -160,6 +165,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         grid.row(at: 6).topPadding = 12
         grid.row(at: 7).yPlacement = .center
         grid.row(at: 8).topPadding = 12
+        grid.row(at: 9).topPadding = 12
         grid.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(grid)
@@ -172,18 +178,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         window?.contentView = content
     }
 
-    /// Brings the controls to the settings in effect (also after the file was edited or a write failed).
-    func sync() {
+    /// Brings the controls to the settings in effect (also after the file was edited or a write failed). A field the user
+    /// is typing in keeps the text, unless it is `finished`.
+    func sync(finished: NSTextField? = nil) {
         let s = app.settings
         fillLanguages(current: s.language)
         fill(textFontPopUp, textFonts, current: s.textFontName, system: L("Системный", "System", context: "font"), warning: textFontWarning)
         fill(monoFontPopUp, monoFonts, current: s.fontName, system: L("Системный моноширинный", "System Monospaced"),
              warning: monoFontWarning)
-        sizeField.stringValue = Self.format(s.fontSize)
+        put(Self.format(s.fontSize), into: sizeField, finished: finished)
         sizeStepper.doubleValue = s.fontSize
         hiddenFilesBox.state = s.showHiddenFiles ? .on : .off
-        pageSizeField.stringValue = String(s.treePageSize)
+        put(String(s.treePageSize), into: pageSizeField, finished: finished)
         pageSizeStepper.integerValue = s.treePageSize
+        let unreadable = app.settingsStore.isUnreadable
+        for control in [languagePopUp, textFontPopUp, monoFontPopUp, sizeField, sizeStepper, hiddenFilesBox, pageSizeField, pageSizeStepper] as [NSControl]
+        where control.isEnabled == unreadable { control.isEnabled = !unreadable }
+        show(unreadableWarning, unreadable)
         window?.contentView?.layoutSubtreeIfNeeded()
         if let size = window?.contentView?.fittingSize { window?.setContentSize(size) }
     }
@@ -240,13 +251,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         warning.stringValue = missing.map {
             L("Шрифт «\($0)» не найден, используется системный.", "Font “\($0)” was not found; the system font is used.")
         } ?? ""
-        warning.isHidden = missing == nil
+        show(warning, missing != nil)
+    }
+
+    private func show(_ warning: NSTextField, _ visible: Bool) {
+        warning.isHidden = !visible
         // Hiding the view alone would leave an empty row.
-        (warning.superview as? NSGridView)?.cell(for: warning)?.row?.isHidden = missing == nil
+        (warning.superview as? NSGridView)?.cell(for: warning)?.row?.isHidden = !visible
+    }
+
+    private func put(_ text: String, into field: NSTextField, finished: NSTextField?) {
+        if field !== finished, let typed = field.currentEditor()?.string, typed != shown[field] { return }
+        shown[field] = text
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    /// The text the user has typed into the field; nil: there is nothing new to save.
+    private func typed(in field: NSTextField) -> String? {
+        guard field.stringValue != shown[field], !app.settingsStore.isUnreadable else { return nil }
+        return field.stringValue.trimmingCharacters(in: .whitespaces)
     }
 
     private static func format(_ size: Double) -> String {
-        // The file may hold any number: `Int(size)` would trap on a huge one.
         Int(exactly: size).map(String.init)
             ?? String(size).replacingOccurrences(of: ".", with: L10n.locale.decimalSeparator ?? ".")
     }
@@ -264,24 +290,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func sizeTyped(_ sender: NSTextField) {
-        let text = sender.stringValue.trimmingCharacters(in: .whitespaces)
-        // Unchanged text is not a choice: a size out of range in a hand-edited file stays as written.
-        guard text != Self.format(app.settings.fontSize), let size = Double(text.replacingOccurrences(of: ",", with: ".")), size.isFinite else { sync(); return }
-        app.setBaseFontSize(size)
-        sync()
+        if let text = typed(in: sender), let size = Double(text.replacingOccurrences(of: ",", with: ".")), size.isFinite {
+            app.setBaseFontSize(size)
+        }
+        sync(finished: sender)
     }
 
-    @objc private func sizeStepped(_ sender: NSStepper) { app.setBaseFontSize(sender.doubleValue) }
+    @objc private func sizeStepped(_ sender: NSStepper) {
+        app.setBaseFontSize(sender.doubleValue)
+        sync(finished: sizeField)
+    }
 
     @objc private func hiddenFilesClicked(_ sender: NSButton) { app.setShowHiddenFiles(sender.state == .on) }
 
     @objc private func pageSizeTyped(_ sender: NSTextField) {
-        let text = sender.stringValue.trimmingCharacters(in: .whitespaces)
-        if let n = Double(text.replacingOccurrences(of: ",", with: ".")), n.isFinite { app.setTreePageSize(n) }
-        sync()
+        if let text = typed(in: sender), let n = Double(text.replacingOccurrences(of: ",", with: ".")), n.isFinite {
+            app.setTreePageSize(n)
+        }
+        sync(finished: sender)
     }
 
-    @objc private func pageSizeStepped(_ sender: NSStepper) { app.setTreePageSize(sender.doubleValue) }
+    @objc private func pageSizeStepped(_ sender: NSStepper) {
+        app.setTreePageSize(sender.doubleValue)
+        sync(finished: pageSizeField)
+    }
 
     @objc private func openFile(_ sender: Any?) { app.openSettingsFile() }
 
@@ -290,4 +322,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         sender.makeFirstResponder(nil)
         return true
     }
+
+    func windowWillClose(_ notification: Notification) { app.settingsStore.flush() }
 }

@@ -36,6 +36,7 @@ final class LanguageSettingTests: XCTestCase {
 
     private func show(_ json: String, in language: LanguageTag) throws {
         L10n.language = language
+        app.settingsStore.flush() // what waits would go over the new file
         try Data(json.utf8).write(to: AppPaths.settingsFile)
         app.reloadSettings()
         app.showSettings(nil)
@@ -46,7 +47,10 @@ final class LanguageSettingTests: XCTestCase {
         popUp.sendAction(popUp.action, to: popUp.target)
     }
 
-    private func stored() throws -> String? { try InterfaceLanguage.storedSetting() }
+    private func stored() throws -> String? {
+        app.settingsStore.flush()
+        return try InterfaceLanguage.storedSetting()
+    }
     private var questions: Int { Alerts.shown.filter { $0 == "restartForLanguage" }.count }
 
     /// FR-1, FR-4, AC-2.
@@ -111,10 +115,12 @@ final class LanguageSettingTests: XCTestCase {
                 XCTAssertEqual(app.settings.fontSize, 14.5)
             }
         }
-        // As written in the file: out of range, but nobody has changed it.
-        try show(#"{"settingsVersion":1,"fontSize":99.5}"#, in: .russian)
+        // Out of range in the file: the nearest size is in effect, and the file stays as long as nobody changes it.
+        let json = #"{"settingsVersion":1,"fontSize":99.5}"#
+        try show(json, in: .russian)
         app.settingsWindow!.sizeField.sendAction(app.settingsWindow!.sizeField.action, to: app.settingsWindow!.sizeField.target)
-        XCTAssertEqual(app.settings.fontSize, 99.5)
+        XCTAssertEqual(app.settings.fontSize, 72)
+        XCTAssertEqual(try String(contentsOf: AppPaths.settingsFile, encoding: .utf8), json)
     }
 
     /// The console gets the region of macOS, not of the interface.

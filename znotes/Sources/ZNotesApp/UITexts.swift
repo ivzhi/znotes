@@ -6,6 +6,7 @@ enum UITexts {
     static func openEverything(_ app: AppController, _ wc: MainWindowController) {
         wc.showReplaceBar(nil)
         wc.noticeBar.missing = ["a", "b"].map { MissingFile(id: UUID(), name: "\($0).txt", path: "/\($0)", textIsInTab: true) }
+        wc.noticeBar.settingsAreUnreadable = true
         if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
         TransferPanel.sample.show(over: wc.window)
         app.showSettings(nil)
@@ -39,12 +40,17 @@ enum UITexts {
             guard window.styleMask.contains(.resizable) else { continue }
             let frame = window.frame
             window.setFrame(NSRect(origin: frame.origin, size: window.minSize), display: true)
-            // The replace bar needs more room than a panel leaves it in the smallest window: one at a time.
+            // The replace bar needs more room than a panel or two messages leave it in the smallest window: one at a time.
             if let wc = window.windowController as? MainWindowController, wc.treeSplit.isPanelShown, !wc.findBar.isHidden {
                 wc.findBar.close(nil)
                 look("smallest size with the tree")
                 wc.collapseTree()
                 wc.showReplaceBar(nil)
+                let files = wc.noticeBar.missing
+                wc.noticeBar.missing = []
+                look("smallest size with the message about settings.json")
+                wc.noticeBar.settingsAreUnreadable = false
+                wc.noticeBar.missing = files
             }
             look("smallest size")
             window.setFrame(frame, display: true)

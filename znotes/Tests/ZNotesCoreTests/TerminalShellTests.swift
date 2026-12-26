@@ -217,14 +217,14 @@ final class TerminalSettingsTests: XCTestCase {
     func testMergeWriteChangesOnlyTheSectionAndKeepsUnknownKeys() throws {
         let url = dir.appendingPathComponent("settings.json")
         try Data(#"{"theme":"dark","futureKey":{"a":[1,2,3]},"terminal":{"shell":"/bin/zsh","unknownTerminalKey":true}}"#.utf8).write(to: url)
-        try SettingsFile.update(section: "terminal", keys: ["shell": "/bin/bash"], at: url)
+        try SettingsStore(url: url).change([(["terminal", "shell"], .string("/bin/bash"))])
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         XCTAssertEqual(root["theme"] as? String, "dark")
         XCTAssertEqual((root["futureKey"] as? [String: Any])?["a"] as? [Int], [1, 2, 3])
         let term = try XCTUnwrap(root["terminal"] as? [String: Any])
         XCTAssertEqual(term["shell"] as? String, "/bin/bash")
         XCTAssertEqual(term["unknownTerminalKey"] as? Bool, true)
-        try SettingsFile.update(section: "plugins", value: ["enabled": ["a"]], at: url)
+        try SettingsStore(url: url).change([(["plugins"], JSONValue(any: ["enabled": ["a"]]))])
         let root2 = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         XCTAssertEqual((root2["terminal"] as? [String: Any])?["shell"] as? String, "/bin/bash", "another section is untouched")
         XCTAssertNotNil(root2["plugins"])
@@ -232,8 +232,8 @@ final class TerminalSettingsTests: XCTestCase {
 
     func testNilValueWritesNullAndMeansDefault() throws {
         let url = dir.appendingPathComponent("settings.json")
-        try SettingsFile.update(section: "terminal", keys: ["shell": "/bin/bash"], at: url)
-        try SettingsFile.update(section: "terminal", keys: ["shell": nil], at: url)
+        try SettingsStore(url: url).change([(["terminal", "shell"], .string("/bin/bash"))])
+        try SettingsStore(url: url).change([(["terminal", "shell"], .null)])
         XCTAssertNil(TerminalSettings.load(from: url).shell)
     }
 
@@ -244,8 +244,8 @@ final class TerminalSettingsTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path) }
         if getuid() != 0 {
-            XCTAssertThrowsError(try SettingsFile.update(section: "terminal", keys: ["shell": "/bin/bash"], at: url))
-            XCTAssertThrowsError(try SettingsFile.update(section: "terminal", value: [:], at: url))
+            XCTAssertThrowsError(try SettingsStore(url: url).change([(["terminal", "shell"], .string("/bin/bash"))]))
+            XCTAssertThrowsError(try SettingsStore(url: url).change([(["terminal"], .object([:]))]))
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         XCTAssertEqual(try Data(contentsOf: url), content)
@@ -255,16 +255,16 @@ final class TerminalSettingsTests: XCTestCase {
         let url = dir.appendingPathComponent("settings.json")
         let broken = Data(#"{"theme": "dark", oops"#.utf8)
         try broken.write(to: url)
-        XCTAssertThrowsError(try SettingsFile.update(section: "terminal", keys: ["shell": "/bin/bash"], at: url)) {
+        XCTAssertThrowsError(try SettingsStore(url: url).change([(["terminal", "shell"], .string("/bin/bash"))])) {
             guard case SettingsFile.UpdateError.notParsable = $0 else { return XCTFail("\($0)") }
         }
-        XCTAssertThrowsError(try SettingsFile.update(section: "terminal", value: [:], at: url))
+        XCTAssertThrowsError(try SettingsStore(url: url).change([(["terminal"], .object([:]))]))
         XCTAssertEqual(try Data(contentsOf: url), broken)
     }
 
     func testWriteIsAtomicAndLeavesNoTemporaryFile() throws {
         let url = dir.appendingPathComponent("settings.json")
-        try SettingsFile.update(section: "terminal", keys: ["optionAsMeta": true], at: url)
+        try SettingsStore(url: url).change([(["terminal", "optionAsMeta"], .bool(true))])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["settings.json"])
         XCTAssertTrue(TerminalSettings.load(from: url).optionAsMeta)
     }
@@ -366,7 +366,7 @@ final class ToolbarSettingKeyTests: XCTestCase {
     func testChangingOneKeyKeepsForeignKeys() throws {
         let url = dir.appendingPathComponent("settings.json")
         try Data(#"{"theme":"dark","futureKey":{"a":[1,2]},"showToolbar":true}"#.utf8).write(to: url)
-        try SettingsFile.update(section: "showToolbar", value: false, at: url)
+        try SettingsStore(url: url).change([(["showToolbar"], .bool(false))])
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         XCTAssertEqual(root["showToolbar"] as? Bool, false)
         XCTAssertEqual(root["theme"] as? String, "dark")
@@ -377,7 +377,7 @@ final class ToolbarSettingKeyTests: XCTestCase {
         let url = dir.appendingPathComponent("settings.json")
         let broken = Data(#"{"theme": "dark", "oops"#.utf8)
         try broken.write(to: url)
-        XCTAssertThrowsError(try SettingsFile.update(section: "showToolbar", value: false, at: url))
+        XCTAssertThrowsError(try SettingsStore(url: url).change([(["showToolbar"], .bool(false))]))
         XCTAssertEqual(try Data(contentsOf: url), broken)
     }
 }

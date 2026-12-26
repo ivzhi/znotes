@@ -149,18 +149,24 @@ final class ToolTipTests: XCTestCase {
         }
     }
 
+    /// Changes that follow each other quickly are written together.
+    private var savedSettings: AppSettings {
+        app.settingsStore.flush()
+        return AppSettings.load()
+    }
+
     /// FR-21: "Escapes" is off at first, and new windows and the next launch get the last state.
     func testEscapesCheckboxIsRemembered() throws {
         let first = openWindow()
         XCTAssertEqual(first.findBar.specialsBox.state, .off)
         first.findBar.specialsBox.performClick(nil)
-        XCTAssertTrue(AppSettings.load().searchSpecialCharacters)
+        XCTAssertTrue(savedSettings.searchSpecialCharacters)
         XCTAssertEqual(openWindow().findBar.specialsBox.state, .on)
         let next = AppController()
         Self.keepAlive.append(next)
-        XCTAssertTrue(AppSettings.load().searchSpecialCharacters)
+        XCTAssertTrue(savedSettings.searchSpecialCharacters)
         first.findBar.specialsBox.performClick(nil)
-        XCTAssertFalse(AppSettings.load().searchSpecialCharacters)
+        XCTAssertFalse(savedSettings.searchSpecialCharacters)
     }
 
     /// Narrowing the window adds a row to the bar and moves the text down, widening takes it back.

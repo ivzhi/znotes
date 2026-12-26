@@ -282,8 +282,10 @@ final class ConsolePanelController: NSObject, ConsolePanel {
 
     func applySettings(_ new: ConsoleContext) {
         context = new
+        let font = font()
         for s in sessions {
-            s.view.font = font()
+            // Setting even the same font drops the selection.
+            if s.view.font != font { s.view.font = font }
             s.view.optionAsMetaKey = new.settings.optionAsMeta
             s.view.colors = new.colors
             s.view.allowClipboardWrite = new.settings.allowClipboardWrite

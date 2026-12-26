@@ -230,7 +230,7 @@ final class PluginStoreTests: PluginTestCase {
          "plugins": {"dev.other": {"a": 1}, "dev.znotes.x": {"old": true}}}
         """
         try original.write(to: url, atomically: true, encoding: .utf8)
-        try SettingsFile.update(["plugins", "dev.znotes.x"], to: .object(["skipCode": .bool(true)]), at: url)
+        try SettingsStore(url: url).change([(["plugins", "dev.znotes.x"], .object(["skipCode": .bool(true)]))])
         let v = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))
         XCTAssertEqual(v["fontSize"], .number(15))
         XCTAssertEqual(v["terminal"]?["shell"], .string("/bin/zsh"))
@@ -242,7 +242,7 @@ final class PluginStoreTests: PluginTestCase {
         XCTAssertEqual(s.fontSize, 15)
         XCTAssertEqual(s.plugins?["dev.other"], .object(["a": .number(1)]))
         // Removal (uninstall).
-        try SettingsFile.update(["plugins", "dev.znotes.x"], to: nil, at: url)
+        try SettingsStore(url: url).change([(["plugins", "dev.znotes.x"], nil)])
         let w = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url))
         XCTAssertNil(w["plugins"]?["dev.znotes.x"])
         XCTAssertNotNil(w["plugins"]?["dev.other"])
@@ -252,7 +252,7 @@ final class PluginStoreTests: PluginTestCase {
         let url = root.appendingPathComponent("settings.json")
         let broken = "{\"fontSize\": 15, oops"
         try broken.write(to: url, atomically: true, encoding: .utf8)
-        XCTAssertThrowsError(try SettingsFile.update(["plugins", "x"], to: .bool(true), at: url))
+        XCTAssertThrowsError(try SettingsStore(url: url).change([(["plugins", "x"], .bool(true))]))
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), broken)
     }
 

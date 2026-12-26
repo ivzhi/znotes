@@ -476,7 +476,7 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(tree.view.viewOptions.toolTip, L("Вид дерева", "Tree View Options"))
         choose(sort: .size)
         XCTAssertEqual(rows(), ["y", "z", "b", "c", "a"])
-        XCTAssertEqual(AppSettings.load().treeSort, .size)
+        XCTAssertEqual(savedSettings.treeSort, .size)
         XCTAssertEqual(second.folderTree!.model.sort, .size)
         XCTAssertEqual(tree.makeViewMenu().items.filter { $0.state == .on }.map(\.title), [TreeViewOptions.title(.size)])
         choose(sort: .modified)
@@ -505,9 +505,9 @@ final class FolderTreeTests: XCTestCase {
         panelWidth(500)
         XCTAssertEqual(tree.view.scrollView.frame.minY, tree.view.header.frame.maxY)
         XCTAssertEqual(cells(a), [TreeColumns.dateText(Date(timeIntervalSince1970: 86_400 * 40)), TreeColumns.sizeText(5)])
-        XCTAssertEqual(AppSettings.load().treeColumns, [.modified, .size])
+        XCTAssertEqual(savedSettings.treeColumns, [.modified, .size])
         app.reloadSettings()
-        let restarted = AppSettings.load()
+        let restarted = savedSettings
         XCTAssertEqual(restarted.treeColumns, [.modified, .size])
         XCTAssertEqual(restarted.treeSort, .modified)
         choose(column: .modified)
@@ -875,6 +875,7 @@ final class FolderTreeTests: XCTestCase {
         showRoot()
         waitUntil("open") { rows().contains("a.txt*") }
         select(a, b, c, d)
+        let moveQuestions = { Alerts.shown.filter { $0 == "moveFiles" }.count }, asked = moveQuestions()
         // As in the tree: which of the alphabets comes first depends on the languages of the system.
         let inTree = rows().map { root + "/" + $0.replacingOccurrences(of: "*", with: "") }
         XCTAssertEqual(Array(inTree.prefix(2)), [d, a])
@@ -888,6 +889,8 @@ final class FolderTreeTests: XCTestCase {
         select(a, b)
         XCTAssertTrue(wc.tabBar.performDragOperation(TestDrag(tree)))
         XCTAssertEqual(wc.documents.count, 3)
+        // Nothing of this moves a file or asks about it.
+        XCTAssertEqual(moveQuestions(), asked)
         // Copy Path.
         let general = NSPasteboard.general, saved = general.string(forType: .string)
         defer { MainWindowController.copyToPasteboard(saved ?? "") }
@@ -965,6 +968,12 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertGreaterThan(Set(points(a).map { ($0.y * 10).rounded() }).count, 8, "the edge is not straight")
     }
 
+    /// Changes that follow each other quickly are written together.
+    private var savedSettings: AppSettings {
+        app.settingsStore.flush()
+        return AppSettings.load()
+    }
+
     // MARK: Session and settings window
 
     /// FR-19.
@@ -994,12 +1003,12 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(s.hiddenFilesBox.state, .off)
         XCTAssertEqual(s.pageSizeField.stringValue, "100")
         s.hiddenFilesBox.performClick(nil)
-        XCTAssertTrue(AppSettings.load().showHiddenFiles)
+        XCTAssertTrue(savedSettings.showHiddenFiles)
         for (typed, used) in [("50", "50"), ("500", "100"), ("3", "10"), ("abc", "10"), ("", "10")] {
             s.pageSizeField.stringValue = typed
             s.pageSizeField.sendAction(s.pageSizeField.action, to: s.pageSizeField.target)
             XCTAssertEqual(s.pageSizeField.stringValue, used, typed)
-            XCTAssertEqual(String(AppSettings.load().treePageSize), used, typed)
+            XCTAssertEqual(String(savedSettings.treePageSize), used, typed)
         }
     }
 }

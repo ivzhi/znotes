@@ -24,7 +24,7 @@ final class FileTransferTests: XCTestCase {
         }
         root = files.standardizedFileURL.path
         setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
-        setenv("ZNOTES_TEST_ALERT_ANSWER", "transferFailed=first", 1)
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "transferFailed=first,moveFiles=first", 1)
         AppSettings().save()
         app = AppController()
         app.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
@@ -657,6 +657,213 @@ final class FileTransferTests: XCTestCase {
             XCTAssertEqual(names(disk).filter { $0.hasPrefix(".znotes") }, [])
             XCTAssertEqual([exists(small), exists(big), exists(last)], [false, true, true])
             XCTAssertFalse(NSApp.windows.contains { $0 is TransferPanel && $0.isVisible })
+        }
+    }
+
+    // MARK: Dropping on a folder
+
+    /// Drags the selected rows over a row (nil: the empty space) of a tree, as AppKit asks its destination.
+    private func drag(over path: String?, of target: FolderTree? = nil, _ change: (TestDrag) -> Void = { _ in }) -> (NSDragOperation, TestDrag) {
+        let target = target ?? tree, drag = TestDrag(tree)
+        target.view.window?.layoutIfNeeded()
+        drag.hover(target, path)
+        change(drag)
+        _ = target.outline.draggingEntered(drag)
+        return (target.outline.draggingUpdated(drag), drag)
+    }
+
+    /// Drops the selected rows and waits for what follows. False: the tree does not take them.
+    @discardableResult
+    private func drop(on path: String?, of target: FolderTree? = nil, line: UInt = #line, _ change: (TestDrag) -> Void = { _ in }) -> Bool {
+        let target = target ?? tree, (operation, drag) = drag(over: path, of: target, change)
+        guard operation == .move, target.outline.prepareForDragOperation(drag), target.outline.performDragOperation(drag) else {
+            target.outline.draggingExited(drag)
+            return false
+        }
+        target.outline.concludeDragOperation(drag)
+        pause(0.05) // the question, and its answer
+        waitUntil("the end", line: line) { app.canStartTransfer }
+        app.sessionQueue.sync {}
+        XCTAssertFalse(exists(journal), "the journal", line: line)
+        return true
+    }
+
+    private var moveQuestions: Int { Alerts.shown.filter { $0 == "moveFiles" }.count }
+
+    private func answerMove(_ button: String) { setenv("ZNOTES_TEST_ALERT_ANSWER", "transferFailed=first,moveFiles=\(button)", 1) }
+
+    /// AC-30, FR-48: one question for all the files; "Cancel" leaves everything, "Move" moves.
+    func testDroppedFilesAreMovedAfterOneQuestion() throws {
+        let files = try ["a.txt", "b.txt", "c.txt"].map { try file($0, $0) }
+        showRoot()
+        select(files[0], files[1], files[2])
+        let before = moveQuestions
+        answerMove("second")
+        XCTAssertTrue(drop(on: x))
+        XCTAssertEqual(moveQuestions, before + 1)
+        XCTAssertEqual(visible(x), [])
+        XCTAssertTrue(files.allSatisfy(exists))
+        answerMove("first")
+        XCTAssertTrue(drop(on: x))
+        XCTAssertEqual(moveQuestions, before + 2)
+        XCTAssertEqual(visible(x), ["a.txt", "b.txt", "c.txt"])
+        XCTAssertFalse(files.contains(where: exists))
+        waitUntil("the tree") { tree.testRow(files[0]) == nil }
+    }
+
+    /// FR-48: the names and the folder; a long list is shortened; ↩ moves and Esc cancels.
+    func testTextOfTheQuestion() throws {
+        let one = MoveQuestion.alert([root + "/a.txt"], to: x)
+        XCTAssertTrue(one.messageText.contains("a.txt") && one.messageText.contains("x"), one.messageText)
+        XCTAssertTrue(one.informativeText.hasSuffix((x as NSString).abbreviatingWithTildeInPath))
+        XCTAssertEqual(one.buttons.map(\.keyEquivalent), ["\r", "\u{1b}"])
+        let many = MoveQuestion.alert((1...14).map { root + "/f\($0).txt" }, to: x)
+        XCTAssertTrue(many.messageText.contains("14"), many.messageText)
+        let lines = many.informativeText.components(separatedBy: "\n")
+        XCTAssertTrue(lines.contains("f10.txt"))
+        XCTAssertFalse(lines.contains("f11.txt"))
+        XCTAssertTrue(lines.contains(L("И ещё файлов: \(4)", "More files: \(4)")))
+    }
+
+    /// The sheet itself, answered by its buttons. Until then nothing moves and nothing else starts.
+    func testSheetOfADrop() throws {
+        let a = try file("a.txt")
+        showRoot()
+        select(a)
+        unsetenv("ZNOTES_TEST_ALERT_ANSWER")
+        app.fileClipboard = FileClipboard(paths: [a], isCut: false)
+        for button in [1, 0] {
+            let (operation, drag) = drag(over: x)
+            XCTAssertEqual(operation, .move)
+            XCTAssertTrue(tree.outline.performDragOperation(drag))
+            waitUntil("the question") { wc.window?.attachedSheet != nil }
+            XCTAssertFalse(app.canStartTransfer)
+            XCTAssertEqual(self.drag(over: x).0, [], "no second drop")
+            XCTAssertTrue(exists(a))
+            XCTAssertTrue(Alerts.click(button))
+            waitUntil("answered") { wc.window?.attachedSheet == nil && app.canStartTransfer }
+            XCTAssertEqual(exists(a), button == 1)
+        }
+        XCTAssertEqual(visible(x), ["a.txt"])
+        XCTAssertEqual(app.fileClipboard.paths, [x + "/a.txt"], "what was copied is where the file is now")
+    }
+
+    /// A tab with unsaved changes follows its file, and no other question is asked about it.
+    func testDroppedOpenFileKeepsItsTabAndEdits() throws {
+        let a = try file("a.txt", "1"), to = x + "/a.txt", doc = try open(a)
+        try replaceText(of: doc, "2")
+        showRoot()
+        select(a)
+        XCTAssertTrue(drop(on: x))
+        XCTAssertEqual([read(a), read(to), doc.text], [nil, "1", "2"])
+        XCTAssertEqual(doc.fileURL?.path, to)
+        XCTAssertTrue(doc.isDirty)
+        assertQuiet()
+        save(doc)
+        XCTAssertEqual([read(a), read(to)], [nil, "2"])
+    }
+
+    /// AC-31, and what else is not taken.
+    func testWhatTheTreeDoesNotTake() throws {
+        let a = try file("a.txt"), d = try folder("d"), link = root + "/link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: d)
+        showRoot()
+        let before = moveQuestions
+        for paths in [[d], [link], [a, d], [a, link]] {
+            waitUntil("the rows") { paths.allSatisfy { tree.testRow($0) != nil } }
+            tree.outline.selectRowIndexes(IndexSet(paths.compactMap { tree.testRow($0) }), byExtendingSelection: false)
+            XCTAssertFalse(drop(on: x), "\(paths)")
+        }
+        select(a)
+        XCTAssertFalse(drop(on: x) { $0.draggingSource = nil }, "from Finder or another znotes")
+        XCTAssertFalse(drop(on: x) { $0.draggingSourceOperationMask = .copy }, "⌥ asks for a copy")
+        XCTAssertFalse(drop(on: a), "a file")
+        XCTAssertFalse(drop(on: nil), "the empty space")
+        XCTAssertEqual(moveQuestions, before)
+        XCTAssertEqual(visible(root), ["a.txt", "d", "link", "x"])
+        XCTAssertEqual(visible(d) + visible(x), [])
+    }
+
+    /// FR-49: into the folder they are in — nothing, not even a question.
+    func testDropIntoTheSameFolder() throws {
+        let a = try file("x/a.txt")
+        try FileManager.default.createSymbolicLink(atPath: root + "/to-x", withDestinationPath: x)
+        showRoot()
+        tree.reveal(x, expandsLast: true)
+        select(a)
+        let before = moveQuestions
+        for folder in [x, root + "/to-x"] {
+            XCTAssertTrue(drop(on: folder))
+            XCTAssertEqual(read(a), "text")
+        }
+        XCTAssertEqual(moveQuestions, before)
+    }
+
+    /// The files come from the tree of another window.
+    func testDropInAnotherWindow() throws {
+        let a = try file("a.txt")
+        showRoot()
+        app.newWindow(nil)
+        let second = app.windowControllers[1]
+        EditorToolbarTests.keepAlive.append(second)
+        second.window?.setFrame(NSRect(x: 200, y: 100, width: 900, height: 500), display: true)
+        if !second.treeSplit.isPanelShown { second.toggleTree(nil) }
+        let other = try XCTUnwrap(second.folderTree)
+        other.reveal(root, expandsLast: true)
+        waitUntil("the other tree") { other.testRow(x) != nil && !other.model.isRevealing }
+        select(a)
+        XCTAssertTrue(drop(on: x, of: other))
+        XCTAssertEqual(visible(x), ["a.txt"])
+    }
+
+    /// FR-49: a collapsed folder under the pointer takes the drop. Opening it after a while is the outline's own work,
+    /// which follows the real pointer: it is in the checks by hand (README).
+    func testCollapsedFolderTakesTheDrag() throws {
+        let a = try file("a.txt")
+        showRoot()
+        select(a)
+        XCTAssertFalse(tree.model.isExpanded(x))
+        let (operation, drag) = drag(over: x)
+        XCTAssertEqual(operation, .move)
+        XCTAssertTrue(tree.outline.isExpandable(tree.outline.item(atRow: try XCTUnwrap(tree.testRow(x)))))
+        tree.outline.draggingExited(drag)
+        XCTAssertTrue(exists(a))
+    }
+
+    // MARK: Found by the review of "Paste"
+
+    /// One disk does not tell `a.txt` from `A.txt`: "Replace" for all must not throw away what this command has brought.
+    func testReplaceForAllDoesNotCareAboutTheCase() throws {
+        let one = try folder("one"), two = try folder("two")
+        let files = [try file(one + "/a.txt", "one"), try file(two + "/A.txt", "two")]
+        try file("x/a.txt", "old")
+        var n = 0
+        FileTransfer.answer = { _ in
+            n += 1
+            return n == 1 ? (.replace, true) : (.rename, false)
+        }
+        XCTAssertEqual(paste(files, cut: true), [])
+        XCTAssertEqual(n, 2)
+        XCTAssertEqual([read(x + "/a.txt"), read(x + "/A 2.txt"), read(trash + "/a.txt")], ["one", "two", "old"])
+    }
+
+    /// An operation that is refused at once does not leave those behind it waiting forever.
+    func testQueueGoesOnAfterARefusal() throws {
+        for isTransfer in [true, false] {
+            let a = try file("a.txt"), b = try file("b.txt")
+            var first = false, refused: String?, last: String??
+            if isTransfer {
+                app.relocator.transfer(FileJob(from: a, to: x + "/a.txt", isCopy: false), CopyControl()) { _ in first = true }
+            } else {
+                app.relocator.rename(a, to: "c.txt") { _ in first = true }
+            }
+            app.relocator.rename(root + "/gone", to: "y") { refused = $0 }
+            app.relocator.rename(b, to: "d.txt") { last = .some($0) }
+            waitUntil("all of them") { first && refused != nil && last != nil }
+            XCTAssertFalse(app.relocator.isBusy)
+            XCTAssertTrue(exists(root + "/d.txt"))
+            app.sessionQueue.sync {}
+            for path in [x + "/a.txt", root + "/c.txt", root + "/d.txt"] { unlink(path) }
         }
     }
 

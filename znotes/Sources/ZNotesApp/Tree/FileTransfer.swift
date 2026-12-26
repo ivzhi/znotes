@@ -116,7 +116,7 @@ final class FileTransfer {
             guard let self else { return }
             switch result {
             case .done:
-                self.placed.insert(to)
+                self.placed.insert(Self.anyCase(to))
                 self.goOn()
             case .stopped: self.finish()
             case .failed(let reason): self.fail(reason)
@@ -126,6 +126,8 @@ final class FileTransfer {
     }
 
     // MARK: The name is taken
+
+    private static func anyCase(_ path: String) -> String { path.folding(options: .caseInsensitive, locale: nil) }
 
     private func nameIsTaken(_ from: String, _ to: String) {
         let name = FilePath.name(to), whyNot = whyNotReplaced(to)
@@ -139,14 +141,15 @@ final class FileTransfer {
             case .skip: self.goOn()
             }
         }
-        if let answer = answerForAll, answer != .replace || whyNot == nil && !placed.contains(to) { return act(answer) }
+        if let answer = answerForAll, answer != .replace || whyNot == nil && !placed.contains(Self.anyCase(to)) { return act(answer) }
         isAsking = true
         panel?.orderOut(nil)
         ask(Question(name: name, folder: FilePath.name(folder), freeName: freeName, whyNotReplaced: whyNot,
                      isAboutMore: index + 1 < files.count)) { [weak self] answer, isForAll in
             guard let self else { return }
             if isForAll { self.answerForAll = answer }
-            self.afterSheet {
+            Self.afterSheet(of: self.wc) { [weak self] in
+                guard let self else { return }
                 self.isAsking = false
                 act(answer)
             }
@@ -188,9 +191,9 @@ final class FileTransfer {
     }
 
     /// A sheet that is still closing looks like an open question about the files of its window.
-    private func afterSheet(_ then: @escaping () -> Void) {
+    static func afterSheet(of wc: MainWindowController?, _ then: @escaping () -> Void) {
         guard wc?.window?.attachedSheet != nil else { return then() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.afterSheet(then) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak wc] in afterSheet(of: wc, then) }
     }
 
     // MARK: Progress and the end

@@ -220,6 +220,24 @@ final class FileCopyTests: XCTestCase {
         XCTAssertEqual(names(root + "/x"), ["a.txt"])
     }
 
+    /// The power went while a file was being replaced on another disk: the replaced file is back, the old one is gone, and
+    /// the copy, the only one of its text, gets a name next to it.
+    func testPowerCutWhileReplacing() throws {
+        let a = try file("a.txt"), to = try file("x/a.txt", "old"), temporary = FileCopy.temporaryPath(for: to)
+        let entry = try XCTUnwrap(RenamedEntry(a, to: to)), journal = journal
+        let record = MoveRecord(entry, followers: [try XCTUnwrap(Follower(a, entry))], temporary: temporary, replaces: true)
+        try journal.begin(record)
+        try journal.copied(record.id, XCTUnwrap(FileCopy.copy(a, to: temporary, fullSync: true, control: CopyControl())))
+        unlink(a)
+        let free = root + "/x/a 2.txt"
+        // The second time: znotes was killed before the session was written.
+        for _ in 0..<2 {
+            XCTAssertEqual(self.journal.recover()?.paths, [a: free])
+            XCTAssertEqual([read(free), read(to)], ["text", "old"])
+            XCTAssertEqual(names(root + "/x"), ["a 2.txt", "a.txt"])
+        }
+    }
+
     /// znotes was killed after the replaced file went to the Trash, or before that: the file that has the name is not touched.
     func testCrashWhileReplacing() throws {
         let a = try file("a.txt"), to = try file("x/a.txt", "")

@@ -206,6 +206,14 @@
         "ru": "Не удалось открыть {0}: {1}",
         "text": "Não é possível abrir {0}: {1}"
       },
+      "Cannot read settings.json.": {
+        "ru": "Не удалось прочитать settings.json.",
+        "text": "Não é possível ler settings.json."
+      },
+      "Cannot read settings.json. Settings cannot be changed until the file is fixed.": {
+        "ru": "Не удалось прочитать settings.json. Настройки нельзя менять, пока файл не исправлен.",
+        "text": "Não é possível ler settings.json. As definições não podem ser alteradas até que o ficheiro seja corrigido."
+      },
       "Cannot read settings.json: {0}": {
         "ru": "Не удалось прочитать settings.json: {0}",
         "text": "Não é possível ler settings.json: {0}"
@@ -225,6 +233,10 @@
       "Cannot save in {0}": {
         "ru": "Текст нельзя сохранить в {0}",
         "text": "Não é possível guardar em {0}"
+      },
+      "Cannot write settings.json: {0}": {
+        "ru": "Не удалось записать settings.json: {0}",
+        "text": "Não é possível escrever settings.json: {0}"
       },
       "Cannot write the session: {0}": {
         "ru": "Не удалось записать сессию: {0}",
@@ -914,6 +926,10 @@
         "ru": "И ещё файлов: {0}",
         "text": "Mais ficheiros: {0}"
       },
+      "Move": {
+        "ru": "Перенести",
+        "text": "Mover"
+      },
       "Move Line": {
         "ru": "Переместить строку",
         "text": "Mover linha"
@@ -929,6 +945,26 @@
       "Move to Find": {
         "ru": "Перенести в поиск",
         "text": "Levar para a pesquisa"
+      },
+      "Move {0} files to “{1}”?": {
+        "ru": {
+          "one": "Перенести {0} файл в папку «{1}»?",
+          "few": "Перенести {0} файла в папку «{1}»?",
+          "many": "Перенести {0} файлов в папку «{1}»?"
+        },
+        "en": {
+          "one": "Move {0} file to “{1}”?",
+          "other": "Move {0} files to “{1}”?"
+        },
+        "forms": {
+          "one": "Mover {0} ficheiro para “{1}”?",
+          "many": "Mover {0} de ficheiros para “{1}”?",
+          "other": "Mover {0} ficheiros para “{1}”?"
+        }
+      },
+      "Move “{0}” to “{1}”?": {
+        "ru": "Перенести «{0}» в папку «{1}»?",
+        "text": "Mover “{0}” para “{1}”?"
       },
       "Moving Files": {
         "ru": "Перенос файлов",

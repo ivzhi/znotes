@@ -86,7 +86,8 @@ final class FontTests: XCTestCase {
     }
 
     private func file() throws -> [String: Any] {
-        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: AppPaths.settingsFile)) as? [String: Any])
+        app.settingsStore.flush() // changes that follow each other quickly are written together
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: AppPaths.settingsFile)) as? [String: Any])
     }
 
     /// The font of every character of the tab, which must be one and the same.
@@ -339,8 +340,10 @@ final class FontTests: XCTestCase {
         for selection in [NSRange(location: 10, length: 0), NSRange(location: 5, length: 12)] {
             tv.setSelectedRange(selection)
             type(selection.length == 0 ? "15" : "16")
+            app.settingsStore.flush()
             XCTAssertEqual(tv.selectedRange(), selection)
             try choose(settingsWindow.monoFontPopUp, selection.length == 0 ? "Monaco" : nil)
+            app.settingsStore.flush()
             XCTAssertEqual(tv.selectedRange(), selection)
         }
         XCTAssertFalse(tab.isDirty)
@@ -360,6 +363,7 @@ final class FontTests: XCTestCase {
         tv.setSelectedRange(NSRange(location: short, length: 0))
         try Data("{}".utf8).write(to: AppPaths.settingsFile)
         type("16")
+        app.settingsStore.flush()
         XCTAssertEqual(tv.selectedRange(), NSRange(location: (tab.text as NSString).length, length: 0))
     }
 
@@ -374,16 +378,19 @@ final class FontTests: XCTestCase {
         for name in ["Menlo-Regular", "Monaco", "Menlo-Regular"] {
             select(#""wrapLines""#)
             try choose(settingsWindow.monoFontPopUp, name)
+            app.settingsStore.flush()
             XCTAssertTrue(tab.text.contains(name))
             XCTAssertEqual(selected(), #""wrapLines""#, name)
         }
         select(#""wrapLines""#)
         try choose(settingsWindow.textFontPopUp, "Helvetica")
+        app.settingsStore.flush()
         XCTAssertEqual(selected(), #""wrapLines""#, "another line changed")
 
         let cursor = (tab.text as NSString).range(of: #""wrapLines""#).location
         tv.setSelectedRange(NSRange(location: cursor, length: 0))
         try choose(settingsWindow.monoFontPopUp, "Monaco")
+        app.settingsStore.flush()
         XCTAssertEqual(tv.selectedRange().location, (tab.text as NSString).range(of: #""wrapLines""#).location)
     }
 
@@ -422,9 +429,7 @@ final class FontTests: XCTestCase {
     func testHugeSizeInTheFileOpensTheSettingsWindow() throws {
         try writeSettings(#"{"fontSize":1e20}"#)
         app.showSettings(nil)
-        XCTAssertEqual(settingsWindow.sizeField.stringValue, "1e+20")
-        type("1e+20") // unchanged text is not a choice
-        XCTAssertEqual(app.settings.fontSize, 1e20)
+        XCTAssertEqual(settingsWindow.sizeField.stringValue, "72")
     }
 
     func testFontLabelsShareTheBaselineOfTheirPopUps() throws {

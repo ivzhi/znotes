@@ -59,9 +59,9 @@ final class ColorSettingsAppTests: XCTestCase {
     }
 
     func testSavedSettingsApplyToTheOpenTabWithoutTouchingTheDocument() throws {
-        try SettingsFile.update(["colors", "dark", "editorBackground"], to: .string("#102030"))
-        try SettingsFile.update(["colors", "dark", "editorText"], to: .string("#FFEEDD"))
-        try SettingsFile.update(["colors", "light", "editorText"], to: .string("oops"))
+        try SettingsStore().change([(["colors", "dark", "editorBackground"], .string("#102030"))])
+        try SettingsStore().change([(["colors", "dark", "editorText"], .string("#FFEEDD"))])
+        try SettingsStore().change([(["colors", "light", "editorText"], .string("oops"))])
         app.reloadSettings()
         try assertColors(.darkAqua, background: "#102030", text: "#FFEEDD")
         try assertColors(.aqua, background: "#FFFFFF", text: "#000000")

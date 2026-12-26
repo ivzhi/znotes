@@ -21,11 +21,17 @@ public enum ZNotes {
 }
 
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
-    private(set) var settings = AppSettings()
-    private var fontSizeOverride: Double?
+    let settingsStore = SettingsStore()
+    var settings: AppSettings { settingsStore.settings }
+    var settingsWatcher: FileWatcher?
+    /// The user has closed the message that settings.json cannot be read.
+    var settingsNoticeClosed = false
+    var settingsWindow: SettingsWindowController?
+    /// The temporary size of the zoom buttons.
+    var fontSizeOverride: Double?
     /// Font size the plugins know about.
-    private lazy var lastFontSize = effectiveSettings.fontSize
-    private(set) var recent = RecentFiles()
+    lazy var lastFontSize = effectiveSettings.fontSize
+    var recent = RecentFiles()
     private(set) var windowControllers: [MainWindowController] = []
     private var closed = ClosedItems()
     private var watchers: [UUID: FileWatcher] = [:]
@@ -68,15 +74,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var hasClosedTabs: Bool { !closed.isEmpty }
     private var testMode: Bool { TestHooks.isActive }
 
+    override init() {
+        super.init()
+        connectSettingsStore()
+    }
+
     // MARK: Lifecycle
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["NSQuitAlwaysKeepsWindows": false])
         NSApp.mainMenu = MenuBuilder.systemMainMenu(withoutWindows: self)
-        AppSettings.migrate()
-        AppSettings.ensureFile()
-        AppSettings.addColorsSection()
-        settings = AppSettings.load()
+        startSettings()
         Theme.apply(settings.theme)
         recent = RecentFiles.load(limit: settings.recentFilesLimit)
         favorites = Favorites.load()
@@ -129,6 +137,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         term.setEventHandler { [weak self] in
+            self?.settingsStore.flush(reportingErrors: false) // nobody is there to answer
             self?.flushSession(synchronously: true)
             Console.backend?.terminateAll()
             exit(0)
@@ -194,18 +203,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// The quit in progress is a restart.
     private var restarting = false
+    /// The app may be gone in a moment: an error has to wait for the user.
+    private(set) var quitting = false
 
     /// Quits with all the questions of quitting and starts again; "Cancel" in any of them keeps the app running.
     func restart() {
-        settingsWindow?.window?.makeFirstResponder(nil) // a font size still being typed counts
         restarting = true
         NSApp.terminate(nil)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        defer { restarting = false }
+        quitting = true
+        defer { (restarting, quitting) = (false, false) }
+        settingsWindow?.window?.makeFirstResponder(nil) // a font size still being typed counts
         if settings.askToSaveOnQuit, !confirmQuitWithChangedFiles() { return .terminateCancel }
         if !confirmQuitWithRunningConsoleProcesses() { return .terminateCancel }
+        settingsStore.flush()
         plugins?.runtime.appWillTerminate()
         flushSession(synchronously: true)
         sessionSuspended = true // windows closing during termination must not overwrite the journal
@@ -237,9 +250,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    func applicationWillResignActive(_ notification: Notification) { flushSession() }
+    func applicationWillResignActive(_ notification: Notification) {
+        settingsStore.flush()
+        flushSession()
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        settingsStore.reload()
         for wc in windowControllers {
             for doc in wc.documents { checkDisk(doc, in: wc) }
             wc.folderTree?.refresh()
@@ -266,6 +283,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         if let r = rect, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { rect = nil }
         let wc = MainWindowController(app: self, frame: rect, bottomPanel: bottomPanel, sidePanel: sidePanel, console: console, tree: tree)
         windowControllers.append(wc)
+        showSettingsNotice(in: wc)
         return wc
     }
 
@@ -930,11 +948,40 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// "Paste" of a tree works or does not work now.
     private func refreshToolbars() { windowControllers.forEach { $0.editorToolbar.setNeedsRefresh() } }
 
+    /// The window that asks whether to move the dropped files.
+    private weak var askingToMove: MainWindowController? { didSet { refreshToolbars() } }
+    /// Neither while files are on their way, nor while the question about a drop is open. A closed window asks nothing.
+    var canStartTransfer: Bool { transfer == nil && !windowControllers.contains { $0 === askingToMove } }
+
     func paste(into folder: String, from wc: MainWindowController) {
-        guard transfer == nil, !fileClipboard.paths.isEmpty else { return }
+        guard canStartTransfer, !fileClipboard.paths.isEmpty else { return }
         let files = fileClipboard
         if files.isCut { fileClipboard = FileClipboard() }
-        let transfer = FileTransfer(app: self, files: files.paths, to: folder, isCopy: !files.isCut, in: wc)
+        startTransfer(files.paths, to: folder, isCopy: !files.isCut, from: wc)
+    }
+
+    /// Files dropped on a folder of a tree: one question for all of them, then the same as "Cut" and "Paste".
+    func move(_ files: [String], into folder: String, from wc: MainWindowController) {
+        let files = files.filter { !FileCopy.isSameFolder(FilePath.parent($0), folder) }
+        guard canStartTransfer, !files.isEmpty else { return }
+        askingToMove = wc
+        DispatchQueue.main.async { [weak self, weak wc] in // the drag ends first
+            guard let self, let window = wc?.window else { return }
+            // ↩ and Esc are for the question, also when the files come from another window.
+            window.makeKeyAndOrderFront(nil)
+            Alerts.presentSheet(id: "moveFiles", MoveQuestion.alert(files, to: folder), for: window) { [weak self, weak wc] response in
+                guard response == .alertFirstButtonReturn else { self?.askingToMove = nil; return }
+                FileTransfer.afterSheet(of: wc) {
+                    guard let self, let wc else { return }
+                    self.askingToMove = nil
+                    if self.transfer == nil { self.startTransfer(files, to: folder, isCopy: false, from: wc) }
+                }
+            }
+        }
+    }
+
+    private func startTransfer(_ files: [String], to folder: String, isCopy: Bool, from wc: MainWindowController) {
+        let transfer = FileTransfer(app: self, files: files, to: folder, isCopy: isCopy, in: wc)
         self.transfer = transfer
         transfer.start { [weak self] in self?.transfer = nil }
     }
@@ -1145,237 +1192,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         windowControllers.forEach { $0.folderTree?.setFavorites(favorites.paths) }
     }
 
-    // MARK: Settings, recent, misc
+    // MARK: Recent, misc
 
     private func noteRecent(_ url: URL) {
         recent.add(url.path)
         recent.save()
-    }
-
-    /// Re-reads only the `plugins` section after the plugin manager wrote it.
-    func reloadPluginSettings() {
-        settings.plugins = AppSettings.load().plugins
-    }
-
-    func reloadSettings() {
-        let oldPlugins = settings.plugins
-        settings = AppSettings.load()
-        if let rt = plugins?.runtime {
-            for id in rt.instances.keys where oldPlugins?[id] != settings.plugins?[id] { rt.settingsChanged(pluginID: id) }
-        }
-        recent.limit = settings.recentFilesLimit
-        fontSizeOverride = nil
-        applyFontToAllEditors()
-        windowControllers.forEach { $0.settingsDidChange() }
-        windowControllers.forEach { $0.applyConsoleSettings() }
-        settingsWindow?.sync()
-    }
-
-    func changeFontSize(by delta: Double) {
-        fontSizeOverride = delta == 0 ? nil : FontSettings.clampedSize(effectiveSettings.fontSize + delta)
-        applyFontToAllEditors()
-        windowControllers.forEach { $0.settingsDidChange() }
-    }
-
-    private func applyFontToAllEditors() {
-        Theme.apply(settings.theme)
-        for doc in allDocuments { doc.editor?.apply(settings: effectiveSettings) }
-        let size = effectiveSettings.fontSize
-        if size != lastFontSize {
-            lastFontSize = size
-            plugins?.runtime.hostSettingChanged("host.editor_font_size")
-        }
-    }
-
-    /// Changes one setting: writes only that key to settings.json (other keys stay; a file that cannot be parsed is left
-    /// untouched and an alert is shown), then applies it to every editor and window. Returns false when nothing was written.
-    @discardableResult
-    private func updateSettings(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) -> Bool {
-        do {
-            try SettingsFile.update([key], to: JSONValue(any: value))
-        } catch {
-            reportSettingsWriteError(error)
-            return false
-        }
-        change(&settings)
-        applyFontToAllEditors()
-        windowControllers.forEach { $0.settingsDidChange() }
-        settingsWindow?.sync()
-        return true
-    }
-
-    /// The checkbox of a search bar: remembered for the next launch and new windows; other open bars keep theirs, as
-    /// with their other checkboxes.
-    func rememberSearchSpecialCharacters(_ on: Bool) {
-        guard settings.searchSpecialCharacters != on else { return }
-        do {
-            try SettingsFile.update(["searchSpecialCharacters"], to: JSONValue(any: on))
-            settings.searchSpecialCharacters = on
-        } catch {
-            reportSettingsWriteError(error)
-        }
-    }
-
-    // MARK: Language (settings window)
-
-    /// Takes effect at the next launch: the interface never mixes languages.
-    func setLanguage(_ value: String) {
-        guard updateSettings("language", value, { $0.language = value }) else {
-            settingsWindow?.sync()
-            return
-        }
-        reloadCleanSettingsTabs()
-        offerRestartForLanguage()
-    }
-
-    /// Asks when the next launch would be in another language than this one.
-    func offerRestartForLanguage() {
-        guard InterfaceLanguage.resolve(setting: settings.language) != L10n.language else { return }
-        let alert = NSAlert()
-        alert.messageText = L("Перезапустить znotes, чтобы сменить язык?", "Restart znotes to change the language?")
-        alert.informativeText = L("Вкладки и несохранённый текст останутся на месте.", "Your tabs and unsaved text will be kept.")
-        alert.addButton(withTitle: L("Перезапустить сейчас", "Restart Now"))
-        alert.addButton(withTitle: L("Позже", "Later")).keyEquivalent = "\u{1b}"
-        if Alerts.present(id: "restartForLanguage", alert) == .alertFirstButtonReturn { restart() }
-    }
-
-    // MARK: Fonts (settings window)
-
-    private(set) var settingsWindow: SettingsWindowController?
-
-    /// "Settings…": one window for the app, created when first asked for.
-    @objc func showSettings(_ sender: Any?) {
-        plugins?.refreshLanguages()
-        let controller = settingsWindow ?? SettingsWindowController(app: self)
-        settingsWindow = controller
-        controller.sync()
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
-    }
-
-    /// settings.json as a tab, for everything the settings window does not show.
-    func openSettingsFile() {
-        AppSettings.ensureFile()
-        open([AppPaths.settingsFile], in: keyWindowController)
-        keyWindowController?.window?.makeKeyAndOrderFront(nil)
-    }
-
-    /// `name` nil: the system font.
-    func setFontName(_ name: String?, monospaced: Bool) {
-        updateFontSetting(monospaced ? "fontName" : "textFontName", name ?? NSNull()) {
-            if monospaced { $0.fontName = name } else { $0.textFontName = name }
-        }
-    }
-
-    /// A size chosen in the settings replaces the temporary one of the zoom buttons.
-    func setBaseFontSize(_ size: Double) {
-        let size = FontSettings.clampedSize(size)
-        updateFontSetting("fontSize", size) {
-            $0.fontSize = size
-            fontSizeOverride = nil
-        }
-    }
-
-    private func updateFontSetting(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) {
-        guard updateSettings(key, value, change) else {
-            settingsWindow?.sync() // the controls go back to what is in effect
-            return
-        }
-        windowControllers.forEach { $0.applyConsoleSettings() }
-        reloadCleanSettingsTabs()
-    }
-
-    // MARK: Folder tree (settings window)
-
-    func setShowHiddenFiles(_ on: Bool) {
-        guard on != settings.showHiddenFiles else { return }
-        updateTreeSetting("showHiddenFiles", on) { $0.showHiddenFiles = on }
-    }
-
-    /// A number out of the limits becomes the nearest one inside.
-    func setTreePageSize(_ n: Double) {
-        let size = AppSettings.pageSize(n)
-        guard size != settings.treePageSize else { return }
-        updateTreeSetting("treePageSize", size) { $0.treePageSize = size }
-    }
-
-    func setTreeSort(_ sort: TreeSort) {
-        guard sort != settings.treeSort else { return }
-        updateTreeSetting("treeSort", sort.rawValue) { $0.treeSort = sort }
-    }
-
-    func toggleTreeColumn(_ column: TreeColumn) {
-        let columns = TreeColumn.allCases.filter { settings.treeColumns.contains($0) != ($0 == column) }
-        updateTreeSetting("treeColumns", columns.map(\.rawValue)) { $0.treeColumns = columns }
-    }
-
-    private func updateTreeSetting(_ key: String, _ value: Any, _ change: (inout AppSettings) -> Void) {
-        if updateSettings(key, value, change) { reloadCleanSettingsTabs() } else { settingsWindow?.sync() }
-    }
-
-    /// A tab showing settings.json without edits follows the file silently: our own write must not ask
-    /// "changed on disk, reload?". A tab with edits keeps the usual question.
-    private func reloadCleanSettingsTabs() {
-        let path = AppPaths.settingsFile.standardizedFileURL.resolvingSymlinksInPath().path
-        for wc in windowControllers {
-            for doc in wc.documents where !doc.isDirty && !doc.needsLoadFromDisk
-                && doc.fileURL?.standardizedFileURL.resolvingSymlinksInPath().path == path {
-                reloadKeepingSelection(doc, in: wc)
-            }
-        }
-    }
-
-    /// The reread replaces the whole text, which would move the cursor to the end.
-    private func reloadKeepingSelection(_ doc: Document, in wc: MainWindowController) {
-        let old = doc.text, selection = doc.selection
-        reload(doc, in: wc, encoding: doc.encoding, confirm: false)
-        let new = Self.selection(selection, movedFrom: old, to: doc.text)
-        if doc.wasShown { doc.editor?.textView.setSelectedRange(new) } else { doc.restoredSelection = new }
-    }
-
-    /// Where `selection` of the old text is in the new one: what follows the changed part moves with its text,
-    /// the rest keeps its offset, inside the new length.
-    private static func selection(_ selection: NSRange, movedFrom old: String, to new: String) -> NSRange {
-        let a = Array(old.utf16), b = Array(new.utf16)
-        let limit = min(a.count, b.count)
-        var prefix = 0, suffix = 0
-        while prefix < limit, a[prefix] == b[prefix] { prefix += 1 }
-        while suffix < limit - prefix, a[a.count - 1 - suffix] == b[b.count - 1 - suffix] { suffix += 1 }
-        // A position where text was only inserted is both before and after the change: the start of a
-        // selection goes with the text behind it, a cursor or an end stays.
-        func moved(_ x: Int, followsText: Bool) -> Int {
-            x >= a.count - suffix && (followsText || x > prefix) ? x + b.count - a.count : min(x, b.count)
-        }
-        let start = moved(selection.location, followsText: selection.length > 0)
-        let end = moved(NSMaxRange(selection), followsText: false)
-        return NSRange(location: start, length: max(0, end - start))
-    }
-
-    private func toggle(_ key: String, _ path: WritableKeyPath<AppSettings, Bool>) {
-        updateSettings(key, !settings[keyPath: path]) { $0[keyPath: path].toggle() }
-    }
-
-    @objc func toggleInvisibles(_ sender: Any?) { toggle("showInvisibles", \.showInvisibles) }
-    @objc func toggleWrapLines(_ sender: Any?) { toggle("wrapLines", \.wrapLines) }
-    @objc func toggleToolbar(_ sender: Any?) { toggle("showToolbar", \.showToolbar) }
-    @objc func toggleLineNumbers(_ sender: Any?) { toggle("showLineNumbers", \.showLineNumbers) }
-    @objc func toggleCurrentLineHighlight(_ sender: Any?) { toggle("highlightCurrentLine", \.highlightCurrentLine) }
-    @objc func toggleBracketHighlight(_ sender: Any?) { toggle("highlightBrackets", \.highlightBrackets) }
-    @objc func toggleSyntaxHighlighting(_ sender: Any?) { toggle("syntaxHighlighting", \.syntaxHighlighting) }
-    @objc func toggleJSONValidation(_ sender: Any?) { toggle("validateJSON", \.validateJSON) }
-    @objc func toggleAutoCompletion(_ sender: Any?) { toggle("autoComplete", \.autoComplete) }
-    @objc func toggleHTMLTagClosing(_ sender: Any?) { toggle("closeHTMLTags", \.closeHTMLTags) }
-    @objc func toggleIndentWithSpaces(_ sender: Any?) { toggle("indentWithSpaces", \.indentWithSpaces) }
-
-    @objc func setTabWidth(_ sender: Any?) {
-        guard let n = (sender as? NSMenuItem)?.tag, n > 0 else { return }
-        updateSettings("tabWidth", n) { $0.tabWidth = n }
-    }
-
-    @objc func setTheme(_ sender: Any?) {
-        guard let tag = (sender as? NSMenuItem)?.tag, AppSettings.Theme.allCases.indices.contains(tag) else { return }
-        let t = AppSettings.Theme.allCases[tag]
-        updateSettings("theme", t.rawValue) { $0.theme = t }
     }
 
     @objc func showKeyboardShortcuts(_ sender: Any?) {
@@ -1469,7 +1290,7 @@ final class FileWatcher {
     private var source: DispatchSourceFileSystemObject?
     private var pending: DispatchWorkItem?
     private var cancelled = false
-    /// The file could not be opened: when it can be again, that is a change too.
+    /// The file was replaced or could not be opened: it may have changed unseen before it is watched again.
     private var wasAway = false
 
     init(url: URL, onChange: @escaping () -> Void) {
@@ -1494,6 +1315,7 @@ final class FileWatcher {
             self.schedule()
             if replaced {
                 s.cancel()
+                self.wasAway = true // nobody watches the new file until `arm`
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.arm() }
             }
         }
