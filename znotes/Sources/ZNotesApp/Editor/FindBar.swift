@@ -69,6 +69,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
         for b in optionBoxes {
             b.target = self
             b.action = #selector(optionChanged(_:))
+            // As the buttons: at the regular size the Russian options do not fit one row in the narrowest window.
+            b.controlSize = .small
             b.font = .systemFont(ofSize: 11)
             addSubview(b)
         }

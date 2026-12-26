@@ -179,7 +179,7 @@ final class MatchBackgroundTests: XCTestCase {
 
     /// AC-19 (FR-26): a match of nothing but the CR of a CRLF, or a LF, is seen at the end of its line with invisibles
     /// off, and a jump selects exactly it.
-    func testMatchesOfLineBreaks() async throws {
+    func testMatchesOfLineBreaks() throws {
         make("one\r\ntwo\r\n\r\nend", name: "a.txt")
         XCTAssertFalse(editor.invisiblesShown)
         let bar = FindBar(frame: NSRect(x: 0, y: 0, width: 600, height: 60))
@@ -191,9 +191,11 @@ final class MatchBackgroundTests: XCTestCase {
         spin(until: 5) { bar.statusText.contains("3") }
         spin()
         XCTAssertEqual(try marked(all), [3, 8, 10])
-        await bar.find(forward: true)?.value
+        bar.find(forward: true)
+        spin(until: 5) { self.tv.selectedRange() == NSRange(location: 3, length: 1) }
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 3, length: 1))
-        await bar.find(forward: true)?.value
+        bar.find(forward: true)
+        spin(until: 5) { self.tv.selectedRange() == NSRange(location: 8, length: 1) }
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 8, length: 1))
         // A LF has its place too; `marked` leaves LF out, so ask what was drawn.
         bar.findField.stringValue = "\\n"
