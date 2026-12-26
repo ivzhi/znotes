@@ -132,14 +132,20 @@ final class TreeOutlineView: NSOutlineView {
 
     override func selectAll(_ sender: Any?) { onSelectAll?() }
 
-    // Files are not copied yet. The commands are here so that ⌘C, ⌘X and ⌘V in the tree do not reach the text.
-    @objc func copy(_ sender: Any?) {}
-    @objc func cut(_ sender: Any?) {}
-    @objc func paste(_ sender: Any?) {}
+    enum FileCommand { case cut, copy, paste }
+    var onFileCommand: ((FileCommand) -> Void)?
+    var canDo: ((FileCommand) -> Bool)?
+
+    // Also when there is nothing to do: ⌘C, ⌘X and ⌘V in the tree must not reach the text.
+    @objc func copy(_ sender: Any?) { onFileCommand?(.copy) }
+    @objc func cut(_ sender: Any?) { onFileCommand?(.cut) }
+    @objc func paste(_ sender: Any?) { onFileCommand?(.paste) }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
-        case #selector(copy(_:)), #selector(cut(_:)), #selector(paste(_:)): false
+        case #selector(copy(_:)): canDo?(.copy) ?? false
+        case #selector(cut(_:)): canDo?(.cut) ?? false
+        case #selector(paste(_:)): canDo?(.paste) ?? false
         case #selector(selectAll(_:)): numberOfRows > 0
         default: super.validateUserInterfaceItem(item)
         }

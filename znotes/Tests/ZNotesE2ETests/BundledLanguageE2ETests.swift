@@ -86,6 +86,7 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
             var english = Set<String>(), translated = Set<String>()
             for (key, entry) in strings.values.joined() {
                 english.insert(key.hasPrefix("@") ? String(key[key.index(after: key.firstIndex(of: ":")!)...]) : key)
+                if let forms = entry["forms"] as? [String: String] { translated.formUnion(forms.values); continue }
                 translated.insert(try XCTUnwrap(entry["text"] as? String, key))
             }
             let shown = all[l.code]!

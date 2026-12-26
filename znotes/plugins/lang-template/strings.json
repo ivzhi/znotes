@@ -104,6 +104,16 @@
         },
         "text": ""
       },
+      "A file is being copied. Try again when it is done.": {
+        "ru": "Сейчас копируется файл. Попробуйте, когда он скопируется.",
+        "en": "A file is being copied. Try again when it is done.",
+        "text": ""
+      },
+      "A folder has this name, and folders cannot be replaced.": {
+        "ru": "Это имя занято папкой, а папку заменить нельзя.",
+        "en": "A folder has this name, and folders cannot be replaced.",
+        "text": ""
+      },
       "A name cannot contain line breaks and other control characters.": {
         "ru": "В имени не может быть перевода строки и других управляющих символов.",
         "en": "A name cannot contain line breaks and other control characters.",
@@ -152,6 +162,12 @@
       "Apply": {
         "ru": "Применить",
         "en": "Apply",
+        "text": ""
+      },
+      "Apply to all the others": {
+        "ru": "Применить ко всем остальным",
+        "en": "Apply to all the others",
+        "note": "checkbox: the answer is also for the other files with taken names",
         "text": ""
       },
       "April": {
@@ -434,6 +450,11 @@
       "Copy the editor's selection into the test text": {
         "ru": "Скопировать выделенный в редакторе текст в тестовый",
         "en": "Copy the editor's selection into the test text",
+        "text": ""
+      },
+      "Copying Files": {
+        "ru": "Копирование файлов",
+        "en": "Copying Files",
         "text": ""
       },
       "Could not open {0}: {1}": {
@@ -742,6 +763,11 @@
       "Folder Tree": {
         "ru": "Дерево папок",
         "en": "Folder Tree",
+        "text": ""
+      },
+      "Folders are not moved or copied.": {
+        "ru": "Папки не переносятся и не копируются.",
+        "en": "Folders are not moved or copied.",
         "text": ""
       },
       "Folders: {0} of {1}": {
@@ -1218,6 +1244,11 @@
       "Move to Find": {
         "ru": "Перенести в поиск",
         "en": "Move to Find",
+        "text": ""
+      },
+      "Moving Files": {
+        "ru": "Перенос файлов",
+        "en": "Moving Files",
         "text": ""
       },
       "Multiple carets: ⌘ + click. Esc removes the block and extra carets.": {
@@ -1836,6 +1867,11 @@
         "en": "Size",
         "text": ""
       },
+      "Skip": {
+        "ru": "Пропустить",
+        "en": "Skip",
+        "text": ""
+      },
       "Sort Files By": {
         "ru": "Сортировать файлы",
         "en": "Sort Files By",
@@ -1860,6 +1896,11 @@
       "Start date": {
         "ru": "Начальная дата",
         "en": "Start date",
+        "text": ""
+      },
+      "Stop": {
+        "ru": "Остановить",
+        "en": "Stop",
         "text": ""
       },
       "Subtract": {
@@ -1968,11 +2009,45 @@
         "en": "The document is empty",
         "text": ""
       },
+      "The file cannot be deleted from its old place: {0}": {
+        "ru": "Файл нельзя удалить со старого места: {0}",
+        "en": "The file cannot be deleted from its old place: {0}",
+        "values": {
+          "{0}": "what went wrong"
+        },
+        "text": ""
+      },
       "The file cannot be read as {0}": {
         "ru": "Не удалось прочитать файл в кодировке {0}",
         "en": "The file cannot be read as {0}",
         "values": {
           "{0}": "name of the encoding"
+        },
+        "text": ""
+      },
+      "The file is open in a tab but cannot be read: {0}": {
+        "ru": "Файл открыт во вкладке, но прочитать его не удалось: {0}",
+        "en": "The file is open in a tab but cannot be read: {0}",
+        "values": {
+          "{0}": "what went wrong"
+        },
+        "text": ""
+      },
+      "The file is too large for this disk.": {
+        "ru": "Файл слишком большой для этого диска.",
+        "en": "The file is too large for this disk.",
+        "text": ""
+      },
+      "The file keeps changing. Try again when the other application has finished writing it.": {
+        "ru": "Файл всё время меняется. Попробуйте, когда другая программа допишет его.",
+        "en": "The file keeps changing. Try again when the other application has finished writing it.",
+        "text": ""
+      },
+      "The file with this name was not replaced: it cannot be moved to the Trash. {0}": {
+        "ru": "Прежний файл не удалось убрать в Корзину, поэтому он не заменён: {0}",
+        "en": "The file with this name was not replaced: it cannot be moved to the Trash. {0}",
+        "values": {
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -2019,6 +2094,11 @@
       "The folder of this file is gone. Choose where to save the file.": {
         "ru": "Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
         "en": "The folder of this file is gone. Choose where to save the file.",
+        "text": ""
+      },
+      "The folder to paste into is gone.": {
+        "ru": "Папки, куда вставляется файл, больше нет.",
+        "en": "The folder to paste into is gone.",
         "text": ""
       },
       "The library does not export {0}.": {
@@ -2158,6 +2238,11 @@
         },
         "text": ""
       },
+      "The replaced file is still in the Trash.": {
+        "ru": "Прежний файл остался в Корзине.",
+        "en": "The replaced file is still in the Trash.",
+        "text": ""
+      },
       "The result is not UTF-8 text.": {
         "ru": "Результат не является текстом UTF-8.",
         "en": "The result is not UTF-8 text.",
@@ -2272,6 +2357,11 @@
         },
         "text": ""
       },
+      "There is not enough room on the disk.": {
+        "ru": "На диске не хватает места.",
+        "en": "There is not enough room on the disk.",
+        "text": ""
+      },
       "There were no unsaved changes.": {
         "ru": "Несохранённых правок не было.",
         "en": "There were no unsaved changes.",
@@ -2290,6 +2380,11 @@
       "This disk does not accept such a name.": {
         "ru": "Этот диск не принимает такое имя.",
         "en": "This disk does not accept such a name.",
+        "text": ""
+      },
+      "This disk has no Trash, so the file with this name cannot be replaced.": {
+        "ru": "На этом диске нет Корзины, поэтому прежний файл заменить нельзя.",
+        "en": "This disk has no Trash, so the file with this name cannot be replaced.",
         "text": ""
       },
       "This file or folder is no longer here.": {
@@ -2505,6 +2600,16 @@
         "en": "Years",
         "text": ""
       },
+      "You do not have permission to put the file into this folder.": {
+        "ru": "Нет прав, чтобы перенести файл в эту папку.",
+        "en": "You do not have permission to put the file into this folder.",
+        "text": ""
+      },
+      "You do not have permission to read the file.": {
+        "ru": "Нет прав, чтобы прочитать файл.",
+        "en": "You do not have permission to read the file.",
+        "text": ""
+      },
       "You do not have permission to rename this.": {
         "ru": "Нет прав, чтобы переименовать.",
         "en": "You do not have permission to rename this.",
@@ -2614,6 +2719,12 @@
       "control character in a string": {
         "ru": "управляющий символ внутри строки",
         "en": "control character in a string",
+        "text": ""
+      },
+      "cut": {
+        "ru": "вырезан",
+        "en": "cut",
+        "note": "state of a file in the folder tree, read by VoiceOver",
         "text": ""
       },
       "dd": {
@@ -2937,6 +3048,51 @@
         },
         "text": ""
       },
+      "{0} copy": {
+        "ru": "{0} копия",
+        "en": "{0} copy",
+        "note": "name of a copy of a file in the same folder, without the extension",
+        "values": {
+          "{0}": "name of the file without the extension"
+        },
+        "text": ""
+      },
+      "{0} files were not copied": {
+        "ru": {
+          "one": "Не скопирован {0} файл",
+          "few": "Не скопированы {0} файла",
+          "many": "Не скопированы {0} файлов"
+        },
+        "en": {
+          "one": "{0} file was not copied",
+          "other": "{0} files were not copied"
+        },
+        "values": {
+          "{0}": "number of files"
+        },
+        "forms": {
+          "one": "",
+          "other": ""
+        }
+      },
+      "{0} files were not moved": {
+        "ru": {
+          "one": "Не перенесён {0} файл",
+          "few": "Не перенесены {0} файла",
+          "many": "Не перенесены {0} файлов"
+        },
+        "en": {
+          "one": "{0} file was not moved",
+          "other": "{0} files were not moved"
+        },
+        "values": {
+          "{0}": "number of files"
+        },
+        "forms": {
+          "one": "",
+          "other": ""
+        }
+      },
       "{0} is not in {1}: line {2}, column {3}.": {
         "ru": "Символа {0} нет в {1}: строка {2}, столбец {3}.",
         "en": "{0} is not in {1}: line {2}, column {3}.",
@@ -2945,6 +3101,16 @@
           "{1}": "name of the encoding",
           "{2}": "line number",
           "{3}": "column number"
+        },
+        "text": ""
+      },
+      "{0} of {1}: {2}": {
+        "ru": "{0} из {1}: {2}",
+        "en": "{0} of {1}: {2}",
+        "values": {
+          "{0}": "number of the file that is being copied",
+          "{1}": "how many files there are",
+          "{2}": "name of the file"
         },
         "text": ""
       },
@@ -2986,6 +3152,19 @@
         "en": "“From” is later than “To”",
         "text": ""
       },
+      "“Rename” names the new file “{0}”.": {
+        "ru": "«Переименовать» даст новому файлу имя «{0}».",
+        "en": "“Rename” names the new file “{0}”.",
+        "values": {
+          "{0}": "the new name of the file"
+        },
+        "text": ""
+      },
+      "“Replace” moves the old file to the Trash. If it is open, its text stays in the tab.": {
+        "ru": "«Заменить» уберёт прежний файл в Корзину. Если он открыт, его текст останется во вкладке.",
+        "en": "“Replace” moves the old file to the Trash. If it is open, its text stays in the tab.",
+        "text": ""
+      },
       "“{0}” ({1}) is not in {2}: line {3}, column {4}.": {
         "ru": "Символа «{0}» ({1}) нет в {2}: строка {3}, столбец {4}.",
         "en": "“{0}” ({1}) is not in {2}: line {3}, column {4}.",
@@ -2995,6 +3174,15 @@
           "{2}": "name of the encoding",
           "{3}": "line number",
           "{4}": "column number"
+        },
+        "text": ""
+      },
+      "“{0}” already has “{1}”": {
+        "ru": "В папке «{0}» уже есть «{1}»",
+        "en": "“{0}” already has “{1}”",
+        "values": {
+          "{0}": "name of the folder",
+          "{1}": "name of the file"
         },
         "text": ""
       },

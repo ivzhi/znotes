@@ -62,6 +62,13 @@ final class FolderTree: NSObject {
     var isFavorite: ((String) -> Bool)?
     /// A path and its new name; the answer is the reason why it was not renamed.
     var onRename: ((String, String, @escaping (String?) -> Void) -> Void)?
+    /// Files of the tree are to be cut (true) or copied.
+    var onCopyFiles: (([String], Bool) -> Void)?
+    var canPaste: (() -> Bool)?
+    /// The files go to this folder.
+    var onPaste: ((String) -> Void)?
+    /// Paths of the files that were cut and not pasted yet.
+    private var cut = Set<String>()
     /// The old name and the reason, when the field is not there any more to show it.
     var onRenameFailed: ((String, String) -> Void)?
 
@@ -108,6 +115,8 @@ final class FolderTree: NSObject {
         outline.onRename = { [weak self] in self?.startRenaming() }
         outline.onTurnSelected = { [weak self] in self?.turnSelectedPager($0) ?? false }
         outline.onSelectAll = { [weak self] in self?.selectAllEntries() }
+        outline.canDo = { [weak self] command in self.map { $0.canDo(command, $0.selectedEntries) } ?? false }
+        outline.onFileCommand = { [weak self] command in self.map { $0.perform(command, $0.selectedEntries) } }
         outline.hasMenu = { [weak self] in self?.node(at: $0)?.entry != nil }
         view.viewOptions.target = self
         view.viewOptions.action = #selector(showViewOptions(_:))
@@ -234,7 +243,16 @@ final class FolderTree: NSObject {
         outline.enumerateAvailableRowViews { view, row in
             guard let cell = view.view(atColumn: 0) as? TreeEntryView, let entry = node(at: row)?.entry else { return }
             cell.columns = shown
-            cell.show(entry.file, path: entry.path, state: entry.state)
+            cell.show(entry.file, path: entry.path, state: entry.state, isCut: cut.contains(entry.path))
+        }
+    }
+
+    func setCut(_ paths: Set<String>) {
+        guard paths != cut else { return }
+        cut = paths
+        outline.enumerateAvailableRowViews { view, row in
+            guard let cell = view.view(atColumn: 0) as? TreeEntryView, let entry = node(at: row)?.entry else { return }
+            cell.show(entry.file, path: entry.path, state: entry.state, isCut: cut.contains(entry.path))
         }
     }
 
@@ -261,6 +279,12 @@ final class FolderTree: NSObject {
         guard isRunning else { return }
         sync()
         monitor.show(model.shownFolders)
+    }
+
+    /// Files came or went, by znotes itself: not every folder is watched.
+    func reload(_ folders: Set<String>) {
+        guard isRunning else { return }
+        for folder in folders where model.listing(of: folder) != nil { monitor.reload(folder) }
     }
 
     // MARK: Going to a file
@@ -545,7 +569,9 @@ final class FolderTree: NSObject {
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
         for (title, action) in [(L("Открыть", "Open"), #selector(openFromMenu(_:))),
-                                (L("Переименовать", "Rename"), #selector(renameFromMenu(_:))), (L("Скопировать путь", "Copy Path"), #selector(copyPathFromMenu(_:)))] {
+                                (L("Переименовать", "Rename"), #selector(renameFromMenu(_:))),
+                                (L("Вырезать", "Cut"), #selector(cutFromMenu(_:))), (L("Копировать", "Copy"), #selector(copyFromMenu(_:))),
+                                (L("Вставить", "Paste"), #selector(pasteFromMenu(_:))), (L("Скопировать путь", "Copy Path"), #selector(copyPathFromMenu(_:)))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
         for (title, action) in [(L("Добавить в избранное", "Add to Favorites"), #selector(addFavorite(_:))),
@@ -560,6 +586,35 @@ final class FolderTree: NSObject {
     @objc private func renameFromMenu(_ sender: Any?) { startRenaming(entriesForMenu) }
 
     @objc private func copyPathFromMenu(_ sender: Any?) { copyPaths(entriesForMenu.compactMap { $0.entry?.path }) }
+
+    // MARK: Cut, copy, paste
+
+    /// Folders are not moved or copied.
+    private func canDo(_ command: TreeOutlineView.FileCommand, _ nodes: [Node]) -> Bool {
+        switch command {
+        case .cut, .copy: !nodes.isEmpty && nodes.allSatisfy { $0.folder == nil }
+        case .paste: folderToPaste(nodes) != nil && canPaste?() == true
+        }
+    }
+
+    /// One folder: itself. Files: the folder they lie in.
+    private func folderToPaste(_ nodes: [Node]) -> String? {
+        if nodes.count == 1, let folder = nodes[0].folder { return folder }
+        let parents = Set(nodes.compactMap { $0.folder == nil ? $0.entry.map { FilePath.parent($0.path) } : nil })
+        return parents.count == 1 && nodes.allSatisfy { $0.folder == nil } ? parents.first : nil
+    }
+
+    private func perform(_ command: TreeOutlineView.FileCommand, _ nodes: [Node]) {
+        guard canDo(command, nodes) else { return }
+        switch command {
+        case .cut, .copy: onCopyFiles?(nodes.compactMap { $0.entry?.path }, command == .cut)
+        case .paste: if let folder = folderToPaste(nodes) { onPaste?(folder) }
+        }
+    }
+
+    @objc private func cutFromMenu(_ sender: Any?) { perform(.cut, entriesForMenu) }
+    @objc private func copyFromMenu(_ sender: Any?) { perform(.copy, entriesForMenu) }
+    @objc private func pasteFromMenu(_ sender: Any?) { perform(.paste, entriesForMenu) }
 
     /// The folders the menu is about that are (true) or are not among the favorites.
     private func folders(favorite: Bool) -> [String] {
@@ -589,6 +644,12 @@ extension FolderTree: NSMenuItemValidation {
         if item.action == #selector(sortChosen(_:)) || item.action == #selector(columnChosen(_:)) { return true }
         let nodes = entriesForMenu
         if item.action == #selector(renameFromMenu(_:)) { return nodes.count == 1 }
+        if item.action == #selector(pasteFromMenu(_:)) { return canDo(.paste, nodes) }
+        if item.action == #selector(cutFromMenu(_:)) || item.action == #selector(copyFromMenu(_:)) {
+            // Next to files folders only turn the commands off.
+            item.isHidden = !nodes.isEmpty && nodes.allSatisfy { $0.folder != nil }
+            return canDo(.copy, nodes)
+        }
         return item.action == #selector(openFromMenu(_:)) ? nodes.contains { $0.folder == nil } : !nodes.isEmpty
     }
 }
@@ -616,7 +677,7 @@ extension FolderTree: NSOutlineViewDelegate {
         case .entry(let path, let entry, let state):
             let v = outline.makeView(withIdentifier: TreeEntryView.id, owner: nil) as? TreeEntryView ?? TreeEntryView()
             v.columns = shownColumns
-            v.show(entry, path: path, state: state)
+            v.show(entry, path: path, state: state, isCut: cut.contains(path))
             return v
         case .pager(let folder, let section, let page, let pages):
             let v = outline.makeView(withIdentifier: TreePagerView.id, owner: nil) as? TreePagerView ?? TreePagerView()

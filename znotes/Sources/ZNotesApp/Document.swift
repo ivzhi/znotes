@@ -16,6 +16,8 @@ final class Document {
         }
     }
     var untitledNumber: Int?
+    /// Name of a tab that lost its file to another one put in its place: it is saved where the user says.
+    var suggestedName: String?
     var encoding: TextEncoding
     var hasBOM: Bool
     /// The kind of break for new lines of this tab. The breaks in the text stay as they are.
@@ -90,7 +92,7 @@ final class Document {
     }
     /// Language in effect; nil for plain text.
     var language: SyntaxLanguage? {
-        guard let languageOverride else { return SyntaxLanguage.forExtension(fileURL?.pathExtension ?? "") }
+        guard let languageOverride else { return SyntaxLanguage.forExtension(fileURL?.pathExtension ?? suggestedName.map { ($0 as NSString).pathExtension } ?? "") }
         return languageOverride.language
     }
 
@@ -129,7 +131,7 @@ final class Document {
     var isUntitled: Bool { fileURL == nil }
 
     var displayName: String {
-        if let url = fileURL { return url.lastPathComponent }
+        if let name = fileURL?.lastPathComponent ?? suggestedName { return name }
         let number = untitledNumber ?? 1
         return L("Без имени \(number)", "Untitled \(number)")
     }
@@ -227,7 +229,7 @@ final class Document {
     func copyLineEnding(from other: Document) { (lineEnding, lineEndingChosen) = (other.lineEnding, other.lineEndingChosen) }
 
     /// What ⌘S would write: the text and its encoding.
-    private struct SavedContent {
+    fileprivate struct SavedContent {
         var encoding: TextEncoding, hasBOM: Bool
         var edits = UnsavedEdits()
     }
@@ -272,6 +274,43 @@ final class Document {
     func fileReturned() {
         guard let version = vanished else { return }
         fingerprint = version
+        compareWithSaved()
+    }
+
+    // MARK: Another file takes the place of the file
+
+    /// What the tab needs to get its file back.
+    struct Attachment {
+        let doc: Document
+        let url: URL
+        fileprivate let fingerprint: FileFingerprint?
+        fileprivate let saved: SavedContent?
+        fileprivate let needsLoad: Bool
+        fileprivate let version: Int
+    }
+
+    /// The tab keeps its text and its name, unsaved and without a file.
+    func releaseFile() -> Attachment? {
+        guard let url = fileURL else { return nil }
+        let attachment = Attachment(doc: self, url: url, fingerprint: fingerprint, saved: saved, needsLoad: needsLoadFromDisk, version: contentVersion)
+        suggestedName = url.lastPathComponent // first: the language follows the name
+        fingerprint = nil
+        needsLoadFromDisk = false
+        needsDiskCheckOnShow = false
+        isDirty = true
+        fileURL = nil
+        return attachment
+    }
+
+    /// The file is still there.
+    func takeBack(_ a: Attachment) {
+        guard fileURL == nil else { return } // saved somewhere in the meantime
+        fileURL = a.url
+        suggestedName = nil
+        fingerprint = a.fingerprint
+        needsLoadFromDisk = a.needsLoad
+        guard let saved = a.saved, contentVersion == a.version else { return isDirty = true }
+        self.saved = saved
         compareWithSaved()
     }
 

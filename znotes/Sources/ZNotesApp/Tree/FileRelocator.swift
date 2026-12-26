@@ -2,19 +2,30 @@ import AppKit
 import ZNotesCore
 
 /// The only place where znotes changes the path of a file on the disk. Tabs follow the file with their edits, cursor and undo.
+/// Files going to another folder: `FileRelocator+Transfer.swift`.
 ///
 /// 1. In the background: `moves.json` says what is about to be renamed.
 /// 2. In one step on the main thread, where files are saved and compared with the disk too: the checks, the renaming, the
 ///    new path of every tab. Nothing can come in between.
 /// 3. In the background: the session with the new paths, then `moves.json` goes.
 final class FileRelocator {
-    private unowned let app: AppController
+    unowned let app: AppController
     let journal: MoveJournal
     /// One at a time: the journal has room for one.
-    private var waiting: [() -> Void] = []
-    private var isBusy = false
+    var waiting: [() -> Void] = []
+    var isBusy = false
+    /// A file is being copied, which may take long.
+    var isCopying = false
+    let copyQueue = DispatchQueue(label: "znotes.copy", qos: .userInitiated)
     /// For tests: `moves.json` is written, nothing is renamed yet.
     var willRename: () -> Void = {}
+    /// Puts a file into the Trash and tells where it is there. Tests have a trash of their own.
+    var trash: (URL) throws -> URL = { url in
+        if let folder = TestHooks.trash { return try TestHooks.moveToTrash(url, folder) }
+        var place: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &place)
+        return place as URL? ?? url
+    }
 
     init(app: AppController) {
         self.app = app
@@ -25,6 +36,7 @@ final class FileRelocator {
     func rename(_ path: String, to name: String, done: @escaping (String?) -> Void) {
         if name == FilePath.name(path) { return done(nil) }
         if let problem = Self.problem(with: name) { return done(problem) }
+        if isCopying { return done(L("Сейчас копируется файл. Попробуйте, когда он скопируется.", "A file is being copied. Try again when it is done.")) }
         guard !isBusy else {
             waiting.append { [weak self] in self?.rename(path, to: name, done: done) }
             return
@@ -82,7 +94,8 @@ final class FileRelocator {
 
     // MARK: Refusals
 
-    private func refusal(_ entry: RenamedEntry) -> String? {
+    /// `ignoringName`: whether the new name is free is somebody else's question.
+    func refusal(_ entry: RenamedEntry, ignoringName: Bool = false) -> String? {
         // Otherwise the next session would start from nothing and lose the unsaved texts.
         let session = AppPaths.sessionDirectory.path
         if Follower(session, entry) != nil || FilePath.real(session).map({ FilePath.isInside(FilePath.real(FilePath.parent(entry.from)).map {
@@ -95,7 +108,7 @@ final class FileRelocator {
             return L("Сначала ответьте на вопрос о файле «\(doc.displayName)».", "First answer the question about the file “\(doc.displayName)”.")
         }
         if NSApp.modalWindow != nil { return L("Сначала ответьте на открытый вопрос.", "First answer the open question.") }
-        return entry.isTaken ? Self.reason(.taken, FilePath.name(entry.to)) : nil
+        return !ignoringName && entry.isTaken ? Self.reason(.taken, FilePath.name(entry.to)) : nil
     }
 
     private static func openFilesReason(_ docs: [Document]) -> String {
@@ -122,7 +135,7 @@ final class FileRelocator {
         return nil
     }
 
-    private static func reason(_ failure: RenameFailure, _ name: String) -> String {
+    static func reason(_ failure: RenameFailure, _ name: String) -> String {
         switch failure {
         case .taken: L("Имя «\(name)» уже занято.", "The name “\(name)” is already taken.")
         case .gone: L("Здесь больше нет этого файла или папки.", "This file or folder is no longer here.")
@@ -134,7 +147,7 @@ final class FileRelocator {
         }
     }
 
-    private static func journalReason(_ error: Error) -> String {
+    static func journalReason(_ error: Error) -> String {
         if error is MoveJournal.Unfinished {
             return L("Сессия ещё не записана на диск. Попробуйте ещё раз.", "The session is not on the disk yet. Try again.")
         }
