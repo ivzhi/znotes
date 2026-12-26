@@ -19,11 +19,11 @@ public enum TreeDateFormat: Hashable, Sendable {
     /// The setting for `system`.
     public static let systemSetting = "system"
 
-    /// `system`, or a format such as `YYYY-MM-DD`: the year (YYYY, YY), the month (MM, M) and the day (DD, D), each once, in
+    /// `system` (or nothing), or a format such as `YYYY-MM-DD`: the year (YYYY, YY), the month (MM, M) and the day (DD, D), each once, in
     /// any order, with anything but letters and digits around them. Small letters are the same: there is no time here, so
     /// `mm` cannot be minutes. nil: it is not a format.
     public init?(setting: String) {
-        if setting == Self.systemSetting { self = .system; return }
+        if setting.isEmpty || setting == Self.systemSetting { self = .system; return }
         let text = setting.trimmingCharacters(in: .whitespaces)
         guard text.count <= 20 else { return nil }
         var pattern = "", seen = Set<Character>(), rest = text[...]

@@ -148,7 +148,8 @@ final class TreeViewTests: XCTestCase {
                                    ("YYYYMMDD", "20260206"), (" DD MM YY ", "06 02 26"), ("DD'MM'YY", "06'02'26")] {
             XCTAssertEqual(TreeDateFormat(setting: format).map { text($0, "ru_ES") }, expected, format)
         }
-        for wrong in ["", "iso", "YYYY-MM", "YYY-MM-DD", "YYYY-MMM-DD", "DD.MM.YY HH", "DD.MM.DD.YY", "DD.MM.YY 1", "ДД.ММ.ГГ", "DD\nMM\nYY",
+        XCTAssertEqual(TreeDateFormat(setting: ""), .system)
+        for wrong in ["iso", "YYYY-MM", "YYY-MM-DD", "YYYY-MMM-DD", "DD.MM.YY HH", "DD.MM.DD.YY", "DD.MM.YY 1", "ДД.ММ.ГГ", "DD\nMM\nYY",
                       "YYYY-MM-DD" + String(repeating: "-", count: 20)] {
             XCTAssertNil(TreeDateFormat(setting: wrong), wrong)
         }
