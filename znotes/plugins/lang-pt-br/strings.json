@@ -914,6 +914,10 @@
         "ru": "И ещё файлов: {0}",
         "text": "Mais arquivos: {0}"
       },
+      "Move": {
+        "ru": "Перенести",
+        "text": "Mover"
+      },
       "Move Line": {
         "ru": "Переместить строку",
         "text": "Mover Linha"
@@ -929,6 +933,26 @@
       "Move to Find": {
         "ru": "Перенести в поиск",
         "text": "Levar para a Busca"
+      },
+      "Move {0} files to “{1}”?": {
+        "ru": {
+          "one": "Перенести {0} файл в папку «{1}»?",
+          "few": "Перенести {0} файла в папку «{1}»?",
+          "many": "Перенести {0} файлов в папку «{1}»?"
+        },
+        "en": {
+          "one": "Move {0} file to “{1}”?",
+          "other": "Move {0} files to “{1}”?"
+        },
+        "forms": {
+          "one": "Mover {0} arquivo para “{1}”?",
+          "many": "Mover {0} de arquivos para “{1}”?",
+          "other": "Mover {0} arquivos para “{1}”?"
+        }
+      },
+      "Move “{0}” to “{1}”?": {
+        "ru": "Перенести «{0}» в папку «{1}»?",
+        "text": "Mover “{0}” para “{1}”?"
       },
       "Moving Files": {
         "ru": "Перенос файлов",

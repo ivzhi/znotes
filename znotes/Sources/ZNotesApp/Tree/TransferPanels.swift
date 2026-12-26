@@ -23,6 +23,34 @@ enum TransferQuestion {
     }
 }
 
+/// "Move these files?" after a drop on a folder.
+enum MoveQuestion {
+    /// ↩ moves, Esc leaves everything as it is.
+    static func alert(_ files: [String], to folder: String) -> NSAlert {
+        let alert = NSAlert(), n = files.count
+        let target = folder == FilePath.root ? folder : FilePath.name(folder)
+        let names = files.map(FilePath.name)
+        var lines: [String] = []
+        if n == 1 {
+            alert.messageText = L("Перенести «\(names[0])» в папку «\(target)»?", "Move “\(names[0])” to “\(target)”?")
+        } else {
+            alert.messageText = LPlural(n, ru: [.one: "Перенести \(n) файл в папку «\(target)»?", .few: "Перенести \(n) файла в папку «\(target)»?",
+                                                .many: "Перенести \(n) файлов в папку «\(target)»?"],
+                                        en: [.one: "Move \(n) file to “\(target)”?", .other: "Move \(n) files to “\(target)”?"])
+            lines = Array(names.prefix(UnsavedFiles.listLimit))
+            let more = n - UnsavedFiles.listLimit
+            if more > 0 { lines.append(L("И ещё файлов: \(more)", "More files: \(more)")) }
+            lines.append("")
+        }
+        // Folders of one name are told apart by the way to them.
+        lines.append((folder as NSString).abbreviatingWithTildeInPath)
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.addButton(withTitle: L("Перенести", "Move"))
+        alert.addButton(withTitle: L("Отмена", "Cancel")).keyEquivalent = "\u{1b}"
+        return alert
+    }
+}
+
 /// What was not moved or copied, and why.
 enum TransferReport {
     static func alert(_ failures: [FileTransfer.Failure], isCopy: Bool) -> NSAlert {

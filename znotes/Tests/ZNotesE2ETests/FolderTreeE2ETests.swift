@@ -113,6 +113,7 @@ final class FolderTreeE2ETests: LanguageE2ECase {
         XCTAssertEqual(Set(two), [a, b], "exactly the two files, after ↩")
         XCTAssertEqual(try String(contentsOfFile: path("folder"), encoding: .utf8), "inside.txt\n")
         for f in [a, b, inside] { XCTAssertTrue(FileManager.default.fileExists(atPath: f)) }
+        XCTAssertEqual(try dump("after.json")["alerts"] as? [String], [], "nothing is moved and nothing is asked")
     }
 
     /// AC-15 in the app, AC-9.
