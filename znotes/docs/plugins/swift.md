@@ -46,6 +46,8 @@ public func entry(_ host: UnsafePointer<ZnHostApiV1>?, _ out: UnsafeMutablePoint
 
 Сборка: `swift build -c release --product Hello`. Затем положите `libHello.dylib` и `plugin.json` (`"library": "libHello.dylib"`) в одну папку.
 
+Ревизия в `abiDraftRevision` финальная: собранный плагин работает и в следующих версиях znotes ([совместимость](api.md#совместимость)). Функции, которой нет у запущенного znotes, соответствует `ZNotesError.unsupported`.
+
 ## Панели и прокрутка
 
 Правила — в [api.md](api.md#панели).

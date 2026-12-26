@@ -1854,9 +1854,9 @@
         "ru": "Таблица функций плагина слишком мала, размер в байтах: {0}.",
         "text": "A tabela de funções do plugin é demasiado pequena; tamanho em bytes: {0}."
       },
-      "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.": {
-        "ru": "Плагин собран под черновую ревизию API {0}, нужна {1} — пересоберите плагин.",
-        "text": "O plugin foi compilado para a revisão preliminar {0} da API e é necessária a {1}: volte a compilá-lo."
+      "The plugin is built for draft API revision {0}, the final revision {1} is required — rebuild the plugin with the current SDK.": {
+        "ru": "Плагин собран под черновую ревизию API {0}, а нужна финальная, {1} — пересоберите плагин с новым SDK.",
+        "text": "O plugin foi compilado para a revisão preliminar {0} da API e é necessária a final, a {1}: volte a compilá-lo com o SDK atual."
       },
       "The plugin library points outside its folder.": {
         "ru": "Библиотека плагина указывает за пределы его папки.",
