@@ -270,7 +270,8 @@ final class FolderTreeTests: XCTestCase {
         select(a)
         XCTAssertFalse(wc.window!.undoManager === wc.activeDocument!.undoManager)
         XCTAssertFalse(wc.window!.undoManager!.canUndo)
-        for id in ["undo", "redo", "copy", "cut", "paste"] { XCTAssertEqual(wc.editorToolbar.state(of: id)?.enabled, false, id) }
+        // Copy and Cut are about the selected file.
+        for id in ["undo", "redo", "copy", "cut", "paste"] { XCTAssertEqual(wc.editorToolbar.state(of: id)?.enabled, id == "copy" || id == "cut", id) }
         NSPasteboard(name: .general).clearContents()
         for (key, code) in [("z", 6), ("x", 7), ("v", 9), ("c", 8)] as [(String, UInt16)] {
             let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: wc.window!.windowNumber,
@@ -448,6 +449,7 @@ final class FolderTreeTests: XCTestCase {
     }
     private var openTitle: String { L("Открыть", "Open") }
     private var copyTitle: String { L("Скопировать путь", "Copy Path") }
+    private var pasteTitle: String { L("Вставить", "Paste") }
     private var renameTitle: String { L("Переименовать", "Rename") }
     private var addTitle: String { L("Добавить в избранное", "Add to Favorites") }
     private var removeTitle: String { L("Убрать из избранного", "Remove from Favorites") }
@@ -603,13 +605,13 @@ final class FolderTreeTests: XCTestCase {
             return menu.items.filter { !$0.isHidden }.map(\.title)
         }
         select(a)
-        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, copyTitle])
+        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, L("Вырезать", "Cut"), L("Копировать", "Copy"), pasteTitle, copyTitle])
         select(root + "/one")
-        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, copyTitle, addTitle])
+        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, pasteTitle, copyTitle, addTitle])
         let second = window()
         second.toggleTree(nil)
         outline.menu!.performActionForItem(at: outline.menu!.items.firstIndex { $0.title == addTitle }!)
-        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, copyTitle, removeTitle])
+        XCTAssertEqual(menuTitles(), [openTitle, renameTitle, pasteTitle, copyTitle, removeTitle])
         wc.rootView.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(tree.view.scrollView.frame.minY, top)
         XCTAssertEqual(second.folderTree!.view.favorites.items.map(\.path), [root + "/one"])

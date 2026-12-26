@@ -174,6 +174,10 @@ final class EditorToolbarView: NSView {
         observers.append(center.addObserver(forName: NSMenu.didSendActionNotification, object: nil, queue: .main) {
             [weak self] _ in self?.setNeedsRefresh()
         })
+        // Cut and Copy in the folder tree are about its selected files.
+        observers.append(center.addObserver(forName: NSOutlineView.selectionDidChangeNotification, object: nil, queue: .main) { [weak self] n in
+            if let self, let tree = n.object as? TreeOutlineView, tree.window === self.window { self.setNeedsRefresh() }
+        })
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.modifierFlags.contains(.command) { self?.setNeedsRefresh() }
             return event
@@ -239,7 +243,7 @@ final class EditorToolbarView: NSView {
         var ok = true
         if let v = t as? NSMenuItemValidation { ok = v.validateMenuItem(entry.item) }
         else if let v = t as? NSUserInterfaceValidations { ok = v.validateUserInterfaceItem(entry.item) }
-        if entry.command.id == "paste" { ok = ok && pasteboard.availableType(from: [.string]) != nil }
+        if entry.command.id == "paste", !(t is TreeOutlineView) { ok = ok && pasteboard.availableType(from: [.string]) != nil }
         return ok
     }
 

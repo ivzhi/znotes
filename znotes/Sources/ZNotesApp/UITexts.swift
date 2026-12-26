@@ -7,6 +7,7 @@ enum UITexts {
         wc.showReplaceBar(nil)
         wc.noticeBar.missing = ["a", "b"].map { MissingFile(id: UUID(), name: "\($0).txt", path: "/\($0)", textIsInTab: true) }
         if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
+        TransferPanel.sample.show(over: wc.window)
         app.showSettings(nil)
         wc.showDateCalculator(nil)
         let regex = RegexWindowController.show(from: wc)

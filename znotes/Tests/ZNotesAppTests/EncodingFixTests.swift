@@ -92,6 +92,36 @@ final class EncodingFixTests: XCTestCase {
         }
     }
 
+    /// Unfinished input (⌥E, an input method) that starts or ends while the sheet is open moves the text to repair.
+    @MainActor
+    func testResultIsDiscardedAfterUnfinishedInput() async {
+        let text = "РџСЂРёРІРµС‚", none = NSRange(location: NSNotFound, length: 0)
+        func compose(_ string: String, _ view: ZTextView) {
+            view.setMarkedText(string, selectedRange: NSRange(location: string.utf16.count, length: 0), replacementRange: none)
+        }
+        let cases: [(name: String, before: String?, input: (ZTextView) -> Void, expected: String, outcome: MojibakeSession.Outcome)] = [
+            ("started", nil, { compose("´", $0) }, "´" + text, .stale),
+            ("started and cancelled", nil, { compose("´", $0); compose("", $0) }, text, .stale),
+            ("cancelled", "´", { compose("", $0) }, text, .stale),
+            ("committed", "´", { $0.insertText("é", replacementRange: none) }, "é" + text, .stale),
+            ("accepted as it is", "?", { $0.unmarkText() }, "?" + text, .stale),
+            ("still going on", "?", { _ in }, "?Привет", .applied),
+        ]
+        for c in cases {
+            await withEditor(text) { document, view in
+                document.undoManager.beginUndoGrouping()
+                defer { document.undoManager.endUndoGrouping() }
+                view.setSelectedRange(NSRange(location: 0, length: 0))
+                if let before = c.before { compose(before, view) }
+                let session = try! XCTUnwrap(MojibakeSession(document: document, view: view), c.name)
+                await session.select(readAs: .windows1251, actual: .utf8).value
+                c.input(view)
+                XCTAssertEqual(session.apply(), c.outcome, c.name)
+                XCTAssertEqual(view.string, c.expected, c.name)
+            }
+        }
+    }
+
     @MainActor
     func testSuggestionDoesNotOverrideTheUsersChoice() async {
         await withEditor("РџСЂРёРІРµС‚, РјРёСЂ!") { document, view in

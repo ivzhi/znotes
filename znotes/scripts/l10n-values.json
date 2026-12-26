@@ -201,8 +201,17 @@
     "Tab {0}": [
       "number of the tab"
     ],
+    "The file cannot be deleted from its old place: {0}": [
+      "what went wrong"
+    ],
     "The file cannot be read as {0}": [
       "name of the encoding"
+    ],
+    "The file is open in a tab but cannot be read: {0}": [
+      "what went wrong"
+    ],
+    "The file with this name was not replaced: it cannot be moved to the Trash. {0}": [
+      "what went wrong"
     ],
     "The file {0} is too large.": [
       "name of the file"
@@ -344,11 +353,25 @@
     "{0} (not found)": [
       "name of the font"
     ],
+    "{0} copy": [
+      "name of the file without the extension"
+    ],
+    "{0} files were not copied": [
+      "number of files"
+    ],
+    "{0} files were not moved": [
+      "number of files"
+    ],
     "{0} is not in {1}: line {2}, column {3}.": [
       "code of the character, such as U+0416",
       "name of the encoding",
       "line number",
       "column number"
+    ],
+    "{0} of {1}: {2}": [
+      "number of the file that is being copied",
+      "how many files there are",
+      "name of the file"
     ],
     "{0} line break": [
       "LF, CR or CRLF"
@@ -366,12 +389,19 @@
       "day of the month",
       "year"
     ],
+    "“Rename” names the new file “{0}”.": [
+      "the new name of the file"
+    ],
     "“{0}” ({1}) is not in {2}: line {3}, column {4}.": [
       "the character",
       "its code, such as U+0416",
       "name of the encoding",
       "line number",
       "column number"
+    ],
+    "“{0}” already has “{1}”": [
+      "name of the folder",
+      "name of the file"
     ],
     "“{0}” changed on disk while znotes was closed.": [
       "name of the document"
