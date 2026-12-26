@@ -162,12 +162,24 @@ final class EditorTerminalPaneTests: XCTestCase {
         XCTAssertEqual(app.settings.terminal.env, ["A": "", "B": "x = y ", "C": " 1"])
         let row = window.row("terminal.env") as! TextRow
         XCTAssertEqual(row.field.stringValue, "A=\nB=x = y \nC= 1")
-        for wrong in ["A", "=1", " =1", "A=1\nA=2"] {
+        for wrong in ["A", "=1", " =1", "A =1", "  B=2", "export FOO=bar", "A=1\nA=2"] {
             edit("terminal.env", wrong)
             leave()
             XCTAssertFalse(row.message.isHidden, wrong)
             XCTAssertEqual(row.field.stringValue, wrong)
             XCTAssertEqual(app.settings.terminal.env, ["A": "", "B": "x = y ", "C": " 1"], wrong)
+        }
+    }
+
+    /// macOS does not correct what goes to the shell.
+    func testNothingIsReplacedWhileTyping() {
+        for id in ["terminal.shell", "terminal.shellArgs", "terminal.env"] {
+            let editor = edit(id, "a")
+            XCTAssertFalse(editor.isAutomaticQuoteSubstitutionEnabled, id)
+            XCTAssertFalse(editor.isAutomaticDashSubstitutionEnabled, id)
+            XCTAssertFalse(editor.isAutomaticTextReplacementEnabled, id)
+            XCTAssertFalse(editor.isAutomaticSpellingCorrectionEnabled, id)
+            leave()
         }
     }
 

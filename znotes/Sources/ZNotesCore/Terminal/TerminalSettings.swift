@@ -29,16 +29,16 @@ public struct TerminalSettings: Codable, Equatable, Sendable {
     }
 
     public enum EnvironmentLineError: Error, Equatable {
-        /// No "=" or nothing before it.
+        /// No "=", nothing before it, or a space in the name ("export A=1").
         case noName(line: String)
         case twice(name: String)
     }
 
-    /// Empty lines do not count. The name ends at the first "=".
+    /// Empty lines do not count. The name ends at the first "=" and has no spaces.
     public static func environment(fromLines text: String) throws -> [String: String] {
         var env: [String: String] = [:]
         for line in text.split(whereSeparator: \.isNewline).map(String.init) {
-            guard let equals = line.firstIndex(of: "="), !line[..<equals].allSatisfy(\.isWhitespace) else {
+            guard let equals = line.firstIndex(of: "="), equals > line.startIndex, !line[..<equals].contains(where: \.isWhitespace) else {
                 throw EnvironmentLineError.noName(line: line)
             }
             let name = String(line[..<equals])

@@ -21,9 +21,36 @@ extension SettingsSection {
     }
 }
 
+/// What is typed into these fields goes to the shell as it is: macOS must not correct or replace anything.
+private final class CodeTextField: NSTextField {
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        keepAsTyped(currentEditor())
+        return true
+    }
+}
+
+private final class CodeComboBox: NSComboBox {
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        keepAsTyped(currentEditor())
+        return true
+    }
+}
+
+private func keepAsTyped(_ editor: NSText?) {
+    guard let editor = editor as? NSTextView else { return }
+    editor.isAutomaticQuoteSubstitutionEnabled = false
+    editor.isAutomaticDashSubstitutionEnabled = false
+    editor.isAutomaticTextReplacementEnabled = false
+    editor.isAutomaticSpellingCorrectionEnabled = false
+    editor.isAutomaticTextCompletionEnabled = false
+    editor.isContinuousSpellCheckingEnabled = false
+}
+
 /// The path of the shell, typed or chosen from the installed ones; empty is the shell of the account.
 final class ShellRow: TextRow, NSComboBoxDelegate {
-    private let box = NSComboBox()
+    private let box: NSComboBox = CodeComboBox()
 
     init(_ app: AppController) {
         super.init(app, "terminal.shell", L("Shell", "Shell"), field: box)
@@ -80,7 +107,7 @@ class LinesRow: TextRow, NSTextFieldDelegate {
     private var height: NSLayoutConstraint!
 
     init(_ app: AppController, _ id: String, _ title: String, note: String) {
-        let field = NSTextField()
+        let field = CodeTextField()
         field.usesSingleLineMode = false
         field.cell?.wraps = true
         field.cell?.isScrollable = false
