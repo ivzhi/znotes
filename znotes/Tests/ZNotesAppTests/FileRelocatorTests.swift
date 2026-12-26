@@ -169,6 +169,36 @@ final class FileRelocatorTests: XCTestCase {
         waitUntil("the message") { wc.noticeBar.text.contains("b.txt") }
     }
 
+    /// The saved contents the tab is compared with go along: without its edits the tab is not unsaved.
+    func testUndoneEditsAreNotUnsavedAfterTheRenaming() throws {
+        let a = try file("a.txt", "one two"), b = root + "/b.txt", doc = try open(a)
+        doc.undoManager.groupsByEvent = false
+        func edit(_ text: String) throws {
+            doc.undoManager.beginUndoGrouping()
+            try type(text, in: doc)
+            doc.undoManager.endUndoGrouping()
+        }
+        showRoot()
+        try edit("edit ")
+        waitUntil("the mark") { rows() == ["a.txt!"] }
+        XCTAssertNil(rename(a, to: "b.txt"))
+        waitUntil("the mark at the new name") { rows() == ["b.txt!"] }
+        doc.undoManager.undo()
+        XCTAssertEqual(doc.text, "one two")
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertEqual(wc.tabBar.items.map(\.isDirty), [false])
+        waitUntil("no mark") { rows() == ["b.txt*"] }
+        try edit("new ")
+        XCTAssertTrue(doc.isDirty)
+        var saved: Bool?
+        app.save(doc, in: wc) { saved = $0 }
+        waitUntil("saved") { saved != nil }
+        XCTAssertEqual(saved, true)
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertEqual(read(b), "new one two")
+        XCTAssertEqual(names(), ["b.txt"])
+    }
+
     func testTwoTabsOfOneFile() throws {
         let a = try file("a.txt"), other = secondWindow(), first = try open(a)
         let second = try app.readDocument(URL(fileURLWithPath: a))
@@ -532,6 +562,24 @@ final class FileRelocatorTests: XCTestCase {
             }
         }
         XCTAssertEqual(read(z), "text")
+    }
+
+    /// The next page is seen from its beginning, also after the typed name was applied.
+    func testPageTurnedUnderTheFieldStartsAtItsBeginning() throws {
+        for i in 100..<250 { try file("f\(i).txt") }
+        showRoot()
+        tree.apply(showsHidden: false, pageSize: 100)
+        try startField(root + "/f198.txt").field.currentEditor()?.selectAll(nil)
+        tree.rename?.field.currentEditor()?.insertText("f000.txt")
+        tree.turn(root, .files, to: 1)
+        let clip = tree.outline.enclosingScrollView!.contentView
+        for _ in 0..<2 {
+            let start = try XCTUnwrap(tree.testRow(root + "/f200.txt"))
+            XCTAssertEqual(tree.outline.rect(ofRow: start).minY, clip.bounds.minY, accuracy: 1)
+            waitUntil("renamed") { exists(root + "/f000.txt") }
+            pause(0.5)
+        }
+        XCTAssertFalse(exists(root + "/f198.txt"))
     }
 
     /// ↩ is pressed, the field goes before the answer.
