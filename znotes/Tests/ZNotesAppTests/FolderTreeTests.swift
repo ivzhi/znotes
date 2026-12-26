@@ -13,10 +13,15 @@ final class FolderTreeTests: XCTestCase {
     private var wc: MainWindowController!
     private var tree: FolderTree { wc.folderTree! }
     private var outline: NSOutlineView { tree.outline }
+    private var activity: NSObjectProtocol?
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-tree-\(UUID().uuidString.prefix(8))")
+        // macOS delays the timers of an app that nobody sees, as with a locked screen. The tests time what the user sees.
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "FolderTreeTests")
+        // The tree goes here through the temporary folder, where other programs make folders all the time, and it shows a
+        // hundred of them on a page. With "!" the name sorts before theirs and stays on the first one.
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-tree-\(UUID().uuidString.prefix(8))")
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         root = files.standardizedFileURL.path
@@ -40,6 +45,7 @@ final class FolderTreeTests: XCTestCase {
         unsetenv("ZNOTES_SUPPORT_DIR")
         unsetenv("ZNOTES_TEST_ALERT_ANSWER")
         chmod(root + "/locked", 0o700)
+        activity.map(ProcessInfo.processInfo.endActivity)
         try? FileManager.default.removeItem(at: support)
         super.tearDown()
     }
@@ -358,6 +364,48 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(tree.model.pageSize, 100)
         XCTAssertTrue(tree.model.showsHidden)
         waitUntil("a hidden file") { rows().contains(".dot") }
+    }
+
+    /// Wherever the user was on the page before, the new one is seen from its beginning.
+    func testPageStartsAtItsBeginning() throws {
+        for i in 100..<350 { try file("f\(i)") }
+        for i in 100..<250 { try folder("d\(i)") }
+        showRoot()
+        let clip = tree.view.scrollView.contentView
+        func pager(_ section: TreeModel.Section) -> Int {
+            (0..<outline.numberOfRows).first { if case .pager(root, section, _, _)? = tree.node(at: $0)?.row { true } else { false } }!
+        }
+        /// To the row of pages, which is at the end of the page, and on by it: by a key, or else by a button.
+        func turn(_ section: TreeModel.Section, key: UInt16? = nil, back: Bool = false, expecting first: String, line: UInt = #line) throws {
+            let row = pager(section)
+            outline.scrollRowToVisible(row)
+            if let key {
+                outline.selectRowIndexes([row], byExtendingSelection: false)
+                press(key)
+            } else {
+                let cell = try XCTUnwrap(outline.view(atColumn: 0, row: row, makeIfNecessary: true) as? TreePagerView)
+                (back ? cell.previous : cell.next).performClick(nil)
+            }
+            let start = try XCTUnwrap(self.row(root + "/" + first), line: line)
+            XCTAssertEqual(outline.rect(ofRow: start).minY, clip.bounds.minY, accuracy: 1, first, line: line)
+        }
+        try turn(.files, expecting: "f200")
+        try turn(.files, expecting: "f300") // the last page is shorter, and still longer than the panel
+        try turn(.files, back: true, expecting: "f200")
+        try turn(.files, key: 123, expecting: "f100")
+        try turn(.files, key: 124, expecting: "f200")
+        try turn(.folders, expecting: "d200")
+        try turn(.folders, key: 123, expecting: "d100")
+
+        // A page that is on the screen as a whole does not move it.
+        app.setTreePageSize(10)
+        outline.scrollRowToVisible(pager(.files))
+        outline.scrollRowToVisible(pager(.folders) + 1)
+        let y = clip.bounds.minY
+        XCTAssertGreaterThan(y, 0)
+        let cell = try XCTUnwrap(outline.view(atColumn: 0, row: pager(.files), makeIfNecessary: true) as? TreePagerView)
+        cell.next.performClick(nil)
+        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
     }
 
     /// NFR-2: the main thread while a folder with 10 000 files opens.
@@ -709,6 +757,9 @@ final class FolderTreeTests: XCTestCase {
         choose(sort: .modified)
         let clip = tree.view.scrollView.contentView
         func top() -> String { tree.node(at: outline.row(at: NSPoint(x: 1, y: clip.bounds.minY + 1)))?.key ?? "" }
+        // Folders above `root` come and go, so places are counted from its row.
+        func offset() -> CGFloat { clip.bounds.minY - outline.rect(ofRow: row(root)!).minY }
+        func index(_ path: String) -> Int { row(path)! - row(root)! }
         func scroll(to path: String) {
             clip.scroll(to: NSPoint(x: 0, y: outline.rect(ofRow: row(path)!).minY))
             tree.view.scrollView.reflectScrolledClipView(clip)
@@ -717,23 +768,28 @@ final class FolderTreeTests: XCTestCase {
 
         // The row at the top moves away: the ones under it stay where they are.
         scroll(to: root + "/f45")
-        var y = clip.bounds.minY, before = row(root + "/f45")!
+        var y = offset(), before = index(root + "/f45")
+        // One more folder above all of this.
+        let above = row(root)!
+        try FileManager.default.createDirectory(at: support.appendingPathComponent("above"), withIntermediateDirectories: false)
+        waitUntil("the folder above", 4) { row(root)! > above }
+        XCTAssertEqual(offset(), y, accuracy: 1)
         try setDate(root + "/f45", 200_000)
-        waitUntil("moved", 4) { row(root + "/f45")! < before }
-        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+        waitUntil("moved", 4) { index(root + "/f45") < before }
+        XCTAssertEqual(offset(), y, accuracy: 1)
         // The one that was above comes into the place the moved one has left.
         XCTAssertEqual(top(), root + "/f44")
-        XCTAssertEqual(row(root + "/f46"), before + 1)
+        XCTAssertEqual(index(root + "/f46"), before + 1)
 
         // Every row on the screen has changed: the offset stays.
         scroll(to: root + "/f60")
-        y = clip.bounds.minY
-        before = row(root + "/f60")!
+        y = offset()
+        before = index(root + "/f60")
         let visible = outline.rows(in: outline.visibleRect)
         let paths = (visible.location..<NSMaxRange(visible)).compactMap { tree.node(at: $0)?.entry?.path }
         for (i, path) in paths.enumerated() { try setDate(path, Double(300_000 - i)) }
-        waitUntil("moved", 4) { paths.allSatisfy { row($0)! < before } }
-        XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
+        waitUntil("moved", 4) { paths.allSatisfy { index($0) < before } }
+        XCTAssertEqual(offset(), y, accuracy: 1)
     }
 
     // MARK: Opening and marks
@@ -748,6 +804,9 @@ final class FolderTreeTests: XCTestCase {
             wc.treeSplit.setPosition(width, ofDividerAt: 0)
             wc.rootView.layoutSubtreeIfNeeded()
             let clip = tree.view.scrollView.contentView
+            // The outline takes its new width in the next drawing of the window, and there is none while nobody sees it, as
+            // with a locked screen.
+            outline.tile()
             let cell = try XCTUnwrap(outline.view(atColumn: 0, row: outline.selectedRow, makeIfNecessary: true) as? TreeEntryView)
             cell.layoutSubtreeIfNeeded()
             XCTAssertLessThanOrEqual(cell.label.convert(cell.label.bounds, to: clip).maxX, clip.bounds.maxX, "\(width)")
