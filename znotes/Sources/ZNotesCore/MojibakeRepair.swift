@@ -100,11 +100,25 @@ public enum MojibakeRepair {
                 guard let result = try? repair(sample, readAs: read, actual: actual), !mixesScripts(result.text) else {
                     continue
                 }
-                let score = TextCodec.russianScore(result.text) - 10 * result.unrecoverable
+                let score = score(of: result, as: actual)
                 if score > (best?.score ?? baseline + 3) { best = (Pair(readAs: read, actual: actual), score) }
             }
         }
         return best?.pair
+    }
+
+    private static func score(of result: Result, as actual: TextEncoding) -> Int {
+        var capitals = 0, controls = 0
+        for scalar in result.text.unicodeScalars {
+            switch scalar.value {
+            case 0x0410...0x042F, 0x0401: capitals += 1
+            case 0x80...0x9F: controls += 1
+            default: break
+            }
+        }
+        // Bytes that happen to be valid UTF-8 and give Russian letters are not a coincidence, so there capitals count too.
+        // In the 8-bit encodings any bytes give letters. Control characters are what a wrong table makes of UTF-8.
+        return TextCodec.russianScore(result.text) + (actual == .utf8 ? 3 * capitals : 0) - 10 * (result.unrecoverable + controls)
     }
 
     /// Capitals score nothing in `russianScore`, so any lowercase reading would beat a normal «ПРИВЕТ МИР».
