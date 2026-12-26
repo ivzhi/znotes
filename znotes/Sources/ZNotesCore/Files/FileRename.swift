@@ -202,9 +202,11 @@ public struct Follower: Codable, Equatable, Sendable {
     }
 
     private static func link(_ path: String) -> String? {
-        var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
-        let n = readlink(path, &buffer, buffer.count)
-        return n < 0 ? nil : String(decoding: buffer[..<n], as: UTF8.self)
+        // An explicit pointer: `&` of a `[UInt8]` for a `char *` makes Swift 6.1 write over the variable, not into the array.
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(PATH_MAX)) { buffer in
+            let n = readlink(path, buffer.baseAddress!, buffer.count)
+            return n < 0 ? nil : String(decoding: UnsafeRawBufferPointer(buffer)[..<n], as: UTF8.self)
+        }
     }
 }
 
