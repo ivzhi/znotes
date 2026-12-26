@@ -35,6 +35,11 @@ final class FindBar: NSView, NSTextFieldDelegate {
                 selectionBox.state = .off
                 slowExpression = nil
                 cancelAll()
+                let center = NotificationCenter.default, edited = NSTextStorage.didProcessEditingNotification
+                center.removeObserver(self, name: edited, object: nil)
+                if let storage = editor?.textView.textStorage {
+                    center.addObserver(self, selector: #selector(textEdited(_:)), name: edited, object: storage)
+                }
             }
             refresh()
         }
@@ -318,7 +323,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         let task: Task<Void, Never>
         let budget: SearchBudget
         let request: Request
-        let version: Int
+        let revision: UInt64
     }
     private var jobs: [Job: Running] = [:]
     /// A replacement is searching in the background: the counter shows that instead of the count.
@@ -341,9 +346,16 @@ final class FindBar: NSView, NSTextFieldDelegate {
     /// Ends searches whose request or text is no longer current; each still reports its outcome.
     private func stopOutdatedJobs() {
         for (job, running) in jobs
-        where running.request != request(for: job) || running.version != editor?.document.contentVersion {
+        where running.request != request(for: job) || running.revision != editor?.document.revision {
             running.budget.cancel()
         }
+    }
+
+    /// The document does not report unfinished input (a dead key, an input method) that starts or is cancelled as a
+    /// change, but it changes the matches.
+    @objc private func textEdited(_ n: Notification) {
+        guard !isHidden, let storage = n.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
+        refresh()
     }
 
     private func cancelAll() {
@@ -351,7 +363,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     /// Runs `work` in place with a short budget; if that is not enough, on a snapshot in the background with the
-    /// full limit. A background result is dropped if the text or the request changed meanwhile.
+    /// full limit. A background result is dropped if the text or the request changed meanwhile. The text is compared by
+    /// `revision`, not `contentVersion`: unfinished input changes the text without the latter.
     @discardableResult
     private func run<T>(_ job: Job, _ search: TextSearch, delay: TimeInterval = 0,
                         _ work: @escaping @Sendable (TextSearch, NSString) -> T,
@@ -367,7 +380,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         }
         let document = editor.document
         let asked = request(for: job)
-        let version = document.contentVersion
+        let revision = document.revision
         // The text the user asked about: taken now, unless the job waits for a pause in typing.
         let now = delay == 0 ? (editor.textView.text.copy() as! NSString) : nil
         let limit = search.options.regex 
@@ -385,7 +398,9 @@ final class FindBar: NSView, NSTextFieldDelegate {
             guard !Task.isCancelled, self.editor?.document === document else { return }
             self.jobs[job] = nil
             if self.request(for: job) != asked { done(.requestChanged); return }
-            if document.contentVersion != version { done(.textChanged); return }
+            // A replacement would end unfinished input, and its end may move line breaks. A count or a jump does not change
+            // the text, and a count dropped here would start again and again until the input ends.
+            if document.revision != revision || job == .replace && editor.textView.hasMarkedText() { done(.textChanged); return }
             switch budget.stopReason {
             case nil: done(.done(result))
             case .timeLimit: done(.failed(.slowSearch(seconds: Int((limit ?? 0).rounded()))))
@@ -393,7 +408,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
             case .cancelled: done(.requestChanged) // changed and changed back
             }
         }
-        jobs[job] = Running(task: task, budget: budget, request: asked, version: version)
+        jobs[job] = Running(task: task, budget: budget, request: asked, revision: revision)
         pendingSearch = task
         if job == .replace {
             cancel(.count)
