@@ -87,6 +87,9 @@ private struct ExpressionPlace {
     private var opening = 0
     private var isComment = false
 
+    /// Written out: with private properties the synthesized one is private for some compilers.
+    init(extended: Bool) { self.extended = extended }
+
     mutating func read(_ text: String) {
         for c in text.unicodeScalars {
             if isQuoted {
