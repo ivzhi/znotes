@@ -27,7 +27,7 @@ public enum RenameFailure: Error, Equatable, Sendable {
     }
 }
 
-/// The file or folder being renamed: the entry in its folder, not what a link points to.
+/// The file or folder being renamed or moved: the entry in its folder, not what a link points to.
 public struct RenamedEntry: Equatable, Sendable {
     struct ID: Equatable, Sendable {
         let device: Int32
@@ -40,16 +40,26 @@ public struct RenamedEntry: Equatable, Sendable {
     private let parent: ID
     /// A link to a folder is one too: it looks like a folder in the tree.
     public let isFolder: Bool
+    /// Not only another name. Two paths may lead to one folder.
+    public let changesFolder: Bool
+    /// Renaming is enough; otherwise the file has to be copied.
+    public let staysOnDisk: Bool
 
     /// Nil: there is nothing at the path.
-    public init?(_ path: String, newName: String) {
+    public init?(_ path: String, newName: String) { self.init(path, to: FilePath.join(FilePath.parent(path), newName)) }
+
+    /// The entry gets another place. Nil: there is nothing at the path.
+    public init?(_ path: String, to newPath: String) {
         guard let id = Self.id(path), let parent = Self.id(FilePath.parent(path), followingLinks: true) else { return nil }
         from = path
-        to = FilePath.join(FilePath.parent(path), newName)
+        to = newPath
         self.id = id
         self.parent = parent
         var st = stat()
         isFolder = stat(path, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR
+        let folder = Self.id(FilePath.parent(newPath), followingLinks: true)
+        changesFolder = folder != parent
+        staysOnDisk = folder.map { $0.device == id.device } ?? true
     }
 
     /// The same file, not one that has been put at its place since.
@@ -76,7 +86,7 @@ public struct RenamedEntry: Equatable, Sendable {
 
     /// The new name leads to the same entry: only the case differs, and the disk does not care about it.
     private var isAnotherSpelling: Bool {
-        guard Self.sameName(FilePath.name(from), FilePath.name(to)), Self.id(to) == id else { return false }
+        guard !changesFolder, Self.sameName(FilePath.name(from), FilePath.name(to)), Self.id(to) == id else { return false }
         // A second name of the same file on a disk that does care.
         let names = (try? FileManager.default.contentsOfDirectory(atPath: FilePath.parent(from))) ?? [FilePath.name(to)]
         return !names.contains(FilePath.name(to))
@@ -127,9 +137,9 @@ public struct RenamedEntry: Equatable, Sendable {
         if st.st_mode & S_IFMT == S_IFDIR { rmdir(path) } else if st.st_mode & S_IFMT == S_IFREG, st.st_size == 0 { unlink(path) }
     }
 
-    /// The disk of the file may need a reservation, which stays there after a crash.
+    /// The disk may need a reservation, which stays there after a crash.
     var mayLeaveReservation: Bool {
-        let folder = URL(fileURLWithPath: FilePath.parent(from), isDirectory: true)
+        let folder = URL(fileURLWithPath: FilePath.parent(to), isDirectory: true)
         return (try? folder.resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]))?.volumeSupportsExclusiveRenaming != true
     }
 }
@@ -162,7 +172,10 @@ public struct Follower: Codable, Equatable, Sendable {
             let parent = "/" + folder.joined(separator: "/"), isEntry = entry.isEntry(name, in: parent)
             if isEntry {
                 isThrough = true
-                if let index, renamed == nil { renamed = "/" + (parts[..<index] + [newName] + parts[(index + 1)...]).joined(separator: "/") }
+                if let index, renamed == nil {
+                    let rest = parts[(index + 1)...]
+                    renamed = entry.changesFolder ? ([entry.to] + rest).joined(separator: "/") : "/" + (parts[..<index] + [newName] + rest).joined(separator: "/")
+                }
             }
             if let target = Self.link(FilePath.join(parent, name)) {
                 links += 1
@@ -175,7 +188,12 @@ public struct Follower: Codable, Equatable, Sendable {
             }
         }
         guard isThrough else { return nil }
-        if let place { folder[place] = newName }
+        if let place {
+            folder[place] = newName
+            if entry.changesFolder, let new = FilePath.real(FilePath.parent(entry.to)) {
+                folder.replaceSubrange(..<place, with: new.split(separator: "/").map(String.init))
+            }
+        }
         self.path = path
         self.renamed = renamed
         real = links > 32 ? nil : "/" + folder.joined(separator: "/")

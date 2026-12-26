@@ -15,6 +15,7 @@ import ZNotesPlugins
 /// Folder tree: `tree-toggle`, `tree-wait` (path: a row; name: its state `open`, `unsaved` or `closed`; text `gone`: no such row), `tree-expand` and `tree-collapse` (path),
 ///   `tree-select` (paths; confirm: drawn as in an active window), `tree-open` (path; as a double click), `tree-page` (path: folder; name: `folders` or `files`; index: from 0),
 ///   `tree-current` (its button), `tree-drag` (name: `editor`, `tabs` or `terminal`: the selected rows are dropped there), `tree-size` (size),
+///   `tree-cut`, `tree-copy` (paths), `tree-paste` (path: a row; goes on when everything is pasted),
 ///   `tree-rename` (path; text: the new name, typed into the row and confirmed with ↩; without it the field stays open),
 ///   `window-width` (size), `tree-sort` (name: `name`, `created`, `modified`, `size`), `tree-column` (name: the column to turn
 ///   on or off), `tree-favorite` (path). The state of the tree is in the dump.
@@ -37,8 +38,11 @@ import ZNotesPlugins
 ///   goes on when the file is saved or opened, `timeout` seconds for each wait).
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
 ///   script is not run again.
-/// - `ZNOTES_TEST_KILL_AT=<point>`: znotes kills itself while it renames a file: `journal` (nothing is renamed yet),
-///   `reserved` (the new name is taken by an empty file, exFAT), `renamed` or `session` (it has the new path).
+/// - `ZNOTES_TEST_KILL_AT=<point>`: znotes kills itself while it renames or moves a file: `journal` (nothing is renamed yet),
+///   `reserved` (the new name is taken by an empty file, exFAT), `renamed` or `session` (it has the new path). A file going to
+///   another disk: `copying`, `copied` (under a temporary name), `placed` (the old file is still there). A replaced file:
+///   `released` (its tabs let it go), `trashed`.
+/// - `ZNOTES_TEST_TRASH=<folder>`: with a script, this folder is used instead of the Trash.
 /// - `ZNOTES_TEST_PASTEBOARD=<name>`: with a script, this pasteboard is used instead of the clipboard.
 /// - `ZNOTES_TEST_DUMP=<json>`: after restoring the session write its state to the file and exit.
 /// - `ZNOTES_LAUNCH_METRICS=<json>`: write time-to-window and memory footprint.
@@ -47,6 +51,14 @@ enum TestHooks {
     static var scriptPath: String? { env["ZNOTES_TEST_SCRIPT"] }
     static var dumpPath: String? { env["ZNOTES_TEST_DUMP"] }
     static var isActive: Bool { scriptPath != nil || dumpPath != nil }
+
+    static var trash: URL? { isActive ? env["ZNOTES_TEST_TRASH"].map { URL(fileURLWithPath: $0, isDirectory: true) } : nil }
+
+    static func moveToTrash(_ url: URL, _ trash: URL) throws -> URL {
+        let place = trash.appendingPathComponent(url.lastPathComponent)
+        if rename(url.path, place.path) != 0 { try FileManager.default.moveItem(at: url, to: place) } // from another disk
+        return place
+    }
 
     /// `kill -9` at a point of a renaming.
     static func reached(_ point: String) {
@@ -291,6 +303,17 @@ enum TestHooks {
                 if let name = step.text { tree.rename?.testCommit(name) }
             }
             next(0.05)
+        case "tree-cut", "tree-copy", "tree-paste":
+            if let tree = wc.folderTree {
+                tree.outline.selectRowIndexes(IndexSet((step.paths ?? [step.path ?? ""]).compactMap(tree.testRow)), byExtendingSelection: false)
+                wc.window?.makeFirstResponder(tree.outline)
+                switch step.op {
+                case "tree-cut": tree.outline.cut(nil)
+                case "tree-copy": tree.outline.copy(nil)
+                default: tree.outline.paste(nil)
+                }
+            }
+            waitUntil(timeout: step.timeout ?? 30, app: app, what: "the end of pasting") { app.transfer == nil } done: { next(0.05) }
         case "tree-page":
             wc.folderTree?.turn(step.path ?? "/", step.name == "folders" ? .folders : .files, to: step.index ?? 0)
             next(0.05)

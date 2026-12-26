@@ -18,6 +18,7 @@
 #   make example-plugin  build the Rust example into sdk/rust/examples/uppercase/dist/uppercase/
 #   make gen-abi   regenerate the Rust bindings from znotes_plugin.h (bindgen-cli version pinned in the script)
 #   make leak-check  look for secrets and personal data in the repository and in new commits (TEXT=file: also in that text)
+#   make quick     debug build and the tests that open no window; GitHub runs it on every push to agent/**
 #   make ci        what CI runs: Rust SDK, build, tests (E2E required), app bundle
 #   make clean
 
@@ -26,7 +27,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check ci clean
+.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check quick ci clean
 
 build:
 	@$(ENV) swift build --arch $$ARCH
@@ -94,6 +95,9 @@ gen-abi:
 
 leak-check:
 	@python3 ../scripts/leak_check.py $(if $(TEXT),--text "$(TEXT)")
+
+quick:
+	@scripts/quick.sh
 
 ci:
 	@scripts/ci.sh

@@ -478,6 +478,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     func index(of doc: Document) -> Int? { documents.firstIndex { $0 === doc } }
 
+    private func hideShownEditor() {
+        shownEditor?.willHide()
+        shownEditor?.scrollView.removeFromSuperview()
+    }
+
     private func showActiveEditor() {
         guard let doc = activeDocument else { return }
         if doc.needsLoadFromDisk { app.loadFromDisk(doc, in: self) }
@@ -488,7 +493,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         if firstTime { doc.editor?.apply(settings: app.effectiveSettings) }
         let editor = doc.makeEditorIfNeeded(settings: app.effectiveSettings)
         if shownEditor !== editor {
-            shownEditor?.scrollView.removeFromSuperview()
+            hideShownEditor()
             editor.scrollView.autoresizingMask = [.width, .height]
             editorHost.addSubview(editor.scrollView, positioned: .below, relativeTo: findBar)
             shownEditor = editor
@@ -572,7 +577,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// Replaces the active tab (an empty untitled one by an opened file, an unchanged one by the same file with edits).
     func replaceActive(with doc: Document) {
         guard let old = activeDocument else { addDocument(doc); return }
-        if shownEditor === old.editor { shownEditor?.scrollView.removeFromSuperview(); shownEditor = nil }
+        if shownEditor === old.editor { hideShownEditor(); shownEditor = nil }
         old.onChange = nil
         doc.onChange = { [weak self] d in self?.documentChanged(d) }
         documents[activeIndex] = doc
@@ -589,7 +594,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         guard documents.indices.contains(index) else { return }
         let doc = documents.remove(at: index)
         if shownEditor === doc.editor {
-            shownEditor?.scrollView.removeFromSuperview()
+            hideShownEditor()
             shownEditor = nil
         }
         doc.onChange = nil
@@ -734,7 +739,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
                             monospaced: d.monospaced, language: d.languageOverride?.token,
                             lineEndingChosen: d.lineEndingChosen ? true : nil,
-                            rawOffsets: d.restoredSelectionCountsLF && !d.wasShown ? nil : true, top: d.top)
+                            rawOffsets: d.restoredSelectionCountsLF && !d.wasShown ? nil : true, top: d.top,
+                            suggestedName: d.isUntitled ? d.suggestedName : nil)
         }
     }
 
@@ -789,7 +795,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     func windowWillClose(_ notification: Notification) {
         console?.pollCwd() // the last folders, while the shells are alive
         let state = sessionState(), docs = documents, panel = console
-        shownEditor?.scrollView.removeFromSuperview()
+        hideShownEditor()
         shownEditor = nil
         docs.forEach { $0.onChange = nil }
         documents.removeAll()

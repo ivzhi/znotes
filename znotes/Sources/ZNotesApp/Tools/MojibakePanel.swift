@@ -17,7 +17,7 @@ final class MojibakeSession {
     private weak var document: Document?
     private weak var view: ZTextView?
     private let pieces: [Piece]
-    private let version: Int
+    private let revision: UInt64
     private var task: Task<Void, Never>?
     private var generation = 0
     private var repaired: [String] = []
@@ -48,7 +48,7 @@ final class MojibakeSession {
         guard !ranges.isEmpty else { return nil }
         self.document = document
         self.view = view
-        version = document.contentVersion
+        revision = document.revision
         pieces = ranges.map { Piece(range: $0, text: text.substring(with: $0)) }
     }
 
@@ -105,7 +105,8 @@ final class MojibakeSession {
     /// Replaces only the repaired ranges, as one undoable change.
     func apply() -> Outcome {
         guard isReady, let document, let view else { return .notReady }
-        guard document.contentVersion == version else { return .stale }
+        // Not `contentVersion`: unfinished input (a dead key, an input method) changes the text without it.
+        guard document.revision == revision else { return .stale }
         var edits = [TextEdit]()
         var selection = [NSRange]()
         var shift = 0
