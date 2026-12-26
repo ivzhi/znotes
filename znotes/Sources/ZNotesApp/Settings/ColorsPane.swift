@@ -68,6 +68,7 @@ final class ColorsPane: SettingsPane {
         schemePopUp.action = #selector(schemeChosen(_:))
         for row in rows.values.joined() {
             row.onDraft = { [unowned self] in draft($0.entry, $1) }
+            row.beforePicking = { [unowned self] in endTyping() }
             row.beforeWrite = { [unowned self] in applyChanges() }
         }
         show(theme)
@@ -82,14 +83,19 @@ final class ColorsPane: SettingsPane {
 
     func show(_ new: ColorTheme) {
         if new != theme {
-            // A text still being typed counts, and the color panel must not go on with a color nobody sees.
-            if let editor = window?.firstResponder as? NSView, editor.isDescendant(of: grids[theme]!) { window?.makeFirstResponder(themeSwitch) }
+            endTyping()
+            // The color panel must not go on with a color nobody sees.
             leave()
         }
         theme = new
         for (theme, grid) in grids { grid.isHidden = theme != new }
         entriesToReset = shownRows.map(\.entry)
         sync()
+    }
+
+    /// A text still being typed counts, and before what is done next: pop-ups and wells do not take the focus from its field.
+    private func endTyping() {
+        if let editor = window?.firstResponder as? NSText, editor.isDescendant(of: self) { window?.makeFirstResponder(themeSwitch) }
     }
 
     @objc private func themeChosen(_ sender: Any?) { show(ColorTheme.allCases[themeSwitch.selectedSegment]) }
@@ -162,11 +168,11 @@ final class ColorsPane: SettingsPane {
     override func leave() {
         applyChanges()
         stopPicking()
-        if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.close() }
     }
 
     private func stopPicking() {
         for cell in rowsOfTheme.values.joined().flatMap(\.cells) where cell.well.isActive { cell.well.deactivate() }
+        if NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible { NSColorPanel.shared.close() }
     }
 
     // MARK: Schemes
@@ -193,6 +199,7 @@ final class ColorsPane: SettingsPane {
 
     @objc private func schemeChosen(_ sender: Any?) {
         let schemes = ColorScheme.all(for: theme), i = schemePopUp.indexOfSelectedItem
+        endTyping()
         applyChanges()
         defer { sync() }
         let colors = app.settings.colors[theme]

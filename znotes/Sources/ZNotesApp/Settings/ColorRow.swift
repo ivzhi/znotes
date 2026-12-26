@@ -10,9 +10,19 @@ extension HexColor {
     }
 }
 
+/// Tells before the color panel opens for it.
+final class ColorWell: NSColorWell {
+    var beforeActivation: () -> Void = {}
+
+    override func activate(_ exclusive: Bool) {
+        beforeActivation()
+        super.activate(exclusive)
+    }
+}
+
 /// One color: the well that opens the color panel of macOS, and `#RRGGBB`.
 final class ColorCell: NSObject {
-    let well = NSColorWell()
+    let well = ColorWell()
     let field = NSTextField()
     /// From the color panel: comes many times while the mouse moves.
     var onPick: (HexColor) -> Void = { _ in }
@@ -83,6 +93,8 @@ final class ColorRow: SettingsRow {
     private var contrast: Double?
     /// A color on its way through the color panel, not in effect yet.
     var onDraft: (ColorRow, JSONValue) -> Void = { _, _ in }
+    /// The color panel is about to open.
+    var beforePicking: () -> Void = {}
     /// The drafts have to be in effect before anything else is written.
     var beforeWrite: () -> Void = {}
 
@@ -133,8 +145,10 @@ final class ColorRow: SettingsRow {
 
     private func connect() {
         for (i, cell) in cells.enumerated() {
+            cell.well.beforeActivation = { [unowned self] in beforePicking() }
             cell.onPick = { [unowned self] color in
                 guard colors[i] != color else { return }
+                cell.show(color, finished: true) // a text typed before must not come back when the field is left
                 onDraft(self, value(colors, with: color, at: i))
             }
             cell.onType = { [unowned self] color in type(color, at: i) }

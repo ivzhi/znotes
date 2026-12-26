@@ -257,11 +257,90 @@ final class ColorsPaneTests: XCTestCase {
         }
     }
 
+    /// A text in the field, without Enter.
+    private func typing(_ text: String, in cell: ColorCell) throws {
+        XCTAssertTrue(app.settingsWindow!.window!.makeFirstResponder(cell.field))
+        let editor = try XCTUnwrap(cell.field.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    /// The color typed before a scheme is chosen is one of the user's own: it is asked about, and it does not come back.
+    func testSchemeAfterATextStillBeingTyped() throws {
+        let cell = row(.light, "editorText").cells[0], window = app.settingsWindow!.window!, before = questions
+        try typing("#102030", in: cell)
+        choose("Solarized")
+        XCTAssertEqual(questions, before + 1)
+        XCTAssertEqual(try saved().light.editorText.string, "#102030", "cancelled")
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "first", 1)
+        try typing("#102031", in: cell)
+        choose("Solarized")
+        XCTAssertEqual(questions, before + 2)
+        window.makeFirstResponder(nil)
+        XCTAssertEqual(try saved().light, .solarized)
+        XCTAssertEqual(pane.schemePopUp.titleOfSelectedItem, "Solarized")
+        XCTAssertEqual(cell.field.stringValue, "#475B62")
+    }
+
+    /// The last one counts: a color picked after a text was typed, a text typed before its well is opened.
+    func testPickingAfterATextStillBeingTyped() throws {
+        let cell = row(.light, "editorText").cells[0], window = app.settingsWindow!.window!
+        try typing("#102030", in: cell)
+        cell.well.activate(true)
+        XCTAssertEqual(app.settings.colors.light.editorText.string, "#102030")
+        XCTAssertEqual(hex(cell.well.color), "#102030")
+        for (typed, picked) in [("#102031", 0xAA0000), ("red", 0xBB0000)] {
+            try typing(typed, in: cell) // the panel is still open
+            pick(UInt32(picked), in: cell)
+            window.makeFirstResponder(nil)
+            XCTAssertEqual(try saved().light.editorText, HexColor(rgb: UInt32(picked)))
+            XCTAssertEqual(cell.field.stringValue, HexColor(rgb: UInt32(picked)).string)
+            XCTAssertTrue(cell.isRefused == false && row(.light, "editorText").message.isHidden)
+        }
+    }
+
+    /// The color panel sends its color also to the text of the main window, which is a document behind the settings.
+    func testPanelDoesNotColorTexts() throws {
+        let file = support.appendingPathComponent("a.txt")
+        try Data("one two".utf8).write(to: file)
+        let wc = app.makeWindow(frame: NSRect(x: 100, y: 100, width: 700, height: 400))
+        app.open([file], in: wc)
+        let doc = try XCTUnwrap(wc.activeDocument), editor = try XCTUnwrap(doc.editor?.textView)
+        wc.showReplaceBar(nil)
+        let search = try XCTUnwrap(wc.window?.firstResponder as? BreakFieldEditor)
+        search.insertText("abc", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let regex = RegexWindowController.show(from: wc)
+        defer { regex.window?.close() }
+        regex.testView.string = "abc"
+        let cell = row(.light, "terminalBackground").cells[0]
+        cell.well.activate(true)
+        try typing("#1020", in: cell)
+        let typed = try XCTUnwrap(cell.field.currentEditor() as? NSTextView)
+
+        for (name, view) in [("document", editor), ("search", search), ("regex", regex.testView), ("color field", typed)] {
+            func color() -> NSColor? { view.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
+            for length in [0, 3] {
+                view.setSelectedRange(NSRange(location: 0, length: length))
+                let before = color(), typing = view.typingAttributes[.foregroundColor] as? NSColor
+                NSColorPanel.shared.color = .red
+                NSApp.sendAction(#selector(NSTextView.changeColor(_:)), to: view, from: NSColorPanel.shared)
+                XCTAssertEqual(color(), before, name)
+                XCTAssertEqual(view.typingAttributes[.foregroundColor] as? NSColor, typing, name)
+            }
+        }
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertFalse(doc.undoManager.canUndo)
+        pick(0xABCDEF, in: cell)
+        XCTAssertEqual(try saved().light.terminalBackground.string, "#ABCDEF")
+    }
+
     func testBrokenFileLocksTheColors() throws {
         let cell = row(.light, "editorBackground").cells[0]
         cell.well.activate(true)
+        NSColorPanel.shared.orderFront(nil)
         try write("{")
         XCTAssertFalse(cell.well.isActive)
+        XCTAssertFalse(NSColorPanel.shared.isVisible)
         XCTAssertFalse(cell.well.isEnabled)
         XCTAssertFalse(cell.field.isEnabled)
         XCTAssertFalse(pane.schemePopUp.isEnabled)
