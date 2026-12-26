@@ -36,6 +36,10 @@ enum UITexts {
                 content.layoutSubtreeIfNeeded()
                 out += clipped(in: content).map { ["text": $0.text, "why": $0.why, "place": "\(name), \(size) › \($0.place)"] }
             }
+            if let settings = window.windowController as? SettingsWindowController {
+                eachSection(of: settings) { look($0) }
+                continue
+            }
             look("usual size")
             guard window.styleMask.contains(.resizable) else { continue }
             let frame = window.frame
@@ -56,6 +60,21 @@ enum UITexts {
             window.setFrame(frame, display: true)
         }
         return out
+    }
+
+    /// Every section of the settings window in turn, with all its messages.
+    static func eachSection(of settings: SettingsWindowController, _ body: (String) -> Void) {
+        let current = settings.section
+        for section in settings.sections {
+            settings.show(section.id)
+            settings.unreadableWarning.isHidden = false
+            settings.pane(section.id).rows.forEach { $0.showEveryText() }
+            settings.window?.contentView?.layoutSubtreeIfNeeded()
+            body("section \(section.id.rawValue)")
+            settings.pane(section.id).sync(finished: true)
+        }
+        settings.show(current)
+        settings.sync()
     }
 
     private static func clipped(in content: NSView) -> [(text: String, why: String, place: String)] {
@@ -98,8 +117,11 @@ enum UITexts {
                 if !hasWayOut, size.width > have.width + 1 || size.height > have.height + 1 {
                     out.append((text, "needs \(Int(size.width.rounded(.up)))×\(Int(size.height.rounded(.up))), has \(Int(have.width))×\(Int(have.height))", here))
                 }
-                if view.enclosingScrollView == nil {
-                    if !content.bounds.insetBy(dx: -1, dy: -1).contains(frame) { out.append((text, "outside the window", here)) }
+                // A section of the settings is scrolled only up and down: its texts have to fit into the width.
+                let pane = view.enclosingScrollView.flatMap { $0.documentView as? SettingsPane }
+                if view.enclosingScrollView == nil || pane != nil {
+                    let room = pane.map { $0.convert($0.bounds, to: content) } ?? content.bounds
+                    if !room.insetBy(dx: -1, dy: -1).contains(frame) { out.append((text, "outside the window", here)) }
                     if let other = shown.first(where: { $0.frame.insetBy(dx: 1, dy: 1).intersects(frame.insetBy(dx: 1, dy: 1)) }) {
                         out.append((text, "over “\(other.text)”", here))
                     }
@@ -147,8 +169,9 @@ enum UITexts {
             add(view.accessibilityHelp(), here + " accessibility help")
             let start = out.count
             defer {
-                if let settings = view.window?.windowController as? SettingsWindowController,
-                   view === settings.textFontPopUp || view === settings.monoFontPopUp { markFonts(from: start) }
+                if view is NSPopUpButton, let id = view.identifier?.rawValue, ["textFontName", "fontName", "terminal.fontName"].contains(id) {
+                    markFonts(from: start)
+                }
             }
             if let menu = view.menu, !(view is NSText) { walk(menu, here) } // the menu of a text view belongs to macOS
             switch view {
@@ -169,7 +192,13 @@ enum UITexts {
             let place = String(describing: type(of: window))
             add(window.title, place + " title")
             (window as? MainWindow)?.menuBar?.menus.forEach { walk($0, place + " menu") }
-            if let content = window.contentView { content.layoutSubtreeIfNeeded(); walk(content, place) }
+            guard let content = window.contentView else { continue }
+            if let settings = window.windowController as? SettingsWindowController {
+                eachSection(of: settings) { _ in walk(content, place) }
+                continue
+            }
+            content.layoutSubtreeIfNeeded()
+            walk(content, place)
         }
         return out
     }

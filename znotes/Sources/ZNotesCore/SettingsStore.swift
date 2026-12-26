@@ -153,6 +153,6 @@ public final class SettingsStore {
     private static func object(_ settings: AppSettings) -> JSONValue {
         var s = settings
         s.settingsVersion = AppSettings.currentVersion
-        return (try? JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(s))) ?? .object([:])
+        return SettingsCatalog.json(s)
     }
 }

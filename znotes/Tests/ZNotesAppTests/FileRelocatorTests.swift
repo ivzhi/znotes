@@ -647,7 +647,7 @@ final class FileRelocatorTests: XCTestCase {
     /// The file goes to another page of the folder.
     func testRenamedFileIsShown() throws {
         for i in 10..<40 { try file("f\(i).txt") }
-        app.setTreePageSize(10)
+        app.setSetting("treePageSize", .number(10))
         showRoot()
         try startField(root + "/f10.txt").testCommit("z.txt")
         waitUntil("renamed") { tree.rename == nil }

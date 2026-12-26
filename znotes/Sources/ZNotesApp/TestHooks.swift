@@ -33,7 +33,7 @@ import ZNotesPlugins
 ///   answers in this process, for scripts/check-bundle-language.sh), `removePlugin` (name; the answer to the question is yes),
 ///   `ui-open` (opens every window of znotes), `ui-texts` (path: every text in the windows and menus),
 ///   `ui-clipped` (path: the texts that do not fit, in the usual and in the smallest size of every window),
-///   `ui-snapshots` (path: a folder for a picture of every window),
+///   `ui-snapshots` (path: a folder for a picture of every window and of every section of the settings),
 ///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`;
 ///   goes on when the file is saved or opened, `timeout` seconds for each wait).
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
@@ -445,7 +445,15 @@ enum TestHooks {
             // path: a folder; every window as a picture.
             if let p = step.path {
                 for (n, w) in NSApp.windows.enumerated() where w.isVisible {
-                    if let view = w.contentView { snapshot(view, to: "\(p)/\(n)-\(type(of: w)).png") }
+                    guard let view = w.contentView else { continue }
+                    if let settings = w.windowController as? SettingsWindowController {
+                        for section in settings.sections {
+                            settings.show(section.id)
+                            snapshot(view, to: "\(p)/\(n)-settings-\(section.id.rawValue).png")
+                        }
+                        continue
+                    }
+                    snapshot(view, to: "\(p)/\(n)-\(type(of: w)).png")
                 }
             }
             next(0)
@@ -585,8 +593,9 @@ enum TestHooks {
         case "language":
             if let n = step.name {
                 app.showSettings(nil)
-                if let popUp = app.settingsWindow?.languagePopUp,
-                   let i = popUp.itemArray.firstIndex(where: { $0.representedObject as? String == n }) {
+                app.settingsWindow?.show(.general)
+                if let popUp = (app.settingsWindow?.pane(.general).rows.first { $0.entry.id == "language" } as? PopUpRow)?.popUp,
+                   let i = popUp.itemArray.firstIndex(where: { $0.representedObject as? JSONValue == .string(n) }) {
                     popUp.selectItem(at: i)
                     popUp.sendAction(popUp.action, to: popUp.target)
                 }

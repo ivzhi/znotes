@@ -79,7 +79,7 @@ final class ClosedWindowTests: XCTestCase {
         let doc = app.windowControllers[0].documents[0]
         doc.text = "text"
         app.windowControllers[0].window?.close()
-        app.setBaseFontSize(31)
+        app.setSetting("fontSize", .number(31))
         XCTAssertTrue(app.restoreClosedWindows())
         XCTAssertEqual(try XCTUnwrap(doc.editor?.textView.font).pointSize, 31)
     }

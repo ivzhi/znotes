@@ -128,9 +128,13 @@ final class SettingsFileTests: XCTestCase {
         XCTAssertEqual(fontOnScreen, 18)
         XCTAssertEqual(window.sizeField.stringValue, "18")
         XCTAssertFalse(window.unreadableWarning.isHidden)
-        let controls: [NSControl] = [window.languagePopUp, window.textFontPopUp, window.monoFontPopUp, window.sizeField, window.sizeStepper,
-                                     window.hiddenFilesBox, window.pageSizeField, window.pageSizeStepper]
-        XCTAssertEqual(controls.filter(\.isEnabled), [])
+        func enabled() -> [String] {
+            window.sections.map(\.id).flatMap { section in
+                window.show(section)
+                return window.pane(section).rows.flatMap { row in (row.controls + [row.resetButton]).filter(\.isEnabled).map { _ in row.entry.id } }
+            }
+        }
+        XCTAssertEqual(enabled(), [])
         XCTAssertTrue(window.openFileButton.isEnabled)
         XCTAssertEqual(try Data(contentsOf: url), broken)
 
@@ -142,7 +146,7 @@ final class SettingsFileTests: XCTestCase {
 
         try good.write(to: url)
         waitUntil("repaired") { window.unreadableWarning.isHidden }
-        XCTAssertEqual(controls.filter { !$0.isEnabled }, [])
+        XCTAssertEqual(Set(enabled()).count, 14, "every setting of the window")
         try broken.write(to: url)
         waitUntil("broken again") { !wc.noticeBar.text.isEmpty }
         wc.noticeBar.openSettingsButton.performClick(nil)
@@ -199,8 +203,7 @@ final class SettingsFileTests: XCTestCase {
         chmod(url.path, 0o444)
         chmod(support.path, 0o555)
         app.showSettings(nil)
-        window.sizeField.stringValue = "20"
-        window.sizeField.sendAction(window.sizeField.action, to: window.sizeField.target)
+        window.type("20", into: "fontSize")
         XCTAssertEqual(window.sizeField.stringValue, "13")
         XCTAssertEqual(fontOnScreen, 13)
         XCTAssertEqual(app.settings.fontSize, 13)
@@ -212,7 +215,7 @@ final class SettingsFileTests: XCTestCase {
     /// A sheet would vanish with the app: the user has to see that the last change is lost.
     func testFailedWriteAtQuitWaitsForTheUser() throws {
         try XCTSkipIf(getuid() == 0)
-        for size in 14...20 { app.setBaseFontSize(Double(size)) }
+        for size in 14...20 { app.setSetting("fontSize", .number(Double(size))) }
         chmod(url.path, 0o444)
         chmod(support.path, 0o555)
         let before = Alerts.shown.count
@@ -224,7 +227,7 @@ final class SettingsFileTests: XCTestCase {
 
     func testClosingTheWindowWritesWhatWaits() throws {
         app.showSettings(nil)
-        for size in 14...20 { app.setBaseFontSize(Double(size)) }
+        for size in 14...20 { app.setSetting("fontSize", .number(Double(size))) }
         XCTAssertNotEqual(AppSettings.load().fontSize, 20, "still waits")
         window.window?.performClose(nil)
         XCTAssertEqual(AppSettings.load().fontSize, 20)

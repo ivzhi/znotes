@@ -36,6 +36,9 @@
     "Cannot save in {0}": [
       "name of the encoding"
     ],
+    "Cannot write settings.json: {0}": [
+      "what went wrong"
+    ],
     "Cannot write the session: {0}": [
       "what went wrong"
     ],
@@ -136,6 +139,9 @@
     "Matches: {0}": [
       "how many"
     ],
+    "More files: {0}": [
+      "how many files are not listed"
+    ],
     "Move {0} files to “{1}”?": [
       "how many files are being moved",
       "name of the folder"
@@ -144,12 +150,17 @@
       "name of the file",
       "name of the folder"
     ],
-    "More files: {0}": [
-      "how many files are not listed"
-    ],
     "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.": [
       "name of the other plugin",
       "its id"
+    ],
+    "Not saved. Enter a number from {0} to {1}.": [
+      "the smallest number",
+      "the biggest number"
+    ],
+    "Not saved. Enter a whole number from {0} to {1}.": [
+      "the smallest number",
+      "the biggest number"
     ],
     "Permissions: {0}": [
       "what the plugin may do, separated by commas"
@@ -175,6 +186,9 @@
     ],
     "Remove plugin “{0}”?": [
       "name of the plugin"
+    ],
+    "Reset: {0}": [
+      "name of a setting"
     ],
     "Restore failed. Original saved at {0}": [
       "path of the copy"
@@ -376,13 +390,13 @@
       "line number",
       "column number"
     ],
+    "{0} line break": [
+      "LF, CR or CRLF"
+    ],
     "{0} of {1}: {2}": [
       "number of the file that is being copied",
       "how many files there are",
       "name of the file"
-    ],
-    "{0} line break": [
-      "LF, CR or CRLF"
     ],
     "{0} was not found. Choose another in View › Terminal › External Terminal": [
       "name of the app"
@@ -440,9 +454,6 @@
     "⚠︎ {0} (position {1})": [
       "what is wrong in the pattern",
       "position in the pattern"
-    ],
-    "Cannot write settings.json: {0}": [
-      "what went wrong"
     ]
   },
   "dev.znotes.markdown": {

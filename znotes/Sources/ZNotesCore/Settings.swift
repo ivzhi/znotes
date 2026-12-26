@@ -34,6 +34,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var textFontName: String? = nil
     public var fontSize: Double = 13
     public var recentFilesLimit = 15
+    public static let recentFilesLimits = 0...100
     /// "system", "light" or "dark".
     public var theme: Theme = .system
     /// Default indent of a tab: spaces (`tabWidth` of them) instead of a tab character.
@@ -93,7 +94,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         fontName = (try? c.decodeIfPresent(String.self, forKey: .fontName)) ?? nil
         textFontName = (try? c.decodeIfPresent(String.self, forKey: .textFontName)) ?? nil
         fontSize = FontSettings.clampedSize((try? c.decodeIfPresent(Double.self, forKey: .fontSize)) ?? d.fontSize)
-        recentFilesLimit = min(100, max(0, (try? c.decodeIfPresent(Int.self, forKey: .recentFilesLimit)) ?? d.recentFilesLimit))
+        recentFilesLimit = (try? c.decodeIfPresent(Int.self, forKey: .recentFilesLimit)) ?? d.recentFilesLimit
+        recentFilesLimit = min(Self.recentFilesLimits.upperBound, max(Self.recentFilesLimits.lowerBound, recentFilesLimit))
         theme = (try? c.decodeIfPresent(Theme.self, forKey: .theme)) ?? d.theme
         indentWithSpaces = (try? c.decodeIfPresent(Bool.self, forKey: .indentWithSpaces)) ?? d.indentWithSpaces
         tabWidth = min(16, max(1, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
