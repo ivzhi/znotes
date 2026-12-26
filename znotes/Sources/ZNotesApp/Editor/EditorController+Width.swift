@@ -21,8 +21,7 @@ extension EditorController {
     func textWidthWillChange() {
         // The next width before the text was laid out for the last one: the rows are still the ones before both.
         guard textView.topToPutBack == nil else { return }
-        // Not in the middle of an edit (one more digit in the line numbers): the rows are the ones before it, and TextKit
-        // must not lay anything out.
+        // Not in the middle of an edit: the rows are the ones before it, and TextKit must not lay anything out.
         guard textView.textStorage?.editedMask.isEmpty ?? true, let row = topRow() else { return }
         // The user has not scrolled since the last change while the character is still in the top row.
         let shown = textView.rows(in: scrollView.contentView.bounds).first?.range ?? NSRange()
@@ -33,6 +32,38 @@ extension EditorController {
             if abs(kept.dy - row.dy) <= 1 { top.dy = kept.dy }
         }
         textView.topToPutBack = top
+    }
+
+    /// An edit gave the line numbers one digit more or less, and with it the text another width. The ruler gets it when
+    /// the whole command is over: a new width drops the layout, the view is as low as the window until the next one, and
+    /// AppKit, which scrolls to the caret at the end of the command, would go to the start of the file.
+    func scheduleLineNumberWidth() {
+        guard !lineNumberWidthScheduled else { return }
+        lineNumberWidthScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lineNumberWidthScheduled = false
+            if self.ruler.digitsChanged { self.fitLineNumberWidth() }
+        }
+    }
+
+    private func fitLineNumberWidth() {
+        // Without wrapping the rows stay the same, and a hidden tab keeps its place by itself (see `HiddenTop`).
+        guard settings.wrapLines, scrollView.window != nil else { return ruler.invalidateThickness() }
+        let hadCaret = isCaretOnScreen // also lays out the edited text: `textWidthWillChange` needs its rows
+        ruler.invalidateThickness()
+        scrollView.layoutSubtreeIfNeeded()
+        // The top row stays, but the rows above the caret may have become more.
+        if hadCaret, !isCaretOnScreen { textView.scrollRangeToVisible(NSRange(location: textView.selectedRange().location, length: 0)) }
+    }
+
+    /// The row of the caret is seen whole.
+    private var isCaretOnScreen: Bool {
+        let caret = textView.selectedRange().location, visible = textView.visibleRect
+        return textView.visibleRows().contains { row in
+            (NSLocationInRange(caret, row.range) || caret == NSMaxRange(row.range) && caret == textView.text.length)
+                && row.minY >= visible.minY - 1 && row.maxY <= visible.maxY + 1
+        }
     }
 
     /// Called when the text is laid out for the new width.

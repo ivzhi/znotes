@@ -330,4 +330,24 @@ final class MarkdownWysiwygTests: DecorationTestCase {
         settle()
         XCTAssertEqual((tv.string as NSString).substring(with: NSRange(location: box, length: 3)), "[ ]")
     }
+
+    /// One more digit in the line numbers makes the text narrower; the place on the screen stays.
+    func testEnterThatAddsADigitToTheLineNumbers() throws {
+        let paragraph = "**bold** and *italic* " + String(repeating: "some words ", count: 12)
+        try open((0..<999).map { $0 % 10 == 0 ? "## Heading \($0)" : $0 % 2 == 0 ? "" : "\($0) " + paragraph }.joined(separator: "\n"))
+        let editor = doc.editor!
+        editor.goTo(line: 500)
+        settle()
+        let top = try XCTUnwrap(tv.visibleRows().first).range.location, width = editor.ruler.ruleThickness
+        press("\n")
+        for _ in 0..<5 {
+            settle()
+            window.displayIfNeeded()
+            let row = try XCTUnwrap(tv.visibleRows().first).range
+            XCTAssertTrue(NSLocationInRange(top, row), "\(row) instead of \(top)")
+            XCTAssertTrue(tv.visibleRows().contains { NSLocationInRange(tv.selectedRange().location, $0.range) }, "the caret")
+        }
+        XCTAssertEqual(editor.lineIndex.lineCount, 1_000)
+        XCTAssertGreaterThan(editor.ruler.ruleThickness, width)
+    }
 }
