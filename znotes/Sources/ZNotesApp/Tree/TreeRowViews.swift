@@ -17,6 +17,14 @@ final class TreeEntryView: NSTableCellView {
             needsLayout = true
         }
     }
+    /// How the dates in the columns are written.
+    var dates = TreeDateFormat.system {
+        didSet {
+            guard oldValue != dates else { return }
+            showValues()
+            needsLayout = true
+        }
+    }
     /// The field for a new name, over the name.
     var editor: NSTextField? {
         didSet {
@@ -109,7 +117,7 @@ final class TreeEntryView: NSTableCellView {
         var spoken: [String] = []
         if let entry {
             for (column, field) in zip(columns, values) {
-                field.stringValue = TreeColumns.text(column, entry)
+                field.stringValue = TreeColumns.text(column, entry, dates)
                 if !field.stringValue.isEmpty { spoken.append(TreeColumns.title(column) + ": " + TreeColumns.fullText(column, entry)) }
             }
         }
@@ -124,13 +132,13 @@ final class TreeEntryView: NSTableCellView {
         icon.frame = NSRect(x: 0, y: (h - 16) / 2, width: 18, height: 16)
         // Not `intrinsicContentSize`: it leaves out the margins of the cell, and the name would be cut.
         let size = label.cell?.cellSize ?? .zero, x: CGFloat = 21
-        let room = max(0, bounds.width - x - 5 - TreeColumns.width(columns))
+        let room = max(0, bounds.width - x - 5 - TreeColumns.width(columns, dates))
         label.frame = NSRect(x: x, y: ((h - size.height) / 2).rounded(), width: min(size.width.rounded(.up) + 1, room), height: size.height)
         marker.frame = NSRect(x: x - 2, y: 1, width: label.frame.width + 5, height: h - 2)
         editor?.frame = NSRect(x: x - 3, y: 1, width: max(20, bounds.width - x), height: h - 2)
         var right = bounds.width - 5
         for (column, field) in zip(columns, values).reversed() {
-            let width = TreeColumns.width(column), height = field.intrinsicContentSize.height
+            let width = TreeColumns.width(column, dates), height = field.intrinsicContentSize.height
             field.frame = NSRect(x: right - width, y: ((h - height) / 2).rounded(), width: width, height: height)
             right -= width
         }

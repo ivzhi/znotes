@@ -48,7 +48,7 @@ public enum SettingsCatalog {
         + entries(.editor, ["defaultEncoding", "defaultLineEnding"], .newFiles)
         + entries(.editor, ["continueLists", "validateJSON", "autoComplete", "closeHTMLTags"])
         + entries(.editor, ["searchSpecialCharacters"], .newWindows)
-        + entries(.tree, ["showHiddenFiles", "treePageSize", "treeSort", "treeColumns"])
+        + entries(.tree, ["showHiddenFiles", "treePageSize", "treeSort", "treeColumns", "treeDateFormat"])
         + entries(.terminal, ["terminal.shell", "terminal.shellArgs", "terminal.env", "terminal.scrollbackLines"], .newTabs)
         + entries(.terminal, ["terminal.optionAsMeta", "terminal.allowClipboardWrite"])
         + entries(.terminal, ["terminal.externalTerminal"], .nextUse)

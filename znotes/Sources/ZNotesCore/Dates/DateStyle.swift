@@ -36,6 +36,16 @@ public struct DateInputStyle: Equatable, Sendable {
         separator = pattern.first { "./-".contains($0) }.map(String.init) ?? "/"
     }
 
+    /// The pattern of a date with two digits for each part: `dd.MM.yy`.
+    public var shortPattern: String {
+        let parts = switch order {
+        case .dayMonthYear: ["dd", "MM", "yy"]
+        case .monthDayYear: ["MM", "dd", "yy"]
+        case .yearMonthDay: ["yy", "MM", "dd"]
+        }
+        return parts.joined(separator: separator)
+    }
+
     private static let separators: Set<Character> = [",", ".", "/", "-", " ", "\u{a0}"]
 
     /// `211290`, `21121990`, `21.12.1990`, … in the region's order; `1990-12-21` (year of four digits first) in any.
