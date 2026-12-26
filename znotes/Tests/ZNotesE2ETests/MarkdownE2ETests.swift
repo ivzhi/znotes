@@ -131,7 +131,8 @@ final class MarkdownE2ETests: MarkdownTestCase {
                     // WYSIWYG is left out of the round and cannot be chosen.
                     command("mode-next"), command("mode-next"), md("next"), command("mode-wysiwyg"), ["op": "toolbarClick", "name": "wysiwyg"], md("no"),
                     ["op": "type", "text": "new\n\n"], pause(400), md("typed"),
-                    command("test-press", "refresh"), state("\"sections\":2", timeout: 40),
+                    command("test-press", "refresh"), state("\"sections\":251", timeout: 40), // "new" and pieces of 500 items
+                   
                     state("\"busy\":false", timeout: 40), md("shown"), until("document.querySelector('p').textContent", "new")])
         XCTAssertEqual(try json("opened.md")["mode"] as? String, "source", "though the last choice is the split")
         XCTAssertEqual(try json("opened.md")["last"] as? String, "split")
@@ -146,6 +147,23 @@ final class MarkdownE2ETests: MarkdownTestCase {
             XCTAssertEqual(s["refresh"] as? Bool, true)
             XCTAssertTrue((s["strip"] as? String ?? "").contains("больше 2 млн"), "\(s)")
         }
+    }
+
+    // A long list goes to the page in pieces of 500 items, which must look and work as one list.
+    func testLongListLooksLikeOne() throws {
+        let text = "before\n\n" + String(repeating: "3. [ ] item\n", count: 1200) + "\nafter"
+        let rect = { (i: Int) in "document.querySelectorAll('li')[\(i)].getBoundingClientRect()" }
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.body.textContent", "after"), md("s"),
+                    eval("[...document.querySelectorAll('ol')].map(l => l.start).join()", "starts"),
+                    eval("\(rect(500)).top - \(rect(499)).bottom", "gap"),
+                    eval("document.querySelectorAll('p')[1].getBoundingClientRect().top - \(rect(1199)).bottom > 5", "end"),
+                    eval("document.querySelectorAll('input')[1100].click()", "click"), pause(300), ui("clicked")])
+        XCTAssertEqual(try json("s.md")["sections"] as? Int, 5)
+        XCTAssertEqual(try value("starts"), "\"3,503,1003\"")
+        XCTAssertEqual(try XCTUnwrap(Double(value("gap"))), 0, accuracy: 0.1)
+        XCTAssertEqual(try value("end"), "true")
+        let lines = try XCTUnwrap(json("clicked.ui")["text"] as? String).components(separatedBy: "\n")
+        XCTAssertEqual(lines.indices.filter { lines[$0].contains("[x]") }, [1102])
     }
 
     // 21: the split does not make keys slower as the text grows. Opening the panel once laid out the whole text, and TextKit
