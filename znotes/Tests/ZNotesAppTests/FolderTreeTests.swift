@@ -408,25 +408,28 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
     }
 
+    /// The main thread never had much to do at once. In units of work, not in milliseconds: a slow or a busy machine must
+    /// not fail this. That it does not wait for the disk is checked by `FolderReadingTests.testMainThreadDoesNotWaitForTheDisk`.
+    private func assertMainThreadWasFree(line: UInt = #line) throws {
+        let work = try XCTUnwrap(MainLatency.longestTurnWork, line: line)
+        print("znotes: big folder, longest turn of the main thread: \(Int(work)) units of work")
+        XCTAssertLessThan(work, 100, "usually 10 – 30; reading the folder or sorting its names here takes 120 and more", line: line)
+    }
+
     /// NFR-2: the main thread while a folder with 10 000 files opens.
     func testBigFolderDoesNotStopTheWindow() throws {
         try folder("big")
         for i in 0..<10_000 { XCTAssertTrue(FileManager.default.createFile(atPath: root + "/big/file \(i)", contents: nil)) }
         showRoot()
         let item = outline.item(atRow: row(root + "/big")!)
-        var longest = 0.0, last = Date()
-        let timer = Timer(timeInterval: 0.002, repeats: true) { _ in
-            longest = max(longest, Date().timeIntervalSince(last))
-            last = Date()
-        }
-        RunLoop.main.add(timer, forMode: .common)
+        MainLatency.start()
         let start = Date()
         outline.expandItem(item)
         waitUntil("the first page") { rows(root + "/big").count == 101 }
         let took = Date().timeIntervalSince(start)
         pause(0.1)
-        timer.invalidate()
-        XCTAssertLessThan(longest, 0.1)
+        MainLatency.stop()
+        try assertMainThreadWasFree()
         XCTAssertLessThan(took, 2, "1 s in a release build, checked by the E2E test")
     }
 
@@ -661,17 +664,12 @@ final class FolderTreeTests: XCTestCase {
         outline.expandItem(item)
         waitUntil("the first page") { rows(root + "/big").count == 101 }
         let grown = root + "/big/file 9000"
-        var longest = 0.0, last = Date()
-        let timer = Timer(timeInterval: 0.002, repeats: true) { _ in
-            longest = max(longest, Date().timeIntervalSince(last))
-            last = Date()
-        }
-        RunLoop.main.add(timer, forMode: .common)
+        MainLatency.start()
         try Data("grown".utf8).write(to: URL(fileURLWithPath: grown))
         waitUntil("first in the order", 3) { rows(root + "/big").first == "file 9000" }
         pause(1.8)
-        timer.invalidate()
-        XCTAssertLessThan(longest, 0.1)
+        MainLatency.stop()
+        try assertMainThreadWasFree()
     }
 
     /// AC-20, FR-34 – FR-36.
