@@ -384,10 +384,12 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("clicked.md")["opened"] as? [String], opened, "a click opens nothing")
         XCTAssertEqual((try json("clicked.ui")["selection"] as? [Int])?[1], 0)
         XCTAssertTrue(try shown("clicked").contains("**x** [l0](<https://a.example/x>)"), "the caret is in the line")
-        let titles = { (s: String) in try XCTUnwrap(self.json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String } }
-        XCTAssertEqual(try titles("no-link").last, "Курсор стоит не на ссылке")
-        XCTAssertEqual(try titles("no-file").last, "Файл не найден: none.md")
-        XCTAssertEqual(try titles("no-heading").last, "Раздел не найден: none")
+        let note = { (s: String) in
+            try XCTUnwrap(self.json(s + ".ui")["toolbar"] as? [[String: Any]]).first { $0["id"] as? String == "note" }?["title"] as? String
+        }
+        XCTAssertEqual(try note("no-link"), "Курсор стоит не на ссылке")
+        XCTAssertEqual(try note("no-file"), "Файл не найден: none.md")
+        XCTAssertEqual(try note("no-heading"), "Раздел не найден: none")
         XCTAssertTrue(try visible("heading").contains(at("## Section 200\n", text)))
         XCTAssertEqual(try self.text("other"), try String(contentsOf: other, encoding: .utf8))
         XCTAssertTrue(try visible("other").contains(at("## Section 120\n", long)))

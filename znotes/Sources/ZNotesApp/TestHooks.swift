@@ -936,7 +936,7 @@ enum TestHooks {
         let menu = wc.menuBar.menus.first { $0.identifier == MenuBuilder.pluginsMenuID }.map(items) ?? []
         let toolbar = wc.pluginToolbar.items.map {
             ["id": $0.id, "title": $0.title, "plugin": $0.pluginID, "enabled": $0.isEnabled,
-             "on": wc.pluginToolbar.button($0.id)?.state == .on, "selected": $0.selectedOption ?? -1,
+             "on": $0.kind == .toggle && wc.pluginToolbar.button($0.id)?.state == .on, "selected": $0.selectedOption ?? -1,
              "tip": wc.pluginToolbar.button($0.id)?.toolTip ?? "", "label": wc.pluginToolbar.button($0.id)?.accessibilityLabel() ?? ""] as [String: Any]
         }
         var json: [String: Any] = ["plugins": plugins, "menu": menu, "toolbar": toolbar, "notifications": host.notifications,

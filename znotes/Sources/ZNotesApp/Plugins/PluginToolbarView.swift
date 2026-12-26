@@ -161,9 +161,12 @@ final class PluginToolbarView: NSView {
 
     /// Room for the longest option and for the name: the buttons after the list stay in their places whatever is chosen.
     private static func width(of list: NSPopUpButton, name: String) -> CGFloat {
-        let font = list.font ?? .systemFont(ofSize: NSFont.smallSystemFontSize)
-        let text = (list.itemTitles + [name]).map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return max(28, text.rounded(.up) + 34)
+        let widest = NSPopUpButton(frame: .zero, pullsDown: false)
+        widest.controlSize = list.controlSize
+        widest.font = list.font
+        // AppKit measures a list by its longest option.
+        for title in list.itemTitles + [name] { widest.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+        return max(28, widest.fittingSize.width.rounded(.up))
     }
 
     override func layout() {
