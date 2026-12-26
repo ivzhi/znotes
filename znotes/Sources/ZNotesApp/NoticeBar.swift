@@ -90,7 +90,8 @@ final class NoticeBar: NSView {
 
     private func refresh() {
         // The list of files may be long and is cut at the end; the other message says where the user's text went.
-        let settings = settingsAreUnreadable ? AppController.unreadableSettingsMessage : nil
+        // Short: a tall strip covers the replace bar of the smallest window. The settings window says more.
+        let settings = settingsAreUnreadable ? L("Не удалось прочитать settings.json.", "Cannot read settings.json.") : nil
         openSettingsButton.isHidden = !settingsAreUnreadable
         let lines = [settings, message, missing.isEmpty ? nil : MissingFile.message(missing)].compactMap { $0 }
         let text = lines.joined(separator: "\n")

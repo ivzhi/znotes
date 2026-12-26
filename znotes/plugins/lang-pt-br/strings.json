@@ -206,6 +206,10 @@
         "ru": "Не удалось открыть {0}: {1}",
         "text": "Não é possível abrir {0}: {1}"
       },
+      "Cannot read settings.json.": {
+        "ru": "Не удалось прочитать settings.json.",
+        "text": "Não é possível ler settings.json."
+      },
       "Cannot read settings.json. Settings cannot be changed until the file is fixed.": {
         "ru": "Не удалось прочитать settings.json. Настройки нельзя менять, пока файл не исправлен.",
         "text": "Não é possível ler settings.json. Os ajustes não podem ser alterados até que o arquivo seja corrigido."

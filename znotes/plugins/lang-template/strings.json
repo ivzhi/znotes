@@ -255,6 +255,11 @@
         },
         "text": ""
       },
+      "Cannot read settings.json.": {
+        "ru": "Не удалось прочитать settings.json.",
+        "en": "Cannot read settings.json.",
+        "text": ""
+      },
       "Cannot read settings.json. Settings cannot be changed until the file is fixed.": {
         "ru": "Не удалось прочитать settings.json. Настройки нельзя менять, пока файл не исправлен.",
         "en": "Cannot read settings.json. Settings cannot be changed until the file is fixed.",
