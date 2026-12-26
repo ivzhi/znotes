@@ -13,9 +13,12 @@ final class FolderTreeTests: XCTestCase {
     private var wc: MainWindowController!
     private var tree: FolderTree { wc.folderTree! }
     private var outline: NSOutlineView { tree.outline }
+    private var activity: NSObjectProtocol?
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
+        // macOS delays the timers of an app that nobody sees, as with a locked screen. The tests time what the user sees.
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "FolderTreeTests")
         // The tree goes here through the temporary folder, where other programs make folders all the time, and it shows a
         // hundred of them on a page. With "!" the name sorts before theirs and stays on the first one.
         support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-tree-\(UUID().uuidString.prefix(8))")
@@ -42,6 +45,7 @@ final class FolderTreeTests: XCTestCase {
         unsetenv("ZNOTES_SUPPORT_DIR")
         unsetenv("ZNOTES_TEST_ALERT_ANSWER")
         chmod(root + "/locked", 0o700)
+        activity.map(ProcessInfo.processInfo.endActivity)
         try? FileManager.default.removeItem(at: support)
         super.tearDown()
     }
