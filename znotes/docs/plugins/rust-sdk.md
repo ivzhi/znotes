@@ -78,7 +78,7 @@ fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
 
 ## Оформление текста и команды znotes
 
-**Пока не работает:** `doc.set_decorations`, `doc.clear_decorations` и `doc.run_host_command` возвращают `Error::UNSUPPORTED`. Правила — в [api.md](api.md#декорации).
+Правила — в [api.md](api.md#декорации). Пример — `examples/uppercase/src/marks.rs`: `TODO` выделен, `**` видны только на строке курсора.
 
 ```rust
 if host.has_capability("decorations") {
@@ -91,7 +91,11 @@ if host.has_capability("host.commands") {
 }
 ```
 
-Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; znotes его пока не показывает. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже.
+- Слой действует для одной ревизии текста: ставьте его на `Event::DocAttached` и на каждое `Event::TextChanged`.
+- Щелчок по `WidgetKind::Checkbox` приходит как `Event::Widget { id, action, .. }`: `action` — 1, если отметить, 0 — снять. Текст меняет плагин.
+- Вид для `WidgetKind::Custom` возвращает `Plugin::create_widget_view`. С `appkit` это `Some(view.into())` для `Retained<NSView>`, без него — `WidgetView::from_raw`. Перед тем как znotes отпустит вид, вызывается `Plugin::will_release_widget_view`.
+
+Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; без него на кнопке название элемента. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже.
 
 ## Языки
 
