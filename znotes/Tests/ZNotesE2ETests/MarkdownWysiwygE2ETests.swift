@@ -227,6 +227,51 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("2.ui")["canUndo"] as? Bool, false, "one step for each")
     }
 
+    // 14: a click on a box inside the selection. `- [ ]` is changed by the command of znotes, the others by an edit.
+    func testCheckBoxInsideTheSelection() throws {
+        for (i, marker) in ["- ", "1. ", "> - "].enumerated() {
+            let lines = (0..<80).map { "\(marker)[ ] item **\($0)**" }.joined(separator: "\n")
+            let text = "one\n\n" + lines + "\n\nend"
+            let length = (text as NSString).length, box = at("[ ] item **40**", text), other = at("[ ] item **46**", text)
+            let small = [at("item **39**", text), 60], large = [1, length - 2]
+            var steps: [[String: Any]] = [open(try file("\(i).md", text)), command("mode-wysiwyg"), formatted]
+            for (n, selection) in [small, large].enumerated() {
+                steps += [select(selection[0], selection[1]), ["op": "scroll-text", "range": [at("**35**", text), 0]], ["op": "scroll-by", "size": 7]]
+                steps += [pause(200), ui("\(i)-\(n)-before"), ["op": "click", "range": [box]], formatted, pause(200), ui("\(i)-\(n)-after")]
+                steps += [action("undo"), formatted, ui("\(i)-\(n)-undone")]
+            }
+            // Several cursors stay too: what is typed goes to both places. Their own lines show the source, so the box is elsewhere.
+            let block = [44, 0, 45, 0]
+            steps += [["op": "block", "range": block], ["op": "click", "range": [other]], formatted, type("z"), ui("\(i)-block")]
+            try launch(steps)
+            for (n, selection) in [small, large].enumerated() {
+                let before = "\(i)-\(n)-before", after = "\(i)-\(n)-after"
+                XCTAssertEqual(try self.text(after), (text as NSString).replacingCharacters(in: NSRange(location: box, length: 3), with: "[x]"), marker)
+                XCTAssertEqual(try json(after + ".ui")["selection"] as? [Int], selection, "\(marker), \(n)")
+                XCTAssertEqual(try visible(after), try visible(before), "\(marker), \(n)")
+                XCTAssertEqual(try self.text("\(i)-\(n)-undone"), text, marker)
+            }
+            let typed = try self.text("\(i)-block").components(separatedBy: "\n")
+            XCTAssertEqual(typed.indices.filter { typed[$0].hasPrefix("z") }, [44, 45], marker)
+            XCTAssertTrue(typed[48].contains("[x] item **46**"), marker)
+        }
+    }
+
+    // FR-C9: a file that grew over the limit in the other window while the plugin was off.
+    func testLargeDocumentInAnotherWindow() throws {
+        let big = try file("big.txt", String(repeating: "- **item** of a list\n", count: 100_000)) // 2.1M
+        func on(_ window: Int, _ step: [String: Any]) -> [String: Any] { step.merging(["window": window]) { $1 } }
+        var steps: [[String: Any]] = [on(0, open(try file("a.md", "x\n\n**a**"))), on(0, command("mode-wysiwyg"))]
+        steps += [["op": "action", "name": "newWindow:"], pause(300), on(1, open(try file("b.md", "x\n\n**b**"))), pause(300)]
+        steps += [["op": "disablePlugin", "name": id], on(0, ["op": "replace-all", "path": big.path]), pause(300)]
+        steps += [["op": "enablePlugin", "name": id], pause(1000), on(0, ui("a")), on(0, md("a")), on(1, ui("b"))]
+        try launch(steps)
+        XCTAssertEqual(try json("a.md")["mode"] as? String, "source")
+        let titles = try XCTUnwrap(json("a.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
+        XCTAssertTrue(titles.last?.contains("2 млн") == true, "\(titles)")
+        XCTAssertEqual(try shown("b"), "x\n\nb")
+    }
+
     // 14, AC-15…AC-21 of the lists, FR-W10: every key does to a list the same as in the source.
     func testListsAsInTheSource() throws {
         let text = "1. a\n2. b\n3. c\n\n- [x] milk\n- [ ] **bread**\n\n9. nine\n   - deep\n10. ten\n\n- one\n- two\n"

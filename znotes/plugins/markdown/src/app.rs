@@ -164,7 +164,6 @@ impl App {
             Event::ActiveDocChanged(doc) => {
                 if let Some(doc) = doc {
                     self.shown(doc)?;
-                    self.measure(doc.handle());
                     self.set_toolbar(doc.handle())?;
                 }
                 self.look_at_screen();
@@ -361,6 +360,7 @@ impl App {
         if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
             self.decide(doc, false)?;
         }
+        self.measure(doc.handle());
         self.look_again(doc.handle());
         Ok(())
     }

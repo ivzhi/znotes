@@ -224,6 +224,27 @@ fn style(s: Style) -> DecorationKind {
     DecorationKind::Style { flags, font_scale, fg, bg }
 }
 
+/// The command of znotes keeps the selection, but knows fewer kinds of items than the parser (not `1. [ ]`, not one in a
+/// quote) and changes nothing then. An edit works for all, but may move the selection: it is put back.
+fn toggle(doc: Doc, rev: u64, range: Range16, name: &str) -> Result<()> {
+    doc.run_host_command(rev, HostCommand::ToggleDone, Some(range))?;
+    if doc.info()?.rev != rev {
+        return Ok(());
+    }
+    let mark = Range16::new(range.start + 1, 1);
+    let edit = Edit::new(mark, if doc.text_range(mark)? == " " { "x" } else { " " });
+    let (selection, visible) = (doc.selection()?, doc.visible_range()?);
+    doc.apply_edits(rev, &[edit], name)?;
+    if doc.selection()? != selection {
+        // A block comes back as a selection in each of its lines: a plugin cannot set a block.
+        doc.set_selection(&selection.ranges)?;
+    }
+    if doc.visible_range()?.start != visible.start {
+        doc.scroll_to(visible.start, false)?;
+    }
+    Ok(())
+}
+
 impl App {
     // ---- The text ------------------------------------------------------------------------------------------
 
@@ -316,16 +337,12 @@ impl App {
         self.forget_images(key);
     }
 
-    /// A click on a check box changes one character: the selection and the scroll position stay. The command of znotes would
-    /// not do: it knows fewer kinds of items than the parser (not `1. [ ]`, not one in a quote), and says nothing then.
+    /// A click on a check box changes one character: the selection and the scroll position stay.
     pub fn widget_used(&mut self, doc: Doc, id: u64) {
         let Some(look) = self.tabs.get(&doc.handle()).and_then(|t| t.look.as_ref()) else { return };
         let Some((range, Kind::CheckBox)) = look.identity.find(id) else { return };
-        let mark = Range16::new(range.start + 1, 1);
-        let Ok(now) = doc.text_range(mark) else { return };
-        let edit = Edit::new(mark, if now == " " { "x" } else { " " });
         // The answer to every change is a new layer, so an older one means that the text has changed again.
-        match doc.apply_edits(look.rev, &[edit], &strings::CHECK.get(self.host)) {
+        match toggle(doc, look.rev, range, &strings::CHECK.get(self.host)) {
             Ok(()) | Err(Error::STALE_REV) => {}
             Err(e) => self.host.log(LogLevel::Warn, &format!("the check box does not change: {e}")),
         }
