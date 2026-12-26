@@ -440,6 +440,9 @@
     "⚠︎ {0} (position {1})": [
       "what is wrong in the pattern",
       "position in the pattern"
+    ],
+    "Cannot write settings.json: {0}": [
+      "what went wrong"
     ]
   },
   "dev.znotes.markdown": {

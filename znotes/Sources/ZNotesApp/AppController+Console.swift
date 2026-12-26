@@ -96,28 +96,9 @@ extension AppController {
         writeTerminalSetting(["externalTerminal": id])
     }
 
-    /// Writes `terminal.*` keys into settings.json without touching anything else, then reloads the settings.
+    /// Changes keys of the `terminal` section; nil is JSON null.
     func writeTerminalSetting(_ keys: [String: Any?]) {
-        do {
-            try SettingsFile.update(section: "terminal", keys: keys)
-            reloadSettings()
-        } catch {
-            reportSettingsWriteError(error)
-        }
-    }
-
-    /// A settings.json write failed: an unparsable file is left as it is and the user is told; other errors are shown plainly.
-    func reportSettingsWriteError(_ error: Error) {
-        if case SettingsFile.UpdateError.notParsable(let why) = error {
-            let a = NSAlert()
-            a.messageText = L("settings.json не читается, файл не изменён", "settings.json cannot be parsed; the file was left unchanged")
-            a.informativeText = why
-            a.alertStyle = .warning
-            a.addButton(withTitle: "OK")
-            Alerts.present(id: "settingsParseError", a)
-        } else {
-            showError(error.localizedDescription, in: keyWindowController)
-        }
+        changeSettings(keys.map { (["terminal", $0.key], JSONValue(any: $0.value ?? NSNull())) })
     }
 
     // MARK: Quit

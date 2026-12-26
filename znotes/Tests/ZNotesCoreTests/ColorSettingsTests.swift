@@ -120,7 +120,7 @@ final class ColorSettingsTests: XCTestCase {
     }
 
     func testNewFileHasTheSection() throws {
-        AppSettings.ensureFile(at: url)
+        try SettingsStore(url: url).createFileIfMissing()
         XCTAssertNotNil(try root()["colors"])
     }
 }

@@ -206,6 +206,14 @@
         "ru": "Не удалось открыть {0}: {1}",
         "text": "No se puede abrir {0}: {1}"
       },
+      "Cannot read settings.json.": {
+        "ru": "Не удалось прочитать settings.json.",
+        "text": "No se puede leer settings.json."
+      },
+      "Cannot read settings.json. Settings cannot be changed until the file is fixed.": {
+        "ru": "Не удалось прочитать settings.json. Настройки нельзя менять, пока файл не исправлен.",
+        "text": "No se puede leer settings.json. Los ajustes no se pueden cambiar hasta que se corrija el archivo."
+      },
       "Cannot read settings.json: {0}": {
         "ru": "Не удалось прочитать settings.json: {0}",
         "text": "No se puede leer settings.json: {0}"
@@ -225,6 +233,10 @@
       "Cannot save in {0}": {
         "ru": "Текст нельзя сохранить в {0}",
         "text": "No se puede guardar en {0}"
+      },
+      "Cannot write settings.json: {0}": {
+        "ru": "Не удалось записать settings.json: {0}",
+        "text": "No se puede escribir settings.json: {0}"
       },
       "Cannot write the session: {0}": {
         "ru": "Не удалось записать сессию: {0}",

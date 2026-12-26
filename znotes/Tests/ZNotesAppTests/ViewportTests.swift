@@ -283,7 +283,7 @@ final class ViewportTests: XCTestCase {
                     }
                 }
                 for color in ["#102030", "#203040"] {
-                    for theme in ["light", "dark"] { try SettingsFile.update(["colors", theme, "editorText"], to: .string(color)) }
+                    for theme in ["light", "dark"] { try SettingsStore().change([(["colors", theme, "editorText"], .string(color))]) }
                     app.reloadSettings()
                     check("color \(color)")
                 }

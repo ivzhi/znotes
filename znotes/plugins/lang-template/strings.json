@@ -255,6 +255,16 @@
         },
         "text": ""
       },
+      "Cannot read settings.json.": {
+        "ru": "Не удалось прочитать settings.json.",
+        "en": "Cannot read settings.json.",
+        "text": ""
+      },
+      "Cannot read settings.json. Settings cannot be changed until the file is fixed.": {
+        "ru": "Не удалось прочитать settings.json. Настройки нельзя менять, пока файл не исправлен.",
+        "en": "Cannot read settings.json. Settings cannot be changed until the file is fixed.",
+        "text": ""
+      },
       "Cannot read settings.json: {0}": {
         "ru": "Не удалось прочитать settings.json: {0}",
         "en": "Cannot read settings.json: {0}",
@@ -291,6 +301,14 @@
         "en": "Cannot save in {0}",
         "values": {
           "{0}": "name of the encoding"
+        },
+        "text": ""
+      },
+      "Cannot write settings.json: {0}": {
+        "ru": "Не удалось записать settings.json: {0}",
+        "en": "Cannot write settings.json: {0}",
+        "values": {
+          "{0}": "what went wrong"
         },
         "text": ""
       },

@@ -92,8 +92,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         defaultLineEnding = (try? c.decodeIfPresent(LineEnding.self, forKey: .defaultLineEnding)) ?? d.defaultLineEnding
         fontName = (try? c.decodeIfPresent(String.self, forKey: .fontName)) ?? nil
         textFontName = (try? c.decodeIfPresent(String.self, forKey: .textFontName)) ?? nil
-        fontSize = (try? c.decodeIfPresent(Double.self, forKey: .fontSize)) ?? d.fontSize
-        recentFilesLimit = max(0, (try? c.decodeIfPresent(Int.self, forKey: .recentFilesLimit)) ?? d.recentFilesLimit)
+        fontSize = FontSettings.clampedSize((try? c.decodeIfPresent(Double.self, forKey: .fontSize)) ?? d.fontSize)
+        recentFilesLimit = min(100, max(0, (try? c.decodeIfPresent(Int.self, forKey: .recentFilesLimit)) ?? d.recentFilesLimit))
         theme = (try? c.decodeIfPresent(Theme.self, forKey: .theme)) ?? d.theme
         indentWithSpaces = (try? c.decodeIfPresent(Bool.self, forKey: .indentWithSpaces)) ?? d.indentWithSpaces
         tabWidth = min(16, max(1, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
@@ -147,12 +147,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         return (try? AtomicFile.write(out, to: url, fullSync: false)) != nil
     }
 
-    /// Creates the settings file with defaults if it does not exist yet.
-    public static func ensureFile(at url: URL = AppPaths.settingsFile) {
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
-        AppSettings().save(to: url)
-    }
-
     /// Adds the `colors` section with the default colors to a file written by an older build, so the keys are there to edit.
     /// An existing section (even a partial or wrong one), the other keys and a file that cannot be parsed stay as they are.
     public static func addColorsSection(at url: URL = AppPaths.settingsFile) {
@@ -174,7 +168,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
 /// Recently opened files, most recent first.
 public struct RecentFiles: Sendable {
     public private(set) var paths: [String]
-    public var limit: Int
+    /// A smaller one shortens the list at once.
+    public var limit: Int { didSet { if paths.count > limit { paths.removeLast(paths.count - limit) } } }
 
     public init(paths: [String] = [], limit: Int = 15) {
         self.paths = paths

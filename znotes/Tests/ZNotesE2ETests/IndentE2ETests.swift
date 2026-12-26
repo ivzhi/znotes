@@ -86,6 +86,25 @@ final class IndentE2ETests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: settingsURL, encoding: .utf8), "{ broken")
     }
 
+    /// Several changes in a row, then ⌘Q or SIGTERM before the last ones are due to be written.
+    func testLastOfQuickChangesSurvivesQuitting() throws {
+        for ending in ["quit", "SIGTERM"] {
+            let changed = root.appendingPathComponent("changed-\(ending)").path
+            let themes: [[String: Any]] = [1, 2, 0, 1, 2].map { ["op": "theme", "index": $0] }
+            let app = try launch(["ZNOTES_TEST_SCRIPT": try script(themes + [
+                ["op": "mark", "path": changed], ending == "quit" ? ["op": "quit"] : ["op": "wait", "ms": 20_000],
+            ])])
+            XCTAssertTrue(waitFor(changed, timeout: 30), ending)
+            if ending == "SIGTERM" { kill(app.processIdentifier, SIGTERM) }
+            let deadline = Date().addingTimeInterval(15)
+            while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+            if app.isRunning { app.terminate(); XCTFail("\(ending): the app did not finish") }
+            let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
+            XCTAssertEqual(raw?["theme"] as? String, "dark", ending)
+            try FileManager.default.removeItem(at: settingsURL)
+        }
+    }
+
     /// FR-3: the style chosen for a tab is kept in the session across a hard kill.
     func testTabIndentChoiceIsRestored() throws {
         let file = root.appendingPathComponent("code.txt")
