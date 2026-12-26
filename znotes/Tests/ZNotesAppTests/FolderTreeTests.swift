@@ -236,6 +236,23 @@ final class FolderTreeTests: XCTestCase {
 
     // MARK: Keyboard
 
+    func testMarkerFollowsUndo() throws {
+        let a = try file("a.txt")
+        open(a)
+        let doc = wc.activeDocument!
+        doc.undoManager.groupsByEvent = false
+        showRoot()
+        waitUntil("open") { rows() == ["a.txt*"] }
+        doc.undoManager.beginUndoGrouping()
+        doc.editor!.textView.insertText("typed ", replacementRange: NSRange(location: 0, length: 0))
+        doc.undoManager.endUndoGrouping()
+        waitUntil("unsaved") { rows() == ["a.txt!"] }
+        doc.undoManager.undo()
+        waitUntil("undone") { rows() == ["a.txt*"] }
+        doc.undoManager.redo()
+        waitUntil("redone") { rows() == ["a.txt!"] }
+    }
+
     /// AC-10, FR-18.
     func testKeysInTheTreeDoNotTouchTheText() throws {
         let a = try file("a.txt")
