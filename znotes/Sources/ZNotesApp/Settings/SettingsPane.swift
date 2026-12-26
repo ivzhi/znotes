@@ -28,7 +28,7 @@ final class SettingsPane: NSView {
             if grid.numberOfRows > 1 { line.topPadding = 8 }
             line.rowAlignment = .firstBaseline
             for text in [row.note, row.message].compactMap({ $0 }) {
-                grid.addRow(with: [empty, text, empty]).isHidden = text.isHidden
+                grid.addRow(with: [empty, text, empty])
             }
         }
         grid.column(at: 0).xPlacement = .trailing
@@ -36,6 +36,7 @@ final class SettingsPane: NSView {
         // The same with and without the buttons.
         grid.column(at: 2).width = rows.map { $0.resetButton.fittingSize.width.rounded(.up) }.max() ?? 0
         put(grid)
+        rows.forEach { $0.setMessage(nil) } // hides the rows, which takes effect only in the finished grid
     }
 
     /// A section without settings.

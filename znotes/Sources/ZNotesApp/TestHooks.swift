@@ -449,6 +449,7 @@ enum TestHooks {
                     if let settings = w.windowController as? SettingsWindowController {
                         for section in settings.sections {
                             settings.show(section.id)
+                            RunLoop.main.run(until: Date().addingTimeInterval(0.1)) // drawn for the first time
                             snapshot(view, to: "\(p)/\(n)-settings-\(section.id.rawValue).png")
                         }
                         continue

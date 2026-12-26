@@ -77,7 +77,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         openFileButton.action = #selector(openFile(_:))
 
         let border = NSBox(), line = NSBox()
-        (border.boxType, line.boxType) = (.separator, .separator)
+        for box in [border, line] {
+            box.boxType = .separator
+            box.title = "" // "Title", also when it is not shown
+        }
         // The scroll view takes the room the message leaves.
         let bottom = NSStackView(views: [unreadableWarning, openFileButton])
         bottom.orientation = .vertical

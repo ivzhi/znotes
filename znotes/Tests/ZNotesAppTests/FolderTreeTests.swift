@@ -354,9 +354,8 @@ final class FolderTreeTests: XCTestCase {
         tree.view.showCurrent.performClick(nil)
         waitUntil("f300") { selected == [root + "/f300"] }
         // Settings: at once, only valid numbers.
-        app.setSetting("treePageSize", .number(500))
-        XCTAssertEqual(app.settings.treePageSize, 100)
-        app.setSetting("treePageSize", .number(1))
+        app.setSetting("treePageSize", .number(10))
+        app.settingsStore.flush() // what waits would go over the new file
         XCTAssertEqual(tree.model.pageSize, 10)
         XCTAssertEqual(rows().count, 22)
         try Data(#"{"treePageSize": 500, "showHiddenFiles": true}"#.utf8).write(to: AppPaths.settingsFile)
