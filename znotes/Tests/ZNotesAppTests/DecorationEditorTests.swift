@@ -15,6 +15,7 @@ final class DecorationEditorTests: DecorationTestCase {
         let whole = NSUnionRange(range("```"), range("```", 1))
         set([Decoration(.hide, range("```"), reveal: .inside(whole)), Decoration(.hide, range("```", 1), reveal: .inside(whole))])
         XCTAssertEqual(shownText, "a\n\none\ntwo\n\nb")
+        XCTAssertEqual(editor.ruler.visibleLines().map(\.line), [0, 2, 3, 5], "a line with nothing left takes no place")
         select(range("two").location + 1)
         XCTAssertEqual(shownText, tv.string, "both fences")
         select(range("one").location)
