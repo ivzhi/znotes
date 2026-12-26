@@ -384,24 +384,23 @@ final class PluginHost: PluginHostUI {
 
     func uninstall(_ id: String) {
         changingPlugins { runtime.uninstall(id) }
-        try? SettingsFile.update(["plugins", id], to: nil)
-        app.reloadPluginSettings()
+        if app.settings.plugins?[id] != nil { try? app.settingsStore.change([(["plugins", id], nil)]) }
         app.markSessionChanged() // doc_state of the plugin leaves the session at the next write
         refreshUI()
     }
 
-    /// Saves one plugin's settings into settings.json (only that subtree) and tells the plugin.
+    /// Saves one plugin's settings into settings.json (only that subtree); the plugin is told when they are others now.
     func saveSettings(_ id: String, _ values: [String: JSONValue], in window: NSWindow?) -> Bool {
         do {
-            try SettingsFile.update(["plugins", id], to: .object(values))
-        } catch {
+            try app.settingsStore.change([(["plugins", id], .object(values))])
+            return true
+        } catch SettingsFile.UpdateError.notParsable {
             report(L("settings.json не читается как JSON, настройки не сохранены. Исправьте файл вручную.",
                      "settings.json is not valid JSON; settings were not saved. Fix the file by hand."), in: window)
-            return false
+        } catch {
+            report(error.localizedDescription, in: window)
         }
-        app.reloadPluginSettings()
-        runtime.settingsChanged(pluginID: id)
-        return true
+        return false
     }
 
     func report(_ msg: String, in window: NSWindow?) {

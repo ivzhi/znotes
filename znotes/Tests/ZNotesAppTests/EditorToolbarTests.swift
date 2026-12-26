@@ -175,6 +175,7 @@ final class EditorToolbarTests: XCTestCase {
         let menuItem = NSMenuItem(title: "", action: #selector(AppController.toggleWrapLines(_:)), keyEquivalent: "")
         XCTAssertTrue(app.validateMenuItem(menuItem))
         XCTAssertEqual(menuItem.state, .on, "the menu check agrees")
+        app.settingsStore.flush() // changes that follow each other quickly are written together
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: AppPaths.settingsFile)) as? [String: Any])
         XCTAssertEqual(root["wrapLines"] as? Bool, true)
     }

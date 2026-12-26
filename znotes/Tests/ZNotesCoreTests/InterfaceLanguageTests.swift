@@ -54,7 +54,7 @@ final class InterfaceLanguageTests: XCTestCase {
         // An unknown code is kept: the language may come back.
         try Data(#"{"settingsVersion":1,"language":"xx"}"#.utf8).write(to: url)
         XCTAssertEqual(AppSettings.load(from: url).language, "xx")
-        try SettingsFile.update(["wrapLines"], to: JSONValue(any: false), at: url)
+        try SettingsStore(url: url).change([(["wrapLines"], .bool(false))])
         XCTAssertEqual(try InterfaceLanguage.storedSetting(at: url), "xx")
     }
 

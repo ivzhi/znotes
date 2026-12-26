@@ -6,6 +6,7 @@ enum UITexts {
     static func openEverything(_ app: AppController, _ wc: MainWindowController) {
         wc.showReplaceBar(nil)
         wc.noticeBar.missing = ["a", "b"].map { MissingFile(id: UUID(), name: "\($0).txt", path: "/\($0)", textIsInTab: true) }
+        wc.noticeBar.settingsAreUnreadable = true
         if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
         TransferPanel.sample.show(over: wc.window)
         app.showSettings(nil)

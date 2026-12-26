@@ -34,10 +34,15 @@ final class NoticeBar: NSView {
     var missing: [MissingFile] = [] { didSet { if missing != oldValue { refresh() } } }
     /// Any other message; a new one takes its place.
     var message: String? { didSet { if message != oldValue { refresh() } } }
+    /// Shown with a button that opens settings.json, until the file can be read or the user closes the bar.
+    var settingsAreUnreadable = false { didSet { if settingsAreUnreadable != oldValue { refresh() } } }
     /// The height may be another one now.
     var onChange: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
+    var onClose: (() -> Void)?
 
     let closeButton = NSButton()
+    let openSettingsButton = NSButton()
     /// Drawn, not an image view: that one reads out an English name of the symbol.
     private static let icon = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 13, weight: .regular).applying(.init(paletteColors: [.white, .systemOrange])))
@@ -59,7 +64,15 @@ final class NoticeBar: NSView {
         closeButton.setAccessibilityLabel(L("Закрыть сообщение", "Close the message"))
         closeButton.target = self
         closeButton.action = #selector(close(_:))
-        [label, closeButton].forEach(addSubview)
+        openSettingsButton.title = L("Открыть settings.json", "Open settings.json")
+        openSettingsButton.bezelStyle = .rounded
+        openSettingsButton.controlSize = .small
+        openSettingsButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        openSettingsButton.refusesFirstResponder = true
+        openSettingsButton.target = self
+        openSettingsButton.action = #selector(openSettings(_:))
+        openSettingsButton.isHidden = true
+        [label, openSettingsButton, closeButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -69,11 +82,17 @@ final class NoticeBar: NSView {
     @objc func close(_ sender: Any?) {
         missing = []
         message = nil
+        settingsAreUnreadable = false
+        onClose?()
     }
+
+    @objc private func openSettings(_ sender: Any?) { onOpenSettings?() }
 
     private func refresh() {
         // The list of files may be long and is cut at the end; the other message says where the user's text went.
-        let lines = [message, missing.isEmpty ? nil : MissingFile.message(missing)].compactMap { $0 }
+        let settings = settingsAreUnreadable ? AppController.unreadableSettingsMessage : nil
+        openSettingsButton.isHidden = !settingsAreUnreadable
+        let lines = [settings, message, missing.isEmpty ? nil : MissingFile.message(missing)].compactMap { $0 }
         let text = lines.joined(separator: "\n")
         guard text != label.stringValue || toolTip != details else { return }
         label.stringValue = text
@@ -89,7 +108,9 @@ final class NoticeBar: NSView {
     /// Files with the same name differ by their folders.
     private var details: String? { missing.isEmpty ? nil : missing.map(\.path).joined(separator: "\n") }
 
-    private static let left: CGFloat = 32, right: CGFloat = 32, padding: CGFloat = 6
+    private static let left: CGFloat = 32, padding: CGFloat = 6
+    /// Room for the buttons.
+    private var right: CGFloat { 32 + (settingsAreUnreadable ? openSettingsButton.fittingSize.width + 8 : 0) }
 
     /// 0: nothing to say.
     func height(forWidth width: CGFloat) -> CGFloat {
@@ -98,7 +119,7 @@ final class NoticeBar: NSView {
     }
 
     private func labelHeight(_ width: CGFloat) -> CGFloat {
-        let room = NSRect(x: 0, y: 0, width: max(50, width - Self.left - Self.right), height: 10_000)
+        let room = NSRect(x: 0, y: 0, width: max(50, width - Self.left - right), height: 10_000)
         return (label.cell?.cellSize(forBounds: room).height ?? 0).rounded(.up)
     }
 
@@ -107,8 +128,10 @@ final class NoticeBar: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width
-        label.frame = NSRect(x: Self.left, y: Self.padding, width: max(50, w - Self.left - Self.right), height: labelHeight(w))
+        label.frame = NSRect(x: Self.left, y: Self.padding, width: max(50, w - Self.left - right), height: labelHeight(w))
         closeButton.frame = NSRect(x: w - 26, y: Self.padding - 1, width: 18, height: 18)
+        let size = openSettingsButton.fittingSize
+        openSettingsButton.frame = NSRect(x: w - 32 - size.width, y: Self.padding + 8 - size.height / 2, width: size.width, height: size.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
