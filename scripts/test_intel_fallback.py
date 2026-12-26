@@ -1,6 +1,7 @@
 """Tests of scripts/intel_fallback.py and of the jobs in .github/workflows/znotes.yml that use it."""
 import pathlib
 import unittest
+import urllib.error
 
 import intel_fallback
 
@@ -23,6 +24,7 @@ class IntelFallbackTests(unittest.TestCase):
         self.annotations = [[{"message": NOT_ACQUIRED}]]  # one answer per request, the last one repeats
         self.pull = {"state": "open", "head": {"sha": "aaa"}}
         self.branch_sha = "aaa"
+        self.branch_error = None
 
     def api(self, path, **query):
         if path.endswith("/annotations"):
@@ -33,6 +35,8 @@ class IntelFallbackTests(unittest.TestCase):
         if path == "/pulls/8":
             return self.pull
         self.assertEqual(path, "/git/ref/heads/main")
+        if self.branch_error:
+            raise urllib.error.HTTPError(path, self.branch_error, "error", None, None)
         return {"object": {"sha": self.branch_sha}}
 
     def intel(self):
@@ -72,6 +76,19 @@ class IntelFallbackTests(unittest.TestCase):
         self.assertTrue(self.intel())
         self.branch_sha = "bbb"
         self.assertFalse(self.intel())
+
+    def test_push_to_a_deleted_branch(self):
+        self.push()
+        self.branch_error = 404
+        self.assertFalse(self.intel())
+
+    def test_other_errors_about_the_branch_are_not_hidden(self):
+        self.push()
+        for code in (403, 500):
+            with self.subTest(code=code):
+                self.branch_error = code
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.intel()
 
     def test_automatic_rerun_does_not_repeat_intel(self):
         self.push()

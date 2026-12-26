@@ -56,7 +56,12 @@ def current(api, env):
         pull = api(f"/pulls/{int(env['PULL_REQUEST'])}")
         return pull["state"] == "open" and pull["head"]["sha"] == env["HEAD_SHA"]
     if env["GITHUB_EVENT_NAME"] == "push":
-        ref = api("/git/ref/heads/" + urllib.parse.quote(env["GITHUB_REF_NAME"]))
+        try:
+            ref = api("/git/ref/heads/" + urllib.parse.quote(env["GITHUB_REF_NAME"]))
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            return False  # the branch was deleted
         return ref["object"]["sha"] == env["HEAD_SHA"]
     return False
 
@@ -72,7 +77,7 @@ def decide(api, env, sleep=time.sleep):
             job["name"] == INTEL and job["run_attempt"] < attempt and job.get("runner_name") for job in jobs):
         return False, "this commit already ran on Intel in an earlier attempt"
     if not current(api, env):
-        return False, "the commit is outdated or its pull request is closed"
+        return False, "the commit is outdated, its branch was deleted or its pull request is closed"
     return True, "GitHub gave no macos-15 runner"
 
 
