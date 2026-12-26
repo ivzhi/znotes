@@ -663,7 +663,8 @@ final class FileRelocatorTests: XCTestCase {
         try type("edit ", in: doc)
         app.changeFavorites { $0.add(x) }
         app.flushSession(synchronously: true)
-        // Killed right after the renaming.
+        // Killed right after the renaming: this instance stays in memory, but it must not write over the session of the next one.
+        app.sessionSuspended = true
         let entry = try XCTUnwrap(RenamedEntry(x, newName: "y"))
         try MoveJournal(directory: AppPaths.sessionDirectory).begin(MoveRecord(entry, followers: app.followers(of: entry)))
         try entry.rename()
