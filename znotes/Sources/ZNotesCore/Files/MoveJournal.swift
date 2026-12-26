@@ -22,6 +22,8 @@ public struct MoveRecord: Codable, Equatable, Sendable {
     /// The version that was copied, and the version the copy has on its disk. Nil: the copy is not complete.
     private(set) var source: FileFingerprint?
     private(set) var copied: FileFingerprint?
+    /// The name the copy got at the next launch, when its own was not free any more.
+    private(set) var rescued: String?
 
     /// `temporary`: the way through a copy.
     public init(_ entry: RenamedEntry, followers: [Follower], temporary: String? = nil, isCopy: Bool = false, replaces: Bool = false) {
@@ -101,8 +103,10 @@ public final class MoveJournal: @unchecked Sendable {
     public func recover() -> Recovered? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         current = try? JSONDecoder().decode(MoveRecord.self, from: data)
-        guard let record = current else { remove(); return nil }
+        guard var record = current else { remove(); return nil }
         if let temporary = record.temporary {
+            // Written first: killed in between, the next launch must know where to look.
+            if record.takeAnotherName(temporary) { try? write(record, fullSync: true) }
             guard record.finishCopy(temporary) else { remove(); return nil }
             let versions = record.source.flatMap { old in record.copied.map { (old: old, new: $0) } }
             return Recovered(id: record.id, paths: record.newPaths(of: record.followers), versions: versions)
@@ -117,7 +121,29 @@ public final class MoveJournal: @unchecked Sendable {
 }
 
 extension MoveRecord {
-    fileprivate func newPaths(of followers: [Follower]) -> [String: String] { followers.newPaths() }
+    fileprivate func newPaths(of followers: [Follower]) -> [String: String] {
+        guard let rescued else { return followers.newPaths() }
+        // `to` is another file: they all go to the copy.
+        return Dictionary(followers.map { ($0.path, rescued) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func exists(_ path: String) -> Bool { RenamedEntry.id(path) != nil }
+
+    /// A link has no version, and it is made in one step.
+    private func isWhole(_ temporary: String) -> Bool {
+        copied != nil || (try? FileManager.default.destinationOfSymbolicLink(atPath: temporary)) != nil
+    }
+
+    /// The power went while a file was being replaced: the old file is gone, and the replaced one is back at the new place.
+    /// The only copy gets a free name next to it. True: the record has a new name.
+    fileprivate mutating func takeAnotherName(_ temporary: String) -> Bool {
+        guard isCopy != true, isWhole(temporary), exists(temporary), !exists(from) else { return false }
+        if mayLeaveReservation, replaces != true { RenamedEntry.removeReservation(to) }
+        guard exists(rescued ?? to) else { return false }
+        let folder = FilePath.parent(to)
+        rescued = FilePath.join(folder, FileCopy.freeName(for: FilePath.name(to), in: folder))
+        return true
+    }
 
     /// Only the case of letters changes: both paths may lead to the file, before and after.
     private var isCaseOnly: Bool { changesFolder != true && RenamedEntry.sameName(FilePath.name(from), FilePath.name(to)) }
@@ -136,11 +162,9 @@ extension MoveRecord {
     /// The way through a copy. True: the file is at its new place only. What is left of the attempt goes.
     fileprivate func finishCopy(_ temporary: String) -> Bool {
         let isMove = isCopy != true
-        func exists(_ path: String) -> Bool { RenamedEntry.id(path) != nil }
-        // A link has no version, and it is made in one step.
-        let isWhole = copied != nil || (try? FileManager.default.destinationOfSymbolicLink(atPath: temporary)) != nil
+        let isWhole = isWhole(temporary), place = rescued ?? to
         // The power went: the old file is gone, and the new one has not got its name on the disk.
-        if isMove, isWhole, exists(temporary), !exists(from), !exists(to) { try? FileCopy.place(temporary, at: to) }
+        if isMove, isWhole, exists(temporary), !exists(from), !exists(place) { try? FileCopy.place(temporary, at: place) }
         if exists(temporary) {
             // Nobody has the text but the copy.
             guard !isMove || !isWhole || exists(from) else { return false }
@@ -148,7 +172,7 @@ extension MoveRecord {
             unlink(temporary)
             return false
         }
-        return isMove && !exists(from) && exists(to)
+        return isMove && !exists(from) && exists(place)
     }
 
     fileprivate func removeReservation() {
