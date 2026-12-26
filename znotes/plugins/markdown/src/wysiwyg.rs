@@ -259,18 +259,15 @@ impl App {
         if look.job != 0 {
             return; // its answer will be for an old text, and then this one is taken
         }
-        let read = || {
-            let info = doc.info()?;
-            Ok((doc.text_range(Range16::new(0, info.length))?, info.length, info.rev))
-        };
-        let (text, length, rev) = match read() {
+        let read = doc.info().and_then(|i| Ok((tab.source(i.rev)?, i.length, i.rev)));
+        let (text, length, rev) = match read {
             Ok(t) => t,
             Err(e) => {
-                let e: Error = e;
                 self.host.log(LogLevel::Warn, &format!("the text cannot be read: {e}"));
                 return;
             }
         };
+        let Some(look) = &mut tab.look else { return };
         if length > SHORT || look.took >= QUICK || self.worker.is_slow() {
             look.job = id;
             look.parsed.1 += 1;
@@ -331,6 +328,7 @@ impl App {
     pub fn undecorate(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.look.is_some()) else { return };
         tab.look = None;
+        tab.forget_source();
         if let Err(e) = tab.doc.clear_decorations(LAYER) {
             self.host.log(LogLevel::Warn, &format!("the text stays formatted: {e}"));
         }

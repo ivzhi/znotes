@@ -9,11 +9,13 @@ use crate::html::Section;
 use crate::modes::Mode;
 use crate::strings::{self as s, Text};
 use crate::sync::{Lines, Place, Side, SourceText, Sync};
+use crate::toolbox::{Buttons, Toolbox};
 use crate::view::{Strip, View};
 use crate::wysiwyg::Look;
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use znotes_plugin::*;
 
@@ -73,7 +75,8 @@ pub struct Tab {
     /// `None`: not known before the tab is active, looks like the source.
     pub mode: Option<Mode>,
     pub panel: Panel,
-    pub toolbar: Option<(Mode, bool, Option<String>)>,
+    /// Mode, whether the document is big, the message, and the toolbox if it is there.
+    pub toolbar: Option<(Mode, bool, Option<String>, Option<Buttons>)>,
     pub big: bool,
     pub on_screen: bool,
     /// Grows with every showing: the page shown longest ago goes first.
@@ -129,6 +132,9 @@ pub struct Tab {
     pub search: Option<(u64, u64, String)>,
     /// The formatted text of the WYSIWYG mode.
     pub look: Option<Look>,
+    pub toolbox: Toolbox,
+    /// The text in the WYSIWYG mode with its revision: more than one part of the plugin needs it after every change.
+    source: Option<(u64, Arc<String>)>,
     /// A message for the page that is not loaded yet.
     pub note: Option<String>,
     /// A message above the text, when there is no page.
@@ -175,9 +181,28 @@ impl Tab {
             images: 0,
             search: None,
             look: None,
+            toolbox: Toolbox::new(),
+            source: None,
             note: None,
             note_above: None,
         }
+    }
+
+    /// The text of this revision, the current one.
+    pub fn source(&mut self, rev: u64) -> Result<Arc<String>> {
+        if let Some((_, text)) = self.source.as_ref().filter(|s| s.0 == rev) {
+            return Ok(text.clone());
+        }
+        let text = Arc::new(self.doc.text_range(Range16::new(0, self.doc.info()?.length))?);
+        self.source = Some((rev, text.clone()));
+        Ok(text)
+    }
+
+    /// The WYSIWYG mode is over.
+    pub fn forget_source(&mut self) {
+        self.source = None;
+        self.toolbox.shown = Buttons::UNKNOWN;
+        self.toolbox.asked = None;
     }
 
     pub fn sections(&self) -> usize {

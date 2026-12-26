@@ -39,6 +39,16 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         app.worker.set_slow(arg.parse().unwrap_or(0));
         return Ok(());
     }
+    match name {
+        "test-form-state" => return write(arg, &app.form_state()),
+        "test-form" => app.fill_form(arg),
+        "test-form-file" => app.choose_in_form(arg.as_ref()),
+        "test-form-press" => app.press_in_form(arg.parse().unwrap_or(usize::MAX)),
+        _ => {}
+    }
+    if name.starts_with("test-form") {
+        return Ok(());
+    }
     if name == "test-press-load" {
         app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?.press();
         return Ok(());
@@ -111,6 +121,7 @@ fn state(app: &App, key: u64) -> String {
         );
         if let Some(l) = &t.look {
             let ready = l.job == 0 && t.doc.info().is_ok_and(|i| i.rev == l.rev);
+            let _ = write!(out, ",\"toolbox\":{}", t.toolbox.is_ready(t.doc));
             let _ = write!(out, ",\"formatted\":{ready},\"parsed\":[{},{}],\"images\":{{", l.parsed.0, l.parsed.1);
             for (i, (url, what)) in l.state().into_iter().enumerate() {
                 out.push_str(if i > 0 { "," } else { "" });
