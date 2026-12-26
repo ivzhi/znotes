@@ -3,10 +3,9 @@
 mod app;
 mod decorate;
 mod diff;
-// Only for its tests until the toolbox has buttons.
-#[cfg(test)]
 mod edits;
 mod files;
+mod forms;
 mod html;
 mod identity;
 mod image_load;
@@ -23,6 +22,7 @@ mod tab;
 #[cfg(test)]
 mod table;
 mod testing;
+mod toolbox;
 mod view;
 mod worker;
 mod wysiwyg;

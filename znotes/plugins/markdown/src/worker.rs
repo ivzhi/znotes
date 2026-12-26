@@ -8,12 +8,14 @@ use crate::decorate::{decorations, link_at, Decoration};
 use crate::html::{render, Section};
 use crate::parse::heading;
 use crate::sync::Lines;
+use crate::toolbox::Buttons;
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use znotes_plugin::Range16;
 
 /// A pause in typing after which the preview is updated, and the longest wait while typing goes on.
 const PAUSE: Duration = Duration::from_millis(80);
@@ -37,6 +39,8 @@ pub enum Out {
     Link { key: Key, href: Option<String> },
     /// `None`: the parser panicked. `took`: the time of the parser.
     Decorated { key: Key, job: u64, rev: u64, look: Option<Vec<Decoration>>, took: Duration },
+    /// `None`: the parser panicked.
+    Buttons { key: Key, buttons: Option<Buttons> },
     /// The time asked for in `call_later` has come.
     Later { key: Key, tag: u64 },
 }
@@ -60,7 +64,9 @@ struct State {
     jobs: VecDeque<(Key, u64, String)>,
     searches: VecDeque<(Key, u64, String, Goal)>,
     /// Texts with their revisions, for the formatted view.
-    looks: VecDeque<(Key, u64, u64, String)>,
+    looks: VecDeque<(Key, u64, u64, Arc<String>)>,
+    /// Texts and what is selected in them, for the toolbox. They wait until nothing else has to be done.
+    buttons: VecDeque<(Key, Arc<String>, Vec<Range16>)>,
     running: bool,
     stop: bool,
 }
@@ -77,6 +83,7 @@ impl State {
         self.jobs.retain(|j| j.0 != key);
         self.searches.retain(|s| s.0 != key);
         self.looks.retain(|l| l.0 != key);
+        self.buttons.retain(|b| b.0 != key);
     }
 
     fn due((first, last): (Instant, Instant)) -> Instant {
@@ -152,10 +159,17 @@ impl Worker {
     }
 
     /// Without a pause, unlike `parse`: the formatted text is what the user types in.
-    pub fn decorate(&mut self, key: Key, job: u64, rev: u64, text: String) {
+    pub fn decorate(&mut self, key: Key, job: u64, rev: u64, text: Arc<String>) {
         self.add(|s| {
             s.looks.retain(|l| l.0 != key);
             s.looks.push_back((key, job, rev, text));
+        });
+    }
+
+    pub fn buttons(&mut self, key: Key, text: Arc<String>, selection: Vec<Range16>) {
+        self.add(|s| {
+            s.buttons.retain(|b| b.0 != key);
+            s.buttons.push_back((key, text, selection));
         });
     }
 
@@ -226,7 +240,9 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
         let now = Instant::now();
         let mut work = s.ready(now);
         let (job, search, look) = (s.jobs.pop_front(), s.searches.pop_front(), s.looks.pop_front());
-        if work.is_empty() && job.is_none() && search.is_none() && look.is_none() {
+        let idle_now = work.is_empty() && job.is_none() && search.is_none() && look.is_none();
+        let buttons = if idle_now { s.buttons.pop_front() } else { None };
+        if idle_now && buttons.is_none() {
             let next = s.next();
             if next.is_none() && now >= last_work + idle {
                 break;
@@ -236,6 +252,10 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
             continue;
         }
         drop(s);
+        if let Some((key, text, selection)) = buttons {
+            let buttons = catch_unwind(|| Buttons::of(&text, &selection)).ok();
+            work.push(Out::Buttons { key, buttons });
+        }
         if let Some((key, job, rev, text)) = look {
             std::thread::sleep(Duration::from_millis(shared.slow.load(Ordering::Relaxed)));
             let panic_now = shared.panic_next.swap(false, Ordering::Relaxed);
@@ -334,12 +354,15 @@ mod tests {
     fn looks_and_links() {
         let (mut w, rx) = worker();
         w.panic_next();
-        w.decorate(1, 1, 5, "**a**".into());
+        w.decorate(1, 1, 5, Arc::new("**a**".into()));
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Decorated { job: 1, rev: 5, look: None, .. })));
-        w.decorate(1, 2, 6, "**a**".into());
+        w.decorate(1, 2, 6, Arc::new("**a**".into()));
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Decorated { job: 2, look: Some(l), .. }) if l.len() == 3));
         w.find(1, 3, "a [b](c)".into(), Goal::Link(3));
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Link { key: 1, href: Some(h) }) if h == "c"));
+        let bold = |b: Option<Buttons>| b == Some(Buttons::of("**a**", &[Range16::new(2, 1)]));
+        w.buttons(1, Arc::new("**a**".into()), vec![Range16::new(2, 1)]);
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Buttons { key: 1, buttons }) if bold(buttons)));
     }
 
     #[test]

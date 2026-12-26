@@ -61,6 +61,8 @@ public protocol PluginHostUI: AnyObject {
     func pluginActiveDocument() -> PluginDocument?
     /// Commands or toolbars changed: rebuild the Plugins menu and the toolbar.
     func pluginUIChanged()
+    /// Only toolbars changed. A plugin may do it on every key.
+    func pluginToolbarsChanged()
     /// znotes disabled a plugin because of an error; tell the user.
     func pluginWasDisabled(id: String, name: String, reason: String)
     /// User value of a plugin setting from settings.json (nil: use the manifest default).
@@ -83,6 +85,7 @@ public protocol PluginHostUI: AnyObject {
 
 public extension PluginHostUI {
     func pluginPanelOpened(_ doc: PluginDocument) {}
+    func pluginToolbarsChanged() { pluginUIChanged() }
 }
 
 // MARK: - Runtime

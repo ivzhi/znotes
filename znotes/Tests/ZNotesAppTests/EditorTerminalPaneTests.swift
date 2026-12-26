@@ -201,6 +201,24 @@ final class EditorTerminalPaneTests: XCTestCase {
         XCTAssertFalse(window.row("terminal.externalTerminal").message.isHidden)
     }
 
+    /// AC-20, with "Reset Section" of the neighbour: the text being typed counts, the other section stays.
+    func testResetOfTheSectionTerminal() throws {
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "first", 1)
+        defer { unsetenv("ZNOTES_TEST_ALERT_ANSWER") }
+        try write(#"{"wrapLines":false,"terminal":{"shellArgs":["-c","a\nb"],"scrollbackLines":7}}"#)
+        window.show(.terminal)
+        edit("terminal.env", "A=1")
+        window.resetSectionButton.performClick(nil)
+        for name in [L("Аргументы shell", "Shell arguments"), L("Переменные окружения", "Environment variables")] {
+            XCTAssertTrue(window.lastResetQuestion.contains(name), window.lastResetQuestion)
+        }
+        XCTAssertEqual(app.settings.terminal, TerminalSettings())
+        XCTAssertFalse(app.settings.wrapLines)
+        XCTAssertEqual((window.row("terminal.env") as! TextRow).field.stringValue, "")
+        XCTAssertTrue((window.row("terminal.shellArgs") as! TextRow).field.isEditable)
+        XCTAssertFalse(window.resetSectionButton.isEnabled)
+    }
+
     /// AC-24.
     func testTemporarySizeStaysUntilTheSizeIsChosen() throws {
         app.changeFontSize(by: 3)

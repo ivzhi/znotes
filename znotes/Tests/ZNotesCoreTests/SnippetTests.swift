@@ -200,6 +200,35 @@ final class SnippetTests: XCTestCase {
         XCTAssertNil(closing("<style>a>|"))
     }
 
+    func testNoSecondClosingTag() {
+        // `>` typed again after an attribute was added: the closing tag of the first time is still there.
+        XCTAssertNil(closing("<div class=\"a\">|</div>"))
+        XCTAssertNil(closing("<DIV>|\n  <p>x</p>\n</div>"))
+        XCTAssertNil(closing("<ul><li></li></ul>\n<ul class=\"a\">|<li></li></ul>"))
+        XCTAssertNil(closing("<div>\n  <div>|</div>\n</div>"))
+        XCTAssertNil(closing("<script defer>|\n</script>"))
+        // Nested: the closing tag on the right belongs to the outer one.
+        XCTAssertEqual(closing("<div><div>|</div>"), "</div>")
+        XCTAssertEqual(closing("<div>\n  <div>|\n</DIV>"), "</div>")
+        // Closing tags that belong to elements further on, other names, comments and scripts do not count.
+        XCTAssertEqual(closing("<div>|\n<div></div>"), "</div>")
+        XCTAssertEqual(closing("<div>|</span></divx>"), "</div>")
+        XCTAssertEqual(closing("<div>|<!-- </div> -->"), "</div>")
+        XCTAssertEqual(closing("<div>|<script>x = \"</div>\"</script>"), "</div>")
+        XCTAssertEqual(closing("</div>\n<div>|"), "</div>")
+        XCTAssertEqual(closing("<div/><div>|<div/>"), "</div>")
+    }
+
+    // The outer tag is farther back than a tag is looked for: the nested one is still closed.
+    func testNestedTagInABigFileIsClosed() {
+        let filler = String(repeating: "<p>text</p>\n", count: 3_000)
+        XCTAssertEqual(closing("<div>\n" + filler + "<div>|\n</div>"), "</div>")
+        XCTAssertNil(closing(filler + "<div>|</div>"))
+        // Too far to pair the tags: closed as if nothing followed.
+        let huge = String(repeating: filler, count: 8)
+        XCTAssertEqual(closing(huge + "<div>|</div>"), "</div>")
+    }
+
     func testCodeGoesBetweenTagsOnly() {
         func markup(_ marked: String) -> Bool {
             let at = (marked as NSString).range(of: "|").location
@@ -216,5 +245,10 @@ final class SnippetTests: XCTestCase {
         XCTAssertFalse(markup("<div a=1 |style"))
         XCTAssertFalse(markup("<script>\n |for"))
         XCTAssertFalse(markup("<style>\n |ul"))
+        // The `<script>` or `<style>` is farther back than a tag is looked for.
+        let code = String(repeating: "let a = 1;\n", count: 2_000)
+        XCTAssertFalse(markup("<script>\n" + code + "|table"))
+        XCTAssertFalse(markup("<style>\n" + code + "|ul"))
+        XCTAssertTrue(markup("<script>\n" + code + "</script>\n|ul"))
     }
 }

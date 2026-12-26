@@ -1893,6 +1893,29 @@
         "en": "Reset",
         "text": ""
       },
+      "Reset All Settings…": {
+        "ru": "Сбросить все настройки…",
+        "en": "Reset All Settings…",
+        "text": ""
+      },
+      "Reset Section": {
+        "ru": "Сбросить раздел",
+        "en": "Reset Section",
+        "text": ""
+      },
+      "Reset all settings?": {
+        "ru": "Сбросить все настройки?",
+        "en": "Reset all settings?",
+        "text": ""
+      },
+      "Reset the section “{0}”?": {
+        "ru": "Сбросить раздел «{0}»?",
+        "en": "Reset the section “{0}”?",
+        "values": {
+          "{0}": "name of a section of the settings window"
+        },
+        "text": ""
+      },
       "Reset: {0}": {
         "ru": "Сбросить: {0}",
         "en": "Reset: {0}",
@@ -2427,6 +2450,14 @@
         },
         "text": ""
       },
+      "The oldest recent files will be removed from the list: {0}.": {
+        "ru": "Из списка недавних файлов пропадут самые старые: {0}.",
+        "en": "The oldest recent files will be removed from the list: {0}.",
+        "values": {
+          "{0}": "number of files"
+        },
+        "text": ""
+      },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
         "en": "The paths were not copied",
@@ -2640,6 +2671,22 @@
       "There were no unsaved changes.": {
         "ru": "Несохранённых правок не было.",
         "en": "There were no unsaved changes.",
+        "text": ""
+      },
+      "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nПлагины и их настройки не изменятся. Отменить сброс нельзя.",
+        "en": "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.",
+        "values": {
+          "{0}": "list of settings, a line for each section"
+        },
+        "text": ""
+      },
+      "These will get their default values:\n{0}\n\nThis cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nОтменить сброс нельзя.",
+        "en": "These will get their default values:\n{0}\n\nThis cannot be undone.",
+        "values": {
+          "{0}": "list of settings, one on a line"
+        },
         "text": ""
       },
       "They will be terminated on quit.": {
@@ -3607,6 +3654,60 @@
       }
     },
     "dev.znotes.markdown": {
+      "Address": {
+        "ru": "Адрес",
+        "en": "Address",
+        "note": "field: where a link leads",
+        "text": ""
+      },
+      "Bold": {
+        "ru": "Жирный",
+        "en": "Bold",
+        "text": ""
+      },
+      "Bulleted List": {
+        "ru": "Маркированный список",
+        "en": "Bulleted List",
+        "text": ""
+      },
+      "Cancel": {
+        "ru": "Отмена",
+        "en": "Cancel",
+        "text": ""
+      },
+      "Checklist": {
+        "ru": "Чеклист",
+        "en": "Checklist",
+        "text": ""
+      },
+      "Choose…": {
+        "ru": "Выбрать…",
+        "en": "Choose…",
+        "note": "button that opens a window to choose a file",
+        "text": ""
+      },
+      "Code": {
+        "ru": "Код",
+        "en": "Code",
+        "note": "a piece of code inside a line",
+        "text": ""
+      },
+      "Code Block": {
+        "ru": "Блок кода",
+        "en": "Code Block",
+        "text": ""
+      },
+      "Description": {
+        "ru": "Описание",
+        "en": "Description",
+        "note": "field: text shown instead of an image",
+        "text": ""
+      },
+      "Done": {
+        "ru": "Готово",
+        "en": "Done",
+        "text": ""
+      },
       "File not found: {}": {
         "ru": "Файл не найден: {}",
         "en": "File not found: {}",
@@ -3615,9 +3716,73 @@
         },
         "text": ""
       },
+      "File or address": {
+        "ru": "Файл или адрес",
+        "en": "File or address",
+        "text": ""
+      },
       "Go to Preview": {
         "ru": "Перейти в рендер",
         "en": "Go to Preview",
+        "text": ""
+      },
+      "Heading": {
+        "ru": "Заголовок",
+        "en": "Heading",
+        "note": "name of the list with the levels of headings, and a button's name when the selected lines have different levels",
+        "text": ""
+      },
+      "Heading {}": {
+        "ru": "Заголовок {}",
+        "en": "Heading {}",
+        "values": {
+          "{}": "level of the heading, 1 to 6"
+        },
+        "text": ""
+      },
+      "Horizontal Line": {
+        "ru": "Линия",
+        "en": "Horizontal Line",
+        "note": "a horizontal line between parts of a text",
+        "text": ""
+      },
+      "Image": {
+        "ru": "Картинка",
+        "en": "Image",
+        "note": "title of a window",
+        "text": ""
+      },
+      "Image…": {
+        "ru": "Картинка…",
+        "en": "Image…",
+        "note": "a command that opens a window",
+        "text": ""
+      },
+      "Insert": {
+        "ru": "Вставить",
+        "en": "Insert",
+        "text": ""
+      },
+      "Insert Full Path": {
+        "ru": "Вставить полный путь",
+        "en": "Insert Full Path",
+        "text": ""
+      },
+      "Italic": {
+        "ru": "Курсив",
+        "en": "Italic",
+        "text": ""
+      },
+      "Link": {
+        "ru": "Ссылка",
+        "en": "Link",
+        "note": "title of a window",
+        "text": ""
+      },
+      "Link…": {
+        "ru": "Ссылка…",
+        "en": "Link…",
+        "note": "a command that opens a window",
         "text": ""
       },
       "Load": {
@@ -3640,6 +3805,16 @@
         "en": "Next Mode",
         "text": ""
       },
+      "Numbered List": {
+        "ru": "Нумерованный список",
+        "en": "Numbered List",
+        "text": ""
+      },
+      "Once it is saved, the path to the image will be short, from the folder of the document.": {
+        "ru": "После сохранения путь к картинке будет коротким, от папки документа.",
+        "en": "Once it is saved, the path to the image will be short, from the folder of the document.",
+        "text": ""
+      },
       "Open Link": {
         "ru": "Открыть ссылку",
         "en": "Open Link",
@@ -3660,9 +3835,20 @@
         "en": "Part of the document is shown.",
         "text": ""
       },
+      "Plain Text": {
+        "ru": "Обычный текст",
+        "en": "Plain Text",
+        "note": "a line that is not a heading, first in the list of heading levels",
+        "text": ""
+      },
       "Preview on the left of the source": {
         "ru": "Рендер слева от исходника",
         "en": "Preview on the left of the source",
+        "text": ""
+      },
+      "Quote": {
+        "ru": "Цитата",
+        "en": "Quote",
         "text": ""
       },
       "Refresh": {
@@ -3673,6 +3859,16 @@
       "Refresh Preview": {
         "ru": "Обновить рендер",
         "en": "Refresh Preview",
+        "text": ""
+      },
+      "Remove Link": {
+        "ru": "Убрать ссылку",
+        "en": "Remove Link",
+        "text": ""
+      },
+      "Save Document": {
+        "ru": "Сохранить документ",
+        "en": "Save Document",
         "text": ""
       },
       "Save the file to open links to other files": {
@@ -3715,9 +3911,20 @@
         "en": "Stop Updating Preview",
         "text": ""
       },
+      "Strikethrough": {
+        "ru": "Зачёркнутый",
+        "en": "Strikethrough",
+        "text": ""
+      },
       "Synchronized scrolling": {
         "ru": "Синхронная прокрутка",
         "en": "Synchronized scrolling",
+        "text": ""
+      },
+      "Text": {
+        "ru": "Текст",
+        "en": "Text",
+        "note": "field: the text of a link",
         "text": ""
       },
       "The cursor is not on a link": {
@@ -3728,6 +3935,11 @@
       "The document could not be rendered.": {
         "ru": "Не удалось показать документ.",
         "en": "The document could not be rendered.",
+        "text": ""
+      },
+      "The document is not saved yet": {
+        "ru": "Документ ещё не сохранён",
+        "en": "The document is not saved yet",
         "text": ""
       },
       "The preview is not responding.": {

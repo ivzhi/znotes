@@ -1426,6 +1426,22 @@
         "ru": "Сбросить",
         "text": "Restablecer"
       },
+      "Reset All Settings…": {
+        "ru": "Сбросить все настройки…",
+        "text": "Restablecer todos los ajustes…"
+      },
+      "Reset Section": {
+        "ru": "Сбросить раздел",
+        "text": "Restablecer sección"
+      },
+      "Reset all settings?": {
+        "ru": "Сбросить все настройки?",
+        "text": "¿Restablecer todos los ajustes?"
+      },
+      "Reset the section “{0}”?": {
+        "ru": "Сбросить раздел «{0}»?",
+        "text": "¿Restablecer la sección «{0}»?"
+      },
       "Reset: {0}": {
         "ru": "Сбросить: {0}",
         "text": "Restablecer: {0}"
@@ -1794,6 +1810,10 @@
         "ru": "Имя «{0}» уже занято.",
         "text": "El nombre «{0}» ya está en uso."
       },
+      "The oldest recent files will be removed from the list: {0}.": {
+        "ru": "Из списка недавних файлов пропадут самые старые: {0}.",
+        "text": "Se quitarán de la lista los archivos recientes más antiguos: {0}."
+      },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
         "text": "Las rutas no se han copiado"
@@ -1937,6 +1957,14 @@
       "There were no unsaved changes.": {
         "ru": "Несохранённых правок не было.",
         "text": "No había cambios sin guardar."
+      },
+      "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nПлагины и их настройки не изменятся. Отменить сброс нельзя.",
+        "text": "Recuperarán sus valores predeterminados:\n{0}\n\nLos plugins y sus ajustes no cambiarán. Esta acción no se puede deshacer."
+      },
+      "These will get their default values:\n{0}\n\nThis cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nОтменить сброс нельзя.",
+        "text": "Recuperarán sus valores predeterminados:\n{0}\n\nEsta acción no se puede deshacer."
       },
       "They will be terminated on quit.": {
         "ru": "При выходе они будут завершены.",
@@ -2632,13 +2660,97 @@
       }
     },
     "dev.znotes.markdown": {
+      "Address": {
+        "ru": "Адрес",
+        "text": "Dirección"
+      },
+      "Bold": {
+        "ru": "Жирный",
+        "text": "Negrita"
+      },
+      "Bulleted List": {
+        "ru": "Маркированный список",
+        "text": "Lista con viñetas"
+      },
+      "Cancel": {
+        "ru": "Отмена",
+        "text": "Cancelar"
+      },
+      "Checklist": {
+        "ru": "Чеклист",
+        "text": "Lista de tareas"
+      },
+      "Choose…": {
+        "ru": "Выбрать…",
+        "text": "Elegir…"
+      },
+      "Code": {
+        "ru": "Код",
+        "text": "Código"
+      },
+      "Code Block": {
+        "ru": "Блок кода",
+        "text": "Bloque de código"
+      },
+      "Description": {
+        "ru": "Описание",
+        "text": "Descripción"
+      },
+      "Done": {
+        "ru": "Готово",
+        "text": "Listo"
+      },
       "File not found: {}": {
         "ru": "Файл не найден: {}",
         "text": "Archivo no encontrado: {}"
       },
+      "File or address": {
+        "ru": "Файл или адрес",
+        "text": "Archivo o dirección"
+      },
       "Go to Preview": {
         "ru": "Перейти в рендер",
         "text": "Ir a la vista previa"
+      },
+      "Heading": {
+        "ru": "Заголовок",
+        "text": "Encabezado"
+      },
+      "Heading {}": {
+        "ru": "Заголовок {}",
+        "text": "Encabezado {}"
+      },
+      "Horizontal Line": {
+        "ru": "Линия",
+        "text": "Línea horizontal"
+      },
+      "Image": {
+        "ru": "Картинка",
+        "text": "Imagen"
+      },
+      "Image…": {
+        "ru": "Картинка…",
+        "text": "Imagen…"
+      },
+      "Insert": {
+        "ru": "Вставить",
+        "text": "Insertar"
+      },
+      "Insert Full Path": {
+        "ru": "Вставить полный путь",
+        "text": "Insertar ruta completa"
+      },
+      "Italic": {
+        "ru": "Курсив",
+        "text": "Cursiva"
+      },
+      "Link": {
+        "ru": "Ссылка",
+        "text": "Enlace"
+      },
+      "Link…": {
+        "ru": "Ссылка…",
+        "text": "Enlace…"
       },
       "Load": {
         "ru": "Загрузить",
@@ -2656,6 +2768,14 @@
         "ru": "Следующий режим",
         "text": "Modo siguiente"
       },
+      "Numbered List": {
+        "ru": "Нумерованный список",
+        "text": "Lista numerada"
+      },
+      "Once it is saved, the path to the image will be short, from the folder of the document.": {
+        "ru": "После сохранения путь к картинке будет коротким, от папки документа.",
+        "text": "Una vez guardado, la ruta de la imagen será corta, desde la carpeta del documento."
+      },
       "Open Link": {
         "ru": "Открыть ссылку",
         "text": "Abrir enlace"
@@ -2672,9 +2792,17 @@
         "ru": "Показана часть документа.",
         "text": "Se muestra una parte del documento."
       },
+      "Plain Text": {
+        "ru": "Обычный текст",
+        "text": "Texto normal"
+      },
       "Preview on the left of the source": {
         "ru": "Рендер слева от исходника",
         "text": "Vista previa a la izquierda del código"
+      },
+      "Quote": {
+        "ru": "Цитата",
+        "text": "Cita"
       },
       "Refresh": {
         "ru": "Обновить",
@@ -2683,6 +2811,14 @@
       "Refresh Preview": {
         "ru": "Обновить рендер",
         "text": "Actualizar vista previa"
+      },
+      "Remove Link": {
+        "ru": "Убрать ссылку",
+        "text": "Quitar enlace"
+      },
+      "Save Document": {
+        "ru": "Сохранить документ",
+        "text": "Guardar documento"
       },
       "Save the file to open links to other files": {
         "ru": "Сохраните файл, чтобы открывать ссылки на другие файлы",
@@ -2712,9 +2848,17 @@
         "ru": "Остановить обновление рендера",
         "text": "Dejar de actualizar la vista previa"
       },
+      "Strikethrough": {
+        "ru": "Зачёркнутый",
+        "text": "Tachado"
+      },
       "Synchronized scrolling": {
         "ru": "Синхронная прокрутка",
         "text": "Desplazamiento sincronizado"
+      },
+      "Text": {
+        "ru": "Текст",
+        "text": "Texto"
       },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
@@ -2723,6 +2867,10 @@
       "The document could not be rendered.": {
         "ru": "Не удалось показать документ.",
         "text": "No se ha podido mostrar el documento."
+      },
+      "The document is not saved yet": {
+        "ru": "Документ ещё не сохранён",
+        "text": "El documento aún no se ha guardado"
       },
       "The preview is not responding.": {
         "ru": "Рендер не отвечает.",
