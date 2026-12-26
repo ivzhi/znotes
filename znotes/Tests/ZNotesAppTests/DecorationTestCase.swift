@@ -66,6 +66,7 @@ class DecorationTestCase: XCTestCase {
             let deadline = Date().addingTimeInterval(10)
             while !done, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
             XCTAssertTrue(done, "the main queue does not run: an async test?")
+            window.layoutIfNeeded() // macOS 15 does not do it in `displayIfNeeded` for a window that was never shown
             window.displayIfNeeded()
         }
     }
