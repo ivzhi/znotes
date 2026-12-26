@@ -192,8 +192,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                                          highlightCurrentLine: s.highlightCurrentLine, continueLists: s.continueLists,
                                          autoComplete: s.autoComplete, closeHTMLTags: s.closeHTMLTags)
         invisiblesFlag.on = s.showInvisibles
-        let recolored = old.colors != s.colors
-        if recolored { applyColors() }
+        if old.colors != s.colors { applyColors() }
+        // The text has its color in the storage; the backgrounds and the terminal do not touch it.
+        let recolored = ColorTheme.allCases.contains { old.colors[$0].editorText != s.colors[$0].editorText }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
             || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced
         if initial || recolored || rowsMove { applyTypography() }
@@ -900,7 +901,7 @@ enum Theme {
 
     private static func color(_ rgb: UInt32) -> NSColor { color(HexColor(rgb: rgb)) }
 
-    private static func color(_ c: HexColor) -> NSColor {
+    static func color(_ c: HexColor) -> NSColor {
         NSColor(srgbRed: CGFloat(c.red) / 255, green: CGFloat(c.green) / 255, blue: CGFloat(c.blue) / 255, alpha: 1)
     }
 

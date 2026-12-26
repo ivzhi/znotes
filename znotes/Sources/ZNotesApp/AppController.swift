@@ -138,7 +138,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         term.setEventHandler { [weak self] in
-            self?.settingsStore.flush(reportingErrors: false) // nobody is there to answer
+            self?.flushSettings(reportingErrors: false) // nobody is there to answer
             self?.flushSession(synchronously: true)
             Console.backend?.terminateAll()
             exit(0)
@@ -219,7 +219,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         settingsWindow?.window?.makeFirstResponder(nil) // a font size still being typed counts
         if settings.askToSaveOnQuit, !confirmQuitWithChangedFiles() { return .terminateCancel }
         if !confirmQuitWithRunningConsoleProcesses() { return .terminateCancel }
-        settingsStore.flush()
+        flushSettings()
         plugins?.runtime.appWillTerminate()
         flushSession(synchronously: true)
         sessionSuspended = true // windows closing during termination must not overwrite the journal
@@ -252,7 +252,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
 
     func applicationWillResignActive(_ notification: Notification) {
-        settingsStore.flush()
+        flushSettings()
         flushSession()
     }
 

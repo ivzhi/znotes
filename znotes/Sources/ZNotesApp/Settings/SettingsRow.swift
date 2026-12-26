@@ -19,15 +19,16 @@ class SettingsRow: NSObject {
     let message = SettingsRow.smallText("", color: .systemRed)
     let resetButton = NSButton()
 
-    /// `controls` are in `view`, or it is the only one.
-    init(_ app: AppController, _ id: String, _ title: String, view: NSView, controls: [NSControl], hasCaption: Bool = true, note: String? = nil) {
+    /// `controls` are in `view`, or it is the only one. `namesControls` is off when they have names of their own.
+    init(_ app: AppController, _ id: String, _ title: String, view: NSView, controls: [NSControl], hasCaption: Bool = true,
+         namesControls: Bool = true, note: String? = nil) {
         (self.app, self.entry, self.title, self.view, self.controls) = (app, SettingsCatalog.entry(id)!, title, view, controls)
         super.init()
         controls[0].identifier = NSUserInterfaceItemIdentifier(id)
         if hasCaption {
             caption = NSTextField(labelWithString: title)
             caption?.alignment = .right
-            for control in controls where (control as? NSButton)?.title.isEmpty != false || control is NSPopUpButton {
+            for control in controls where namesControls && ((control as? NSButton)?.title.isEmpty != false || control is NSPopUpButton) {
                 control.setAccessibilityLabel(title)
             }
         }

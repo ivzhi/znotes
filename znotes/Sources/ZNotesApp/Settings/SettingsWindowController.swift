@@ -132,6 +132,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         guard scroll.documentView !== pane else { return }
         // A text still being typed counts.
         if let editor = window?.firstResponder as? NSView, editor.isDescendant(of: scroll) { window?.makeFirstResponder(sectionList) }
+        if id != section { panes[section]?.leave() }
         section = id
         pane.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = pane
@@ -176,6 +177,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         pane(section).sync()
     }
 
+    /// Before settings.json is written for the last time: at quit, on the way to another app.
+    func applyChanges(reportingErrors: Bool = true) { panes.values.forEach { $0.applyChanges(reportingErrors: reportingErrors) } }
+
     @objc private func openFile(_ sender: Any?) { app.openSettingsFile() }
 
     /// A size still being typed counts when the window is closed.
@@ -186,6 +190,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     /// What was refused is forgotten.
     func windowWillClose(_ notification: Notification) {
+        panes[section]?.leave()
         app.settingsStore.flush()
         panes.values.forEach { $0.sync(finished: true) }
     }

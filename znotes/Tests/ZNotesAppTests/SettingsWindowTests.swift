@@ -10,8 +10,8 @@ final class SettingsWindowTests: XCTestCase {
     private var app: AppController!
     private var window: SettingsWindowController { app.settingsWindow! }
 
-    /// Settings of the sections that are still to be made (IVZH-197, IVZH-198). The one who adds them removes them here.
-    private let notInTheWindowYet = SettingsCatalog.entries.filter { [.colors, .editor, .terminal].contains($0.section) }.map(\.id)
+    /// Settings of the sections that are still to be made (IVZH-197). The one who adds them removes them here.
+    private let notInTheWindowYet = SettingsCatalog.entries.filter { [.editor, .terminal].contains($0.section) }.map(\.id)
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
@@ -81,7 +81,7 @@ final class SettingsWindowTests: XCTestCase {
             panel.recalculateKeyViewLoop()
             var reached: [NSView] = [], next = window.sectionList.nextKeyView
             while let view = next, view !== window.sectionList, reached.count < 500 { reached.append(view); next = view.nextKeyView }
-            for row in window.pane(section.id).rows {
+            for row in window.pane(section.id).rows where !row.view.isHiddenOrHasHiddenAncestor {
                 for control in row.controls { XCTAssertTrue(reached.contains(control), "\(row.entry.id): \(type(of: control))") }
             }
             XCTAssertTrue(reached.contains(window.openFileButton), section.id.rawValue)
@@ -281,6 +281,7 @@ private extension AppSettings {
         (s.textFontName, s.fontName, s.fontSize) = ("Helvetica", "Menlo", 20)
         (s.terminal.fontName, s.terminal.fontSize) = ("Monaco", 14)
         (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns) = (true, 50, .size, [.created])
+        (s.colors.light, s.colors.dark) = (.dark, .light)
         return s
     }
 }

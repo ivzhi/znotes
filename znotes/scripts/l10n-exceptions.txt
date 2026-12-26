@@ -42,3 +42,5 @@ Sources/ZNotesApp/Editor/ZTextView.swift | AndModifySelection: | end of the name
 Sources/ZNotesApp/AppRestart.swift | /bin/cat >/dev/null; exec "$@" | shell command
 Sources/ZNotesApp/ProcessLanguage.swift | AppleLanguages | key of the macOS settings
 Sources/ZNotesApp/Menus+JSON.swift | JSON | name of the format
+Sources/ZNotesApp/Settings/ColorsPane.swift | Solarized | name of a color scheme
+Sources/ZNotesApp/Settings/ColorsPane.swift | Aa  | a sample of a color, not a word

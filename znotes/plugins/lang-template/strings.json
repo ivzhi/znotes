@@ -204,9 +204,25 @@
         },
         "text": ""
       },
+      "Black": {
+        "ru": "Чёрный",
+        "en": "Black",
+        "text": ""
+      },
       "Block selection: ⌥ + mouse drag or ⌥⇧ + arrow keys. Typing, ⌫, ⌘C/⌘X/⌘V work on the block.": {
         "ru": "Блочное выделение: ⌥ + перетаскивание мышью или ⌥⇧ + стрелки. Набор, ⌫, ⌘C/⌘X/⌘V работают блоком.",
         "en": "Block selection: ⌥ + mouse drag or ⌥⇧ + arrow keys. Typing, ⌫, ⌘C/⌘X/⌘V work on the block.",
+        "text": ""
+      },
+      "Blue": {
+        "ru": "Синий",
+        "en": "Blue",
+        "text": ""
+      },
+      "Bright": {
+        "ru": "Яркие",
+        "en": "Bright",
+        "note": "the other 8 of the 16 colors of the terminal",
         "text": ""
       },
       "Bring All to Front": {
@@ -438,6 +454,12 @@
         "en": "Close the message",
         "text": ""
       },
+      "Colors": {
+        "ru": "Цвета",
+        "en": "Colors",
+        "note": "section of the settings window",
+        "text": ""
+      },
       "Columns": {
         "ru": "Колонки",
         "en": "Columns",
@@ -511,14 +533,35 @@
         "note": "column of the folder tree: date of creation of a file",
         "text": ""
       },
+      "Custom Colors": {
+        "ru": "Свои цвета",
+        "en": "Custom Colors",
+        "text": ""
+      },
       "Cut": {
         "ru": "Вырезать",
         "en": "Cut",
         "text": ""
       },
+      "Cyan": {
+        "ru": "Голубой",
+        "en": "Cyan",
+        "text": ""
+      },
       "Dark": {
         "ru": "Тёмная",
         "en": "Dark",
+        "text": ""
+      },
+      "Dark (in use)": {
+        "ru": "Тёмная (сейчас)",
+        "en": "Dark (in use)",
+        "note": "theme",
+        "text": ""
+      },
+      "Dark theme": {
+        "ru": "Тёмная тема",
+        "en": "Dark theme",
         "text": ""
       },
       "Date": {
@@ -564,6 +607,12 @@
         "values": {
           "{0}": "name of the format, such as Base64"
         },
+        "text": ""
+      },
+      "Default": {
+        "ru": "По умолчанию",
+        "en": "Default",
+        "note": "a ready set of colors",
         "text": ""
       },
       "Delete": {
@@ -617,6 +666,16 @@
       "Edit": {
         "ru": "Правка",
         "en": "Edit",
+        "text": ""
+      },
+      "Editor background": {
+        "ru": "Фон редактора",
+        "en": "Editor background",
+        "text": ""
+      },
+      "Editor text": {
+        "ru": "Текст редактора",
+        "en": "Editor text",
         "text": ""
       },
       "Empty: the same as in the editor.": {
@@ -905,6 +964,11 @@
         "en": "Go to Tab",
         "text": ""
       },
+      "Green": {
+        "ru": "Зелёный",
+        "en": "Green",
+        "text": ""
+      },
       "Group {0}": {
         "ru": "Группа {0}",
         "en": "Group {0}",
@@ -1148,6 +1212,17 @@
         "en": "Light",
         "text": ""
       },
+      "Light (in use)": {
+        "ru": "Светлая (сейчас)",
+        "en": "Light (in use)",
+        "note": "theme",
+        "text": ""
+      },
+      "Light theme": {
+        "ru": "Светлая тема",
+        "en": "Light theme",
+        "text": ""
+      },
       "Line 1–{0}. A column may follow: 120:5": {
         "ru": "Строка 1–{0}. Можно указать колонку: 120:5",
         "en": "Line 1–{0}. A column may follow: 120:5",
@@ -1211,6 +1286,11 @@
       "Look-behind must have a bounded length.": {
         "ru": "Просмотр назад должен иметь ограниченную длину.",
         "en": "Look-behind must have a bounded length.",
+        "text": ""
+      },
+      "Magenta": {
+        "ru": "Пурпурный",
+        "en": "Magenta",
         "text": ""
       },
       "Main font": {
@@ -1445,6 +1525,12 @@
         "en": "No plugins installed. “Install from Folder…” adds one.",
         "text": ""
       },
+      "Normal": {
+        "ru": "Обычные",
+        "en": "Normal",
+        "note": "8 of the 16 colors of the terminal",
+        "text": ""
+      },
       "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.": {
         "ru": "Не действует: для этого языка используется плагин «{0}» ({1}). Чтобы использовать этот, выключите тот.",
         "en": "Not in use: the plugin “{0}” ({1}) is used for this language. Disable that one to use this one.",
@@ -1457,6 +1543,11 @@
       "Not in use: this language is built into znotes, a plugin does not replace it.": {
         "ru": "Не действует: этот язык встроен в znotes, плагин его не заменяет.",
         "en": "Not in use: this language is built into znotes, a plugin does not replace it.",
+        "text": ""
+      },
+      "Not saved. Enter a color as #RRGGBB.": {
+        "ru": "Не сохранено. Введите цвет в виде #RRGGBB.",
+        "en": "Not saved. Enter a color as #RRGGBB.",
         "text": ""
       },
       "Not saved. Enter a number from {0} to {1}.": {
@@ -1693,6 +1784,11 @@
         "note": "how many of them the menu shows",
         "text": ""
       },
+      "Red": {
+        "ru": "Красный",
+        "en": "Red",
+        "text": ""
+      },
       "Redo": {
         "ru": "Повторить",
         "en": "Redo",
@@ -1804,6 +1900,14 @@
       "Replace with": {
         "ru": "Заменить на",
         "en": "Replace with",
+        "text": ""
+      },
+      "Replace your colors with the scheme “{0}”?": {
+        "ru": "Заменить свои цвета схемой «{0}»?",
+        "en": "Replace your colors with the scheme “{0}”?",
+        "values": {
+          "{0}": "name of the scheme"
+        },
         "text": ""
       },
       "Replacement": {
@@ -1921,6 +2025,12 @@
       "Save with Encoding": {
         "ru": "Сохранять в кодировке",
         "en": "Save with Encoding",
+        "text": ""
+      },
+      "Scheme": {
+        "ru": "Схема",
+        "en": "Scheme",
+        "note": "a ready set of colors",
         "text": ""
       },
       "Search": {
@@ -2160,9 +2270,24 @@
         "en": "Terminal",
         "text": ""
       },
+      "Terminal background": {
+        "ru": "Фон терминала",
+        "en": "Terminal background",
+        "text": ""
+      },
       "Terminal font": {
         "ru": "Шрифт терминала",
         "en": "Terminal font",
+        "text": ""
+      },
+      "Terminal palette": {
+        "ru": "Палитра терминала",
+        "en": "Terminal palette",
+        "text": ""
+      },
+      "Terminal text": {
+        "ru": "Текст терминала",
+        "en": "Terminal text",
         "text": ""
       },
       "Test text": {
@@ -2173,6 +2298,16 @@
       "Text changed. Result discarded.": {
         "ru": "Текст изменился. Результат не применён.",
         "en": "Text changed. Result discarded.",
+        "text": ""
+      },
+      "Text in the editor": {
+        "ru": "Текст в редакторе",
+        "en": "Text in the editor",
+        "text": ""
+      },
+      "Text in the terminal": {
+        "ru": "Текст в терминале",
+        "en": "Text in the terminal",
         "text": ""
       },
       "The JSON is valid": {
@@ -2500,6 +2635,15 @@
         "en": "The text has no line breaks.",
         "text": ""
       },
+      "The text is hard to read on this background: the contrast is {0}:1, reading needs at least {1}:1.": {
+        "ru": "Текст плохо виден на этом фоне: контраст {0}:1, для чтения нужно от {1}:1.",
+        "en": "The text is hard to read on this background: the contrast is {0}:1, reading needs at least {1}:1.",
+        "values": {
+          "{0}": "contrast of the two colors, such as 2.3",
+          "{1}": "the smallest good contrast, 4.5"
+        },
+        "text": ""
+      },
       "The text is still in the tab.": {
         "ru": "Текст остался во вкладке.",
         "en": "The text is still in the tab.",
@@ -2528,6 +2672,11 @@
       "Theme": {
         "ru": "Тема",
         "en": "Theme",
+        "text": ""
+      },
+      "Theme whose colors are changed": {
+        "ru": "Тема, цвета которой меняются",
+        "en": "Theme whose colors are changed",
         "text": ""
       },
       "There is already a file “{0}” on disk that znotes has not read.": {
@@ -2750,6 +2899,11 @@
         "en": "Was read as",
         "text": ""
       },
+      "White": {
+        "ru": "Белый",
+        "en": "White",
+        "text": ""
+      },
       "Whole word": {
         "ru": "Целое слово",
         "en": "Whole word",
@@ -2781,6 +2935,11 @@
         "en": "Years",
         "text": ""
       },
+      "Yellow": {
+        "ru": "Жёлтый",
+        "en": "Yellow",
+        "text": ""
+      },
       "You do not have permission to put the file into this folder.": {
         "ru": "Нет прав, чтобы перенести файл в эту папку.",
         "en": "You do not have permission to put the file into this folder.",
@@ -2794,6 +2953,16 @@
       "You do not have permission to rename this.": {
         "ru": "Нет прав, чтобы переименовать.",
         "en": "You do not have permission to rename this.",
+        "text": ""
+      },
+      "Your colors of the dark theme will be lost. The light theme will not change.": {
+        "ru": "Ваши цвета тёмной темы не сохранятся. Светлая тема не изменится.",
+        "en": "Your colors of the dark theme will be lost. The light theme will not change.",
+        "text": ""
+      },
+      "Your colors of the light theme will be lost. The dark theme will not change.": {
+        "ru": "Ваши цвета светлой темы не сохранятся. Тёмная тема не изменится.",
+        "en": "Your colors of the light theme will be lost. The dark theme will not change.",
         "text": ""
       },
       "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.": {
@@ -3334,6 +3503,24 @@
           "{0}": "name of the month",
           "{1}": "day of the month",
           "{2}": "year"
+        },
+        "text": ""
+      },
+      "{0}, bright": {
+        "ru": "{0}, яркий",
+        "en": "{0}, bright",
+        "note": "a color of the terminal",
+        "values": {
+          "{0}": "name of a color"
+        },
+        "text": ""
+      },
+      "{0}, normal": {
+        "ru": "{0}, обычный",
+        "en": "{0}, normal",
+        "note": "a color of the terminal",
+        "values": {
+          "{0}": "name of a color"
         },
         "text": ""
       },
