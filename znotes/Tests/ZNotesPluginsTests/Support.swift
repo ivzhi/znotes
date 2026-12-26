@@ -11,6 +11,11 @@ let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().de
 /// Compiles the C fixture into a plugin folder (plugin.json + dylib). Variants are -D flags of fixture.c.
 enum Fixture {
     nonisolated(unsafe) static var cache: [String: URL] = [:]
+    /// The built libraries, removed when the test process ends.
+    static let cacheDirectory: URL = {
+        atexit { try? FileManager.default.removeItem(at: Fixture.cacheDirectory) }
+        return FileManager.default.temporaryDirectory.appendingPathComponent("znotes-fixture-cache-\(UUID().uuidString)")
+    }()
 
     static func build(id: String = "dev.znotes.fixture", version: String = "1.0.0", apiVersion: Int = 1,
                       defines: [String] = [], activation: String = "\"global\"", settings: String = "[]",
@@ -38,7 +43,8 @@ enum Fixture {
                 throw NSError(domain: "fixture", code: 1, userInfo: [NSLocalizedDescriptionKey:
                     String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)])
             }
-            let keep = root.deletingLastPathComponent().appendingPathComponent("fixture-cache-\(UUID().uuidString).dylib")
+            try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+            let keep = cacheDirectory.appendingPathComponent("\(UUID().uuidString).dylib")
             try FileManager.default.copyItem(at: lib, to: keep)
             cache[key] = keep
         }

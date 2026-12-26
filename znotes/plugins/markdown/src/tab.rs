@@ -10,6 +10,7 @@ use crate::modes::Mode;
 use crate::strings::{self as s, Text};
 use crate::sync::{Lines, Place, Side, SourceText, Sync};
 use crate::view::{Strip, View};
+use crate::wysiwyg::Look;
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -126,6 +127,8 @@ pub struct Tab {
     pub images: u64,
     /// The heading being looked for: number of the search, revision of the text, name.
     pub search: Option<(u64, u64, String)>,
+    /// The formatted text of the WYSIWYG mode.
+    pub look: Option<Look>,
     /// A message for the page that is not loaded yet.
     pub note: Option<String>,
     /// A message above the text, when there is no page.
@@ -171,6 +174,7 @@ impl Tab {
             folder: None,
             images: 0,
             search: None,
+            look: None,
             note: None,
             note_above: None,
         }
@@ -275,6 +279,9 @@ impl Tab {
             text.edited(rev, range, length);
         }
         self.sync.edited(range, length);
+        if let Some(look) = &mut self.look {
+            look.edited(rev, range, length);
+        }
         self.reveal = None;
     }
 

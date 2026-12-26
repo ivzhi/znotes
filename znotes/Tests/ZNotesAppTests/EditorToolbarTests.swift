@@ -62,6 +62,7 @@ final class EditorToolbarTests: XCTestCase {
     override func setUpWithError() throws {
         _ = NSApplication.shared
         support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-bar-\(UUID().uuidString)")
+        removeAtExit(support)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
         AppSettings().save()

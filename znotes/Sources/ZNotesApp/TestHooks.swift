@@ -198,6 +198,21 @@ enum TestHooks {
                 tv.setSelectedRange(NSRange(location: r[0], length: r[1]))
             }
             next(0.05)
+        case "click":
+            // With the mouse, in the middle of the character at `range[0]`.
+            if let at = step.range?.first, let tv = wc.activeDocument?.editor?.textView, let w = wc.window, let r = tv.caretRect(at: at) {
+                let width = tv.caretRect(at: at + 1).map { $0.minY == r.minY ? $0.minX - r.minX : 0 } ?? 0
+                let point = tv.convert(NSPoint(x: r.minX + max(width / 2, 2), y: r.midY), to: nil)
+                let event = { (type: NSEvent.EventType) in
+                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                }
+                if let down = event(.leftMouseDown), let up = event(.leftMouseUp) {
+                    NSApp.postEvent(up, atStart: true) // the view waits for it
+                    tv.mouseDown(with: down)
+                }
+            }
+            next(0.05)
         case "block":
             if let r = step.range, r.count == 4, let tv = wc.activeDocument?.editor?.textView {
                 tv.setBlock(BlockSelection(anchorLine: r[0], anchorColumn: r[1], headLine: r[2], headColumn: r[3]))
