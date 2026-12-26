@@ -302,6 +302,10 @@
         "ru": "Выберите программу, чтобы открыть «{0}»",
         "text": "Escolha um aplicativo para abrir “{0}”"
       },
+      "Choose another encoding to open the file. The file itself will not change.": {
+        "ru": "Выберите другую кодировку, чтобы открыть файл. Сам файл не изменится.",
+        "text": "Escolha outra codificação para abrir o arquivo. O arquivo em si não será alterado."
+      },
       "Clear Menu": {
         "ru": "Очистить список",
         "text": "Limpar Menu"

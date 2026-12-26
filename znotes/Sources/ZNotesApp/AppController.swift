@@ -471,16 +471,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    private static func contents(of url: URL) throws -> Data {
+    static func contents(of url: URL) throws -> Data {
         var st = stat()
         if stat(url.path, &st) == 0, st.st_mode & S_IFMT != S_IFREG, st.st_mode & S_IFMT != S_IFDIR { throw NotAFile() }
         return try Data(contentsOf: url)
     }
 
     /// Opens files as tabs. An already open file switches to its tab; a tab of a closed window comes with its edits.
-    func open(_ urls: [URL], in target: MainWindowController?) {
+    /// Without `encoding` it is detected; the user is asked about the files that cannot be read that way.
+    func open(_ urls: [URL], in target: MainWindowController?, encoding: TextEncoding? = nil) {
         if windowControllers.isEmpty { restoreClosedWindows() }
         var wc = target ?? keyWindowController
+        var undecoded: [(url: URL, error: Error)] = []
         for raw in urls {
             let url = raw.standardizedFileURL
             var isDir: ObjCBool = false
@@ -498,7 +500,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             }
             do {
                 let returned = closed.takeFromWindow(where: Self.shows(url))
-                let doc = try returned ?? readDocument(url)
+                let doc = try returned ?? readDocument(url, encoding: encoding)
                 if wc == nil { wc = makeWindow() }
                 guard let wc else { continue }
                 catchUpWithDisk(doc, in: wc)
@@ -506,11 +508,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 wc.showWindow(nil)
                 noteRecent(url)
                 if returned != nil { askAboutDisk(doc, in: wc) }
+            } catch TextCodecError.cannotDecode(let tried) {
+                undecoded.append((url, TextCodecError.cannotDecode(tried)))
             } catch {
-                showError(L("Не удалось открыть \(url.lastPathComponent): \(error.localizedDescription)",
-                            "Cannot open \(url.lastPathComponent): \(error.localizedDescription)"), in: wc)
+                showError(Self.cannotOpen(url, error), in: wc)
             }
         }
+        // After the loop: the other files do not wait for the answers, and may have made the window for the questions.
+        for (url, error) in undecoded { askEncoding(of: url, after: error, in: wc) }
     }
 
     func readDocument(_ url: URL, encoding: TextEncoding? = nil) throws -> Document {
