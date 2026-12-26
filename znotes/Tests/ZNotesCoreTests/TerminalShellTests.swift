@@ -381,3 +381,24 @@ final class ToolbarSettingKeyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), broken)
     }
 }
+
+final class TerminalLinesTests: XCTestCase {
+    func testArguments() {
+        let parse = TerminalSettings.arguments(fromLines:)
+        XCTAssertEqual(parse(""), [])
+        XCTAssertEqual(parse("-c\n echo  a \n\n"), ["-c", " echo  a "])
+        XCTAssertEqual(parse("-c\n\nx"), ["-c", "", "x"])
+        XCTAssertEqual(parse("-c\r\nx\r\n"), ["-c", "x"], "text pasted from Windows")
+    }
+
+    func testEnvironment() throws {
+        XCTAssertEqual(try TerminalSettings.environment(fromLines: "B=2\r\n\r\nA=x=y"), ["A": "x=y", "B": "2"])
+        XCTAssertEqual(TerminalSettings.lines(of: ["B": "2", "A": "1"]), "A=1\nB=2")
+        XCTAssertThrowsError(try TerminalSettings.environment(fromLines: "A=1\nnothing")) {
+            XCTAssertEqual($0 as? TerminalSettings.EnvironmentLineError, .noName(line: "nothing"))
+        }
+        XCTAssertThrowsError(try TerminalSettings.environment(fromLines: "A=1\nA=1")) {
+            XCTAssertEqual($0 as? TerminalSettings.EnvironmentLineError, .twice(name: "A"))
+        }
+    }
+}

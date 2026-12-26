@@ -20,10 +20,10 @@ extension SettingsSection {
 }
 
 /// A format such as YYYY-MM-DD; empty is the one of macOS.
-final class DateFormatRow: FieldRow {
+final class DateFormatRow: TextRow {
     init(_ app: AppController, _ id: String, _ title: String) {
         let field = NSTextField()
-        super.init(app, id, title, field: field, view: field, controls: [field],
+        super.init(app, id, title, field: field,
                    note: L("Пусто — как в системе. Год — YYYY или YY, месяц — MM или M, день — DD или D.",
                            "Empty: the same as in the system. Year: YYYY or YY, month: MM or M, day: DD or D.",
                            note: "format of dates; the letters Y, M and D stay as they are"))
@@ -41,14 +41,20 @@ final class DateFormatRow: FieldRow {
         value.stringValue.flatMap { $0 == TreeDateFormat.systemSetting ? nil : $0 } ?? ""
     }
 
-    override func value(of text: String) -> JSONValue? {
-        if text.isEmpty { return .string(TreeDateFormat.systemSetting) }
-        return TreeDateFormat(setting: text) == nil ? nil : .string(text)
+    override func input(_ text: String) -> Input {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return .value(.string(TreeDateFormat.systemSetting)) }
+        return TreeDateFormat(setting: text) == nil ? .wrong(Self.wrongFormat) : .value(.string(text))
     }
 
-    override var refusal: String {
+    private static var wrongFormat: String {
         L("Не сохранено. Нужны год, месяц и день, например YYYY-MM-DD.", "Not saved. Enter a year, a month and a day, such as YYYY-MM-DD.",
           note: "format of dates; the letters Y, M and D stay as they are")
+    }
+
+    override func showEveryText() {
+        super.showEveryText()
+        refuse(Self.wrongFormat)
     }
 
     private static var unknown: String {

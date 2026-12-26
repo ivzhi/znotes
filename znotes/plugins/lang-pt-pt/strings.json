@@ -138,6 +138,10 @@
         "ru": "Все символы восстановлены.",
         "text": "Todos os caracteres foram recuperados."
       },
+      "Allow writing to the clipboard": {
+        "ru": "Разрешить запись в буфер обмена",
+        "text": "Escrita na área de transferência"
+      },
       "Another application has just changed this file or folder. Try again.": {
         "ru": "Файл или папку только что изменила другая программа. Попробуйте ещё раз.",
         "text": "Outra aplicação acabou de alterar este ficheiro ou pasta. Tente novamente."
@@ -366,6 +370,10 @@
         "ru": "Варианты дополнения",
         "text": "Sugestões"
       },
+      "Continue lists on Enter": {
+        "ru": "Продолжать списки по Enter",
+        "text": "Continuar listas ao premir Enter"
+      },
       "Convert Whole File to {0}": {
         "ru": "Привести весь файл к {0}",
         "text": "Converter todo o ficheiro para {0}"
@@ -486,6 +494,10 @@
         "ru": "Правка",
         "text": "Edição"
       },
+      "Editor": {
+        "ru": "Редактор",
+        "text": "Editor"
+      },
       "Empty: the same as in the editor.": {
         "ru": "Пусто — как в редакторе.",
         "text": "Vazio: igual ao do editor."
@@ -522,6 +534,10 @@
         "ru": "Введите имя.",
         "text": "Introduza um nome."
       },
+      "Environment variables": {
+        "ru": "Переменные окружения",
+        "text": "Variáveis de ambiente"
+      },
       "Error: {0}": {
         "ru": "Ошибка: {0}",
         "text": "Erro: {0}"
@@ -529,6 +545,10 @@
       "Escapes": {
         "ru": "Спецсимволы",
         "text": "Especiais"
+      },
+      "Escapes in search": {
+        "ru": "Спецсимволы в поиске",
+        "text": "Especiais na pesquisa"
       },
       "External Terminal": {
         "ru": "Внешний терминал",
@@ -1122,6 +1142,18 @@
         "ru": "Не сохранено. Нужны год, месяц и день, например YYYY-MM-DD.",
         "text": "Não foi guardado. Introduza ano, mês e dia, por exemplo YYYY-MM-DD."
       },
+      "Not saved. Enter the full path of a program that can be run.": {
+        "ru": "Не сохранено. Введите полный путь к программе, которую можно запустить.",
+        "text": "Não guardado. Indique o caminho completo de um programa que possa ser executado."
+      },
+      "Not saved. NAME=value is needed: “{0}”.": {
+        "ru": "Не сохранено. Нужно ИМЯ=значение: «{0}».",
+        "text": "Não guardado. É necessário NOME=valor: «{0}»."
+      },
+      "Not saved. Variable “{0}” is given twice.": {
+        "ru": "Не сохранено. Переменная «{0}» указана дважды.",
+        "text": "Não guardado. A variável «{0}» aparece duas vezes."
+      },
       "Nothing was replaced.": {
         "ru": "Ничего не заменено.",
         "text": "Nada foi substituído."
@@ -1141,6 +1173,14 @@
       "October": {
         "ru": "октября",
         "text": "outubro"
+      },
+      "One NAME=value pair on each line.": {
+        "ru": "Каждая пара ИМЯ=значение — с новой строки.",
+        "text": "Um par NOME=valor em cada linha."
+      },
+      "One argument on each line.": {
+        "ru": "Каждый аргумент — с новой строки.",
+        "text": "Um argumento em cada linha."
       },
       "One of the names contains a control character, such as a line break. Rename that file or folder.": {
         "ru": "В одном из имён есть управляющий символ, например перевод строки. Переименуйте этот файл или папку.",
@@ -1285,6 +1325,10 @@
       "Processes are running in the terminal ({0}). Quit?": {
         "ru": "В терминале идут процессы ({0}). Выйти?",
         "text": "Há processos em execução no terminal ({0}). Sair?"
+      },
+      "Programs in the terminal will be able to change the clipboard.": {
+        "ru": "Программы в терминале смогут менять буфер обмена.",
+        "text": "Os programas no terminal poderão alterar a área de transferência."
       },
       "Quantifier without an element: nothing to repeat before *, +, ? or {…}.": {
         "ru": "Повторитель без элемента: перед *, +, ? или {…} нечего повторять.",
@@ -1514,6 +1558,10 @@
         "ru": "Сохранять в кодировке",
         "text": "Guardar com a codificação"
       },
+      "Scrollback lines": {
+        "ru": "Строк прокрутки",
+        "text": "Linhas do histórico"
+      },
       "Search": {
         "ru": "Поиск",
         "text": "Pesquisa"
@@ -1562,9 +1610,21 @@
         "ru": "Поделиться…",
         "text": "Partilhar…"
       },
+      "Shell": {
+        "ru": "Shell",
+        "text": "Shell"
+      },
+      "Shell arguments": {
+        "ru": "Аргументы shell",
+        "text": "Argumentos da shell"
+      },
       "Shell for New Tabs": {
         "ru": "Shell для новых вкладок",
         "text": "Shell para novos separadores"
+      },
+      "Shell “{0}” was not found; a terminal tab will not start.": {
+        "ru": "Shell «{0}» не найден, вкладка терминала не запустится.",
+        "text": "A shell «{0}» não foi encontrada; o separador do terminal não será iniciado."
       },
       "Show All": {
         "ru": "Показать все",
@@ -1697,6 +1757,10 @@
       "Terminal font": {
         "ru": "Шрифт терминала",
         "text": "Tipo de letra do terminal"
+      },
+      "Terminal “{0}” was not found.": {
+        "ru": "Терминал «{0}» не найден.",
+        "text": "O terminal «{0}» não foi encontrado."
       },
       "Test text": {
         "ru": "Тестовый текст",
@@ -1998,6 +2062,10 @@
         "ru": "Это может занять время и много памяти.",
         "text": "Isto pode demorar e usar muita memória."
       },
+      "This value cannot be shown line by line; change it in settings.json.": {
+        "ru": "Это значение нельзя показать по строкам, оно меняется в settings.json.",
+        "text": "Este valor não pode ser mostrado linha a linha; altere-o em settings.json."
+      },
       "Title Case": {
         "ru": "Каждое Слово С Заглавной",
         "text": "Cada Palavra Com Maiúscula"
@@ -2093,6 +2161,10 @@
       "Use Selection for Find": {
         "ru": "Искать выделенное",
         "text": "Usar a seleção para procurar"
+      },
+      "Use ⌥ as Meta": {
+        "ru": "⌥ работает как Meta",
+        "text": "Usar ⌥ como Meta"
       },
       "Validate JSON": {
         "ru": "Проверить JSON",

@@ -270,7 +270,7 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
         var missed = Set<String>()
         for item in all {
             let place = item["place"]!, rest = unmarked(item["text"]!)
-            guard item["font"] == nil, rest.range(of: #"\p{L}{2}"#, options: .regularExpression) != nil,
+            guard item["name"] == nil, rest.range(of: #"\p{L}{2}"#, options: .regularExpression) != nil,
                   !system.contains(where: place.contains) else { continue }
             let range = NSRange(rest.startIndex..., in: rest)
             if !data.contains(where: { $0.firstMatch(in: rest, range: range) != nil }) { missed.insert("“\(rest)” in \(place)") }

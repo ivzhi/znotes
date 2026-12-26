@@ -40,6 +40,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Default indent of a tab: spaces (`tabWidth` of them) instead of a tab character.
     public var indentWithSpaces = true
     public var tabWidth = 4
+    public static let tabWidths = 1...16
     /// Enter in a list item starts the next item (in tabs without code).
     public var continueLists = true
     /// Tabs with the language JSON are checked while the text is typed.
@@ -101,7 +102,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         recentFilesLimit = min(Self.recentFilesLimits.upperBound, max(Self.recentFilesLimits.lowerBound, recentFilesLimit))
         theme = (try? c.decodeIfPresent(Theme.self, forKey: .theme)) ?? d.theme
         indentWithSpaces = (try? c.decodeIfPresent(Bool.self, forKey: .indentWithSpaces)) ?? d.indentWithSpaces
-        tabWidth = min(16, max(1, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
+        tabWidth = min(Self.tabWidths.upperBound, max(Self.tabWidths.lowerBound, (try? c.decodeIfPresent(Int.self, forKey: .tabWidth)) ?? d.tabWidth))
         continueLists = (try? c.decodeIfPresent(Bool.self, forKey: .continueLists)) ?? d.continueLists
         validateJSON = (try? c.decodeIfPresent(Bool.self, forKey: .validateJSON)) ?? d.validateJSON
         autoComplete = (try? c.decodeIfPresent(Bool.self, forKey: .autoComplete)) ?? d.autoComplete

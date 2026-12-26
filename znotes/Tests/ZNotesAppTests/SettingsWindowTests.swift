@@ -10,8 +10,8 @@ final class SettingsWindowTests: XCTestCase {
     private var app: AppController!
     private var window: SettingsWindowController { app.settingsWindow! }
 
-    /// Settings of the sections that are still to be made (IVZH-197, IVZH-198). The one who adds them removes them here.
-    private let notInTheWindowYet = SettingsCatalog.entries.filter { [.colors, .editor, .terminal].contains($0.section) }.map(\.id)
+    /// Settings of the section that is still to be made (IVZH-198). The one who adds them removes them here.
+    private let notInTheWindowYet = SettingsCatalog.entries.filter { $0.section == .colors }.map(\.id)
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
@@ -157,7 +157,7 @@ final class SettingsWindowTests: XCTestCase {
     func testWrongNumberIsMarkedAndNotWritten() throws {
         try write(#"{"recentFilesLimit":20,"x":1}"#)
         let row = window.row("recentFilesLimit")
-        for text in ["101", "-1", "", "2.5", "abc", "nan"] {
+        for text in ["101", "-1", "", "2.5", "1,000", "1.0", "+5", "abc", "nan"] {
             window.type(text, into: "recentFilesLimit")
             XCTAssertFalse(row.message.isHidden, text)
             XCTAssertTrue(row.message.stringValue.contains("100"), row.message.stringValue)
@@ -281,6 +281,13 @@ private extension AppSettings {
         (s.textFontName, s.fontName, s.fontSize) = ("Helvetica", "Menlo", 20)
         (s.terminal.fontName, s.terminal.fontSize) = ("Monaco", 14)
         (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns, s.treeDateFormat) = (true, 50, .size, [.created], "YYYY-MM-DD")
+        (s.wrapLines, s.showLineNumbers, s.showInvisibles, s.highlightCurrentLine) = (false, false, true, false)
+        (s.highlightBrackets, s.syntaxHighlighting, s.indentWithSpaces, s.tabWidth) = (false, false, false, 2)
+        (s.defaultEncoding, s.defaultLineEnding, s.searchSpecialCharacters) = (.cp866, .crlf, true)
+        (s.continueLists, s.validateJSON, s.autoComplete, s.closeHTMLTags) = (false, false, false, false)
+        (s.terminal.shell, s.terminal.shellArgs, s.terminal.env) = ("/bin/sh", ["-u"], ["A": "1"])
+        (s.terminal.scrollbackLines, s.terminal.optionAsMeta, s.terminal.allowClipboardWrite) = (100, true, true)
+        s.terminal.externalTerminal = "com.googlecode.iterm2"
         return s
     }
 }

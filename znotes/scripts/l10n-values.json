@@ -172,6 +172,12 @@
       "the smallest number",
       "the biggest number"
     ],
+    "Not saved. NAME=value is needed: “{0}”.": [
+      "the line that was typed"
+    ],
+    "Not saved. Variable “{0}” is given twice.": [
+      "name of the environment variable"
+    ],
     "Permissions: {0}": [
       "what the plugin may do, separated by commas"
     ],
@@ -220,6 +226,9 @@
       "key of the setting",
       "the reserved beginning"
     ],
+    "Shell “{0}” was not found; a terminal tab will not start.": [
+      "path of the shell"
+    ],
     "Showing the first {0} of {1}": [
       "how many matches are in the table",
       "how many matches there are"
@@ -243,6 +252,9 @@
     "Table, rows: {0}, columns: {1}": [
       "how many rows",
       "how many columns"
+    ],
+    "Terminal “{0}” was not found.": [
+      "name of the terminal app"
     ],
     "The file cannot be deleted from its old place: {0}": [
       "what went wrong"
