@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
 
-/// A renaming that is about to happen, with everything znotes needs to know after a crash in the middle of it.
+/// A renaming, a move or a copy that is about to happen, with everything znotes needs to know after a crash in the
+/// middle of it.
 public struct MoveRecord: Codable, Equatable, Sendable {
     public let id: UUID
     public let from: String
@@ -10,19 +11,37 @@ public struct MoveRecord: Codable, Equatable, Sendable {
     let mayLeaveReservation: Bool
     /// Paths in the session and in the lists of znotes that lead through the file or folder.
     let followers: [Follower]
+    /// Another folder: the name may be the same.
+    let changesFolder: Bool?
+    /// Another file has the new name until it goes to the Trash.
+    let replaces: Bool?
+    /// The file is written here first and then gets its name. Nil: it is only renamed.
+    public let temporary: String?
+    /// The old file stays.
+    let isCopy: Bool?
+    /// The version that was copied, and the version the copy has on its disk. Nil: the copy is not complete.
+    private(set) var source: FileFingerprint?
+    private(set) var copied: FileFingerprint?
 
-    public init(_ entry: RenamedEntry, followers: [Follower]) {
+    /// `temporary`: the way through a copy.
+    public init(_ entry: RenamedEntry, followers: [Follower], temporary: String? = nil, isCopy: Bool = false, replaces: Bool = false) {
         id = UUID()
         (from, to, inode) = (entry.from, entry.to, entry.id.inode)
         mayLeaveReservation = entry.mayLeaveReservation
         self.followers = followers
+        changesFolder = entry.changesFolder
+        self.temporary = temporary
+        self.isCopy = isCopy
+        self.replaces = replaces
     }
+
+    fileprivate mutating func complete(_ copy: FileCopy.Versions) { (source, copied) = (copy.source, copy.copy) }
 }
 
-/// `session/moves.json`: written before a file is renamed, removed after the session has the new path. A tab finds its
+/// `session/moves.json`: written before a file is renamed, moved or copied, removed after the session has the new path. A tab finds its
 /// file at the next launch wherever znotes was killed in between.
 ///
-/// One renaming at a time. After the launch it is used only on the queue that writes the session.
+/// One file at a time. After the launch it is used only on the queue that writes the session.
 public final class MoveJournal: @unchecked Sendable {
     /// The session with the last renaming could not be written yet.
     public struct Unfinished: Error {}
@@ -33,10 +52,22 @@ public final class MoveJournal: @unchecked Sendable {
 
     public init(directory: URL) { url = directory.appendingPathComponent("moves.json") }
 
-    public func begin(_ record: MoveRecord) throws {
+    /// `fullSync` off: only a crash of znotes may leave something behind, nothing is lost when the power goes.
+    public func begin(_ record: MoveRecord, fullSync: Bool = true) throws {
         guard current == nil else { throw Unfinished() }
+        try write(record, fullSync: fullSync)
+    }
+
+    /// The copy is on the disk as a whole, under its temporary name.
+    public func copied(_ id: UUID, _ versions: FileCopy.Versions) throws {
+        guard var record = current, record.id == id else { return }
+        record.complete(versions)
+        try write(record, fullSync: true)
+    }
+
+    private func write(_ record: MoveRecord, fullSync: Bool) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try AtomicFile.write(JSONEncoder().encode(record), to: url, preservePermissions: false, followSymlinks: false)
+        try AtomicFile.write(JSONEncoder().encode(record), to: url, fullSync: fullSync, preservePermissions: false, followSymlinks: false)
         current = record
     }
 
@@ -57,18 +88,31 @@ public final class MoveJournal: @unchecked Sendable {
         AtomicFile.syncDirectory(url.deletingLastPathComponent())
     }
 
-    /// At launch: old path → new path, when the session may still have the old ones. Call `finish` once it is written.
+    public struct Recovered: Sendable {
+        public let id: UUID
+        /// Old path → new path.
+        public let paths: [String: String]
+        /// Another disk may keep another date: the version of the tabs that had `old` is `new` now.
+        public let versions: (old: FileFingerprint, new: FileFingerprint)?
+    }
+
+    /// At launch: the new paths, when the session may still have the old ones. Call `finish` once it is written.
     /// Nil: nothing was renamed, and there is nothing left of the attempt.
-    public func recover() -> (id: UUID, paths: [String: String])? {
+    public func recover() -> Recovered? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         current = try? JSONDecoder().decode(MoveRecord.self, from: data)
         guard let record = current else { remove(); return nil }
+        if let temporary = record.temporary {
+            guard record.finishCopy(temporary) else { remove(); return nil }
+            let versions = record.source.flatMap { old in record.copied.map { (old: old, new: $0) } }
+            return Recovered(id: record.id, paths: record.newPaths(of: record.followers), versions: versions)
+        }
         guard record.happened else {
             if record.mayLeaveReservation { record.removeReservation() }
             remove()
             return nil
         }
-        return (record.id, record.newPaths(of: record.followers))
+        return Recovered(id: record.id, paths: record.newPaths(of: record.followers), versions: nil)
     }
 }
 
@@ -76,7 +120,7 @@ extension MoveRecord {
     fileprivate func newPaths(of followers: [Follower]) -> [String: String] { followers.newPaths() }
 
     /// Only the case of letters changes: both paths may lead to the file, before and after.
-    private var isCaseOnly: Bool { RenamedEntry.sameName(FilePath.name(from), FilePath.name(to)) }
+    private var isCaseOnly: Bool { changesFolder != true && RenamedEntry.sameName(FilePath.name(from), FilePath.name(to)) }
 
     fileprivate var happened: Bool {
         guard let new = RenamedEntry.id(to) else { return false }
@@ -89,8 +133,26 @@ extension MoveRecord {
         return new.inode == inode && old.inode != inode
     }
 
+    /// The way through a copy. True: the file is at its new place only. What is left of the attempt goes.
+    fileprivate func finishCopy(_ temporary: String) -> Bool {
+        let isMove = isCopy != true
+        func exists(_ path: String) -> Bool { RenamedEntry.id(path) != nil }
+        // A link has no version, and it is made in one step.
+        let isWhole = copied != nil || (try? FileManager.default.destinationOfSymbolicLink(atPath: temporary)) != nil
+        // The power went: the old file is gone, and the new one has not got its name on the disk.
+        if isMove, isWhole, exists(temporary), !exists(from), !exists(to) { try? FileCopy.place(temporary, at: to) }
+        if exists(temporary) {
+            // Nobody has the text but the copy.
+            guard !isMove || !isWhole || exists(from) else { return false }
+            if mayLeaveReservation, replaces != true { RenamedEntry.removeReservation(to) }
+            unlink(temporary)
+            return false
+        }
+        return isMove && !exists(from) && exists(to)
+    }
+
     fileprivate func removeReservation() {
-        if !isCaseOnly, RenamedEntry.id(from) != nil { RenamedEntry.removeReservation(to) }
+        if !isCaseOnly, replaces != true, RenamedEntry.id(from) != nil { RenamedEntry.removeReservation(to) }
     }
 }
 
@@ -107,6 +169,16 @@ extension SessionState {
     /// Files and folders have other paths now.
     public mutating func follow(_ paths: [String: String]) {
         for w in windows.indices { windows[w].follow(paths) }
+    }
+
+    public mutating func follow(_ move: MoveJournal.Recovered) {
+        if let versions = move.versions {
+            for w in windows.indices {
+                for t in windows[w].tabs.indices where windows[w].tabs[t].filePath.map({ move.paths[$0] != nil }) == true
+                    && windows[w].tabs[t].fingerprint?.sameVersion(as: versions.old) == true { windows[w].tabs[t].fingerprint = versions.new }
+            }
+        }
+        follow(move.paths)
     }
 }
 

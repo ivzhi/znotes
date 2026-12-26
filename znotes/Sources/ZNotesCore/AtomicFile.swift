@@ -49,19 +49,24 @@ public enum AtomicFile {
         }
         try overwrite(data, fd: fd)
         if existing {
-            // Copy independently so unsupported ACLs don't suppress extended attributes.
-            for flag in [COPYFILE_XATTR, COPYFILE_ACL] {
-                if copyfile(url.path, tmp.path, nil, copyfile_flags_t(flag)) != 0 && errno != ENOTSUP {
-                    throw AtomicFileError.posix("copyfile", errno)
-                }
-            }
-            try preserveQuarantine(from: url, to: fd)
+            try copyAttributes(from: url, to: tmp, fd)
         }
         guard fchmod(fd, mode) == 0 else { throw AtomicFileError.posix("chmod", errno) }
         try syncFile(fd, fullSync: fullSync)
         guard rename(tmp.path, url.path) == 0 else { throw AtomicFileError.posix("rename", errno) }
         renamed = true
         syncDirectory(dir)
+    }
+
+    /// Extended attributes and the access list; `fd`: the open `tmp`.
+    static func copyAttributes(from url: URL, to tmp: URL, _ fd: Int32) throws {
+        // Copy independently so unsupported ACLs don't suppress extended attributes.
+        for flag in [COPYFILE_XATTR, COPYFILE_ACL] {
+            if copyfile(url.path, tmp.path, nil, copyfile_flags_t(flag)) != 0 && errno != ENOTSUP {
+                throw AtomicFileError.posix("copyfile", errno)
+            }
+        }
+        try preserveQuarantine(from: url, to: fd)
     }
 
     // copyfile can rewrite the quarantine flags, timestamp and originating agent.
@@ -121,7 +126,7 @@ public enum AtomicFile {
         }
     }
 
-    private static func overwrite(_ data: Data, fd: Int32) throws {
+    static func overwrite(_ data: Data, fd: Int32) throws {
         try data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) in
             var offset = 0
             while offset < buf.count {
@@ -134,7 +139,7 @@ public enum AtomicFile {
         guard ftruncate(fd, off_t(data.count)) == 0 else { throw AtomicFileError.posix("truncate", errno) }
     }
 
-    private static func syncFile(_ fd: Int32, fullSync: Bool) throws {
+    static func syncFile(_ fd: Int32, fullSync: Bool) throws {
         if fullSync && fcntl(fd, F_FULLFSYNC) == 0 { return }
         guard fsync(fd) == 0 else { throw AtomicFileError.posix("fsync", errno) }
     }
@@ -159,7 +164,7 @@ public enum AtomicFile {
         throw AtomicFileError.posix("resolve \(url.path)", ELOOP)
     }
 
-    static func syncDirectory(_ dir: URL) {
+    public static func syncDirectory(_ dir: URL) {
         let dfd = open(dir.path, O_RDONLY | O_CLOEXEC)
         if dfd >= 0 {
             fsync(dfd)
