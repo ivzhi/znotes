@@ -274,10 +274,12 @@ final class PluginHostTests: PluginTestCase {
         XCTAssertEqual(short, ZnStatus(ZN_ERR_INVALID_ARG))
     }
 
-    func testCapabilitiesAndUnsupportedFunctionsBeforePRC2() throws {
-        let (inst, _) = try enableFixture()
+    func testCapabilities() throws {
+        _ = try enableFixture()
+        for known in ["panels", "host.settings", "decorations", "host.commands"] {
+            XCTAssertTrue(znstr(known) { host.has_capability!($0) }, known)
+        }
         XCTAssertFalse(znstr("decorations.widget.table") { host.has_capability!($0) })
-        XCTAssertEqual(host.set_decorations!(inst.handle, 0, 0, 0, ZnArray()), ZnStatus(ZN_ERR_UNSUPPORTED))
     }
 
     // MARK: Reinstall without restart (criterion 22)

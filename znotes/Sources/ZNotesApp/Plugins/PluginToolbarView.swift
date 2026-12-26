@@ -27,7 +27,9 @@ final class PluginToolbarView: NSView {
                 v = box
             case .dropdown:
                 let p = NSPopUpButton(frame: .zero, pullsDown: false)
-                p.addItems(withTitles: it.options)
+                // One by one: `addItems` drops the first of two options with the same title.
+                for option in it.options { p.menu?.addItem(withTitle: option, action: nil, keyEquivalent: "") }
+                show(it.selectedOption, of: it, in: p)
                 p.controlSize = .small
                 p.tag = i
                 p.target = self
@@ -53,6 +55,14 @@ final class PluginToolbarView: NSView {
             controls.append(v)
         }
         needsLayout = true
+    }
+
+    /// While no option is chosen, the button has the title of the item.
+    private func show(_ option: Int?, of item: PluginToolbarItem, in button: NSPopUpButton) {
+        button.selectItem(at: option ?? -1)
+        let cell = button.cell as? NSPopUpButtonCell
+        cell?.usesItemFromMenu = option != nil
+        if option == nil { cell?.menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "") }
     }
 
     private func updateToolTips() {
@@ -95,6 +105,9 @@ final class PluginToolbarView: NSView {
 
     @objc private func choose(_ sender: NSPopUpButton) {
         guard items.indices.contains(sender.tag) else { return }
-        onRun?(items[sender.tag], sender.indexOfSelectedItem)
+        let item = items[sender.tag], option = sender.indexOfSelectedItem
+        // What is chosen is the plugin's decision, too.
+        show(item.selectedOption, of: item, in: sender)
+        onRun?(item, option)
     }
 }

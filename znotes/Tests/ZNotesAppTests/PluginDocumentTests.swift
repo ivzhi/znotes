@@ -5,25 +5,26 @@ import ZNotesPluginABI
 @testable import ZNotesCore
 @testable import ZNotesPlugins
 
+/// The app as plugins see it, with these documents.
+final class PluginTestUI: PluginHostUI {
+    var docs: [Document] = []
+    func pluginDocuments() -> [PluginDocument] { docs }
+    func pluginActiveDocument() -> PluginDocument? { docs.first }
+    func pluginUIChanged() {}
+    func pluginPanelsChanged(_ doc: PluginDocument) {}
+    func pluginMakePanelView(title: String) -> AnyObject { NSView() }
+    func pluginRemovePanelSubviews(_ view: AnyObject) {}
+    func pluginWasDisabled(id: String, name: String, reason: String) {}
+    func pluginSettingValue(pluginID: String, key: String) -> JSONValue? { nil }
+    func pluginEditorFontSize() -> Double { 13 }
+    func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {}
+}
+
 /// Plugin edits in real tabs (Document + EditorController), including tabs that were never shown.
 final class PluginDocumentTests: XCTestCase {
-    private final class UI: PluginHostUI {
-        var docs: [Document] = []
-        func pluginDocuments() -> [PluginDocument] { docs }
-        func pluginActiveDocument() -> PluginDocument? { docs.first }
-        func pluginUIChanged() {}
-        func pluginPanelsChanged(_ doc: PluginDocument) {}
-        func pluginMakePanelView(title: String) -> AnyObject { NSView() }
-        func pluginRemovePanelSubviews(_ view: AnyObject) {}
-        func pluginWasDisabled(id: String, name: String, reason: String) {}
-        func pluginSettingValue(pluginID: String, key: String) -> JSONValue? { nil }
-        func pluginEditorFontSize() -> Double { 13 }
-        func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {}
-    }
-
     private var root: URL!
     private var runtime: PluginRuntime!
-    private var ui: UI!
+    private var ui: PluginTestUI!
     private var plugin: UInt64 = 0
     private var changes: [(NSRange, String)] = []
 
@@ -49,7 +50,7 @@ final class PluginDocumentTests: XCTestCase {
         let store = PluginStore(root: root.appendingPathComponent("support/plugins"), builtinRoot: root.appendingPathComponent("builtin"))
         try store.install(try store.inspect(src), stripQuarantine: true)
         runtime = PluginRuntime(store: store)
-        ui = UI()
+        ui = PluginTestUI()
         runtime.ui = ui
         plugin = try runtime.enable("dev.znotes.docfixture").handle
         let rt = runtime!

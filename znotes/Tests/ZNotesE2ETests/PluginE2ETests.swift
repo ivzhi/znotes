@@ -152,8 +152,7 @@ final class PluginE2ETests: XCTestCase {
     }
 
     /// The Rust example built by sdk/rust/examples/uppercase/build.sh (CI: scripts/sdk.sh, required there).
-    /// No shortcut by default; the `shortcut` setting adds one without a restart.
-    func testRustExampleButtonAndOptionalShortcut() throws {
+    private func rustExample() throws -> URL {
         let env = ProcessInfo.processInfo.environment
         let dist = env["ZNOTES_RUST_EXAMPLE"].map { URL(fileURLWithPath: $0) }
             ?? packageRoot.appendingPathComponent("sdk/rust/examples/uppercase/dist/uppercase")
@@ -161,6 +160,65 @@ final class PluginE2ETests: XCTestCase {
             if env["ZNOTES_RUST_REQUIRED"] == "1" { XCTFail("Rust example not built at \(dist.path)") }
             throw XCTSkip("Rust example not built (sdk/rust/examples/uppercase/build.sh)")
         }
+        return dist
+    }
+
+    /// The example highlights TODO and hides `**` off the line of the cursor. The file, Undo, the search and a block
+    /// selection have the source; without the plugin nothing is decorated.
+    func testRustExampleDecoratesTheText() throws {
+        let dist = try rustExample(), p = { (n: String) in self.root.appendingPathComponent(n).path }
+        let id = "dev.znotes.uppercase", source = "TODO **one** x\r\nтекст 😀 **two**\r\nend"
+        let file = root.appendingPathComponent("note.txt")
+        try Data(source.utf8).write(to: file)
+        func shown(_ n: String) throws -> String? { (try state(n)["shownText"] as? String)?.replacingOccurrences(of: "\r\n", with: "\n") }
+        try run([
+            ["op": "installPlugin", "path": dist.path],
+            ["op": "open", "path": file.path],
+            ["op": "select", "range": [(source as NSString).length, 0]],
+            ["op": "wait", "ms": 200],
+            ["op": "pluginState", "path": p("away.json")],
+            ["op": "select", "range": [8, 0]],
+            ["op": "wait", "ms": 100],
+            ["op": "pluginState", "path": p("line.json")],
+            ["op": "block", "range": [0, 5, 1, 7]],
+            ["op": "wait", "ms": 100],
+            ["op": "pluginState", "path": p("block.json")],
+            ["op": "find", "path": "**"],
+            ["op": "wait", "ms": 200],
+            ["op": "find-dump", "path": p("find.json")],
+            ["op": "select", "range": [(source as NSString).length, 0]],
+            ["op": "save"],
+            ["op": "disablePlugin", "name": id],
+            ["op": "wait", "ms": 100],
+            ["op": "pluginState", "path": p("off.json")],
+            ["op": "enablePlugin", "name": id],
+            ["op": "wait", "ms": 200],
+            ["op": "pluginState", "path": p("on.json")],
+            ["op": "type", "text": "!"],
+            ["op": "pluginState", "path": p("typed.json")],
+            ["op": "action", "name": "undo:"],
+            ["op": "wait", "ms": 100],
+            ["op": "pluginState", "path": p("undone.json")],
+        ])
+        XCTAssertEqual(try shown("away.json"), "TODO one x\nтекст 😀 two\nend")
+        XCTAssertEqual(try shown("line.json"), "TODO **one** x\nтекст 😀 two\nend")
+        XCTAssertEqual(try shown("block.json"), "TODO **one** x\nтекст 😀 **two**\nend", "all lines of the block")
+        let status = try XCTUnwrap(state("find.json")["status"] as? String)
+        XCTAssertTrue(status.contains("4"), "the search sees what is hidden: \(status)")
+        XCTAssertEqual(try shown("off.json"), "TODO **one** x\nтекст 😀 **two**\nend")
+        XCTAssertEqual(try shown("on.json"), "TODO one x\nтекст 😀 two\nend")
+        XCTAssertEqual(try shown("typed.json"), "TODO one x\nтекст 😀 two\nend!")
+        let away = try state("away.json"), undone = try state("undone.json")
+        XCTAssertEqual(away["dirty"] as? Bool, false)
+        XCTAssertEqual(away["canUndo"] as? Bool, false)
+        XCTAssertEqual(undone["text"] as? String, source)
+        XCTAssertEqual(undone["canUndo"] as? Bool, false, "one key, one step")
+        XCTAssertEqual(try Data(contentsOf: file), Data(source.utf8), "saved as it was read")
+    }
+
+    /// No shortcut by default; the `shortcut` setting adds one without a restart.
+    func testRustExampleButtonAndOptionalShortcut() throws {
+        let dist = try rustExample()
         let p = { (n: String) in self.root.appendingPathComponent(n).path }
         let id = "dev.znotes.uppercase"
         try run([

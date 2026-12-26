@@ -44,6 +44,15 @@ public protocol PluginDocument: AnyObject {
     func pluginVisibleRange() -> NSRange?
     /// Puts the screen line of `offset` at the top (or the center) of the visible area.
     func pluginScroll(to offset: Int, center: Bool)
+    /// Puts checked decorations in place of what the layer had. Throws `DecorationStore.Refusal`.
+    func pluginSetDecorations(_ decorations: [Decoration], layer: DecorationStore.LayerID, revision: UInt64) throws
+    func pluginClearDecorations(_ layer: DecorationStore.LayerID)
+    func pluginRemoveDecorations(of plugin: String)
+    /// On the lines of `target`: the selection and the scroll position stay; nil: on the current selection, as from the menu.
+    func pluginRunListCommand(_ command: ListCommand, target: NSRange?)
+    /// Saves the file as ⌘S does. False: impossible now, `done` is not called. Otherwise `done` comes after this call
+    /// returns: false when the user cancelled or the file was not written.
+    func pluginSave(done: @escaping (Bool) -> Void) -> Bool
 }
 
 /// The app side: documents, UI refresh and user-visible messages.
@@ -92,6 +101,11 @@ public struct PluginToolbarItem: Equatable, Sendable {
 
     public var isOn: Bool { state & UInt32(ZN_TB_STATE_ON) != 0 }
     public var isEnabled: Bool { state & UInt32(ZN_TB_STATE_DISABLED) == 0 }
+    /// The chosen option of a dropdown; nil when none is, or there is no such option.
+    public var selectedOption: Int? {
+        let i = Int((state & UInt32(ZN_TB_STATE_SELECTED_MASK)) >> UInt32(ZN_TB_STATE_SELECTED_SHIFT)) - 1
+        return options.indices.contains(i) ? i : nil
+    }
 }
 
 /// A loaded, enabled plugin.
@@ -202,6 +216,9 @@ public final class PluginRuntime {
 
     func document(_ h: UInt64) -> PluginDocument? { docsByHandle[h]?.doc }
 
+    /// Every document a plugin may have a handle of.
+    var knownDocuments: [PluginDocument] { docsByHandle.values.compactMap(\.doc) }
+
     /// What the manifest and the user say. Who actually is attached: `attachedPlugins`.
     private func shouldAttach(_ inst: PluginInstance, _ doc: PluginDocument) -> Bool {
         switch inst.manifest.activation {
@@ -240,9 +257,10 @@ public final class PluginRuntime {
         }
     }
 
-    /// Panels go first (PANEL_DESTROYED), then DOC_DETACHED.
+    /// Decorations and panels go first (PANEL_DESTROYED), then DOC_DETACHED.
     private func detach(_ inst: PluginInstance, _ doc: PluginDocument) {
         inst.attached.remove(handle(for: doc))
+        removeDecorations(of: inst, in: doc)
         removePanels(of: inst, in: doc)
         send(ZN_EV_DOC_DETACHED, doc: doc, to: [inst])
     }
@@ -379,6 +397,8 @@ public final class PluginRuntime {
         guard inst.alive else { return }
         if callDeinit, let deinitFn = inst.api.deinit {
             inst.stopping = true
+            // Before `deinit`: the plugin is told about every view of its widgets.
+            removeDecorations(of: inst)
             _ = callPlugin(inst, checkResult: false) {
                 deinitFn(inst.api.ctx)
                 inst.alive = false // events queued by calls from deinit must not reach the freed plugin
@@ -390,6 +410,7 @@ public final class PluginRuntime {
         commands.removeAll(pluginID: inst.id)
         inst.toolbars = [:]
         inst.attached = []
+        removeDecorations(of: inst)
         removePanels(of: inst)
         // Queued main-thread callbacks never run; their data is released by drop_fn.
         let posts = inst.pendingPosts
@@ -711,6 +732,15 @@ func readArray<T>(_ a: ZnArray, minElem: Int, as: T.Type) -> [T]? {
     if a.n == 0 { return [] }
     guard let base = a.ptr, a.elem_size >= minElem, a.n < 10_000_000 else { return nil }
     let count = min(a.elem_size, MemoryLayout<T>.size)
+    if a.elem_size == MemoryLayout<T>.stride, count == MemoryLayout<T>.size {
+        // The same layout on both sides, the usual case: in one piece. The pointer may be badly aligned.
+        return CrashGuard.pluginMemory {
+            [T](unsafeUninitializedCapacity: a.n) { buffer, n in
+                UnsafeMutableRawPointer(buffer.baseAddress!).copyMemory(from: base, byteCount: a.n * a.elem_size)
+                n = a.n
+            }
+        }
+    }
     return CrashGuard.pluginMemory { (0..<a.n).map { readPrefix(base + $0 * a.elem_size, count: count, as: T.self) } }
 }
 

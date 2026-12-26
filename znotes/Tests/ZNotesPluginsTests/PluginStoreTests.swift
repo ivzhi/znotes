@@ -286,16 +286,6 @@ final class PluginStoreTests: PluginTestCase {
         }
     }
 
-    func testDecorationsAndHostCommandsAreUnsupportedForNow() throws {
-        let (inst, _) = try enableFixture()
-        let host = PluginRuntime.hostTable.pointee
-        for capability in ["decorations", "host.commands"] {
-            XCTAssertFalse(znstr(capability) { host.has_capability!($0) }, capability)
-        }
-        XCTAssertEqual(host.set_decorations!(inst.handle, 0, 0, 0, ZnArray()), ZnStatus(ZN_ERR_UNSUPPORTED))
-        XCTAssertEqual(znstr("file.save") { host.run_host_command!(inst.handle, 0, 0, $0, nil) }, ZnStatus(ZN_ERR_UNSUPPORTED))
-    }
-
     func testSwiftKitCallsOfRevision2() throws {
         let folder = root.appendingPathComponent("swift-plugin")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -310,6 +300,12 @@ final class PluginStoreTests: PluginTestCase {
         let inst = try runtime.enable("dev.znotes.swift-fixture")
         XCTAssertEqual(runtime.runCommand(pluginID: inst.id, commandID: "revision2", doc: d), ZnStatus(ZN_OK))
         XCTAssertEqual(runtime.toolbarItems(for: d).map(\.state), [3 << UInt32(ZN_TB_STATE_SELECTED_SHIFT)])
+        let layer = try XCTUnwrap(d.layers[.init(plugin: inst.id, layer: 0)])
+        XCTAssertEqual(layer.map(\.reveal), [.inside(NSRange(location: 0, length: 1))])
+        XCTAssertEqual(layer.map(\.widgetHeight), [20])
+        XCTAssertEqual(layer.map(\.isChecked), [true])
+        XCTAssertEqual(d.listCommands.map(\.command), [.toggleDone])
+        XCTAssertEqual(d.saves?.count, 1)
     }
 
     // MARK: Criterion 8: struct layout seen from Swift equals the C compiler's

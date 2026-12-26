@@ -1,11 +1,13 @@
 //! Example plugin: "Plugins › Uppercase › В верхний регистр" and a toolbar button.
 //! Uppercases every range of the selection (multi and block selections included) as one Undo step.
-//! Also shows panels next to the text (`panels.rs`): a word counter and a split, on either side.
+//! Also shows panels next to the text (`panels.rs`): a word counter and a split, on either side. And decorates the text
+//! (`marks.rs`): `TODO` stands out, `**bold**` shows its `**` only on the line of the cursor.
 //!
 //! No shortcut by default. The user can set one in the plugin manager (setting `shortcut`, e.g.
 //! `ctrl+option+cmd+u`); it applies right away. A shortcut taken by znotes or another plugin is dropped
 //! (the manager shows the conflict); a malformed one is ignored with a warning in the log.
 
+mod marks;
 mod panels;
 
 use panels::Panels;
@@ -53,13 +55,19 @@ impl Plugin for Uppercase {
 
     fn on_event(&mut self, host: Host, event: Event<'_>) -> Result<()> {
         match event {
-            Event::DocAttached(doc) => self.panels.attach(doc),
+            Event::DocAttached(doc) => {
+                marks::decorate(doc)?;
+                self.panels.attach(doc)
+            }
             Event::DocDetached(doc) => {
                 self.panels.detach(doc);
                 Ok(())
             }
             Event::PanelVisibility { doc, panel, visible } => self.panels.visibility(doc, panel, visible),
-            Event::TextChanged { doc, .. } => self.panels.refresh(doc, true),
+            Event::TextChanged { doc, .. } => {
+                marks::decorate(doc)?;
+                self.panels.refresh(doc, true)
+            }
             // A new width wraps the text anew: other lines are visible.
             Event::Scroll(doc) | Event::PanelResized { doc, .. } => self.panels.refresh(doc, false),
             Event::SettingsChanged { key } if key.is_empty() || key == "shortcut" => {

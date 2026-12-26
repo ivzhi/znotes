@@ -55,6 +55,7 @@ pub use panel::{Edge, Panel, PanelDesc, PanelKind};
 pub use text::{utf16_len, TextIndex};
 
 use core::ffi::c_void;
+use core::ptr::NonNull;
 use std::borrow::Cow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -531,7 +532,6 @@ impl Doc {
     }
 
     /// Puts `decorations` in place of everything `layer` had. A layer made for an older `rev` is dropped.
-    /// Not implemented by znotes yet: [`Error::UNSUPPORTED`]; ask `has_capability("decorations")`.
     pub fn set_decorations(&self, rev: u64, layer: u32, decorations: &[Decoration]) -> Result<()> {
         let raw: Vec<ZnDecoration> = decorations.iter().map(Decoration::raw).collect();
         Error::check(call!(self.host.api, set_decorations(self.host.me, self.handle, rev, layer, array(&raw))))
@@ -543,7 +543,7 @@ impl Doc {
 
     /// Runs a command of znotes on `target`, or on the current selection (`None`; `base_rev` is then not checked).
     /// `Ok` means the command is accepted: a change of the text arrives as [`Event::TextChanged`].
-    /// Not implemented by znotes yet: [`Error::UNSUPPORTED`]; ask `has_capability("host.commands")`.
+    /// An older znotes answers [`Error::UNSUPPORTED`]; ask `has_capability("host.commands")`.
     pub fn run_host_command(&self, base_rev: u64, command: HostCommand, target: Option<Range16>) -> Result<()> {
         // The table of an older znotes ends before this field.
         const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, run_host_command) + core::mem::size_of::<usize>();
@@ -673,7 +673,7 @@ pub struct ToolbarItem<'a> {
     pub symbol: &'a str,
     pub command: &'a str,
     pub options: Vec<&'a str>,
-    /// The chosen option of a dropdown. znotes does not show it yet.
+    /// The chosen option of a dropdown. `None`: the button has its title.
     pub selected: Option<u16>,
     pub on: bool,
     pub disabled: bool,
@@ -718,8 +718,7 @@ impl<'a> ToolbarItem<'a> {
 // Types of the ABI that have no safe wrapper of their own.
 pub use sys::{ZnColorToken as ColorToken, ZnDecoration};
 
-/// How a part of the text looks in the editor. znotes does not draw decorations yet: [`Doc::set_decorations`] returns
-/// [`Error::UNSUPPORTED`].
+/// How a part of the text looks in the editor, see [`Doc::set_decorations`]. The text itself does not change.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Decoration {
     /// Unique within the layer; a widget that keeps its id keeps its view.
@@ -770,9 +769,26 @@ pub enum Reveal {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetKind {
-    Checkbox { checked: bool },
+    /// A click gives [`Event::Widget`] with the state it would get: 1 checked, 0 not. The plugin changes the text.
+    Checkbox {
+        checked: bool,
+    },
     Rule,
+    /// A view of the plugin, see [`Plugin::create_widget_view`].
     Custom,
+}
+
+/// An `NSView` for a [`WidgetKind::Custom`]. znotes becomes its owner. With the `appkit` feature it is made
+/// `from` a `Retained<NSView>`.
+#[derive(Debug)]
+pub struct WidgetView(NonNull<c_void>);
+
+impl WidgetView {
+    /// # Safety
+    /// `view` is an `NSView*` with a reference (+1) that is given to znotes.
+    pub unsafe fn from_raw(view: NonNull<c_void>) -> Self {
+        WidgetView(view)
+    }
 }
 
 impl Decoration {
@@ -965,6 +981,16 @@ pub trait Plugin: Sized + 'static {
     /// A command from the menu, a shortcut or the toolbar. `doc` is the active tab's document.
     fn on_command(&mut self, host: Host, id: &str, doc: Option<Doc>) -> Result<()>;
 
+    /// The view of a [`WidgetKind::Custom`] that came on the screen; `id` is that of its decoration. `None`: its place
+    /// stays empty. The view lives while the widget with this id stays in its layer, also from one layer to the next.
+    fn create_widget_view(&mut self, _host: Host, _doc: Doc, _id: u64) -> Option<WidgetView> {
+        None
+    }
+
+    /// znotes is about to let a view of [`Plugin::create_widget_view`] go: drop what still refers to it, and do not
+    /// release it for znotes.
+    fn will_release_widget_view(&mut self, _host: Host, _view: NonNull<c_void>) {}
+
     /// Called when the plugin is disabled: in the manager, on uninstall, after `report_error` or an unexpected
     /// return code. Not called on quit (handle [`Event::AppWillTerminate`]) and not after a panic.
     /// The value is dropped right after it.
@@ -1057,6 +1083,30 @@ pub mod __private {
         })
     }
 
+    unsafe extern "C" fn create_widget_view<P: Plugin>(ctx: *mut c_void, doc: sys::ZnDoc, id: u64) -> *mut c_void {
+        // SAFETY: as above.
+        let ctx = unsafe { &mut *ctx.cast::<Ctx<P>>() };
+        let Some(host) = ctx.host else { return core::ptr::null_mut() };
+        let mut view = None;
+        guarded(ctx, |c| {
+            view = c.plugin.as_mut().and_then(|p| p.create_widget_view(host, Doc { host, handle: doc }, id));
+            Ok(())
+        });
+        view.map_or(core::ptr::null_mut(), |v| v.0.as_ptr())
+    }
+
+    unsafe extern "C" fn will_release_widget_view<P: Plugin>(ctx: *mut c_void, view: *mut c_void) {
+        // SAFETY: as above.
+        let ctx = unsafe { &mut *ctx.cast::<Ctx<P>>() };
+        let (Some(host), Some(view)) = (ctx.host, NonNull::new(view)) else { return };
+        guarded(ctx, |c| {
+            if let Some(p) = c.plugin.as_mut() {
+                p.will_release_widget_view(host, view);
+            }
+            Ok(())
+        });
+    }
+
     /// Body of `znotes_plugin_entry_v1`.
     ///
     /// # Safety
@@ -1079,8 +1129,8 @@ pub mod __private {
             deinit: Some(deinit::<P>),
             on_event: Some(on_event::<P>),
             on_command: Some(on_command::<P>),
-            create_widget_view: None,
-            will_release_widget_view: None,
+            create_widget_view: Some(create_widget_view::<P>),
+            will_release_widget_view: Some(will_release_widget_view::<P>),
         };
         // Write at most the host's capacity (given in out->struct_size).
         let cap = unsafe { (*out).struct_size } as usize;
@@ -1191,6 +1241,50 @@ mod tests {
         // The table of an older znotes ends before the function.
         let old = host(core::mem::offset_of!(sys::ZnHostApiV1, run_host_command)).doc(2);
         assert_eq!(old.run_host_command(0, HostCommand::SaveFile, None), Err(Error::UNSUPPORTED));
+    }
+
+    struct Views(Vec<String>);
+    static VIEWS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    impl Plugin for Views {
+        fn init(_: Host) -> Result<Self> {
+            Ok(Views(vec![]))
+        }
+        fn on_command(&mut self, _: Host, _: &str, _: Option<Doc>) -> Result<()> {
+            Ok(())
+        }
+        fn create_widget_view(&mut self, _: Host, doc: Doc, id: u64) -> Option<WidgetView> {
+            assert_ne!(id, 13, "no such widget");
+            self.0.push(format!("make {} {id}", doc.handle));
+            // SAFETY: only an address for this test, nobody uses the view.
+            (id != 404).then(|| unsafe { WidgetView::from_raw(NonNull::new(id as *mut c_void).unwrap()) })
+        }
+        fn will_release_widget_view(&mut self, _: Host, view: NonNull<c_void>) {
+            self.0.push(format!("release {}", view.as_ptr() as usize));
+            VIEWS.lock().unwrap().append(&mut self.0);
+        }
+    }
+
+    #[test]
+    fn views_of_widgets_go_through_the_plugin_table() {
+        // SAFETY: a table of integers and optional functions; the calls follow the ABI.
+        unsafe {
+            let mut table: sys::ZnPluginApiV1 = core::mem::zeroed();
+            table.struct_size = core::mem::size_of::<sys::ZnPluginApiV1>() as u32;
+            let mut api: sys::ZnHostApiV1 = core::mem::zeroed();
+            (api.api_version, api.draft_revision) = (sys::ZN_ABI_VERSION, sys::ZN_ABI_DRAFT_REVISION);
+            assert_eq!(__private::entry::<Views>(Box::leak(Box::new(api)), &mut table), sys::ZN_OK);
+            assert_eq!(table.init.unwrap()(table.ctx, 1), sys::ZN_OK);
+            let (make, release) = (table.create_widget_view.unwrap(), table.will_release_widget_view.unwrap());
+            assert_eq!(make(table.ctx, 2, 7) as usize, 7);
+            assert!(make(table.ctx, 2, 404).is_null());
+            release(table.ctx, 7 as *mut c_void);
+            assert_eq!(VIEWS.lock().unwrap().as_slice(), ["make 2 7", "make 2 404", "release 7"]);
+            // A panic does not leave the plugin, which is not asked again.
+            assert!(make(table.ctx, 2, 13).is_null());
+            assert!(make(table.ctx, 2, 7).is_null());
+            table.deinit.unwrap()(table.ctx);
+        }
     }
 
     #[test]

@@ -26,6 +26,8 @@
  * Panel commands: panel-side-right, panel-side-left, panel-split-right, panel-split-left (show the panel at that edge,
  * recreating it when it exists), panel-show-side, panel-show-split (as created), panel-hide.
  *
+ * CUSTOM widgets: every one gets a plain NSView, except the widget with id 404. Both widget functions are logged.
+ *
  * With $FIXTURE_EVENT_LOG set, every event is appended to that file as "<type> doc=<handle> value=<value>".
  */
 #include <ctype.h>
@@ -242,6 +244,14 @@ static ZnStatus fx_event(void *ctx, const ZnEvent *e) {
         snprintf(buf, sizeof buf, "%u:%u+%u", e->type, r.start, r.len);
         logf_(buf);
     }
+    if (e->type == ZN_EV_WIDGET) {
+        snprintf(buf, sizeof buf, "widget%llu=%g", (unsigned long long)e->deco_id, e->value);
+        logf_(buf);
+    }
+    if (e->type == ZN_EV_HOST_COMMAND_DONE) {
+        snprintf(buf, sizeof buf, "%.*s=%g", (int)e->key.len, e->key.ptr, e->value);
+        logf_(buf);
+    }
     const char *path = getenv("FIXTURE_EVENT_LOG");
     FILE *f = path ? fopen(path, "a") : NULL;
     if (f) {
@@ -369,6 +379,23 @@ static ZnStatus fx_command(void *ctx, ZnStr id, ZnDoc doc) {
     return ZN_ERR_NOT_FOUND;
 }
 
+/* The Objective-C runtime is in the process, too. */
+static void *fx_create_widget_view(void *ctx, ZnDoc doc, uint64_t deco_id) {
+    (void)ctx; (void)doc;
+    char buf[64];
+    snprintf(buf, sizeof buf, "make%llu", (unsigned long long)deco_id);
+    logf_(buf);
+    if (deco_id == 404) return NULL;
+    void *(*get_class)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    void *(*send)(void *, void *) = (void *(*)(void *, void *))dlsym(RTLD_DEFAULT, "objc_msgSend");
+    return get_class && sel && send ? send(get_class("NSView"), sel("new")) : NULL; /* +1 */
+}
+static void fx_will_release_widget_view(void *ctx, void *view) {
+    (void)ctx;
+    logf_(view ? "release" : "release-null");
+}
+
 uint32_t znotes_plugin_abi_version(void) { return FIX_ABI_VERSION; }
 uint32_t znotes_plugin_abi_draft_revision(void) { return FIX_DRAFT; }
 
@@ -387,6 +414,8 @@ ZnStatus znotes_plugin_entry_v1(const ZnHostApiV1 *h, ZnPluginApiV1 *out) {
     t.deinit = fx_deinit;
     t.on_event = fx_event;
     t.on_command = fx_command;
+    t.create_widget_view = fx_create_widget_view;
+    t.will_release_widget_view = fx_will_release_widget_view;
 #if defined(FIX_TABLE_short)
     size_t size = ZN_PLUGIN_API_V1_MIN_SIZE; /* an "older" plugin: no widget functions */
 #elif defined(FIX_TABLE_TINY)

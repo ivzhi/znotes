@@ -1,0 +1,203 @@
+import AppKit
+import CSoftText
+import ZNotesCore
+import ZNotesPlugins
+
+/// What the decorations of plugins add to a paragraph besides the attributes of its text. Ranges are relative to its start.
+struct ParagraphLook {
+    struct Block: Equatable {
+        /// From the left edge of the text.
+        var x: CGFloat
+        var background: UInt32
+        var bar: UInt32
+    }
+
+    struct Widget {
+        var id: DecorationStore.WidgetID
+        var kind: Decoration.WidgetKind
+        var isChecked: Bool
+        /// Its first character stands for the whole widget on the screen.
+        var at: Int
+    }
+
+    /// Outer ones first.
+    var blocks: [Block] = []
+    /// How far the bars of the blocks move the text.
+    var indent: CGFloat = 0
+    /// Backgrounds of styles. They are not attributes: TextKit would draw them over the matches of a search.
+    var backgrounds: [(range: NSRange, color: UInt32)] = []
+    /// Characters that take no place, those behind a widget too.
+    var hidden: [NSRange] = []
+    var widgets: [Widget] = []
+
+    static let barStep: CGFloat = 14, barWidth: CGFloat = 3
+}
+
+/// Reserves the place of a widget. The host draws it, or puts the view of the plugin there.
+final class WidgetAttachment: NSTextAttachment {
+    private let decoration: Decoration
+    private let font: NSFont
+    /// Width of the text on the screen: without wrapping the container has none.
+    private let visibleWidth: () -> CGFloat
+
+    init(_ decoration: Decoration, font: NSFont, visibleWidth: @escaping () -> CGFloat) {
+        self.decoration = decoration
+        self.font = font
+        self.visibleWidth = visibleWidth
+        super.init(data: nil, ofType: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func attachmentBounds(for attributes: [NSAttributedString.Key: Any], location: NSTextLocation, textContainer: NSTextContainer?,
+                                   proposedLineFragment line: CGRect, position: CGPoint) -> CGRect {
+        let height = decoration.widgetHeight > 0 ? CGFloat(decoration.widgetHeight) : font.ascender - font.descender
+        let room = max(1, min(line.width, visibleWidth()))
+        let width: CGFloat = switch decoration.widgetKind {
+        case .checkbox: ceil(font.pointSize * 1.4)
+        case .rule: 1 // drawn up to the edge of the text, see `drawBlocks`
+        default: decoration.widgetWidth > 0 ? min(CGFloat(decoration.widgetWidth), room) : max(1, room - position.x)
+        }
+        return CGRect(x: 0, y: font.descender, width: width, height: height)
+    }
+
+    override func image(for bounds: CGRect, attributes: [NSAttributedString.Key: Any], location: NSTextLocation,
+                        textContainer: NSTextContainer?) -> NSImage? { nil }
+}
+
+/// Turns decorations into the attributes of a paragraph. The paragraph keeps its length, so every place in it is the same
+/// place in the text; the text storage does not change.
+struct DecorationStyler {
+    /// The monospaced font of the settings (`ZN_STYLE_MONO`).
+    let mono: NSFont
+    let visibleWidth: () -> CGFloat
+
+    private static let hiddenFont = NSFont.systemFont(ofSize: 0.01)
+
+    /// `s` is the paragraph at `range`; `content` is the same without the line break.
+    func apply(_ placed: [DecorationStore.Placed], to s: NSMutableAttributedString, at range: NSRange, content: NSRange) -> ParagraphLook {
+        var look = ParagraphLook()
+        func local(_ r: NSRange) -> NSRange? {
+            let i = NSIntersectionRange(r, range)
+            return i.length > 0 ? NSRange(location: i.location - range.location, length: i.length) : nil
+        }
+        for p in placed {
+            guard let r = local(p.decoration.range) else { continue }
+            switch p.decoration.kind {
+            case .style: style(p.decoration, r, s, &look)
+            case .block:
+                look.blocks.append(.init(x: look.indent, background: p.decoration.background, bar: p.decoration.bar))
+                if Theme.color(token: p.decoration.bar) != nil { look.indent += ParagraphLook.barStep }
+            default: break
+            }
+        }
+        if look.indent > 0 {
+            let old = s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle ?? .default
+            let shifted = old.mutableCopy() as! NSMutableParagraphStyle
+            shifted.firstLineHeadIndent += look.indent
+            shifted.headIndent += look.indent
+            s.addAttribute(.paragraphStyle, value: shifted, range: NSRange(location: 0, length: s.length))
+        }
+        // Last: nothing is left of the style of what is hidden.
+        for p in placed where !p.isRevealed {
+            guard var r = local(p.decoration.range) else { continue }
+            switch p.decoration.kind {
+            case .hide: hide(r, s, &look)
+            case .widget:
+                let d = p.decoration, whole = d.range
+                let coversLine = r.location == 0 && r.length >= content.length
+                let isLarger = whole.location < range.location || NSMaxRange(whole) > NSMaxRange(content)
+                // The break has a height, too. It goes when nothing else is left of the line.
+                if coversLine, isLarger || d.widgetHeight > 0 { r.length = range.length }
+                let isStart = whole.location >= range.location && !look.hidden.contains { NSIntersectionRange($0, r).length > 0 }
+                let font = s.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont ?? mono
+                hide(r, s, &look)
+                guard isStart else { continue }
+                let first = (s.string as NSString).rangeOfComposedCharacterSequence(at: r.location)
+                let pair = first.length > 1 && UTF16.isLeadSurrogate((s.string as NSString).character(at: r.location))
+                let one = NSRange(location: r.location, length: 1)
+                s.replaceCharacters(in: NSRange(location: r.location, length: pair ? 2 : 1), with: pair ? "\u{FFFC}\u{200B}" : "\u{FFFC}")
+                s.addAttribute(.attachment, value: WidgetAttachment(d, font: font, visibleWidth: visibleWidth), range: one)
+                look.widgets.append(.init(id: .init(layer: p.layer, id: d.id), kind: d.widgetKind,
+                                          isChecked: d.isChecked, at: r.location))
+            default: break
+            }
+        }
+        return look
+    }
+
+    private func hide(_ r: NSRange, _ s: NSMutableAttributedString, _ look: inout ParagraphLook) {
+        // A widget there keeps its place.
+        s.addAttributes([.font: Self.hiddenFont, .foregroundColor: NSColor.clear], range: r)
+        for key in [NSAttributedString.Key.underlineStyle, .strikethroughStyle, .obliqueness] { s.removeAttribute(key, range: r) }
+        look.hidden.append(r)
+    }
+
+    private func style(_ d: Decoration, _ r: NSRange, _ s: NSMutableAttributedString, _ look: inout ParagraphLook) {
+        let bold = d.styles.contains(.bold), italic = d.styles.contains(.italic), isMono = d.styles.contains(.mono)
+        let scale = d.fontScale > 0 ? CGFloat(d.fontScale) : 1
+        if bold || italic || isMono || scale != 1 {
+            var fonts: [(NSRange, NSFont)] = []
+            s.enumerateAttribute(.font, in: r) { value, part, _ in
+                if let font = value as? NSFont { fonts.append((part, font)) }
+            }
+            for (part, old) in fonts {
+                let font = Self.font(old, mono: isMono ? mono : nil, bold: bold, italic: italic, scale: scale)
+                s.addAttribute(.font, value: font, range: part)
+                // A family without an italic.
+                if italic, !font.fontDescriptor.symbolicTraits.contains(.italic) { s.addAttribute(.obliqueness, value: 0.2, range: part) }
+            }
+        }
+        if let color = Theme.color(token: d.foreground) { s.addAttribute(.foregroundColor, value: color, range: r) }
+        if d.background != 0 { look.backgrounds.append((r, d.background)) }
+        if d.styles.contains(.strike) { s.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
+        if d.styles.contains(.underline) { s.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
+    }
+
+    private struct FontKey: Hashable {
+        let old: NSFont, mono: NSFont?
+        let bold, italic: Bool
+        let scale: CGFloat
+    }
+
+    /// A document has a few fonts and thousands of places with them.
+    nonisolated(unsafe) private static var fonts: [FontKey: NSFont] = [:]
+
+    private static func font(_ old: NSFont, mono: NSFont?, bold: Bool, italic: Bool, scale: CGFloat) -> NSFont {
+        let key = FontKey(old: old, mono: mono, bold: bold, italic: italic, scale: scale)
+        if let known = fonts[key] { return known }
+        // The size of the text around, a heading for example.
+        let size = old.pointSize * scale
+        let base = mono ?? old
+        var font = NSFont(descriptor: base.fontDescriptor, size: size) ?? base
+        // Styles over each other add up.
+        var traits = old.fontDescriptor.symbolicTraits.intersection([.bold, .italic])
+        if bold { traits.insert(.bold) }
+        if italic { traits.insert(.italic) }
+        if !font.fontDescriptor.symbolicTraits.isSuperset(of: traits) {
+            let wanted = font.fontDescriptor.symbolicTraits.union(traits)
+            font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(wanted), size: size) ?? font
+        }
+        if fonts.count > 500 { fonts = [:] }
+        fonts[key] = font
+        return font
+    }
+}
+
+extension Theme {
+    /// Backgrounds are transparent: the selection is under them.
+    static func color(token: UInt32) -> NSColor? {
+        switch Decoration.Color(rawValue: token) {
+        case .text: return .textColor
+        case .secondary: return .secondaryLabelColor
+        case .accent: return .controlAccentColor
+        case .link: return .linkColor
+        case .codeBackground: return .labelColor.withAlphaComponent(0.07)
+        case .quoteBar: return .tertiaryLabelColor
+        case .highlight: return .systemYellow.withAlphaComponent(0.3)
+        case .warning: return .systemOrange
+        case .error: return .systemRed
+        case nil: return nil
+        }
+    }
+}
