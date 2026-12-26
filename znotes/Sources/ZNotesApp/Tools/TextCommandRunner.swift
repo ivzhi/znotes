@@ -52,6 +52,10 @@ final class TextCommandRunner {
             completion: { view, edits in
                 guard let first = edits.first else { return }
                 let selection = NSRange(location: first.range.location, length: first.replacement.utf16.count)
+                if view.isInTableCell {
+                    view.changeCell(first.range, to: first.replacement, actionName: actionName, selects: true)
+                    return
+                }
                 view.setBlock(nil)
                 view.apply(edits, selection: [selection], actionName: actionName)
             })
@@ -101,7 +105,7 @@ final class TextCommandRunner {
     /// cancelled. While it goes on, nothing is applied: that would end it, and its end may move line breaks.
     private func isCurrent(_ revision: UInt64) -> Bool {
         guard let document else { return false }
-        guard document.revision == revision, document.editor?.textView.hasMarkedText() != true else {
+        guard document.revision == revision, document.editor?.textView.isComposing != true else {
             showMessage(L("Текст изменился. Результат не применён.", "Text changed. Result discarded."))
             return false
         }

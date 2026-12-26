@@ -155,7 +155,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
         XCTAssertEqual(state(), "2")
         select(range("k").location)
         try ready()
-        XCTAssertEqual(state(), "-heading -bold -italic -strikethrough -code -bulleted-list -numbered-list -checklist -quote +code-block -link -image -rule")
+        XCTAssertEqual(state(), "-heading -bold -italic -strikethrough -code -bulleted-list -numbered-list -checklist -quote +code-block -link -image -table -rule")
         run("bold")
         XCTAssertFalse(doc.undoManager.canUndo, "nothing to do in a block of code")
         select(range("c\n").location)

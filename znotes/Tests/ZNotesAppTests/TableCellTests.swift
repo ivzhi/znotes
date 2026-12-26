@@ -1,0 +1,929 @@
+import AppKit
+import XCTest
+import ZNotesPluginABI
+@testable import ZNotesApp
+@testable import ZNotesCore
+@testable import ZNotesPlugins
+
+/// Tables of the Markdown plugin as grids in a real editor: typing in the cells, keys, commands, what shows the source.
+/// The rules of the source are in `TableGridTests` and in `plugins/markdown/src/table.rs`; files, sessions and menus of the
+/// real application are in `MarkdownTableE2ETests`. Numbers in comments are the criteria of the plan.
+class TableTestCase: MarkdownEditorTestCase {
+    static let table = "| a | b |\n|---|---|\n| c | d |\n| e | f |"
+    /// Three lines, the table, a line under it.
+    static let text = "one\n\n" + table + "\n\nend\n"
+
+    var decorations: EditorDecorations { editor.decorations }
+    /// The editor of the cell, when it has the focus.
+    var cellEditor: TableCellEditor? { window.firstResponder as? TableCellEditor }
+    var grid: TableGridView? { tv.subviews.compactMap { $0 as? TableGridView }.first { !$0.isHidden } }
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        continueAfterFailure = false
+    }
+
+    override func open(_ text: String, caret: Int = 0, size: NSSize = NSSize(width: 600, height: 400)) throws {
+        window?.close()
+        try super.open(text, caret: caret, size: size)
+        // The window controller tells it.
+        editor.onSelectionChange = { [unowned self] in runtime.selectionChanged(doc) }
+    }
+
+    /// Puts the caret right after the n-th `part` and leaves the focus where the table puts it.
+    func enter(after part: String, _ n: Int = 0, file: StaticString = #filePath, line: UInt = #line) {
+        select(NSMaxRange(range(part, n)))
+        XCTAssertNotNil(cellEditor, "the cell has the focus", file: file, line: line)
+    }
+
+    /// Types where the focus is, letter by letter.
+    func write(_ s: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        for c in s {
+            let view = try XCTUnwrap(window.firstResponder as? NSTextView, file: file, line: line)
+            grouped { view.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        }
+        settle()
+    }
+
+    func key(_ selector: Selector, _ modifiers: NSEvent.ModifierFlags = [], file: StaticString = #filePath, line: UInt = #line) throws {
+        let view = try XCTUnwrap(window.firstResponder as? NSTextView, file: file, line: line)
+        let old = tv.keyModifiers
+        tv.keyModifiers = { modifiers }
+        grouped { view.doCommand(by: selector) }
+        tv.keyModifiers = old
+        settle()
+    }
+
+    func undo() { doc.undoManager.undo(); settle() }
+    func redo() { doc.undoManager.redo(); settle() }
+
+    /// Of the whole text, `¦` is the caret, `‹` and `›` are the ends of a selection.
+    var marked: String {
+        let s = NSMutableString(string: tv.string), r = tv.selectedRange()
+        if r.length == 0 { s.insert("¦", at: r.location) } else { s.insert("›", at: NSMaxRange(r)); s.insert("‹", at: r.location) }
+        return s as String
+    }
+
+    func openMarked(_ marked: String, size: NSSize = NSSize(width: 600, height: 400)) throws {
+        let s = marked as NSString, start = s.rangeOfCharacter(from: CharacterSet(charactersIn: "¦‹")).location, end = s.range(of: "›").location
+        try open(marked.filter { !"¦‹›".contains($0) }, size: size)
+        select(start, end == NSNotFound ? 0 : end - start - 1)
+    }
+
+    func compose(_ s: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let view = try XCTUnwrap(window.firstResponder as? NSTextView, file: file, line: line)
+        grouped { view.setMarkedText(s, selectedRange: NSRange(location: s.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        settle()
+    }
+
+    /// The middle of a cell, in the coordinates of the text view.
+    func middle(_ i: Int) throws -> NSPoint {
+        let grid = try XCTUnwrap(grid), r = tv.convert(grid.rect(of: i), from: grid)
+        return NSPoint(x: r.midX, y: r.midY)
+    }
+
+    func click(_ p: NSPoint, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) throws {
+        window.events = [mouse(.leftMouseUp, p, clicks: clicks, flags: flags)]
+        let hit = try XCTUnwrap(window.contentView?.hitTest(window.contentView!.superview!.convert(tv.convert(p, to: nil), from: nil)))
+        hit.mouseDown(with: mouse(.leftMouseDown, p, clicks: clicks, flags: flags))
+        window.events = []
+        settle()
+    }
+}
+
+final class TableCellTests: TableTestCase {
+    // MARK: The grid
+
+    // FR-T2: a grid instead of the source, also with the cursor in it; one line for the text around.
+    func testTableIsAGrid() throws {
+        try open(Self.text)
+        let grid = try XCTUnwrap(grid)
+        XCTAssertEqual((grid.grid.rows, grid.grid.columns).0, 3)
+        XCTAssertEqual((0..<6).map(grid.shownText), ["a", "b", "c", "d", "e", "f"])
+        XCTAssertEqual(shownText, "one\n\n▢\nend\n")
+        XCTAssertGreaterThan(grid.frame.height, 3 * 15)
+        XCTAssertFalse(doc.isDirty)
+        enter(after: "| c")
+        XCTAssertTrue(self.grid === grid)
+        XCTAssertEqual(cellEditor?.string, "c")
+        XCTAssertEqual(grid.active?.cell, 2)
+        XCTAssertEqual(cellEditor.map { tv.convert($0.bounds, from: $0) }.map { grid.frame.contains($0) }, true)
+    }
+
+    // FR-T2: the look of the text in cells; the cell with the cursor shows its source.
+    func testLookOfCells() throws {
+        try open("| **h** | r |\n|:-:|--:|\n| **b** *i* ~~s~~ `c` [l](u) | x\\|y<br>z |\n\nend", caret: 75)
+        let grid = try XCTUnwrap(grid)
+        XCTAssertEqual((0..<4).map(grid.shownText), ["h", "r", "b i s c l", "x|y\nz"])
+        let cell = grid.attributedText(of: 2)
+        func at<T>(_ key: NSAttributedString.Key, _ i: Int, _: T.Type) -> T? { cell.attribute(key, at: i, effectiveRange: nil) as? T }
+        XCTAssertEqual(at(.font, 0, NSFont.self)?.fontDescriptor.symbolicTraits.contains(.bold), true)
+        XCTAssertEqual(at(.strikethroughStyle, 4, Int.self), 1)
+        XCTAssertNotNil(at(.backgroundColor, 6, NSColor.self))
+        XCTAssertEqual(at(.foregroundColor, 8, NSColor.self), .linkColor)
+        XCTAssertEqual(at(.paragraphStyle, 0, NSParagraphStyle.self)?.alignment, .center)
+        XCTAssertEqual((grid.attributedText(of: 3).attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment, .right)
+        XCTAssertGreaterThan(grid.rect(of: 3).height, grid.rect(of: 1).height * 1.5, "two lines")
+        enter(after: "**b**")
+        XCTAssertEqual(cellEditor?.string, "**b** *i* ~~s~~ `c` [l](u)")
+        enter(after: "x\\|y")
+        XCTAssertEqual(cellEditor?.string, "x\\|y<br>z")
+    }
+
+    // FR-T9, AC-T7, 52: no cell is hidden; a missing one is shown empty.
+    func testTablesThatAreNotGrids() throws {
+        try open("\n| a | b |\n|---|---|\n| c | d | extra |\n")
+        XCTAssertNil(grid)
+        XCTAssertTrue(shownText.contains("extra"))
+        try open("\n| a | b |\n|---|---|\n| c |\n")
+        XCTAssertEqual(try XCTUnwrap(grid).grid.cells.count, 4)
+        XCTAssertEqual(tv.string, "\n| a | b |\n|---|---|\n| c |\n")
+        func big(_ rows: Int) -> String { "\n| a | b |\n|---|---|\n" + String(repeating: "| c | d |\n", count: rows - 1) }
+        try open(big(1000))
+        XCTAssertEqual(try XCTUnwrap(grid).grid.cells.count, 2000)
+        XCTAssertLessThan(try XCTUnwrap(grid).frame.height, 4_001, "only the part around the screen has a view")
+        try open(big(1001))
+        XCTAssertNil(grid)
+    }
+
+    // A column is not narrower than its longest word while the grid fits; the text wraps and the rows grow.
+    func testWidths() throws {
+        let long = String(repeating: "word ", count: 60)
+        try open("\n| short | text |\n|---|---|\n| indivisible | \(long)|\n\nend", size: NSSize(width: 600, height: 900))
+        let grid = try XCTUnwrap(grid), font = try XCTUnwrap(tv.font)
+        XCTAssertLessThanOrEqual(grid.frame.maxX, tv.bounds.maxX)
+        XCTAssertGreaterThanOrEqual(grid.textRect(of: 2).width, ("indivisible" as NSString).size(withAttributes: [.font: font]).width)
+        XCTAssertGreaterThan(grid.rect(of: 3).height, 3 * grid.rect(of: 1).height)
+        let below = y(ofLine: 5)
+        XCTAssertGreaterThanOrEqual(below + 1, tv.convert(NSPoint(x: 0, y: grid.bounds.maxY), from: grid).y - tv.visibleRect.minY)
+        window.setContentSize(NSSize(width: 300, height: 900))
+        settle()
+        XCTAssertLessThanOrEqual(try XCTUnwrap(self.grid).frame.maxX, tv.bounds.maxX)
+        XCTAssertGreaterThan(y(ofLine: 5), below)
+    }
+
+    // 56, FR-W23: one number, of the first line, at the top edge; the next line has the right one.
+    func testLineNumbers() throws {
+        try open(Self.text)
+        let grid = try XCTUnwrap(grid), lines = editor.ruler.visibleLines()
+        XCTAssertEqual(lines.map(\.line), [0, 1, 2, 6, 7])
+        let row = try XCTUnwrap(lines.first { $0.line == 2 }).row, top = editor.ruler.convert(NSPoint(x: 0, y: grid.bounds.minY), from: grid).y
+        XCTAssertEqual(row.minY, top, accuracy: 2)
+        XCTAssertLessThan(row.height, grid.frame.height / 2)
+        XCTAssertEqual(row.height, grid.headerHeight, accuracy: 0.5)
+    }
+
+    // MARK: Typing
+
+    // FR-T3, FR-T4, AC-T2: the text is in the document at once, only in this cell.
+    func testTypingChangesOneCell() throws {
+        try open("one\n\n|  a |b   |\n|---|:--|\n| c|   d |\n", caret: 1)
+        try click(middle(2))
+        XCTAssertNotNil(cellEditor)
+        XCTAssertEqual(tv.selectedRange().location, NSMaxRange(range("| c")), "\(marked)")
+        try write("a|b")
+        XCTAssertEqual(tv.string, "one\n\n|  a |b   |\n|---|:--|\n| ca\\|b|   d |\n")
+        XCTAssertEqual(cellEditor?.string, "ca\\|b")
+        XCTAssertTrue(doc.isDirty)
+        try write("\\")
+        XCTAssertEqual(tv.string, "one\n\n|  a |b   |\n|---|:--|\n| ca\\|b\\ |   d |\n")
+        XCTAssertNotNil(grid)
+        while doc.undoManager.canUndo { undo() }
+        XCTAssertEqual(tv.string, "one\n\n|  a |b   |\n|---|:--|\n| c|   d |\n")
+        XCTAssertNotNil(cellEditor)
+    }
+
+    /// Two characters of `\|` are one for the arrows and for deleting.
+    func testEscapedBarIsOneCharacter() throws {
+        try openMarked("| a | b |\n|---|---|\n| x\\|y¦ | d |")
+        try key(#selector(NSResponder.moveLeft(_:)))
+        try key(#selector(NSResponder.moveLeft(_:)))
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| x¦\\|y | d |")
+        try key(#selector(NSResponder.moveRight(_:)))
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| x\\|¦y | d |")
+        try key(#selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| x¦y | d |")
+        undo()
+        XCTAssertEqual(tv.string, "| a | b |\n|---|---|\n| x\\|y | d |")
+        try openMarked("| a | b |\n|---|---|\n| x¦\\|y | d |")
+        try key(#selector(NSResponder.deleteForward(_:)))
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| x¦y | d |")
+        // What is left of a word is not joined with the next cell.
+        try key(#selector(NSResponder.deleteBackward(_:)))
+        try key(#selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| ¦y | d |")
+        try key(#selector(NSResponder.deleteWordForward(_:)))
+        XCTAssertEqual(tv.string, "| a | b |\n|---|---|\n|  | d |")
+        try write("z")
+        XCTAssertEqual(tv.string, "| a | b |\n|---|---|\n| z | d |")
+    }
+
+    // 64: letters one after another are one step of Undo.
+    func testLettersAreOneStepOfUndo() throws {
+        try open(Self.text)
+        doc.undoManager.groupsByEvent = true
+        enter(after: "| c")
+        for c in ["x", "y", "z"] {
+            try XCTUnwrap(cellEditor).insertText(c, replacementRange: NSRange(location: NSNotFound, length: 0))
+            settle()
+        }
+        XCTAssertTrue(tv.string.contains("| cxyz | d |"))
+        undo()
+        XCTAssertEqual(tv.string, Self.text)
+        XCTAssertEqual(marked, Self.text.replacingOccurrences(of: "| c ", with: "| c¦ "))
+    }
+
+    // 39, FR-W20: the caret comes back to the cell also from somewhere else.
+    func testUndoFromTheTextComesBackToTheCell() throws {
+        try open(Self.text)
+        enter(after: "| c")
+        try write("1")
+        select(tv.text.length)
+        XCTAssertTrue(window.firstResponder === tv)
+        try write("2")
+        let typed = tv.string
+        undo()
+        undo()
+        XCTAssertEqual(tv.string, Self.text)
+        XCTAssertEqual(tv.selectedRange().location, NSMaxRange(range("| c")))
+        XCTAssertNotNil(cellEditor)
+        redo()
+        redo()
+        XCTAssertEqual(tv.string, typed)
+    }
+
+    // 38, FR-T9: only the first letter puts the missing cells into the file, and the next ones go on in the same cell.
+    func testMissingCell() throws {
+        for slow in [false, true] {
+            try open("| a | b | c |\n|---|---|---|\n| 1 |\n\nend", caret: 40)
+            if slow { run("test-slow:200") }
+            try click(middle(5))
+            XCTAssertEqual(tv.string, "| a | b | c |\n|---|---|---|\n| 1 |\n\nend")
+            XCTAssertEqual(grid?.active?.cell, 5)
+            try write("xy")
+            XCTAssertEqual(tv.string, "| a | b | c |\n|---|---|---|\n| 1 |  | xy |\n\nend", "slow: \(slow)")
+            XCTAssertEqual(grid?.active?.cell, 5)
+            try key(#selector(NSResponder.insertBacktab(_:)))
+            try write("m")
+            XCTAssertEqual(tv.string, "| a | b | c |\n|---|---|---|\n| 1 | m | xy |\n\nend")
+            if slow { run("test-slow:0") }
+        }
+    }
+
+    // A pasted text is one line of the cell, whatever breaks it has.
+    func testPaste() throws {
+        for lineBreak in ["\n", "\r", "\r\n"] {
+            try openMarked("| a | b |\n|---|---|\n| c¦ | d |")
+            tv.pasteboard = NSPasteboard.withUniqueName()
+            tv.pasteboard.setString("1\(lineBreak)2|3", forType: .string)
+            grouped { NSApp.sendAction(#selector(NSText.paste(_:)), to: window.firstResponder, from: nil) }
+            settle()
+            XCTAssertEqual(marked, "| a | b |\n|---|---|\n| c1 2\\|3¦ | d |")
+            undo()
+            XCTAssertEqual(marked, "| a | b |\n|---|---|\n| c¦ | d |")
+        }
+    }
+
+    // Copy, cut and "Select All" are those of the cell.
+    func testClipboard() throws {
+        try openMarked("| a | b |\n|---|---|\n| word¦ | d |\n\nend")
+        tv.pasteboard = NSPasteboard.withUniqueName()
+        let cell = try XCTUnwrap(cellEditor)
+        cell.selectAll(nil)
+        settle()
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| ‹word› | d |\n\nend")
+        cell.copy(nil)
+        XCTAssertEqual(tv.pasteboard.string(forType: .string), "word")
+        grouped { cell.cut(nil) }
+        settle()
+        XCTAssertEqual(tv.string, "| a | b |\n|---|---|\n|  | d |\n\nend")
+        XCTAssertNotNil(cellEditor)
+        grouped { cell.paste(nil) }
+        settle()
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| word¦ | d |\n\nend")
+    }
+
+    // 46, FR-T5: the buttons of a look work in a cell; a bar in code and in an address is written with a backslash.
+    func testMarksInACell() throws {
+        for (command, after) in [("bold", "**‹word›**"), ("italic", "*‹word›*"), ("strikethrough", "~~‹word›~~"), ("code", "`‹word›`")] {
+            try openMarked("| a | b |\n|---|---|\n| ‹word› | d |")
+            run(command)
+            XCTAssertEqual(marked, "| a | b |\n|---|---|\n| \(after) | d |")
+            XCTAssertNotNil(cellEditor, command)
+            try key(#selector(NSResponder.moveRight(_:)))
+            try write("|")
+            XCTAssertEqual(try XCTUnwrap(grid).grid.cells.count, 4)
+            XCTAssertTrue(tv.string.contains("word\\|"), tv.string)
+        }
+        try openMarked("| a | b |\n|---|---|\n| ‹word› | d |")
+        run("link")
+        run("test-form:word\nhttp://a.example/?x|y")
+        run("test-form-press:0")
+        XCTAssertEqual(tv.string, "| a | b |\n|---|---|\n| [word](http://a.example/?x\\|y) | d |")
+        XCTAssertEqual(grid?.grid.cells.count, 4)
+    }
+
+    // 61, 62: the bars at the edges without which the line would be no row.
+    func testBarsAtTheEdges() throws {
+        try openMarked("a | b\n--- | ---\n1¦ | 2")
+        try write("5")
+        XCTAssertEqual(tv.string, "a | b\n--- | ---\n15 | 2", "62")
+        for (typed, line) in [("-", "| - | 2"), ("#", "| # | 2"), (">", "| > | 2"), ("1.", "| 1. | 2")] {
+            try openMarked("a | b\n--- | ---\n‹1› | 2")
+            try write(typed)
+            XCTAssertEqual(tv.string, "a | b\n--- | ---\n" + line)
+            XCTAssertEqual(grid?.grid.cells.count, 4, typed)
+            XCTAssertNotNil(cellEditor)
+            while doc.undoManager.canUndo { undo() }
+            XCTAssertEqual(tv.string, "a | b\n--- | ---\n1 | 2")
+        }
+        // The only cell of a short row: without the second bar the line would be no row.
+        for row in ["| 1¦", "1¦"] {
+            try openMarked("a | b\n--- | ---\n" + row)
+            try key(#selector(NSResponder.deleteBackward(_:)))
+            XCTAssertEqual(tv.string, "a | b\n--- | ---\n|  |")
+            try until { $0["formatted"] as? Bool == true }
+            XCTAssertEqual(grid?.grid.cells.count, 4)
+            try key(#selector(NSResponder.insertTab(_:)))
+            try write("x")
+            XCTAssertEqual(tv.string, "a | b\n--- | ---\n|  | x |")
+        }
+        try openMarked("a | b¦\n--- | ---\n1 | 2")
+        try key(#selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(tv.string, "a |  |\n--- | ---\n1 | 2")
+        XCTAssertEqual(grid?.grid.cells.count, 4)
+        undo()
+        XCTAssertEqual(tv.string, "a | b\n--- | ---\n1 | 2")
+    }
+
+    // 37: any edits in any cell keep the table and the other cells, and Undo brings the text back.
+    func testRandomEdits() throws {
+        let tables = ["| a | b |\n|---|---|\n| c\\|x | d\\\\ |\n| e | f |", "a | b\n--- | ---\nc\\|x | d\\\\\ne | f", "| a | b\n|---|---\n| c | d\n| e",
+                      "a | b |\n---|---|\nc | d |\n1 | f |", "| a |\n|---|\n| c |\n| e |"]
+        let seed = UInt64(ProcessInfo.processInfo.environment["ZNOTES_SEED"] ?? "") ?? UInt64.random(in: 0..<10_000)
+        var random = Seeded(state: seed)
+        for table in tables {
+            let text = "one\n\n\(table)\n\nend"
+            try open(text)
+            let cells = try XCTUnwrap(grid).grid.cells.count, columns = try XCTUnwrap(grid).grid.columns
+            for step in 0..<25 {
+                let i = Int.random(in: 0..<cells, using: &random)
+                try decorations.enter(i, of: XCTUnwrap(grid, "seed \(seed), step \(step): \(tv.string)"))
+                let view = try XCTUnwrap(cellEditor), before = sources(), length = view.string.utf16.count
+                view.setSelectedRange(NSRange(location: Int.random(in: 0...length, using: &random), length: 0))
+                switch Int.random(in: 0..<6, using: &random) {
+                case 0: grouped { view.deleteBackward(nil) }
+                case 1: grouped { view.deleteForward(nil) }
+                case 2: grouped { view.deleteWordBackward(nil) }
+                case 3:
+                    view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+                    grouped { view.insertText("日|本", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                default:
+                    let s = ["|", "\\", "x", "a|b\\", "1\r\n2", "- ", " ", "**", "`"].randomElement(using: &random)!
+                    grouped { view.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                }
+                settle()
+                let what = "seed \(seed), step \(step), cell \(i): \(tv.string)", after = sources()
+                XCTAssertEqual(after.count, cells, what)
+                XCTAssertEqual(try XCTUnwrap(grid, what).grid.columns, columns, what)
+                for k in 0..<cells where k != i { XCTAssertEqual(after[k], before[k], what) }
+                try until { $0["formatted"] as? Bool == true }
+                XCTAssertEqual(sources(), after, "the plugin sees the same: " + what)
+            }
+            while doc.undoManager.canUndo { doc.undoManager.undo() }
+            settle()
+            XCTAssertEqual(tv.string, text, "seed \(seed)")
+        }
+    }
+
+    private func sources() -> [String] {
+        guard let table = tv.text.length > 5 ? decorations.shownTable(at: NSRange(location: 5, length: 0)) : nil else { return [] }
+        return table.grid.cells.map { tv.text.substring(with: NSRange(location: table.range.location + $0.range.location, length: $0.range.length)) }
+    }
+
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    // 42: the parser is slow, and nothing flickers or loses the focus.
+    func testSlowParserDoesNotTakeTheGrid() throws {
+        try open(Self.text)
+        enter(after: "| c")
+        run("test-slow:200")
+        let grid = try XCTUnwrap(grid), cell = try XCTUnwrap(cellEditor)
+        for c in ["x", "|", "y"] {
+            grouped { cell.insertText(c, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            window.displayIfNeeded()
+            XCTAssertTrue(self.grid === grid)
+            XCTAssertTrue(cellEditor === cell)
+            XCTAssertTrue(cell.superview === grid)
+        }
+        XCTAssertEqual(cell.string, "cx\\|y")
+        try until { $0["formatted"] as? Bool == true }
+        XCTAssertTrue(self.grid === grid)
+        XCTAssertTrue(cellEditor === cell)
+        run("test-slow:0")
+    }
+
+    // 43: edits above move the table; the cell, its view and the focus stay.
+    func testEditsAboveKeepTheCell() throws {
+        try open(Self.text)
+        enter(after: "| d")
+        let grid = try XCTUnwrap(grid), cell = try XCTUnwrap(cellEditor)
+        for edit in [TextEdit(NSRange(location: 3, length: 0), "\n\n| x |\n|---|\n| y |\n"), TextEdit(NSRange(location: 3, length: 0), "\n\n![](a.png)"), TextEdit(NSRange(location: 0, length: 3), "")] {
+            grouped { doc.pluginApply([(edit.range, edit.replacement)], undoName: "x") }
+            settle()
+            XCTAssertTrue(cellEditor === cell)
+            XCTAssertTrue(cell.superview === grid)
+            XCTAssertEqual(grid.active?.cell, 3)
+            XCTAssertEqual(tv.selectedRange().location, NSMaxRange(range("| c | d")))
+            doc.undoManager.undo()
+            settle()
+            XCTAssertEqual(tv.string, Self.text)
+            enter(after: "| d")
+            XCTAssertTrue(cell.superview === grid)
+        }
+    }
+
+    // MARK: Input methods
+
+    // 40: nothing unfinished in the document, and a new layer does not interrupt the input.
+    func testCompositionIsNotInTheDocument() throws {
+        try open(Self.text)
+        enter(after: "| c")
+        try compose("に")
+        try compose("にほ")
+        XCTAssertEqual(tv.string, Self.text)
+        XCTAssertEqual(cellEditor?.string, "cにほ")
+        run("test-slow:0")
+        runtime.documentOpened(doc)
+        settle()
+        XCTAssertEqual(cellEditor?.hasMarkedText(), true)
+        let table = try XCTUnwrap(decorations.shownTable(at: tv.selectedRange()))
+        var d = Decoration(id: 9, .style, range("one"))
+        d.styleFlags = 1
+        set([d])
+        XCTAssertEqual(cellEditor?.hasMarkedText(), true)
+        XCTAssertEqual(decorations.shownTable(at: tv.selectedRange())?.id, table.id)
+        try write("日")
+        XCTAssertEqual(tv.string, Self.text.replacingOccurrences(of: "| c ", with: "| c日 "))
+        XCTAssertEqual(cellEditor?.hasMarkedText(), false)
+        undo()
+        XCTAssertEqual(tv.string, Self.text)
+    }
+
+    // 41: whatever comes next, the letters are in the document.
+    func testCompositionIsFinishedBeforeAnythingElse() throws {
+        let done = Self.text.replacingOccurrences(of: "| c ", with: "| cにほ ")
+        let next: [(String, () throws -> Void)] = [
+            ("a click into the text", { [self] in try click(point(1)) }),
+            ("another cell", { [self] in try click(middle(3)) }),
+            ("Tab", { [self] in grouped { tv.doCommand(by: #selector(NSResponder.insertTab(_:))) } }),
+            ("another place", { [self] in editor.goTo(line: 1) }),
+            ("the focus", { [self] in window.makeFirstResponder(nil) }),
+            ("another tab", { [self] in editor.willHide() }),
+            ("the mode", { [self] in run("mode-source") }),
+            ("the plugin", { [self] in runtime.disable(id) }),
+        ]
+        for (name, action) in next {
+            if runtime.instances[id] == nil { try runtime.enable(id) }
+            try open(Self.text)
+            enter(after: "| c")
+            try compose("にほ")
+            XCTAssertEqual(tv.string, Self.text)
+            doc.undoManager.beginUndoGrouping()
+            try action()
+            doc.undoManager.endUndoGrouping()
+            settle()
+            XCTAssertEqual(tv.string, done, name)
+            XCTAssertFalse(tv.isComposing, name)
+        }
+    }
+
+    /// The places of an edit from elsewhere are those of the text without the unfinished letters.
+    func testEditFromElsewhereDuringComposition() throws {
+        try open(Self.text)
+        enter(after: "| c")
+        try compose("にほ")
+        let end = range("end")
+        grouped { doc.pluginApply([(end, "fin")], undoName: "x") }
+        settle()
+        XCTAssertEqual(tv.string, Self.text.replacingOccurrences(of: "| c ", with: "| cにほ ").replacingOccurrences(of: "end", with: "fin"))
+    }
+
+    // MARK: Focus
+
+    // 44: a search keeps the focus; after it the text has it.
+    func testFocusOfASearch() throws {
+        try open(Self.text)
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        editor.scrollView.addSubview(field)
+        window.makeFirstResponder(field)
+        settle()
+        let search = window.firstResponder
+        XCTAssertFalse(search === tv)
+        tv.selectMatch(range("d", 1)) // "end" has the first after the table
+        select(range("| c").location + 3)
+        XCTAssertTrue(window.firstResponder === search, "the cell does not take the focus")
+        tv.selectMatch(NSRange(location: range("| d").location + 2, length: 1))
+        settle()
+        XCTAssertNil(grid, "the match is shown in the source")
+        XCTAssertTrue(window.firstResponder === search)
+        window.makeFirstResponder(tv)
+        settle()
+        XCTAssertTrue(window.firstResponder === tv)
+        select(range("| c").location + 3)
+        XCTAssertNotNil(cellEditor)
+        window.makeFirstResponder(field)
+        settle()
+        XCTAssertNil(cellEditor)
+        window.makeFirstResponder(tv)
+        settle()
+        XCTAssertNotNil(cellEditor, "back to the cell")
+    }
+}
+
+/// Keys, commands, selections.
+final class TableCommandTests: TableTestCase {
+    // MARK: Keys
+
+    private let down = #selector(NSResponder.moveDown(_:)), up = #selector(NSResponder.moveUp(_:))
+    private let left = #selector(NSResponder.moveLeft(_:)), right = #selector(NSResponder.moveRight(_:))
+    private let tab = #selector(NSResponder.insertTab(_:)), backtab = #selector(NSResponder.insertBacktab(_:))
+    private let enter = #selector(NSResponder.insertNewline(_:)), escape = #selector(NSResponder.cancelOperation(_:))
+
+    /// Presses the keys one by one and tells the cell after each, "-" outside of the table.
+    private func path(_ keys: [Selector]) throws -> String {
+        try keys.map { try key($0); return tv.tableCell.map { "\($0.index)" } ?? "-" }.joined(separator: " ")
+    }
+
+    // 45, AC-T8, FR-T6: all with the keyboard.
+    func testKeys() throws {
+        try open(Self.text, caret: 4)
+        XCTAssertEqual(try path([down, right, right, right, right, down, up, up, up]), "0 0 1 1 2 4 2 0 -")
+        XCTAssertEqual(tv.selectedRange().location, 4)
+        XCTAssertEqual(try path([right, tab, tab, tab, tab, tab]), "0 1 2 3 4 5")
+        XCTAssertEqual(try path([backtab, enter]), "4 -")
+        XCTAssertEqual(tv.selectedRange().location, NSMaxRange(range("| f |")) + 1)
+        XCTAssertEqual(try path([left, left, left, up]), "5 5 4 2")
+        XCTAssertEqual(try path([enter, escape]), "4 -")
+        XCTAssertEqual(try path([up, escape]), "4 -")
+        XCTAssertEqual(tv.string, Self.text)
+        XCTAssertFalse(doc.isDirty)
+        for selector in [#selector(NSResponder.moveToBeginningOfDocument(_:)), #selector(NSResponder.moveToEndOfDocument(_:))] {
+            enter(after: "| c")
+            XCTAssertEqual(try path([selector]), "-")
+        }
+    }
+
+    // 45: ↑ and ↓ go by the lines of the cell first.
+    func testArrowsInALongCell() throws {
+        let long = String(repeating: "word ", count: 40) + "last"
+        try open("one\n\n| a | b |\n|---|---|\n| c | \(long) |\n| e | f |\n", caret: 0)
+        enter(after: "last")
+        let cell = try XCTUnwrap(cellEditor), lines = Int((cell.frame.height / cell.caretRect(at: cell.place.location).height).rounded())
+        XCTAssertGreaterThan(lines, 3)
+        for _ in 1..<lines { try key(up); XCTAssertEqual(tv.tableCell?.index, 3) }
+        XCTAssertEqual(try path([up, down]), "1 3")
+        for _ in 1..<lines { try key(down); XCTAssertEqual(tv.tableCell?.index, 3) }
+        XCTAssertEqual(try path([down]), "5")
+    }
+
+    // AC-T3: Tab in the last cell adds a row of the same style, with the breaks of the file.
+    func testTabAddsARow() throws {
+        try open(Self.text)
+        enter(after: "| f")
+        try key(tab)
+        XCTAssertEqual(tv.tableCell?.index, 6)
+        try write("z")
+        XCTAssertEqual(tv.string, Self.text.replacingOccurrences(of: "| f |", with: "| f |\n| z |  |"))
+        while doc.undoManager.canUndo { undo() }
+        XCTAssertEqual(tv.string, Self.text)
+        try open("a | b\r\n--- | ---\r\nc | d")
+        enter(after: "| d")
+        try key(tab)
+        XCTAssertNotNil(cellEditor)
+        try write("z")
+        XCTAssertTrue(tv.string.hasPrefix("a | b\r\n--- | ---\r\nc | d\r\n"), tv.string)
+        XCTAssertFalse(tv.string.replacingOccurrences(of: "\r\n", with: "").contains("\n"))
+        XCTAssertEqual(grid?.grid.cells.count, 6)
+    }
+
+    // FR-T5: ⇧Enter, a line break inside of a cell.
+    func testShiftEnter() throws {
+        try open(Self.text)
+        enter(after: "| c")
+        try key(enter, .shift)
+        try write("x")
+        XCTAssertTrue(tv.string.contains("| c<br>x | d |"))
+        select(0)
+        XCTAssertEqual(grid?.shownText(of: 2), "c\nx")
+    }
+
+    // 47, FR-T6: at the end of the file the way out adds an empty line, and the first word under a table is a paragraph.
+    func testWayOutAtTheEndOfTheFile() throws {
+        for (name, selector) in [("Enter", enter), ("Esc", escape), ("↓", down), ("→", right)] {
+            try open("one\n\n" + Self.table)
+            enter(after: "| f")
+            try key(selector)
+            XCTAssertEqual(tv.string, "one\n\n" + Self.table + "\n", name)
+            XCTAssertTrue(window.firstResponder === tv)
+            try write("word")
+            XCTAssertEqual(marked, "one\n\n" + Self.table + "\n\nword¦", name)
+            XCTAssertEqual(grid?.grid.rows, 3)
+        }
+    }
+
+    func testTextRightUnderATable() throws {
+        try open(Self.table + "\n\nend")
+        select(NSMaxRange(range("| f |")) + 1)
+        XCTAssertEqual(tv.string, Self.table + "\n\nend", "nothing without typing")
+        try write("w")
+        XCTAssertEqual(marked, Self.table + "\n\nw¦\n\nend")
+        undo()
+        XCTAssertEqual(tv.string, Self.table + "\n\nend", "one step")
+        XCTAssertEqual(grid?.grid.rows, 3)
+        try compose("に")
+        try write("日")
+        XCTAssertEqual(tv.string, Self.table + "\n\n日\n\nend", "an input method")
+        XCTAssertEqual(grid?.grid.rows, 3)
+        // Where text follows a blank line the parser ends the table anyway.
+        try open(Self.table + "\n\n\nend")
+        select(NSMaxRange(range("| f |")) + 1)
+        try write("w")
+        XCTAssertEqual(tv.string, Self.table + "\n\nw\n\nend")
+    }
+
+    // The order of the keys: an input method, the list of words, the cell.
+    @MainActor func testListOfWordsTakesItsKeysFirst() throws {
+        try open("word work\n\n| wo | b |\n|---|---|\n| c | d |\n")
+        window.orderFront(nil)
+        enter(after: "| wo")
+        let cell = try XCTUnwrap(cellEditor), completion = CompletionController.shared
+        cell.complete(nil)
+        XCTAssertTrue(completion.isOpen(for: tv))
+        try key(enter)
+        XCTAssertFalse(completion.isOpen(for: tv))
+        XCTAssertEqual(marked, "word work\n\n| work¦ | b |\n|---|---|\n| c | d |\n", "the word is put in, and Enter does not go down")
+        XCTAssertNotNil(cellEditor)
+        try key(enter)
+        XCTAssertEqual(tv.tableCell?.index, 2)
+        enter(after: "| work")
+        try key(#selector(NSResponder.deleteBackward(_:)))
+        try XCTUnwrap(cellEditor).complete(nil)
+        XCTAssertTrue(completion.isOpen(for: tv))
+        try key(escape)
+        XCTAssertFalse(completion.isOpen(for: tv))
+        XCTAssertEqual(tv.tableCell?.index, 0, "Esc closes the list only")
+        // The unfinished text of an input method has its own Enter.
+        try compose("にほ")
+        grouped { cell.doCommand(by: enter) }
+        settle()
+        XCTAssertEqual(tv.tableCell?.index ?? cellEditor.map { _ in 0 }, 0)
+    }
+
+    // MARK: Commands
+
+    private func menuItems(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { $0.submenu.map(menuItems) ?? [$0] } }
+
+    // 48: every item of the Edit menu, with a selection and without, with the focus in the cell and in a search field.
+    @MainActor func testEditMenuDoesNotTouchTheTextAround() throws {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20)), text = Self.text
+        let refused: Set<String> = ["moveLineUp:", "moveLineDown:", "indentLines:", "outdentLines:", "formatJSON:", "compactJSON:", "validateJSON:", "fixTextEncoding:"]
+        let needSelection: Set<String> = ["duplicateLine:", "makeUpperCase:", "makeLowerCase:", "makeTitleCase:", "invertCase:", "transformText:"]
+        try open(text)
+        for selected in [false, true] {
+            for inField in [false, true] {
+                for item in menuItems(MenuBuilder.editMenu()) {
+                    guard let action = item.action, tv.responds(to: action) else { continue }
+                    let name = NSStringFromSelector(action), what = "\(name), selected: \(selected), in a field: \(inField)"
+                    if ["undo:", "redo:", "toggleAutoCompletion:", "toggleHTMLTagClosing:"].contains(name) || name.hasPrefix("toggle") { continue }
+                    try open(text)
+                    tv.pasteboard = NSPasteboard.withUniqueName()
+                    tv.pasteboard.setString("p", forType: .string)
+                    enter(after: "| c")
+                    if selected { select(range("| c").location + 2, 1) }
+                    if inField {
+                        editor.scrollView.addSubview(field)
+                        window.makeFirstResponder(field)
+                    }
+                    let allowed = tv.validateMenuItem(item)
+                    if refused.contains(name) || needSelection.contains(name) && !selected { XCTAssertFalse(allowed, what) }
+                    if needSelection.contains(name), selected { XCTAssertTrue(allowed, what) }
+                    grouped { _ = tv.perform(action, with: item) }
+                    settle()
+                    try await0()
+                    if refused.contains(name) || !allowed { XCTAssertEqual(tv.string, text, what) }
+                    // Outside of the cell nothing has changed.
+                    XCTAssertTrue(tv.string.hasPrefix("one\n\n| a | b |\n|---|---|\n|"), "\(what): \(tv.string)")
+                    XCTAssertTrue(tv.string.hasSuffix("| d |\n| e | f |\n\nend\n") || name == "deleteLine:" && tv.string.hasSuffix("|\n| e | f |\n\nend\n"), "\(what): \(tv.string)")
+                    XCTAssertNotNil(grid, what)
+                    CompletionController.shared.close()
+                }
+            }
+        }
+    }
+
+    /// The commands that work in the background are done.
+    private func await0() throws {
+        for _ in 0..<5 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+        settle()
+    }
+
+    @MainActor func testCommandsWithASelection() throws {
+        for (action, after) in [(#selector(ZTextView.duplicateLine(_:)), "x\\|y‹x\\|y›"), (#selector(ZTextView.makeUpperCase(_:)), "‹X\\|Y›")] {
+            try openMarked("| a | b |\n|---|---|\n| ‹x\\|y› | d |")
+            grouped { NSApp.sendAction(action, to: nil, from: nil); _ = window.firstResponder?.tryToPerform(action, with: nil) }
+            settle()
+            XCTAssertEqual(marked, "| a | b |\n|---|---|\n| \(after) | d |")
+            undo()
+            XCTAssertEqual(marked, "| a | b |\n|---|---|\n| ‹x\\|y› | d |")
+        }
+        // The result of a transformation gets its backslashes.
+        try openMarked("| a | b |\n|---|---|\n| ‹eHx5› | d |")
+        let done = expectation(description: "transformed")
+        let task = tv.transformSelection(.decodeBase64, runner: .shared(for: doc))
+        Task { await task.value; done.fulfill() }
+        doc.undoManager.groupsByEvent = true
+        wait(for: [done], timeout: 5)
+        settle()
+        XCTAssertEqual(marked, "| a | b |\n|---|---|\n| ‹x\\|y› | d |")
+    }
+
+    // 49, 50, AC-T4: each action is one step, from the cell with the cursor.
+    func testRowsAndColumns() throws {
+        let table = "| a | b |\n|---|---|\n| c | d |"
+        for (command, after) in [
+            ("table-row-above", "| a | b |\n|---|---|\n|  |  |\n| c | d |"), ("table-row-below", "| a | b |\n|---|---|\n| c | d |\n|  |  |"),
+            ("table-column-left", "|  | a | b |\n| --- |---|---|\n|  | c | d |"), ("table-column-right", "| a |  | b |\n|---| --- |---|\n| c |  | d |"),
+            ("table-delete-row", "| a | b |\n|---|---|"), ("table-delete-column", "| b |\n|---|\n| d |"), ("table-align-center", "| a | b |\n|:-:|---|\n| c | d |"),
+        ] {
+            try open("one\n\n\(table)\n\nend")
+            enter(after: "| c")
+            run(command)
+            XCTAssertEqual(tv.string, "one\n\n\(after)\n\nend", command)
+            XCTAssertNotNil(cellEditor, command)
+            XCTAssertNotNil(grid, command)
+            undo()
+            XCTAssertEqual(tv.string, "one\n\n\(table)\n\nend", command)
+            XCTAssertFalse(doc.undoManager.canUndo, "\(command): one step")
+        }
+        try open("one\n\n\(table)\n\nend")
+        enter(after: "| a")
+        for command in ["table-delete-row", "table-row-above"] {
+            run(command)
+            XCTAssertEqual(tv.string, "one\n\n\(table)\n\nend", "50, \(command)")
+        }
+        XCTAssertFalse(tv.validateMenuItem(NSMenuItem(title: "", action: #selector(ZTextView.deleteLine(_:)), keyEquivalent: "")))
+        run("table-delete-column")
+        run("table-delete-column")
+        XCTAssertFalse(tv.string.contains("|"), "50: \(tv.string)")
+        try open("one\n\n\(table)\n\nend")
+        enter(after: "| d")
+        XCTAssertTrue(try XCTUnwrap(window.firstResponder).tryToPerform(#selector(ZTextView.deleteLine(_:)), with: nil))
+        settle()
+        XCTAssertEqual(tv.string, "one\n\n| a | b |\n|---|---|\n\nend", "⇧⌘K")
+    }
+
+    // MARK: The source
+
+    // 51, FR-T2, FR-T10: the source of this table only, until the cursor leaves it.
+    func testShowSource() throws {
+        try open(Self.text + "\n" + Self.table.uppercased())
+        enter(after: "| c")
+        run("table-source")
+        XCTAssertTrue(shownText.contains("|---|---|\n| c | d |"), shownText)
+        XCTAssertEqual(tv.subviews.compactMap { $0 as? TableGridView }.filter { !$0.isHidden }.count, 1)
+        XCTAssertTrue(window.firstResponder === tv)
+        select(0)
+        XCTAssertFalse(shownText.contains("| c |"))
+    }
+
+    // AC-T6: a table corrected by hand becomes a grid when the cursor leaves.
+    func testCorrectedTable() throws {
+        try open("one\n\n| a | b |\n|---|\n| c | d |\n\nend")
+        XCTAssertNil(grid)
+        select(NSMaxRange(range("|---|")))
+        try write("---|")
+        XCTAssertNil(grid, "the cursor is still in it")
+        select(0)
+        XCTAssertNotNil(grid)
+    }
+
+    // 53: a match, a block and several cursors show the source.
+    func testMatchAndBlockShowTheSource() throws {
+        try open(Self.text)
+        tv.selectMatch(NSRange(location: range("| d").location + 2, length: 1))
+        settle()
+        XCTAssertNil(grid)
+        XCTAssertTrue(shownText.contains("| c | d |"))
+        select(0)
+        XCTAssertNotNil(grid)
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 0, headLine: 4, headColumn: 2))
+        settle()
+        XCTAssertNil(grid)
+        select(0)
+        XCTAssertNotNil(grid)
+        tv.addCaret(at: range("| c").location + 2)
+        settle()
+        XCTAssertNil(grid)
+        select(0)
+        try click(middle(2), flags: .command)
+        XCTAssertNil(grid, "⌘-click")
+        XCTAssertTrue(window.firstResponder === tv)
+        select(0)
+        XCTAssertNotNil(grid)
+        try click(middle(2), flags: .option)
+        XCTAssertNil(grid, "⌥-click")
+        select(0)
+        XCTAssertNotNil(grid)
+    }
+
+    // 55, FR-W22: a selection from the text takes the table whole.
+    func testSelectionTakesTheTable() throws {
+        try open(Self.text, caret: 0)
+        let cell = try middle(3)
+        drag([point(1), NSPoint(x: 30, y: cell.y - 20), cell])
+        let selection = tv.selectedRange(), table = range(Self.table)
+        XCTAssertEqual(NSMaxRange(selection), NSMaxRange(table), marked)
+        XCTAssertEqual(try XCTUnwrap(grid).isTaken, true)
+        XCTAssertTrue(window.firstResponder === tv)
+        tv.pasteboard = NSPasteboard.withUniqueName()
+        tv.copy(nil)
+        XCTAssertEqual(tv.pasteboard.string(forType: .string)?.hasSuffix(Self.table), true)
+        select(table.location - 1)
+        try key(#selector(NSResponder.moveDownAndModifySelection(_:)))
+        try key(#selector(NSResponder.moveDownAndModifySelection(_:)))
+        XCTAssertTrue(tv.selectedRange().contains(table), marked)
+        select(table.location, table.length)
+        XCTAssertNotNil(grid)
+        try key(#selector(NSResponder.deleteBackward(_:)))
+        XCTAssertEqual(tv.string, "one\n\n\n\nend\n")
+        XCTAssertNil(grid)
+        undo()
+        XCTAssertEqual(tv.string, Self.text)
+    }
+
+    /// The mouse in a cell selects in this cell only.
+    func testDragStaysInTheCell() throws {
+        try open("| word | b |\n|---|---|\n| c | d |\n", caret: 0)
+        let grid = try XCTUnwrap(grid), r = tv.convert(grid.textRect(of: 0), from: grid)
+        let from = NSPoint(x: r.minX + 1, y: r.midY), to = try middle(3)
+        try click(from)
+        let cell = try XCTUnwrap(cellEditor)
+        window.events = [mouse(.leftMouseDragged, to), mouse(.leftMouseUp, to)]
+        cell.mouseDown(with: mouse(.leftMouseDown, from))
+        settle()
+        XCTAssertEqual(marked, "| ‹word› | b |\n|---|---|\n| c | d |\n")
+        XCTAssertNotNil(cellEditor)
+    }
+
+    // 57: without the plugin the cursor is at the same place of the source.
+    func testPluginIsDisabledInACell() throws {
+        try open(Self.text)
+        enter(after: "| c")
+        try write("x")
+        try compose("に")
+        grouped { runtime.disable(id) }
+        settle()
+        XCTAssertEqual(tv.string, Self.text.replacingOccurrences(of: "| c ", with: "| cxに "))
+        XCTAssertTrue(window.firstResponder === tv)
+        XCTAssertNil(grid)
+        XCTAssertEqual(shownText, tv.string)
+        XCTAssertEqual(tv.selectedRange().location, NSMaxRange(range("cxに")))
+        while doc.undoManager.canUndo { undo() }
+        XCTAssertEqual(tv.string, Self.text)
+    }
+
+    /// Plugins and the menu ask for the lines around: not in a cell.
+    func testListCommandsAreRefused() throws {
+        try open(Self.text)
+        enter(after: "| c")
+        for command: ListCommand in [.toggle(.bulleted), .toggle(.numbered), .toggle(.checklist), .toggleDone] {
+            tv.performListCommand(command)
+            doc.pluginRunListCommand(command, target: range("| c"))
+            XCTAssertEqual(tv.string, Self.text)
+        }
+    }
+
+    // 59: what VoiceOver reads.
+    func testAccessibility() throws {
+        try open(Self.text)
+        let grid = try XCTUnwrap(grid), children = try XCTUnwrap(grid.accessibilityChildren())
+        XCTAssertEqual(children.count, 6)
+        let cell = try XCTUnwrap(children[3] as? NSAccessibilityElement)
+        XCTAssertEqual(cell.accessibilityLabel(), TableGridView.name(row: 1, column: 1))
+        XCTAssertEqual(cell.accessibilityValue() as? String, "d")
+        XCTAssertTrue(cell.accessibilityPerformPress())
+        settle()
+        XCTAssertEqual(cellEditor?.accessibilityLabel(), TableGridView.name(row: 1, column: 1))
+        XCTAssertTrue(grid.accessibilityChildren()?[3] as AnyObject === cellEditor)
+    }
+}

@@ -303,7 +303,8 @@ final class LineNumberRuler: NSRulerView {
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
-        let caretLine = (clientView as? ZTextView).flatMap { tv in lineIndex?.line(at: tv.selectedRange().location) }
+        // A grid has the number of its first line only.
+        let caretLine = (clientView as? ZTextView).flatMap { tv in lineIndex?.line(at: tv.tableCell?.range.location ?? tv.selectedRange().location) }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
         let current: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
         // Only what the view already drew: drawing must not start a layout. New rows ask for drawing again.
@@ -329,7 +330,9 @@ final class LineNumberRuler: NSRulerView {
             // Nor a line that has no height: a plugin hides it, or it is behind a widget of several lines.
             guard row.height >= 1, row.range.location == row.paragraph.location, row.range.location <= tv.text.length, tv.text.startsLine(at: row.range.location) else { return nil }
             let p = convert(NSPoint(x: 0, y: row.minY), from: tv)
-            return (lines.line(at: row.range.location), NSRect(x: 0, y: p.y, width: ruleThickness, height: row.height))
+            // The number of a grid is next to its first row.
+            let height = tv.decorations?.headerHeight(of: row) ?? row.height
+            return (lines.line(at: row.range.location), NSRect(x: 0, y: p.y, width: ruleThickness, height: height))
         }
     }
 }

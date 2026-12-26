@@ -120,7 +120,8 @@ public struct TableGrid: Equatable, Sendable {
         // The line would begin something else than a row, or would be empty.
         let addsLeft = column == 0 && !hasLeft && CellText.beginsBlock(cell)
         // Without its last `|` the header would have one column less, and the only cell of a row no row at all.
-        let addsRight = column == columns - 1 && !hasRight && cell.isEmpty && (row == 0 || columns == 1)
+        let isLast = isLastInItsRow(i)
+        let addsRight = isLast && !hasRight && cell.isEmpty && (row == 0 || column == 0)
         var edits = [edit]
         if addsLeft { Self.add(TextEdit(NSRange(location: place.location, length: 0), "| "), to: &edits) }
         if addsRight { Self.add(TextEdit(NSRange(location: placeEnd, length: 0), " |"), to: &edits) }
@@ -128,15 +129,20 @@ public struct TableGrid: Equatable, Sendable {
         let head = text.substring(with: NSRange(location: place.location, length: max(0, shown.location - place.location)))
         let tail = text.substring(with: NSRange(location: NSMaxRange(shown), length: placeEnd - NSMaxRange(shown)))
         var inside = (addsLeft ? " " : "") + head + result.text + tail + (addsRight ? " " : "")
-        if column == columns - 1, !hasRight, !cell.isEmpty { inside = CellText.withoutTail(inside) }
+        if isLast, !hasRight, !cell.isEmpty { inside = CellText.withoutTail(inside) }
         var grid = self
         grid.cells[i] = Cell(place: inside as NSString, at: cells[i].place.location + (addsLeft ? 1 : 0))
         let delta = edits.reduce(0) { $0 + $1.delta }
         for k in cells.indices where k != i && cells[k].place.location >= NSMaxRange(cells[i].place) && k > i {
             grid.cells[k] = cells[k].moved(by: delta)
+            // The row has a `|` at its end now, and what is typed after it gets one, too.
+            if addsRight, k / columns == row { grid.cells[k].missing = .init(before: String(repeating: "  |", count: k - i - 1) + " ", after: " |") }
         }
         return Change(edits: edits, caret: shown.location + (addsLeft ? 2 : 0) + result.caret, grid: grid, cell: i)
     }
+
+    /// No cell of the row is after it in the text.
+    private func isLastInItsRow(_ i: Int) -> Bool { i % columns == columns - 1 || cells[i + 1].missing != nil }
 
     /// The first text of a missing cell. The empty ones before it get into the row, too.
     private func addMissing(_ i: Int, _ new: String, at base: Int) -> Change? {
@@ -194,7 +200,7 @@ public struct TableGrid: Equatable, Sendable {
         let cell = CellText.trimmed(new), hasLeft = place.location > 0 && text.character(at: place.location - 1) == bar
         let hasRight = NSMaxRange(place) < text.length && text.character(at: NSMaxRange(place)) == bar
         if i % columns == 0, !hasLeft, CellText.beginsBlock(cell) { return nil }
-        if i % columns == columns - 1, !hasRight, cell.isEmpty { return nil }
+        if isLastInItsRow(i), !hasRight, cell.isEmpty { return nil }
         var grid = self
         grid.cells[i] = Cell(place: (hasRight ? new : CellText.withoutTail(new)) as NSString, at: cells[i].place.location)
         for k in cells.indices where k > i { grid.cells[k] = cells[k].moved(by: delta) }
