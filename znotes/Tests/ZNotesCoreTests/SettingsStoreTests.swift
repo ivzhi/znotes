@@ -125,9 +125,11 @@ final class SettingsStoreTests: XCTestCase {
             XCTAssertEqual(store.settings.fontSize, Double(10 + i), "in effect at once")
             spin(0.045)
         }
-        try XCTSkipIf(Date().timeIntervalSince(began) > 1.4, "the machine is too busy for 20 changes in a second")
+        // A write at once and one every 0.5 s until the last change is in the file: 3 for a second. A busy machine takes
+        // longer for the changes and may write more often.
+        let took = Date().timeIntervalSince(began)
         spin(0.7)
-        XCTAssertLessThanOrEqual(writes, 3)
+        XCTAssertLessThanOrEqual(writes, 2 + Int(took / 0.5), "\(took) s")
         XCTAssertEqual(try file()["fontSize"], .number(30))
         XCTAssertEqual(applied.count, 20)
     }
