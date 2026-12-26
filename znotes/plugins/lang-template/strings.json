@@ -96,6 +96,11 @@
         "en": "Replace",
         "text": ""
       },
+      "@undo:Snippet": {
+        "ru": "Заготовка",
+        "en": "Snippet",
+        "text": ""
+      },
       "A built-in plugin with id {0} already exists.": {
         "ru": "Встроенный плагин с id {0} уже есть.",
         "en": "A built-in plugin with id {0} already exists.",
@@ -304,6 +309,11 @@
       "Close (Esc)": {
         "ru": "Закрыть (Esc)",
         "en": "Close (Esc)",
+        "text": ""
+      },
+      "Close HTML Tags": {
+        "ru": "Закрывать HTML-теги",
+        "en": "Close HTML Tags",
         "text": ""
       },
       "Close Others": {
@@ -2657,6 +2667,11 @@
       "settings.json is not valid JSON; settings were not saved. Fix the file by hand.": {
         "ru": "settings.json не читается как JSON, настройки не сохранены. Исправьте файл вручную.",
         "en": "settings.json is not valid JSON; settings were not saved. Fix the file by hand.",
+        "text": ""
+      },
+      "snippet": {
+        "ru": "заготовка",
+        "en": "snippet",
         "text": ""
       },
       "strings.json is invalid: {0}": {
