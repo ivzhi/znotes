@@ -120,9 +120,12 @@ enum TestHooks {
             }
             typeFrom(0)
         case "bench":
-            if let tv = wc.activeDocument?.editor?.textView {
+            if let doc = wc.activeDocument, let editor = doc.editor {
+                let tv = editor.textView
                 TypingBench.run(tv, window: wc.window, count: step.count ?? 200, at: step.at ?? 0.5,
-                                intervalMs: step.intervalMs ?? 30, command: step.name, text: step.text, output: step.path) { next(0) }
+                                intervalMs: step.intervalMs ?? 30, command: step.name, text: step.text,
+                                isDecorated: { editor.decorations.layerRevision == doc.revision && !tv.needsLayout && !tv.needsDisplay },
+                                output: step.path) { next(0) }
             } else { next(0) }
         case "perf":
             // `name`: one of the actions of PerfBench. An unknown one ends the run: there would be numbers for nothing.
@@ -836,6 +839,15 @@ enum TestHooks {
         json["focus"] = wc.window?.firstResponder.map { String(describing: type(of: $0)) }
         if let doc = wc.activeDocument {
             json["text"] = doc.text
+            // Without what plugins hide.
+            if let tv = doc.editor?.textView {
+                json["shownText"] = tv.visibleRows().map { row in
+                    let shown = row.look?.hidden.reduce([row.range]) { parts, hidden in
+                        parts.flatMap { $0.parts(outside: NSRange(location: row.paragraph.location + hidden.location, length: hidden.length)) }
+                    }
+                    return (shown ?? [row.range]).map { tv.text.substring(with: $0) }.joined()
+                }.joined()
+            }
             json["dirty"] = doc.isDirty
             json["selection"] = [doc.editor?.textView.selectedRange().location ?? 0, doc.editor?.textView.selectedRange().length ?? 0]
             json["revision"] = doc.revision

@@ -5,9 +5,9 @@
   "api_version": 1,
   "library": "libuppercase.dylib",
   "description": {
-    "ru": "Пример плагина: переводит выделение в верхний регистр.",
-    "en": "Example plugin: uppercases the selection.",
-    "es": "Complemento de ejemplo: pasa la selección a mayúsculas."
+    "ru": "Пример плагина: переводит выделение в верхний регистр, выделяет TODO и прячет ** у полужирного текста.",
+    "en": "Example plugin: uppercases the selection, highlights TODO and hides the ** of bold text.",
+    "es": "Complemento de ejemplo: pasa la selección a mayúsculas, resalta TODO y oculta los ** del texto en negrita."
   },
   "authors": [
     "znotes"
