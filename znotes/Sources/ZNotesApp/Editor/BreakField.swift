@@ -17,6 +17,12 @@ final class BreakField: NSTextField {
         return editor
     }()
 
+    /// See `BreakFieldEditor.documentState`.
+    var documentState: () -> AnyHashable? {
+        get { editor.documentState }
+        set { editor.documentState = newValue }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         // Without it the field and its editor keep plain text only, and the labels are attachments.
@@ -30,7 +36,7 @@ final class BreakField: NSTextField {
         get { LineBreakAttachment.text(of: attributedStringValue) }
         set {
             attributedStringValue = LineBreakAttachment.string(newValue, attributes: textAttributes)
-            editor.history.removeAllActions()
+            editor.forgetChanges()
         }
     }
 
@@ -214,17 +220,39 @@ final class BreakFieldCell: NSTextFieldCell {
 final class BreakFieldEditor: NSTextView {
     /// Clipboard used by copy/cut/paste (tests use a private pasteboard).
     var pasteboard = NSPasteboard.general
-    /// Undo of the field alone: the window hands out the undo manager of the document.
-    let history = UndoManager()
+    /// Undo of the field's own changes: the window hands out the undo manager of the document.
+    private let history = UndoManager()
+    /// What tells one state of the document from another; the field's changes are the latest ones while it is the same.
+    var documentState: () -> AnyHashable? = { nil }
+    private var stateAtChange: AnyHashable?
 
     override var undoManager: UndoManager? { history }
 
-    @objc func undo(_ sender: Any?) { history.undo() }
-    @objc func redo(_ sender: Any?) { history.redo() }
+    override func didChangeText() {
+        super.didChangeText()
+        stateAtChange = documentState()
+    }
+
+    func forgetChanges() { history.removeAllActions() }
+
+    /// ⌘Z takes back what was done last: in the field, or in the document after “Replace All” and when nothing was
+    /// done in the field.
+    private var undoTarget: UndoManager? {
+        if documentState() != stateAtChange { forgetChanges() }
+        return history.canUndo || history.canRedo ? history : window?.undoManager
+    }
+
+    @objc func undo(_ sender: Any?) {
+        if let target = undoTarget, target.canUndo { target.undo() }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        if let target = undoTarget, target.canRedo { target.redo() }
+    }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(undo(_:)) { return history.canUndo }
-        if item.action == #selector(redo(_:)) { return history.canRedo }
+        if item.action == #selector(undo(_:)) { return undoTarget?.canUndo == true }
+        if item.action == #selector(redo(_:)) { return undoTarget?.canRedo == true }
         return super.validateUserInterfaceItem(item)
     }
 

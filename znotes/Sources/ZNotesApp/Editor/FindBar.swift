@@ -48,6 +48,9 @@ final class FindBar: NSView, NSTextFieldDelegate {
         findField.placeholderString = L("Найти", "Find")
         updateReplaceHint()
         for f in [findField, replaceField] {
+            f.documentState = { [weak self] in
+                self?.editor.map { [AnyHashable(ObjectIdentifier($0.document)), AnyHashable($0.document.contentVersion)] }
+            }
             f.delegate = self
             f.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
             f.usesSingleLineMode = true

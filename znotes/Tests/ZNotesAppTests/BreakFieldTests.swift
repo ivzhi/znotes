@@ -136,6 +136,48 @@ final class BreakFieldTests: XCTestCase {
         assertSame(bar.findField.value, "abd")
     }
 
+    /// ⌘Z in a field takes back the field's own changes; after “Replace All”, and when nothing was typed there, the
+    /// document's.
+    func testUndoReachesTheDocument() async throws {
+        make("a b a")
+        let undoOfDocument = WindowUndo(doc.undoManager)
+        window.delegate = undoOfDocument
+        bar.show(replace: true)
+        let e = try focus(bar.findField)
+        func type(_ s: String) {
+            e.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        bar.replaceField.value = "c"
+        await Task.yield()
+        e.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
+        doc.undoManager.beginUndoGrouping()
+        await bar.startReplaceAll()?.value
+        doc.undoManager.endUndoGrouping()
+        assertSame(tv.string, "c b c")
+        e.undo(nil)
+        assertSame(tv.string, "a b a")
+        assertSame(bar.findField.value, "a")
+        e.redo(nil)
+        assertSame(tv.string, "c b c")
+        e.undo(nil)
+
+        // Typed after that: the field's again, and undoing all of it does not go on into the document.
+        e.breakUndoCoalescing()
+        type("z")
+        e.undo(nil)
+        e.undo(nil)
+        assertSame(tv.string, "a b a")
+        XCTAssertTrue(doc.undoManager.canRedo)
+        withExtendedLifetime(undoOfDocument) {}
+    }
+
+    private final class WindowUndo: NSObject, NSWindowDelegate {
+        let manager: UndoManager
+        init(_ manager: UndoManager) { self.manager = manager }
+        func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { manager }
+    }
+
     /// ⌘E and typing next to a label keep the field's font, and the label survives losing the focus.
     func testUseSelectionAndTyping() throws {
         make("a\r\nb")
