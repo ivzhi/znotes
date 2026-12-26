@@ -115,6 +115,15 @@ extension MainWindowController {
         if let url = activeDocument?.fileURL { folderTree?.reveal(url.standardizedFileURL.path) }
     }
 
+    /// Where a tab without a file is offered to be saved. Nil: the tree is not on the screen, has no current folder, or
+    /// that folder is gone from the disk.
+    var treeFolderForSaving: URL? {
+        guard treeSplit.isPanelShown, let path = folderTree?.currentFolder else { return nil }
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
     // MARK: Contents
 
     /// A window restored with the tree open reads folders after the window is ready.

@@ -588,7 +588,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let folderIsGone = !saveAs && Self.folderIsGone(doc)
         if saveAs || doc.fileURL == nil || folderIsGone {
             let name = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
-            let folder = folderIsGone ? nil : doc.fileURL?.deletingLastPathComponent()
+            let folder = folderIsGone ? nil : doc.fileURL.map { $0.deletingLastPathComponent() } ?? wc.treeFolderForSaving
             let message = folderIsGone ? L("Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
                                            "The folder of this file is gone. Choose where to save the file.") : nil
             chooseSavePlace(name, folder, message, window) { [weak self] url in
