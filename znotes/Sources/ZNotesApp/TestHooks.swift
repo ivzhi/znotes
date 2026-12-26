@@ -832,7 +832,7 @@ enum TestHooks {
              "on": wc.pluginToolbar.button($0.id)?.state == .on] as [String: Any]
         }
         var json: [String: Any] = ["plugins": plugins, "menu": menu, "toolbar": toolbar, "notifications": host.notifications,
-                                   "toolbarVisible": wc.rootView.pluginToolbarHeight > 0,
+                                   "toolbarVisible": wc.mainArea.pluginToolbarHeight > 0,
                                    "tabsReadFromDisk": wc.documents.filter { !$0.needsLoadFromDisk }.count]
         json["focus"] = wc.window?.firstResponder.map { String(describing: type(of: $0)) }
         if let doc = wc.activeDocument {
@@ -984,7 +984,8 @@ enum TestHooks {
             }
             wc.rootView.layoutSubtreeIfNeeded()
             let bar: [String: Any] = ["visible": !wc.editorToolbar.isHidden, "height": wc.editorToolbar.frame.height,
-                                      "tabBarMinY": wc.tabBar.frame.minY, "menuBarHeight": InWindowMenuBar.height,
+                                      "tabBarMinX": wc.tabBar.convert(wc.tabBar.bounds, to: wc.rootView).minX,
+                                      "tabBarMinY": wc.tabBar.convert(wc.tabBar.bounds, to: wc.rootView).minY, "menuBarHeight": InWindowMenuBar.height,
                                       "docCanUndo": wc.activeDocument?.undoManager.canUndo ?? false,
                                       "undoEnabled": wc.editorToolbar.state(of: "undo")?.enabled ?? false,
                                       "undoButtonEnabled": wc.editorToolbar.button("undo")?.isEnabled ?? false]

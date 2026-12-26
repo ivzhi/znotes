@@ -238,6 +238,14 @@ final class ZTextView: NSTextView {
     /// The visible text was laid out: its lines may have moved although the scroll position is the same.
     var onLayout: (() -> Void)?
 
+    /// The wrapped text is about to get another width, and it was laid out for that width (see `EditorController+Width`).
+    var beforeWrapWidthChange: (() -> Void)?
+    var afterWrapWidthChange: (() -> Void)?
+    /// Set from the change of the width to the layout that follows.
+    var topToPutBack: TopRow?
+    /// The last one put back; it counts while that row is at the top of the screen.
+    var keptTop: TopRow?
+
     /// The stock property lays out the whole text to find the place of the container; ours never moves.
     override var textContainerOrigin: NSPoint { NSPoint(x: textContainerInset.width, y: textContainerInset.height) }
 
@@ -251,6 +259,7 @@ final class ZTextView: NSTextView {
         super.layout()
         updateViewportWidth()
         recordDrawnRows()
+        if topToPutBack != nil { afterWrapWidthChange?() }
         onLayout?()
     }
 
@@ -375,6 +384,7 @@ final class ZTextView: NSTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
+        if !isHorizontallyResizable, newSize.width != frame.width { beforeWrapWidthChange?() }
         if isHorizontallyResizable {
             if usageIsStale {
                 // AppKit sizes the view by the usage bounds.
@@ -396,6 +406,7 @@ final class ZTextView: NSTextView {
     // Without wrapping the view is only as wide as the lines shown so far, and AppKit does not scroll at all, up or
     // down either, to a place outside of it. So the view gets wide enough first.
     override func scrollRangeToVisible(_ range: NSRange) {
+        topToPutBack = nil // somebody wants another place
         // During an edit TextKit must not lay anything out.
         guard isHorizontallyResizable, textStorage?.editedMask.isEmpty ?? true, NSMaxRange(range) <= text.length,
               let start = laidOutCaretRect(at: range.location) else { return super.scrollRangeToVisible(range) }

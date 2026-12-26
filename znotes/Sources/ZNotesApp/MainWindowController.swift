@@ -2,19 +2,15 @@ import AppKit
 import ZNotesCore
 import ZNotesPlugins
 
-/// Vertical layout of the window: in-window menu / tabs / plugin toolbar / editor + panels / messages / status bar.
+/// Vertical layout of the window: in-window menu / button bar / folder tree + `MainAreaView` / messages / status bar.
 final class RootView: NSView {
     var menuBar: NSView?
     var editorToolbar: NSView?
     /// Height of the button bar; 0 hides it (View › Button Bar).
     var editorToolbarHeight: CGFloat = 0 { didSet { needsLayout = true } }
-    var tabBar: NSView?
-    var pluginToolbar: NSView?
     var content: NSView?
     var noticeBar: NoticeBar?
     var statusBar: NSView?
-    /// Height of the plugin toolbar; 0 hides it (plugins arrive in a later stage).
-    var pluginToolbarHeight: CGFloat = 0 { didSet { needsLayout = true } }
 
     override var isFlipped: Bool { true }
 
@@ -30,8 +26,6 @@ final class RootView: NSView {
         }
         place(menuBar, InWindowMenuBar.height)
         place(editorToolbar, editorToolbarHeight)
-        place(tabBar, TabBarView.height)
-        place(pluginToolbar, pluginToolbarHeight)
         let statusH = StatusBarView.height
         let room = max(0, bounds.height - y - statusH)
         let noticeH = min(room, noticeBar?.height(forWidth: w) ?? 0)
@@ -39,6 +33,45 @@ final class RootView: NSView {
         noticeBar?.isHidden = noticeH == 0
         noticeBar?.frame = NSRect(x: 0, y: y + room - noticeH, width: w, height: noticeH)
         statusBar?.frame = NSRect(x: 0, y: bounds.height - statusH, width: w, height: statusH)
+    }
+}
+
+/// Everything to the right of the folder tree: tabs / plugin toolbar / editor + panels.
+final class MainAreaView: NSView {
+    let tabBar: NSView
+    let pluginToolbar: NSView
+    let content: NSView
+    /// Height of the plugin toolbar; 0 hides it.
+    var pluginToolbarHeight: CGFloat = 0 { didSet { needsLayout = true } }
+
+    init(tabBar: NSView, pluginToolbar: NSView, content: NSView) {
+        self.tabBar = tabBar
+        self.pluginToolbar = pluginToolbar
+        self.content = content
+        super.init(frame: .zero)
+        [tabBar, pluginToolbar, content].forEach(addSubview)
+        place()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// At once, not in the next layout: whoever changes the width of the tree puts the first line of the text back right
+    /// after it, and the text must have its new width by then.
+    override func resizeSubviews(withOldSize oldSize: NSSize) { place() }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    private func place() {
+        let w = bounds.width, top = TabBarView.height + pluginToolbarHeight
+        tabBar.frame = NSRect(x: 0, y: 0, width: w, height: TabBarView.height)
+        pluginToolbar.isHidden = pluginToolbarHeight == 0
+        pluginToolbar.frame = NSRect(x: 0, y: TabBarView.height, width: w, height: pluginToolbarHeight)
+        content.frame = NSRect(x: 0, y: top, width: w, height: max(0, bounds.height - top))
     }
 }
 
@@ -259,7 +292,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     let sideSplit: PanelSplitView
     /// (Editor area + side panel) over the bottom panel (console in a later stage).
     let bottomSplit: PanelSplitView
-    /// Folder tree | everything else under the tabs.
+    /// Tabs and plugin toolbar over `bottomSplit`.
+    let mainArea: MainAreaView
+    /// Folder tree | `mainArea`.
     let treeSplit: PanelSplitView
     /// The user opened the tree after the plugin panel: it stays when the window is too narrow for both (see +Tree).
     var isTreeOpenedLast: Bool
@@ -294,6 +329,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         sidePanelDefaults = PanelState(collapsed: true, size: sidePanel.size > 0 ? sidePanel.size : PanelState().size)
         sideSplit = PanelSplitView(vertical: true, state: sidePanelDefaults)
         bottomSplit = PanelSplitView(vertical: false, state: bottomPanel)
+        mainArea = MainAreaView(tabBar: tabBar, pluginToolbar: pluginToolbar, content: bottomSplit)
         treeSplit = PanelSplitView(vertical: true, state: PanelState(collapsed: tree.collapsed, size: tree.width))
         isTreeOpenedLast = tree.openedLast
         pendingTreeState = tree
@@ -313,16 +349,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         rootView.editorToolbarHeight = app.settings.showToolbar ? EditorToolbarView.height : 0
         tabBar.activeTabColor = Theme.editorBackground(app.settings.colors)
         editorToolbar.fallbackTargets = [self, app]
-        rootView.tabBar = tabBar
-        rootView.pluginToolbar = pluginToolbar
         rootView.content = treeSplit
         rootView.statusBar = statusBar
         rootView.noticeBar = noticeBar
         noticeBar.onChange = { [weak rootView] in rootView?.needsLayout = true }
-        [menuBar, editorToolbar, tabBar, pluginToolbar, treeSplit, noticeBar, statusBar].forEach(rootView.addSubview)
-        treeSplit.primary.addSubview(bottomSplit)
-        bottomSplit.frame = treeSplit.primary.bounds
-        bottomSplit.autoresizingMask = [.width, .height]
+        [menuBar, editorToolbar, treeSplit, noticeBar, statusBar].forEach(rootView.addSubview)
+        treeSplit.primary.addSubview(mainArea)
+        mainArea.frame = treeSplit.primary.bounds
+        mainArea.autoresizingMask = [.width, .height]
         bottomSplit.primary.addSubview(sideSplit)
         sideSplit.frame = bottomSplit.primary.bounds
         sideSplit.autoresizingMask = [.width, .height]
@@ -439,7 +473,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let items = activeDocument.flatMap { PluginHost.shared?.toolbarItems(for: $0) } ?? []
         pluginToolbar.update(items)
         let h = items.isEmpty ? 0 : PluginToolbarView.height
-        if rootView.pluginToolbarHeight != h { rootView.pluginToolbarHeight = h }
+        if mainArea.pluginToolbarHeight != h { mainArea.pluginToolbarHeight = h }
     }
 
     func index(of doc: Document) -> Int? { documents.firstIndex { $0 === doc } }
