@@ -1831,6 +1831,29 @@
         "en": "Reset",
         "text": ""
       },
+      "Reset All Settings…": {
+        "ru": "Сбросить все настройки…",
+        "en": "Reset All Settings…",
+        "text": ""
+      },
+      "Reset Section": {
+        "ru": "Сбросить раздел",
+        "en": "Reset Section",
+        "text": ""
+      },
+      "Reset all settings?": {
+        "ru": "Сбросить все настройки?",
+        "en": "Reset all settings?",
+        "text": ""
+      },
+      "Reset the section “{0}”?": {
+        "ru": "Сбросить раздел «{0}»?",
+        "en": "Reset the section “{0}”?",
+        "values": {
+          "{0}": "name of a section of the settings window"
+        },
+        "text": ""
+      },
       "Reset: {0}": {
         "ru": "Сбросить: {0}",
         "en": "Reset: {0}",
@@ -2546,6 +2569,22 @@
       "There were no unsaved changes.": {
         "ru": "Несохранённых правок не было.",
         "en": "There were no unsaved changes.",
+        "text": ""
+      },
+      "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nПлагины и их настройки не изменятся. Отменить сброс нельзя.",
+        "en": "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.",
+        "values": {
+          "{0}": "list of settings, a line for each section"
+        },
+        "text": ""
+      },
+      "These will get their default values:\n{0}\n\nThis cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nОтменить сброс нельзя.",
+        "en": "These will get their default values:\n{0}\n\nThis cannot be undone.",
+        "values": {
+          "{0}": "list of settings, one on a line"
+        },
         "text": ""
       },
       "They will be terminated on quit.": {

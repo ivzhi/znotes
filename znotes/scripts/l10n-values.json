@@ -187,6 +187,9 @@
     "Remove plugin “{0}”?": [
       "name of the plugin"
     ],
+    "Reset the section “{0}”?": [
+      "name of a section of the settings window"
+    ],
     "Reset: {0}": [
       "name of a setting"
     ],
@@ -310,6 +313,12 @@
     ],
     "There is already a file “{0}” on disk that znotes has not read.": [
       "name of the file"
+    ],
+    "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.": [
+      "list of settings, a line for each section"
+    ],
+    "These will get their default values:\n{0}\n\nThis cannot be undone.": [
+      "list of settings, one on a line"
     ],
     "Unknown external terminal “{0}”. Choose one in View › Terminal › External Terminal.": [
       "id of the app"
