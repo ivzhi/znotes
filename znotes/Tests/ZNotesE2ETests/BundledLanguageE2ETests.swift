@@ -21,18 +21,20 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
         try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(name)))
     }
 
-    /// Opens every window in each language at the same time; returns what `ui-texts` or `ui-clipped` found.
+    /// Opens every window in each language; returns what `ui-texts` or `ui-clipped` found.
+    /// One app after another: started at once they slow each other down, and on a busy machine all of them took longer than
+    /// the time that is enough for each.
     private func windows(_ op: String, in codes: [String]) throws -> [String: [[String: String]]] {
         let plugins = try builtinPlugins(markdown: true)
         try Data("# x".utf8).write(to: root.appendingPathComponent("a.md"))
         // The hint of the replacement field is longer in the search with regular expressions.
         let find: [[String: Any]] = op == "ui-clipped" ? [["op": "find", "path": "x", "text": "", "flags": ["regex"]]] : []
-        let apps = try codes.map { code in
-            try launch(system: "en", [["op": "open", "path": path("a.md")], ["op": "new"], ["op": "type", "text": "РџСЂРёРІРµС‚"]] + find + [["op": "ui-open"],
-                                      ["op": "ui-texts", "path": path("all-\(code)")], ["op": op, "path": path("ui-\(code)")], ["op": "quit"]],
-                       env: ["ZNOTES_LANG": code, "ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("support-\(code)")])
+        for code in codes {
+            let app = try launch(system: "en", [["op": "open", "path": path("a.md")], ["op": "new"], ["op": "type", "text": "РџСЂРёРІРµС‚"]] + find + [["op": "ui-open"],
+                                  ["op": "ui-texts", "path": path("all-\(code)")], ["op": op, "path": path("ui-\(code)")], ["op": "quit"]],
+                                 env: ["ZNOTES_LANG": code, "ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("support-\(code)")])
+            XCTAssertTrue(wait(60) { !app.isRunning }, code)
         }
-        for (code, app) in zip(codes, apps) { XCTAssertTrue(wait(60) { !app.isRunning }, code) }
         return try Dictionary(uniqueKeysWithValues: codes.map { ($0, try XCTUnwrap(json("ui-\($0)") as? [[String: String]], $0)) })
     }
 
