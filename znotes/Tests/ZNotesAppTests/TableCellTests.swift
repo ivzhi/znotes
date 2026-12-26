@@ -735,7 +735,9 @@ final class TableCommandTests: TableTestCase {
 
     // 48: every item of the Edit menu, with a selection and without, with the focus in the cell and in a search field.
     @MainActor func testEditMenuDoesNotTouchTheTextAround() throws {
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20)), text = Self.text
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        // Valid for every transformation: an error would be a real sheet, and those take seconds on a busy machine.
+        let text = Self.text.replacingOccurrences(of: "| c |", with: "| eHx5 |")
         let refused: Set<String> = ["moveLineUp:", "moveLineDown:", "indentLines:", "outdentLines:", "formatJSON:", "compactJSON:", "validateJSON:", "fixTextEncoding:"]
         let needSelection: Set<String> = ["duplicateLine:", "makeUpperCase:", "makeLowerCase:", "makeTitleCase:", "invertCase:", "transformText:"]
         try open(text)
@@ -748,8 +750,8 @@ final class TableCommandTests: TableTestCase {
                     try open(text)
                     tv.pasteboard = NSPasteboard.withUniqueName()
                     tv.pasteboard.setString("p", forType: .string)
-                    enter(after: "| c")
-                    if selected { select(range("| c").location + 2, 1) }
+                    enter(after: "| eHx5")
+                    if selected { select(range("eHx5").location, 4) }
                     if inField {
                         editor.scrollView.addSubview(field)
                         window.makeFirstResponder(field)
