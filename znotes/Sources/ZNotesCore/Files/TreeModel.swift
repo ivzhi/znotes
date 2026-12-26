@@ -152,6 +152,39 @@ public final class TreeModel {
         }
     }
 
+    /// A file or folder of the tree has another name now. What is known about it stays; the disk is not asked.
+    /// `paths`: other paths of expanded folders that have changed with it (through links).
+    public func rename(_ old: String, to new: String, paths: [String: String] = [:]) {
+        func moved(_ path: String) -> String { paths[path] ?? FilePath.moved(path, from: old, to: new) }
+        func moved<T>(_ values: [String: T]) -> [String: T] {
+            Dictionary(values.map { (moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+        }
+        // The way to another place goes on, by the new name if it leads through this one.
+        if let t = target { target = (moved("/" + t.names.joined(separator: "/")).split(separator: "/").map(String.init), t.expandsLast) }
+        let parent = FilePath.parent(old)
+        let isLink = listings[parent].map { l in (l.folders + l.files).contains { $0.name == FilePath.name(old) && $0.isLink } } ?? false
+        if let listing = listings[parent] {
+            listings[parent] = listing.renaming(FilePath.name(old), to: FilePath.name(new))
+            if !isLink {
+                let realOld = FilePath.join(listing.realPath, FilePath.name(old)), realNew = FilePath.join(listing.realPath, FilePath.name(new))
+                for (path, inner) in listings where path == old || FilePath.isInside(path, old) {
+                    listings[path] = inner.moved(to: path, realPath: FilePath.moved(inner.realPath, from: realOld, to: realNew))
+                }
+                open = Dictionary(open.map { (FilePath.moved($0.key, from: realOld, to: realNew), $0.value) }, uniquingKeysWith: { $0 || $1 })
+            }
+        }
+        listings = Dictionary(listings.map { path, listing in
+            let new = moved(path)
+            return (new, new == path ? listing : listing.moved(to: new, realPath: listing.realPath))
+        }, uniquingKeysWith: { a, _ in a })
+        expanded = expanded.map(moved)
+        expandedSet = Set(expanded)
+        revealed = Set(revealed.map(moved))
+        slow = Set(slow.map(moved))
+        pages = moved(pages)
+        arranged = [:]
+    }
+
     /// Pages are not in the session: after a restart, or with pages of another size, a big folder starts at the page
     /// where the user was, which is the one with the folder expanded last.
     private func goToExpandedFolder(in listing: DirectoryListing) {

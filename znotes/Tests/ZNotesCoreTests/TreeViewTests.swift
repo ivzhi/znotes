@@ -121,13 +121,11 @@ final class TreeViewTests: XCTestCase {
         XCTAssertEqual(Favorites.load(from: url).paths, ["/a"])
     }
 
-    /// For renaming folders: the path itself and the paths inside it.
-    func testReplacingAPath() {
+    func testFavoritesFollowRenamedFolders() {
         var favorites = Favorites(paths: ["/a/b", "/a/b/c", "/a/bc", "/d"])
-        XCTAssertTrue(favorites.replace("/a/b", with: "/a/new"))
+        favorites.follow(["/a/b": "/a/new", "/a/b/c": "/a/new/c", "/x": "/y"])
         XCTAssertEqual(favorites.paths, ["/a/new", "/a/new/c", "/a/bc", "/d"])
-        XCTAssertFalse(favorites.replace("/x", with: "/y"))
-        XCTAssertTrue(favorites.replace("/d", with: "/a/bc"))
+        favorites.follow(["/d": "/a/bc"])
         XCTAssertEqual(favorites.paths, ["/a/new", "/a/new/c", "/a/bc"], "no folder twice")
     }
 

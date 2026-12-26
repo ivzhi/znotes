@@ -19,16 +19,10 @@ public struct Favorites: Equatable, Sendable {
 
     public mutating func remove(_ path: String) { paths.removeAll { $0 == path } }
 
-    /// A folder was renamed or moved: its own path and the paths inside it follow. True: something changed.
-    @discardableResult
-    public mutating func replace(_ old: String, with new: String) -> Bool {
-        let before = paths
+    /// Folders were renamed or moved: old path → new path.
+    public mutating func follow(_ moved: [String: String]) {
         var seen = Set<String>()
-        paths = paths.map { path in
-            if path == old { return new }
-            return FilePath.isInside(path, old) ? new + path.dropFirst(old.count) : path
-        }.filter { seen.insert($0).inserted }
-        return paths != before
+        paths = paths.map { moved[$0] ?? $0 }.filter { seen.insert($0).inserted }
     }
 
     /// A damaged file is set aside as `favorites.corrupt-<time>.json`, not lost.
