@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 APP=$(pwd)/build/znotes.app
 [ -x "$APP/Contents/MacOS/znotes" ] || { echo "build the app first: make app" >&2; exit 1; }
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# After a failure some apps may still run, and one that hangs would stay for good.
+trap '{ kill -KILL $(jobs -pr) && wait; } 2>/dev/null || true; rm -rf "$TMP"' EXIT
 fail() { echo "check-bundle-language: $*" >&2; exit 1; }
 
 # run <name> <languages of macOS> <setting> <steps>
@@ -37,7 +38,10 @@ wait_for() { # <file>: $TMP/<name>.<extension>
     sleep 0.1
     i=$((i + 1))
   done
-  [ -s "$1" ] || { cat "$TMP"/*.log >&2; fail "no $(basename "$1")"; }
+  [ ! -s "$1" ] || return 0
+  cat "$TMP"/*.log >&2
+  [ $i -lt 1800 ] || fail "no $(basename "$1") in 3 minutes: the app hangs"
+  fail "no $(basename "$1"): the app has ended without it"
 }
 # expect <name> <language> <open> <save> <undo> <a word of the error>
 expect() {
