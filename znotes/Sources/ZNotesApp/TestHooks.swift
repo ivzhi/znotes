@@ -24,6 +24,7 @@ import ZNotesPlugins
 ///   `window-grow` (size: points added to the height of the window),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `save-place` (path: the answer to "where to save" from now on; none: cancelled), `scroll` (at: 0…1 of the document), `scroll-by` (size: points), `scroll-text` (range: the line of this offset comes to the top),
 ///   `system-key` (name: shortcut with B, I, K or 0…6), `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+/// Tables: `type` with the flag `focus` types where the focus is, `compose` (text) leaves unfinished text of an input method there.
 /// Speed: `bench` (typing, see TypingBench), `perf` (name, count, intervalMs, path: repeats one action, see PerfBench).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
 ///   `write-file` (path, text), `remove-file` (path) and `move-file` (path, text: the new path) as another program, `answer` (name: first, second or third button of
@@ -125,6 +126,15 @@ enum TestHooks {
         case "type":
             let chars = Array(step.text ?? "")
             let interval = Double(step.intervalMs ?? 0) / 1000
+            if step.flags?.contains("focus") == true {
+                // Key by key, where the focus is: a cell of a table, a field.
+                func press(_ i: Int) {
+                    guard i < chars.count, let view = wc.window?.firstResponder as? NSTextView else { return next(0.05) }
+                    view.insertText(String(chars[i]), replacementRange: NSRange(location: NSNotFound, length: 0))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + max(interval, 0.01)) { press(i + 1) }
+                }
+                return press(0)
+            }
             func typeFrom(_ i: Int) {
                 guard i < chars.count else { next(0); return }
                 if let tv = wc.activeDocument?.editor?.textView {
@@ -140,6 +150,12 @@ enum TestHooks {
                 DispatchQueue.main.asyncAfter(deadline: .now() + interval) { typeFrom(i + 1) }
             }
             typeFrom(0)
+        case "compose":
+            // Unfinished text of an input method, where the focus is.
+            if let s = step.text, let view = wc.window?.firstResponder as? NSTextView {
+                view.setMarkedText(s, selectedRange: NSRange(location: s.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            next(0.05)
         case "bench":
             if let doc = wc.activeDocument, let editor = doc.editor {
                 let tv = editor.textView
@@ -209,7 +225,10 @@ enum TestHooks {
                 }
                 if let down = event(.leftMouseDown), let up = event(.leftMouseUp) {
                     NSApp.postEvent(up, atStart: true) // the view waits for it
-                    tv.mouseDown(with: down)
+                    // A grid is above the text.
+                    let hit = w.contentView?.superview.flatMap { w.contentView?.hitTest($0.convert(point, from: nil)) }
+                    let isInGrid = sequence(first: hit, next: { $0?.superview }).contains { $0 is TableGridView }
+                    (isInGrid ? hit! : tv).mouseDown(with: down)
                 }
             }
             next(0.05)
@@ -967,6 +986,12 @@ enum TestHooks {
                     return (shown ?? [row.range]).map { tv.text.substring(with: $0) }.joined()
                 }.joined()
             }
+            if let tv = doc.editor?.textView {
+                // Grids on the screen, cell by cell, and the cell with the cursor.
+                json["tables"] = tv.subviews.compactMap { $0 as? TableGridView }.filter { !$0.isHidden }.sorted { $0.start < $1.start }
+                    .map { grid in grid.grid.cells.indices.map(grid.shownText) }
+                if let cell = tv.tableCell { json["cell"] = [cell.row, cell.column] }
+            }
             json["dirty"] = doc.isDirty
             json["selection"] = [doc.editor?.textView.selectedRange().location ?? 0, doc.editor?.textView.selectedRange().length ?? 0]
             json["revision"] = doc.revision
@@ -1190,6 +1215,11 @@ enum MainLatency {
     /// moment. It slows down together with the app; `meanWaitMs / referenceMs` is comparable between machines.
     static var referenceMs: Double? { ticks > 0 ? reference / ticks : nil }
     private static var longestTurnMs = 0.0
+    /// The most processor time the main thread took in one turn, in units of `work()` as fast as it ever was meanwhile:
+    /// how much the app does at once, whatever the speed of the machine. Waiting is not in it: neither for a processor
+    /// that others keep busy, nor for a disk or a lock.
+    static var longestTurnWork: Double? { fastestWork < .infinity ? longestTurnCPU / fastestWork : nil }
+    private static var longestTurnCPU = 0.0, fastestWork = Double.infinity
 
     private static var running = false
     private static var started = 0.0, stopped = 0.0, squares = 0.0, ticks = 0.0, reference = 0.0
@@ -1199,6 +1229,7 @@ enum MainLatency {
     static func start() {
         maxMs = 0
         (squares, ticks, reference, longestTurnMs) = (0, 0, 0, 0)
+        (longestTurnCPU, fastestWork) = (0, .infinity)
         started = now()
         stopped = started
         running = true
@@ -1216,7 +1247,7 @@ enum MainLatency {
     /// Work happens between two calls of the run loop's observers; AppKit draws in the observers, between ours.
     private static func measureTurns() {
         observers.forEach(CFRunLoopObserverInvalidate)
-        var turnStart = now(), asleep = false
+        var turnStart = now(), cpuStart = cpuTime(), asleep = false
         let all = CFRunLoopActivity.allActivities.rawValue
         observers = [
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.min) { _, _ in
@@ -1224,9 +1255,11 @@ enum MainLatency {
                 let turn = now() - turnStart
                 squares += turn * turn
                 longestTurnMs = max(longestTurnMs, turn)
+                longestTurnCPU = max(longestTurnCPU, cpuTime() - cpuStart)
             },
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.max) { _, activity in
                 turnStart = now()
+                cpuStart = cpuTime()
                 asleep = activity == .beforeWaiting
             },
         ]
@@ -1234,12 +1267,16 @@ enum MainLatency {
     }
 
     private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
+    /// Of the calling thread, in milliseconds.
+    private static func cpuTime() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
 
     private static func tick(expected: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
             let fired = now()
             maxMs = max(maxMs ?? 0, fired - expected)
+            let cpu = cpuTime()
             work()
+            fastestWork = min(fastestWork, cpuTime() - cpu)
             let done = now()
             reference += done - fired
             ticks += 1
@@ -1260,6 +1297,7 @@ enum MainLatency {
         json["mainLatencyMeanWaitMs"] = meanWaitMs
         json["mainLatencyReferenceMs"] = referenceMs
         json["mainLatencyLongestTurnMs"] = longestTurnMs
+        json["mainLatencyLongestTurnWork"] = longestTurnWork
     }
 }
 

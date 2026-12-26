@@ -276,10 +276,10 @@ final class PluginHostTests: PluginTestCase {
 
     func testCapabilities() throws {
         _ = try enableFixture()
-        for known in ["panels", "host.settings", "decorations", "host.commands"] {
+        for known in ["panels", "host.settings", "decorations", "decorations.widget.table", "host.commands"] {
             XCTAssertTrue(znstr(known) { host.has_capability!($0) }, known)
         }
-        XCTAssertFalse(znstr("decorations.widget.table") { host.has_capability!($0) })
+        XCTAssertFalse(znstr("decorations.widget.image") { host.has_capability!($0) })
     }
 
     // MARK: Reinstall without restart (criterion 22)

@@ -311,6 +311,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         ruler.font = NSFont.monospacedDigitSystemFont(ofSize: max(9, font.pointSize - 2), weight: .regular)
         ruler.invalidateThickness()
+        decorations.stylesChanged()
         textView.forgetWidth()
     }
 
@@ -489,6 +490,10 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// tab is not marked as changed and the session keeps the text from before the undo.
     @objc private func historyChanged() {
         if unreportedHistoryChange { textView.didChangeText() }
+        if let edited = decorations.historyEdit {
+            decorations.historyEdit = nil
+            textView.returnToCell(changed: edited)
+        }
     }
 
     /// Undo and redo bring characters back together with the font, color and paragraph style they had when they
@@ -522,6 +527,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     @objc private func boundsChanged() {
         ruler.needsDisplay = true
         scheduleHighlighting()
+        decorations.placeViews()
         onScroll?()
     }
 
@@ -795,11 +801,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     /// Also at the size of a tab with another font: styles only take the family from `mono`.
-    private var styler: DecorationStyler {
-        DecorationStyler(mono: Self.font(settings)) { [weak textView] in
+    var styler: DecorationStyler {
+        DecorationStyler(mono: Self.font(settings), visibleWidth: { [weak textView] in
             guard let textView else { return 0 }
             return max(1, textView.visibleWidth - 2 * textView.textContainerInset.width - 2 * (textView.textContainer?.lineFragmentPadding ?? 0))
-        }
+        }, tableSize: { [weak decorations] in decorations?.tableSize($0, room: $1) })
     }
 
     // MARK: Caret position

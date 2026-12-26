@@ -101,6 +101,9 @@
     "Group {0}": [
       "number of the group"
     ],
+    "Header, column {0}": [
+      "number of the column"
+    ],
     "In the text: {0}.": [
       "counts of line endings, like “CRLF — 3, LF — 1”"
     ],
@@ -202,6 +205,10 @@
     "Restore failed. Original saved at {0}": [
       "path of the copy"
     ],
+    "Row {0}, column {1}": [
+      "number of the row",
+      "number of the column"
+    ],
     "Save changes to “{0}”?": [
       "name of the document"
     ],
@@ -234,6 +241,10 @@
     ],
     "Tab {0}": [
       "number of the tab"
+    ],
+    "Table, rows: {0}, columns: {1}": [
+      "how many rows",
+      "how many columns"
     ],
     "Terminal “{0}” was not found.": [
       "name of the terminal app"

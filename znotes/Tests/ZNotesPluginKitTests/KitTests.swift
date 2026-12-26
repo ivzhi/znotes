@@ -52,6 +52,21 @@ final class KitTests: XCTestCase {
         XCTAssertEqual(raw(.widget(.custom)).widget_kind, ZN_WIDGET_CUSTOM.rawValue)
     }
 
+    func testTableFields() {
+        let cells = [ZNotesTable.Cell(place: ZNotesRange(start: 1, length: 3), range: ZNotesRange(start: 2, length: 1)),
+                     ZNotesTable.Cell(place: ZNotesRange(start: 4, length: 0), range: ZNotesRange(start: 4, length: 0), missing: .init(before: " | ", after: "ё"))]
+        let table = ZNotesTable(aligns: [ZN_TABLE_ALIGN_NONE, ZN_TABLE_ALIGN_RIGHT], cells: cells)
+        XCTAssertEqual(raw(.widget(.table(table))).widget_kind, ZN_WIDGET_TABLE.rawValue)
+        let kept = RawTable(table), t = kept.table.pointee
+        XCTAssertEqual(Int(t.struct_size), MemoryLayout<ZnTable>.size)
+        XCTAssertEqual(Array(UnsafeBufferPointer(start: t.aligns.ptr.assumingMemoryBound(to: UInt32.self), count: t.aligns.n)), [0, 3])
+        let c = Array(UnsafeBufferPointer(start: t.cells.ptr.assumingMemoryBound(to: ZnTableCell.self), count: t.cells.n))
+        XCTAssertEqual(c.map(\.flags), [0, UInt32(ZN_TABLE_CELL_MISSING)])
+        XCTAssertEqual([c[0].place.start, c[0].place.len, c[0].range.start, c[0].range.len], [1, 3, 2, 1])
+        XCTAssertEqual([c[1].before.len, c[1].after.len], [3, 2])
+        withExtendedLifetime(kept) {}
+    }
+
     func testStyleFields() {
         let d = raw(.style(flags: UInt32(ZN_STYLE_ITALIC), fontScale: 1.5, foreground: ZN_COLOR_LINK, background: ZN_COLOR_CODE_BG))
         XCTAssertEqual(d.kind, ZN_DECO_STYLE.rawValue)

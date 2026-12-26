@@ -75,6 +75,13 @@ fn rust_layout_matches_c() {
         ("ZnDecoration.widget_data", offset_of!(ZnDecoration, widget_data)),
         ("ZnDecoration.reveal_range", offset_of!(ZnDecoration, reveal_range)),
         ("ZnDecoration.widget_height", offset_of!(ZnDecoration, widget_height)),
+        ("ZnTableCell", size_of::<ZnTableCell>()),
+        ("ZnTableCell.range", offset_of!(ZnTableCell, range)),
+        ("ZnTableCell.before", offset_of!(ZnTableCell, before)),
+        ("ZnTableCell.after", offset_of!(ZnTableCell, after)),
+        ("ZnTable", size_of::<ZnTable>()),
+        ("ZnTable.aligns", offset_of!(ZnTable, aligns)),
+        ("ZnTable.cells", offset_of!(ZnTable, cells)),
         ("ZnEvent", size_of::<ZnEvent>()),
         ("ZnEvent.doc", offset_of!(ZnEvent, doc)),
         ("ZnEvent.range", offset_of!(ZnEvent, range)),
@@ -96,6 +103,7 @@ fn rust_layout_matches_c() {
         ("ZnPluginApiV1.will_release_widget_view", offset_of!(ZnPluginApiV1, will_release_widget_view)),
         ("ZN_PLUGIN_API_V1_MIN_SIZE", offset_of!(ZnPluginApiV1, on_command) + ptr),
         ("ZN_TOOLBAR_ITEM_MIN_SIZE", offset_of!(ZnToolbarItem, command_id) + size_of::<ZnStr>()),
+        ("ZN_TABLE_CELL_MIN_SIZE", offset_of!(ZnTableCell, after) + size_of::<ZnStr>()),
         ("ZN_DECORATION_MIN_SIZE", offset_of!(ZnDecoration, bar_token) + size_of::<u32>()),
     ];
     assert_eq!(rust.len(), c.len(), "the C table has rows this test does not check");

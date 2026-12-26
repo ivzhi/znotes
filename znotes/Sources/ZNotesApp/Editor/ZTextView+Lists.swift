@@ -12,7 +12,8 @@ extension ZTextView {
     @discardableResult
     func performListCommand(_ command: ListCommand, target: NSRange? = nil) -> Task<Void, Never>? {
         if target != nil { finishComposition() }
-        guard isEditable, !hasMarkedText() else {
+        let isInTable = target.map { decorations?.shownTable(at: $0) != nil } ?? isInTableCell
+        guard isEditable, !hasMarkedText(), !isInTable else {
             if target == nil { NSSound.beep() }
             return nil
         }

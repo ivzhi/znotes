@@ -698,6 +698,10 @@
         "ru": "Группа {0}",
         "text": "Grupo {0}"
       },
+      "Header, column {0}": {
+        "ru": "Заголовок, колонка {0}",
+        "text": "Encabezado, columna {0}"
+      },
       "Help": {
         "ru": "Справка",
         "text": "Ayuda"
@@ -1474,6 +1478,10 @@
         "ru": "Показать в Finder",
         "text": "Mostrar en el Finder"
       },
+      "Row {0}, column {1}": {
+        "ru": "Строка {0}, колонка {1}",
+        "text": "Fila {0}, columna {1}"
+      },
       "Same as System": {
         "ru": "Как в системе",
         "text": "Igual que el sistema"
@@ -1689,6 +1697,10 @@
       "Tab {0}": {
         "ru": "Вкладка {0}",
         "text": "Pestaña {0}"
+      },
+      "Table, rows: {0}, columns: {1}": {
+        "ru": "Таблица, строк: {0}, колонок: {1}",
+        "text": "Tabla, filas: {0}, columnas: {1}"
       },
       "Tabs": {
         "ru": "Табуляция",
@@ -2680,6 +2692,18 @@
         "ru": "Адрес",
         "text": "Dirección"
       },
+      "Align Column Center": {
+        "ru": "Выровнять колонку по центру",
+        "text": "Centrar columna"
+      },
+      "Align Column Left": {
+        "ru": "Выровнять колонку по левому краю",
+        "text": "Alinear columna a la izquierda"
+      },
+      "Align Column Right": {
+        "ru": "Выровнять колонку по правому краю",
+        "text": "Alinear columna a la derecha"
+      },
       "Bold": {
         "ru": "Жирный",
         "text": "Negrita"
@@ -2700,6 +2724,10 @@
         "ru": "Выбрать…",
         "text": "Elegir…"
       },
+      "Clear Column Alignment": {
+        "ru": "Убрать выравнивание колонки",
+        "text": "Quitar alineación de la columna"
+      },
       "Code": {
         "ru": "Код",
         "text": "Código"
@@ -2707,6 +2735,22 @@
       "Code Block": {
         "ru": "Блок кода",
         "text": "Bloque de código"
+      },
+      "Columns (1 to 10)": {
+        "ru": "Колонки (от 1 до 10)",
+        "text": "Columnas (de 1 a 10)"
+      },
+      "Delete Table": {
+        "ru": "Удалить таблицу",
+        "text": "Eliminar tabla"
+      },
+      "Delete Table Column": {
+        "ru": "Удалить колонку таблицы",
+        "text": "Eliminar columna de la tabla"
+      },
+      "Delete Table Row": {
+        "ru": "Удалить строку таблицы",
+        "text": "Eliminar fila de la tabla"
       },
       "Description": {
         "ru": "Описание",
@@ -2752,9 +2796,25 @@
         "ru": "Вставить",
         "text": "Insertar"
       },
+      "Insert Column Left": {
+        "ru": "Вставить колонку слева",
+        "text": "Insertar columna a la izquierda"
+      },
+      "Insert Column Right": {
+        "ru": "Вставить колонку справа",
+        "text": "Insertar columna a la derecha"
+      },
       "Insert Full Path": {
         "ru": "Вставить полный путь",
         "text": "Insertar ruta completa"
+      },
+      "Insert Row Above": {
+        "ru": "Вставить строку выше",
+        "text": "Insertar fila encima"
+      },
+      "Insert Row Below": {
+        "ru": "Вставить строку ниже",
+        "text": "Insertar fila debajo"
       },
       "Italic": {
         "ru": "Курсив",
@@ -2832,6 +2892,10 @@
         "ru": "Убрать ссылку",
         "text": "Quitar enlace"
       },
+      "Rows under the header (1 to 10)": {
+        "ru": "Строки под заголовком (от 1 до 10)",
+        "text": "Filas bajo el encabezado (de 1 a 10)"
+      },
       "Save Document": {
         "ru": "Сохранить документ",
         "text": "Guardar documento"
@@ -2847,6 +2911,10 @@
       "Section not found: {}": {
         "ru": "Раздел не найден: {}",
         "text": "Sección no encontrada: {}"
+      },
+      "Show Table Source": {
+        "ru": "Показать исходник таблицы",
+        "text": "Mostrar el código de la tabla"
       },
       "Source": {
         "ru": "Исходник",
@@ -2871,6 +2939,14 @@
       "Synchronized scrolling": {
         "ru": "Синхронная прокрутка",
         "text": "Desplazamiento sincronizado"
+      },
+      "Table": {
+        "ru": "Таблица",
+        "text": "Tabla"
+      },
+      "Table…": {
+        "ru": "Таблица…",
+        "text": "Tabla…"
       },
       "Text": {
         "ru": "Текст",

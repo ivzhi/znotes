@@ -65,6 +65,8 @@ pub struct Look {
     images: HashMap<String, Loaded>,
     views: HashMap<u64, ImageView>,
     area: Area,
+    /// Tables shown as the source until the cursor leaves them.
+    sources: HashSet<u64>,
     /// Known since the first parsing: the question reads the tab from the disk.
     folder: Option<PathBuf>,
 }
@@ -82,6 +84,7 @@ impl Look {
             images: HashMap::new(),
             views: HashMap::new(),
             area: SOME_AREA,
+            sources: HashSet::new(),
             folder: None,
         }
     }
@@ -93,12 +96,21 @@ impl Look {
         }
     }
 
-    fn take(&mut self, rev: u64, marks: Vec<decorate::Decoration>) {
+    /// `selection`: a table that comes out of an edit of its part stays the source while the cursor is in it.
+    fn take(&mut self, rev: u64, marks: Vec<decorate::Decoration>, selection: &[Range16]) {
         let widgets = marks.iter().filter_map(|m| match &m.what {
             What::Widget(w) => Some((m.range, kind(w))),
             _ => None,
         });
-        self.ids = self.identity.assign(widgets.collect());
+        let widgets: Vec<_> = widgets.collect();
+        let last = self.identity.last();
+        let made = |(range, kind): &(Range16, Kind)| {
+            self.rev != 0 && *kind == Kind::Table && !self.identity.is_new(*range) && touches(*range, selection)
+        };
+        let made: Vec<bool> = widgets.iter().map(made).collect();
+        self.ids = self.identity.assign(widgets);
+        self.sources.retain(|id| self.ids.contains(id));
+        self.sources.extend(self.ids.iter().zip(made).filter(|(id, made)| *made && **id > last).map(|i| i.0));
         self.marks = marks;
         self.rev = rev;
         let used: HashSet<String> = self.pictures().map(|p| p.1.to_string()).collect();
@@ -117,28 +129,59 @@ impl Look {
         })
     }
 
+    /// The cursor has moved. `true`: a table is a grid again.
+    fn left(&mut self, selection: &[Range16]) -> bool {
+        let count = self.sources.len();
+        let identity = &self.identity;
+        self.sources.retain(|id| identity.find(*id).is_some_and(|t| touches(t.0, selection)));
+        self.sources.len() < count
+    }
+
+    /// The table with the selection is shown as the source. `false`: there is none, or it is already.
+    fn open_table(&mut self, selection: &[Range16]) -> bool {
+        let widgets = self.marks.iter().filter(|m| matches!(m.what, What::Widget(_))).zip(&self.ids);
+        let mut tables = widgets.filter(|(m, _)| matches!(m.what, What::Widget(Widget::Table(_))));
+        let found = tables.find(|(m, _)| touches(m.range, selection)).map(|t| *t.1);
+        found.is_some_and(|id| self.sources.insert(id))
+    }
+
     fn layer(&self) -> Vec<Decoration> {
         let mut ids = self.ids.iter();
+        // The end of the last table that is shown as the source.
+        let mut source = 0;
         self.marks
             .iter()
-            .map(|m| {
+            .filter_map(|m| {
+                if m.what == What::Hide && m.range.start < source {
+                    return None;
+                }
                 let reveal = m.reveal.map_or(Reveal::OnCaretLine, Reveal::Inside);
                 let (id, kind) = match &m.what {
                     What::Style(s) => (0, style(*s)),
                     What::Block(Block::Quote) => (0, block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR)),
                     What::Block(Block::Code) => (0, block(ZN_COLOR_CODE_BG, ZN_COLOR_NONE)),
                     What::Hide => (0, DecorationKind::Hide { reveal }),
+                    What::Widget(Widget::Table(table)) => {
+                        let id = ids.next().copied().unwrap_or_default();
+                        if self.sources.contains(&id) {
+                            source = m.range.end();
+                            return None;
+                        }
+                        let widget = WidgetKind::Table(table.clone());
+                        (id, DecorationKind::Widget { widget, reveal: Reveal::Never, width: 0.0, height: 0.0 })
+                    }
                     What::Widget(w) => {
                         let (widget, (width, height)) = match w {
                             Widget::CheckBox { checked } => (WidgetKind::Checkbox { checked: *checked }, (0.0, 0.0)),
                             Widget::Rule => (WidgetKind::Rule, (0.0, 0.0)),
                             Widget::Image { url, .. } => (WidgetKind::Custom, self.size(url)),
+                            Widget::Table(_) => unreachable!("above"),
                         };
                         let id = ids.next().copied().unwrap_or_default();
                         (id, DecorationKind::Widget { widget, reveal, width, height })
                     }
                 };
-                Decoration { id, range: m.range, kind }
+                Some(Decoration { id, range: m.range, kind })
             })
             .collect()
     }
@@ -202,7 +245,13 @@ fn kind(w: &Widget) -> Kind {
         Widget::CheckBox { .. } => Kind::CheckBox,
         Widget::Rule => Kind::Rule,
         Widget::Image { url, .. } => Kind::Image(url.clone()),
+        Widget::Table(_) => Kind::Table,
     }
+}
+
+/// A cursor at the end of a table is in it.
+fn touches(table: Range16, selection: &[Range16]) -> bool {
+    selection.iter().any(|s| s.start <= table.end() && table.start <= s.end())
 }
 
 fn block(bg: ColorToken, bar: ColorToken) -> DecorationKind {
@@ -243,6 +292,11 @@ fn toggle(doc: Doc, rev: u64, range: Range16, name: &str) -> Result<()> {
         doc.scroll_to(visible.start, false)?;
     }
     Ok(())
+}
+
+/// What is selected now.
+fn selected(doc: Doc) -> Vec<Range16> {
+    doc.selection().map(|s| s.ranges).unwrap_or_default()
 }
 
 impl App {
@@ -306,8 +360,10 @@ impl App {
         if marks.is_none() {
             self.host.log(LogLevel::Error, "the text cannot be formatted: the parser panicked");
         }
-        if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
-            look.take(rev, marks.unwrap_or_default());
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let doc = tab.doc;
+        if let Some(look) = &mut tab.look {
+            look.take(rev, marks.unwrap_or_default(), &selected(doc));
             self.send_layer(key);
             self.want_images(key);
         }
@@ -324,6 +380,24 @@ impl App {
         look.show(self.host);
     }
 
+    /// The cursor may have left a table that is shown as the source.
+    pub fn look_at_tables(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let doc = tab.doc;
+        if tab.look.as_mut().is_some_and(|l| !l.sources.is_empty() && l.left(&selected(doc))) {
+            self.send_layer(key);
+        }
+    }
+
+    /// "Show Table Source", until the cursor leaves the table.
+    pub fn show_table_source(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let doc = tab.doc;
+        if tab.look.as_mut().is_some_and(|l| l.open_table(&selected(doc))) {
+            self.send_layer(key);
+        }
+    }
+
     /// The tab goes to another mode.
     pub fn undecorate(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.look.is_some()) else { return };
@@ -335,10 +409,14 @@ impl App {
         self.forget_images(key);
     }
 
-    /// A click on a check box changes one character: the selection and the scroll position stay.
-    pub fn widget_used(&mut self, doc: Doc, id: u64) {
+    /// A click on a check box changes one character: the selection and the scroll position stay. `action`: for a table.
+    pub fn widget_used(&mut self, doc: Doc, id: u64, action: f64) {
         let Some(look) = self.tabs.get(&doc.handle()).and_then(|t| t.look.as_ref()) else { return };
-        let Some((range, Kind::CheckBox)) = look.identity.find(id) else { return };
+        let range = match look.identity.find(id) {
+            Some((range, Kind::CheckBox)) => range,
+            Some((_, Kind::Table)) => return self.table_used(doc, action),
+            _ => return,
+        };
         // The answer to every change is a new layer, so an older one means that the text has changed again.
         match toggle(doc, look.rev, range, &strings::CHECK.get(self.host)) {
             Ok(()) | Err(Error::STALE_REV) => {}
@@ -516,7 +594,7 @@ mod tests {
 
     fn look(text: &str) -> Look {
         let mut look = Look::new();
-        look.take(1, decorate::decorations(text));
+        look.take(1, decorate::decorations(text), &[]);
         look
     }
 
@@ -539,9 +617,9 @@ mod tests {
         let widgets: Vec<(u64, WidgetKind, f32)> = layer
             .iter()
             .filter_map(|d| match d.kind {
-                DecorationKind::Widget { widget, reveal, height, .. } => {
+                DecorationKind::Widget { ref widget, reveal, height, .. } => {
                     assert_eq!(reveal, Reveal::OnCaretLine);
-                    Some((d.id, widget, height))
+                    Some((d.id, widget.clone(), height))
                 }
                 _ => None,
             })
@@ -565,10 +643,76 @@ mod tests {
         let mut look = look("- [ ] a\n\n![x](y)\n");
         assert_eq!(look.ids, [1, 2]);
         look.edited(2, Range16::new(0, 0), 5);
-        look.take(2, decorate::decorations("abc\n\n- [ ] a\n\n![x](y)\n"));
+        look.take(2, decorate::decorations("abc\n\n- [ ] a\n\n![x](y)\n"), &[]);
         assert_eq!(look.ids, [1, 2]);
         look.edited(2, Range16::new(0, 0), 5);
         assert_eq!(look.identity.find(1).unwrap().0.start, 7, "the event of an edit that is already in the text");
+    }
+
+    /// `true` for every table that is a grid.
+    fn grids(l: &Look) -> Vec<bool> {
+        let shown = l.layer();
+        let id = |m: &decorate::Decoration| match &m.what {
+            What::Widget(Widget::Table(_)) => Some(shown.iter().any(|d| {
+                d.range == m.range && matches!(d.kind, DecorationKind::Widget { widget: WidgetKind::Table(_), .. })
+            })),
+            _ => None,
+        };
+        l.marks.iter().filter_map(id).collect()
+    }
+
+    /// Item 8 of the plan: a grid or the source.
+    #[test]
+    fn a_grid_or_the_source() {
+        const TABLE: &str = "|**a**|\n|-|\n|1|\n";
+        let cursor = |at| [Range16::new(at, 0)];
+        let edited = |l: &mut Look, rev, range, length, text: &str, at| {
+            l.edited(rev, range, length);
+            l.take(rev, decorate::decorations(text), &cursor(at));
+        };
+        // An opened file, wherever the cursor is.
+        let mut l = Look::new();
+        l.take(1, decorate::decorations(TABLE), &cursor(2));
+        assert_eq!(grids(&l), [true]);
+
+        // A pasted table, before and after another one.
+        let two = format!("{TABLE}\n{TABLE}");
+        let length = utf16_len(TABLE);
+        edited(&mut l, 2, Range16::new(length, 0), length + 1, &two, length + 3);
+        assert_eq!(grids(&l), [true, true]);
+
+        // One more row, typed or not, does not change anything.
+        edited(&mut l, 3, Range16::new(0, 0), 0, &two.replacen("|1|", "|1|\n|2|", 1), 15);
+        assert_eq!(grids(&l), [true, true]);
+
+        // The delimiter row becomes right: the source until the cursor leaves it. Nothing is hidden in it.
+        let mut l = Look::new();
+        l.take(1, decorate::decorations("|**a**|\n|*|\n|1|\n"), &cursor(10));
+        assert_eq!(grids(&l), [] as [bool; 0]);
+        edited(&mut l, 2, Range16::new(9, 1), 1, TABLE, 10);
+        assert_eq!(grids(&l), [false]);
+        assert!(!l.layer().iter().any(|d| matches!(d.kind, DecorationKind::Hide { .. })));
+        assert!(!l.left(&cursor(15)), "the end of the table");
+        assert!(l.left(&cursor(16)) && !l.left(&cursor(16)));
+        assert_eq!(grids(&l), [true]);
+
+        // The cursor is somewhere else.
+        let mut l = Look::new();
+        l.take(1, decorate::decorations("```\n|a|\n|-|\n"), &cursor(1));
+        edited(&mut l, 2, Range16::new(0, 4), 0, "\n|a|\n|-|\n", 0);
+        assert_eq!(grids(&l), [true]);
+
+        // The command opens only its own table, also after an edit in it.
+        let mut l = Look::new();
+        l.take(1, decorate::decorations(&two), &cursor(2));
+        assert!(
+            l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length))
+        );
+        assert_eq!(grids(&l), [true, false]);
+        edited(&mut l, 2, Range16::new(length + 2, 0), 1, &format!("{TABLE}\n|x{}", &TABLE[1..]), length + 3);
+        assert_eq!(grids(&l), [true, false]);
+        assert!(l.left(&cursor(0)));
+        assert_eq!(grids(&l), [true, true]);
     }
 
     #[test]
@@ -578,7 +722,7 @@ mod tests {
         for url in ["a", "b"] {
             l.images.insert(url.into(), Loaded { load: Load::Failed, task: 0, data: None, pixels: 0 });
         }
-        l.take(2, decorate::decorations("![x](b)\n"));
+        l.take(2, decorate::decorations("![x](b)\n"), &[]);
         assert_eq!(l.images.keys().collect::<Vec<_>>(), ["b"]);
     }
 }

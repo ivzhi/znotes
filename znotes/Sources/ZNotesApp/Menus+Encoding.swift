@@ -11,6 +11,7 @@ extension MenuBuilder {
 
 extension ZTextView {
     @objc func fixTextEncoding(_ sender: Any?) {
+        if isRefusedInCell(#selector(fixTextEncoding(_:))) { return }
         guard let editor = delegate as? EditorController, let window,
             let session = MojibakeSession(document: editor.document, view: self)
         else { return }

@@ -5,6 +5,9 @@ use crate::app::App;
 use crate::edits::{Button, Change, List, Page, Style};
 use crate::modes::Mode;
 use crate::strings::{self, Text};
+use crate::table::{self, Action};
+use comrak::nodes::TableAlignment;
+use znotes_plugin::sys::{ZN_TABLE_ADD_ROW, ZN_TABLE_DELETE_ROW};
 use znotes_plugin::*;
 
 /// The number of heading levels, plain text included.
@@ -30,7 +33,7 @@ const fn item(button: Button, id: &'static str, title: &'static Text, symbol: &'
 }
 
 /// After the list of headings, from left to right.
-const ITEMS: [Item; 12] = [
+const ITEMS: [Item; 13] = [
     Item { shortcut: Some("cmd+b"), ..item(Button::Style(Style::Bold), "bold", &strings::BOLD, "bold") },
     Item { shortcut: Some("cmd+i"), ..item(Button::Style(Style::Italic), "italic", &strings::ITALIC, "italic") },
     item(Button::Style(Style::Strike), "strikethrough", &strings::STRIKETHROUGH, "strikethrough"),
@@ -42,8 +45,36 @@ const ITEMS: [Item; 12] = [
     item(Button::CodeBlock, "code-block", &strings::CODE_BLOCK, "curlybraces"),
     Item { shortcut: Some("cmd+k"), apart: true, ..item(Button::Link, "link", &strings::LINK_COMMAND, "link") },
     item(Button::Image, "image", &strings::IMAGE_COMMAND, "photo"),
+    Item { toggle: false, ..item(Button::Table, TABLE, &strings::TABLE_COMMAND, "tablecells") },
     Item { toggle: false, ..item(Button::Rule, "rule", &strings::RULE, "minus") },
 ];
+
+/// In a table its button is a list: a choice runs `table:<number>`.
+const TABLE: &str = "table";
+
+/// What can be done with the table of the cursor, in the menu and in the list. `None`: show its source.
+const TABLE_ACTIONS: [(&str, &Text, Option<Action>); 12] = [
+    ("table-row-above", &strings::ROW_ABOVE, Some(Action::RowAbove)),
+    ("table-row-below", &strings::ROW_BELOW, Some(Action::RowBelow)),
+    ("table-column-left", &strings::COLUMN_LEFT, Some(Action::ColumnLeft)),
+    ("table-column-right", &strings::COLUMN_RIGHT, Some(Action::ColumnRight)),
+    ("table-delete-row", &strings::DELETE_ROW, Some(Action::DeleteRow)),
+    ("table-delete-column", &strings::DELETE_COLUMN, Some(Action::DeleteColumn)),
+    ("table-delete", &strings::DELETE_TABLE, Some(Action::DeleteTable)),
+    ("table-align-left", &strings::ALIGN_LEFT, Some(Action::Align(TableAlignment::Left))),
+    ("table-align-center", &strings::ALIGN_CENTER, Some(Action::Align(TableAlignment::Center))),
+    ("table-align-right", &strings::ALIGN_RIGHT, Some(Action::Align(TableAlignment::Right))),
+    ("table-align-none", &strings::ALIGN_NONE, Some(Action::Align(TableAlignment::None))),
+    ("table-source", &strings::TABLE_SOURCE, None),
+];
+
+/// The number in `TABLE_ACTIONS` of a command.
+pub fn table_action(command: &str) -> Option<usize> {
+    match command.strip_prefix(TABLE).and_then(|n| n.strip_prefix(':')) {
+        Some(n) => n.parse().ok().filter(|n| *n < TABLE_ACTIONS.len()),
+        None => TABLE_ACTIONS.iter().position(|a| a.0 == command),
+    }
+}
 
 fn heading_title(host: Host, level: usize) -> String {
     match level {
@@ -58,6 +89,7 @@ pub fn undo_name(host: Host, button: Button) -> String {
         Button::Heading(level) => heading_title(host, level.into()),
         Button::Link => strings::LINK.get(host).into_owned(),
         Button::Image => strings::IMAGE.get(host).into_owned(),
+        Button::Table => strings::TABLE.get(host).into_owned(),
         _ => ITEMS.iter().find(|i| i.button == button).map_or(String::new(), |i| i.title.get(host).into_owned()),
     }
 }
@@ -69,6 +101,9 @@ pub fn register(host: Host) -> Result<()> {
     }
     for i in &ITEMS {
         host.register_command(&Command { shortcut: i.shortcut, ..Command::titled(i.id, &i.title.get(host)) })?;
+    }
+    for (id, title, _) in &TABLE_ACTIONS {
+        host.register_command(&Command::titled(id, &title.get(host)))?;
     }
     Ok(())
 }
@@ -90,11 +125,13 @@ pub struct Buttons {
     /// The level all the selected lines have.
     level: Option<u8>,
     headings: bool,
+    /// The cursor is in a table that can be changed.
+    table: bool,
 }
 
 impl Buttons {
     /// Before the first answer: nothing is known, and a press looks at the text itself.
-    pub const UNKNOWN: Buttons = Buttons { pressed: 0, enabled: u16::MAX, level: None, headings: true };
+    pub const UNKNOWN: Buttons = Buttons { pressed: 0, enabled: u16::MAX, level: None, headings: true, table: false };
 
     pub fn of(text: &str, selection: &[Range16]) -> Buttons {
         let page = Page::new(text, selection);
@@ -106,6 +143,7 @@ impl Buttons {
             enabled: bits(&|b| page.enabled(b)),
             level: (0..LEVELS as u8).find(|l| page.pressed(Button::Heading(*l))),
             headings: page.enabled(Button::Heading(0)),
+            table: page.in_grid() && table::at(text, selection).is_some(),
         }
     }
 
@@ -115,6 +153,8 @@ impl Buttons {
             heading: strings::HEADING.get(host).into_owned(),
             levels: (0..LEVELS).map(|l| heading_title(host, l)).collect(),
             items: ITEMS.iter().map(|i| i.title.get(host).into_owned()).collect(),
+            table: strings::TABLE.get(host).into_owned(),
+            actions: TABLE_ACTIONS.iter().map(|a| a.1.get(host).into_owned()).collect(),
         }
     }
 
@@ -129,6 +169,11 @@ impl Buttons {
         for (n, (i, title)) in ITEMS.iter().zip(&titles.items).enumerate() {
             if i.apart {
                 out.push(ToolbarItem::separator(""));
+            }
+            if i.button == Button::Table && self.table {
+                let actions = titles.actions.iter().map(String::as_str).collect();
+                out.push(ToolbarItem::dropdown(TABLE, &titles.table, TABLE, actions));
+                continue;
             }
             let has = |bits: u16| bits >> n & 1 == 1;
             let item = if i.toggle {
@@ -146,6 +191,8 @@ pub struct Titles {
     heading: String,
     levels: Vec<String>,
     items: Vec<String>,
+    table: String,
+    actions: Vec<String>,
 }
 
 /// The state of the buttons of a tab. It is found in the background: the text may be long.
@@ -212,7 +259,7 @@ impl App {
     /// A button or its command, in any mode.
     pub fn press(&mut self, key: u64, button: Button) -> Result<()> {
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
-        if matches!(button, Button::Link | Button::Image) {
+        if matches!(button, Button::Link | Button::Image | Button::Table) {
             return self.open_form(key, button);
         }
         let (text, rev, selection) = read(doc)?;
@@ -231,6 +278,36 @@ impl App {
                 Some(change) => apply(doc, rev, change, &undo_name(self.host, button)),
                 None => Ok(()),
             },
+        }
+    }
+
+    /// An action with the table of the cursor, by its number in `TABLE_ACTIONS`. Works in any mode.
+    pub fn press_table(&mut self, key: u64, number: usize) -> Result<()> {
+        let (_, title, action) = &TABLE_ACTIONS[number];
+        let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
+        let Some(action) = *action else {
+            self.show_table_source(key);
+            return Ok(());
+        };
+        let (text, rev, selection) = read(doc)?;
+        let change = table::at(&text, &selection).and_then(|(t, cell)| t.change_at(action, cell, selection[0]));
+        change.map_or(Ok(()), |c| apply(doc, rev, c, &title.get(self.host)))
+    }
+
+    /// znotes asks for a row, or to delete one.
+    pub fn table_used(&mut self, doc: Doc, action: f64) {
+        let done = read(doc).and_then(|(text, rev, selection)| {
+            let Some((table, (row, column))) = table::at(&text, &selection) else { return Ok(()) };
+            let (cell, title, action) = match action as u32 {
+                ZN_TABLE_ADD_ROW => ((table.rows.len() - 1, 0), strings::ROW_BELOW, Action::RowBelow),
+                ZN_TABLE_DELETE_ROW => ((row, column), strings::DELETE_ROW, Action::DeleteRow),
+                _ => return Ok(()),
+            };
+            let change = table.change(action, cell, selection[0]);
+            change.map_or(Ok(()), |c| apply(doc, rev, c, &title.get(self.host)))
+        });
+        if let Err(e) = done {
+            self.host.log(LogLevel::Warn, &format!("the table does not change: {e}"));
         }
     }
 
@@ -296,8 +373,13 @@ mod tests {
             assert_eq!(button(id), None, "{id}");
         }
         for i in &ITEMS {
-            assert_eq!(button(i.id), Some(i.button));
+            assert_eq!((button(i.id), table_action(i.id)), (Some(i.button), None));
         }
+        for (n, a) in TABLE_ACTIONS.iter().enumerate() {
+            assert_eq!((button(a.0), table_action(a.0)), (None, Some(n)));
+            assert_eq!(table_action(&format!("table:{n}")), Some(n));
+        }
+        assert_eq!((table_action("table:12"), table_action("table:-1"), table_action("table")), (None, None, None));
     }
 
     /// What the buttons show: `+` pressed, `-` grey.
@@ -308,6 +390,8 @@ mod tests {
             heading: "h".into(),
             levels: vec![String::new(); LEVELS],
             items: vec![String::new(); ITEMS.len()],
+            table: String::new(),
+            actions: vec![String::new(); TABLE_ACTIONS.len()],
         };
         let mut out = Vec::new();
         for i in b.items(&titles).iter().filter(|i| i.kind != ToolbarKind::Separator) {
@@ -328,7 +412,7 @@ mod tests {
     #[test]
     fn pressed_and_grey() {
         let blocks =
-            "-bold -italic -strikethrough -code -bulleted-list -numbered-list -checklist -quote -link -image -rule";
+            "-bold -italic -strikethrough -code -bulleted-list -numbered-list -checklist -quote -link -image -table -rule";
         for (text, selection, want) in [
             ("слово", &[(2, 0)][..], "0"),
             ("## **a** b", &[(6, 0)], "2 +bold"),
@@ -343,12 +427,26 @@ mod tests {
             ("- [ ] a", &[(6, 1)], "0 +checklist"),
             ("[a](b)", &[(1, 1)], "0 +link"),
             ("# a\nb", &[(2, 3)], "-link -image"), // two levels
-            ("a b", &[(0, 1), (2, 1)], "0 -link -image"),
+            ("a b", &[(0, 1), (2, 1)], "0 -link -image -table"),
         ] {
             assert_eq!(shown(text, selection), want, "{text:?} {selection:?}");
         }
         let code = shown("```\na\n```", &[(4, 1)]);
         assert_eq!(code, format!("-heading {}", blocks.replace("-link", "+code-block -link")));
+    }
+
+    /// In a table the button is a list of actions, and nothing makes a block of it.
+    #[test]
+    fn buttons_in_a_table() {
+        let of = |text: &str, at| Buttons::of(text, &[Range16::new(at, 0)]);
+        assert!(of("|a|\n|-|\n", 2).table);
+        let blocks = "-heading -bulleted-list -numbered-list -checklist -quote -code-block -rule";
+        assert_eq!(shown("|a|\n|-|\n", &[(2, 0)]), blocks);
+        // An extra cell: only the source, and no actions. After the table: a new one.
+        assert!(!of("|a|\n|-|\n|1|2|", 10).table);
+        assert!(shown("|a|\n|-|\n|1|2|", &[(10, 0)]).contains("-table"));
+        assert!(!of("|a|\n|-|\n", 8).table);
+        assert!(!shown("|a|\n|-|\n", &[(8, 0)]).contains("-table"));
     }
 
     #[test]

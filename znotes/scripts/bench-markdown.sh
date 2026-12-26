@@ -1,11 +1,13 @@
 #!/bin/sh
 # The Markdown split in the release app: typing latency with the preview open, time from a pause to the new preview,
 # first opening of the split, documents of 1, 2, 4 and 12 million characters. And WYSIWYG: typing and switching to it.
-# Usage: scripts/bench-markdown.sh [--wysiwyg] [runs]   (default 5; typing takes min(runs, 3) runs of 200 keys). Medians are
-# printed. --wysiwyg: only that mode.
+# And tables: typing in a cell of a document of 5 000 lines with 20 tables, and of a table of 2 000 cells.
+# Usage: scripts/bench-markdown.sh [--wysiwyg | --tables] [runs]   (default 5; typing takes min(runs, 3) runs of 200 keys). Medians are
+# printed. --wysiwyg, --tables: only that part.
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" = "--wysiwyg" ]; then export PART=wysiwyg; shift; fi
+if [ "${1:-}" = "--tables" ]; then export PART=tables; shift; fi
 RUNS="${1:-5}"
 [ -x build/znotes.app/Contents/MacOS/znotes ] || { echo "build the app first: make app" >&2; exit 1; }
 printf 'machine: %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
@@ -165,7 +167,39 @@ def wysiwyg(name, text, runs):
     report(f"{name}: typing p95 in the source", plain)
 
 
+def table(rows, columns, n=0):
+    lines = ["| " + " | ".join(f"Column {c}" for c in range(columns)) + " |", "|" + "---|" * columns]
+    lines += ["| " + " | ".join(f"cell **{n}**.{r}.{c}" if c % 3 == 0 else f"value {r * c}" for c in range(columns)) + " |" for r in range(rows - 1)]
+    return "\n".join(lines) + "\n\n"
+
+
+def tables(name, text, cell, runs):
+    """Goal: typing p95 of 16 ms in a cell."""
+    p95, longest, around = [], [], []
+    caret = text.index(cell) + len(cell)
+    for _ in range(runs):
+        r = Run(text)
+        bench = {"op": "bench", "count": 200, "at": -1, "intervalMs": 30, "text": "some words | and "}
+        r.go([command("mode-wysiwyg"), r.state('"formatted":true'), {"op": "select", "range": [caret, 0]}, {"op": "wait", "ms": 300},
+              {**bench, "path": r.path("cell.json")},
+              {"op": "select", "range": [0, 0]}, {"op": "wait", "ms": 300}, {**bench, "path": r.path("text.json")}])
+        b = r.read("cell.json")
+        p95.append(b["latencyP95Ms"])
+        longest.append(b["latencyMaxMs"])
+        around.append(r.read("text.json")["latencyP95Ms"])
+    report(f"{name}: typing p95 in a cell", p95)
+    report(f"{name}: typing max in a cell", longest)
+    report(f"{name}: typing p95 above the table", around)
+
+
 part = os.environ.get("PART", "all")
+if part in ("all", "tables"):
+    lines = document(lines=5000 - 20 * 12).replace("| Name | Value |\n|------|------:|\n", "").split("\n## ")
+    step = len(lines) // 20
+    # The other tables of the document are plain text here: just 20 are tables.
+    parts = [("\n## ".join(lines[i * step:(i + 1) * step] if i < 19 else lines[i * step:]) + "\n\n" + table(10, 5, i)) for i in range(20)]
+    tables("5 000 lines, 20 tables", "\n## ".join(parts), "cell **10**.4.0", min(RUNS, 3))
+    tables("a table of 2 000 cells", "Text\n\n" + table(200, 10) + "\nend\n", "cell **0**.5.3", min(RUNS, 3))
 if part in ("all", "typing"):
     typing("5 000 lines", document(lines=5000), min(RUNS, 3), RUNS)
 if part in ("all", "wysiwyg"):

@@ -51,6 +51,7 @@ extension ZTextView {
 
     @discardableResult
     func transformSelection(_ transform: TextTransform, runner: TextCommandRunner) -> Task<Void, Never> {
+        if isRefusedInCell(#selector(transformText(_:))) { return Task {} }
         let ranges = commandRanges()
         if ranges.isEmpty { return Task {} }
         return runner.run(

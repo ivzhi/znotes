@@ -180,20 +180,20 @@ final class FolderTree: NSObject {
 
     private func checkStats() {
         guard isRunning, model.usesStats else { return }
-        var wanted: [String: [String: FileEntry]] = [:]
+        var wanted: [String: [FileEntry]] = [:]
         // The order is of the whole folder, also of the files on other pages or out of sight.
-        if model.sort != .name {
-            for folder in model.shownFolders {
-                for e in model.listing(of: folder)?.files ?? [] { wanted[folder, default: [:]][e.name] = e }
-            }
+        let wholeFolders = model.sort != .name
+        if wholeFolders {
+            for folder in model.shownFolders { wanted[folder] = model.listing(of: folder)?.files }
         }
         if !columns.isEmpty {
             let visible = outline.rows(in: outline.visibleRect)
             for row in visible.location..<NSMaxRange(visible) {
-                if let entry = node(at: row)?.entry { wanted[FilePath.parent(entry.path), default: [:]][entry.file.name] = entry.file }
+                guard let entry = node(at: row)?.entry, !wholeFolders || entry.file.kind == .folder else { continue }
+                wanted[FilePath.parent(entry.path), default: []].append(entry.file)
             }
         }
-        for (folder, entries) in wanted { monitor.check(folder, Array(entries.values)) }
+        for (folder, entries) in wanted { monitor.check(folder, entries) }
     }
 
     func setFavorites(_ paths: [String]) {
