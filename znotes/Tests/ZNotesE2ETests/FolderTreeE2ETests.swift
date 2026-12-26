@@ -58,6 +58,7 @@ final class FolderTreeE2ETests: LanguageE2ECase {
         XCTAssertEqual(try XCTUnwrap(tree["width"] as? Double), 333, accuracy: 1)
         XCTAssertEqual((tree["expanded"] as? [String])?.suffix(2), [a, b])
         XCTAssertEqual(tree["selected"] as? [String], [], "where it was, not at the file")
+        XCTAssertEqual(try XCTUnwrap(part("toolbar", "after.json")["tabBarMinX"] as? Double), 334, accuracy: 1, "the tabs are next to it")
     }
 
     /// AC-17, AC-20: the columns, the order and the favorite folders after a restart, in every window.
