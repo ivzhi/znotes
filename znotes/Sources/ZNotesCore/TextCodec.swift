@@ -181,9 +181,10 @@ public enum TextCodec {
         if bytes.starts(with: [0xFE, 0xFF]) { return (.utf16BE, 2) }
         if bytes.isEmpty { return (defaultEncoding, 0) }
         if let utf16 = guessUTF16WithoutBOM(bytes) { return (utf16, 0) }
-        if String(bytes: bytes, encoding: .utf8) != nil {
-            // Pure ASCII is valid in every supported 8-bit encoding; prefer the configured default.
-            if !bytes.contains(where: { $0 >= 0x80 }), defaultEncoding != .utf16LE, defaultEncoding != .utf16BE {
+        if let text = String(bytes: bytes, encoding: .utf8) {
+            // Pure ASCII is valid in every supported 8-bit encoding; prefer the configured default. Only in ASCII does
+            // every byte make its own UTF-16 unit; the counting is in the standard library, fast in a debug build too.
+            if text.utf16.count == bytes.count, defaultEncoding != .utf16LE, defaultEncoding != .utf16BE {
                 return (defaultEncoding, 0)
             }
             return (.utf8, 0)
@@ -247,15 +248,23 @@ public enum TextCodec {
     public static func detectLineEnding(_ s: String) -> (LineEnding, Bool)? {
         var lf = 0, crlf = 0, cr = 0
         var prevCR = false
-        for u in s.utf8 {
-            if u == 0x0A {
-                if prevCR { crlf += 1; cr -= 1 } else { lf += 1 }
-                prevCR = false
-            } else if u == 0x0D {
-                cr += 1
-                prevCR = true
-            } else {
-                prevCR = false
+        var text = s
+        text.withUTF8 { bytes in
+            var i = 0 // not `for`: see `LineIndex.scanBreaks`
+            while i < bytes.count {
+                let u = bytes[i]
+                i += 1
+                if u > 0x0D {
+                    prevCR = false
+                } else if u == 0x0A {
+                    if prevCR { crlf += 1; cr -= 1 } else { lf += 1 }
+                    prevCR = false
+                } else if u == 0x0D {
+                    cr += 1
+                    prevCR = true
+                } else {
+                    prevCR = false
+                }
             }
         }
         let kinds = [lf, crlf, cr].filter { $0 > 0 }.count

@@ -10,14 +10,18 @@ struct MissingFile: Equatable {
     /// False: znotes has not read the file, so there is nothing to save in its place.
     let textIsInTab: Bool
 
-    static func message(_ files: [MissingFile]) -> String {
-        let names = files.prefix(UnsavedFiles.listLimit).map(\.name).joined(separator: ", ")
+    static func message(gone files: [String]) -> String {
+        let names = files.prefix(UnsavedFiles.listLimit).joined(separator: ", ")
         let more = files.count - UnsavedFiles.listLimit
-        let what = more > 0
+        return more > 0
             ? L("Файлы удалены или переименованы: \(names) и ещё \(more).", "Files deleted or renamed: \(names) and \(more) more.")
             : files.count > 1
             ? L("Файлы удалены или переименованы: \(names).", "Files deleted or renamed: \(names).")
             : L("Файл удалён или переименован: \(names).", "File deleted or renamed: \(names).")
+    }
+
+    static func message(_ files: [MissingFile]) -> String {
+        let what = message(gone: files.map(\.name))
         if files.allSatisfy(\.textIsInTab) {
             return what + " " + (files.count > 1 ? L("Текст остался во вкладках.", "The text is still in the tabs.")
                                                  : L("Текст остался во вкладке.", "The text is still in the tab."))
