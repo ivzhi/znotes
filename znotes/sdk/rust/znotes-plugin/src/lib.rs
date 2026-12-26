@@ -848,6 +848,8 @@ impl WidgetView {
 
 impl Decoration {
     /// The result points into the decoration and into `tables`, where the cells of a table go: both have to outlive it.
+    /// Boxed, because a decoration keeps the address of its table while `tables` grows.
+    #[allow(clippy::vec_box)]
     fn raw(&self, tables: &mut Vec<Box<RawTable>>) -> ZnDecoration {
         // SAFETY: a struct of integers, floats and a pointer: all zeros is "nothing".
         let mut d: ZnDecoration = unsafe { core::mem::zeroed() };
@@ -886,7 +888,8 @@ impl Decoration {
                     WidgetKind::Table(table) => {
                         d.widget_kind = sys::ZN_WIDGET_TABLE;
                         tables.push(table.raw());
-                        d.widget_data = tables.last().map_or(core::ptr::null(), |t| core::ptr::from_ref(&t.table).cast());
+                        d.widget_data =
+                            tables.last().map_or(core::ptr::null(), |t| core::ptr::from_ref(&t.table).cast());
                     }
                 }
                 *reveal
@@ -1263,7 +1266,8 @@ mod tests {
 
     #[test]
     fn a_table_goes_with_its_cells() {
-        let cell = |start, missing| TableCell { place: Range16::new(start, 3), range: Range16::new(start + 1, 1), missing };
+        let cell =
+            |start, missing| TableCell { place: Range16::new(start, 3), range: Range16::new(start + 1, 1), missing };
         let missing = Some([" | ".to_string(), " |".to_string()]);
         let table = Table { aligns: vec![0, sys::ZN_TABLE_ALIGN_RIGHT], cells: vec![cell(1, None), cell(5, missing)] };
         let widget = WidgetKind::Table(Arc::new(table));
@@ -1281,7 +1285,7 @@ mod tests {
             let cells = core::slice::from_raw_parts(t.cells.ptr.cast::<sys::ZnTableCell>(), 2);
             assert_eq!((cells[0].flags, cells[0].place.start, cells[0].range.start, cells[0].range.len), (0, 1, 2, 1));
             assert_eq!(cells[1].flags, sys::ZN_TABLE_CELL_MISSING);
-            assert_eq!((&*from_zstr(cells[1].before), &*from_zstr(cells[1].after)), (" | ", " |"));
+            assert_eq!((from_zstr(cells[1].before), from_zstr(cells[1].after)), (" | ", " |"));
         }
     }
 
