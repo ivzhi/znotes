@@ -4,7 +4,7 @@ import ZNotesCore
 /// A window the user closed. Its tabs live on in memory (with their undo history) and are written to the session like
 /// those of an open window, until the window comes back.
 final class ClosedWindow {
-    private let state: WindowState
+    private var state: WindowState
     private(set) var documents: [Document]
     private var activeID: UUID?
 
@@ -24,6 +24,9 @@ final class ClosedWindow {
         return s
     }
 
+    /// Folders of its tree have other paths now.
+    func follow(_ paths: [String: String]) { state.follow(paths) }
+
     fileprivate func remove(_ doc: Document) { documents.removeAll { $0 === doc } }
 }
 
@@ -40,6 +43,14 @@ struct ClosedItems {
     private var items: [Item] = []
 
     var isEmpty: Bool { items.isEmpty }
+    var documents: [Document] {
+        items.flatMap { item in
+            switch item {
+            case .tab(let doc): [doc]
+            case .window(let window): window.documents
+            }
+        }
+    }
     /// The last closed one at the end.
     var windows: [ClosedWindow] { items.compactMap { if case .window(let w) = $0 { w } else { nil } } }
 

@@ -99,6 +99,24 @@ public struct DirectoryListing: Sendable {
             && folders.elementsEqual(other.folders, by: same) && files.elementsEqual(other.files, by: same)
     }
 
+    /// The same folder at another place.
+    func moved(to path: String, realPath: String) -> DirectoryListing {
+        DirectoryListing(path: path, realPath: realPath, entries: folders + files, failure: failure)
+    }
+
+    /// One entry has another name.
+    func renaming(_ old: String, to new: String) -> DirectoryListing {
+        let entries = (folders + files).filter { $0.name != new || new == old }.map { entry in
+            guard entry.name == old else { return entry }
+            var e = entry
+            e.name = new
+            // Hidden by its name, or by a flag that stays.
+            e.isHidden = new.hasPrefix(".") || entry.isHidden && !old.hasPrefix(".")
+            return e
+        }
+        return DirectoryListing(path: path, realPath: realPath, entries: entries, failure: failure)
+    }
+
     /// New dates and sizes by names; the names stay.
     mutating func update(_ stats: [String: FileStat]) {
         for i in folders.indices { if let new = stats[folders[i].name] { folders[i].stat = new } }

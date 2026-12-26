@@ -104,6 +104,16 @@
         },
         "text": ""
       },
+      "A name cannot contain line breaks and other control characters.": {
+        "ru": "В имени не может быть перевода строки и других управляющих символов.",
+        "en": "A name cannot contain line breaks and other control characters.",
+        "text": ""
+      },
+      "A name cannot contain “/”.": {
+        "ru": "В имени не может быть «/».",
+        "en": "A name cannot contain “/”.",
+        "text": ""
+      },
       "About znotes": {
         "ru": "О программе znotes",
         "en": "About znotes",
@@ -132,6 +142,11 @@
       "All characters restored.": {
         "ru": "Все символы восстановлены.",
         "en": "All characters restored.",
+        "text": ""
+      },
+      "Another application has just changed this file or folder. Try again.": {
+        "ru": "Файл или папку только что изменила другая программа. Попробуйте ещё раз.",
+        "en": "Another application has just changed this file or folder. Try again.",
         "text": ""
       },
       "Apply": {
@@ -241,11 +256,28 @@
         },
         "text": ""
       },
+      "Cannot rename “{0}”. {1}": {
+        "ru": "Не удалось переименовать «{0}». {1}",
+        "en": "Cannot rename “{0}”. {1}",
+        "values": {
+          "{0}": "name of the file or folder",
+          "{1}": "the reason: a whole sentence"
+        },
+        "text": ""
+      },
       "Cannot save in {0}": {
         "ru": "Текст нельзя сохранить в {0}",
         "en": "Cannot save in {0}",
         "values": {
           "{0}": "name of the encoding"
+        },
+        "text": ""
+      },
+      "Cannot write the session: {0}": {
+        "ru": "Не удалось записать сессию: {0}",
+        "en": "Cannot write the session: {0}",
+        "values": {
+          "{0}": "what went wrong"
         },
         "text": ""
       },
@@ -555,6 +587,11 @@
         "en": "Enter Full Screen",
         "text": ""
       },
+      "Enter a name.": {
+        "ru": "Введите имя.",
+        "en": "Enter a name.",
+        "text": ""
+      },
       "Error: {0}": {
         "ru": "Ошибка: {0}",
         "en": "Error: {0}",
@@ -672,6 +709,19 @@
       "Find…": {
         "ru": "Найти…",
         "en": "Find…",
+        "text": ""
+      },
+      "First answer the open question.": {
+        "ru": "Сначала ответьте на открытый вопрос.",
+        "en": "First answer the open question.",
+        "text": ""
+      },
+      "First answer the question about the file “{0}”.": {
+        "ru": "Сначала ответьте на вопрос о файле «{0}».",
+        "en": "First answer the question about the file “{0}”.",
+        "values": {
+          "{0}": "name of the file"
+        },
         "text": ""
       },
       "Fix Encoding": {
@@ -1190,6 +1240,12 @@
         "en": "New Window",
         "text": ""
       },
+      "New name": {
+        "ru": "Новое имя",
+        "en": "New name",
+        "note": "field over the name of a file in the folder tree",
+        "text": ""
+      },
       "New terminal tab (⌃⇧`)": {
         "ru": "Новая вкладка терминала (⌃⇧`)",
         "en": "New terminal tab (⌃⇧`)",
@@ -1525,6 +1581,11 @@
       "Remove…": {
         "ru": "Удалить…",
         "en": "Remove…",
+        "text": ""
+      },
+      "Rename": {
+        "ru": "Переименовать",
+        "en": "Rename",
         "text": ""
       },
       "Reopen Closed Tab": {
@@ -1897,6 +1958,11 @@
         "en": "The JSON is valid",
         "text": ""
       },
+      "The disk is read-only.": {
+        "ru": "Диск доступен только для чтения.",
+        "en": "The disk is read-only.",
+        "text": ""
+      },
       "The document is empty": {
         "ru": "Документ пуст",
         "en": "The document is empty",
@@ -1926,6 +1992,23 @@
       "The folder has no strings.json.": {
         "ru": "В папке нет strings.json.",
         "en": "The folder has no strings.json.",
+        "text": ""
+      },
+      "The folder has open files: {0} and {1} more. Close their tabs first.": {
+        "ru": "В папке есть открытые файлы: {0} и ещё {1}. Сначала закройте их вкладки.",
+        "en": "The folder has open files: {0} and {1} more. Close their tabs first.",
+        "values": {
+          "{0}": "names of the files, separated by commas",
+          "{1}": "number of the other files"
+        },
+        "text": ""
+      },
+      "The folder has open files: {0}. Close their tabs first.": {
+        "ru": "В папке есть открытые файлы: {0}. Сначала закройте их вкладки.",
+        "en": "The folder has open files: {0}. Close their tabs first.",
+        "values": {
+          "{0}": "names of the files, separated by commas"
+        },
         "text": ""
       },
       "The folder is gone": {
@@ -1965,6 +2048,27 @@
         "values": {
           "{0}": "version number",
           "{1}": "version number"
+        },
+        "text": ""
+      },
+      "The name is too long.": {
+        "ru": "Имя слишком длинное.",
+        "en": "The name is too long.",
+        "text": ""
+      },
+      "The name “{0}” belongs to the system.": {
+        "ru": "Имя «{0}» занято системой.",
+        "en": "The name “{0}” belongs to the system.",
+        "values": {
+          "{0}": "the name: . or .."
+        },
+        "text": ""
+      },
+      "The name “{0}” is already taken.": {
+        "ru": "Имя «{0}» уже занято.",
+        "en": "The name “{0}” is already taken.",
+        "values": {
+          "{0}": "the new name of the file or folder"
         },
         "text": ""
       },
@@ -2072,6 +2176,11 @@
         },
         "text": ""
       },
+      "The session is not on the disk yet. Try again.": {
+        "ru": "Сессия ещё не записана на диск. Попробуйте ещё раз.",
+        "en": "The session is not on the disk yet. Try again.",
+        "text": ""
+      },
       "The strings.json format {0} is unknown. A newer version of znotes may be required.": {
         "ru": "Формат strings.json {0} неизвестен. Возможно, нужна более новая версия znotes.",
         "en": "The strings.json format {0} is unknown. A newer version of znotes may be required.",
@@ -2176,6 +2285,16 @@
       "This construct is not supported.": {
         "ru": "Эта конструкция не поддерживается.",
         "en": "This construct is not supported.",
+        "text": ""
+      },
+      "This disk does not accept such a name.": {
+        "ru": "Этот диск не принимает такое имя.",
+        "en": "This disk does not accept such a name.",
+        "text": ""
+      },
+      "This file or folder is no longer here.": {
+        "ru": "Здесь больше нет этого файла или папки.",
+        "en": "This file or folder is no longer here.",
         "text": ""
       },
       "This may take time and a lot of memory.": {
@@ -2384,6 +2503,11 @@
       "Years": {
         "ru": "Годы",
         "en": "Years",
+        "text": ""
+      },
+      "You do not have permission to rename this.": {
+        "ru": "Нет прав, чтобы переименовать.",
+        "en": "You do not have permission to rename this.",
         "text": ""
       },
       "Your edits are still in the tabs. Save these files with ⌘S or choose “Don't Save”.": {
@@ -2784,6 +2908,11 @@
       "znotes did not quit: some files could not be saved": {
         "ru": "znotes не закрыт: не все файлы удалось сохранить",
         "en": "znotes did not quit: some files could not be saved",
+        "text": ""
+      },
+      "znotes keeps your tabs and unsaved text here.": {
+        "ru": "Здесь znotes хранит вкладки и несохранённый текст.",
+        "en": "znotes keeps your tabs and unsaved text here.",
         "text": ""
       },
       "znotes keyboard shortcuts": {

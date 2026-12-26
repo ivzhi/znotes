@@ -156,6 +156,10 @@ extension MainWindowController {
                                       "One of the names contains a control character, such as a line break. Rename that file or folder.")
             Alerts.presentSheet(id: "treePathsRejected", alert, for: window)
         }
+        tree.onRename = { [weak self] path, name, done in self?.app.relocator.rename(path, to: name, done: done) }
+        tree.onRenameFailed = { [weak self] name, reason in
+            self?.noticeBar.message = L("Не удалось переименовать «\(name)». \(reason)", "Cannot rename “\(name)”. \(reason)")
+        }
         tree.onSort = { [weak self] in self?.app.setTreeSort($0) }
         tree.onToggleColumn = { [weak self] in self?.app.toggleTreeColumn($0) }
         tree.onFavorite = { [weak self] paths, add in
@@ -196,6 +200,7 @@ extension MainWindowController {
         var d: [String: Any] = ["shown": treeSplit.isPanelShown, "collapsed": treeSplit.state.collapsed, "created": folderTree != nil,
                                 "width": Double(treeSplit.isPanelShown ? treeSplit.panel.frame.width : 0), "focus": focusInTree]
         guard let tree = folderTree else { return d }
+        if let rename = tree.rename { d["renaming"] = ["path": rename.path, "text": rename.field.stringValue, "reason": rename.reason.label.stringValue] }
         d["read"] = tree.monitor.readPaths
         d["sort"] = tree.model.sort.rawValue
         d["columns"] = tree.shownColumns.map(\.rawValue)

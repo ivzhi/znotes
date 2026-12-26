@@ -29,8 +29,15 @@
       "path of the file",
       "what went wrong"
     ],
+    "Cannot rename “{0}”. {1}": [
+      "name of the file or folder",
+      "the reason: a whole sentence"
+    ],
     "Cannot save in {0}": [
       "name of the encoding"
+    ],
+    "Cannot write the session: {0}": [
+      "what went wrong"
     ],
     "Changed: {0} and {1} more. If you don't save, the files stay as they are and your edits stay in the tabs.": [
       "names of files, separated by commas",
@@ -77,6 +84,9 @@
     "Files: {0} of {1}": [
       "number of the page",
       "how many pages"
+    ],
+    "First answer the question about the file “{0}”.": [
+      "name of the file"
     ],
     "Folders: {0} of {1}": [
       "number of the page",
@@ -197,6 +207,13 @@
     "The file {0} is too large.": [
       "name of the file"
     ],
+    "The folder has open files: {0} and {1} more. Close their tabs first.": [
+      "names of the files, separated by commas",
+      "number of the other files"
+    ],
+    "The folder has open files: {0}. Close their tabs first.": [
+      "names of the files, separated by commas"
+    ],
     "The library does not export {0}.": [
       "name of a function"
     ],
@@ -206,6 +223,12 @@
     "The library is built for API v{0}, but plugin.json says v{1}.": [
       "version number",
       "version number"
+    ],
+    "The name “{0}” belongs to the system.": [
+      "the name: . or .."
+    ],
+    "The name “{0}” is already taken.": [
+      "the new name of the file or folder"
     ],
     "The plugin failed to initialize (code {0}).": [
       "error number"
