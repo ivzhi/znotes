@@ -169,6 +169,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     func willShow() {
         wasInWindow = true
         if let s = pendingSettings { apply(settings: s) } else { invalidateHighlights() }
+        putHiddenTopBack()
     }
 
     private var wasInWindow = false
@@ -217,6 +218,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// The row at the top of the screen and how far it is scrolled above the edge; nil at the start of the text.
     func topRow() -> (offset: Int, dy: CGFloat)? {
         let y = scrollView.contentView.bounds.minY
+        if y > 0, let top = topWhileHidden() { return (top.offset, top.dy) }
         guard y > 0, let row = textView.rows(in: scrollView.contentView.bounds).first else { return nil }
         return (row.range.location, y - row.minY)
     }
@@ -379,10 +381,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         guard let top else { return }
         scrollRow(at: location(line: top.line, column: top.column), by: top.dy)
         // A hidden tab gets no layout of its own, and the next change needs the rows of this text.
-        if scrollView.window == nil { textView.layoutViewport() }
+        if scrollView.window == nil {
+            textView.layoutViewport()
+            if hiddenTop != nil { willHide() }
+        }
     }
 
-    private func location(line: Int, column: Int) -> Int {
+    func location(line: Int, column: Int) -> Int {
         let line = lineIndex.contentRange(ofLine: min(line, lineIndex.lineCount - 1))
         return line.location + min(column, line.length)
     }
@@ -425,6 +430,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// The position restored from the session, until the user scrolls (see `EditorController+Restore`).
     var restored: RestoredScroll?
     var restores = 0
+    /// The place of the tab while it is not on the screen.
+    var hiddenTop: HiddenTop?
 
     func scroll(toY y: CGFloat) {
         let clip = scrollView.contentView
@@ -448,6 +455,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         for i in shownColors.indices { shownColors[i].range = moved(shownColors[i].range) }
         attributedParts = attributedParts.map(moved)
         shownBrackets = shownBrackets.map(moved)
+        if let top = hiddenTop { hiddenTop?.offset = moved(NSRange(location: top.offset, length: 0)).location }
         uncheckedRange = uncheckedRange.map { NSUnionRange(moved($0), r) } ?? r
         colorsMayDiffer = true
         matchedRange = nil

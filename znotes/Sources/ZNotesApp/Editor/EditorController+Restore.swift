@@ -11,6 +11,17 @@ struct RestoredScroll {
     var pending: ScrollAnchor?
 }
 
+/// The row at the top of a tab that is not on the screen. TextKit may correct its estimates of the heights meanwhile: the
+/// same height is then another place in the text, and nothing puts the row back.
+struct HiddenTop {
+    /// The character that starts the row; it moves with the edits of the hidden text.
+    var offset: Int
+    /// How far the row is scrolled above the edge.
+    var dy: CGFloat
+    /// The scroll position it belongs to: after another one (a plugin scrolled the tab) the row is a new one.
+    var y: CGFloat
+}
+
 /// The place in the file after a restart, or when a closed tab or window comes back.
 extension EditorController {
     /// Restores selection and scroll position from the session once the view is in a window.
@@ -54,12 +65,44 @@ extension EditorController {
 
     /// The row at the top of the screen, as it is drawn; nil when the editor has no size.
     func topAnchor() -> ScrollAnchor? {
+        if let top = topWhileHidden() { return anchor(at: top.offset, dy: top.dy) }
         // Asked in the middle of restoring (the session is written, the app quits): the place it is going to.
         if let pending = restored?.pending, isAtRestoredScroll { return pending }
         guard textView.visibleRect.height > 0, let row = textView.visibleRows().first else { return nil }
-        let line = lineIndex.line(at: row.range.location)
-        return ScrollAnchor(line: line, column: row.range.location - lineIndex.start(ofLine: line),
-                            dy: Double(scrollView.contentView.bounds.minY - row.minY))
+        return anchor(at: row.range.location, dy: scrollView.contentView.bounds.minY - row.minY)
+    }
+
+    private func anchor(at offset: Int, dy: CGFloat) -> ScrollAnchor {
+        let line = lineIndex.line(at: offset)
+        return ScrollAnchor(line: line, column: offset - lineIndex.start(ofLine: line), dy: Double(dy))
+    }
+
+    // MARK: A hidden tab
+
+    /// Called before the tab leaves the screen, while the rows are the ones the user sees.
+    func willHide() {
+        hiddenTop = nil
+        guard let top = topAnchor() else { return }
+        hiddenTop = HiddenTop(offset: location(line: top.line, column: top.column), dy: CGFloat(top.dy), y: scrollView.contentView.bounds.minY)
+    }
+
+    /// The row the tab had when it was hidden, until it is put back; nil on the screen and in a tab nobody has seen.
+    func topWhileHidden() -> HiddenTop? {
+        guard hiddenTop != nil else { return nil }
+        if hiddenTop?.y != scrollView.contentView.bounds.minY { willHide() } // scrolled since
+        return hiddenTop
+    }
+
+    /// The tab is on the screen again: the row it was left at is at the top, whatever its height is now.
+    func putHiddenTopBack() {
+        guard let top = hiddenTop else { return }
+        hiddenTop = nil
+        // Scrolled while hidden: that is the place now. Another width: `putTopBack` does the same.
+        guard top.y == scrollView.contentView.bounds.minY, textView.topToPutBack == nil, let row = textView.visibleRows().first,
+              row.range.location != top.offset || abs(top.y - row.minY - top.dy) > 1 else { return }
+        let wasRestored = isAtRestoredScroll
+        scrollRow(at: top.offset, by: top.dy)
+        if wasRestored { restored?.y = scrollView.contentView.bounds.minY }
     }
 
     /// TextKit corrects its estimates while the window is being drawn and moves the row away, so it is put back a few
