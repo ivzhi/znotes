@@ -377,7 +377,11 @@ public final class PluginRuntime {
         }
     }
 
+    // The smallest structs of v1, ZN_*_MIN_SIZE of the header. They end at a field, not at the size of the struct: a field
+    // added later must not refuse plugins built before it.
     static var minPluginTableSize: Int { MemoryLayout<ZnPluginApiV1>.offset(of: \ZnPluginApiV1.on_command)! + MemoryLayout<UnsafeRawPointer>.size }
+    static var minEditSize: Int { MemoryLayout<ZnEdit>.offset(of: \ZnEdit.text)! + MemoryLayout<ZnStr>.size }
+    static var minTableSize: Int { MemoryLayout<ZnTable>.offset(of: \ZnTable.cells)! + MemoryLayout<ZnArray>.size }
 
     /// Turned off by the user: deinit, then everything the plugin added is removed.
     public func disable(_ id: String) {
@@ -716,7 +720,7 @@ func structSize(_ out: UnsafeRawPointer) -> UInt32 {
 func readSized<T>(_ p: UnsafeRawPointer?, minSize: Int, as: T.Type) -> T? {
     guard let p else { return nil }
     return CrashGuard.pluginMemory {
-        let size = Int(p.load(as: UInt32.self))
+        let size = Int(p.loadUnaligned(as: UInt32.self))
         guard size >= minSize else { return nil }
         return readPrefix(p, count: min(size, MemoryLayout<T>.size), as: T.self)
     }

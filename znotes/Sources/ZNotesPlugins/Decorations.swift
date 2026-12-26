@@ -50,8 +50,7 @@ extension PluginRuntime {
 
     /// `widget_data` of a TABLE. nil: broken, or a cell is outside of the table or out of order.
     private func readTable(_ data: UnsafeRawPointer?, in range: NSRange) -> TableGrid? {
-        guard let data, data.loadUnaligned(as: UInt32.self) >= UInt32(MemoryLayout<ZnTable>.size) else { return nil }
-        let raw = data.loadUnaligned(as: ZnTable.self)
+        guard let raw = readSized(data, minSize: Self.minTableSize, as: ZnTable.self) else { return nil }
         let minCell = MemoryLayout<ZnTableCell>.offset(of: \ZnTableCell.after)! + MemoryLayout<ZnStr>.size
         guard let aligns = readArray(raw.aligns, minElem: MemoryLayout<UInt32>.size, as: UInt32.self),
               let cells = readArray(raw.cells, minElem: minCell, as: ZnTableCell.self) else { return nil }

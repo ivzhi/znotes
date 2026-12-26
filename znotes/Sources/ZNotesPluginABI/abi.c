@@ -2,6 +2,22 @@
 // Layout facts as seen by the C compiler, compared with Swift's view in the layout tests.
 #include "znotes_plugin.h"
 
+// A struct that may grow ends with its last field, F. Unnamed bytes after it would become the next field: a plugin built
+// before does not clear them, and `struct_size` or `elem_size` says that it has filled them. Name them `reserved`.
+#define ENDS_WITH(T, F) _Static_assert(sizeof(T) == offsetof(T, F) + sizeof(((T *)0)->F), #T " has unnamed bytes after " #F)
+ENDS_WITH(ZnDocInfo, path);
+ENDS_WITH(ZnEdit, text);
+ENDS_WITH(ZnSelection, block);
+ENDS_WITH(ZnCommandDesc, shortcut);
+ENDS_WITH(ZnToolbarItem, options);
+ENDS_WITH(ZnPanelDesc, title);
+ENDS_WITH(ZnTableCell, after);
+ENDS_WITH(ZnTable, cells);
+ENDS_WITH(ZnDecoration, reserved);
+ENDS_WITH(ZnEvent, key);
+ENDS_WITH(ZnHostApiV1, run_host_command);
+ENDS_WITH(ZnPluginApiV1, will_release_widget_view);
+
 #define ROW(T, F) { #T "." #F, offsetof(T, F) }
 typedef struct { const char *name; size_t value; } ZnLayoutRow;
 
@@ -15,7 +31,7 @@ static const ZnLayoutRow rows[] = {
     { "ZnPanelDesc", sizeof(ZnPanelDesc) }, ROW(ZnPanelDesc, size), ROW(ZnPanelDesc, title),
     { "ZnDecoration", sizeof(ZnDecoration) }, ROW(ZnDecoration, range), ROW(ZnDecoration, kind), ROW(ZnDecoration, font_scale),
     ROW(ZnDecoration, bar_token), ROW(ZnDecoration, widget_width), ROW(ZnDecoration, widget_data),
-    ROW(ZnDecoration, reveal_range), ROW(ZnDecoration, widget_height),
+    ROW(ZnDecoration, reveal_range), ROW(ZnDecoration, widget_height), ROW(ZnDecoration, reserved),
     { "ZnTableCell", sizeof(ZnTableCell) }, ROW(ZnTableCell, range), ROW(ZnTableCell, before), ROW(ZnTableCell, after),
     { "ZnTable", sizeof(ZnTable) }, ROW(ZnTable, aligns), ROW(ZnTable, cells),
     { "ZnEvent", sizeof(ZnEvent) }, ROW(ZnEvent, doc), ROW(ZnEvent, range), ROW(ZnEvent, text), ROW(ZnEvent, deco_id), ROW(ZnEvent, key),
@@ -25,6 +41,7 @@ static const ZnLayoutRow rows[] = {
     { "ZnPluginApiV1", sizeof(ZnPluginApiV1) }, ROW(ZnPluginApiV1, ctx), ROW(ZnPluginApiV1, on_command),
     ROW(ZnPluginApiV1, will_release_widget_view),
     { "ZN_PLUGIN_API_V1_MIN_SIZE", ZN_PLUGIN_API_V1_MIN_SIZE }, { "ZN_TOOLBAR_ITEM_MIN_SIZE", ZN_TOOLBAR_ITEM_MIN_SIZE },
+    { "ZN_EDIT_MIN_SIZE", ZN_EDIT_MIN_SIZE }, { "ZN_TABLE_MIN_SIZE", ZN_TABLE_MIN_SIZE },
     { "ZN_TABLE_CELL_MIN_SIZE", ZN_TABLE_CELL_MIN_SIZE }, { "ZN_DECORATION_MIN_SIZE", ZN_DECORATION_MIN_SIZE },
 };
 
