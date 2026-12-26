@@ -105,6 +105,26 @@ final class SnippetEditorTests: XCTestCase {
         }
     }
 
+    // SQL takes the abbreviation in any case.
+    func testSQLEnterAfterAnAbbreviationInCapitalsBreaksTheLine() {
+        open("|", name: "a.sql")
+        type("SELECT")
+        XCTAssertEqual(completion.snippetRows.first, 0)
+        enter()
+        XCTAssertEqual(view.string, "SELECT\n")
+        XCTAssertNil(view.snippet)
+    }
+
+    func testEnterAfterPartOfAnAbbreviationPutsTheSnippetOfTheFirstRow() {
+        open("<p>|</p>", name: "a.html")
+        type("tab")
+        XCTAssertEqual(completion.items, ["table"])
+        XCTAssertEqual(completion.snippetRows, [0])
+        enter()
+        XCTAssertTrue(view.string.hasPrefix("<p><table>"), view.string)
+        XCTAssertNotNil(view.snippet)
+    }
+
     func testHTMLEnterAfterAWordThatIsAnAbbreviationBreaksTheLine() {
         open("<body>\n  |\n</body>", name: "a.html")
         type("<p>Fill in the form")
