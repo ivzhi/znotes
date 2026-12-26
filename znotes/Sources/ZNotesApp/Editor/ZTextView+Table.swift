@@ -34,11 +34,12 @@ extension ZTextView {
 
     // MARK: Editing
 
-    /// Puts `s` in place of `range` of the document, a part of the cell with the cursor, by the rules of `TableGrid.change`.
+    /// Puts `s` in place of `range` of the document, a part of `known` or else of the cell with the cursor, by the rules of
+    /// `TableGrid.change`.
     /// Without a name it is typing: letters one after another are one step of Undo. `selects`: the new text is selected.
     @discardableResult
-    func changeCell(_ range: NSRange, to s: String, actionName: String? = nil, selects: Bool = false) -> Bool {
-        guard isEditable, let cell = tableCell else { return false }
+    func changeCell(_ range: NSRange, to s: String, actionName: String? = nil, selects: Bool = false, in known: TableCell? = nil) -> Bool {
+        guard isEditable, let cell = known ?? tableCell else { return false }
         guard let change = cell.grid.change(cell.index, shown: cell.shown, replacing: range, with: s, in: text, at: cell.range.location) else { return false }
         let isDeletion = s.isEmpty, old = selectedRange(), edit = change.edits[0]
         decorations?.expect(change, in: cell.table)
@@ -120,6 +121,8 @@ extension ZTextView {
         decorations?.choose(index)
         let r = cell.grid.cells[index].range
         setSelectedRange(NSRange(location: cell.range.location + (atEnd ? NSMaxRange(r) : r.location), length: 0))
+        // Missing cells are all at one place of the text: another one, and the same selection.
+        decorations?.selectionChanged()
         scrollRangeToVisible(selectedRange())
     }
 
@@ -190,9 +193,11 @@ extension ZTextView {
                 below ? TextEdit(NSRange(location: NSMaxRange(content), length: 0), eol) : nil)
     }
 
-    /// True: `s` was typed there together with the empty lines, as one step of Undo.
+    /// True: `s` was typed there together with the empty lines, as one step of Undo. Only spaces in its first line leave the
+    /// line blank, and nothing is added yet.
     func typeUnderTable(_ s: String, at caret: NSRange) -> Bool {
-        guard let first = s.unicodeScalars.first, !CharacterSet.whitespacesAndNewlines.contains(first), let (above, below) = breaksUnderTable(at: caret) else { return false }
+        guard let first = s.unicodeScalars.first(where: { $0 != " " && $0 != "\t" }), first != "\n", first != "\r",
+              let (above, below) = breaksUnderTable(at: caret) else { return false }
         var edits = [above]
         func add(_ e: TextEdit) {
             // Two edits at one place have no order.

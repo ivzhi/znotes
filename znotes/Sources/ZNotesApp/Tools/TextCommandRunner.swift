@@ -31,7 +31,8 @@ final class TextCommandRunner {
         self.report = report
     }
 
-    /// Replaces each of `ranges` with what `work` makes of it.
+    /// Replaces each of `ranges` with what `work` makes of it. They are the selection now: when it is in a cell of a table, the
+    /// result goes there by the rules of cells, wherever the cursor is by then.
     @discardableResult
     func run(
         ranges: [NSRange],
@@ -39,7 +40,8 @@ final class TextCommandRunner {
         work: @escaping @Sendable (String) throws -> String,
         failure: @escaping (Error) -> String
     ) -> Task<Void, Never> {
-        run(
+        let cell = document?.editor?.textView.tableCell
+        return run(
             work: { snapshot in
                 let source = snapshot as NSString
                 return try ranges.map { range in
@@ -52,8 +54,9 @@ final class TextCommandRunner {
             completion: { view, edits in
                 guard let first = edits.first else { return }
                 let selection = NSRange(location: first.range.location, length: first.replacement.utf16.count)
-                if view.isInTableCell {
-                    view.changeCell(first.range, to: first.replacement, actionName: actionName, selects: true)
+                // The text is still the same, so the cell is where it was.
+                if let cell {
+                    view.changeCell(first.range, to: first.replacement, actionName: actionName, selects: true, in: cell)
                     return
                 }
                 view.setBlock(nil)

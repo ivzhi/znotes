@@ -583,6 +583,30 @@ final class TableCommandTests: TableTestCase {
         }
     }
 
+    // 45, AC-T8: missing cells are all at one place of the text, and the keys go through each of them.
+    func testKeysInMissingCells() throws {
+        let text = "| a | b | c | d |\n|---|---|---|---|\n| 1 |\n| 2 | 3 | 4 | 5 |"
+        for (there, back) in [(tab, backtab), (right, left)] {
+            try open(text)
+            enter(after: "| 1")
+            for (selector, cells) in [(there, [5, 6, 7, 8]), (back, [7, 6, 5, 4])] {
+                for i in cells {
+                    try key(selector)
+                    // From the start of a text to its end and on.
+                    if tv.tableCell?.index != i { try key(selector) }
+                    XCTAssertEqual(tv.tableCell?.index, i)
+                    XCTAssertEqual(grid?.active?.cell, i)
+                    XCTAssertEqual(cellEditor?.accessibilityLabel(), TableGridView.name(row: i / 4, column: i % 4))
+                    XCTAssertEqual(cellEditor.map { tv.convert($0.bounds, from: $0).midX }.map { x in grid!.cell(at: grid!.convert(NSPoint(x: x, y: tv.convert(grid!.rect(of: i), from: grid!).midY), from: tv)) }, i)
+                }
+            }
+            try key(tab)
+            try key(tab)
+            try write("x")
+            XCTAssertEqual(tv.string, text.replacingOccurrences(of: "| 1 |", with: "| 1 |  | x |"))
+        }
+    }
+
     // 45: ↑ and ↓ go by the lines of the cell first.
     func testArrowsInALongCell() throws {
         let long = String(repeating: "word ", count: 40) + "last"
@@ -638,6 +662,22 @@ final class TableCommandTests: TableTestCase {
             try write("word")
             XCTAssertEqual(marked, "one\n\n" + Self.table + "\n\nword¦", name)
             XCTAssertEqual(grid?.grid.rows, 3)
+        }
+    }
+
+    // 47: a pasted text that starts with spaces is no row either.
+    func testPasteRightUnderATable() throws {
+        for (pasted, after) in [(" w", "\n w\n"), ("\tw", "\n\tw\n"), ("w\n  v", "\nw\n  v\n"), (" ", " "), ("\n w", "\n w")] {
+            try open(Self.table + "\n\nend")
+            select(NSMaxRange(range("| f |")) + 1)
+            tv.pasteboard = NSPasteboard.withUniqueName()
+            tv.pasteboard.setString(pasted, forType: .string)
+            grouped { tv.paste(nil) }
+            settle()
+            XCTAssertEqual(tv.string, Self.table + "\n" + after + "\nend", pasted.debugDescription)
+            XCTAssertEqual(grid?.grid.rows, 3, pasted.debugDescription)
+            undo()
+            XCTAssertEqual(tv.string, Self.table + "\n\nend", pasted.debugDescription)
         }
     }
 
@@ -755,6 +795,45 @@ final class TableCommandTests: TableTestCase {
         wait(for: [done], timeout: 5)
         settle()
         XCTAssertEqual(marked, "| a | b |\n|---|---|\n| ‹x\\|y› | d |")
+    }
+
+    // The result goes to where the command was started, not to where the cursor is by then.
+    @MainActor func testResultOfATransformationGoesWhereItWasStarted() throws {
+        func table(_ cell: String, _ text: String = "eHx5") -> String { "| a | b |\n|---|---|\n| \(cell) | d |\n\n\(text)" }
+        func transform(movingTo place: Int) throws {
+            let done = expectation(description: "transformed")
+            let task = tv.transformSelection(.decodeBase64, runner: .shared(for: doc))
+            select(place)
+            Task { await task.value; done.fulfill() }
+            doc.undoManager.groupsByEvent = true
+            wait(for: [done], timeout: 5)
+            settle()
+        }
+        for place in ["| d", "eHx5\n"] { // another cell; the text under the table
+            let start = "| a | b |\n|---|---|\n| ‹eHx5› | d |\n\neHx5\n"
+            try openMarked(start)
+            try transform(movingTo: place == "| d" ? NSMaxRange(range("| d")) : tv.text.length)
+            XCTAssertEqual(marked, table("‹x\\|y›") + "\n", place)
+            XCTAssertEqual(grid?.grid.cells.count, 4, place)
+            XCTAssertNotNil(cellEditor, place)
+            undo()
+            XCTAssertEqual(tv.string, table("eHx5") + "\n", place)
+        }
+        try openMarked(table("c", "‹eHx5›"))
+        try transform(movingTo: NSMaxRange(range("| d")))
+        XCTAssertEqual(marked, table("c", "‹x|y›"), "from the text to a cell")
+        XCTAssertNil(tv.tableCell)
+        // Edited meanwhile: nothing is applied.
+        var messages: [String] = []
+        try openMarked(table("‹eHx5›"))
+        let done = expectation(description: "refused")
+        let task = tv.transformSelection(.decodeBase64, runner: TextCommandRunner(document: doc) { messages.append($1) })
+        enter(after: "| d")
+        try write("1")
+        Task { await task.value; done.fulfill() }
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(tv.string, table("eHx5").replacingOccurrences(of: "| d", with: "| d1"))
+        XCTAssertEqual(messages.count, 1)
     }
 
     // 49, 50, AC-T4: each action is one step, from the cell with the cursor.
