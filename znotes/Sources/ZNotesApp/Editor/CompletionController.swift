@@ -40,22 +40,23 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     /// A character of a word was typed.
     func typed(in view: ZTextView) {
-        guard let caret = caret(of: view), let collector = collector(of: view),
-              let prefix = collector.prefix(in: view.text, caret: caret) else { return close() }
+        guard let caret = caret(of: view), let prefix = collector(of: view).prefix(in: view.text, caret: caret) else { return close() }
+        if keepDismissed(view: view, prefix: prefix) { return }
         if var current = session, continues(current, view: view, prefix: prefix) {
             current.caret = caret
             session = current
-            if current.dismissed { return }
             if !current.requested, !mayOpenByItself(in: view, prefix: prefix) { return hide() }
             return show(current, typed: view.text.substring(with: prefix))
         }
         close()
         guard view.options.autoComplete, mayOpenByItself(in: view, prefix: prefix) else { return }
-        open(in: view, prefix: prefix, collector: collector, requested: false)
+        open(in: view, prefix: prefix, collector: collector(of: view), requested: false)
     }
 
     /// Something was deleted: an open list follows, a closed one stays closed.
     func deleted(in view: ZTextView) {
+        if let caret = caret(of: view), let prefix = collector(of: view).prefix(in: view.text, caret: caret),
+           keepDismissed(view: view, prefix: prefix) { return }
         guard isOpen(for: view), var current = session, let caret = caret(of: view),
               let prefix = current.collector.prefix(in: view.text, caret: caret), prefix.location == current.start,
               prefix.length >= (current.requested ? 1 : Self.typedToOpen) else { return close() }
@@ -70,11 +71,18 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
     }
 
+    /// The word closed with Esc stays without the list while any of it is left, whatever is typed or deleted.
+    private func keepDismissed(view: ZTextView, prefix: NSRange) -> Bool {
+        guard let current = session, current.dismissed, current.view === view, current.start == prefix.location,
+              prefix.length > 0 else { return false }
+        session?.caret = NSMaxRange(prefix)
+        return true
+    }
+
     /// The key of the command: also where the list does not open by itself.
     func request(in view: ZTextView) {
-        guard view.isEditable, !view.hasMarkedText(), let caret = caret(of: view), let collector = collector(of: view),
-              let prefix = collector.prefix(in: view.text, caret: caret) else { return NSSound.beep() }
-        open(in: view, prefix: prefix, collector: collector, requested: true)
+        guard view.isEditable, !view.hasMarkedText(), let caret = caret(of: view), let prefix = collector(of: view).prefix(in: view.text, caret: caret) else { return NSSound.beep() }
+        open(in: view, prefix: prefix, collector: collector(of: view), requested: true)
         if items.isEmpty { NSSound.beep() }
     }
 
@@ -89,7 +97,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// The one entry for the keys of an open list. False when the list is closed or the key is not its own.
     func handle(_ selector: Selector, in view: ZTextView) -> Bool {
         guard isOpen(for: view), let current = session, !view.hasMarkedText() else { return false }
-        guard caret(of: view) == current.caret else {
+        // A list nobody sees takes no keys.
+        guard caret(of: view) == current.caret, isOnScreen(current, in: view) else {
             close()
             return false
         }
@@ -140,7 +149,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         return selection.length == 0 && !view.hasMultiSelection ? selection.location : nil
     }
 
-    private func collector(of view: ZTextView) -> WordCollector? { WordCollector(language: view.options.language) }
+    private func collector(of view: ZTextView) -> WordCollector { WordCollector(language: view.options.language) }
 
     private func continues(_ current: Session, view: ZTextView, prefix: NSRange) -> Bool {
         current.view === view && current.start == prefix.location && current.collector.language?.id == view.options.language?.id
@@ -156,8 +165,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         if caret < text.length, WordCollector(language: language).isWordCharacter(text.character(at: caret)) { return false }
         let line = view.lineIndex.contentRange(ofLine: view.lineIndex.line(at: caret))
         if line.length > SyntaxHighlighter.longestLine { return false }
-        // The colors of the tab know the strings and comments; without them one is made for the question.
-        let highlighter = (view.delegate as? EditorController)?.highlighter ?? SyntaxHighlighter(language: language)
+        // Knows the strings and comments, also when the colors are off.
+        guard let highlighter = (view.delegate as? EditorController)?.scanner else { return false }
         let tokens = highlighter.tokens(in: text, range: NSRange(location: caret - 1, length: 1))
         return !tokens.contains { $0.kind == .string || $0.kind == .comment || $0.kind == .number }
     }
@@ -181,8 +190,15 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         let panel = self.panel ?? makePanel()
         panel.table.reloadData()
         select(0)
-        place(panel, in: view)
+        // Typing shows the caret a moment later; the list needs it now.
+        if !isOnScreen(current, in: view) { view.scrollRangeToVisible(NSRange(location: current.caret, length: 0)) }
         observe(view)
+        place(panel, in: view)
+    }
+
+    private func isOnScreen(_ current: Session, in view: ZTextView) -> Bool {
+        guard let word = view.caretRect(at: current.start) else { return false }
+        return view.visibleRect.intersects(word.insetBy(dx: -1, dy: 0))
     }
 
     /// Takes the panel away; the words stay for the word being typed.
@@ -192,6 +208,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         guard let panel else { return }
+        // The table must forget the rows together with the words.
+        panel.table.reloadData()
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
     }
@@ -206,10 +224,11 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         return new
     }
 
-    /// Under the word, or above it when there is no room below.
+    /// Under the word, or above it when there is no room below. A word that has left the screen ends the list.
     private func place(_ panel: CompletionPanel, in view: ZTextView) {
-        guard let current = session, let window = view.window, window.isVisible,
-              let caret = view.caretRect(at: current.start), view.visibleRect.intersects(caret.insetBy(dx: -1, dy: 0)) else {
+        guard let current = session else { return }
+        guard isOnScreen(current, in: view) else { return close() }
+        guard let window = view.window, window.isVisible, let caret = view.caretRect(at: current.start) else {
             panel.parent?.removeChildWindow(panel)
             return panel.orderOut(nil)
         }
@@ -235,7 +254,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
         if let clip = view.enclosingScrollView?.contentView {
-            observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, let panel = self.panel, let view = self.session?.view else { return }
                     self.place(panel, in: view)
@@ -268,6 +287,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("word")
+        // The table may still ask about the rows of a list that is gone.
+        guard items.indices.contains(row) else { return nil }
         let field = tableView.makeView(withIdentifier: id, owner: nil) as? NSTextField ?? {
             let new = NSTextField(labelWithString: "")
             new.identifier = id

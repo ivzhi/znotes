@@ -177,6 +177,79 @@ final class CompletionEditorTests: XCTestCase {
         }
     }
 
+    // The list must not take keys when it is not seen (FR-24).
+    func testScrolledAwayTheListIsClosedAndEnterBreaksTheLine() {
+        open("customer\n" + String(repeating: "x = 1\n", count: 200) + "|")
+        view.scrollRangeToVisible(view.selectedRange())
+        type("cu")
+        XCTAssertEqual(completion.items, ["customer"])
+        editor.scroll(toY: 0)
+        XCTAssertEqual(completion.items, [])
+        enter()
+        XCTAssertTrue(view.string.hasSuffix("\ncu\n"), String(view.string.suffix(20)))
+    }
+
+    func testTypingBelowTheScreenShowsTheWordAndTheList() {
+        open("customer\n" + String(repeating: "x = 1\n", count: 200) + "|")
+        editor.scroll(toY: 0)
+        type("cu")
+        XCTAssertEqual(completion.items, ["customer"])
+        XCTAssertGreaterThan(editor.scrollView.contentView.bounds.minY, 0)
+    }
+
+    func testTheTableForgetsTheRowsOfAClosedList() {
+        open("count_a count_b\n|")
+        type("co")
+        completion.close()
+        let table = NSTableView()
+        XCTAssertNil(completion.tableView(table, viewFor: nil, row: 1))
+    }
+
+    func testAfterEscDeletingDoesNotBringTheListBack() {
+        open("customer\n|")
+        type("cu")
+        escape()
+        type("s")
+        backspace()
+        type("s")
+        XCTAssertEqual(completion.items, [])
+        backspace()
+        backspace()
+        type("u")
+        XCTAssertEqual(completion.items, [])
+        // Nothing is left of the word: the next one is another.
+        backspace()
+        backspace()
+        type("cu")
+        XCTAssertEqual(completion.items, ["customer"])
+    }
+
+    func testWithoutColorsAStringOpenedLaterIsKnown() {
+        var settings = AppSettings()
+        settings.syntaxHighlighting = false
+        open("customer\nx = |", settings: settings)
+        type("cu")
+        XCTAssertEqual(completion.items, ["customer"])
+        type(" \"cu")
+        XCTAssertEqual(completion.items, [])
+        type("\" + cu")
+        XCTAssertTrue(completion.items.contains("customer"))
+    }
+
+    func testAnInputMethodInAFileWithCRLF() {
+        open("customer\r\n|\r\ntail\r\n")
+        type("cu")
+        document.undoManager.beginUndoGrouping()
+        view.setMarkedText("s", selectedRange: NSRange(location: 1, length: 0),
+                           replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(completion.items, [])
+        view.insertText("s", replacementRange: NSRange(location: NSNotFound, length: 0))
+        document.undoManager.endUndoGrouping()
+        XCTAssertEqual(completion.items, ["customer"])
+        enter()
+        XCTAssertEqual(Array(view.string.utf8), Array("customer\r\ncustomer\r\ntail\r\n".utf8))
+    }
+
     func testEscapeClosesAndTheWordStaysWithoutTheList() {
         open("customer\n|")
         type("cu")

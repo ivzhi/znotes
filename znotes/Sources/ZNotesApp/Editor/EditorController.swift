@@ -28,6 +28,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private var typographyMonospaced = true
     private(set) var settings: AppSettings
     private(set) var highlighter: SyntaxHighlighter?
+    /// The same without colors, made when first asked for in a tab that has none.
+    private var uncolored: SyntaxHighlighter?
+    /// Knows the strings and comments of the text (autocomplete).
+    var scanner: SyntaxHighlighter? {
+        if let highlighter { return highlighter }
+        if uncolored?.language.id != document.language?.id { uncolored = document.language.map(SyntaxHighlighter.init) }
+        return uncolored
+    }
     private(set) lazy var jsonDiagnostics = MainActor.assumeIsolated { JSONDiagnostics(editor: self) }
     /// Find-bar matches to highlight (set by the find bar; nil when it is closed).
     var searchHighlight: TextSearch? { didSet { matchedRange = nil; scheduleHighlighting() } }
@@ -339,6 +347,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let language = settings.syntaxHighlighting ? document.language : nil
         guard language?.id != highlighter?.language.id else { return }
         highlighter = language.map(SyntaxHighlighter.init)
+        uncolored = nil
         languageIsNew = true
         highlighter?.onFilled = { [weak self] in self?.colorsChanged() }
         highlighter?.source = { [weak textView] in textView?.text ?? "" }
@@ -421,6 +430,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if !suppressChanges { textView.textWasEdited(r) }
         lineIndex.update(textView.text, editedRange: r, changeInLength: storage.changeInLength)
         highlighter?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)
+        uncolored?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)
         matchList.textEdited(r, changeInLength: storage.changeInLength)
         textView.moveDrawnRows(byEdit: r, changeInLength: storage.changeInLength)
         func moved(_ range: NSRange) -> NSRange { range.shifted(byEdit: r, changeInLength: storage.changeInLength) }
