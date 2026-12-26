@@ -299,7 +299,9 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let u = "http://127.0.0.1:\(server.port)"
         let a = try file("a.md", "file a\n\n![one](\(u)/1.png)\n\n![two](\(u)/2.png)\n"), b = try file("b.md", "file b\n\n![b](\(u)/b.png)\n")
         let frames = { (n: Int) in self.until("document.querySelectorAll('.img button').length", "\(n)") }
-        try launch([open(b), command("mode-wysiwyg"), state("b.png\":\"frame+"), open(a), state("1.png\":\"frame+"), state("2.png\":\"frame+"),
+        try launch([open(b), command("mode-wysiwyg"), state("b.png\":\"frame+"), open(a),
+                    // The page of the split is there already when the permission comes.
+                    command("mode-split"), frames(2), command("mode-wysiwyg"), state("1.png\":\"frame+"), state("2.png\":\"frame+"),
                     pause(500), md("before"), ["op": "mark", "path": path("load")], command("test-press-load"),
                     state("1.png\":\"image (200"), state("2.png\":\"image (200"),
                     // The permission is for the split of this tab too.

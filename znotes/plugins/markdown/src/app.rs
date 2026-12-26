@@ -657,13 +657,16 @@ impl App {
     pub fn load_images(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| !t.web_images) else { return };
         tab.web_images = true;
-        if tab.look.is_some() {
-            return self.reload_images(key, true);
-        }
+        let formatted = tab.look.is_some();
         if tab.view.as_ref().is_some_and(View::has_web) {
             tab.close_page();
-            self.update(key);
-            self.set_strip(key);
+            if !formatted {
+                self.update(key);
+                self.set_strip(key);
+            }
+        }
+        if formatted {
+            self.reload_images(key, true);
         }
     }
 
