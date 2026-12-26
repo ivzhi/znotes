@@ -74,6 +74,10 @@
         "ru": "Замена",
         "text": "Substituição"
       },
+      "@undo:Snippet": {
+        "ru": "Заготовка",
+        "text": "Trecho"
+      },
       "A built-in plugin with id {0} already exists.": {
         "ru": "Встроенный плагин с id {0} уже есть.",
         "text": "Já existe um plugin integrado com o id {0}."
@@ -253,6 +257,10 @@
       "Close (Esc)": {
         "ru": "Закрыть (Esc)",
         "text": "Fechar (Esc)"
+      },
+      "Close HTML Tags": {
+        "ru": "Закрывать HTML-теги",
+        "text": "Fechar tags HTML"
       },
       "Close Others": {
         "ru": "Закрыть другие",
@@ -2090,6 +2098,10 @@
         "ru": "settings.json не читается как JSON, настройки не сохранены. Исправьте файл вручную.",
         "text": "settings.json não é JSON válido; os ajustes não foram salvos. Corrija o arquivo manualmente."
       },
+      "snippet": {
+        "ru": "заготовка",
+        "text": "trecho"
+      },
       "strings.json is invalid: {0}": {
         "ru": "strings.json не читается: {0}",
         "text": "strings.json é inválido: {0}"
@@ -2193,6 +2205,10 @@
       "{0} is not in {1}: line {2}, column {3}.": {
         "ru": "Символа {0} нет в {1}: строка {2}, столбец {3}.",
         "text": "{0} não existe em {1}: linha {2}, coluna {3}."
+      },
+      "{0} line break": {
+        "ru": "перевод строки {0}",
+        "text": "quebra de linha {0}"
       },
       "{0} was not found. Choose another in View › Terminal › External Terminal": {
         "ru": "{0} не найден, выберите другой в Вид › Терминал › Внешний терминал",

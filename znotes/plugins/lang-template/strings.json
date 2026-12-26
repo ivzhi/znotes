@@ -96,6 +96,11 @@
         "en": "Replace",
         "text": ""
       },
+      "@undo:Snippet": {
+        "ru": "Заготовка",
+        "en": "Snippet",
+        "text": ""
+      },
       "A built-in plugin with id {0} already exists.": {
         "ru": "Встроенный плагин с id {0} уже есть.",
         "en": "A built-in plugin with id {0} already exists.",
@@ -336,6 +341,11 @@
       "Close (Esc)": {
         "ru": "Закрыть (Esc)",
         "en": "Close (Esc)",
+        "text": ""
+      },
+      "Close HTML Tags": {
+        "ru": "Закрывать HTML-теги",
+        "en": "Close HTML Tags",
         "text": ""
       },
       "Close Others": {
@@ -2799,6 +2809,11 @@
         "en": "settings.json is not valid JSON; settings were not saved. Fix the file by hand.",
         "text": ""
       },
+      "snippet": {
+        "ru": "заготовка",
+        "en": "snippet",
+        "text": ""
+      },
       "strings.json is invalid: {0}": {
         "ru": "strings.json не читается: {0}",
         "en": "strings.json is invalid: {0}",
@@ -2945,6 +2960,15 @@
           "{1}": "name of the encoding",
           "{2}": "line number",
           "{3}": "column number"
+        },
+        "text": ""
+      },
+      "{0} line break": {
+        "ru": "перевод строки {0}",
+        "en": "{0} line break",
+        "note": "VoiceOver: a line break in the search or replacement field",
+        "values": {
+          "{0}": "LF, CR or CRLF"
         },
         "text": ""
       },

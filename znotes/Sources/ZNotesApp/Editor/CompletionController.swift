@@ -1,7 +1,7 @@
 import AppKit
 import ZNotesCore
 
-/// The list of words under the caret. One for the application: only the editor with the focus has it.
+/// The list of words and snippets under the caret. One for the application: only the editor with the focus has it.
 ///
 /// The words are collected once for a word being typed, and further typing only narrows them. The focus stays in the
 /// text: the editor gives its keys to `handle(_:in:)` first.
@@ -19,6 +19,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         /// What was typed when the candidates were collected.
         var prefix: String
         var candidates: [WordCollector.Candidate]
+        /// Those of the language, where code may go.
+        var snippets: [Snippet]
         /// The caret this is about; anywhere else it is over.
         var caret: Int
         /// Opened with the key: stays with one character, too.
@@ -28,13 +30,22 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     private var session: Session?
+    /// A row of the list: a word, or a snippet by its abbreviation.
+    private struct Entry {
+        var word: String
+        var snippet: Snippet?
+    }
+
+    private var entries: [Entry] = []
     /// The words shown; empty while the list is closed.
-    private(set) var items: [String] = []
+    var items: [String] { entries.map(\.word) }
+    /// Which of them are snippets.
+    var snippetRows: IndexSet { IndexSet(entries.indices.filter { entries[$0].snippet != nil }) }
     private(set) var selected = 0
     private var panel: CompletionPanel?
     private var observers: [NSObjectProtocol] = []
 
-    func isOpen(for view: ZTextView) -> Bool { !items.isEmpty && session?.view === view }
+    func isOpen(for view: ZTextView) -> Bool { !entries.isEmpty && session?.view === view }
 
     // MARK: What happens to the text
 
@@ -83,7 +94,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     func request(in view: ZTextView) {
         guard view.isEditable, !view.hasMarkedText(), let caret = caret(of: view), let prefix = collector(of: view).prefix(in: view.text, caret: caret) else { return NSSound.beep() }
         open(in: view, prefix: prefix, collector: collector(of: view), requested: true)
-        if items.isEmpty { NSSound.beep() }
+        if entries.isEmpty { NSSound.beep() }
     }
 
     /// The caret or the selection is somewhere else than the list is about.
@@ -105,8 +116,8 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         // ⇧Enter and ⇧Tab come as the same or other commands and are for the text.
         let shifted = view.keyModifiers().contains(.shift)
         switch selector {
-        case #selector(NSResponder.moveUp(_:)): select((selected + items.count - 1) % items.count)
-        case #selector(NSResponder.moveDown(_:)): select((selected + 1) % items.count)
+        case #selector(NSResponder.moveUp(_:)): select((selected + entries.count - 1) % entries.count)
+        case #selector(NSResponder.moveDown(_:)): select((selected + 1) % entries.count)
         case #selector(NSResponder.insertNewline(_:)) where !shifted, #selector(NSResponder.insertTab(_:)) where !shifted:
             accept()
         case #selector(NSResponder.cancelOperation(_:)):
@@ -121,13 +132,17 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         return true
     }
 
-    /// Puts the selected word in place of what is typed, as one step of Undo.
+    /// Puts the selected word or snippet in place of what is typed, as one step of Undo.
     func accept() {
-        guard let current = session, let view = current.view, items.indices.contains(selected),
+        guard let current = session, let view = current.view, entries.indices.contains(selected),
               caret(of: view) == current.caret, current.start <= current.caret else { return close() }
-        let word = items[selected]
+        let word = entries[selected].word
         let range = NSRange(location: current.start, length: current.caret - current.start)
+        let snippet = entries[selected].snippet
         close()
+        if let snippet {
+            return SnippetSession.insert(snippet, replacing: range, typed: view.text.substring(with: range), in: view)
+        }
         view.apply([TextEdit(range, word)],
                    selection: [NSRange(location: range.location + (word as NSString).length, length: 0)],
                    actionName: L("Дополнение", "Completion", context: "undo"))
@@ -174,18 +189,40 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     private func open(in view: ZTextView, prefix: NSRange, collector: WordCollector, requested: Bool) {
         let typed = view.text.substring(with: prefix)
         let new = Session(view: view, start: prefix.location, collector: collector, prefix: typed,
-                          candidates: collector.candidates(in: view.text, prefix: prefix), caret: NSMaxRange(prefix),
+                          candidates: collector.candidates(in: view.text, prefix: prefix),
+                          snippets: snippets(in: view, prefix: prefix, collector: collector), caret: NSMaxRange(prefix),
                           requested: requested)
         session = new
         show(new, typed: typed)
     }
 
+    /// The snippets the word at `prefix` may turn into: not in a string or a comment, not after a dot, not in the middle
+    /// of a word; in HTML only between tags.
+    private func snippets(in view: ZTextView, prefix: NSRange, collector: WordCollector) -> [Snippet] {
+        guard let language = view.options.language else { return [] }
+        let all = Snippet.all(for: language.id)
+        let text = view.text, start = prefix.location, caret = NSMaxRange(prefix)
+        guard !all.isEmpty, let scanner = (view.delegate as? EditorController)?.scanner,
+              start == 0 || text.character(at: start - 1) != 0x2E,
+              caret == text.length || !collector.isWordCharacter(text.character(at: caret)) else { return [] }
+        if caret > 0, scanner.tokens(in: text, range: NSRange(location: caret - 1, length: 1))
+            .contains(where: { $0.kind == .string || $0.kind == .comment }) { return [] }
+        if language.id == "html", !HTMLTags.isMarkup(in: text, at: start, scanner: scanner) { return [] }
+        return all
+    }
+
     // MARK: The panel
 
+    /// The snippet typed in full comes first, the rest after the words.
     private func show(_ current: Session, typed: String) {
         let words = current.collector.matches(current.candidates, typed: typed)
-        guard !words.isEmpty, let view = current.view else { return hide() }
-        items = words
+        let key = current.collector.language?.ignoresCase == true ? typed.lowercased() : typed
+        let snippets = current.snippets.filter { $0.trigger.hasPrefix(key) }
+        func entry(_ s: Snippet) -> Entry { Entry(word: s.trigger, snippet: s) }
+        let found = snippets.filter { $0.trigger == key }.map(entry) + words.map { Entry(word: $0) }
+            + snippets.filter { $0.trigger != key }.map(entry)
+        guard !found.isEmpty, let view = current.view else { return hide() }
+        entries = found
         selected = 0
         let panel = self.panel ?? makePanel()
         panel.table.reloadData()
@@ -203,7 +240,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     /// Takes the panel away; the words stay for the word being typed.
     private func hide() {
-        items = []
+        entries = []
         selected = 0
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
@@ -234,9 +271,9 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
         let font = view.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
         panel.font = font
-        let widest = items.prefix(200).reduce(CGFloat(0)) { max($0, ($1 as NSString).size(withAttributes: [.font: font]).width) }
+        let widest = entries.prefix(200).reduce(CGFloat(0)) { max($0, title(of: $1, font: font).size().width) }
         let size = NSSize(width: min(420, max(160, ceil(widest) + 32)),
-                          height: CGFloat(min(items.count, 10)) * panel.rowHeight + 8)
+                          height: CGFloat(min(entries.count, 10)) * panel.rowHeight + 8)
         let anchor = window.convertToScreen(view.convert(caret, to: nil))
         let screen = window.screen?.visibleFrame ?? anchor.insetBy(dx: -1000, dy: -1000)
         var origin = NSPoint(x: anchor.minX - 10, y: anchor.minY - size.height - 2)
@@ -278,32 +315,45 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     /// A click on a row of the list; -1 is the empty part of it.
     func click(row: Int) {
-        guard items.indices.contains(row) else { return }
+        guard entries.indices.contains(row) else { return }
         select(row)
         accept()
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("word")
         // The table may still ask about the rows of a list that is gone.
-        guard items.indices.contains(row) else { return nil }
+        guard entries.indices.contains(row) else { return nil }
         let field = tableView.makeView(withIdentifier: id, owner: nil) as? NSTextField ?? {
             let new = NSTextField(labelWithString: "")
             new.identifier = id
             new.lineBreakMode = .byTruncatingTail
             return new
         }()
-        field.stringValue = items[row]
-        field.font = panel?.font
+        field.attributedStringValue = title(of: entries[row], font: panel?.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular))
         return field
+    }
+
+    /// The word, and for a snippet the mark that tells it from a word (FR-43).
+    private func title(of entry: Entry, font: NSFont) -> NSAttributedString {
+        let cut = NSMutableParagraphStyle()
+        cut.lineBreakMode = .byTruncatingTail
+        let title = NSMutableAttributedString(string: entry.word, attributes:
+            [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: cut])
+        if entry.snippet != nil {
+            title.append(NSAttributedString(string: "  " + L("заготовка", "snippet"), attributes:
+                [.font: NSFont.systemFont(ofSize: max(9, font.pointSize - 2)), .foregroundColor: NSColor.secondaryLabelColor,
+                 .paragraphStyle: cut]))
+        }
+        return title
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CompletionRow() }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if let row = panel?.table.selectedRow, items.indices.contains(row) { selected = row }
+        if let row = panel?.table.selectedRow, entries.indices.contains(row) { selected = row }
     }
 }
 

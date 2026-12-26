@@ -1278,6 +1278,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     @objc func toggleSyntaxHighlighting(_ sender: Any?) { toggle("syntaxHighlighting", \.syntaxHighlighting) }
     @objc func toggleJSONValidation(_ sender: Any?) { toggle("validateJSON", \.validateJSON) }
     @objc func toggleAutoCompletion(_ sender: Any?) { toggle("autoComplete", \.autoComplete) }
+    @objc func toggleHTMLTagClosing(_ sender: Any?) { toggle("closeHTMLTags", \.closeHTMLTags) }
     @objc func toggleIndentWithSpaces(_ sender: Any?) { toggle("indentWithSpaces", \.indentWithSpaces) }
 
     @objc func setTabWidth(_ sender: Any?) {
@@ -1346,6 +1347,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             #selector(toggleIndentWithSpaces(_:)): s.indentWithSpaces,
             #selector(toggleJSONValidation(_:)): s.validateJSON,
             #selector(toggleAutoCompletion(_:)): s.autoComplete,
+            #selector(toggleHTMLTagClosing(_:)): s.closeHTMLTags,
         ]
         if let action = item.action, let on = toggles[action] { item.state = on ? .on : .off; return true }
         if item.action == #selector(setTabWidth(_:)) { item.state = item.tag == s.tabWidth ? .on : .off; return true }
