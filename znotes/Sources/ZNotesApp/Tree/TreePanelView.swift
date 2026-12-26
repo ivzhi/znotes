@@ -3,7 +3,8 @@ import ZNotesCore
 
 /// The whole panel: a title with a button, the tree under it.
 final class TreePanelView: NSView {
-    static let headerHeight: CGFloat = 26
+    /// The line under the title continues the one under the tabs.
+    static let headerHeight = TabBarView.height
     let title = NSTextField(labelWithString: L("Файлы", "Files", note: "title of the panel with the folder tree"))
     let showCurrent = NSButton()
     let viewOptions = NSButton()
