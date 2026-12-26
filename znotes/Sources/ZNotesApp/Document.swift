@@ -1,5 +1,6 @@
 import AppKit
 import ZNotesCore
+import ZNotesPlugins
 
 /// One tab's document. Text lives in the editor once it is created; before that in `pendingText`.
 final class Document {
@@ -42,6 +43,12 @@ final class Document {
     nonisolated(unsafe) static var onPathChange: ((Document) -> Void)?
     /// Reads a tab's file that has not been loaded yet (`needsLoadFromDisk`); set by the plugin host.
     nonisolated(unsafe) static var diskLoader: ((Document) -> Void)?
+    /// Saves a tab for a plugin (`file.save`), see `pluginSave`; set by the plugin host.
+    nonisolated(unsafe) static var saver: ((Document, @escaping (Bool) -> Void) -> Bool)?
+    /// Makes the views of the widgets and hears of clicks on them; set by the plugin host.
+    nonisolated(unsafe) static weak var widgetHost: PluginRuntime?
+    /// Decorations that came before the editor.
+    private var earlyDecorations: [DecorationStore.LayerID: [Decoration]] = [:]
     /// The editor has been put on screen once (restored selection and scroll are applied then).
     var wasShown = false
     private var initialLoad = false
@@ -151,12 +158,37 @@ final class Document {
         undoManager.textView = e.textView
         // Wherever the editor is created (shown tab or a plugin edit in a background tab), changes reach plugins.
         e.onTextEdited = { [weak self] range, text in self?.textEdited(range, text) }
+        for (layer, decorations) in earlyDecorations { try? e.decorations.set(decorations, layer: layer, revision: revision) }
+        earlyDecorations = [:]
         return e
+    }
+
+    // MARK: Decorations of plugins
+
+    /// A tab that was not shown has no editor: it takes the layers when it is made.
+    func pluginSetDecorations(_ decorations: [Decoration], layer: DecorationStore.LayerID, revision: UInt64) throws {
+        guard revision == self.revision else { throw DecorationStore.Refusal.stale }
+        guard let editor else {
+            earlyDecorations[layer] = decorations
+            return
+        }
+        try editor.decorations.set(decorations, layer: layer, revision: revision)
+    }
+
+    func pluginClearDecorations(_ layer: DecorationStore.LayerID) {
+        earlyDecorations[layer] = nil
+        editor?.decorations.clear(layer)
+    }
+
+    func pluginRemoveDecorations(of plugin: String) {
+        earlyDecorations = earlyDecorations.filter { $0.key.plugin != plugin }
+        editor?.decorations.removeLayers(of: plugin)
     }
 
     /// Every change of the characters: range before the edit and the inserted text.
     private func textEdited(_ range: NSRange, _ text: String) {
         revision += 1
+        earlyDecorations = [:] // made for the text before
         Self.onPluginTextChange?(self, range, text)
     }
 

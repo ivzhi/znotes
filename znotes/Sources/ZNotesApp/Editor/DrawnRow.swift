@@ -9,6 +9,8 @@ struct DrawnRow {
     /// In the text view's coordinates.
     let minY: CGFloat
     let height: CGFloat
+    /// What plugins add to its paragraph.
+    var look: ParagraphLook?
 
     var maxY: CGFloat { minY + height }
 
@@ -37,9 +39,10 @@ struct DrawnRow {
             let start = content.offset(from: content.documentRange.location, to: range.location)
             let paragraph = NSRange(location: start, length: content.offset(from: range.location, to: range.endLocation))
             let top = origin + fragment.layoutFragmentFrame.minY
+            let look = (fragment.textElement as? ColoredParagraph)?.look
             for line in fragment.textLineFragments {
                 rows.append(DrawnRow(range: NSRange(location: start + line.characterRange.location, length: line.characterRange.length), paragraph: paragraph,
-                                     minY: top + line.typographicBounds.minY, height: line.typographicBounds.height))
+                                     minY: top + line.typographicBounds.minY, height: line.typographicBounds.height, look: look))
             }
             return true
         }

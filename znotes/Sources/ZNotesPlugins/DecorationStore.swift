@@ -222,6 +222,9 @@ public final class DecorationStore {
 
     public var isEmpty: Bool { layers.allSatisfy { $0.chunks.isEmpty } }
 
+    /// The last taken layer has the widget. An edit may have taken it off: the next layer can bring it back.
+    public func hasWidget(_ id: WidgetID) -> Bool { layers.contains { $0.id == id.layer && $0.widgets[id.id] != nil } }
+
     // MARK: Layers
 
     /// Puts `decorations` in place of everything the layer had. Those with the same start keep their order.

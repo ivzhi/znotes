@@ -21,6 +21,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     let textView: ZTextView
     let lineIndex = LineIndex()
     let ruler: LineNumberRuler
+    let decorations: EditorDecorations
     private var suppressChanges = false
     /// Undo or redo has changed the characters, and the text view has not reported it yet.
     private var unreportedHistoryChange = false
@@ -63,7 +64,10 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         layoutManager.textContainer = container
         textView = ZTextView(frame: scrollView.contentView.bounds, textContainer: container)
         ruler = LineNumberRuler(scrollView: scrollView, orientation: .verticalRuler)
+        decorations = EditorDecorations(textView: textView, document: document, lines: lineIndex)
         super.init()
+        decorations.editor = self
+        textView.decorations = decorations
         layoutManager.delegate = self
         contentStorage.delegate = self
 
@@ -111,7 +115,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         forgetRestoredScrollWhenUserScrolls()
-        textView.onMultiSelectionChange = { [weak self] in self?.onSelectionChange?() }
+        textView.onMultiSelectionChange = { [weak self] in
+            self?.decorations.selectionChanged()
+            self?.onSelectionChange?()
+        }
+        decorations.selectionChanged()
         apply(settings: settings, initial: true)
         invalidateHighlights()
     }
@@ -356,6 +364,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.string = text
         document.undoManager.removeAllActions()
         suppressChanges = false
+        decorations.flush()
         guard let top else { return }
         scrollRow(at: location(line: top.line, column: top.column), by: top.dy)
         // A hidden tab gets no layout of its own, and the next change needs the rows of this text.
@@ -430,6 +439,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         uncheckedRange = uncheckedRange.map { NSUnionRange(moved($0), r) } ?? r
         colorsMayDiffer = true
         matchedRange = nil
+        // The document counts the edit in `onTextEdited`; the first text of the editor is not an edit.
+        decorations.textEdited(r, changeInLength: storage.changeInLength, revision: document.revision + (onTextEdited == nil ? 0 : 1))
         if let onTextEdited {
             let old = NSRange(location: r.location, length: max(0, r.length - storage.changeInLength))
             onTextEdited(old, textView.text.substring(with: r))
@@ -461,12 +472,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     func textDidChange(_ notification: Notification) {
         unreportedHistoryChange = false
+        decorations.flush()
         colorsChanged()
         guard !suppressChanges else { return }
         document.textDidChange()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        decorations.selectionChanged()
         updateBracketHighlight()
         ruler.needsDisplay = true
         onSelectionChange?()
@@ -486,7 +499,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     //
     // Drawing rendering attributes takes time proportional to the length of the paragraph for each of them. So the
     // colors of lines from `paragraphColors` characters on are a part of the paragraph given to TextKit
-    // (`textContentStorage(_:textParagraphWith:)`), and layout fragments draw the matches themselves (`MatchList`).
+    // (`textContentStorage(_:textParagraphWith:)`), and layout fragments draw the matches themselves (`MatchList`). So are
+    // the colors of lines with decorations of plugins: rendering attributes would win over the colors of the plugins.
 
     static let paragraphColors = 1_000
 
@@ -526,6 +540,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         colorsMayDiffer = true
         scheduleHighlighting()
     }
+
+    /// The colors of the syntax move between the attributes of TextKit and the paragraphs, see `updateRenderingColors`.
+    func decorationsChanged() { if highlighter != nil { colorsChanged() } }
 
     /// After a scroll or a move of the caret, which change no colors by themselves.
     private func scheduleHighlighting() {
@@ -611,8 +628,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         var wanted: [ColorRun] = []
         if let highlighter {
+            let decorated = decorations.decoratedLines(in: r)
             for part in lineIndex.ranges(in: r, withoutLinesLongerThan: Self.paragraphColors) {
-                for t in highlighter.tokens(in: textView.text, range: part) { wanted.append(ColorRun(range: t.range, color: Theme.color(for: t.kind))) }
+                for part in decorated.reduce([part], { parts, line in parts.flatMap { $0.parts(outside: line) } }) {
+                    for t in highlighter.tokens(in: textView.text, range: part) { wanted.append(ColorRun(range: t.range, color: Theme.color(for: t.kind))) }
+                }
             }
         }
         for change in ColorRun.changes(from: shown, to: wanted) {
@@ -672,9 +692,10 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// An edit above (an opened comment) can change the colors of a line TextKit already has: it asks for the paragraph again.
     private func updateParagraphColors(in r: NSRange) {
         guard let tlm = textView.textLayoutManager, let storage = textView.textStorage else { return }
+        let decorated = highlighter == nil ? [] : decorations.decoratedLines(in: r)
         for l in lineIndex.line(at: r.location)...lineIndex.line(at: NSMaxRange(r)) {
             let line = lineIndex.contentRange(ofLine: l)
-            guard line.length > Self.paragraphColors, line.length <= SyntaxHighlighter.longestLine,
+            guard line.length > Self.paragraphColors || line.length > 0 && decorated.contains(where: { $0.contains(line) }), line.length <= SyntaxHighlighter.longestLine,
                   let at = textRange(NSRange(location: line.location, length: 0))?.location,
                   let paragraph = tlm.textLayoutFragment(for: at)?.textElement as? NSTextParagraph else { continue }
             let shown = (paragraph as? ColoredParagraph)?.tokens ?? []
@@ -739,6 +760,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         return f
     }
 
+    /// Also at the size of a tab with another font: styles only take the family from `mono`.
+    private var styler: DecorationStyler {
+        DecorationStyler(mono: Self.font(settings)) { [weak textView] in
+            guard let textView else { return 0 }
+            return max(1, textView.visibleWidth - 2 * textView.textContainerInset.width - 2 * (textView.textContainer?.lineFragmentPadding ?? 0))
+        }
+    }
+
     // MARK: Caret position
 
     /// 1-based line and column (UTF-16 units) of the caret, and the selection length.
@@ -767,32 +796,38 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 }
 
-/// Paragraph with syntax colors, for lines too long for rendering attributes.
+/// Paragraph with syntax colors, for lines too long for rendering attributes, and with decorations of plugins.
 final class ColoredParagraph: NSTextParagraph {
     /// Relative to the start of the paragraph.
     let tokens: [Token]
+    /// nil: no plugin decorates it.
+    let look: ParagraphLook?
 
-    init(_ text: NSAttributedString, tokens: [Token]) {
+    init(_ text: NSAttributedString, tokens: [Token], look: ParagraphLook? = nil) {
         self.tokens = tokens
+        self.look = look
         super.init(attributedString: text)
     }
 }
 
 extension EditorController: NSTextContentStorageDelegate {
-    /// `range` may be a piece of a very long line; those have no colors.
+    /// The one place where the look of a paragraph is put together: the colors of the syntax first, then the decorations of
+    /// plugins; the layout fragment adds the invisibles. `range` may be a piece of a very long line; those have neither.
     func textContentStorage(_ storage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
-        guard highlighter != nil, range.length > Self.paragraphColors, range.length <= SyntaxHighlighter.longestLine + 2,
+        let placed = decorations.placed(in: range)
+        guard !placed.isEmpty || highlighter != nil && range.length > Self.paragraphColors && range.length <= SyntaxHighlighter.longestLine + 2,
               let text = storage.textStorage else { return nil }
         var line = range
         while line.length > 0, [0x0A, 0x0D].contains(textView.text.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
-        guard line.length > Self.paragraphColors, line.length <= SyntaxHighlighter.longestLine else { return nil }
-        let tokens = paragraphTokens(line)
-        guard !tokens.isEmpty else { return nil }
+        guard !placed.isEmpty || line.length > Self.paragraphColors && line.length <= SyntaxHighlighter.longestLine else { return nil }
+        let tokens = highlighter == nil ? [] : paragraphTokens(line)
+        guard !tokens.isEmpty || !placed.isEmpty else { return nil }
         let colored = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
         colored.beginEditing()
         for t in tokens { colored.addAttribute(.foregroundColor, value: Theme.color(for: t.kind), range: t.range) }
+        let look = placed.isEmpty ? nil : styler.apply(placed, to: colored, at: range, content: line)
         colored.endEditing()
-        return ColoredParagraph(colored, tokens: tokens)
+        return ColoredParagraph(colored, tokens: tokens, look: look)
     }
 }
 
