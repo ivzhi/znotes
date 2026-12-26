@@ -53,7 +53,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     let sessionQueue = DispatchQueue(label: "znotes.session", qos: .utility)
     private var sessionTimer: Timer?
     private var writtenVersions: [UUID: Int] = [:]
-    private var sessionSuspended = false
+    /// Nothing is written any more: znotes is quitting, or a test plays a killed one.
+    var sessionSuspended = false
     /// Tabs are on their way from closed windows to open ones: the last written session is right, a new one would not be.
     private var movingTabs = false
     /// Delay between the first unsaved change and its write: bounds data loss on a crash to ~1 s.
