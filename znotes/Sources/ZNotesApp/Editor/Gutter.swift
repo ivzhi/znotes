@@ -283,11 +283,8 @@ final class LineNumberRuler: NSRulerView {
 
     override var requiredThickness: CGFloat { ruleThickness }
 
-    func textDidChange() {
-        let d = String(lineIndex?.lineCount ?? 1).count
-        if d != digits { invalidateThickness() }
-        needsDisplay = true
-    }
+    /// The last line has more or fewer digits than the ruler has room for.
+    var digitsChanged: Bool { String(lineIndex?.lineCount ?? 1).count != digits }
 
     func invalidateThickness() {
         digits = String(lineIndex?.lineCount ?? 1).count
