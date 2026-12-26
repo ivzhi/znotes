@@ -290,7 +290,7 @@ impl App {
             return Ok(());
         };
         let (text, rev, selection) = read(doc)?;
-        let change = table::at(&text, &selection).and_then(|(t, cell)| t.change(action, cell, selection[0]));
+        let change = table::at(&text, &selection).and_then(|(t, cell)| t.change_at(action, cell, selection[0]));
         change.map_or(Ok(()), |c| apply(doc, rev, c, &title.get(self.host)))
     }
 

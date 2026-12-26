@@ -828,8 +828,9 @@ final class TableCommandTests: TableTestCase {
         try openMarked(table("‹eHx5›"))
         let done = expectation(description: "refused")
         let task = tv.transformSelection(.decodeBase64, runner: TextCommandRunner(document: doc) { messages.append($1) })
-        enter(after: "| d")
-        try write("1")
+        // At once: the result comes as soon as the run loop turns.
+        tv.setSelectedRange(NSRange(location: NSMaxRange(range("| d")), length: 0))
+        grouped { tv.insertText("1", replacementRange: NSRange(location: NSNotFound, length: 0)) }
         Task { await task.value; done.fulfill() }
         wait(for: [done], timeout: 5)
         XCTAssertEqual(tv.string, table("eHx5").replacingOccurrences(of: "| d", with: "| d1"))

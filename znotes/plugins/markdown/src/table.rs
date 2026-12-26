@@ -246,6 +246,20 @@ impl<'a> Table<'a> {
         Some((row, ends.take_while(|end| *end < at).count().min(last)))
     }
 
+    /// The action in the cell of the selection. Missing cells of a row are all at one place, and the plugin cannot know which
+    /// of them znotes shows the cursor in: no column is changed from there, it could be another one.
+    pub fn change_at(&self, action: Action, cell: (usize, usize), selection: Range16) -> Option<Change> {
+        let at = selection.start;
+        let of_column =
+            !matches!(action, Action::RowAbove | Action::RowBelow | Action::DeleteRow | Action::DeleteTable);
+        let here = self.rows.get(cell.0)?.iter().filter(|c| (c.range.start..=c.range.end()).contains(&at)).count();
+        if of_column && here > 1 {
+            None
+        } else {
+            self.change(action, cell, selection)
+        }
+    }
+
     /// FR-T7: what an action does from this cell, in one step of undo. `None`: not available, or nothing to change.
     pub fn change(&self, action: Action, cell: (usize, usize), selection: Range16) -> Option<Change> {
         let (row, column) = cell;
@@ -636,7 +650,7 @@ mod tests {
         let (text, selection) = read(marked);
         let (table, cell) =
             tables(&text).into_iter().find_map(|t| Some((t.cell_at(selection.start)?, t)).map(|(c, t)| (t, c)))?;
-        Some(write(&text, &table.change(action, cell, selection)?))
+        Some(write(&text, &table.change_at(action, cell, selection)?))
     }
 
     fn check(action: Action, before: &str, after: &str) {
@@ -779,6 +793,21 @@ mod tests {
         check(DeleteColumn, "|a¦|b|c|\n|-|-|-|\n|1|\n1\n", "|¦b|c|\n|-|-|\n|  |\n|  |\n");
         // The last column.
         check(DeleteColumn, "б\n\n|a|\n|-|\n|1¦|\n\nв", "б\n\n¦\nв");
+    }
+
+    /// Several cells at the place of the cursor: only what does not depend on the column.
+    #[test]
+    fn columns_from_missing_cells() {
+        for row in ["| 1 |¦", "1 |¦", "1¦"] {
+            let text = format!("| a | b | c |\n|---|---|---|\n{row}\n");
+            for action in [ColumnLeft, ColumnRight, DeleteColumn, Align(TableAlignment::Center)] {
+                assert_eq!(act(action, &text), None, "{action:?} {row:?}");
+            }
+            assert!(act(RowBelow, &text).is_some() && act(DeleteRow, &text).is_some(), "{row:?}");
+        }
+        // Only one is missing, or the cursor is in a cell of the text.
+        check(DeleteColumn, "|a|b|c|\n|-|-|-|\n|1|2|¦\n", "|a|b|\n|-|-|\n|1|¦2|\n");
+        check(DeleteColumn, "|a|b|c|\n|-|-|-|\n|1¦|\n|1|2|\n", "|b|c|\n|-|-|\n| ¦ |\n|2|\n");
     }
 
     /// Criterion 63 and the table of the reviewer: rows without `|` at the edges.
