@@ -51,7 +51,7 @@ final class SettingsResetTests: XCTestCase {
         (s.language, s.theme, s.askToSaveOnQuit, s.recentFilesLimit, s.showToolbar) = (L10n.language.code, .light, true, 3, false)
         (s.textFontName, s.fontName, s.fontSize) = ("Helvetica", "Menlo", 20)
         (s.terminal.fontName, s.terminal.fontSize) = ("Monaco", 14)
-        (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns) = (true, 50, .size, [.created])
+        (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns, s.treeDateFormat) = (true, 50, .size, [.created], "YYYY-MM-DD")
         var root = SettingsCatalog.json(s)
         // The rest by its kind: true ↔ false, another color, a word or a number.
         let others: [String: JSONValue] = [

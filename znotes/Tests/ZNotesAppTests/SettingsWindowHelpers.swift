@@ -11,7 +11,7 @@ extension SettingsWindowController {
     }
 
     func popUp(_ id: String) -> NSPopUpButton { (row(id) as! PopUpRow).popUp }
-    func field(_ id: String) -> NSTextField { (row(id) as! NumberRow).field }
+    func field(_ id: String) -> NSTextField { (row(id) as! FieldRow).field }
     func checkbox(_ id: String) -> NSButton { row(id).controls[0] as! NSButton }
 
     /// As if the text was typed and Enter pressed.

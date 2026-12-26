@@ -186,7 +186,7 @@ extension MainWindowController {
     func refreshTree() {
         guard let tree = folderTree else { return }
         tree.apply(showsHidden: app.settings.showHiddenFiles, pageSize: app.settings.treePageSize,
-                   sort: app.settings.treeSort, columns: app.settings.treeColumns)
+                   sort: app.settings.treeSort, columns: app.settings.treeColumns, dates: app.settings.treeDates)
         tree.view.showCurrent.isEnabled = activeDocument?.fileURL != nil
     }
 

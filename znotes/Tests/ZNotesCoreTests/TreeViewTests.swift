@@ -129,6 +129,31 @@ final class TreeViewTests: XCTestCase {
         XCTAssertEqual(favorites.paths, ["/a/new", "/a/new/c", "/a/bc"], "no folder twice")
     }
 
+    // MARK: Dates
+
+    func testDateFormats() {
+        let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 2, day: 6, hour: 12))!
+        func text(_ format: TreeDateFormat, _ region: String, _ style: DateInputStyle? = nil) -> String {
+            let locale = Locale(identifier: region)
+            return format.formatter(style: style ?? DateInputStyle(locale: locale), locale: locale).string(from: date)
+        }
+        for (region, expected) in [("ru_RU", "06.02.26"), ("en_US", "02/06/26"), ("ru_ES", "06/02/26"), ("ja_JP", "26/02/06"), ("sv_SE", "26-02-06")] {
+            XCTAssertEqual(text(.system, region), expected, region)
+        }
+        XCTAssertEqual(text(.system, "ru_ES", DateInputStyle(pattern: "dd.MM.y")), "06.02.26", "the user's own format in macOS")
+        for region in ["ru_ES", "en_US", "ar_SA", "fa_IR", "th_TH", "ja_JP@calendar=japanese"] {
+            XCTAssertEqual(text(TreeDateFormat(setting: "YYYY-MM-DD")!, region), "2026-02-06", region)
+        }
+        for (format, expected) in [("YYYY-mm-dd", "2026-02-06"), ("yyyy-MM-dd", "2026-02-06"), ("D.M.YY", "6.2.26"), ("dd/mm/yyyy", "06/02/2026"),
+                                   ("YYYYMMDD", "20260206"), (" DD MM YY ", "06 02 26"), ("DD'MM'YY", "06'02'26")] {
+            XCTAssertEqual(TreeDateFormat(setting: format).map { text($0, "ru_ES") }, expected, format)
+        }
+        for wrong in ["", "iso", "YYYY-MM", "YYY-MM-DD", "YYYY-MMM-DD", "DD.MM.YY HH", "DD.MM.DD.YY", "DD.MM.YY 1", "ДД.ММ.ГГ", "DD\nMM\nYY",
+                      "YYYY-MM-DD" + String(repeating: "-", count: 20)] {
+            XCTAssertNil(TreeDateFormat(setting: wrong), wrong)
+        }
+    }
+
     // MARK: Settings
 
     func testViewSettings() throws {
@@ -143,6 +168,15 @@ final class TreeViewTests: XCTestCase {
         XCTAssertEqual(s.treeSort, .name)
         XCTAssertEqual(s.treeColumns, [])
         XCTAssertEqual(s.treePageSize, 20)
+        XCTAssertEqual(s.treeDateFormat, "system")
+        XCTAssertEqual(s.treeDates, .system)
+        s = try load(#"{"treeDateFormat":"YYYY-mm-dd"}"#)
+        XCTAssertEqual(s.treeDates, .custom("yyyy-MM-dd"))
+        s = try load(#"{"treeDateFormat":"nonsense","treePageSize":20}"#)
+        XCTAssertEqual(s.treeDates, .system)
+        XCTAssertEqual(s.treeDateFormat, "nonsense", "stays as the user wrote it")
+        XCTAssertEqual(s.treePageSize, 20, "costs only itself")
+        XCTAssertEqual(try load(#"{"treeDateFormat":5}"#).treeDateFormat, "system")
         s.treeColumns = [.modified]
         XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s)), s)
     }
