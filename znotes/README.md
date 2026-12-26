@@ -290,7 +290,7 @@ make ci        # то же, что запускает CI
 
 Язык интерфейса тоже добавляется плагином: папка из `plugin.json` и `strings.json`, без кода и сборки ([как перевести](docs/localization.md#как-перевести-znotes-на-свой-язык), [формат](docs/plugins/manifest.md#языковой-плагин)). Образец со всеми текстами сохраняется из менеджера плагинов.
 
-Документация: [C ABI](docs/plugins/api.md), [Rust SDK](docs/plugins/rust-sdk.md), [Swift](docs/plugins/swift.md), [манифест](docs/plugins/manifest.md), [подпись и карантин](docs/plugins/signing.md). ABI v1 — черновик, пока не готов этап Markdown.
+Документация: [C ABI](docs/plugins/api.md), [Rust SDK](docs/plugins/rust-sdk.md), [Swift](docs/plugins/swift.md), [манифест](docs/plugins/manifest.md), [подпись и карантин](docs/plugins/signing.md). ABI v1 зафиксирован: собранные под него плагины работают и в следующих версиях ([что можно менять](docs/plugins/api.md#совместимость)).
 
 Плагин может оформлять текст, не меняя его: стили, скрытая разметка, фон и полосы у строк, чек-боксы, черта, таблицы с правкой в ячейках и свои виды вместо текста ([декорации](docs/plugins/api.md#декорации)). TextKit получает копию абзаца той же длины с добавленными атрибутами, в хранилище текста ничего не попадает. Слои хранит `DecorationStore`, с редактором его соединяет `EditorDecorations`. `make measure-typing` на Apple M4: p95 от клавиши до рисования с её декорациями ~5 мс, без плагина ~2,5 мс.
 
