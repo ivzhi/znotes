@@ -2206,6 +2206,10 @@
         "ru": "Символа {0} нет в {1}: строка {2}, столбец {3}.",
         "text": "{0} no existe en {1}: línea {2}, columna {3}."
       },
+      "{0} line break": {
+        "ru": "перевод строки {0}",
+        "text": "salto de línea {0}"
+      },
       "{0} was not found. Choose another in View › Terminal › External Terminal": {
         "ru": "{0} не найден, выберите другой в Вид › Терминал › Внешний терминал",
         "text": "No se ha encontrado {0}. Elija otro en Ver › Terminal › Terminal externo"
