@@ -161,6 +161,16 @@ final class PluginHost: PluginHostUI {
         }
     }
 
+    private var toolbarRefreshScheduled = false
+    func pluginToolbarsChanged() {
+        guard !toolbarRefreshScheduled else { return }
+        toolbarRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.toolbarRefreshScheduled = false
+            self?.app.windowControllers.forEach { $0.refreshPluginToolbar() }
+        }
+    }
+
     func pluginWasDisabled(id: String, name: String, reason: String) { notify(name: name, reason: reason) }
 
     func pluginPanelsChanged(_ doc: PluginDocument) {
@@ -285,6 +295,7 @@ final class PluginHost: PluginHostUI {
         for inst in enabled {
             let sub = NSMenu(title: runtime.text(inst.manifest.name, of: inst))
             sub.autoenablesItems = false
+            sub.identifier = NSUserInterfaceItemIdentifier(inst.id)
             let attached = doc.map { runtime.isAttachedForMenu(inst, $0) } ?? false
             for c in runtime.commands.commands(of: inst.id) {
                 let item = ClosureMenuItem(title: runtime.text(c.title, of: inst)) { [weak self, weak wc] in
@@ -313,6 +324,25 @@ final class PluginHost: PluginHostUI {
             parent.submenu = sub
             menu.addItem(parent)
         }
+    }
+
+    /// Shown in the tooltip of an item. A list has those of its options, if they are commands `<command>-<index>`.
+    func shortcut(of item: PluginToolbarItem) -> String? {
+        let commands = runtime.commands.commands(of: item.pluginID)
+        func shortcut(_ id: String) -> String? { commands.first { $0.id == id }?.shortcut?.description }
+        if let own = shortcut(item.commandID) { return own }
+        let options = item.options.indices.compactMap { shortcut("\(item.commandID)-\($0)") }
+        guard let first = options.first, let last = options.last else { return nil }
+        return first == last ? first : "\(first)…\(last)"
+    }
+
+    /// Shortcuts of a plugin work in the text of the active tab and in the plugin's own panel. In the terminal, the find bar
+    /// and other fields the same keys mean something else.
+    func mayTakeKeys(_ pluginID: String, in wc: MainWindowController) -> Bool {
+        guard let doc = wc.activeDocument, let focus = wc.window?.firstResponder as? NSView else { return false }
+        if focus === doc.editor?.textView { return true }
+        guard let panel = runtime.visiblePanel(for: doc), panel.pluginID == pluginID, let view = panel.view as? NSView else { return false }
+        return focus.isDescendant(of: view)
     }
 
     func toolbarItems(for doc: Document) -> [PluginToolbarItem] { runtime.toolbarItems(for: doc) }

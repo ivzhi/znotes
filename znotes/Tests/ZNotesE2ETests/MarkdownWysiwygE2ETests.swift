@@ -45,7 +45,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let menu = titles(try XCTUnwrap(json("first.ui")["menu"] as? [[String: Any]]))
         XCTAssertTrue(menu.contains("WYSIWYG") && menu.contains("Open Link"), "\(menu)")
         let buttons = try XCTUnwrap(json("no-link.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-        XCTAssertEqual(buttons, ["Source", "Split", "WYSIWYG", "The cursor is not on a link"])
+        XCTAssertEqual(buttons.prefix(4), ["Source", "Split", "WYSIWYG", "The cursor is not on a link"], "before the toolbox: seen in a narrow window")
     }
 
     // AC-W11, FR-W5: what is not finished and HTML are shown, and can be edited.

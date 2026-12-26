@@ -10,7 +10,7 @@ import ZNotesPlugins
 /// Console steps: `console-toggle`, `console-new`, `console-select` (index), `console-send` (text; `\n` and `\e` expand),
 ///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
 ///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
-/// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
+/// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id; index: of an option of a list), `toolbarMore` (the same in the menu of `»`), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
 ///   the answer fits), `pluginState` (path).
 /// Folder tree: `tree-toggle`, `tree-wait` (path: a row; name: its state `open`, `unsaved` or `closed`; text `gone`: no such row), `tree-expand` and `tree-collapse` (path),
 ///   `tree-select` (paths; confirm: drawn as in an active window), `tree-open` (path; as a double click), `tree-page` (path: folder; name: `folders` or `files`; index: from 0),
@@ -22,8 +22,8 @@ import ZNotesPlugins
 /// Plugin panels: `panel-drag` (size: the divider dragged so that the panel is that wide), `select-tab` (index),
 ///   `tab-language` (name: a language of the text, as chosen in the status bar; none: by extension),
 ///   `window-grow` (size: points added to the height of the window),
-///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `scroll` (at: 0…1 of the document), `scroll-by` (size: points), `scroll-text` (range: the line of this offset comes to the top),
-///   `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `save-place` (path: the answer to "where to save" from now on; none: cancelled), `scroll` (at: 0…1 of the document), `scroll-by` (size: points), `scroll-text` (range: the line of this offset comes to the top),
+///   `system-key` (name: shortcut with B, I, K or 0…6), `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
 /// Speed: `bench` (typing, see TypingBench), `perf` (name, count, intervalMs, path: repeats one action, see PerfBench).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
 ///   `write-file` (path, text), `remove-file` (path) and `move-file` (path, text: the new path) as another program, `answer` (name: first, second or third button of
@@ -241,6 +241,11 @@ enum TestHooks {
         case "save":
             wc.saveDocument(nil)
             next(0.05)
+        case "save-place":
+            // The answer to the next questions where to save, instead of the panel; without a path: "Cancel".
+            let place = step.path.map { URL(fileURLWithPath: $0) }
+            app.chooseSavePlace = { _, _, _, _, done in DispatchQueue.main.async { done(place) } }
+            next(0)
         case "save-as":
             // What the save panel does after a name was chosen.
             if let p = step.path, let doc = wc.activeDocument {
@@ -525,6 +530,16 @@ enum TestHooks {
                 }
             }
             next(0.05)
+        case "system-key":
+            // Like `key`, but the event is as the system makes it from a key of the keyboard: menus take an event made by hand
+            // for ⌘K as ⇧⌘K, too.
+            let codes: [String: CGKeyCode] = ["b": 11, "i": 34, "k": 40, "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22]
+            if let sc = step.name.flatMap(Shortcut.init(parsing:)), let code = codes[sc.key], let w = wc.window,
+               let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) {
+                e.flags = CGEventFlags(rawValue: UInt64(PluginHost.keyEquivalent(sc).1.rawValue))
+                if let event = NSEvent(cgEvent: e) { _ = w.performKeyEquivalent(with: event) }
+            }
+            next(0.05)
         case "pluginCommand":
             // name: "<plugin id>/<command id>", like a menu click; text: appended to the id after ":"
             runPluginCommand(step.name, argument: step.text, app, wc)
@@ -555,7 +570,19 @@ enum TestHooks {
             }
             next(0.05)
         case "toolbarClick":
-            wc.pluginToolbar.button(step.name ?? "")?.performClick(nil)
+            let button = wc.pluginToolbar.button(step.name ?? "")
+            if let i = step.index, let list = button as? NSPopUpButton {
+                if list.isEnabled { list.selectItem(at: i); list.sendAction(list.action, to: list.target) }
+            } else {
+                button?.performClick(nil)
+            }
+            next(0.05)
+        case "toolbarMore":
+            // An item in the menu of `»`; index: of an option of a list.
+            var menu: NSMenu? = wc.pluginToolbar.overflowMenu()
+            var i = menu?.items.firstIndex { $0.identifier?.rawValue == step.name } ?? -1
+            if let option = step.index, i >= 0 { menu = menu?.items[i].submenu; i = option }
+            if let menu, menu.items.indices.contains(i), menu.items[i].isEnabled { menu.performActionForItem(at: i) }
             next(0.05)
         case "reload":
             // The file gets new contents (text); the answer "Reload" to "changed on disk".
@@ -909,10 +936,11 @@ enum TestHooks {
         let menu = wc.menuBar.menus.first { $0.identifier == MenuBuilder.pluginsMenuID }.map(items) ?? []
         let toolbar = wc.pluginToolbar.items.map {
             ["id": $0.id, "title": $0.title, "plugin": $0.pluginID, "enabled": $0.isEnabled,
-             "on": wc.pluginToolbar.button($0.id)?.state == .on] as [String: Any]
+             "on": wc.pluginToolbar.button($0.id)?.state == .on, "selected": $0.selectedOption ?? -1,
+             "tip": wc.pluginToolbar.button($0.id)?.toolTip ?? "", "label": wc.pluginToolbar.button($0.id)?.accessibilityLabel() ?? ""] as [String: Any]
         }
         var json: [String: Any] = ["plugins": plugins, "menu": menu, "toolbar": toolbar, "notifications": host.notifications,
-                                   "toolbarVisible": wc.mainArea.pluginToolbarHeight > 0,
+                                   "toolbarMore": wc.pluginToolbar.hiddenIDs, "toolbarVisible": wc.mainArea.pluginToolbarHeight > 0,
                                    "tabsReadFromDisk": wc.documents.filter { !$0.needsLoadFromDisk }.count]
         json["focus"] = wc.window?.firstResponder.map { String(describing: type(of: $0)) }
         if let doc = wc.activeDocument {

@@ -227,7 +227,7 @@ extension PluginRuntime {
                     inst.toolbars[key] = list
                 }
                 guard found else { return ZnStatus(ZN_ERR_NOT_FOUND) }
-                rt.ui?.pluginUIChanged()
+                rt.ui?.pluginToolbarsChanged()
                 return ZnStatus(ZN_OK)
             }
         }
@@ -452,7 +452,7 @@ extension PluginRuntime {
                                          commandID: cmd, options: options))
         }
         inst.toolbars[d] = out.isEmpty ? nil : out
-        ui?.pluginUIChanged()
+        ui?.pluginToolbarsChanged()
         return ZnStatus(ZN_OK)
     }
 }

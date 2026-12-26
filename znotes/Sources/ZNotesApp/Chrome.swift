@@ -210,9 +210,21 @@ final class InWindowMenuBar: NSView {
         cancelDelay()
     }
 
+    /// Whether the focus is where the shortcuts of this plugin (its id) work.
+    var mayTakeKeys: ((String) -> Bool)?
+
     /// Key equivalents of the in-window menus take precedence over the system menu bar.
     func handleKeyEquivalent(_ event: NSEvent) -> Bool {
-        for m in menus where m.performKeyEquivalent(with: event) { return true }
+        for m in menus {
+            if m.identifier == MenuBuilder.pluginsMenuID {
+                // A menu for every plugin, named after it.
+                for sub in m.items.compactMap(\.submenu) where sub.identifier.map({ mayTakeKeys?($0.rawValue) ?? true }) ?? true {
+                    if sub.performKeyEquivalent(with: event) { return true }
+                }
+            } else if m.performKeyEquivalent(with: event) {
+                return true
+            }
+        }
         return false
     }
 }
