@@ -11,6 +11,8 @@ struct EditorOptions {
     var highlightCurrentLine = true
     /// Enter in a list starts the next item (`continueLists` of the settings).
     var continueLists = true
+    /// The list of words opens by itself (`autoComplete` of the settings).
+    var autoComplete = true
 }
 
 /// Pasteboard marker: the string on the pasteboard was copied from a block selection.
@@ -98,15 +100,64 @@ final class ZTextView: NSTextView {
         if replacementStrings != nil, composingCalls == 0, !isInHistory { finishComposition() }
         if let replacementStrings, separatesBreaks(affectedRanges.map(\.rangeValue), replacementStrings) { return false }
         let allowed = super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings)
-        if allowed, replacementStrings != nil {
+        if allowed, let replacementStrings {
             editWasAnnounced = true
             unannouncedEdit = nil
-            if isDropping, let r = affectedRanges.first?.rangeValue, let s = replacementStrings?.first, !s.isEmpty {
+            if isDropping, let r = affectedRanges.first?.rangeValue, let s = replacementStrings.first, !s.isEmpty {
                 droppedEnd = r.location + s.utf16.count
             }
             examine(affectedRanges.map(\.rangeValue))
+            pendingChange = affectedRanges.count == 1 && replacementStrings.count == 1
+                ? (affectedRanges[0].rangeValue.length, replacementStrings[0]) : (0, nil)
         }
         return allowed
+    }
+
+    /// The change being made: how many characters it replaces and by what (nil: several places at once).
+    private var pendingChange: (replaced: Int, by: String?)?
+
+    override func didChangeText() {
+        let change = pendingChange
+        pendingChange = nil
+        super.didChangeText()
+        editWasAnnounced = false
+        if let edited = unannouncedEdit {
+            unannouncedEdit = nil
+            separateBreaks(around: edited)
+        }
+        updateCompletion(after: change)
+    }
+
+    /// Typing a character of a word opens or narrows the list, deleting narrows or widens it, anything else closes it.
+    private func updateCompletion(after change: (replaced: Int, by: String?)?) {
+        MainActor.assumeIsolated {
+            let completion = CompletionController.shared
+            guard let change, let string = change.by, !hasMarkedText(), undoManager.map({ !$0.isUndoing && !$0.isRedoing }) ?? true
+            else { return completion.close(for: self) }
+            if string.isEmpty, change.replaced > 0 { return completion.deleted(in: self) }
+            let units = Array(string.utf16)
+            let word = WordCollector(language: options.language)
+            guard string.count == 1, units.allSatisfy(word.isWordCharacter) else { return completion.close(for: self) }
+            completion.typed(in: self)
+        }
+    }
+
+    /// ⌥⎋ and F5. The system sends the same for Esc, which must not open the list.
+    override func complete(_ sender: Any?) {
+        if isCancelling { return }
+        MainActor.assumeIsolated { CompletionController.shared.request(in: self) }
+    }
+
+    private var isCancelling = false
+
+    override func resignFirstResponder() -> Bool {
+        MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
+        return super.resignFirstResponder()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -133,15 +184,6 @@ final class ZTextView: NSTextView {
         guard range.location != NSNotFound, hasMarkedText() else { return }
         let marked = markedRange()
         if range.location < marked.location || NSMaxRange(range) > NSMaxRange(marked) { finishComposition() }
-    }
-
-    override func didChangeText() {
-        super.didChangeText()
-        editWasAnnounced = false
-        if let edited = unannouncedEdit {
-            unannouncedEdit = nil
-            separateBreaks(around: edited)
-        }
     }
 
     // MARK: A CR next to a LF
@@ -549,6 +591,8 @@ final class ZTextView: NSTextView {
         }
         storage.endEditing()
         editsBeingApplied = nil
+        // A command, not typing, even when it puts one character.
+        pendingChange = nil
         didChangeText()
         breakUndoCoalescing()
         if let actionName { undoManager?.setActionName(actionName) }
@@ -618,6 +662,8 @@ final class ZTextView: NSTextView {
         let ranges = ranges == selectedRanges ? ranges : ranges.map { NSValue(range: outsideCRLF($0.rangeValue, from: old)) }
         let hadHalf = halfBreaks
         super.setSelectedRanges(selectingLines ? wholeLongLines(ranges) : ranges, affinity: affinity, stillSelecting: stillSelecting)
+        // While a change is made the caret moves ahead of `didChangeText`, which looks at it.
+        if pendingChange == nil { MainActor.assumeIsolated { CompletionController.shared.selectionChanged(in: self) } }
         if hadHalf != halfBreaks { needsDisplay = true }
     }
 
@@ -653,6 +699,7 @@ final class ZTextView: NSTextView {
     }
 
     private func multiSelectionChanged() {
+        MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
         needsDisplay = true
         onMultiSelectionChange?()
     }
@@ -743,6 +790,7 @@ final class ZTextView: NSTextView {
     private func trackMouse(from event: NSEvent) {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let point = convert(event.locationInWindow, from: nil)
+        MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
         if flags == .option || flags == [.option, .shift] {
             window?.makeFirstResponder(self)
             trackBlockSelection(from: event, start: point, extend: flags.contains(.shift))
@@ -1042,6 +1090,8 @@ final class ZTextView: NSTextView {
     }
 
     override func doCommand(by selector: Selector) {
+        // Ahead of the other meanings of Enter, Tab, Esc and the arrows. An input method takes its keys before.
+        if MainActor.assumeIsolated({ CompletionController.shared.handle(selector, in: self) }) { return }
         if hasMultiSelection {
             if selector == #selector(cancelOperation(_:)) { collapseMultiSelection(); return }
             let name = NSStringFromSelector(selector)
@@ -1050,6 +1100,8 @@ final class ZTextView: NSTextView {
                 collapseMultiSelection()
             }
         }
+        isCancelling = selector == #selector(cancelOperation(_:))
+        defer { isCancelling = false }
         let name = NSStringFromSelector(selector)
         guard let decorations, name.hasPrefix("move") || name.hasPrefix("page") else { super.doCommand(by: selector); return }
         // The key goes over what is hidden now; its line may be revealed after that.

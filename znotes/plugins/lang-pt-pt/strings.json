@@ -46,6 +46,10 @@
         "ru": "Отменить",
         "text": "Cancelar"
       },
+      "@undo:Completion": {
+        "ru": "Дополнение",
+        "text": "Conclusão"
+      },
       "@undo:Indent": {
         "ru": "Отступ",
         "text": "Avanço"
@@ -277,6 +281,18 @@
       "Compact JSON": {
         "ru": "Сжать JSON",
         "text": "Compactar JSON"
+      },
+      "Complete While Typing": {
+        "ru": "Дополнять при наборе",
+        "text": "Concluir ao escrever"
+      },
+      "Complete Word": {
+        "ru": "Дополнить слово",
+        "text": "Concluir palavra"
+      },
+      "Completions": {
+        "ru": "Варианты дополнения",
+        "text": "Sugestões"
       },
       "Convert Whole File to {0}": {
         "ru": "Привести весь файл к {0}",
