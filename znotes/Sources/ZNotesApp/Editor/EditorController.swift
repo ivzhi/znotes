@@ -115,8 +115,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         applyColors()
         applyTypography()
-        textView.string = text
-        lineIndex.rebuild(textView.text)
+        textView.string = text // `storageEdited` indexes its lines: a second pass over a large file is noticeable
         storage.willReplaceCharacters = { [weak self] range, length in self?.willReplaceText?(range, length) }
 
         scrollView.documentView = textView
