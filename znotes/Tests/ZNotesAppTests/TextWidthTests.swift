@@ -240,4 +240,80 @@ final class TextWidthTests: XCTestCase {
         settle(0.2)
         XCTAssertTrue(TestHooks.linesOnScreen(e).contains { $0.line == 6_999 })
     }
+
+    // MARK: The line numbers get one digit more or less in the middle of an edit
+
+    /// `count` lines; some of them take several rows.
+    private static func lines(_ count: Int) -> String {
+        (0..<count).map { "line \($0) " + String(repeating: "abc def ", count: $0 * 7 % 23) }.joined(separator: "\n")
+    }
+
+    /// Every edit that takes the number of lines over a power of ten: the text around the caret stays on the screen.
+    private func checkEdits(lines count: Int, wrap: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        if app.settings.wrapLines != wrap { app.toggleWrapLines(nil) }
+        let e = open(Self.lines(count)), tv = e.textView
+        wc.window?.makeFirstResponder(tv)
+        func edit(_ what: String, to lines: Int, _ change: () -> Void) {
+            let offset = top(e).range.location, thickness = e.ruler.ruleThickness
+            let name = "\(count) lines, wrap \(wrap), \(what)"
+            check(e, offset, name, file: file, line: line, after: change)
+            XCTAssertEqual(e.lineIndex.lineCount, lines, name, file: file, line: line)
+            if lines > 1_000 || thickness > 40 { XCTAssertNotEqual(e.ruler.ruleThickness, thickness, name, file: file, line: line) }
+            let caret = tv.selectedRange().location
+            XCTAssertTrue(tv.visibleRows().contains { NSLocationInRange(caret, $0.range) || caret == NSMaxRange($0.range) },
+                          "\(name): the caret is on the screen", file: file, line: line)
+        }
+        let rows = Array(tv.visibleRows())
+        tv.setSelectedRange(NSRange(location: NSMaxRange(rows[rows.count / 2].paragraph) - 1, length: 0))
+        settle()
+        edit("Enter", to: count + 1) { tv.insertNewline(nil) }
+        edit("Backspace", to: count) { tv.deleteBackward(nil) }
+        tv.breakUndoCoalescing()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setString("\npasted\nlines", forType: .string)
+        tv.pasteboard = pasteboard
+        edit("paste", to: count + 2) { tv.paste(nil) }
+        edit("undo", to: count) { e.document.undoManager.undo() }
+        edit("redo", to: count + 2) { e.document.undoManager.redo() }
+        edit("second undo", to: count) { e.document.undoManager.undo() }
+    }
+
+    func testOneMoreDigitInTheLineNumbers999() { for wrap in [true, false] { checkEdits(lines: 999, wrap: wrap) } }
+    func testOneMoreDigitInTheLineNumbers9999() { for wrap in [true, false] { checkEdits(lines: 9_999, wrap: wrap) } }
+    func testOneMoreDigitInTheLineNumbers99999() { for wrap in [true, false] { checkEdits(lines: 99_999, wrap: wrap) } }
+
+    /// The narrower text has more rows above the caret: in the last row of the screen it must not get below the edge.
+    func testOneMoreDigitWithTheCaretInTheLastRow() {
+        func lines(_ count: Int, _ length: Int) -> String { [String](repeating: String(repeating: "x", count: length), count: count).joined(separator: "\n") }
+        // A window in which one more digit takes the place of the last character of a row.
+        let before = open(lines(9_999, 300)), after = open(lines(10_000, 300))
+        func inRow(_ e: EditorController) -> Int {
+            wc.activate(wc.documents.firstIndex { $0 === e.document }!)
+            settle()
+            return top(e).range.length
+        }
+        let width = stride(from: 800, to: 812, by: 1).first { resize($0); return inRow(before) > inRow(after) }
+        XCTAssertNotNil(width)
+        // One row each, full to the last character: with one more digit every line takes two.
+        for text in [Self.lines(9_999), lines(9_999, inRow(before))] {
+            let e = open(text), tv = e.textView
+            wc.window?.makeFirstResponder(tv)
+            // Enter takes the caret to the last row that is seen whole.
+            let row = tv.visibleRows().filter { $0.maxY <= tv.visibleRect.maxY }.suffix(2).first!
+            tv.setSelectedRange(NSRange(location: row.range.location, length: 0))
+            tv.insertNewline(nil)
+            for wait in [0.01, 0.03, 0.2] {
+                settle(wait)
+                XCTAssertEqual(e.lineIndex.lineCount, 10_000)
+                let caret = tv.selectedRange().location
+                guard let row = tv.visibleRows().first(where: { NSLocationInRange(caret, $0.range) }) else {
+                    XCTFail("the caret is off the screen, \(wait) s later")
+                    continue
+                }
+                XCTAssertLessThanOrEqual(row.maxY, tv.visibleRect.maxY + 1, "\(wait) s later")
+                XCTAssertGreaterThanOrEqual(row.minY, tv.visibleRect.minY - 1, "\(wait) s later")
+            }
+        }
+    }
 }

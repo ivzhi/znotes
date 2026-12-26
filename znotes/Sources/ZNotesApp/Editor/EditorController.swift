@@ -440,6 +440,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// The position restored from the session, until the user scrolls (see `EditorController+Restore`).
     var restored: RestoredScroll?
     var restores = 0
+    var lineNumberWidthScheduled = false
     /// The place of the tab while it is not on the screen.
     var hiddenTop: HiddenTop?
 
@@ -478,7 +479,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             onTextEdited(old, textView.text.substring(with: r))
         }
         MainActor.assumeIsolated { jsonDiagnostics.textChanged() }
-        ruler.textDidChange()
+        ruler.needsDisplay = true
+        if ruler.digitsChanged { scheduleLineNumberWidth() }
         textView.contentWidthChanged()
         if document.undoManager.isUndoing || document.undoManager.isRedoing { unreportedHistoryChange = true }
     }
