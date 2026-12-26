@@ -565,11 +565,14 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
 /// After the edit is processed, TextKit drops the layout of the removed paragraphs, and to find their attachments it
 /// asks for their text. A paragraph that has moved since its last layout does not remember its text, so TextKit reads it
 /// here, where it no longer is: past the end when it was the last one. NSTextStorage itself raises an exception then,
-/// too. Any other reading out of bounds is still an error.
+/// too. Any other reading out of bounds is still an error. TextKit calls this method again inside of it when it fixes
+/// attributes: the flags of the outer call stay.
 - (void)endEditing {
+    BOOL ending = _endingEditing, dropping = _droppingLayout;
     _endingEditing = YES;
     [super endEditing];
-    _endingEditing = _droppingLayout = NO;
+    _endingEditing = ending;
+    _droppingLayout = dropping;
 }
 
 @end
