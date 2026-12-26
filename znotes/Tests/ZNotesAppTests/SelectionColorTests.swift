@@ -106,6 +106,8 @@ final class SelectionColorTests: XCTestCase {
             tv.setBlock(nil)
             tv.setSelections([NSRange(location: 0, length: 6), NSRange(location: 12, length: 6)])
             XCTAssertEqual(try drawn(at: 15), color, "second selection")
+            window.key = false
+            XCTAssertEqual(try drawn(at: 15), inactive, "second selection in an inactive window")
             window.close()
         }
     }
