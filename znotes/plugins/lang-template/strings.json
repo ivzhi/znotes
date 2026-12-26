@@ -552,6 +552,12 @@
         "note": "sort order of files in the folder tree",
         "text": ""
       },
+      "Date Format": {
+        "ru": "Формат даты",
+        "en": "Date Format",
+        "note": "settings of the folder tree: how its columns show dates",
+        "text": ""
+      },
       "Date Modified": {
         "ru": "По дате изменения",
         "en": "Date Modified",
@@ -638,6 +644,12 @@
       "Empty: the same as in the editor.": {
         "ru": "Пусто — как в редакторе.",
         "en": "Empty: the same as in the editor.",
+        "text": ""
+      },
+      "Empty: the same as in the system. Year: YYYY or YY, month: MM or M, day: DD or D.": {
+        "ru": "Пусто — как в системе. Год — YYYY или YY, месяц — MM или M, день — DD или D.",
+        "en": "Empty: the same as in the system. Year: YYYY or YY, month: MM or M, day: DD or D.",
+        "note": "format of dates; the letters Y, M and D stay as they are",
         "text": ""
       },
       "Enable for This Tab": {
@@ -1501,6 +1513,12 @@
           "{0}": "the smallest number",
           "{1}": "the biggest number"
         },
+        "text": ""
+      },
+      "Not saved. Enter a year, a month and a day, such as YYYY-MM-DD.": {
+        "ru": "Не сохранено. Нужны год, месяц и день, например YYYY-MM-DD.",
+        "en": "Not saved. Enter a year, a month and a day, such as YYYY-MM-DD.",
+        "note": "format of dates; the letters Y, M and D stay as they are",
         "text": ""
       },
       "Not saved. Enter the full path of a program that can be run.": {
@@ -2397,6 +2415,12 @@
       "The folder to paste into is gone.": {
         "ru": "Папки, куда вставляется файл, больше нет.",
         "en": "The folder to paste into is gone.",
+        "text": ""
+      },
+      "The format is not recognized; the system one is used.": {
+        "ru": "Формат не распознан, используется системный.",
+        "en": "The format is not recognized; the system one is used.",
+        "note": "format of dates",
         "text": ""
       },
       "The library does not export {0}.": {

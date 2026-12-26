@@ -62,6 +62,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var treeSort: TreeSort = .name
     /// Columns of the folder tree next to the name.
     public var treeColumns: [TreeColumn] = []
+    /// Dates in those columns: "system" or a format such as "YYYY-MM-DD". The value stays as the user wrote it, also when it
+    /// is not a format (then it is "system"). See `treeDates`.
+    public var treeDateFormat = TreeDateFormat.systemSetting
     public var wrapLines = true
     public var showLineNumbers = true
     public var highlightCurrentLine = true
@@ -113,6 +116,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         // A word znotes does not know costs only itself.
         let columns = (try? c.decodeIfPresent([String].self, forKey: .treeColumns)) ?? []
         treeColumns = TreeColumn.allCases.filter { columns.contains($0.rawValue) }
+        treeDateFormat = (try? c.decodeIfPresent(String.self, forKey: .treeDateFormat)) ?? d.treeDateFormat
         wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? d.wrapLines
         showLineNumbers = (try? c.decodeIfPresent(Bool.self, forKey: .showLineNumbers)) ?? d.showLineNumbers
         highlightCurrentLine = (try? c.decodeIfPresent(Bool.self, forKey: .highlightCurrentLine)) ?? d.highlightCurrentLine
@@ -122,6 +126,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         terminal = (try? c.decodeIfPresent(TerminalSettings.self, forKey: .terminal)) ?? d.terminal
         plugins = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .plugins)) ?? nil
     }
+
+    public var treeDates: TreeDateFormat { TreeDateFormat(setting: treeDateFormat) ?? .system }
 
     /// The nearest page size there may be.
     public static func pageSize(_ n: Double) -> Int {

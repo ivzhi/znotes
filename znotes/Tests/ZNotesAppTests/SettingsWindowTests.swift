@@ -280,7 +280,7 @@ private extension AppSettings {
         (s.language, s.theme, s.askToSaveOnQuit, s.recentFilesLimit, s.showToolbar) = (L10n.language.code, .light, true, 3, false)
         (s.textFontName, s.fontName, s.fontSize) = ("Helvetica", "Menlo", 20)
         (s.terminal.fontName, s.terminal.fontSize) = ("Monaco", 14)
-        (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns) = (true, 50, .size, [.created])
+        (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns, s.treeDateFormat) = (true, 50, .size, [.created], "YYYY-MM-DD")
         (s.wrapLines, s.showLineNumbers, s.showInvisibles, s.highlightCurrentLine) = (false, false, true, false)
         (s.highlightBrackets, s.syntaxHighlighting, s.indentWithSpaces, s.tabWidth) = (false, false, false, 2)
         (s.defaultEncoding, s.defaultLineEnding, s.searchSpecialCharacters) = (.cp866, .crlf, true)
