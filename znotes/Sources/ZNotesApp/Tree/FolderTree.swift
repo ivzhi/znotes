@@ -36,6 +36,10 @@ final class FolderTree: NSObject {
     private var showWhenRead: String?
     /// The outline follows the model: what it reports is not done by the user.
     private var isSyncing = false
+    /// The folder the user worked with last: a new file is offered to be saved there. Not in the session.
+    private(set) var currentFolder: String?
+    /// `currentFolder` as it was before a collapse, which also changes the selection.
+    private var folderBeforeCollapse: String?
 
     /// Files to open, in the order of the tree.
     var onOpen: (([String]) -> Void)?
@@ -86,6 +90,7 @@ final class FolderTree: NSObject {
         outline.delegate = self
         outline.target = self
         outline.doubleAction = #selector(doubleClicked(_:))
+        outline.action = #selector(clicked(_:))
         outline.setDraggingSourceOperationMask(.copy, forLocal: false)
         outline.setDraggingSourceOperationMask(.copy, forLocal: true)
         outline.setAccessibilityLabel(L("Дерево папок", "Folder Tree"))
@@ -263,6 +268,8 @@ final class FolderTree: NSObject {
             guard let row = row(of: path) else { return }
             outline.selectRowIndexes([row], byExtendingSelection: false)
             show(row)
+            // Also when the row was selected before, which the outline does not report.
+            selectionWasChosen()
             if model.isExpanded(path), model.listing(of: path) == nil { showWhenRead = path }
         case .done(nil): break
         }
@@ -446,6 +453,22 @@ final class FolderTree: NSObject {
 
     @objc private func doubleClicked(_ sender: Any?) { activate(row: outline.clickedRow) }
 
+    /// A click on a row that is selected already, after the user was in another folder.
+    @objc private func clicked(_ sender: Any?) {
+        if outline.clickedRow >= 0 { selectionWasChosen() }
+    }
+
+    /// One folder: itself. One file: where it lies. Several rows: the folder all of them lie in, if there is one.
+    private func selectionWasChosen() {
+        let chosen = entries(at: outline.selectedRowIndexes)
+        if chosen.count == 1, let folder = chosen[0].folder {
+            currentFolder = folder
+            return
+        }
+        let parents = Set(chosen.compactMap { $0.entry.map { FilePath.parent($0.path) } })
+        if parents.count == 1 { currentFolder = parents.first }
+    }
+
     @objc private func showCurrentClicked(_ sender: Any?) { onShowCurrent?() }
 
     @objc private func showViewOptions(_ sender: NSButton) {
@@ -566,6 +589,8 @@ extension FolderTree: NSOutlineViewDelegate {
 
     func outlineViewItemWillExpand(_ notification: Notification) {
         guard !isSyncing, let node = notification.userInfo?["NSObject"] as? Node, let path = node.folder else { return }
+        // The outline also expands by itself the folders that were expanded inside a collapsed one: those are in the model.
+        if !model.isExpanded(path) { currentFolder = path }
         // What is known about the folder is shown at once.
         model.expand(path)
         // Rows it had before it was collapsed are brought up to date after the outline has expanded it.
@@ -578,6 +603,14 @@ extension FolderTree: NSOutlineViewDelegate {
         onChange?()
     }
 
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        if !isSyncing { selectionWasChosen() }
+    }
+
+    func outlineViewItemWillCollapse(_ notification: Notification) {
+        if !isSyncing, folderBeforeCollapse == nil { folderBeforeCollapse = currentFolder }
+    }
+
     /// The rows of a collapsed folder stay in its node: the outline remembers which folders among them are expanded and
     /// does not keep the objects, so a new one at the address of a released one would be taken for an expanded folder.
     func outlineViewItemDidCollapse(_ notification: Notification) {
@@ -585,6 +618,10 @@ extension FolderTree: NSOutlineViewDelegate {
         // The outline first reports the expanded folders inside the one being collapsed. They stay expanded in the model
         // and come back with it, unless ⌥ asks to collapse them all.
         if let above = outline.parent(forItem: node), !outline.isItemExpanded(above), NSApp.currentEvent?.modifierFlags.contains(.option) != true { return }
+        if let before = folderBeforeCollapse ?? currentFolder {
+            currentFolder = before == path || before.hasPrefix(path + "/") ? FilePath.parent(path) : before
+        }
+        folderBeforeCollapse = nil
         model.collapse(path)
         model.forgetHiddenListings()
         folderSetChanged()
