@@ -868,7 +868,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func followers(of entry: RenamedEntry) -> [Follower] {
         let docs = Set((allDocuments + closed.documents).filter { $0.follows(entry) }.compactMap { $0.fileURL?.path })
         let trees = windowControllers.flatMap { $0.treeSessionState().expanded } + closed.windows.flatMap { $0.sessionState.tree?.expanded ?? [] }
-        let lists = Set(recent.paths + favorites.paths + trees).subtracting(docs)
+        let folders = windowControllers.compactMap { $0.folderTree?.currentFolder } // not only expanded ones
+        let lists = Set(recent.paths + favorites.paths + trees + folders).subtracting(docs)
         return docs.compactMap { Follower($0, entry) } + lists.compactMap { Follower.ofPathWithName($0, entry) }
     }
 

@@ -322,6 +322,7 @@ final class FolderTree: NSObject {
         }
         move(root)
         model.rename(old, to: new, paths: paths)
+        currentFolder = currentFolder.map { paths[$0] ?? FilePath.moved($0, from: old, to: new) }
         folderSetChanged()
         let parent = FilePath.parent(new)
         if isRunning, model.listing(of: parent) != nil { monitor.reload(parent) }

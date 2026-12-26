@@ -193,6 +193,65 @@ final class SaveFolderTests: XCTestCase {
         XCTAssertNil(folderOffered(), "the folder is gone")
     }
 
+    private func rename(_ path: String, to name: String, line: UInt = #line) {
+        var answer: String??
+        app.relocator.rename(root + "/" + path, to: name) { answer = .some($0) }
+        waitUntil("an answer", line: line) { answer != nil }
+        XCTAssertEqual(answer, .some(nil), line: line)
+    }
+
+    /// In another window and in a hidden tree too.
+    func testRenamedFolderIsOfferedByItsNewName() {
+        let other = window()
+        for w in [wc!, other] {
+            showRoot(in: w)
+            expand("a", awaiting: "a/x.txt", in: w)
+        }
+        rename("a", to: "new")
+        wc.newDocument(nil)
+        XCTAssertEqual(folderOffered(), root + "/new")
+        XCTAssertEqual(folderOffered(in: other), root + "/new")
+        // The folder above the current one.
+        expand("new/b", awaiting: "new/b/y.txt")
+        XCTAssertEqual(folderOffered(), root + "/new/b")
+        wc.toggleTree(nil)
+        rename("new", to: "a2")
+        wc.toggleTree(nil)
+        XCTAssertEqual(folderOffered(), root + "/a2/b")
+        XCTAssertEqual(folderOffered(in: other), root + "/a2")
+        rename("c", to: "a3")
+        XCTAssertEqual(folderOffered(), root + "/a2/b", "another folder was renamed")
+    }
+
+    /// By the field in the row; the user has gone to the text meanwhile.
+    func testFolderRenamedInItsRow() throws {
+        showRoot()
+        expand("a", awaiting: "a/x.txt")
+        for (old, new, leaves) in [("a", "new", false), ("new", "last", true)] {
+            select(old)
+            let tree = wc.folderTree!
+            tree.startRenaming()
+            let field = try XCTUnwrap(tree.rename)
+            field.field.currentEditor()?.selectAll(nil)
+            field.field.currentEditor()?.insertText(new)
+            if leaves { wc.focusText() } else { field.testCommit(new) }
+            waitUntil(new) { tree.rename == nil && FileManager.default.fileExists(atPath: root + "/" + new) }
+            wc.newDocument(nil)
+            XCTAssertEqual(folderOffered(), root + "/" + new)
+        }
+    }
+
+    /// The tree goes to a collapsed folder through a link, the folder is renamed where it really is.
+    func testCurrentFolderBehindALink() throws {
+        try FileManager.default.createSymbolicLink(atPath: root + "/link", withDestinationPath: root + "/a")
+        showRoot()
+        expand("link", awaiting: "link/x.txt")
+        select("link/b")
+        XCTAssertEqual(folderOffered(), root + "/link/b")
+        rename("a/b", to: "deep")
+        XCTAssertEqual(folderOffered(), root + "/link/deep")
+    }
+
     func testFileKeepsItsFolder() {
         showRoot()
         app.open([URL(fileURLWithPath: root + "/c/z.txt")], in: wc)
