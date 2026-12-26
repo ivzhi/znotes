@@ -18,18 +18,22 @@ run() {
   printf '{"settingsVersion": 1, "language": "%s"}' "$3" > "$TMP/$1/settings.json"
   printf '%s' "$4" > "$TMP/$1.script"
   ZNOTES_SUPPORT_DIR="$TMP/$1" ZNOTES_TEST_SCRIPT="$TMP/$1.script" "$APP/Contents/MacOS/znotes" -AppleLanguages "$2" 2>"$TMP/$1.log" &
+  echo $! > "$TMP/$1.pid"
 }
 texts() { printf '[{"op": "system-texts", "path": "%s"}, {"op": "quit"}]' "$TMP/$1.json"; }
 # The same, and `LANG` of the console.
 texts_and_lang() {
   printf '[{"op": "system-texts", "path": "%s"}, {"op": "console-toggle"}, {"op": "console-send", "text": "echo L=$LANG=\\n"}, ' "$TMP/$1.json"
-  printf '{"op": "console-wait-for", "text": "UTF-8="}, {"op": "dump", "path": "%s"}, {"op": "quit"}]' "$TMP/$1.dump"
+  printf '{"op": "console-wait-for", "text": "UTF-8=", "timeout": 60}, {"op": "dump", "path": "%s"}, {"op": "quit"}]' "$TMP/$1.dump"
 }
 lang() { wait_for "$TMP/$1.dump"; plutil -extract console.activeText raw "$TMP/$1.dump" | sed -n 's/.*L=\([^=$]*UTF-8\)=.*/\1/p' | head -1; }
-wait_for() { # <file> [<seconds> <process>]: at most 30 seconds; no longer than the process lives
+# Long, for a busy machine; an app that has ended without the file is not waited for.
+wait_for() { # <file>: $TMP/<name>.<extension>
+  pid=$(basename "$1")
+  pid=$(cat "$TMP/${pid%.*}.pid" 2>/dev/null) || pid=
   i=0
-  while [ ! -s "$1" ] && [ $i -lt $((${2:-30} * 10)) ]; do
-    [ -z "${3:-}" ] || kill -0 "$3" 2>/dev/null || break
+  while [ ! -s "$1" ] && [ $i -lt 1800 ]; do
+    [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null || break
     sleep 0.1
     i=$((i + 1))
   done
@@ -120,7 +124,7 @@ expect de de Öffnen Sichern Widerrufen "konnte nicht"
 expect ka ka Open Save Undo "couldn"
 for name in de ka de-remote; do
   # The app itself stops with an error when a panel does not select, save or open the file in time.
-  wait_for "$TMP/$name.state" 180 "$(cat "$TMP/$name.pid")"
+  wait_for "$TMP/$name.state"
   drawn=$(plutil -extract panelInProcess raw "$TMP/$name.json")
   if [ "$name" = de-remote ]; then
     [ "$drawn" = false ] || fail "$name: NSUseRemoteSavePanel does not bring the usual panel back"
