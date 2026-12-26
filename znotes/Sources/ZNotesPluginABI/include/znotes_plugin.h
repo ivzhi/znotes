@@ -137,7 +137,7 @@ typedef enum ZnToolbarKind {
 enum { ZN_TB_STATE_DISABLED = 1u << 0, ZN_TB_STATE_ON = 1u << 1 };
 
 /* DROPDOWN: the chosen option is kept in bits 8..23 of `state` as its index + 1; 0 = none is chosen:
- * state = (index + 1) << ZN_TB_STATE_SELECTED_SHIFT. znotes does not show it yet. */
+ * state = (index + 1) << ZN_TB_STATE_SELECTED_SHIFT. With 0 the button has the title of the item. */
 enum { ZN_TB_STATE_SELECTED_SHIFT = 8, ZN_TB_STATE_SELECTED_MASK = 0x00ffff00 };
 
 /* Element of the ZnArray given to set_toolbar. */
@@ -166,7 +166,7 @@ typedef struct ZnPanelDesc {
     ZnStr title;
 } ZnPanelDesc;
 
-/* ---- Decorations (not implemented yet: ZN_ERR_UNSUPPORTED) ------------------------------------------------ */
+/* ---- Decorations (capability "decorations") --------------------------------------------------------------- */
 
 typedef enum ZnDecorationKind {
     ZN_DECO_STYLE = 0, ZN_DECO_HIDE = 1, ZN_DECO_BLOCK = 2, ZN_DECO_WIDGET = 3
@@ -206,7 +206,7 @@ typedef struct ZnDecoration {
     uint32_t bar_token;    /* BLOCK */
     uint32_t widget_kind;  /* ZnWidgetKind (WIDGET) */
     uint32_t widget_flags; /* ZN_WIDGET_* */
-    float widget_width;    /* hint in points (CUSTOM); the host lays out the real rectangle */
+    float widget_width;    /* hint in points (CUSTOM), 0 = the rest of the line; the host lays out the real rectangle */
     const void *widget_data; /* reserved for IMAGE/TABLE */
     /* HIDE, WIDGET: the source is shown while the cursor is in this range, its ends included. len = 0: no range of
      * its own, ZN_DECO_REVEAL_ON_CARET_LINE decides by the lines of the decoration. */
@@ -230,7 +230,8 @@ typedef enum ZnEventType {
     ZN_EV_PANEL_RESIZED = 9,     /* doc, panel, value */
     ZN_EV_PANEL_VISIBILITY = 10, /* doc, panel, value (0/1) */
     ZN_EV_PANEL_DESTROYED = 11,  /* doc, panel */
-    ZN_EV_WIDGET = 12,           /* doc, deco_id, value (action), text (payload) */
+    ZN_EV_WIDGET = 12,           /* doc, deco_id, value (action), text (payload). CHECKBOX: a click, value is the state it
+                                  * would get (1 checked, 0 not); the plugin changes the text itself */
     ZN_EV_APP_WILL_TERMINATE = 13,
     ZN_EV_HOST_COMMAND_DONE = 14 /* doc, key (command name), value (1 done, 0 cancelled or failed) */
 } ZnEventType;
@@ -315,8 +316,8 @@ typedef struct ZnHostApiV1 {
      * ZN_ERR_NOT_FOUND: no translation, or the plugin is not built in; use your own. See api.md, "Languages". */
     ZnStatus (*translate)(ZnPlugin self, ZnStr en, ZnBuf *out);
 
-    /* Draft revision 2. Runs a command of znotes on a document (capability "host.commands"; not implemented yet:
-     * ZN_ERR_UNSUPPORTED). `id`: list.checklist, list.bulleted, list.numbered, list.toggle_done, file.save.
+    /* Draft revision 2. Runs a command of znotes on a document (capability "host.commands").
+     * `id`: list.checklist, list.bulleted, list.numbered, list.toggle_done, file.save.
      * `target` NULL = the current selection, `base_rev` is then not checked; with a target a stale `base_rev` is
      * ZN_ERR_STALE_REV. ZN_OK means the command is accepted. See api.md, "Commands of znotes". */
     ZnStatus (*run_host_command)(ZnPlugin self, ZnDoc doc, uint64_t base_rev, ZnStr id, const ZnRange *target);
