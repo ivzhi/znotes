@@ -50,7 +50,9 @@ extension MainWindowController {
         let anchor = doc?.pluginVisibleRange()?.location
         change()
         guard let doc, let anchor else { return }
-        if !reapplyRestoredScroll(doc) { doc.pluginScroll(to: anchor, center: false) }
+        if reapplyRestoredScroll(doc) { return }
+        // Wrapped text comes back to its place by itself; here it does so at once.
+        if let editor = doc.editor, editor.settings.wrapLines { editor.putTopBack() } else { doc.pluginScroll(to: anchor, center: false) }
     }
 
     /// Shows the active tab's visible panel, or nothing.
