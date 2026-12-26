@@ -96,6 +96,24 @@ final class FakeDoc: PluginDocument {
     func pluginVisibleRange() -> NSRange? { NSRange(location: 0, length: storage.length) }
     var scrolls: [(offset: Int, center: Bool)] = []
     func pluginScroll(to offset: Int, center: Bool) { scrolls.append((offset, center)) }
+
+    var layers: [DecorationStore.LayerID: [Decoration]] = [:]
+    func pluginSetDecorations(_ decorations: [Decoration], layer: DecorationStore.LayerID, revision: UInt64) throws { layers[layer] = decorations }
+    func pluginClearDecorations(_ layer: DecorationStore.LayerID) { layers[layer] = nil }
+    /// Runs before the layers of a plugin go.
+    var onRemoveDecorations: (String) -> Void = { _ in }
+    func pluginRemoveDecorations(of plugin: String) {
+        onRemoveDecorations(plugin)
+        layers = layers.filter { $0.key.plugin != plugin }
+    }
+    var listCommands: [(command: ListCommand, target: NSRange?)] = []
+    func pluginRunListCommand(_ command: ListCommand, target: NSRange?) { listCommands.append((command, target)) }
+    /// Answers of the saves that wait; nil: the tab cannot be saved.
+    var saves: [(Bool) -> Void]? = []
+    func pluginSave(done: @escaping (Bool) -> Void) -> Bool {
+        saves?.append(done)
+        return saves != nil
+    }
 }
 
 final class FakeUI: PluginHostUI {

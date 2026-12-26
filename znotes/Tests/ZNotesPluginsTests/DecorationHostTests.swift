@@ -1,0 +1,222 @@
+import Darwin
+import Foundation
+import XCTest
+import ZNotesCore
+import ZNotesPluginABI
+@testable import ZNotesPlugins
+
+/// `set_decorations`, `clear_decorations`, `run_host_command` and the views of widgets: what the runtime takes from a plugin
+/// and what it tells it. How the editor draws it is tested in ZNotesAppTests.
+final class DecorationHostTests: PluginTestCase {
+    private var inst: PluginInstance!
+    private var folder: URL!
+    private var d: FakeDoc!
+    private var h: UInt64 { runtime.handle(for: d) }
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        (inst, folder) = try enableFixture()
+        d = doc("- [ ] one\ntwo")
+        clearLog()
+    }
+
+    private func log() -> [String] {
+        String(cString: Fixture.symbol("fixture_log", in: folder, as: LogFn.self)!()).split(separator: " ").map(String.init)
+    }
+
+    private func clearLog() { Fixture.symbol("fixture_clear_log", in: folder, as: (@convention(c) () -> Void).self)!() }
+
+    private func raw(_ kind: ZnDecorationKind, _ start: Int, _ length: Int, id: UInt64 = 0) -> ZnDecoration {
+        var x = ZnDecoration()
+        x.deco_id = id
+        x.kind = kind.rawValue
+        x.range = ZnRange(start: UInt32(start), len: UInt32(length))
+        return x
+    }
+
+    /// With the elements `stride` bytes apart, and `size` bytes of each filled.
+    private func send(_ list: [ZnDecoration], layer: UInt32 = 0, revision: UInt64 = 1, stride: Int = MemoryLayout<ZnDecoration>.stride) -> ZnStatus {
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: stride * list.count + 200, alignment: 16)
+        defer { buffer.deallocate() }
+        memset(buffer, 0xAB, stride * list.count + 200)
+        for (i, var x) in list.enumerated() { (buffer + i * stride).copyMemory(from: &x, byteCount: min(stride, MemoryLayout<ZnDecoration>.size)) }
+        return host.set_decorations!(inst.handle, h, revision, layer, ZnArray(ptr: buffer, n: list.count, elem_size: stride))
+    }
+
+    private func layer(_ n: UInt32 = 0) -> [Decoration]? { d.layers[.init(plugin: inst.id, layer: n)] }
+
+    // MARK: Decorations
+
+    func testArraysOfOtherVersionsOfTheABI() {
+        let list = [raw(ZN_DECO_HIDE, 0, 2), raw(ZN_DECO_STYLE, 6, 3)]
+        for stride in [MemoryLayout<ZnDecoration>.stride, MemoryLayout<ZnDecoration>.stride + 24] {
+            XCTAssertEqual(send(list, stride: stride), ZnStatus(ZN_OK))
+            XCTAssertEqual(layer()?.map(\.range), [NSRange(location: 0, length: 2), NSRange(location: 6, length: 3)], "\(stride)")
+        }
+        XCTAssertEqual(send(list, stride: 16), ZnStatus(ZN_ERR_INVALID_ARG))
+    }
+
+    /// Kinds of a newer version, also with fields that mean something else there: the rest is drawn.
+    func testUnknownKindsAreLeftOut() {
+        var kind = raw(ZN_DECO_HIDE, 900, 900), widget = raw(ZN_DECO_WIDGET, 900, 900, id: 1)
+        kind.kind = 77
+        widget.widget_kind = 77
+        XCTAssertEqual(send([kind, raw(ZN_DECO_HIDE, 0, 2), widget]), ZnStatus(ZN_OK))
+        XCTAssertEqual(layer()?.map(\.kind), [.hide])
+    }
+
+    func testFieldsReachTheEditor() throws {
+        var x = raw(ZN_DECO_WIDGET, 2, 3, id: 9)
+        x.widget_kind = ZN_WIDGET_CHECKBOX.rawValue
+        x.widget_flags = UInt32(ZN_WIDGET_CHECKED)
+        x.widget_height = .nan
+        x.widget_width = 1e9
+        x.flags = UInt32(ZN_DECO_REVEAL_ON_CARET_LINE)
+        var y = raw(ZN_DECO_STYLE, 6, 3)
+        y.style_flags = UInt32(ZN_STYLE_BOLD | ZN_STYLE_MONO)
+        y.font_scale = 1000
+        y.fg_token = ZN_COLOR_LINK.rawValue
+        y.bg_token = ZN_COLOR_CODE_BG.rawValue
+        var z = raw(ZN_DECO_HIDE, 0, 2)
+        z.reveal_range = ZnRange(start: 0, len: 9)
+        XCTAssertEqual(send([x, y, z]), ZnStatus(ZN_OK))
+        let list = try XCTUnwrap(layer())
+        XCTAssertEqual(list.map(\.reveal), [.onItsLines, .never, .inside(NSRange(location: 0, length: 9))])
+        XCTAssertEqual([list[0].widgetHeight, list[0].widgetWidth, list[1].fontScale], [0, 10_000, 10])
+        XCTAssertTrue(list[0].isChecked)
+        XCTAssertEqual(list[0].id, 9)
+        XCTAssertEqual(list[1].styles, [.bold, .mono])
+        XCTAssertEqual([list[1].foreground, list[1].background], [Decoration.Color.link.rawValue, Decoration.Color.codeBackground.rawValue])
+    }
+
+    func testRefusedLayersChangeNothing() {
+        XCTAssertEqual(send([raw(ZN_DECO_HIDE, 0, 2)]), ZnStatus(ZN_OK))
+        XCTAssertEqual(send([], revision: 0), ZnStatus(ZN_ERR_STALE_REV))
+        XCTAssertEqual(send([raw(ZN_DECO_HIDE, 0, 1), raw(ZN_DECO_HIDE, 12, 2)]), ZnStatus(ZN_ERR_OUT_OF_RANGE))
+        var x = raw(ZN_DECO_HIDE, 0, 1)
+        x.reveal_range = ZnRange(start: 5, len: 100)
+        XCTAssertEqual(send([x]), ZnStatus(ZN_ERR_OUT_OF_RANGE))
+        XCTAssertEqual(layer()?.map(\.range.length), [2])
+        XCTAssertEqual(host.set_decorations!(inst.handle, h, 1, 0, ZnArray(ptr: nil, n: 3, elem_size: 80)), ZnStatus(ZN_ERR_INVALID_ARG))
+    }
+
+    func testOnlyOnTheMainThread() {
+        let (host, plugin, doc) = (self.host, inst.handle, h)
+        var answers: [ZnStatus] = []
+        let done = expectation(description: "thread")
+        Thread.detachNewThread {
+            answers = [host.set_decorations!(plugin, doc, 1, 0, ZnArray()), host.clear_decorations!(plugin, doc, 0),
+                       znstr("file.save") { host.run_host_command!(plugin, doc, 1, $0, nil) }]
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(answers, [ZnStatus](repeating: ZnStatus(ZN_ERR_WRONG_THREAD), count: 3))
+    }
+
+    /// Layers go before DOC_DETACHED and `deinit`; a plugin that is not attached cannot leave one.
+    func testLayersGoWithThePlugin() {
+        XCTAssertEqual(send([raw(ZN_DECO_HIDE, 0, 2)]), ZnStatus(ZN_OK))
+        var heard: [[String]] = []
+        d.onRemoveDecorations = { [unowned self] _ in heard.append(log()) }
+        runtime.documentClosed(d)
+        XCTAssertEqual(d.layers.count, 0)
+        XCTAssertEqual(heard, [[]])
+        XCTAssertEqual(log(), ["ev\(ZN_EV_DOC_DETACHED.rawValue)"])
+
+        ui.docs = []
+        let other = doc("abc")
+        d = other
+        XCTAssertEqual(send([raw(ZN_DECO_HIDE, 0, 2)]), ZnStatus(ZN_OK))
+        clearLog()
+        var before: [String]?
+        d.onRemoveDecorations = { [unowned self] _ in if before == nil { before = log() } }
+        runtime.disable(inst.id)
+        XCTAssertEqual(before, [])
+        XCTAssertEqual(d.layers.count, 0)
+        XCTAssertNotEqual(send([raw(ZN_DECO_HIDE, 0, 2)]), ZnStatus(ZN_OK))
+    }
+
+    func testUnattachedPluginIsRefused() throws {
+        runtime.disable(inst.id)
+        (inst, _) = try enableFixture(id: "dev.znotes.manual", activation: "\"manual\"")
+        XCTAssertEqual(send([raw(ZN_DECO_HIDE, 0, 2)]), ZnStatus(ZN_ERR_STALE))
+        XCTAssertNil(layer())
+    }
+
+    // MARK: Views of widgets
+
+    func testViewIsMadeOnceAndReleasedOnce() {
+        let id = DecorationStore.WidgetID(layer: .init(plugin: inst.id, layer: 0), id: 3)
+        weak var weakView: AnyObject?
+        autoreleasepool {
+            var made: PluginWidgetView?
+            runtime.makeWidgetView(id, in: d) { made = $0 }
+            weakView = made?.view
+            XCTAssertNotNil(weakView)
+            var removed = 0
+            for _ in 0..<2 { runtime.releaseWidgetView(made!) { _ in removed += 1 } }
+            XCTAssertEqual(removed, 1)
+            XCTAssertNil(made?.view)
+        }
+        XCTAssertEqual(log(), ["make3", "release"])
+        XCTAssertNil(weakView, "the one reference of the plugin was taken over and let go")
+        var answers: [Bool] = []
+        runtime.makeWidgetView(.init(layer: id.layer, id: 404), in: d) { answers.append($0 == nil) }
+        runtime.makeWidgetView(.init(layer: .init(plugin: "nobody", layer: 0), id: 3), in: d) { answers.append($0 == nil) }
+        XCTAssertEqual(answers, [true, true])
+    }
+
+    /// An older plugin has no such functions.
+    func testPluginWithoutWidgetFunctions() throws {
+        runtime.disable(inst.id)
+        let (short, _) = try enableFixture(id: "dev.znotes.short", defines: ["FIX_TABLE_short"])
+        var answer: PluginWidgetView??
+        runtime.makeWidgetView(.init(layer: .init(plugin: short.id, layer: 0), id: 3), in: d) { answer = $0 }
+        XCTAssertEqual(answer.map { $0 == nil }, true)
+    }
+
+    // MARK: Commands of znotes
+
+    private func run(_ id: String, _ target: (Int, Int)? = nil, revision: UInt64 = 1) -> ZnStatus {
+        znstr(id) { s in
+            guard let target else { return host.run_host_command!(inst.handle, h, revision, s, nil) }
+            var r = ZnRange(start: UInt32(target.0), len: UInt32(target.1))
+            return host.run_host_command!(inst.handle, h, revision, s, &r)
+        }
+    }
+
+    func testCommandsReachTheEditor() {
+        for id in ["list.checklist", "list.bulleted", "list.numbered"] { XCTAssertEqual(run(id, revision: 0), ZnStatus(ZN_OK), "no target: no revision") }
+        XCTAssertEqual(run("list.toggle_done", (2, 3)), ZnStatus(ZN_OK))
+        XCTAssertEqual(d.listCommands.map(\.command), [.toggle(.checklist), .toggle(.bulleted), .toggle(.numbered), .toggleDone])
+        XCTAssertEqual(d.listCommands.map(\.target), [nil, nil, nil, NSRange(location: 2, length: 3)])
+        XCTAssertEqual(run("list.toggle_done", (2, 3), revision: 0), ZnStatus(ZN_ERR_STALE_REV))
+        XCTAssertEqual(run("list.toggle_done", (2, 300)), ZnStatus(ZN_ERR_OUT_OF_RANGE))
+        XCTAssertEqual(run("no.such"), ZnStatus(ZN_ERR_NOT_FOUND))
+        XCTAssertEqual(d.listCommands.count, 4)
+        XCTAssertEqual(log(), [], "nothing changed, nothing to tell")
+    }
+
+    func testSaveIsAnsweredOnce() throws {
+        XCTAssertEqual(run("file.save"), ZnStatus(ZN_OK))
+        XCTAssertEqual(run("file.save"), ZnStatus(ZN_OK))
+        XCTAssertEqual(log(), [])
+        let answers = try XCTUnwrap(d.saves)
+        answers[1](false)
+        answers[1](true)
+        answers[0](true)
+        let done = "ev\(ZN_EV_HOST_COMMAND_DONE.rawValue)"
+        XCTAssertEqual(log(), [done, "file.save=0", done, "file.save=1"])
+        d.saves = nil
+        XCTAssertEqual(run("file.save"), ZnStatus(ZN_ERR_STALE), "the tab is in no window")
+    }
+
+    /// The question where to save is still open when the plugin goes.
+    func testSaveAnsweredAfterThePluginIsOff() throws {
+        XCTAssertEqual(run("file.save"), ZnStatus(ZN_OK))
+        let read = Fixture.symbol("fixture_log", in: folder, as: LogFn.self)!
+        runtime.disable(inst.id)
+        try XCTUnwrap(d.saves?.first)(true)
+        XCTAssertFalse(String(cString: read()).contains("file.save"))
+    }
+}

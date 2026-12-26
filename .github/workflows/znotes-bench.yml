@@ -45,6 +45,9 @@ jobs:
       - name: Typing latency in a 50 MB file
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/bench-typing.sh
+      - name: Typing in a text decorated by a plugin
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/measure-typing.py
       # The table is also in the summary of the run.
       - name: Speed of actions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

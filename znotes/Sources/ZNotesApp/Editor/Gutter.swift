@@ -96,10 +96,15 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     func drawMatches(at point: CGPoint, in context: CGContext) {
         let shown = characterRange.flatMap { matches?.inside($0) } ?? []
         shownMatches = shown
+        fill(shown, with: Theme.searchMatch, marksBreaks: true, at: point, in: context)
+    }
+
+    /// The place of `shown`, ranges relative to the fragment in the order of the text.
+    private func fill(_ shown: [NSRange], with color: NSColor, marksBreaks: Bool, at point: CGPoint, in context: CGContext) {
         guard !shown.isEmpty, let manager = textLayoutManager, let content = manager.textContentManager else { return }
         context.saveGState()
         defer { context.restoreGState() }
-        context.setFillColor(Theme.searchMatch.cgColor)
+        context.setFillColor(color.cgColor)
         let edge = layoutFragmentFrame.minX
         var i = 0
         for line in textLineFragments {
@@ -125,7 +130,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 first = nil
             }
             let box = line.typographicBounds
-            markBreaks(of: line, left: &left, right: &right)
+            if marksBreaks { markBreaks(of: line, left: &left, right: &right) }
             var k = i
             while k < shown.count, shown[k].location < NSMaxRange(r) {
                 let m = NSIntersectionRange(shown[k], r)
@@ -166,9 +171,21 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         }
     }
 
+    /// What decorations of plugins add to the paragraph.
+    private var look: ParagraphLook? { (textElement as? ColoredParagraph)?.look }
+
+    /// In this order: backgrounds of the plugins, matches, the text in the colors of the syntax and the plugins, check boxes,
+    /// invisibles.
     override func draw(at point: CGPoint, in context: CGContext) {
+        let look = look
+        for background in look?.backgrounds ?? [] {
+            if let color = Theme.color(token: background.color) {
+                fill([background.range], with: color, marksBreaks: false, at: point, in: context)
+            }
+        }
         drawMatches(at: point, in: context)
         super.draw(at: point, in: context)
+        if let look { drawCheckboxes(of: look, at: point, in: context) }
         guard let flag, flag.on, let paragraph = textElement as? NSTextParagraph else { return }
         let str = paragraph.attributedString.string as NSString
         NSGraphicsContext.saveGraphicsState()
@@ -183,6 +200,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
             let origin = line.typographicBounds.origin
             for i in r.location..<NSMaxRange(r) {
+                if let look, look.hidden.contains(where: { NSLocationInRange(i, $0) }) { continue }
                 let c = str.character(at: i)
                 guard let kind = Invisibles.kind(of: c) else { continue }
                 if c == 0x0A, i > 0, str.character(at: i - 1) == 0x0D { continue } // the CR has the label of the pair
@@ -207,6 +225,34 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 context.textPosition = CGPoint(x: x, y: y + symbolFont.ascender.rounded())
                 CTLineDraw(symbol, context)
             }
+        }
+    }
+
+    private func drawCheckboxes(of look: ParagraphLook, at point: CGPoint, in context: CGContext) {
+        guard let content = textLayoutManager?.textContentManager else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        for w in look.widgets where w.kind == .checkbox {
+            guard let at = content.location(rangeInElement.location, offsetBy: w.at) else { continue }
+            let place = frameForTextAttachment(at: at).offsetBy(dx: point.x, dy: point.y)
+            let side = (min(place.width, place.height) - 4).rounded()
+            guard side > 0 else { continue }
+            let box = NSRect(x: (place.midX - side / 2).rounded() + 0.5, y: (place.midY - side / 2).rounded() + 0.5, width: side, height: side)
+            let path = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+            guard w.isChecked else {
+                NSColor.secondaryLabelColor.setStroke()
+                path.stroke()
+                continue
+            }
+            NSColor.controlAccentColor.setFill()
+            path.fill()
+            let tick = NSBezierPath()
+            tick.move(to: NSPoint(x: box.minX + side * 0.24, y: box.minY + side * 0.52))
+            tick.line(to: NSPoint(x: box.minX + side * 0.43, y: box.minY + side * 0.72))
+            tick.line(to: NSPoint(x: box.minX + side * 0.77, y: box.minY + side * 0.28))
+            tick.lineWidth = max(1.5, side / 8)
+            NSColor.white.setStroke()
+            tick.stroke()
         }
     }
 
@@ -283,7 +329,8 @@ final class LineNumberRuler: NSRulerView {
         return rows.compactMap { row in
             // Neither a wrapped row (the empty one after the last line break counts as one) nor a further piece of a very
             // long line.
-            guard row.range.location == row.paragraph.location, row.range.location <= tv.text.length, tv.text.startsLine(at: row.range.location) else { return nil }
+            // Nor a line that has no height: a plugin hides it, or it is behind a widget of several lines.
+            guard row.height >= 1, row.range.location == row.paragraph.location, row.range.location <= tv.text.length, tv.text.startsLine(at: row.range.location) else { return nil }
             let p = convert(NSPoint(x: 0, y: row.minY), from: tv)
             return (lines.line(at: row.range.location), NSRect(x: 0, y: p.y, width: ruleThickness, height: row.height))
         }

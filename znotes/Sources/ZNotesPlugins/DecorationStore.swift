@@ -222,6 +222,9 @@ public final class DecorationStore {
 
     public var isEmpty: Bool { layers.allSatisfy { $0.chunks.isEmpty } }
 
+    /// The last taken layer has the widget. An edit may have taken it off: the next layer can bring it back.
+    public func hasWidget(_ id: WidgetID) -> Bool { layers.contains { $0.id == id.layer && $0.widgets[id.id] != nil } }
+
     // MARK: Layers
 
     /// Puts `decorations` in place of everything the layer had. Those with the same start keep their order.
@@ -478,6 +481,17 @@ public final class DecorationStore {
             if next == at { return at }
             at = next
         }
+    }
+
+    /// Whether a caret at `location` shows a source in its line. Changes nothing.
+    public func isRevealed(byCaretAt location: Int, lines: LineIndex) -> Bool {
+        let place = NSRange(location: location, length: 0), line = Self.lines(from: location, to: location, lines)
+        let focus = Focus(places: [place], lines: [line])
+        var found = false
+        visit(line) { _, item in
+            if Self.overlaps([line], item.decoration.range), focus.reveals(item.decoration) { found = true }
+        }
+        return found
     }
 
     private func focus(in lines: LineIndex) -> Focus {

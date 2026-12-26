@@ -14,9 +14,9 @@
         "ru": "(?x): пробелы не учитываются, # начинает комментарий",
         "text": "(?x): os espaços são ignorados, # inicia um comentário"
       },
-      ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n and \\t — line break and tab": {
-        "ru": ".            любой символ          \\d \\w \\s   цифра, буква, пробел\n[abc] [^a]   класс, исключение      [a-z]       диапазон\n^ $          начало и конец строки  \\b          граница слова\n* + ?        0+, 1+, 0–1 раз        {n} {n,m}   ровно n, от n до m\n*? +?        ленивый повтор         a|b         или\n(…)          группа                 (?:…)       без захвата\n(?<имя>…)    именованная группа     \\1 \\k<имя>  ссылка на группу\n(?=…) (?!…)  просмотр вперёд        (?<=…) (?<!…)  назад\n(?i) (?s) (?x) (?m)                 флаги внутри выражения\nЗамена: $1 или \\1 — группа, $0 — всё совпадение, \\n и \\t — перевод строки и табуляция",
-        "text": ".            qualquer carácter      \\d \\w \\s   dígito, palavra, espaço\n[abc] [^a]   classe, negada         [a-z]      intervalo\n^ $          início e fim da linha  \\b         limite de palavra\n* + ?        0+, 1+, 0–1 vezes      {n} {n,m}  exatamente n, de n a m\n*? +?        repetição mínima       a|b        ou\n(…)          grupo                  (?:…)      sem captura\n(?<nome>…)   grupo com nome         \\1 \\k<nome>  referência ao grupo\n(?=…) (?!…)  olhar em frente        (?<=…) (?<!…)  olhar para trás\n(?i) (?s) (?x) (?m)                 opções dentro da expressão\nSubstituição: $1 ou \\1 — grupo, $0 — toda a correspondência, \\n e \\t — quebra de linha e tabulação"
+      ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n, \\r, \\t — LF, CR, tab": {
+        "ru": ".            любой символ          \\d \\w \\s   цифра, буква, пробел\n[abc] [^a]   класс, исключение      [a-z]       диапазон\n^ $          начало и конец строки  \\b          граница слова\n* + ?        0+, 1+, 0–1 раз        {n} {n,m}   ровно n, от n до m\n*? +?        ленивый повтор         a|b         или\n(…)          группа                 (?:…)       без захвата\n(?<имя>…)    именованная группа     \\1 \\k<имя>  ссылка на группу\n(?=…) (?!…)  просмотр вперёд        (?<=…) (?<!…)  назад\n(?i) (?s) (?x) (?m)                 флаги внутри выражения\nЗамена: $1 или \\1 — группа, $0 — всё совпадение, \\n, \\r, \\t — LF, CR, табуляция",
+        "text": ".            qualquer carácter      \\d \\w \\s   dígito, palavra, espaço\n[abc] [^a]   classe, negada         [a-z]      intervalo\n^ $          início e fim da linha  \\b         limite de palavra\n* + ?        0+, 1+, 0–1 vezes      {n} {n,m}  exatamente n, de n a m\n*? +?        repetição mínima       a|b        ou\n(…)          grupo                  (?:…)      sem captura\n(?<nome>…)   grupo com nome         \\1 \\k<nome>  referência ao grupo\n(?=…) (?!…)  olhar em frente        (?<=…) (?<!…)  olhar para trás\n(?i) (?s) (?x) (?m)                 opções dentro da expressão\nSubstituição: $1 ou \\1 — grupo, $0 — toda a correspondência, \\n, \\r, \\t — LF, CR, tabulação"
       },
       "@choice:Keep Mine": {
         "ru": "Мою версию",
@@ -78,6 +78,14 @@
         "ru": "Встроенный плагин с id {0} уже есть.",
         "text": "Já existe um plugin integrado com o id {0}."
       },
+      "A name cannot contain line breaks and other control characters.": {
+        "ru": "В имени не может быть перевода строки и других управляющих символов.",
+        "text": "Um nome não pode conter quebras de linha nem outros caracteres de controlo."
+      },
+      "A name cannot contain “/”.": {
+        "ru": "В имени не может быть «/».",
+        "text": "Um nome não pode conter “/”."
+      },
       "API: v{0}": {
         "ru": "API: v{0}",
         "text": "API: v{0}"
@@ -113,6 +121,10 @@
       "All characters restored.": {
         "ru": "Все символы восстановлены.",
         "text": "Todos os caracteres foram recuperados."
+      },
+      "Another application has just changed this file or folder. Try again.": {
+        "ru": "Файл или папку только что изменила другая программа. Попробуйте ещё раз.",
+        "text": "Outra aplicação acabou de alterar este ficheiro ou pasta. Tente novamente."
       },
       "Apply": {
         "ru": "Применить",
@@ -190,9 +202,17 @@
         "ru": "Не удалось прочитать {0}: {1}",
         "text": "Não é possível ler {0}: {1}"
       },
+      "Cannot rename “{0}”. {1}": {
+        "ru": "Не удалось переименовать «{0}». {1}",
+        "text": "Não foi possível mudar o nome de “{0}”. {1}"
+      },
       "Cannot save in {0}": {
         "ru": "Текст нельзя сохранить в {0}",
         "text": "Não é possível guardar em {0}"
+      },
+      "Cannot write the session: {0}": {
+        "ru": "Не удалось записать сессию: {0}",
+        "text": "Não foi possível gravar a sessão: {0}"
       },
       "Change Case": {
         "ru": "Регистр",
@@ -430,9 +450,17 @@
         "ru": "Во весь экран",
         "text": "Ecrã completo"
       },
+      "Enter a name.": {
+        "ru": "Введите имя.",
+        "text": "Introduza um nome."
+      },
       "Error: {0}": {
         "ru": "Ошибка: {0}",
         "text": "Erro: {0}"
+      },
+      "Escapes": {
+        "ru": "Спецсимволы",
+        "text": "Especiais"
       },
       "External Terminal": {
         "ru": "Внешний терминал",
@@ -501,6 +529,14 @@
       "Find…": {
         "ru": "Найти…",
         "text": "Procurar…"
+      },
+      "First answer the open question.": {
+        "ru": "Сначала ответьте на открытый вопрос.",
+        "text": "Responda primeiro à pergunta aberta."
+      },
+      "First answer the question about the file “{0}”.": {
+        "ru": "Сначала ответьте на вопрос о файле «{0}».",
+        "text": "Responda primeiro à pergunta sobre o ficheiro “{0}”."
       },
       "Fix Encoding": {
         "ru": "Исправить кодировку",
@@ -882,6 +918,10 @@
         "ru": "Новое окно",
         "text": "Nova janela"
       },
+      "New name": {
+        "ru": "Новое имя",
+        "text": "Novo nome"
+      },
       "New terminal tab (⌃⇧`)": {
         "ru": "Новая вкладка терминала (⌃⇧`)",
         "text": "Novo separador do terminal (⌃⇧`)"
@@ -905,6 +945,10 @@
       "No matches": {
         "ru": "Нет совпадений",
         "text": "Nenhuma correspondência"
+      },
+      "No matches. To find line breaks and tabs with \\n, \\r and \\t, turn on “Escapes”.": {
+        "ru": "Нет совпадений. Чтобы \\n, \\r и \\t означали перевод строки и табуляцию, включите «Спецсимволы».",
+        "text": "Sem correspondências. Para localizar quebras de linha e tabulações com \\n, \\r e \\t, ative «Especiais»."
       },
       "No plugins enabled": {
         "ru": "Нет включённых плагинов",
@@ -1157,6 +1201,10 @@
       "Remove…": {
         "ru": "Удалить…",
         "text": "Remover…"
+      },
+      "Rename": {
+        "ru": "Переименовать",
+        "text": "Mudar nome"
       },
       "Reopen Closed Tab": {
         "ru": "Вернуть закрытую вкладку",
@@ -1430,6 +1478,10 @@
         "ru": "JSON корректен",
         "text": "O JSON é válido"
       },
+      "The disk is read-only.": {
+        "ru": "Диск доступен только для чтения.",
+        "text": "O disco é só de leitura."
+      },
       "The document is empty": {
         "ru": "Документ пуст",
         "text": "O documento está vazio"
@@ -1449,6 +1501,14 @@
       "The folder has no strings.json.": {
         "ru": "В папке нет strings.json.",
         "text": "A pasta não contém strings.json."
+      },
+      "The folder has open files: {0} and {1} more. Close their tabs first.": {
+        "ru": "В папке есть открытые файлы: {0} и ещё {1}. Сначала закройте их вкладки.",
+        "text": "A pasta tem ficheiros abertos: {0} e mais {1}. Feche primeiro os respetivos separadores."
+      },
+      "The folder has open files: {0}. Close their tabs first.": {
+        "ru": "В папке есть открытые файлы: {0}. Сначала закройте их вкладки.",
+        "text": "A pasta tem ficheiros abertos: {0}. Feche primeiro os respetivos separadores."
       },
       "The folder is gone": {
         "ru": "Папки больше нет",
@@ -1477,6 +1537,18 @@
       "The library is built for API v{0}, but plugin.json says v{1}.": {
         "ru": "Библиотека собрана под API v{0}, а в plugin.json указана v{1}.",
         "text": "A biblioteca foi compilada para a API v{0}, mas plugin.json indica v{1}."
+      },
+      "The name is too long.": {
+        "ru": "Имя слишком длинное.",
+        "text": "O nome é demasiado longo."
+      },
+      "The name “{0}” belongs to the system.": {
+        "ru": "Имя «{0}» занято системой.",
+        "text": "O nome “{0}” está reservado pelo sistema."
+      },
+      "The name “{0}” is already taken.": {
+        "ru": "Имя «{0}» уже занято.",
+        "text": "O nome “{0}” já está a ser utilizado."
       },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
@@ -1550,6 +1622,10 @@
         "ru": "Поиск прерван: за {0} с не нашлось новых совпадений.",
         "text": "Pesquisa interrompida: nenhuma correspondência nova em {0} s."
       },
+      "The session is not on the disk yet. Try again.": {
+        "ru": "Сессия ещё не записана на диск. Попробуйте ещё раз.",
+        "text": "A sessão ainda não foi gravada no disco. Tente novamente."
+      },
       "The strings.json format {0} is unknown. A newer version of znotes may be required.": {
         "ru": "Формат strings.json {0} неизвестен. Возможно, нужна более новая версия znotes.",
         "text": "O formato {0} de strings.json é desconhecido. Pode ser necessária uma versão mais recente do znotes."
@@ -1617,6 +1693,14 @@
       "This construct is not supported.": {
         "ru": "Эта конструкция не поддерживается.",
         "text": "Esta construção não é suportada."
+      },
+      "This disk does not accept such a name.": {
+        "ru": "Этот диск не принимает такое имя.",
+        "text": "Este disco não aceita esse nome."
+      },
+      "This file or folder is no longer here.": {
+        "ru": "Здесь больше нет этого файла или папки.",
+        "text": "Este ficheiro ou pasta já não está aqui."
       },
       "This is a translation of the interface: the plugin has only texts and no code.": {
         "ru": "Это перевод интерфейса: в плагине только тексты, кода нет.",
@@ -1770,6 +1854,10 @@
         "ru": "Годы",
         "text": "Anos"
       },
+      "You do not have permission to rename this.": {
+        "ru": "Нет прав, чтобы переименовать.",
+        "text": "Não tem permissão para mudar este nome."
+      },
       "Your choice of the language is kept in the settings and works again when the plugin is back.": {
         "ru": "Выбор языка в настройках сохранится и снова начнёт действовать, когда плагин появится.",
         "text": "O idioma escolhido mantém-se nas definições e volta a ser usado quando o plugin estiver disponível."
@@ -1793,6 +1881,10 @@
       "Zoom Out": {
         "ru": "Мельче",
         "text": "Reduzir"
+      },
+      "\\n is a LF line break, \\r is a CR, \\t is a tab, \\\\ is a backslash": {
+        "ru": "\\n — перевод строки LF, \\r — CR, \\t — табуляция, \\\\ — обратная косая черта",
+        "text": "\\n é uma quebra de linha LF, \\r é um CR, \\t é uma tabulação, \\\\ é uma barra invertida"
       },
       "^ and $ per line": {
         "ru": "^ и $ по строкам",
@@ -2042,6 +2134,10 @@
         "ru": "лишняя запятая",
         "text": "vírgula a mais"
       },
+      "try “Escapes”": {
+        "ru": "вкл. «Спецсимволы»",
+        "text": "ative «Especiais»"
+      },
       "unavailable": {
         "ru": "недоступна",
         "text": "indisponível"
@@ -2077,6 +2173,10 @@
       "znotes did not quit: some files could not be saved": {
         "ru": "znotes не закрыт: не все файлы удалось сохранить",
         "text": "o znotes não foi fechado: não foi possível guardar alguns ficheiros"
+      },
+      "znotes keeps your tabs and unsaved text here.": {
+        "ru": "Здесь znotes хранит вкладки и несохранённый текст.",
+        "text": "O znotes guarda aqui os seus separadores e o texto por guardar."
       },
       "znotes keyboard shortcuts": {
         "ru": "Сочетания клавиш znotes",

@@ -2,10 +2,11 @@ import AppKit
 import QuartzCore
 
 /// Measures typing latency: for every keystroke, the time from the key reaching the text view to the window being
-/// redrawn (status bar included), plus main-thread stalls (a 4 ms heartbeat that reports how late it fired) during the whole run.
+/// redrawn (status bar included; with `isDecorated` it also counts the keys that were drawn together with the decorations
+/// of plugins made for that very text), plus main-thread stalls (a 4 ms heartbeat that reports how late it fired) during the whole run.
 enum TypingBench {
     static func run(_ tv: NSTextView, window: NSWindow?, count: Int, at: Double, intervalMs: Int,
-                    command: String? = nil, text: String? = nil, output: String?, done: @escaping () -> Void) {
+                    command: String? = nil, text: String? = nil, isDecorated: @escaping () -> Bool = { false }, output: String?, done: @escaping () -> Void) {
         let len = tv.textStorage?.length ?? 0
         if at >= 0 { // a negative position keeps the current selection (e.g. a block)
             let caret = max(0, min(len, Int(Double(len) * at)))
@@ -16,6 +17,7 @@ enum TypingBench {
 
         var latencies: [Double] = []
         var stalls: [Double] = []
+        var decorated = 0
         /// Stalls longer than a frame: the number of the keystroke before them and the length.
         var slow: [[Double]] = []
         var last = CACurrentMediaTime()
@@ -30,7 +32,7 @@ enum TypingBench {
         func step(_ i: Int) {
             guard i < count else {
                 heartbeat.invalidate()
-                report(latencies, stalls, slow, len: len, output: output)
+                report(latencies, stalls, slow, decorated: decorated, len: len, output: output)
                 done()
                 return
             }
@@ -45,12 +47,13 @@ enum TypingBench {
             }
             window?.displayIfNeeded()
             latencies.append((CACurrentMediaTime() - t0) * 1000)
+            if isDecorated() { decorated += 1 }
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(intervalMs) / 1000) { step(i + 1) }
         }
         step(0)
     }
 
-    private static func report(_ lat: [Double], _ stalls: [Double], _ slow: [[Double]], len: Int, output: String?) {
+    private static func report(_ lat: [Double], _ stalls: [Double], _ slow: [[Double]], decorated: Int, len: Int, output: String?) {
         func pct(_ a: [Double], _ p: Double) -> Double {
             guard !a.isEmpty else { return 0 }
             let s = a.sorted()
@@ -58,7 +61,7 @@ enum TypingBench {
         }
         let json: [String: Any] = [
             "textLength": len,
-            "keystrokes": lat.count,
+            "keystrokes": lat.count, "keysDrawnWithDecorations": decorated,
             "latencyMedianMs": pct(lat, 0.5), "latencyP95Ms": pct(lat, 0.95), "latencyMaxMs": lat.max() ?? 0,
             "heartbeatMaxGapMs": stalls.max() ?? 0, "heartbeatP99GapMs": pct(stalls, 0.99),
             "stallsOver16Ms": slow,

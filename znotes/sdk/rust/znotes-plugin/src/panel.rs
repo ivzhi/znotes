@@ -117,6 +117,13 @@ pub mod appkit {
     use objc2::rc::Retained;
     use objc2_app_kit::NSView;
 
+    impl From<Retained<NSView>> for crate::WidgetView {
+        fn from(view: Retained<NSView>) -> Self {
+            // SAFETY: `into_raw` gives a live view and the reference that znotes takes over.
+            unsafe { crate::WidgetView::from_raw(super::NonNull::new_unchecked(Retained::into_raw(view).cast())) }
+        }
+    }
+
     impl super::Panel {
         /// The container view. Its owner is the host: drop your reference on [`crate::Event::PanelDestroyed`].
         pub fn view(&self) -> Option<Retained<NSView>> {

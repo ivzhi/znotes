@@ -93,6 +93,7 @@ final class TreePanelView: NSView {
 final class TreeOutlineView: NSOutlineView {
     var onLeave: (() -> Void)?
     var onOpenSelection: (() -> Void)?
+    var onRename: (() -> Void)?
     /// Turns the page when its row is selected; false: another row is.
     var onTurnSelected: ((Int) -> Bool)?
     var onSelectAll: (() -> Void)?
@@ -107,7 +108,7 @@ final class TreeOutlineView: NSOutlineView {
         switch event.keyCode {
         case 53: onLeave?()
         case 125 where command: onOpenSelection?()
-        case 36, 76: break // ↩ is for renaming, as in Finder
+        case 36, 76: if !command, !event.isARepeat { onRename?() } // as in Finder
         case 123 where !command && onTurnSelected?(-1) == true, 124 where !command && onTurnSelected?(1) == true: break
         default: super.keyDown(with: event)
         }
