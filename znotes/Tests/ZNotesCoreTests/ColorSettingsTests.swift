@@ -42,6 +42,24 @@ final class ColorSettingsTests: XCTestCase {
         }
     }
 
+    func testSoftenedColorHasTheContrastAndKeepsTheHue() {
+        let background = ThemeColors.dark.editorBackground
+        XCTAssertEqual(HexColor(rgb: 0x3F638B).softened(on: background, contrast: 1.45).string, "#374D69")
+        // Any color a system may have, opaque or not.
+        for rgb in stride(from: UInt32(0), to: 0xFFFFFF, by: 0x0F1D33) {
+            for opacity in [0.25, 1] {
+                let full = HexColor(rgb: rgb).softened(opacity: opacity, on: background, contrast: 21)
+                let soft = HexColor(rgb: rgb).softened(opacity: opacity, on: background, contrast: 1.45)
+                if full.contrast(with: background) <= 1.45 {
+                    XCTAssertEqual(soft, full, "close to the background already")
+                } else {
+                    XCTAssertEqual(soft.contrast(with: background), 1.43, accuracy: 0.021, "\(HexColor(rgb: rgb).string) at \(opacity)")
+                }
+            }
+        }
+        XCTAssertEqual(HexColor(rgb: 0xFFFFFF).softened(opacity: 0.25, on: HexColor(rgb: 0), contrast: 21).string, "#404040")
+    }
+
     func testHexParsing() {
         XCTAssertEqual(HexColor("#0a1B2c")?.string, "#0A1B2C")
         for bad in ["", "#", "0A1B2C", "#FFF", "#0A1B2", "#0A1B2C3", "#+A1B2C", "#GG0000", "#０A1B2", "red"] {

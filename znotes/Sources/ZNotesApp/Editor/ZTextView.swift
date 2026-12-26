@@ -29,6 +29,13 @@ extension NSPasteboard.PasteboardType {
 final class ZTextView: NSTextView {
     /// Files dropped onto the editor open as tabs instead of being inserted as text.
     var onDropFiles: (([URL]) -> Void)?
+    /// Background of the selected text in the active window: of the plain selection, the block and the extra selections.
+    var selectionColor = NSColor.selectedTextBackgroundColor {
+        didSet {
+            selectedTextAttributes[.backgroundColor] = selectionColor
+            needsDisplay = true
+        }
+    }
     /// Called when the block selection or the extra carets change (status bar, redraw).
     var onMultiSelectionChange: (() -> Void)?
 
@@ -1576,7 +1583,7 @@ final class ZTextView: NSTextView {
             // Inside the edge when the line fills the whole width.
             mark.origin.x = min(mark.minX, visibleRect.maxX - spaceWidth)
             mark.size.width = spaceWidth
-            (window?.isKeyWindow == true && window?.firstResponder === self ? NSColor.selectedTextBackgroundColor
+            (window?.isKeyWindow == true && window?.firstResponder === self ? selectionColor
                                                                             : .unemphasizedSelectedTextBackgroundColor).setFill()
             mark.fill()
         }
@@ -1600,7 +1607,7 @@ final class ZTextView: NSTextView {
     private func drawMultiSelection(in dirty: NSRect) {
         let visible = visibleRect.union(dirty)
         if let b = block {
-            let color = (window?.isKeyWindow == true ? NSColor.selectedTextBackgroundColor
+            let color = (window?.isKeyWindow == true ? selectionColor
                                                      : NSColor.unemphasizedSelectedTextBackgroundColor)
             for line in b.lines where line < lineIndex.lineCount {
                 guard let a = columnRect(line: line, column: b.startColumn) else { continue }
@@ -1618,7 +1625,7 @@ final class ZTextView: NSTextView {
         }
         for r in extraRanges {
             if r.length > 0 {
-                NSColor.selectedTextBackgroundColor.setFill()
+                (window?.isKeyWindow == true ? selectionColor : NSColor.selectedTextBackgroundColor).setFill()
                 guard let tlm = textLayoutManager, let tcm = tlm.textContentManager,
                       let s = tcm.location(tcm.documentRange.location, offsetBy: r.location),
                       let e = tcm.location(s, offsetBy: r.length), let tr = NSTextRange(location: s, end: e) else { continue }

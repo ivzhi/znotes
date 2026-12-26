@@ -26,6 +26,26 @@ public struct HexColor: Equatable, Hashable, Sendable {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
+    /// `self` (with this opacity) over `background`, moved toward it until their contrast is at most `limit`; the hue stays.
+    /// A color that is already that close to the background stays as it is.
+    public func softened(opacity: Double = 1, on background: HexColor, contrast limit: Double) -> HexColor {
+        func mix(_ share: Double) -> HexColor {
+            func channel(_ from: UInt8, _ to: UInt8) -> UInt8 { UInt8((Double(from) + (Double(to) - Double(from)) * share).rounded()) }
+            var c = self
+            c.red = channel(background.red, red)
+            c.green = channel(background.green, green)
+            c.blue = channel(background.blue, blue)
+            return c
+        }
+        var low = 0.0, high = min(max(opacity, 0), 1)
+        guard mix(high).contrast(with: background) > limit else { return mix(high) }
+        for _ in 0..<12 { // finer than one step of a channel
+            let middle = (low + high) / 2
+            if mix(middle).contrast(with: background) <= limit { low = middle } else { high = middle }
+        }
+        return mix(low)
+    }
+
     private var luminance: Double {
         func linear(_ v: UInt8) -> Double {
             let c = Double(v) / 255
