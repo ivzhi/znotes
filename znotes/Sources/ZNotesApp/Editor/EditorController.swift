@@ -466,7 +466,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         for i in shownColors.indices { shownColors[i].range = moved(shownColors[i].range) }
         attributedParts = attributedParts.map(moved)
         shownBrackets = shownBrackets.map(moved)
-        if let top = hiddenTop { hiddenTop?.offset = moved(NSRange(location: top.offset, length: 0)).location }
+        hiddenTop?.move(byEdits: textView.editsBeingApplied ?? [TextEdit(NSRange(location: r.location, length: r.length - storage.changeInLength),
+                                                                         textView.text.substring(with: r))])
         uncheckedRange = uncheckedRange.map { NSUnionRange(moved($0), r) } ?? r
         colorsMayDiffer = true
         matchedRange = nil

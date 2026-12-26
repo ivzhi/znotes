@@ -20,6 +20,20 @@ struct HiddenTop {
     var dy: CGFloat
     /// The scroll position it belongs to: after another one (a plugin scrolled the tab) the row is a new one.
     var y: CGFloat
+
+    /// `edits` are in the text before them, from first to last, and are made at once. A row inside a replaced part stays as
+    /// far from its start as it was: a plugin that formats a file replaces all of it.
+    mutating func move(byEdits edits: [TextEdit]) {
+        var delta = 0
+        for edit in edits where edit.range.location < offset {
+            if offset < NSMaxRange(edit.range) {
+                offset = edit.range.location + min(offset - edit.range.location, edit.replacement.utf16.count)
+                break
+            }
+            delta += edit.delta
+        }
+        offset += delta
+    }
 }
 
 /// The place in the file after a restart, or when a closed tab or window comes back.
@@ -113,7 +127,7 @@ extension EditorController {
         let stays = isAtHiddenTop && textView.topToPutBack == nil
         hiddenTop = nil
         guard stays, let row = textView.visibleRows().first,
-              row.range.location != top.offset || abs(top.y - row.minY - top.dy) > 1 else { return }
+              !NSLocationInRange(top.offset, row.range) || abs(top.y - row.minY - top.dy) > 1 else { return }
         restores += 1
         place(anchor(at: top.offset, dy: top.dy), checks: 6)
     }
