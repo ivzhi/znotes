@@ -4,11 +4,15 @@ public struct SearchOptions: Equatable, Sendable {
     public var caseSensitive = false
     public var wholeWord = false
     public var regex = false
+    /// Without `regex`: `\n`, `\r`, `\t` and `\\` in the pattern and the replacement mean LF, CR, a tab and a backslash.
+    /// A regular expression reads them so anyway.
+    public var specialCharacters = false
 
-    public init(caseSensitive: Bool = false, wholeWord: Bool = false, regex: Bool = false) {
+    public init(caseSensitive: Bool = false, wholeWord: Bool = false, regex: Bool = false, specialCharacters: Bool = false) {
         self.caseSensitive = caseSensitive
         self.wholeWord = wholeWord
         self.regex = regex
+        self.specialCharacters = specialCharacters
     }
 }
 
@@ -100,8 +104,11 @@ public struct TextSearch {
     public init(pattern: String, replacement: String = "", options: SearchOptions) throws {
         guard !pattern.isEmpty else { throw SearchError.emptyPattern }
         self.options = options
-        var p = options.regex ? pattern : NSRegularExpression.escapedPattern(for: pattern)
-        if options.wholeWord { p = "(?<![\\p{L}\\p{N}_])(?:" + p + ")(?![\\p{L}\\p{N}_])" }
+        let decodes = options.specialCharacters && !options.regex
+        let searched = decodes ? Self.decodeSpecialCharacters(pattern) : pattern
+        var p = options.regex ? pattern : NSRegularExpression.escapedPattern(for: searched)
+        // A line break is no part of a word: "whole word" would only hide the breaks between words.
+        if options.wholeWord, !Self.isOnlyLineBreaks(searched, regex: options.regex) { p = "(?<![\\p{L}\\p{N}_])(?:" + p + ")(?![\\p{L}\\p{N}_])" }
         var o: NSRegularExpression.Options = [.anchorsMatchLines]
         if !options.caseSensitive { o.insert(.caseInsensitive) }
         do {
@@ -110,10 +117,43 @@ public struct TextSearch {
             throw SearchError.invalidPattern(pattern)
         }
         template = options.regex ? Self.convertBackreferences(replacement)
-                                 : NSRegularExpression.escapedTemplate(for: replacement)
+                                 : NSRegularExpression.escapedTemplate(for: decodes ? Self.decodeSpecialCharacters(replacement) : replacement)
     }
 
-    /// `\1` → `$1`; `\\` stays a literal backslash, `\n` and `\t` become a line break and a tab.
+    /// `\n`, `\r`, `\t`, `\\` → LF, CR, a tab, a backslash; any other text, a lone backslash too, stays as it is.
+    static func decodeSpecialCharacters(_ s: String) -> String {
+        var out = String.UnicodeScalarView()
+        var escaped = false
+        for c in s.unicodeScalars {
+            if escaped {
+                escaped = false
+                switch c {
+                case "n": out.append("\n")
+                case "r": out.append("\r")
+                case "t": out.append("\t")
+                case "\\": out.append("\\")
+                default:
+                    out.append("\\")
+                    out.append(c)
+                }
+            } else if c == "\\" {
+                escaped = true
+            } else {
+                out.append(c)
+            }
+        }
+        if escaped { out.append("\\") }
+        return String(out)
+    }
+
+    /// Whether the pattern can find nothing but line breaks: real ones, and in a regular expression also `\n` and `\r`,
+    /// each with `?`, `*` or `+`.
+    private static func isOnlyLineBreaks(_ pattern: String, regex: Bool) -> Bool {
+        guard regex else { return pattern.utf16.allSatisfy { $0 == 0x0A || $0 == 0x0D } }
+        return pattern.range(of: #"^(?:(?:\\[nr]|[\n\r])[?*+]?)+$"#, options: .regularExpression) != nil
+    }
+
+    /// `\1` → `$1`; `\\` stays a literal backslash, `\n`, `\r` and `\t` become LF, CR and a tab.
     static func convertBackreferences(_ s: String) -> String {
         var out = ""
         var it = Array(s)
@@ -124,6 +164,7 @@ public struct TextSearch {
                 let n = it[i + 1]
                 if n.isNumber { out += "$" + String(n) }
                 else if n == "n" { out += "\n" }
+                else if n == "r" { out += "\r" }
                 else if n == "t" { out += "\t" }
                 else { out += "\\" + String(n) }
                 i += 2

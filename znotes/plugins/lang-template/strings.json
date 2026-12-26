@@ -17,9 +17,9 @@
         "en": "(?x): whitespace is ignored, # starts a comment",
         "text": ""
       },
-      ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n and \\t — line break and tab": {
-        "ru": ".            любой символ          \\d \\w \\s   цифра, буква, пробел\n[abc] [^a]   класс, исключение      [a-z]       диапазон\n^ $          начало и конец строки  \\b          граница слова\n* + ?        0+, 1+, 0–1 раз        {n} {n,m}   ровно n, от n до m\n*? +?        ленивый повтор         a|b         или\n(…)          группа                 (?:…)       без захвата\n(?<имя>…)    именованная группа     \\1 \\k<имя>  ссылка на группу\n(?=…) (?!…)  просмотр вперёд        (?<=…) (?<!…)  назад\n(?i) (?s) (?x) (?m)                 флаги внутри выражения\nЗамена: $1 или \\1 — группа, $0 — всё совпадение, \\n и \\t — перевод строки и табуляция",
-        "en": ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n and \\t — line break and tab",
+      ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n, \\r, \\t — LF, CR, tab": {
+        "ru": ".            любой символ          \\d \\w \\s   цифра, буква, пробел\n[abc] [^a]   класс, исключение      [a-z]       диапазон\n^ $          начало и конец строки  \\b          граница слова\n* + ?        0+, 1+, 0–1 раз        {n} {n,m}   ровно n, от n до m\n*? +?        ленивый повтор         a|b         или\n(…)          группа                 (?:…)       без захвата\n(?<имя>…)    именованная группа     \\1 \\k<имя>  ссылка на группу\n(?=…) (?!…)  просмотр вперёд        (?<=…) (?<!…)  назад\n(?i) (?s) (?x) (?m)                 флаги внутри выражения\nЗамена: $1 или \\1 — группа, $0 — всё совпадение, \\n, \\r, \\t — LF, CR, табуляция",
+        "en": ".            any character          \\d \\w \\s   digit, word, space\n[abc] [^a]   class, negated         [a-z]       range\n^ $          line start and end     \\b          word boundary\n* + ?        0+, 1+, 0–1 times      {n} {n,m}   exactly n, n to m\n*? +?        lazy repeat            a|b         or\n(…)          group                  (?:…)       non-capturing\n(?<name>…)   named group            \\1 \\k<name> back-reference\n(?=…) (?!…)  look-ahead             (?<=…) (?<!…)  look-behind\n(?i) (?s) (?x) (?m)                 inline flags\nReplacement: $1 or \\1 — group, $0 — whole match, \\n, \\r, \\t — LF, CR, tab",
         "text": ""
       },
       "@choice:Keep Mine": {
@@ -561,6 +561,12 @@
         "values": {
           "{0}": "what went wrong, a sentence"
         },
+        "text": ""
+      },
+      "Escapes": {
+        "ru": "Спецсимволы",
+        "en": "Escapes",
+        "note": "checkbox of the search bar: read \\n, \\r, \\t as characters",
         "text": ""
       },
       "External Terminal": {
@@ -1212,6 +1218,11 @@
       "No matches": {
         "ru": "Нет совпадений",
         "en": "No matches",
+        "text": ""
+      },
+      "No matches. To find line breaks and tabs with \\n, \\r and \\t, turn on “Escapes”.": {
+        "ru": "Нет совпадений. Чтобы \\n, \\r и \\t означали перевод строки и табуляцию, включите «Спецсимволы».",
+        "en": "No matches. To find line breaks and tabs with \\n, \\r and \\t, turn on “Escapes”.",
         "text": ""
       },
       "No plugins enabled": {
@@ -2401,6 +2412,11 @@
         "en": "Zoom Out",
         "text": ""
       },
+      "\\n is a LF line break, \\r is a CR, \\t is a tab, \\\\ is a backslash": {
+        "ru": "\\n — перевод строки LF, \\r — CR, \\t — табуляция, \\\\ — обратная косая черта",
+        "en": "\\n is a LF line break, \\r is a CR, \\t is a tab, \\\\ is a backslash",
+        "text": ""
+      },
       "^ and $ per line": {
         "ru": "^ и $ по строкам",
         "en": "^ and $ per line",
@@ -2722,6 +2738,12 @@
       "trailing comma": {
         "ru": "лишняя запятая",
         "en": "trailing comma",
+        "text": ""
+      },
+      "try “Escapes”": {
+        "ru": "вкл. «Спецсимволы»",
+        "en": "try “Escapes”",
+        "note": "match counter, no matches: names the checkbox of the search bar",
         "text": ""
       },
       "unavailable": {
