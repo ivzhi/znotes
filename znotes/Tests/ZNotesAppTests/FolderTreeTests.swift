@@ -408,25 +408,28 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(clip.bounds.minY, y, accuracy: 1)
     }
 
+    /// The main thread never had much to do at once. In units of work, not in milliseconds: a slow or a busy machine must
+    /// not fail this. That it does not wait for the disk is checked by `FolderReadingTests.testMainThreadDoesNotWaitForTheDisk`.
+    private func assertMainThreadWasFree(line: UInt = #line) throws {
+        let work = try XCTUnwrap(MainLatency.longestTurnWork, line: line)
+        print("znotes: big folder, longest turn of the main thread: \(Int(work)) units of work")
+        XCTAssertLessThan(work, 100, "usually 10 – 30; reading the folder or sorting its names here takes 120 and more", line: line)
+    }
+
     /// NFR-2: the main thread while a folder with 10 000 files opens.
     func testBigFolderDoesNotStopTheWindow() throws {
         try folder("big")
         for i in 0..<10_000 { XCTAssertTrue(FileManager.default.createFile(atPath: root + "/big/file \(i)", contents: nil)) }
         showRoot()
         let item = outline.item(atRow: row(root + "/big")!)
-        var longest = 0.0, last = Date()
-        let timer = Timer(timeInterval: 0.002, repeats: true) { _ in
-            longest = max(longest, Date().timeIntervalSince(last))
-            last = Date()
-        }
-        RunLoop.main.add(timer, forMode: .common)
+        MainLatency.start()
         let start = Date()
         outline.expandItem(item)
         waitUntil("the first page") { rows(root + "/big").count == 101 }
         let took = Date().timeIntervalSince(start)
         pause(0.1)
-        timer.invalidate()
-        XCTAssertLessThan(longest, 0.1)
+        MainLatency.stop()
+        try assertMainThreadWasFree()
         XCTAssertLessThan(took, 2, "1 s in a release build, checked by the E2E test")
     }
 
@@ -503,7 +506,7 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(tree.view.scrollView.frame.minY, TreePanelView.headerHeight)
         panelWidth(500)
         XCTAssertEqual(tree.view.scrollView.frame.minY, tree.view.header.frame.maxY)
-        XCTAssertEqual(cells(a), [TreeColumns.dateText(Date(timeIntervalSince1970: 86_400 * 40)), TreeColumns.sizeText(5)])
+        XCTAssertEqual(cells(a), [TreeColumns.dateText(Date(timeIntervalSince1970: 86_400 * 40), .system), TreeColumns.sizeText(5)])
         XCTAssertEqual(savedSettings.treeColumns, [.modified, .size])
         app.reloadSettings()
         let restarted = savedSettings
@@ -514,6 +517,88 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(tree.shownColumns, [])
         XCTAssertTrue(tree.view.header.isHidden)
         XCTAssertEqual(cells(a), [])
+    }
+
+    /// Both formats, in every window; the wider dates fit into their column.
+    func testDateFormat() throws {
+        let old = try file("old", "1"), new = try file("new", "1")
+        let day = Date(timeIntervalSince1970: 1_798_000_000), now = Date()
+        try setDate(old, day.timeIntervalSince1970)
+        try setDate(new, now.timeIntervalSince1970)
+        showRoot()
+        let second = window()
+        second.toggleTree(nil)
+        second.folderTree!.reveal(root, expandsLast: true)
+        waitUntil("the folder in the second window") {
+            (0..<second.folderTree!.outline.numberOfRows).contains { second.folderTree!.node(at: $0)?.entry?.path == old }
+        }
+        panelWidth(500)
+        second.treeSplit.setPosition(500, ofDividerAt: 0)
+        second.rootView.layoutSubtreeIfNeeded()
+        choose(column: .modified)
+        let time = TreeColumns.dateText(now, .system, now: now)
+        func check(_ expected: String, _ dates: TreeDateFormat, line: UInt = #line) throws {
+            XCTAssertEqual(cells(old), [expected], line: line)
+            XCTAssertEqual(cells(new), [time], "today: the time", line: line)
+            for t in [tree, second.folderTree!] {
+                let i = try XCTUnwrap((0..<t.outline.numberOfRows).first { t.node(at: $0)?.entry?.path == old }, line: line)
+                let v = try XCTUnwrap(t.outline.view(atColumn: 0, row: i, makeIfNecessary: true) as? TreeEntryView, line: line)
+                v.layoutSubtreeIfNeeded()
+                let field = try XCTUnwrap(v.values.first, line: line)
+                XCTAssertEqual(field.stringValue, expected, line: line)
+                XCTAssertGreaterThanOrEqual(field.frame.width, field.intrinsicContentSize.width, line: line)
+                XCTAssertEqual(field.frame.width, TreeColumns.width(.modified, dates), line: line)
+            }
+            tree.view.header.layoutSubtreeIfNeeded()
+            XCTAssertEqual(tree.view.header.labels.first?.frame.width, TreeColumns.width(.modified, dates), line: line)
+        }
+        func tip() -> String? { (outline.view(atColumn: 0, row: row(old)!, makeIfNecessary: true) as? TreeEntryView)?.toolTip }
+        let system = TreeColumns.dateText(day, .system)
+        let fullTip = tip()
+        try check(system, .system)
+
+        app.showSettings(nil)
+        let s = try XCTUnwrap(app.settingsWindow)
+        defer { s.close() }
+        let field = s.field("treeDateFormat"), setting = s.row("treeDateFormat")
+        XCTAssertEqual(field.stringValue, "")
+        XCTAssertEqual(field.placeholderString, TreeColumns.day(now, .system))
+        s.type("YYYY-mm-dd", into: "treeDateFormat")
+        XCTAssertEqual(savedSettings.treeDateFormat, "YYYY-mm-dd")
+        let iso = TreeDateFormat.custom("yyyy-MM-dd")
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: day)
+        let isoText = String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+        try check(isoText, iso)
+        XCTAssertEqual(tip(), fullTip, "the tooltip has the full date as before")
+
+        s.type("YYYY-HH", into: "treeDateFormat")
+        XCTAssertFalse(setting.message.isHidden)
+        XCTAssertEqual(field.stringValue, "YYYY-HH")
+        XCTAssertEqual(savedSettings.treeDateFormat, "YYYY-mm-dd", "not written")
+        try check(isoText, iso)
+        s.type("", into: "treeDateFormat")
+        XCTAssertTrue(setting.message.isHidden)
+        XCTAssertEqual(savedSettings.treeDateFormat, "system")
+        try check(system, .system)
+
+        // By hand; what is not a format is the one of macOS, and the window tells it.
+        func write(_ format: String) throws {
+            try Data(#"{"settingsVersion":1,"treeColumns":["modified"],"treeDateFormat":"\#(format)"}"#.utf8).write(to: AppPaths.settingsFile)
+            app.reloadSettings()
+        }
+        try write("YYYY-MM-DD")
+        try check(isoText, iso)
+        XCTAssertEqual(field.stringValue, "YYYY-MM-DD")
+        try write("")
+        try check(system, .system)
+        XCTAssertTrue(setting.message.isHidden, "empty is not a mistake")
+        try write("nonsense")
+        try check(system, .system)
+        XCTAssertEqual(field.stringValue, "nonsense")
+        XCTAssertFalse(setting.message.isHidden)
+        setting.resetButton.performClick(nil)
+        XCTAssertEqual(savedSettings.treeDateFormat, "system")
+        XCTAssertTrue(setting.message.isHidden)
     }
 
     /// FR-29: the right columns go first, the name keeps 100 points and is cut in the middle.
@@ -579,17 +664,12 @@ final class FolderTreeTests: XCTestCase {
         outline.expandItem(item)
         waitUntil("the first page") { rows(root + "/big").count == 101 }
         let grown = root + "/big/file 9000"
-        var longest = 0.0, last = Date()
-        let timer = Timer(timeInterval: 0.002, repeats: true) { _ in
-            longest = max(longest, Date().timeIntervalSince(last))
-            last = Date()
-        }
-        RunLoop.main.add(timer, forMode: .common)
+        MainLatency.start()
         try Data("grown".utf8).write(to: URL(fileURLWithPath: grown))
         waitUntil("first in the order", 3) { rows(root + "/big").first == "file 9000" }
         pause(1.8)
-        timer.invalidate()
-        XCTAssertLessThan(longest, 0.1)
+        MainLatency.stop()
+        try assertMainThreadWasFree()
     }
 
     /// AC-20, FR-34 – FR-36.

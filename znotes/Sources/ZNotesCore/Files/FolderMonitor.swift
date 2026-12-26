@@ -20,6 +20,7 @@ public final class FolderMonitor {
     public var watchedPaths: Set<String> { watches.paths.intersection(shown) }
 
     private let read: @Sendable (String) -> DirectoryListing
+    private let changedStats: @Sendable ([FileEntry], String) -> [String: FileStat]
     /// Concurrent: a disk that does not answer holds only its own folder.
     private let queue = DispatchQueue(label: "znotes.tree", qos: .userInitiated, attributes: .concurrent)
     private var shown: [String] = []
@@ -35,9 +36,11 @@ public final class FolderMonitor {
     private var lastRead: [String: Date] = [:]
     private var scheduled: [String: DispatchWorkItem] = [:]
 
-    public init(watches: FolderWatches = .shared, read: @escaping @Sendable (String) -> DirectoryListing = DirectoryListing.read) {
+    public init(watches: FolderWatches = .shared, read: @escaping @Sendable (String) -> DirectoryListing = DirectoryListing.read,
+                changedStats: @escaping @Sendable ([FileEntry], String) -> [String: FileStat] = DirectoryListing.changedStats) {
         self.watches = watches
         self.read = read
+        self.changedStats = changedStats
     }
 
     deinit { watches.remove(ObjectIdentifier(self)) }
@@ -81,8 +84,8 @@ public final class FolderMonitor {
     /// Asks about dates and sizes of some entries of a shown folder.
     public func check(_ folder: String, _ entries: [FileEntry]) {
         guard known.contains(folder), !entries.isEmpty, checking.insert(folder).inserted else { return }
-        queue.async { [weak self] in
-            let changed = DirectoryListing.changedStats(of: entries, in: folder)
+        queue.async { [changedStats, weak self] in
+            let changed = changedStats(entries, folder)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.checking.remove(folder)

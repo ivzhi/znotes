@@ -9,6 +9,63 @@ public enum TreeSort: String, Codable, Sendable, CaseIterable {
 /// What may be shown next to a name, from left to right.
 public enum TreeColumn: String, Codable, Sendable, CaseIterable { case created, modified, size }
 
+/// How the columns show the date of a file; one changed today has the time in any format.
+public enum TreeDateFormat: Hashable, Sendable {
+    /// The order and the separator of macOS, two digits for the day, the month and the year.
+    case system
+    /// A pattern of `DateFormatter`, made from the user's one.
+    case custom(String)
+
+    /// The setting for `system`.
+    public static let systemSetting = "system"
+
+    /// `system` (or nothing), or a format such as `YYYY-MM-DD`: the year (YYYY, YY), the month (MM, M) and the day (DD, D), each once, in
+    /// any order, with anything but letters and digits around them. Small letters are the same: there is no time here, so
+    /// `mm` cannot be minutes. nil: it is not a format.
+    public init?(setting: String) {
+        if setting.isEmpty || setting == Self.systemSetting { self = .system; return }
+        let text = setting.trimmingCharacters(in: .whitespaces)
+        guard text.count <= 20 else { return nil }
+        var pattern = "", seen = Set<Character>(), rest = text[...]
+        while let c = rest.first {
+            guard c.isLetter else {
+                guard !c.isNumber, !c.isNewline, !c.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+                pattern += c == "'" ? "''" : String(c)
+                rest.removeFirst()
+                continue
+            }
+            let letter = Character(c.lowercased().first.map(String.init) ?? "")
+            let count = rest.prefix { $0.lowercased() == String(letter) }.count
+            switch (letter, count) {
+            case ("y", 2), ("y", 4), ("d", 1), ("d", 2): pattern += String(repeating: letter, count: count)
+            case ("m", 1), ("m", 2): pattern += String(repeating: "M", count: count)
+            default: return nil
+            }
+            guard seen.insert(letter).inserted else { return nil }
+            rest = rest.dropFirst(count)
+        }
+        guard seen.count == 3 else { return nil }
+        self = .custom(pattern)
+    }
+
+    /// - style: the short date format of the region, for `system`.
+    /// - locale: of the other dates of the interface; gives `system` its calendar and digits. The user's own format always
+    ///   has the Gregorian calendar and the digits 0–9.
+    public func formatter(style: DateInputStyle, locale: Locale) -> DateFormatter {
+        let f = DateFormatter()
+        switch self {
+        case .system:
+            f.locale = locale
+            f.dateFormat = style.shortPattern
+        case .custom(let pattern):
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.calendar = Calendar(identifier: .gregorian)
+            f.dateFormat = pattern
+        }
+        return f
+    }
+}
+
 /// The tree of folders without its views: what is expanded, in which order rows go and what is on the page. The disk is
 /// read by others (`FolderMonitor`) and comes here as listings. Used on the main thread only.
 ///
