@@ -374,7 +374,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             PluginHost.shared?.runToolbarItem(item, option: option, doc: doc)
         }
         pluginToolbar.shortcut = { item in
-            PluginHost.shared?.runtime.commands.commands(of: item.pluginID).first { $0.id == item.commandID }?.shortcut?.description
+            PluginHost.shared?.shortcut(of: item)
+        }
+        menuBar.mayTakeKeys = { [weak self] plugin in
+            guard let self else { return false }
+            return PluginHost.shared?.mayTakeKeys(plugin, in: self) ?? false
         }
         if let host = PluginHost.shared { host.rebuildPluginsMenu(in: self) }
         // `frame` is that of a window with its title bar, not of the contents.

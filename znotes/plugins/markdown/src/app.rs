@@ -7,10 +7,11 @@ use crate::read;
 use crate::strings;
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
 use crate::tab::{quote, Fail, Reading, Tab, Waiting, WATCH};
+use crate::toolbox::{self, Buttons};
 use crate::view::{self, Msg, View};
 use crate::worker::{Goal, Out, Worker};
 use crate::wysiwyg::Look;
-use crate::{links, parse, testing};
+use crate::{forms, links, parse, testing};
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use std::cell::RefCell;
@@ -87,7 +88,7 @@ pub struct App {
     synced: bool,
     font: f64,
     /// Tabs the user has already seen, with or without the plugin.
-    seen: HashSet<u64>,
+    pub seen: HashSet<u64>,
     pub tabs: HashMap<u64, Tab>,
     pub worker: Worker,
     images: Reader,
@@ -97,6 +98,9 @@ pub struct App {
     pub decoder: Decoder,
     /// A file that is being opened by a link, and the heading to show in it.
     pub goal: Option<(PathBuf, String)>,
+    /// The window of a link or an image.
+    pub form: Option<forms::Window>,
+    pub saving: Option<forms::Saving>,
     pub ids: u64,
     /// Tests: what would have been opened in other programs, and how many times a text was read.
     pub opened: Vec<String>,
@@ -123,6 +127,7 @@ impl App {
         ] {
             host.register_command(&Command { shortcut, ..Command::titled(id, &title.get(host)) })?;
         }
+        toolbox::register(host)?;
         Ok(App {
             host,
             testing: std::env::var_os("ZNOTES_TEST_SCRIPT").is_some(),
@@ -140,6 +145,8 @@ impl App {
             downloads: Downloads::new(Arc::new(move |id, data| later(host, move |a| a.downloaded(id, data)))),
             decoder: Decoder::new(Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p)))),
             goal: None,
+            form: None,
+            saving: None,
             ids: 0,
             opened: Vec::new(),
             reads: 0,
@@ -159,6 +166,7 @@ impl App {
             Event::DocDetached(doc) => {
                 self.worker.forget(doc.handle());
                 self.forget_images(doc.handle());
+                self.forget_form(doc.handle());
                 self.tabs.remove(&doc.handle());
             }
             Event::ActiveDocChanged(doc) => {
@@ -190,6 +198,9 @@ impl App {
             }
             Event::Widget { doc, id, .. } => self.widget_used(doc, id),
             Event::SelectionChanged(doc) => self.selected(doc)?,
+            Event::HostCommandDone { doc, command, done } if command == HostCommand::SaveFile.name() => {
+                self.saved(doc, done)?;
+            }
             Event::PanelVisibility { doc, panel, visible } => {
                 let taken = !visible
                     && self.tabs.get(&doc.handle()).is_some_and(|t| t.panel == panel && t.mode == Some(Mode::Split))
@@ -264,7 +275,10 @@ impl App {
                 }
                 Ok(())
             }
-            _ => Err(Error::NOT_FOUND),
+            _ => match toolbox::button(id) {
+                Some(button) => self.press(key, button),
+                None => Err(Error::NOT_FOUND),
+            },
         }
     }
 
@@ -349,6 +363,7 @@ impl App {
         if let Some(c) = caret.filter(|c| !in_sight(*c)) {
             doc.scroll_to(c, true)?;
         }
+        self.look_at_buttons(key);
         self.set_toolbar(key)?;
         self.look_at_screen();
         Ok(())
@@ -362,6 +377,7 @@ impl App {
         }
         self.measure(doc.handle());
         self.look_again(doc.handle());
+        self.look_at_buttons(doc.handle());
         Ok(())
     }
 
@@ -374,9 +390,11 @@ impl App {
         }
     }
 
-    fn set_toolbar(&mut self, key: u64) -> Result<()> {
+    pub fn set_toolbar(&mut self, key: u64) -> Result<()> {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
-        let now = (tab.mode.unwrap_or(Mode::Source), tab.big, tab.note_above.as_ref().map(|n| n.1.clone()));
+        let mode = tab.mode.unwrap_or(Mode::Source);
+        let buttons = (mode == Mode::Wysiwyg).then_some(tab.toolbox.shown);
+        let now = (mode, tab.big, tab.note_above.as_ref().map(|n| n.1.clone()), buttons);
         if tab.toolbar.as_ref() == Some(&now) {
             return Ok(());
         }
@@ -397,6 +415,10 @@ impl App {
         if let Some(note) = &now.2 {
             items.push(ToolbarItem { disabled: true, ..ToolbarItem::button("note", note, "") });
         }
+        let titles = now.3.map(|b| (b, Buttons::titles(self.host)));
+        if let Some((buttons, titles)) = &titles {
+            items.extend(buttons.items(titles));
+        }
         self.host.set_toolbar(Some(tab.doc), &items)
     }
 
@@ -409,6 +431,7 @@ impl App {
             self.worker.touch(key);
         }
         self.decorate(key);
+        self.look_at_buttons(key);
         self.set_toolbar(key)
     }
 
@@ -600,6 +623,7 @@ impl App {
     /// Found or selected text must be visible in the page too.
     fn selected(&mut self, doc: Doc) -> Result<()> {
         let key = doc.handle();
+        self.look_at_buttons(key);
         if !self.tabs.get(&key).is_some_and(|t| t.on_screen) {
             return Ok(());
         }
@@ -964,6 +988,7 @@ impl App {
             Out::Link { key, href: Some(href) } => self.follow(key, &href),
             Out::Link { key, href: None } => self.tell(key, strings::NO_LINK.get(self.host).into_owned()),
             Out::Decorated { key, job, rev, look, took } => self.decorated(key, job, rev, look, took),
+            Out::Buttons { key, buttons } => self.buttons_found(key, buttons),
             Out::Later { key, tag } => {
                 let Some(tab) = self.tabs.get_mut(&key) else { return };
                 if tab.note_above.as_ref().is_some_and(|n| n.0 == tag) {

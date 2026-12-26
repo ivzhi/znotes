@@ -473,6 +473,9 @@
     "File not found: {}": [
       "path of the file"
     ],
+    "Heading {}": [
+      "level of the heading, 1 to 6"
+    ],
     "Section not found: {}": [
       "name of the section"
     ]

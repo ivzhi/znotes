@@ -1571,12 +1571,18 @@ impl<'a> Page<'a> {
         let Some(change) = ops.clone().finish(self, &old) else { return };
         let text = self.applied(&change);
         let new = Page::new(&text, &change.selection);
-        let blocks: Vec<Option<usize>> = new.selection.iter().map(|s| new.lines[new.line_at(s.start)].block).collect();
+        let places: Vec<usize> = new.selection.iter().map(|s| new.line_at(s.start)).collect();
+        let heading = |i: usize| new.block(*places.get(i)?).filter(|b| b.setext());
         for (i, line) in lines.iter().enumerate() {
-            // Several lines may be in one block: only after the last one.
-            let Some(block) = blocks[i].filter(|b| blocks.get(i + 1) != Some(&Some(*b))) else { continue };
-            let last = ends(*line).1;
-            if new.blocks[block].setext() && last + 1 < self.lines.len() {
+            let Some(block) = heading(i).filter(|b| !b.underline(places[i])) else { continue };
+            let last = match lines.get(i + 1) {
+                // The next of these lines is under the heading now.
+                Some(next) if block.underline(places[i + 1]) => next - 1,
+                // Several lines may be in one block: only after the last one.
+                Some(_) if places[i + 1] < block.last => continue,
+                _ => ends(*line).1,
+            };
+            if last + 1 < self.lines.len() {
                 // The quotes around go on.
                 let quotes = &self.text[self.lines[last + 1].text.start..self.prefix(last + 1).tail];
                 let gap = format!("{}{}", self.newline(last), quotes.trim_end());
@@ -2618,6 +2624,24 @@ mod tests {
             assert!(is_pressed(Heading(0), off), "{off}");
             // The next presses do not take the rule away. A heading takes the place of a list item.
             if !off.starts_with('-') {
+                let again = changed(off, |p| p.press(Heading(2))).unwrap();
+                press(Heading(2), &again, off);
+            }
+        }
+        // The line below is selected too.
+        for (on, off) in [
+            ("‹## а\n===›\nб", "‹а\n\n===›\nб"),
+            ("‹## а\n===›", "‹а\n\n===›"),
+            ("‹## а\n## б\n===›", "‹а\nб\n\n===›"),
+            ("‹## а\n===\n## б\n===›", "‹а\n\n===\nб\n\n===›"),
+            ("‹а\n---\n===›", "‹а\n\n===›"),
+            ("> ‹## а\n> ===›\n> б", "> ‹а\n>\n> ===›\n> б"),
+            ("‹## а\n## ===›\n---", "‹а\n\\===›\n\n---"),
+        ] {
+            press(Heading(0), on, off);
+            assert!(is_pressed(Heading(0), off), "{off}");
+            // Elsewhere the line gets a backslash, which is not seen.
+            if !off.starts_with('>') && !off.contains('\\') {
                 let again = changed(off, |p| p.press(Heading(2))).unwrap();
                 press(Heading(2), &again, off);
             }
