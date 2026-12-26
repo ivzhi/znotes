@@ -43,8 +43,7 @@ final class LanguageSettingTests: XCTestCase {
     }
 
     private func choose(_ value: String) throws {
-        popUp.selectItem(at: try XCTUnwrap(popUp.itemArray.firstIndex { $0.representedObject as? String == value }))
-        popUp.sendAction(popUp.action, to: popUp.target)
+        XCTAssertTrue(popUp.chooseSetting(value), value)
     }
 
     private func stored() throws -> String? {
@@ -80,7 +79,7 @@ final class LanguageSettingTests: XCTestCase {
     func testUnknownLanguageIsMarkedAndKept() throws {
         try show(#"{"settingsVersion":1,"language":"es"}"#, in: .english)
         XCTAssertEqual(popUp.titleOfSelectedItem, "Español (not available)")
-        app.setBaseFontSize(15)
+        app.setSetting("fontSize", .number(15))
         XCTAssertEqual(try stored(), "es")
         XCTAssertEqual(popUp.titleOfSelectedItem, "Español (not available)")
         try choose("en")
@@ -109,7 +108,7 @@ final class LanguageSettingTests: XCTestCase {
             let field = app.settingsWindow!.sizeField
             XCTAssertEqual(field.stringValue, "13\(separator)5")
             for typed in ["14,5", "14.5"] {
-                app.setBaseFontSize(12)
+                app.setSetting("fontSize", .number(12))
                 field.stringValue = typed
                 field.sendAction(field.action, to: field.target)
                 XCTAssertEqual(app.settings.fontSize, 14.5)

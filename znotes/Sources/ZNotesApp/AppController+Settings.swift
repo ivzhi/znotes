@@ -150,31 +150,12 @@ extension AppController {
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
-    /// settings.json as a tab, for everything the settings window does not show.
+    /// settings.json as a tab.
     func openSettingsFile() {
         settingsStore.flush()
         do { try settingsStore.createFileIfMissing() } catch { return reportSettingsWriteError(error) }
         open([AppPaths.settingsFile], in: keyWindowController)
         keyWindowController?.window?.makeKeyAndOrderFront(nil)
-    }
-
-    /// `name` nil: the system font.
-    func setFontName(_ name: String?, monospaced: Bool) {
-        changeSetting(monospaced ? "fontName" : "textFontName", name ?? NSNull())
-    }
-
-    func setBaseFontSize(_ size: Double) { changeSetting("fontSize", FontSettings.clampedSize(size)) }
-
-    func setShowHiddenFiles(_ on: Bool) {
-        guard on != settings.showHiddenFiles else { return }
-        changeSetting("showHiddenFiles", on)
-    }
-
-    /// A number out of the limits becomes the nearest one inside.
-    func setTreePageSize(_ n: Double) {
-        let size = AppSettings.pageSize(n)
-        guard size != settings.treePageSize else { return }
-        changeSetting("treePageSize", size)
     }
 
     func setTreeSort(_ sort: TreeSort) {

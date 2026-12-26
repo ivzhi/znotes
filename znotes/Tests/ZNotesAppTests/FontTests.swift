@@ -104,15 +104,11 @@ final class FontTests: XCTestCase {
     private var systemMain: String { NSFont.systemFont(ofSize: 13).fontName }
 
     private func choose(_ popUp: NSPopUpButton, _ name: String?, file: StaticString = #filePath, line: UInt = #line) throws {
-        let i = try XCTUnwrap(popUp.itemArray.firstIndex { $0.representedObject as? String == name }, "\(name ?? "system") offered",
-                              file: file, line: line)
-        popUp.selectItem(at: i)
-        popUp.sendAction(popUp.action, to: popUp.target)
+        XCTAssertTrue(popUp.chooseSetting(name), "\(name ?? "system") offered", file: file, line: line)
     }
 
     private func type(_ size: String) {
-        settingsWindow.sizeField.stringValue = size
-        settingsWindow.sizeField.sendAction(settingsWindow.sizeField.action, to: settingsWindow.sizeField.target)
+        settingsWindow.type(size, into: "fontSize")
     }
 
     private var monoButton: (enabled: Bool, on: Bool) {
@@ -229,7 +225,7 @@ final class FontTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: AppPaths.settingsFile), broken)
         XCTAssertEqual(Alerts.shown.filter { $0 == "settingsParseError" }.count, before + 1)
         XCTAssertNil(app.settings.textFontName, "not applied")
-        XCTAssertNil(settingsWindow.textFontPopUp.selectedItem?.representedObject, "the control shows what is in effect")
+        XCTAssertNil(settingsWindow.textFontPopUp.chosenSetting, "the control shows what is in effect")
 
         type("20")
         XCTAssertEqual(try Data(contentsOf: AppPaths.settingsFile), broken)
@@ -243,27 +239,28 @@ final class FontTests: XCTestCase {
         try writeSettings(#"{"fontName":"Helvetica"}"#) // a proportional font chosen by hand as the monospaced one
         app.showSettings(nil)
         let window = try XCTUnwrap(settingsWindow.window)
-        let mono = settingsWindow.monoFontPopUp.itemArray.compactMap { $0.representedObject as? String }
+        let mono = settingsWindow.monoFontPopUp.itemArray.compactMap { ($0.representedObject as? JSONValue)?.stringValue }
         XCTAssertTrue(mono.contains("Menlo-Regular") && mono.contains("Monaco"), "\(mono)")
         for name in mono where name != "Helvetica" {
             let f = try XCTUnwrap(NSFont(name: name, size: 13), name)
             let traits = NSFontManager.shared.traits(of: f)
             XCTAssertTrue(f.isFixedPitch || traits.contains(.fixedPitchFontMask), "\(name) is monospaced")
         }
-        XCTAssertEqual(settingsWindow.monoFontPopUp.selectedItem?.representedObject as? String, "Helvetica", "the current one")
+        XCTAssertEqual(settingsWindow.monoFontPopUp.chosenSetting, "Helvetica", "the current one")
         XCTAssertEqual(settingsWindow.textFontPopUp.numberOfItems, FontCatalog.installed(monospacedOnly: false).count + 1,
                        "every installed family and the system font")
 
-        type("100")
-        XCTAssertEqual(app.settings.fontSize, 72)
-        XCTAssertEqual(settingsWindow.sizeField.stringValue, "72")
-        type("2")
-        XCTAssertEqual(app.settings.fontSize, 6)
-        type("abc")
-        XCTAssertEqual(settingsWindow.sizeField.stringValue, "6")
-        XCTAssertEqual(try file()["fontSize"] as? Int, 6)
-        XCTAssertEqual(settingsWindow.sizeStepper.minValue, 6)
-        XCTAssertEqual(settingsWindow.sizeStepper.maxValue, 72)
+        for size in ["6", "72", "13,5"] {
+            type(size)
+            XCTAssertEqual(app.settings.fontSize, Double(size.replacingOccurrences(of: ",", with: ".")))
+        }
+        for size in ["100", "5,9", "abc", ""] {
+            type(size)
+            XCTAssertEqual(try file()["fontSize"] as? Double, 13.5, "not written: \(size)")
+        }
+        let stepper = try XCTUnwrap(settingsWindow.row("fontSize") as? NumberRow).stepper
+        XCTAssertEqual(stepper.minValue, 6)
+        XCTAssertEqual(stepper.maxValue, 72)
 
         app.showSettings(nil) // ⌘, again
         XCTAssertTrue(settingsWindow.window === window)
@@ -291,10 +288,10 @@ final class FontTests: XCTestCase {
         doc.monospaced = false
         XCTAssertEqual(try font(of: doc).fontName, systemMain)
         app.showSettings(nil)
-        XCTAssertFalse(settingsWindow.textFontWarning.isHidden)
-        XCTAssertTrue(settingsWindow.textFontWarning.stringValue.contains("NoSuchFont-42"))
-        XCTAssertTrue(settingsWindow.monoFontWarning.isHidden)
-        XCTAssertEqual(settingsWindow.textFontPopUp.selectedItem?.representedObject as? String, "NoSuchFont-42")
+        XCTAssertFalse(settingsWindow.row("textFontName").message.isHidden)
+        XCTAssertTrue(settingsWindow.row("textFontName").message.stringValue.contains("NoSuchFont-42"))
+        XCTAssertTrue(settingsWindow.row("fontName").message.isHidden)
+        XCTAssertEqual(settingsWindow.textFontPopUp.chosenSetting, "NoSuchFont-42")
         type("15")
         XCTAssertEqual(try file()["textFontName"] as? String, "NoSuchFont-42")
     }
@@ -435,18 +432,17 @@ final class FontTests: XCTestCase {
     func testFontLabelsShareTheBaselineOfTheirPopUps() throws {
         app.showSettings(nil)
         let content = try XCTUnwrap(settingsWindow.window?.contentView)
-        content.layoutSubtreeIfNeeded()
-        let grid = try XCTUnwrap(content.subviews.first as? NSGridView)
-        for row in [0, 1, 3] {
-            let label = try XCTUnwrap(grid.cell(atColumnIndex: 0, rowIndex: row).contentView)
-            let popUp = try XCTUnwrap(grid.cell(atColumnIndex: 1, rowIndex: row).contentView)
+        for id in ["language", "theme", "textFontName", "fontName", "terminal.fontName", "treeSort"] {
+            let row = settingsWindow.row(id)
+            content.layoutSubtreeIfNeeded()
+            let label = try XCTUnwrap(row.caption), popUp = row.view
             // Auto Layout aligns alignment rects, and the baseline offset counts from their bottom. The frame of a
             // pop-up button reaches below that on macOS 15, so measuring from the frame is 4 points off there.
             func baseline(_ v: NSView) throws -> CGFloat {
                 let r = try XCTUnwrap(v.superview).convert(v.alignmentRect(forFrame: v.frame), to: content)
                 return content.isFlipped ? r.maxY - v.lastBaselineOffsetFromBottom : r.minY + v.lastBaselineOffsetFromBottom
             }
-            XCTAssertEqual(try baseline(label), try baseline(popUp), accuracy: 0.5, "row \(row)")
+            XCTAssertEqual(try baseline(label), try baseline(popUp), accuracy: 0.5, id)
         }
     }
 

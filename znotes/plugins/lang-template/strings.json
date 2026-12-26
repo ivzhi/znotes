@@ -154,6 +154,12 @@
         "en": "Add to Favorites",
         "text": ""
       },
+      "After a restart of znotes.": {
+        "ru": "После перезапуска znotes.",
+        "en": "After a restart of znotes.",
+        "note": "when a change of a setting takes effect",
+        "text": ""
+      },
       "All characters restored.": {
         "ru": "Все символы восстановлены.",
         "en": "All characters restored.",
@@ -178,6 +184,11 @@
       "April": {
         "ru": "апреля",
         "en": "April",
+        "text": ""
+      },
+      "Ask to save changes when quitting": {
+        "ru": "Спрашивать о сохранении при выходе",
+        "en": "Ask to save changes when quitting",
         "text": ""
       },
       "August": {
@@ -608,6 +619,11 @@
         "en": "Edit",
         "text": ""
       },
+      "Empty: the same as in the editor.": {
+        "ru": "Пусто — как в редакторе.",
+        "en": "Empty: the same as in the editor.",
+        "text": ""
+      },
       "Enable for This Tab": {
         "ru": "Включить для вкладки",
         "en": "Enable for This Tab",
@@ -816,6 +832,30 @@
         },
         "text": ""
       },
+      "Fonts": {
+        "ru": "Шрифты",
+        "en": "Fonts",
+        "note": "section of the settings window",
+        "text": ""
+      },
+      "For new files and files you open.": {
+        "ru": "Для новых и открываемых файлов.",
+        "en": "For new files and files you open.",
+        "note": "when a change of a setting takes effect",
+        "text": ""
+      },
+      "For new tabs.": {
+        "ru": "Для новых вкладок.",
+        "en": "For new tabs.",
+        "note": "when a change of a setting takes effect",
+        "text": ""
+      },
+      "For new windows.": {
+        "ru": "Для новых окон.",
+        "en": "For new windows.",
+        "note": "when a change of a setting takes effect",
+        "text": ""
+      },
       "Format JSON": {
         "ru": "Форматировать JSON",
         "en": "Format JSON",
@@ -830,6 +870,18 @@
         "ru": "Дата от",
         "en": "From",
         "note": "the first date of a period",
+        "text": ""
+      },
+      "From the next use.": {
+        "ru": "При следующем вызове.",
+        "en": "From the next use.",
+        "note": "when a change of a setting takes effect",
+        "text": ""
+      },
+      "General": {
+        "ru": "Основные",
+        "en": "General",
+        "note": "section of the settings window",
         "text": ""
       },
       "Go": {
@@ -1226,6 +1278,11 @@
         "en": "Monospaced Font",
         "text": ""
       },
+      "Monospaced Font of the Editor": {
+        "ru": "Моноширинный шрифт редактора",
+        "en": "Monospaced Font of the Editor",
+        "text": ""
+      },
       "Monospaced font": {
         "ru": "Моноширинный шрифт",
         "en": "Monospaced font",
@@ -1402,6 +1459,24 @@
         "en": "Not in use: this language is built into znotes, a plugin does not replace it.",
         "text": ""
       },
+      "Not saved. Enter a number from {0} to {1}.": {
+        "ru": "Не сохранено. Введите число от {0} до {1}.",
+        "en": "Not saved. Enter a number from {0} to {1}.",
+        "values": {
+          "{0}": "the smallest number",
+          "{1}": "the biggest number"
+        },
+        "text": ""
+      },
+      "Not saved. Enter a whole number from {0} to {1}.": {
+        "ru": "Не сохранено. Введите целое число от {0} до {1}.",
+        "en": "Not saved. Enter a whole number from {0} to {1}.",
+        "values": {
+          "{0}": "the smallest number",
+          "{1}": "the biggest number"
+        },
+        "text": ""
+      },
       "Nothing was replaced.": {
         "ru": "Ничего не заменено.",
         "en": "Nothing was replaced.",
@@ -1559,6 +1634,11 @@
         "en": "Plugins",
         "text": ""
       },
+      "Plugins and their settings are in a separate window.": {
+        "ru": "Плагины и их настройки — в отдельном окне.",
+        "en": "Plugins and their settings are in a separate window.",
+        "text": ""
+      },
       "Position": {
         "ru": "Позиция",
         "en": "Position",
@@ -1605,6 +1685,12 @@
       "Really is": {
         "ru": "На самом деле",
         "en": "Really is",
+        "text": ""
+      },
+      "Recent files": {
+        "ru": "Недавних файлов",
+        "en": "Recent files",
+        "note": "how many of them the menu shows",
         "text": ""
       },
       "Redo": {
@@ -1740,6 +1826,19 @@
         "en": "Replace…",
         "text": ""
       },
+      "Reset": {
+        "ru": "Сбросить",
+        "en": "Reset",
+        "text": ""
+      },
+      "Reset: {0}": {
+        "ru": "Сбросить: {0}",
+        "en": "Reset: {0}",
+        "values": {
+          "{0}": "name of a setting"
+        },
+        "text": ""
+      },
       "Restart Now": {
         "ru": "Перезапустить сейчас",
         "en": "Restart Now",
@@ -1844,6 +1943,11 @@
         "en": "Searching…",
         "text": ""
       },
+      "Sections of the settings": {
+        "ru": "Разделы настроек",
+        "en": "Sections of the settings",
+        "text": ""
+      },
       "Select All": {
         "ru": "Выделить всё",
         "en": "Select All",
@@ -1909,6 +2013,11 @@
         "en": "Show or hide the terminal (⌃`)",
         "text": ""
       },
+      "Show the button bar": {
+        "ru": "Показывать панель кнопок",
+        "en": "Show the button bar",
+        "text": ""
+      },
       "Showing the first {0} of {1}": {
         "ru": "Показаны первые {0} из {1}",
         "en": "Showing the first {0} of {1}",
@@ -1926,6 +2035,12 @@
       "Size": {
         "ru": "Размер",
         "en": "Size",
+        "text": ""
+      },
+      "Size in the terminal": {
+        "ru": "Размер в терминале",
+        "en": "Size in the terminal",
+        "note": "size of the font",
         "text": ""
       },
       "Skip": {
@@ -2043,6 +2158,11 @@
       "Terminal": {
         "ru": "Терминал",
         "en": "Terminal",
+        "text": ""
+      },
+      "Terminal font": {
+        "ru": "Шрифт терминала",
+        "en": "Terminal font",
         "text": ""
       },
       "Test text": {

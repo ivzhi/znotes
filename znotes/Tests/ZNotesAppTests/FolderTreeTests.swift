@@ -354,9 +354,8 @@ final class FolderTreeTests: XCTestCase {
         tree.view.showCurrent.performClick(nil)
         waitUntil("f300") { selected == [root + "/f300"] }
         // Settings: at once, only valid numbers.
-        app.setTreePageSize(500)
-        XCTAssertEqual(app.settings.treePageSize, 100)
-        app.setTreePageSize(1)
+        app.setSetting("treePageSize", .number(10))
+        app.settingsStore.flush() // what waits would go over the new file
         XCTAssertEqual(tree.model.pageSize, 10)
         XCTAssertEqual(rows().count, 22)
         try Data(#"{"treePageSize": 500, "showHiddenFiles": true}"#.utf8).write(to: AppPaths.settingsFile)
@@ -399,7 +398,7 @@ final class FolderTreeTests: XCTestCase {
         try turn(.folders, key: 123, expecting: "d100")
 
         // A page that is on the screen as a whole does not move it.
-        app.setTreePageSize(10)
+        app.setSetting("treePageSize", .number(10))
         outline.scrollRowToVisible(pager(.files))
         outline.scrollRowToVisible(pager(.folders) + 1)
         let y = clip.bounds.minY
@@ -1000,15 +999,25 @@ final class FolderTreeTests: XCTestCase {
         app.showSettings(nil)
         let s = try XCTUnwrap(app.settingsWindow)
         defer { s.close() }
-        XCTAssertEqual(s.hiddenFilesBox.state, .off)
-        XCTAssertEqual(s.pageSizeField.stringValue, "100")
-        s.hiddenFilesBox.performClick(nil)
+        XCTAssertEqual(s.checkbox("showHiddenFiles").state, .off)
+        XCTAssertEqual(s.field("treePageSize").stringValue, "100")
+        s.checkbox("showHiddenFiles").performClick(nil)
         XCTAssertTrue(savedSettings.showHiddenFiles)
-        for (typed, used) in [("50", "50"), ("500", "100"), ("3", "10"), ("abc", "10"), ("", "10")] {
-            s.pageSizeField.stringValue = typed
-            s.pageSizeField.sendAction(s.pageSizeField.action, to: s.pageSizeField.target)
-            XCTAssertEqual(s.pageSizeField.stringValue, used, typed)
-            XCTAssertEqual(String(savedSettings.treePageSize), used, typed)
+        for (typed, used) in [("50", 50), ("500", 50), ("3", 50), ("10.5", 50), ("abc", 50), ("", 50), ("10", 10)] {
+            s.type(typed, into: "treePageSize")
+            XCTAssertEqual(s.field("treePageSize").stringValue, typed)
+            XCTAssertEqual(savedSettings.treePageSize, used, typed)
         }
+        // The menu over the tree and the window show the same.
+        showRoot()
+        choose(sort: .size)
+        choose(column: .modified)
+        XCTAssertEqual(s.popUp("treeSort").chosenSetting, "size")
+        let columns = s.row("treeColumns").controls as! [NSButton]
+        XCTAssertEqual(columns.map(\.state), [.off, .on, .off])
+        columns[0].performClick(nil)
+        XCTAssertTrue(s.popUp("treeSort").chooseSetting("created"))
+        XCTAssertEqual(savedSettings.treeColumns, [.created, .modified])
+        XCTAssertEqual(tree.model.sort, .created)
     }
 }

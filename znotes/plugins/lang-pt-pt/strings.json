@@ -122,6 +122,10 @@
         "ru": "Добавить в избранное",
         "text": "Adicionar aos favoritos"
       },
+      "After a restart of znotes.": {
+        "ru": "После перезапуска znotes.",
+        "text": "Depois de reiniciar o znotes."
+      },
       "After a restart znotes will be in another language: {0}.": {
         "ru": "После перезапуска язык znotes будет другим: {0}.",
         "text": "Depois de reiniciar, o znotes estará noutro idioma: {0}."
@@ -149,6 +153,10 @@
       "April": {
         "ru": "апреля",
         "text": "abril"
+      },
+      "Ask to save changes when quitting": {
+        "ru": "Спрашивать о сохранении при выходе",
+        "text": "Perguntar se quer guardar ao sair"
       },
       "August": {
         "ru": "августа",
@@ -462,6 +470,10 @@
         "ru": "Правка",
         "text": "Edição"
       },
+      "Empty: the same as in the editor.": {
+        "ru": "Пусто — как в редакторе.",
+        "text": "Vazio: igual ao do editor."
+      },
       "Enable Again": {
         "ru": "Включить снова",
         "text": "Ativar novamente"
@@ -602,6 +614,22 @@
         "ru": "Шрифт «{0}» не найден, используется системный.",
         "text": "O tipo de letra «{0}» não foi encontrado; é usado o do sistema."
       },
+      "Fonts": {
+        "ru": "Шрифты",
+        "text": "Tipos de letra"
+      },
+      "For new files and files you open.": {
+        "ru": "Для новых и открываемых файлов.",
+        "text": "Para ficheiros novos e os que abrir."
+      },
+      "For new tabs.": {
+        "ru": "Для новых вкладок.",
+        "text": "Para novos separadores."
+      },
+      "For new windows.": {
+        "ru": "Для новых окон.",
+        "text": "Para novas janelas."
+      },
       "Format JSON": {
         "ru": "Форматировать JSON",
         "text": "Formatar JSON"
@@ -613,6 +641,14 @@
       "From": {
         "ru": "Дата от",
         "text": "De"
+      },
+      "From the next use.": {
+        "ru": "При следующем вызове.",
+        "text": "A partir da próxima utilização."
+      },
+      "General": {
+        "ru": "Основные",
+        "text": "Geral"
       },
       "Go": {
         "ru": "Перейти",
@@ -906,6 +942,10 @@
         "ru": "Моноширинный шрифт",
         "text": "Tipo de letra monoespaçado"
       },
+      "Monospaced Font of the Editor": {
+        "ru": "Моноширинный шрифт редактора",
+        "text": "Monoespaçado do editor"
+      },
       "Monospaced font": {
         "ru": "Моноширинный шрифт",
         "text": "Tipo de letra monoespaçado"
@@ -1037,6 +1077,14 @@
       "Not in use: this language is built into znotes, a plugin does not replace it.": {
         "ru": "Не действует: этот язык встроен в znotes, плагин его не заменяет.",
         "text": "Não está em uso: este idioma já vem no znotes e nenhum plugin o substitui."
+      },
+      "Not saved. Enter a number from {0} to {1}.": {
+        "ru": "Не сохранено. Введите число от {0} до {1}.",
+        "text": "Não foi guardado. Introduza um número de {0} a {1}."
+      },
+      "Not saved. Enter a whole number from {0} to {1}.": {
+        "ru": "Не сохранено. Введите целое число от {0} до {1}.",
+        "text": "Não foi guardado. Introduza um número inteiro de {0} a {1}."
       },
       "Nothing was replaced.": {
         "ru": "Ничего не заменено.",
@@ -1174,6 +1222,10 @@
         "ru": "Плагины",
         "text": "Plugins"
       },
+      "Plugins and their settings are in a separate window.": {
+        "ru": "Плагины и их настройки — в отдельном окне.",
+        "text": "Os plugins e as suas definições estão noutra janela."
+      },
       "Position": {
         "ru": "Позиция",
         "text": "Posição"
@@ -1209,6 +1261,10 @@
       "Really is": {
         "ru": "На самом деле",
         "text": "Na verdade é"
+      },
+      "Recent files": {
+        "ru": "Недавних файлов",
+        "text": "Ficheiros recentes"
       },
       "Redo": {
         "ru": "Повторить",
@@ -1322,6 +1378,14 @@
         "ru": "Заменить…",
         "text": "Substituir…"
       },
+      "Reset": {
+        "ru": "Сбросить",
+        "text": "Repor"
+      },
+      "Reset: {0}": {
+        "ru": "Сбросить: {0}",
+        "text": "Repor: {0}"
+      },
       "Restart Now": {
         "ru": "Перезапустить сейчас",
         "text": "Reiniciar agora"
@@ -1398,6 +1462,10 @@
         "ru": "Поиск…",
         "text": "A procurar…"
       },
+      "Sections of the settings": {
+        "ru": "Разделы настроек",
+        "text": "Secções das definições"
+      },
       "Select All": {
         "ru": "Выделить всё",
         "text": "Selecionar tudo"
@@ -1446,6 +1514,10 @@
         "ru": "Показать или скрыть терминал (⌃`)",
         "text": "Mostrar ou ocultar o terminal (⌃`)"
       },
+      "Show the button bar": {
+        "ru": "Показывать панель кнопок",
+        "text": "Mostrar a barra de botões"
+      },
       "Showing the first {0} of {1}": {
         "ru": "Показаны первые {0} из {1}",
         "text": "São mostradas as primeiras {0} de {1}"
@@ -1457,6 +1529,10 @@
       "Size": {
         "ru": "Размер",
         "text": "Tamanho"
+      },
+      "Size in the terminal": {
+        "ru": "Размер в терминале",
+        "text": "Tamanho no terminal"
       },
       "Skip": {
         "ru": "Пропустить",
@@ -1541,6 +1617,10 @@
       "Terminal": {
         "ru": "Терминал",
         "text": "Terminal"
+      },
+      "Terminal font": {
+        "ru": "Шрифт терминала",
+        "text": "Tipo de letra do terminal"
       },
       "Test text": {
         "ru": "Тестовый текст",
