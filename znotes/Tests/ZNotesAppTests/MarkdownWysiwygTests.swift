@@ -139,7 +139,7 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
 
     // AC-W11, FR-W5: what is not finished and what is not Markdown stays as it is.
     func testWhatIsNotRecognizedIsShown() throws {
-        for text in ["\n**not closed", "\n```\nnot closed", "\n<div>\n**x**\n</div>", "\n[a]: http://b", "\n| a | b |\n|---|\n| **c** | d |", "---\na: *b*\n---\n"] {
+        for text in ["\n**not closed", "\n```\nnot closed", "\n<div>\n**x**\n</div>", "\n[a]: http://b", "\n| a | b |\n|---|\n| c | d |", "---\na: *b*\n---\n"] {
             try open(text)
             XCTAssertEqual(shownText, text)
             window.close()

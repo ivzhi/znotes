@@ -913,6 +913,14 @@
         },
         "text": ""
       },
+      "Header, column {0}": {
+        "ru": "Заголовок, колонка {0}",
+        "en": "Header, column {0}",
+        "values": {
+          "{0}": "number of the column"
+        },
+        "text": ""
+      },
       "Help": {
         "ru": "Справка",
         "en": "Help",
@@ -1885,6 +1893,15 @@
         "en": "Reveal in Finder",
         "text": ""
       },
+      "Row {0}, column {1}": {
+        "ru": "Строка {0}, колонка {1}",
+        "en": "Row {0}, column {1}",
+        "values": {
+          "{0}": "number of the row",
+          "{1}": "number of the column"
+        },
+        "text": ""
+      },
       "Same as System": {
         "ru": "Как в системе",
         "en": "Same as System",
@@ -2164,6 +2181,15 @@
         "en": "Tab {0}",
         "values": {
           "{0}": "number of the tab"
+        },
+        "text": ""
+      },
+      "Table, rows: {0}, columns: {1}": {
+        "ru": "Таблица, строк: {0}, колонок: {1}",
+        "en": "Table, rows: {0}, columns: {1}",
+        "values": {
+          "{0}": "how many rows",
+          "{1}": "how many columns"
         },
         "text": ""
       },

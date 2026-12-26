@@ -670,6 +670,10 @@
         "ru": "Группа {0}",
         "text": "Grupo {0}"
       },
+      "Header, column {0}": {
+        "ru": "Заголовок, колонка {0}",
+        "text": "Encabezado, columna {0}"
+      },
       "Help": {
         "ru": "Справка",
         "text": "Ayuda"
@@ -1418,6 +1422,10 @@
         "ru": "Показать в Finder",
         "text": "Mostrar en el Finder"
       },
+      "Row {0}, column {1}": {
+        "ru": "Строка {0}, колонка {1}",
+        "text": "Fila {0}, columna {1}"
+      },
       "Same as System": {
         "ru": "Как в системе",
         "text": "Igual que el sistema"
@@ -1617,6 +1625,10 @@
       "Tab {0}": {
         "ru": "Вкладка {0}",
         "text": "Pestaña {0}"
+      },
+      "Table, rows: {0}, columns: {1}": {
+        "ru": "Таблица, строк: {0}, колонок: {1}",
+        "text": "Tabla, filas: {0}, columnas: {1}"
       },
       "Tabs": {
         "ru": "Табуляция",

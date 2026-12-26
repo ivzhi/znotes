@@ -98,10 +98,13 @@ extension ZTextView {
             if cell.row > 0 { go(to: cell.index - cell.grid.columns, of: cell, under: caretRect(at: sel.location), fromAbove: false) } else { leaveUp(cell) }
         case #selector(moveDown(_:)) where !editor.hasLine(above: false):
             if cell.row + 1 < cell.grid.rows { go(to: cell.index + cell.grid.columns, of: cell, under: caretRect(at: NSMaxRange(sel)), fromAbove: true) } else { leaveDown(cell) }
+        // To the ends of the document and by screens: out of the table.
+        case #selector(moveToBeginningOfDocument(_:)), #selector(moveToEndOfDocument(_:)),
+             #selector(moveToBeginningOfDocumentAndModifySelection(_:)), #selector(moveToEndOfDocumentAndModifySelection(_:)):
+            return false
         default:
             let name = NSStringFromSelector(selector)
-            // To the ends of the document and by screens: out of the table.
-            if name.hasPrefix("scroll") || name.hasPrefix("page") || name.contains("OfDocument") { return false }
+            if name.hasPrefix("scroll") || name.hasPrefix("page") { return false }
             editor.perform(selector)
         }
         return true

@@ -162,7 +162,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
         tv.addCaret(at: 5)
         settle()
         try ready()
-        XCTAssertTrue(state().hasSuffix("-link -image"), "two cursors: \(state())")
+        XCTAssertTrue(state().hasSuffix("-link -image -table"), "two cursors: \(state())")
         select(range("c\n").location)
         run("quote")
         try ready()
