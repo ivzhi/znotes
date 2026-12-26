@@ -34,10 +34,14 @@ texts! {
     SOURCE: "Исходник", "Source";
     // note: view mode: the text and its preview side by side
     SPLIT: "Сплит", "Split";
+    // note: view mode: the text of the document is formatted while it is edited; a common abbreviation, usually not translated
+    WYSIWYG: "WYSIWYG", "WYSIWYG";
     NEXT_MODE: "Следующий режим", "Next Mode";
     REFRESH_PREVIEW: "Обновить рендер", "Refresh Preview";
     STOP_PREVIEW: "Остановить обновление рендера", "Stop Updating Preview";
     LOAD_IMAGES: "Загрузить картинки", "Load Images";
+    OPEN_LINK: "Открыть ссылку", "Open Link";
+    NO_LINK: "Курсор стоит не на ссылке", "The cursor is not on a link";
     GO_TO_PREVIEW: "Перейти в рендер", "Go to Preview";
     PREVIEW: "Рендер Markdown", "Markdown Preview";
     REFRESH: "Обновить", "Refresh";
@@ -48,7 +52,7 @@ texts! {
     NO_FILE: "Файл не найден: {}", "File not found: {}";
     NO_HEADING: "Раздел не найден: {}", "Section not found: {}";
     CHECK: "Отметить пункт", "Toggle Done";
-    BIG_SHORT: "Большой документ: рендер обновляется по кнопке", "Large document: the preview is updated by hand";
+    BIG_SHORT: "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке", "Over 2 million characters: no WYSIWYG, the preview is updated by hand";
     BIG: "Документ больше 2 млн символов: рендер обновляется по кнопке.", "Over 2 million characters: the preview is updated by hand.";
     PARTIAL: "Показана часть документа.", "Part of the document is shown.";
     WORKING: "Рендер обновляется…", "Updating the preview…";
@@ -63,7 +67,7 @@ mod tests {
     fn both_languages() {
         let cyrillic = |s: &str| s.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap()));
         for t in super::ALL {
-            assert!(cyrillic(t.ru), "{}", t.ru);
+            assert!(cyrillic(t.ru) || t.ru == "WYSIWYG", "{}", t.ru);
             assert!(!t.en.is_empty() && !cyrillic(t.en), "{}", t.en);
             assert_eq!(t.ru.matches("{}").count(), t.en.matches("{}").count(), "{}", t.en);
         }

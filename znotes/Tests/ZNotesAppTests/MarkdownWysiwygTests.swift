@@ -1,0 +1,333 @@
+import AppKit
+import XCTest
+import ZNotesPluginABI
+@testable import ZNotesApp
+@testable import ZNotesCore
+@testable import ZNotesPlugins
+
+/// The WYSIWYG mode of the built-in Markdown plugin (plugins/markdown/build.sh) in a real editor: what is hidden, shown and
+/// drawn. Numbers in comments are the criteria of the plan; files, menus and the network are in `MarkdownWysiwygE2ETests`.
+final class MarkdownWysiwygTests: DecorationTestCase {
+    nonisolated(unsafe) private static var keepAlive: [Any] = []
+    private let id = "dev.znotes.markdown"
+    private var support: URL!
+    private var app: AppController!
+    private let ui = PluginTestUI()
+    private var runtime: PluginRuntime { app.plugins!.runtime }
+
+    override func setUpWithError() throws {
+        let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let dist = package.appendingPathComponent("plugins/markdown/dist")
+        guard FileManager.default.fileExists(atPath: dist.appendingPathComponent("\(id)/plugin.json").path) else {
+            if ProcessInfo.processInfo.environment["ZNOTES_RUST_REQUIRED"] == "1" { XCTFail("the Markdown plugin is not built") }
+            throw XCTSkip("the Markdown plugin is not built (plugins/markdown/build.sh)")
+        }
+        _ = NSApplication.shared
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-wysiwyg-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
+        setenv("ZNOTES_BUILTIN_PLUGINS_DIR", dist.path, 1)
+        setenv("ZNOTES_TEST_SCRIPT", "none", 1) // the commands `test-…` of the plugin
+        AppSettings().save()
+        app = AppController()
+        Self.keepAlive.append(app!)
+        app.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
+        if runtime.instances[id] == nil { try runtime.enable(id) }
+    }
+
+    override func tearDown() {
+        for name in ["ZNOTES_SUPPORT_DIR", "ZNOTES_BUILTIN_PLUGINS_DIR", "ZNOTES_TEST_SCRIPT"] { unsetenv(name) }
+        if let app {
+            for i in runtime.instances.keys { runtime.disable(i) }
+            for w in app.windowControllers { w.window?.close() }
+        }
+        super.tearDown()
+        Document.onPluginTextChange = nil
+        Document.widgetHost = nil
+        Document.saver = nil
+        if let support { try? FileManager.default.removeItem(at: support) }
+    }
+
+    /// Opens the text in the WYSIWYG mode.
+    private func open(_ text: String, caret: Int = 0, size: NSSize = NSSize(width: 600, height: 400)) throws {
+        make(text, caret: caret, size: size)
+        doc.fileURL = support.appendingPathComponent("a.md")
+        ui.docs = [doc]
+        runtime.ui = ui
+        runtime.documentOpened(doc)
+        runtime.activeDocumentChanged(doc)
+        run("mode-wysiwyg")
+        try until { $0["formatted"] as? Bool == true }
+    }
+
+    private func run(_ command: String) {
+        XCTAssertEqual(runtime.runCommand(pluginID: id, commandID: command, doc: doc), ZnStatus(ZN_OK), command)
+        settle()
+    }
+
+    private func state() throws -> [String: Any] {
+        let file = support.appendingPathComponent("state.json")
+        run("test-state:" + file.path)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    }
+
+    private func until(file: StaticString = #filePath, line: UInt = #line, _ isReady: ([String: Any]) -> Bool) throws {
+        let deadline = Date().addingTimeInterval(8)
+        var last = try state()
+        while !isReady(last), Date() < deadline { last = try state() }
+        XCTAssertTrue(isReady(last), "\(last)", file: file, line: line)
+    }
+
+    private func isBold(_ location: Int) -> Bool {
+        attribute(.font, at: location, as: NSFont.self)?.fontDescriptor.symbolicTraits.contains(.bold) == true
+    }
+
+    private func press(_ s: String) {
+        grouped { tv.insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        window.displayIfNeeded()
+    }
+
+    // MARK: What is shown
+
+    // AC-W1: marks are hidden but on the line of the cursor, where the look stays.
+    func testMarksAreShownInTheLineOfTheCaret() throws {
+        try open("# A\n\n**b** c")
+        XCTAssertEqual(shownText, "# A\n\nb c")
+        XCTAssertTrue(isBold(range("b").location))
+        let heading = try XCTUnwrap(attribute(.font, at: 2, as: NSFont.self)), text = try XCTUnwrap(attribute(.font, at: range("c").location, as: NSFont.self))
+        XCTAssertGreaterThan(heading.pointSize, text.pointSize)
+        select(range("c").location)
+        XCTAssertEqual(shownText, "A\n\n**b** c")
+        XCTAssertTrue(isBold(range("b").location), "the look stays")
+        XCTAssertEqual(tv.string, "# A\n\n**b** c")
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertFalse(doc.undoManager.canUndo)
+        run("mode-source")
+        XCTAssertEqual(shownText, tv.string)
+        XCTAssertFalse(isBold(range("b").location))
+    }
+
+    // FR-W4, FR-W6: every construction has its look; the code is monospaced also in a proportional font.
+    func testLooks() throws {
+        try open("\n~~s~~ *i* `c` [l](u)\n\n> q\n\n```\nk\n```\n\n- [x] d\n\n---\n\n###### h6\n\n##### h5\n")
+        XCTAssertEqual(shownText, "\ns i c l\n\nq\n\n\nk\n\n\n- ▢ d\n\n▢\n\nh6\n\nh5\n")
+        XCTAssertEqual(attribute(.strikethroughStyle, at: range("s").location, as: Int.self), NSUnderlineStyle.single.rawValue)
+        let italic = range("*i*").location + 1
+        XCTAssertTrue(attribute(.font, at: italic, as: NSFont.self)?.fontDescriptor.symbolicTraits.contains(.italic) == true || attribute(.obliqueness, at: italic, as: Double.self) != nil)
+        XCTAssertEqual(attribute(.foregroundColor, at: range("[l]").location + 1, as: NSColor.self), .linkColor)
+        for code in [range("`c`").location + 1, range("k").location] {
+            XCTAssertEqual(attribute(.font, at: code, as: NSFont.self)?.isFixedPitch, true)
+        }
+        XCTAssertEqual(paragraph(at: range("q").location)?.look?.blocks.count, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(attribute(.font, at: range("h5").location, as: NSFont.self)).pointSize,
+                             try XCTUnwrap(attribute(.font, at: range("h6").location, as: NSFont.self)).pointSize)
+    }
+
+    // 6, FR-W2: a block of code as a whole, every line of a block selection and of several cursors, the ends of a selection
+    // (the current match of a search is one).
+    func testWhatTheCaretReveals() throws {
+        try open("*a*\n*b*\n*c*\n\n```\none\ntwo\n```\n*d*")
+        func hidden() -> Bool { isHidden(range("```").location) && isHidden(range("```", 1).location) }
+        XCTAssertTrue(hidden())
+        for line in ["```", "one", "two"] {
+            select(range(line).location + 1)
+            XCTAssertFalse(isHidden(range("```").location) || isHidden(range("```", 1).location), line)
+            XCTAssertTrue(isHidden(0))
+        }
+        select(range("*d*").location)
+        XCTAssertTrue(hidden())
+
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 1, headLine: 2, headColumn: 1))
+        settle()
+        XCTAssertTrue(shownText.hasPrefix("*a*\n*b*\n*c*\n"), shownText)
+        select(range("*d*").location)
+        XCTAssertTrue(shownText.hasPrefix("a\nb\nc\n"), shownText)
+        select(1)
+        tv.addCaret(at: 9)
+        settle()
+        XCTAssertTrue(shownText.hasPrefix("*a*\nb\n*c*\n"), shownText)
+        select(1, 9) // from the first line to the third
+        XCTAssertTrue(shownText.hasPrefix("*a*\nb\n*c*\n"), shownText)
+    }
+
+    // 7, FR-W1: without the keyboard the last line of the cursor stays as it is.
+    func testLineStaysRevealedWithoutTheKeyboard() throws {
+        try open("*a*\n\n*b*", caret: 1)
+        let search = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20)), terminal = NSTextView(frame: NSRect(x: 0, y: 30, width: 100, height: 20))
+        for other in [search, terminal] as [NSView] {
+            tv.addSubview(other)
+            XCTAssertTrue(window.makeFirstResponder(other))
+            settle()
+            XCTAssertFalse(window.firstResponder === tv)
+            XCTAssertEqual(shownText, "*a*\n\nb")
+            window.makeFirstResponder(tv)
+            other.removeFromSuperview()
+        }
+        settle()
+        XCTAssertEqual(shownText, "*a*\n\nb")
+    }
+
+    // 9: a bold word stays bold in every frame while it is typed in, also when the parser is slow.
+    func testBoldTextDoesNotBlink() throws {
+        for slow in [false, true] {
+            try open("one\n\nsome **bold** text", caret: 14)
+            if slow { run("test-slow:200") }
+            var plain = 0, frames = 0
+            tv.onLayout = { [unowned self] in
+                frames += 1
+                if !isBold(12) || !isBold(14) { plain += 1 }
+            }
+            for letter in ["x", "y", " ", "z"] { press(letter) }
+            for _ in 0..<2 {
+                grouped { tv.deleteBackward(nil) }
+                window.displayIfNeeded()
+            }
+            XCTAssertGreaterThanOrEqual(frames, 6)
+            XCTAssertEqual(plain, 0, "slow: \(slow)")
+            tv.onLayout = nil
+            try until { $0["formatted"] as? Bool == true }
+            let parsed = try XCTUnwrap(state()["parsed"] as? [Int])
+            XCTAssertGreaterThan(slow ? parsed[1] : parsed[0], 0, "\(parsed)")
+            XCTAssertEqual(tv.string, "one\n\nsome **boxyld** text")
+            select(0)
+            XCTAssertEqual(shownText, "one\n\nsome boxyld text")
+            run("test-slow:0")
+        }
+    }
+
+    // 10, NFR-7: a very long line is plain, its neighbors are not.
+    func testVeryLongLine() throws {
+        let long = "**b** " + String(repeating: "x", count: 10_001)
+        try open("\n**a**\n\n\(long)\n\n**c**")
+        XCTAssertNil(paragraph(at: range("**b**").location)?.look)
+        XCTAssertFalse(isHidden(range("**b**").location))
+        XCTAssertTrue(isHidden(range("**a**").location))
+        XCTAssertTrue(isHidden(range("**c**").location))
+        XCTAssertFalse(isBold(range("**b**").location + 2))
+        XCTAssertTrue(isBold(range("**c**").location + 2))
+    }
+
+    // AC-W11, FR-W5: what is not finished and what is not Markdown stays as it is.
+    func testWhatIsNotRecognizedIsShown() throws {
+        for text in ["\n**not closed", "\n```\nnot closed", "\n<div>\n**x**\n</div>", "\n[a]: http://b", "\n| a |\n|---|\n| **b** |", "---\na: *b*\n---\n"] {
+            try open(text)
+            XCTAssertEqual(shownText, text)
+            window.close()
+        }
+        try open("\n**not closed")
+        select(range("closed").location + 6)
+        type("**")
+        select(0)
+        XCTAssertEqual(shownText, "\nnot closed", "it is finished now")
+    }
+
+    // FR-W7, FR-W21, AC-W10: a block over a hidden mark works with the columns of the source.
+    func testBlockSelectionTypesByTheSource() throws {
+        let text = "abcdef\na**b**\nabcdef\n\nend"
+        try open(text, caret: (text as NSString).length)
+        tv.setBlock(BlockSelection(anchorLine: 0, anchorColumn: 2, headLine: 2, headColumn: 4))
+        settle()
+        type("x")
+        XCTAssertEqual(tv.string, "abxef\na*x**\nabxef\n\nend")
+    }
+
+    // MARK: Images
+
+    private func picture(_ name: String, _ width: Int, _ height: Int) throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 3,
+                                                 hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: support.appendingPathComponent(name))
+    }
+
+    private func images() -> [NSView] { tv.subviews.filter { !$0.isHidden && $0.className.contains("ZNMarkdownImage") } }
+
+    // 17, FR-W9: not wider than the text, not higher than its visible part, not larger than itself, also in another window.
+    func testSizeOfImages() throws {
+        try picture("small.png", 40, 30)
+        try picture("wide.png", 1000, 100)
+        try picture("high.png", 100, 2000)
+        try open("\n![s](small.png)\n\n![w](wide.png)\n\n![h](high.png)\n", size: NSSize(width: 600, height: 700))
+        try until { ($0["images"] as? [String: String])?.values.filter { $0.hasPrefix("image") }.count == 3 }
+        func check(line: UInt = #line) throws {
+            settle()
+            let clip = editor.scrollView.contentView
+            let width = tv.visibleWidth - 2 * tv.textContainerInset.width - 2 * (tv.textContainer?.lineFragmentPadding ?? 0)
+            let height = clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom
+            let images = try XCTUnwrap(state()["images"] as? [String: String])
+            func size(_ name: String) throws -> NSSize {
+                let numbers = try XCTUnwrap(images[name]).components(separatedBy: "(").last?.dropLast().components(separatedBy: ", ").compactMap(Double.init) ?? []
+                return NSSize(width: numbers[0], height: numbers[1])
+            }
+            XCTAssertEqual(try size("small.png"), NSSize(width: 40, height: 30), line: line)
+            XCTAssertEqual(try size("wide.png").width, min(1000, width), accuracy: 1.5, line: line)
+            XCTAssertEqual(try size("wide.png").height, min(1000, width) / 10, accuracy: 1.5, line: line)
+            XCTAssertEqual(try size("high.png").height, height, accuracy: 1.5, line: line)
+            for i in self.images() { XCTAssertLessThanOrEqual(i.frame.width, width + 1, line: line) }
+        }
+        tv.scrollToEndOfDocument(nil)
+        try check()
+        window.setContentSize(NSSize(width: 400, height: 500))
+        runtime.scrolled(doc) // the window controller tells it about every change of the size
+        settle()
+        // TextKit lays an image out when it comes to the screen.
+        tv.scrollToBeginningOfDocument(nil)
+        try until { ($0["images"] as? [String: String])?["wide.png"]?.contains("(3") == true }
+        tv.scrollToEndOfDocument(nil)
+        try check()
+    }
+
+    // 8 of the plan: an image keeps its view while the text above it changes, and gets another one with another address.
+    func testImageKeepsItsView() throws {
+        try picture("a.png", 40, 30)
+        try picture("b.png", 50, 30)
+        try open("x\n\n![a](a.png)\n\nend")
+        try until { ($0["images"] as? [String: String])?["a.png"]?.hasPrefix("image (40") == true }
+        let view = try XCTUnwrap(images().first)
+        type("yy\n")
+        XCTAssertTrue(images().first === view)
+        try until { ($0["images"] as? [String: String])?["a.png"]?.hasPrefix("image (40") == true }
+        select(range("a.png").location)
+        XCTAssertTrue(images().isEmpty, "the source")
+        select(0)
+        XCTAssertTrue(images().first === view)
+        select(range("a.png").location, 1)
+        type("b")
+        select(0)
+        try until { ($0["images"] as? [String: String])?["b.png"]?.hasPrefix("image (50") == true }
+        XCTAssertFalse(images().first === view)
+    }
+
+    /// A click on an image is one on its text: the source is shown.
+    func testClickOnAnImageShowsItsSource() throws {
+        try picture("a.png", 80, 60)
+        try open("x\n\n![a](a.png)\n\nend")
+        try until { ($0["images"] as? [String: String])?["a.png"]?.hasPrefix("image (80") == true }
+        let image = try XCTUnwrap(images().first)
+        XCTAssertNil(image.hitTest(image.superview!.convert(NSPoint(x: image.frame.midX, y: image.frame.midY), to: image.superview)))
+        drag([NSPoint(x: image.frame.midX, y: image.frame.midY)])
+        XCTAssertEqual(shownText, "x\n\n![a](a.png)\n\nend")
+    }
+
+    // MARK: Editing
+
+    // 14, FR-W10: one character, the selection and the scroll position stay, one step of Undo.
+    func testClickOnACheckBox() throws {
+        let items = (0..<60).map { "- [\($0 % 2 == 0 ? " " : "x")] item \($0)" }.joined(separator: "\n")
+        try open(items + "\n\nend", caret: 0)
+        select((items as NSString).length + 4)
+        tv.scrollRangeToVisible(range("item 45"))
+        settle()
+        let place = tv.visibleRect.minY, box = range("item 45").location - 4
+        XCTAssertEqual(paragraph(at: box)?.look?.widgets.count, 1)
+        drag([point(box, dx: 5)])
+        XCTAssertEqual((tv.string as NSString).substring(with: NSRange(location: box, length: 3)), "[ ]")
+        XCTAssertEqual((tv.string as NSString).replacingCharacters(in: NSRange(location: box, length: 3), with: "[x]"), items + "\n\nend")
+        XCTAssertEqual(tv.selectedRange().location, (items as NSString).length + 4)
+        XCTAssertEqual(tv.visibleRect.minY, place)
+        drag([point(box, dx: 5)])
+        XCTAssertEqual(tv.string, items + "\n\nend", "and back")
+        doc.undoManager.undo()
+        settle()
+        XCTAssertEqual((tv.string as NSString).substring(with: NSRange(location: box, length: 3)), "[ ]")
+    }
+}

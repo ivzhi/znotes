@@ -3363,11 +3363,6 @@
         "en": "Go to Preview",
         "text": ""
       },
-      "Large document: the preview is updated by hand": {
-        "ru": "Большой документ: рендер обновляется по кнопке",
-        "en": "Large document: the preview is updated by hand",
-        "text": ""
-      },
       "Load": {
         "ru": "Загрузить",
         "en": "Load",
@@ -3386,6 +3381,16 @@
       "Next Mode": {
         "ru": "Следующий режим",
         "en": "Next Mode",
+        "text": ""
+      },
+      "Open Link": {
+        "ru": "Открыть ссылку",
+        "en": "Open Link",
+        "text": ""
+      },
+      "Over 2 million characters: no WYSIWYG, the preview is updated by hand": {
+        "ru": "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке",
+        "en": "Over 2 million characters: no WYSIWYG, the preview is updated by hand",
         "text": ""
       },
       "Over 2 million characters: the preview is updated by hand.": {
@@ -3458,6 +3463,11 @@
         "en": "Synchronized scrolling",
         "text": ""
       },
+      "The cursor is not on a link": {
+        "ru": "Курсор стоит не на ссылке",
+        "en": "The cursor is not on a link",
+        "text": ""
+      },
       "The document could not be rendered.": {
         "ru": "Не удалось показать документ.",
         "en": "The document could not be rendered.",
@@ -3473,9 +3483,9 @@
         "en": "The preview quit unexpectedly.",
         "text": ""
       },
-      "The rendered document next to its source: CommonMark and GFM.": {
-        "ru": "Готовый вид документа рядом с исходником: CommonMark и GFM.",
-        "en": "The rendered document next to its source: CommonMark and GFM.",
+      "The rendered document next to its source, and editing in a formatted view: CommonMark and GFM.": {
+        "ru": "Готовый вид документа рядом с исходником и правка в оформленном виде: CommonMark и GFM.",
+        "en": "The rendered document next to its source, and editing in a formatted view: CommonMark and GFM.",
         "text": ""
       },
       "Toggle Done": {
@@ -3486,6 +3496,12 @@
       "Updating the preview…": {
         "ru": "Рендер обновляется…",
         "en": "Updating the preview…",
+        "text": ""
+      },
+      "WYSIWYG": {
+        "ru": "WYSIWYG",
+        "en": "WYSIWYG",
+        "note": "view mode: the text of the document is formatted while it is edited; a common abbreviation, usually not translated",
         "text": ""
       }
     }

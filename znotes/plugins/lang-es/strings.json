@@ -2464,10 +2464,6 @@
         "ru": "Перейти в рендер",
         "text": "Ir a la vista previa"
       },
-      "Large document: the preview is updated by hand": {
-        "ru": "Большой документ: рендер обновляется по кнопке",
-        "text": "Documento grande: la vista previa se actualiza a mano"
-      },
       "Load": {
         "ru": "Загрузить",
         "text": "Cargar"
@@ -2483,6 +2479,14 @@
       "Next Mode": {
         "ru": "Следующий режим",
         "text": "Modo siguiente"
+      },
+      "Open Link": {
+        "ru": "Открыть ссылку",
+        "text": "Abrir enlace"
+      },
+      "Over 2 million characters: no WYSIWYG, the preview is updated by hand": {
+        "ru": "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке",
+        "text": "Más de 2 millones de caracteres: sin WYSIWYG, la vista previa se actualiza a mano"
       },
       "Over 2 million characters: the preview is updated by hand.": {
         "ru": "Документ больше 2 млн символов: рендер обновляется по кнопке.",
@@ -2536,6 +2540,10 @@
         "ru": "Синхронная прокрутка",
         "text": "Desplazamiento sincronizado"
       },
+      "The cursor is not on a link": {
+        "ru": "Курсор стоит не на ссылке",
+        "text": "El cursor no está en un enlace"
+      },
       "The document could not be rendered.": {
         "ru": "Не удалось показать документ.",
         "text": "No se ha podido mostrar el documento."
@@ -2548,9 +2556,9 @@
         "ru": "Рендер неожиданно завершился.",
         "text": "La vista previa se ha cerrado inesperadamente."
       },
-      "The rendered document next to its source: CommonMark and GFM.": {
-        "ru": "Готовый вид документа рядом с исходником: CommonMark и GFM.",
-        "text": "El documento con formato junto a su código: CommonMark y GFM."
+      "The rendered document next to its source, and editing in a formatted view: CommonMark and GFM.": {
+        "ru": "Готовый вид документа рядом с исходником и правка в оформленном виде: CommonMark и GFM.",
+        "text": "El documento con formato junto a su código, y edición en una vista con formato: CommonMark y GFM."
       },
       "Toggle Done": {
         "ru": "Отметить пункт",
@@ -2559,6 +2567,10 @@
       "Updating the preview…": {
         "ru": "Рендер обновляется…",
         "text": "Actualizando la vista previa…"
+      },
+      "WYSIWYG": {
+        "ru": "WYSIWYG",
+        "text": "WYSIWYG"
       }
     }
   }

@@ -2,28 +2,35 @@
 
 use std::path::{Path, PathBuf};
 
-/// Longer documents (UTF-16 units) open as source, and their preview is updated only by hand.
+/// Longer documents (UTF-16 units) open as source, their preview is updated only by hand, and there is no WYSIWYG.
 pub const BIG: u32 = 2_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Source = 0,
     Split = 1,
-    // 2 is reserved for WYSIWYG.
+    /// The text itself, formatted.
+    Wysiwyg = 2,
 }
 
 impl Mode {
-    const ALL: [Mode; 2] = [Mode::Source, Mode::Split];
+    const ALL: [Mode; 3] = [Mode::Source, Mode::Split, Mode::Wysiwyg];
 
-    pub fn next(self) -> Mode {
-        let i = Mode::ALL.iter().position(|m| *m == self).unwrap_or(0);
-        Mode::ALL[(i + 1) % Mode::ALL.len()]
+    /// Whether a document can be shown in this mode.
+    pub fn allows(self, big: bool) -> bool {
+        !(big && self == Mode::Wysiwyg)
     }
 
-    fn name(self) -> &'static str {
+    pub fn next(self, big: bool) -> Mode {
+        let mut after = Mode::ALL.into_iter().cycle().skip_while(|m| *m != self).skip(1);
+        after.find(|m| m.allows(big)).unwrap_or(Mode::Source)
+    }
+
+    pub fn name(self) -> &'static str {
         match self {
             Mode::Source => "source",
             Mode::Split => "split",
+            Mode::Wysiwyg => "wysiwyg",
         }
     }
 }
@@ -59,7 +66,8 @@ pub fn opening_mode(o: Opening) -> Mode {
         return Mode::Source; // "Save As": the view must not change in the middle of the work
     }
     match o.saved {
-        Some(m) => m,
+        Some(m) if m.allows(o.big) => m,
+        Some(_) => Mode::Source,
         None if o.big => Mode::Source,
         None => o.last_chosen,
     }
@@ -96,20 +104,22 @@ impl LastChosen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use Mode::{Source, Split};
+    use Mode::{Source, Split, Wysiwyg};
 
     #[test]
     fn opening() {
         // was_active, *.md, saved, big → mode when the last chosen one is Split
         let table = [
-            (false, true, None, false, Split),          // a file is opened
-            (false, true, Some(Source), false, Source), // restored
-            (false, true, Some(Split), true, Split),    // restored, big: the preview waits for the button
-            (false, true, None, true, Source),          // a big file is opened
-            (true, true, None, false, Source),          // saved as .md
-            (true, true, Some(Split), false, Source),   // .md → .txt → .md
-            (true, false, None, false, Split),          // turned on by hand
-            (true, false, Some(Source), false, Source), // turned on by hand again
+            (false, true, None, false, Split),            // a file is opened
+            (false, true, Some(Source), false, Source),   // restored
+            (false, true, Some(Split), true, Split),      // restored, big: the preview waits for the button
+            (false, true, Some(Wysiwyg), false, Wysiwyg), // restored
+            (false, true, Some(Wysiwyg), true, Source),   // restored, but it has grown
+            (false, true, None, true, Source),            // a big file is opened
+            (true, true, None, false, Source),            // saved as .md
+            (true, true, Some(Split), false, Source),     // .md → .txt → .md
+            (true, false, None, false, Split),            // turned on by hand
+            (true, false, Some(Source), false, Source),   // turned on by hand again
             (true, false, None, true, Source),
         ];
         for (was_active, markdown_name, saved, big, want) in table {
@@ -125,10 +135,11 @@ mod tests {
         for m in Mode::ALL {
             assert_eq!(decode(&encode(m)), Some(m));
         }
-        for unknown in [&[][..], &[1], &[1, 2], &[2, 1]] {
+        for unknown in [&[][..], &[1], &[1, 3], &[2, 1]] {
             assert_eq!(decode(unknown), None);
         }
-        assert_eq!((Source.next(), Split.next()), (Split, Source));
+        assert_eq!(Mode::ALL.map(|m| m.next(false)), [Split, Wysiwyg, Source]);
+        assert_eq!(Mode::ALL.map(|m| m.next(true)), [Split, Source, Source], "no WYSIWYG for a big document");
     }
 
     #[test]
@@ -148,7 +159,9 @@ mod tests {
         assert_eq!(LastChosen::load(Some(dir.clone())).mode, Source);
         LastChosen::load(Some(dir.clone())).set(Split).unwrap();
         assert_eq!(LastChosen::load(Some(dir.clone())).mode, Split);
-        std::fs::write(dir.join("last-mode"), "wysiwyg").unwrap();
+        LastChosen::load(Some(dir.clone())).set(Wysiwyg).unwrap();
+        assert_eq!(LastChosen::load(Some(dir.clone())).mode, Wysiwyg);
+        std::fs::write(dir.join("last-mode"), "of a later version").unwrap();
         assert_eq!(LastChosen::load(Some(dir.clone())).mode, Source);
         std::fs::remove_dir_all(dir).unwrap();
         LastChosen::load(None).set(Split).unwrap();

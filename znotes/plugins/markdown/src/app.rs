@@ -1,5 +1,6 @@
 //! The plugin: tabs, their modes, events of the host.
 
+use crate::image_load::{Decoder, Downloads};
 use crate::images::{Image, Reader};
 use crate::modes::{self, Mode, Opening};
 use crate::read;
@@ -7,13 +8,16 @@ use crate::strings;
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
 use crate::tab::{quote, Fail, Reading, Tab, Waiting, WATCH};
 use crate::view::{self, Msg, View};
-use crate::worker::{Out, Worker};
+use crate::worker::{Goal, Out, Worker};
+use crate::wysiwyg::Look;
 use crate::{links, parse, testing};
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -34,7 +38,7 @@ thread_local! {
 }
 
 /// Runs `f` in the main queue, on the instance it was made for.
-fn later(host: Host, f: impl FnOnce(&mut App) + Send + 'static) -> bool {
+pub fn later(host: Host, f: impl FnOnce(&mut App) + Send + 'static) -> bool {
     host.post_to_main(move |h| {
         let app = APPS.with_borrow(|a| a.get(&h.raw().1).and_then(Weak::upgrade));
         if let Some(app) = app {
@@ -61,6 +65,14 @@ impl Plugin for Markdown {
         self.0.borrow_mut().command(id, doc)
     }
 
+    fn create_widget_view(&mut self, _host: Host, doc: Doc, id: u64) -> Option<WidgetView> {
+        self.0.borrow_mut().make_view(doc, id)
+    }
+
+    fn will_release_widget_view(&mut self, _host: Host, view: NonNull<c_void>) {
+        self.0.borrow_mut().drop_view(view.as_ptr());
+    }
+
     fn deinit(&mut self, host: Host) {
         APPS.with_borrow_mut(|a| a.remove(&host.raw().1));
     }
@@ -79,9 +91,13 @@ pub struct App {
     pub tabs: HashMap<u64, Tab>,
     pub worker: Worker,
     images: Reader,
+    /// Images of the formatted text.
+    pub files: Reader,
+    pub downloads: Downloads,
+    pub decoder: Decoder,
     /// A file that is being opened by a link, and the heading to show in it.
     pub goal: Option<(PathBuf, String)>,
-    ids: u64,
+    pub ids: u64,
     /// Tests: what would have been opened in other programs, and how many times a text was read.
     pub opened: Vec<String>,
     pub reads: u32,
@@ -97,10 +113,12 @@ impl App {
         for (id, title, shortcut) in [
             ("mode-source", &strings::SOURCE, None),
             ("mode-split", &strings::SPLIT, None),
+            ("mode-wysiwyg", &strings::WYSIWYG, None),
             ("mode-next", &strings::NEXT_MODE, Some("shift+cmd+m")),
             ("refresh", &strings::REFRESH_PREVIEW, None),
             ("stop", &strings::STOP_PREVIEW, None),
             ("load-images", &strings::LOAD_IMAGES, None),
+            ("open-link", &strings::OPEN_LINK, None),
             ("focus-render", &strings::GO_TO_PREVIEW, None),
         ] {
             host.register_command(&Command { shortcut, ..Command::titled(id, &title.get(host)) })?;
@@ -116,6 +134,11 @@ impl App {
             tabs: HashMap::new(),
             worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
             images: Reader::new(Arc::new(move |key, task, image| later(host, move |a| a.image_read(key, task, image)))),
+            files: Reader::new(Arc::new(move |key, task, image| {
+                later(host, move |a| a.image_came(key, task, image.map(|i| i.1)))
+            })),
+            downloads: Downloads::new(Arc::new(move |id, data| later(host, move |a| a.downloaded(id, data)))),
+            decoder: Decoder::new(Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p)))),
             goal: None,
             ids: 0,
             opened: Vec::new(),
@@ -135,29 +158,37 @@ impl App {
             Event::DocAttached(doc) => self.attach(doc)?,
             Event::DocDetached(doc) => {
                 self.worker.forget(doc.handle());
+                self.forget_images(doc.handle());
                 self.tabs.remove(&doc.handle());
             }
             Event::ActiveDocChanged(doc) => {
                 if let Some(doc) = doc {
-                    self.seen.insert(doc.handle());
-                    if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
-                        self.decide(doc, false)?;
-                    }
-                    self.measure(doc.handle());
+                    self.shown(doc)?;
                     self.set_toolbar(doc.handle())?;
                 }
                 self.look_at_screen();
                 self.reach_goal();
             }
             // "Save As" may have moved the document to another folder.
-            Event::DidSave(doc) => self.set_up_page(doc.handle(), false),
+            Event::DidSave(doc) => {
+                self.set_up_page(doc.handle(), false);
+                self.folder_changed(doc.handle());
+            }
             Event::TextChanged { doc, rev, range, text } => {
                 if let Some(tab) = self.tabs.get_mut(&doc.handle()) {
                     tab.edited(rev, range, utf16_len(text));
                 }
                 self.text_changed(doc)?;
             }
-            Event::Scroll(doc) => self.source_moved(doc.handle()),
+            Event::Scroll(doc) => {
+                // The active tab of another window: `ActiveDocChanged` comes for one window only.
+                if !self.seen.contains(&doc.handle()) {
+                    self.shown(doc)?;
+                }
+                self.source_moved(doc.handle());
+                self.fit_images(doc.handle());
+            }
+            Event::Widget { doc, id, .. } => self.widget_used(doc, id),
             Event::SelectionChanged(doc) => self.selected(doc)?,
             Event::PanelVisibility { doc, panel, visible } => {
                 let taken = !visible
@@ -206,7 +237,11 @@ impl App {
         match id {
             "mode-source" => self.choose(key, Mode::Source),
             "mode-split" => self.choose(key, Mode::Split),
-            "mode-next" => self.choose(key, self.tabs[&key].mode.unwrap_or(Mode::Source).next()),
+            "mode-wysiwyg" => self.choose(key, Mode::Wysiwyg),
+            "mode-next" => {
+                let tab = &self.tabs[&key];
+                self.choose(key, tab.mode.unwrap_or(Mode::Source).next(tab.big))
+            }
             "refresh" => {
                 self.refresh(key);
                 Ok(())
@@ -217,6 +252,10 @@ impl App {
             }
             "load-images" => {
                 self.load_images(key);
+                Ok(())
+            }
+            "open-link" => {
+                self.open_link(key);
                 Ok(())
             }
             "focus-render" => {
@@ -270,6 +309,10 @@ impl App {
 
     /// The user's choice: files opened later start with it.
     fn choose(&mut self, key: u64, mode: Mode) -> Result<()> {
+        if !mode.allows(self.tabs[&key].big) {
+            return Ok(()); // the reason is next to the buttons
+        }
+        self.seen.insert(key); // also in a window that was not the active one when the plugin started
         if self.last.mode != mode {
             if let Err(e) = self.last.set(mode) {
                 self.host.log(LogLevel::Warn, &format!("the last mode is not saved: {e}"));
@@ -293,12 +336,42 @@ impl App {
         let caret = || doc.selection().ok().and_then(|s| s.ranges.last().map(Range16::end));
         let caret = if self.seen.contains(&key) { caret().filter(|c| in_sight(*c)) } else { None };
         panel.set_visible(mode == Mode::Split)?;
+        if mode == Mode::Wysiwyg {
+            tab.look = Some(Look::new());
+            // A tab restored from the session may not have been read from the disk yet, and any question about its text
+            // reads it: its turn comes when it is shown.
+            if self.seen.contains(&key) {
+                self.decorate(key);
+            }
+        } else {
+            self.undecorate(key);
+        }
         if let Some(c) = caret.filter(|c| !in_sight(*c)) {
             doc.scroll_to(c, true)?;
         }
         self.set_toolbar(key)?;
         self.look_at_screen();
         Ok(())
+    }
+
+    /// The user sees the tab, so it has been read from the disk.
+    fn shown(&mut self, doc: Doc) -> Result<()> {
+        self.seen.insert(doc.handle());
+        if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
+            self.decide(doc, false)?;
+        }
+        self.measure(doc.handle());
+        self.look_again(doc.handle());
+        Ok(())
+    }
+
+    /// The text may not have been formatted yet, or has changed since.
+    fn look_again(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get(&key) else { return };
+        let old = |l: &Look| tab.doc.info().is_ok_and(|i| i.rev != l.rev || l.rev == 0);
+        if tab.look.as_ref().is_some_and(old) {
+            self.decorate(key);
+        }
     }
 
     fn set_toolbar(&mut self, key: u64) -> Result<()> {
@@ -308,10 +381,15 @@ impl App {
             return Ok(());
         }
         let now = tab.toolbar.insert(now).clone();
-        let [source, split, big] = [strings::SOURCE, strings::SPLIT, strings::BIG_SHORT].map(|t| t.get(self.host));
+        let [source, split, wysiwyg, big] =
+            [strings::SOURCE, strings::SPLIT, strings::WYSIWYG, strings::BIG_SHORT].map(|t| t.get(self.host));
         let mut items = vec![
             ToolbarItem::toggle("source", &source, "mode-source", now.0 == Mode::Source),
             ToolbarItem::toggle("split", &split, "mode-split", now.0 == Mode::Split),
+            ToolbarItem {
+                disabled: tab.big,
+                ..ToolbarItem::toggle("wysiwyg", &wysiwyg, "mode-wysiwyg", now.0 == Mode::Wysiwyg)
+            },
         ];
         if tab.big {
             items.push(ToolbarItem { disabled: true, ..ToolbarItem::button("big", &big, "") });
@@ -330,6 +408,7 @@ impl App {
         if tab.on_screen && !tab.big {
             self.worker.touch(key);
         }
+        self.decorate(key);
         self.set_toolbar(key)
     }
 
@@ -339,7 +418,14 @@ impl App {
         let big = tab.doc.info().is_ok_and(|i| i.length > modes::BIG);
         if tab.big != big {
             tab.big = big;
+            let mode = tab.mode.unwrap_or(Mode::Source);
             self.set_strip(key);
+            // Not the user's choice: other files still open in the mode chosen last.
+            if !mode.allows(big) {
+                if let Err(e) = self.set_mode(key, Mode::Source) {
+                    self.host.log(LogLevel::Warn, &format!("the mode does not change: {e}"));
+                }
+            }
         }
     }
 
@@ -547,6 +633,7 @@ impl App {
     }
 
     pub fn refresh(&mut self, key: u64) {
+        self.reload_images(key, false);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
         tab.fail = None;
         self.set_up_page(key, true);
@@ -579,13 +666,19 @@ impl App {
     }
 
     /// Images from the web are allowed in this tab from now on. The page is made again: its policy forbids them.
-    fn load_images(&mut self, key: u64) {
+    pub fn load_images(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| !t.web_images) else { return };
         tab.web_images = true;
+        let formatted = tab.look.is_some();
         if tab.view.as_ref().is_some_and(View::has_web) {
             tab.close_page();
-            self.update(key);
-            self.set_strip(key);
+            if !formatted {
+                self.update(key);
+                self.set_strip(key);
+            }
+        }
+        if formatted {
+            self.reload_images(key, true);
         }
     }
 
@@ -678,6 +771,24 @@ impl App {
         }
     }
 
+    /// The link at the cursor.
+    fn open_link(&mut self, key: u64) {
+        let id = self.id();
+        let Some(tab) = self.tabs.get(&key) else { return };
+        let read = || {
+            let at = tab.doc.selection()?.ranges.last().map_or(0, |r| r.start);
+            let length = tab.doc.info()?.length;
+            Ok((read::chunk(0, read::LIMIT, length, |range| tab.doc.text_range(range))?.0, at))
+        };
+        match read() {
+            Ok((text, at)) => self.worker.find(key, id, text, Goal::Link(at)),
+            Err(e) => {
+                let e: Error = e;
+                self.host.log(LogLevel::Warn, &format!("the text cannot be read: {e}"));
+            }
+        }
+    }
+
     /// Looks for a heading in the text as it is now: the page may be older, or not there at all.
     fn search(&mut self, key: u64, name: String) {
         if name.is_empty() {
@@ -693,7 +804,7 @@ impl App {
         match text() {
             Ok((text, rev)) => {
                 tab.search = Some((id, rev, name.clone()));
-                self.worker.find(key, id, text, name);
+                self.worker.find(key, id, text, Goal::Heading(name));
             }
             Err(e) => {
                 let e: Error = e;
@@ -850,6 +961,9 @@ impl App {
                 self.set_strip(key);
             }
             Out::Heading { key, job, at } => self.found(key, job, at),
+            Out::Link { key, href: Some(href) } => self.follow(key, &href),
+            Out::Link { key, href: None } => self.tell(key, strings::NO_LINK.get(self.host).into_owned()),
+            Out::Decorated { key, job, rev, look, took } => self.decorated(key, job, rev, look, took),
             Out::Later { key, tag } => {
                 let Some(tab) = self.tabs.get_mut(&key) else { return };
                 if tab.note_above.as_ref().is_some_and(|n| n.0 == tag) {
@@ -858,7 +972,10 @@ impl App {
                     return;
                 }
                 let on_screen = tab.on_screen;
-                let Some(w) = tab.waiting.as_mut().filter(|w| w.id == tag) else { return };
+                let Some(w) = tab.waiting.as_mut().filter(|w| w.id == tag) else {
+                    // Then it can only be an image that takes too long.
+                    return self.image_decoded(tag, None);
+                };
                 if w.watch(on_screen) {
                     self.lost_page(key, Fail::Hung);
                 } else {
@@ -981,7 +1098,7 @@ impl App {
     }
 }
 
-fn folder_of(doc: Doc) -> Option<PathBuf> {
+pub fn folder_of(doc: Doc) -> Option<PathBuf> {
     let path = PathBuf::from(doc.info().ok()?.path?);
     path.parent().map(Path::to_path_buf)
 }

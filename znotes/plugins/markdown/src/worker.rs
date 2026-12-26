@@ -4,12 +4,13 @@
 //! thread ends then, on `Worker::drop`, and after a while without work: after a panic of the plugin nobody drops the
 //! worker, and an idle thread would never learn that. New work starts a new thread.
 
+use crate::decorate::{decorations, link_at, Decoration};
 use crate::html::{render, Section};
 use crate::parse::heading;
 use crate::sync::Lines;
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -32,8 +33,21 @@ pub enum Out {
     Rendered { key: Key, job: u64, page: Option<(Vec<Section>, Lines)> },
     /// Offset of the heading asked for in `find`.
     Heading { key: Key, job: u64, at: Option<u32> },
+    /// Address of the link asked for in `find`.
+    Link { key: Key, href: Option<String> },
+    /// `None`: the parser panicked. `took`: the time of the parser.
+    Decorated { key: Key, job: u64, rev: u64, look: Option<Vec<Decoration>>, took: Duration },
     /// The time asked for in `call_later` has come.
     Later { key: Key, tag: u64 },
+}
+
+/// What `find` looks for.
+#[derive(Debug)]
+pub enum Goal {
+    /// By its name.
+    Heading(String),
+    /// By a place in it.
+    Link(u32),
 }
 
 pub type Sink = Arc<dyn Fn(Out) -> bool + Send + Sync>;
@@ -44,8 +58,9 @@ struct State {
     touched: HashMap<Key, (Instant, Instant)>,
     later: Vec<(Instant, Key, u64)>,
     jobs: VecDeque<(Key, u64, String)>,
-    /// Text and the name of a heading in it.
-    searches: VecDeque<(Key, u64, String, String)>,
+    searches: VecDeque<(Key, u64, String, Goal)>,
+    /// Texts with their revisions, for the formatted view.
+    looks: VecDeque<(Key, u64, u64, String)>,
     running: bool,
     stop: bool,
 }
@@ -61,6 +76,7 @@ impl State {
         self.later.retain(|l| l.1 != key);
         self.jobs.retain(|j| j.0 != key);
         self.searches.retain(|s| s.0 != key);
+        self.looks.retain(|l| l.0 != key);
     }
 
     fn due((first, last): (Instant, Instant)) -> Instant {
@@ -97,6 +113,8 @@ struct Shared {
     wake: Condvar,
     /// Tests: the next document makes the parser panic.
     panic_next: AtomicBool,
+    /// Tests: milliseconds every look takes longer.
+    slow: AtomicU64,
 }
 
 impl Shared {
@@ -114,7 +132,8 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(sink: Sink) -> Self {
-        let shared = Shared { state: Mutex::default(), wake: Condvar::new(), panic_next: AtomicBool::new(false) };
+        let (panic_next, slow) = (AtomicBool::new(false), AtomicU64::new(0));
+        let shared = Shared { state: Mutex::default(), wake: Condvar::new(), panic_next, slow };
         Worker { shared: Arc::new(shared), sink, idle: IDLE, thread: None }
     }
 
@@ -132,11 +151,19 @@ impl Worker {
         });
     }
 
-    /// Looks for a heading instead of the one asked for before.
-    pub fn find(&mut self, key: Key, job: u64, text: String, name: String) {
+    /// Without a pause, unlike `parse`: the formatted text is what the user types in.
+    pub fn decorate(&mut self, key: Key, job: u64, rev: u64, text: String) {
+        self.add(|s| {
+            s.looks.retain(|l| l.0 != key);
+            s.looks.push_back((key, job, rev, text));
+        });
+    }
+
+    /// Looks for a heading or a link instead of what was asked for before.
+    pub fn find(&mut self, key: Key, job: u64, text: String, goal: Goal) {
         self.add(|s| {
             s.searches.retain(|s| s.0 != key);
-            s.searches.push_back((key, job, text, name));
+            s.searches.push_back((key, job, text, goal));
         });
     }
 
@@ -150,6 +177,15 @@ impl Worker {
 
     pub fn panic_next(&self) {
         self.shared.panic_next.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_slow(&self, ms: u64) {
+        self.shared.slow.store(ms, Ordering::Relaxed);
+    }
+
+    /// Looks are made only here, not by the main thread.
+    pub fn is_slow(&self) -> bool {
+        self.shared.slow.load(Ordering::Relaxed) > 0
     }
 
     fn add(&mut self, f: impl FnOnce(&mut State)) {
@@ -189,8 +225,8 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
         }
         let now = Instant::now();
         let mut work = s.ready(now);
-        let (job, search) = (s.jobs.pop_front(), s.searches.pop_front());
-        if work.is_empty() && job.is_none() && search.is_none() {
+        let (job, search, look) = (s.jobs.pop_front(), s.searches.pop_front(), s.looks.pop_front());
+        if work.is_empty() && job.is_none() && search.is_none() && look.is_none() {
             let next = s.next();
             if next.is_none() && now >= last_work + idle {
                 break;
@@ -200,9 +236,23 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
             continue;
         }
         drop(s);
-        if let Some((key, job, text, name)) = search {
-            let at = catch_unwind(|| heading(&text, &name)).unwrap_or(None);
-            work.push(Out::Heading { key, job, at });
+        if let Some((key, job, rev, text)) = look {
+            std::thread::sleep(Duration::from_millis(shared.slow.load(Ordering::Relaxed)));
+            let panic_now = shared.panic_next.swap(false, Ordering::Relaxed);
+            let start = Instant::now();
+            let look = catch_unwind(AssertUnwindSafe(|| {
+                assert!(!panic_now, "asked for by a test");
+                decorations(&text)
+            }));
+            work.push(Out::Decorated { key, job, rev, look: look.ok(), took: start.elapsed() });
+        }
+        if let Some((key, job, text, goal)) = search {
+            work.push(match goal {
+                Goal::Heading(name) => {
+                    Out::Heading { key, job, at: catch_unwind(|| heading(&text, &name)).unwrap_or(None) }
+                }
+                Goal::Link(at) => Out::Link { key, href: catch_unwind(|| link_at(&text, at)).unwrap_or(None) },
+            });
         }
         if let Some((key, job, text)) = job {
             let panic_now = shared.panic_next.swap(false, Ordering::Relaxed);
@@ -278,6 +328,18 @@ mod tests {
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 1, page: None, .. })));
         w.parse(1, 2, "a".into());
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 2, page: Some((s, _)), .. }) if s.len() == 1));
+    }
+
+    #[test]
+    fn looks_and_links() {
+        let (mut w, rx) = worker();
+        w.panic_next();
+        w.decorate(1, 1, 5, "**a**".into());
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Decorated { job: 1, rev: 5, look: None, .. })));
+        w.decorate(1, 2, 6, "**a**".into());
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Decorated { job: 2, look: Some(l), .. }) if l.len() == 3));
+        w.find(1, 3, "a [b](c)".into(), Goal::Link(3));
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Link { key: 1, href: Some(h) }) if h == "c"));
     }
 
     #[test]
