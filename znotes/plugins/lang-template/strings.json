@@ -2522,9 +2522,9 @@
         },
         "text": ""
       },
-      "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.": {
-        "ru": "Плагин собран под черновую ревизию API {0}, нужна {1} — пересоберите плагин.",
-        "en": "The plugin is built for draft API revision {0}, revision {1} is required — rebuild the plugin.",
+      "The plugin is built for draft API revision {0}, the final revision {1} is required — rebuild the plugin with the current SDK.": {
+        "ru": "Плагин собран под черновую ревизию API {0}, а нужна финальная, {1} — пересоберите плагин с новым SDK.",
+        "en": "The plugin is built for draft API revision {0}, the final revision {1} is required — rebuild the plugin with the current SDK.",
         "values": {
           "{0}": "revision the plugin has",
           "{1}": "revision znotes needs"

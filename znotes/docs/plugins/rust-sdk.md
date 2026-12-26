@@ -43,7 +43,7 @@ znotes_plugin!(Upper);
 ```
 
 - Пример `uppercase` по умолчанию без шортката: кнопка в тулбаре и пункт меню. Шорткат задаётся в менеджере плагинов настройкой `shortcut` (например `ctrl+option+cmd+u`) и применяется сразу: плагин перерегистрирует команду на `Event::SettingsChanged`.
-- `znotes_plugin!(T)` экспортирует `znotes_plugin_abi_version`, `znotes_plugin_abi_draft_revision` и `znotes_plugin_entry_v1`. Используйте его один раз на библиотеку.
+- `znotes_plugin!(T)` экспортирует `znotes_plugin_abi_version`, `znotes_plugin_abi_draft_revision` и `znotes_plugin_entry_v1`. Используйте его один раз на библиотеку. Ревизия в SDK финальная: собранный плагин работает и в следующих версиях znotes ([совместимость](api.md#совместимость)).
 - `Plugin::init` вызывается при каждом включении и создаёт **новый** объект. `Drop` выполняется при выключении (после `deinit`). При выходе из znotes приходит `Event::AppWillTerminate`, `deinit` не вызывается.
 - `on_event` получает `Event`: `DocAttached`, `TextChanged { doc, rev, range, text }`, `SelectionChanged`, `ActiveDocChanged`, `DidSave`, `Scroll(doc)`, `PanelResized`, `PanelVisibility`, `PanelDestroyed`, `SettingsChanged { key }`, `Widget`, `HostCommandDone`, `AppWillTerminate`, а неизвестные типы — как `Other`.
 - `Err(Error::PLUGIN)` — «нечего делать», плагин остаётся включённым. Ошибки хоста (`Error::STALE_REV` и т. п.) тоже можно вернуть через `?`.

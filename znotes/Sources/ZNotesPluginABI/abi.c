@@ -25,6 +25,7 @@ static const ZnLayoutRow rows[] = {
     { "ZnPluginApiV1", sizeof(ZnPluginApiV1) }, ROW(ZnPluginApiV1, ctx), ROW(ZnPluginApiV1, on_command),
     ROW(ZnPluginApiV1, will_release_widget_view),
     { "ZN_PLUGIN_API_V1_MIN_SIZE", ZN_PLUGIN_API_V1_MIN_SIZE }, { "ZN_TOOLBAR_ITEM_MIN_SIZE", ZN_TOOLBAR_ITEM_MIN_SIZE },
+    { "ZN_EDIT_MIN_SIZE", ZN_EDIT_MIN_SIZE }, { "ZN_TABLE_MIN_SIZE", ZN_TABLE_MIN_SIZE },
     { "ZN_TABLE_CELL_MIN_SIZE", ZN_TABLE_CELL_MIN_SIZE }, { "ZN_DECORATION_MIN_SIZE", ZN_DECORATION_MIN_SIZE },
 };
 

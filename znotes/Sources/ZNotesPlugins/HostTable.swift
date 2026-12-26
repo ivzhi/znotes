@@ -127,7 +127,7 @@ extension PluginRuntime {
                 info.rev = doc.pluginRevision
                 info.dirty = doc.pluginIsDirty
                 info.has_path = doc.pluginFilePath != nil
-                if cap >= MemoryLayout<ZnDocInfo>.size { info.path = makeBuf(Array((doc.pluginFilePath ?? "").utf8)) }
+                if cap >= MemoryLayout<ZnDocInfo>.offset(of: \ZnDocInfo.path)! + MemoryLayout<ZnBuf>.size { info.path = makeBuf(Array((doc.pluginFilePath ?? "").utf8)) }
                 writeSized(info, to: UnsafeMutableRawPointer(out))
                 return ZnStatus(ZN_OK)
             }
@@ -364,7 +364,7 @@ extension PluginRuntime {
     // MARK: Larger host functions
 
     func applyEdits(_ doc: PluginDocument, baseRev: UInt64, edits: ZnArray, undoName: ZnStr) -> ZnStatus {
-        guard let raw = readArray(edits, minElem: MemoryLayout<ZnEdit>.size, as: ZnEdit.self) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+        guard let raw = readArray(edits, minElem: Self.minEditSize, as: ZnEdit.self) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
         guard let undo = string(undoName) else { return ZnStatus(ZN_ERR_INVALID_UTF8) }
         guard baseRev == doc.pluginRevision else { return ZnStatus(ZN_ERR_STALE_REV) }
         let text = doc.pluginText

@@ -103,6 +103,8 @@ fn rust_layout_matches_c() {
         ("ZnPluginApiV1.will_release_widget_view", offset_of!(ZnPluginApiV1, will_release_widget_view)),
         ("ZN_PLUGIN_API_V1_MIN_SIZE", offset_of!(ZnPluginApiV1, on_command) + ptr),
         ("ZN_TOOLBAR_ITEM_MIN_SIZE", offset_of!(ZnToolbarItem, command_id) + size_of::<ZnStr>()),
+        ("ZN_EDIT_MIN_SIZE", offset_of!(ZnEdit, text) + size_of::<ZnStr>()),
+        ("ZN_TABLE_MIN_SIZE", offset_of!(ZnTable, cells) + size_of::<ZnArray>()),
         ("ZN_TABLE_CELL_MIN_SIZE", offset_of!(ZnTableCell, after) + size_of::<ZnStr>()),
         ("ZN_DECORATION_MIN_SIZE", offset_of!(ZnDecoration, bar_token) + size_of::<u32>()),
     ];

@@ -115,6 +115,45 @@ final class KitTests: XCTestCase {
         XCTAssertEqual(Self.runs.count, 2)
     }
 
+    /// The table of an older znotes is shorter: nothing is read past its `struct_size`, what it does not have is absent.
+    func testShortHostTable() throws {
+        table.pointee.buf_free = { free($0) }
+        table.pointee.translate = { _, en, out in
+            guard string(en) == "Split", let out else { return ZnStatus(ZN_ERR_NOT_FOUND) }
+            let p = malloc(2)!.assumingMemoryBound(to: UInt8.self)
+            (p[0], p[1]) = (0x4F, 0x4B)
+            out.pointee = ZnBuf(ptr: p, len: 2)
+            return ZnStatus(ZN_OK)
+        }
+        // The table ends where readable memory ends: one byte further is a crash.
+        let page = Int(getpagesize())
+        let base = mmap(nil, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)!
+        XCTAssertEqual(mprotect(base + page, page, PROT_NONE), 0)
+        defer { munmap(base, 2 * page) }
+        func host(size: Int) -> ZNotesHost {
+            table.pointee.struct_size = UInt32(size)
+            let p = base + page - size
+            p.copyMemory(from: table, byteCount: size)
+            return ZNotesHost(api: UnsafePointer(p.assumingMemoryBound(to: ZnHostApiV1.self)), me: 1)
+        }
+        let command = MemoryLayout<ZnHostApiV1>.offset(of: \.run_host_command)!
+        let translate = MemoryLayout<ZnHostApiV1>.offset(of: \.translate)!
+
+        var h = host(size: command + MemoryLayout<UnsafeRawPointer>.size)
+        XCTAssertEqual(h.translate("Split"), "OK")
+        try ZNotesDoc(host: h, handle: 2).runHostCommand(.saveFile, baseRevision: 1)
+        XCTAssertEqual(Self.runs.count, 1)
+
+        h = host(size: command)
+        XCTAssertEqual(h.translate("Split"), "OK")
+        XCTAssertThrowsError(try ZNotesDoc(host: h, handle: 2).runHostCommand(.saveFile, baseRevision: 1)) { XCTAssertEqual($0 as? ZNotesError, .unsupported) }
+
+        h = host(size: translate)
+        XCTAssertNil(h.table.translate)
+        XCTAssertNil(h.translate("Split"))
+        XCTAssertEqual(Self.runs.count, 1)
+    }
+
     // MARK: Views of widgets
 
     private final class Views: ZNotesPlugin {

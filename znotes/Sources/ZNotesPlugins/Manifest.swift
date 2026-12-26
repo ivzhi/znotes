@@ -266,8 +266,8 @@ public enum PluginError: Error, Equatable, Sendable {
             return LMessage("Библиотека собрана под API v\(s), а в plugin.json указана v\(m).",
                             "The library is built for API v\(s), but plugin.json says v\(m).")
         case .draftRevisionMismatch(let p, let h):
-            return LMessage("Плагин собран под черновую ревизию API \(p), нужна \(h) — пересоберите плагин.",
-                            "The plugin is built for draft API revision \(p), revision \(h) is required — rebuild the plugin.")
+            return LMessage("Плагин собран под черновую ревизию API \(p), а нужна финальная, \(h) — пересоберите плагин с новым SDK.",
+                            "The plugin is built for draft API revision \(p), the final revision \(h) is required — rebuild the plugin with the current SDK.")
         case .missingSymbol(let s): return LMessage("В библиотеке нет символа \(s).", "The library does not export \(s).")
         case .dlopenFailed(let e): return LMessage("Библиотека не загрузилась: \(e)", "The library failed to load: \(e)")
         case .dlopenFailedWithoutReason:
