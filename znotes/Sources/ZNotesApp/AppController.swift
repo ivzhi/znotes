@@ -512,11 +512,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let typed = doc.isDirty && doc.hasText
         guard saving || !typed else { return false }
         do {
-            let data = try Self.contents(of: url)
-            // With edits the encoding is the one chosen for them, not the one the file had.
-            let decoded = try TextCodec.decode(data, forced: doc.isDirty ? nil : doc.encoding,
-                                               defaultEncoding: settings.defaultEncoding,
-                                               defaultLineEnding: settings.defaultLineEnding, preservingLineEndings: true)
+            let decoded = try decodedFile(at: url, for: doc)
             if typed {
                 guard let wc, let i = wc.index(of: doc) else { return false }
                 let kept = makeUntitledDocument(text: doc.text)
@@ -530,10 +526,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 wc.noticeBar.message = L("Вкладка показывает файл «\(doc.displayName)» с диска. Набранный текст — в соседней вкладке «\(kept.displayName)».",
                                          "The tab shows the file “\(doc.displayName)” from the disk. The text you typed is in the next tab, “\(kept.displayName)”.")
             }
-            doc.apply(decoded, initialLoad: true)
-            doc.fingerprint = FileFingerprint.of(url)
-            doc.isDirty = false
-            dropNotice(about: doc)
+            show(decoded, of: url, in: doc)
         } catch {
             let known = doc.loadFailed
             doc.loadFailed = true
@@ -545,12 +538,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             }
             return false
         }
-        if doc.wasShown, let editor = doc.editor { // the empty tab was on the screen
-            if editor.scrollView.window != nil { editor.restoreViewState() } else { doc.wasShown = false }
-        }
         wc?.scheduleStatusUpdate()
         markSessionChanged()
         return true
+    }
+
+    private func decodedFile(at url: URL, for doc: Document) throws -> DecodedText {
+        // With edits the encoding is the one chosen for them, not the one the file had.
+        try TextCodec.decode(Self.contents(of: url), forced: doc.isDirty ? nil : doc.encoding, defaultEncoding: settings.defaultEncoding,
+                             defaultLineEnding: settings.defaultLineEnding, preservingLineEndings: true)
+    }
+
+    /// The first read of the file of the tab.
+    private func show(_ decoded: DecodedText, of url: URL, in doc: Document) {
+        doc.apply(decoded, initialLoad: true)
+        doc.fingerprint = FileFingerprint.of(url)
+        doc.isDirty = false
+        dropNotice(about: doc)
+        if doc.wasShown, let editor = doc.editor { // the empty tab was on the screen
+            if editor.scrollView.window != nil { editor.restoreViewState() } else { doc.wasShown = false }
+        }
     }
 
     /// Re-reads a file from disk, optionally with a specific encoding.
@@ -594,7 +601,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         if !saveAs { relinkReturnedFile(doc) }
         let folderIsGone = !saveAs && Self.folderIsGone(doc)
         if saveAs || doc.fileURL == nil || folderIsGone {
-            let name = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
+            let name = doc.fileURL?.lastPathComponent ?? doc.suggestedName ?? (doc.displayName + ".txt")
             let folder = folderIsGone ? nil : doc.fileURL.map { $0.deletingLastPathComponent() } ?? wc.treeFolderForSaving
             let message = folderIsGone ? L("Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
                                            "The folder of this file is gone. Choose where to save the file.") : nil
@@ -689,7 +696,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         do { try AtomicFile.write(data, to: url) } catch { return .failed(error) }
         let wasUntitled = doc.isUntitled
         doc.fileURL = url
-        if wasUntitled { doc.untitledNumber = nil }
+        if wasUntitled { (doc.untitledNumber, doc.suggestedName) = (nil, nil) }
         doc.fingerprint = FileFingerprint.of(url)
         doc.needsLoadFromDisk = false
         doc.isDirty = false
@@ -869,17 +876,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let docs = Set((allDocuments + closed.documents).filter { $0.follows(entry) }.compactMap { $0.fileURL?.path })
         let trees = windowControllers.flatMap { $0.treeSessionState().expanded } + closed.windows.flatMap { $0.sessionState.tree?.expanded ?? [] }
         let folders = windowControllers.compactMap { $0.folderTree?.currentFolder } // not only expanded ones
-        let lists = Set(recent.paths + favorites.paths + trees + folders).subtracting(docs)
+        let lists = Set(recent.paths + favorites.paths + trees + folders + fileClipboard.paths).subtracting(docs)
         return docs.compactMap { Follower($0, entry) } + lists.compactMap { Follower.ofPathWithName($0, entry) }
     }
 
     /// The entry has its new name on the disk. Tabs, open and closed, the lists and the trees go with it in one step: no
-    /// check of the disk, save or session comes in between. `paths`: old path → new path.
-    func follow(_ entry: RenamedEntry, _ paths: [String: String]) {
+    /// check of the disk, save or session comes in between. `paths`: old path → new path. `versions`: the file has gone to
+    /// another disk, which may keep another date.
+    func follow(_ entry: RenamedEntry, _ paths: [String: String], versions: (old: FileFingerprint, new: FileFingerprint)? = nil) {
         for doc in allDocuments + closed.documents where doc.follows(entry) {
             guard let new = doc.fileURL.flatMap({ paths[$0.path] }) else { continue }
             openFiles.moved(to: URL(fileURLWithPath: new).standardizedFileURL.path)
             doc.fileURL = URL(fileURLWithPath: new)
+            if let versions, doc.fingerprint?.sameVersion(as: versions.old) == true { doc.fingerprint = versions.new }
             guard let wc = windowControllers.first(where: { $0.index(of: doc) != nil }) else { continue }
             watch(doc) // the old watcher goes with the check it may have put off
             wc.refreshTabs()
@@ -890,14 +899,87 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         closed.windows.forEach { $0.follow(paths) }
         for wc in windowControllers {
             wc.pendingTreeState.follow(paths)
-            wc.folderTree?.renamed(entry.from, to: entry.to, paths: paths)
+            if !entry.changesFolder { wc.folderTree?.renamed(entry.from, to: entry.to, paths: paths) }
         }
+        if entry.changesFolder { reloadTrees([FilePath.parent(entry.from), FilePath.parent(entry.to)]) }
         markSessionChanged()
     }
 
+    /// Files came to these folders or left them.
+    func reloadTrees(_ folders: Set<String>) { windowControllers.forEach { $0.folderTree?.reload(folders) } }
+
     private func followInLists(_ paths: [String: String]) {
+        fileClipboard.follow(paths)
         if recent.follow(paths) { recent.save() }
         changeFavorites { $0.follow(paths) }
+    }
+
+    // MARK: Files moved and copied in the trees
+
+    /// Cut or copied in a tree, to be pasted in the tree of any window. The clipboard of macOS is not touched.
+    var fileClipboard = FileClipboard() {
+        didSet {
+            guard oldValue != fileClipboard else { return }
+            windowControllers.forEach { $0.folderTree?.setCut(fileClipboard.cut) }
+            refreshToolbars()
+        }
+    }
+    /// One at a time.
+    private(set) var transfer: FileTransfer? { didSet { refreshToolbars() } }
+
+    /// "Paste" of a tree works or does not work now.
+    private func refreshToolbars() { windowControllers.forEach { $0.editorToolbar.setNeedsRefresh() } }
+
+    func paste(into folder: String, from wc: MainWindowController) {
+        guard transfer == nil, !fileClipboard.paths.isEmpty else { return }
+        let files = fileClipboard
+        if files.isCut { fileClipboard = FileClipboard() }
+        let transfer = FileTransfer(app: self, files: files.paths, to: folder, isCopy: !files.isCut, in: wc)
+        self.transfer = transfer
+        transfer.start { [weak self] in self?.transfer = nil }
+    }
+
+    /// Tabs, also those of closed windows and closed ones, whose path leads to this file.
+    func documents(of entry: RenamedEntry) -> [Document] {
+        (allDocuments + closed.documents).filter { doc in doc.follows(entry) && doc.fileURL.flatMap { Follower($0.path, entry) } != nil }
+    }
+
+    /// Another file is about to take the place of theirs: the tabs keep their texts. A tab that has not been read yet is
+    /// read first; a failure gives the reason, and then no tab is changed.
+    func releaseFile(of docs: [Document]) -> Result<[Document.Attachment], RefusalReason> {
+        for doc in docs where doc.needsLoadFromDisk && !(doc.isDirty && doc.hasText) {
+            guard let url = doc.fileURL else { continue }
+            do { show(try decodedFile(at: url, for: doc), of: url, in: doc) } catch {
+                return .failure(RefusalReason(text: L("Файл открыт во вкладке, но прочитать его не удалось: \(error.localizedDescription)",
+                                                      "The file is open in a tab but cannot be read: \(error.localizedDescription)")))
+            }
+        }
+        let released = docs.compactMap { doc in
+            watchers.removeValue(forKey: doc.id)?.cancel()
+            dropNotice(about: doc)
+            return doc.releaseFile()
+        }
+        showNames(of: docs)
+        return .success(released)
+    }
+
+    /// The other file did not come.
+    func takeBack(_ released: [Document.Attachment]) {
+        for a in released {
+            a.doc.takeBack(a)
+            if allDocuments.contains(where: { $0 === a.doc }) { watch(a.doc) }
+        }
+        showNames(of: released.map(\.doc))
+    }
+
+    private func showNames(of docs: [Document]) {
+        for wc in windowControllers where docs.contains(where: { wc.index(of: $0) != nil }) {
+            wc.refreshTabs()
+            wc.refreshTitle()
+            wc.scheduleStatusUpdate()
+        }
+        openFilesChanged()
+        markSessionChanged()
     }
 
     /// The renaming whose new paths the session on the disk may not have yet.
@@ -921,7 +1003,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         sessionTimer = t
     }
 
-    func flushSession(synchronously: Bool = false) {
+    /// `completion`: on the queue of the session; false: it could not be written.
+    func flushSession(synchronously: Bool = false, completion: ((Bool) -> Void)? = nil) {
         guard didRestore, !sessionSuspended, !movingTabs else { return }
         sessionTimer?.invalidate()
         sessionTimer = nil
@@ -951,7 +1034,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                     TestHooks.reached("session")
                     journal.finish(move)
                 }
+                completion?(true)
             } catch {
+                completion?(false)
                 NSLog("znotes: session write failed: \(error.localizedDescription)")
                 DispatchQueue.main.async { [weak self] in
                     self?.writtenVersions.removeAll() // rewrite everything on the next attempt
@@ -969,7 +1054,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         var loaded = store.load()
         // znotes was killed before the session got the new path of a renamed file.
         if let move = relocator.journal.recover() {
-            loaded.state.follow(move.paths)
+            loaded.state.follow(move)
             followInLists(move.paths)
             unwrittenMove = move.id
         }
@@ -1021,9 +1106,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             applyViewState(ts, to: doc)
             return doc
         }
-        let doc = Document(id: ts.id, text: content ?? "", fileURL: url, untitledNumber: url == nil ? (ts.untitledNumber ?? 1) : nil,
+        let doc = Document(id: ts.id, text: content ?? "", fileURL: url, untitledNumber: url == nil && ts.suggestedName == nil ? (ts.untitledNumber ?? 1) : nil,
                            encoding: ts.encoding, hasBOM: ts.hasBOM, lineEnding: ts.lineEnding,
                            lineEndingChosen: ts.lineEndingChosen ?? false, isDirty: ts.isDirty || (url != nil))
+        if url == nil { doc.suggestedName = ts.suggestedName }
         doc.fingerprint = ts.fingerprint
         // Without a known version the text was typed while the file could not be read, or the file was gone: ⌘S asks before it
         // replaces a file. Without a text there is nothing to ask about: the tab reads its file.

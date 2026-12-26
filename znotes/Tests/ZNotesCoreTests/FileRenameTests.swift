@@ -112,19 +112,9 @@ final class FileRenameTests: XCTestCase {
 
     /// A real exFAT disk: there is no `RENAME_EXCL` there.
     func testExFAT() throws {
-        func hdiutil(_ arguments: String...) throws -> Bool {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-            p.arguments = arguments
-            (p.standardOutput, p.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice)
-            try p.run()
-            p.waitUntilExit()
-            return p.terminationStatus == 0
-        }
-        let image = root + "/disk.dmg", mount = try folder("disk")
-        guard try hdiutil("create", "-size", "10m", "-fs", "ExFAT", "-volname", "ZNRENAME", image),
-              try hdiutil("attach", image, "-nobrowse", "-mountpoint", mount) else { throw XCTSkip("no exFAT disk image here") }
-        defer { _ = try? hdiutil("detach", mount, "-force") }
+        let mount = try folder("disk")
+        let disk = try DiskImage(at: mount)
+        defer { disk.detach() }
         let a = try file("disk/a.txt", "a"), b = try file("disk/b.txt", "b"), x = try folder("disk/x")
         try file("disk/x/in.txt")
         try file("disk/empty", "")

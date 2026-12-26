@@ -739,7 +739,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
                             monospaced: d.monospaced, language: d.languageOverride?.token,
                             lineEndingChosen: d.lineEndingChosen ? true : nil,
-                            rawOffsets: d.restoredSelectionCountsLF && !d.wasShown ? nil : true, top: d.top)
+                            rawOffsets: d.restoredSelectionCountsLF && !d.wasShown ? nil : true, top: d.top,
+                            suggestedName: d.isUntitled ? d.suggestedName : nil)
         }
     }
 

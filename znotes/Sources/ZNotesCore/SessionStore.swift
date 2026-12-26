@@ -95,6 +95,8 @@ public struct TabState: Codable, Equatable, Sendable {
     public var id: UUID
     public var filePath: String?
     public var untitledNumber: Int?
+    /// Name of a tab that lost its file to another one; nil for all other tabs and in older sessions.
+    public var suggestedName: String?
     public var isDirty: Bool
     /// Contents live in `tabs/` (untitled or modified tabs). Clean file tabs are re-read from disk.
     public var hasContent: Bool
@@ -126,7 +128,8 @@ public struct TabState: Codable, Equatable, Sendable {
                 lineEnding: LineEnding = .lf, selection: [Int] = [0, 0], scrollY: Double = 0,
                 fingerprint: FileFingerprint? = nil, indent: IndentStyle? = nil, plugins: [String: TabPluginState]? = nil,
                 monospaced: Bool? = nil, language: String? = nil, lineEndingChosen: Bool? = nil, rawOffsets: Bool? = nil,
-                top: ScrollAnchor? = nil) {
+                top: ScrollAnchor? = nil, suggestedName: String? = nil) {
+        self.suggestedName = suggestedName
         self.top = top
         self.lineEndingChosen = lineEndingChosen
         self.rawOffsets = rawOffsets

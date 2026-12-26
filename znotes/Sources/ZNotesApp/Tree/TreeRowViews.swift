@@ -59,7 +59,10 @@ final class TreeEntryView: NSTableCellView {
         if editor != nil { editor = nil }
     }
 
-    func show(_ entry: FileEntry, path: String, state: TreeModel.OpenState) {
+    func show(_ entry: FileEntry, path: String, state: TreeModel.OpenState, isCut: Bool = false) {
+        // Pale, as in Finder. The name on the marker stays easy to read.
+        icon.alphaValue = isCut ? 0.4 : 1
+        label.alphaValue = isCut && state != .unsaved ? 0.5 : 1
         icon.image = Self.icon(entry)
         label.stringValue = entry.name
         label.font = state == .closed ? .systemFont(ofSize: 12) : .boldSystemFont(ofSize: 12)
@@ -70,6 +73,7 @@ final class TreeEntryView: NSTableCellView {
         if state != .closed { words.append(L("открыт", "open", note: "state of a file in the folder tree, read by VoiceOver")) }
         if state == .unsaved { words.append(L("не сохранено", "not saved", note: "state of a file in the folder tree, read by VoiceOver")) }
         if entry.isLink { words.append(L("ссылка", "link", note: "a symbolic link in the folder tree, read by VoiceOver")) }
+        if isCut { words.append(L("вырезан", "cut", note: "state of a file in the folder tree, read by VoiceOver")) }
         stateWords = words
         let text = ([entry.name] + words).joined(separator: ", ")
         setAccessibilityLabel(text)
