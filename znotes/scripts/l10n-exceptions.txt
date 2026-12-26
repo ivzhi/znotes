@@ -3,6 +3,7 @@
 * | OK | the same in every language
 Sources/ZNotesApp/Editor/FindBar.swift | Aa | a sign, not a word; the tooltip explains it
 Sources/ZNotesApp/Menus.swift | znotes | name of the app
+Sources/ZNotesApp/Tree/FolderTree.swift | Finder | name of an app
 Sources/ZNotesCore/MojibakeRepair.swift | АЕЁИОУЫЭЮЯ | letters to recognise Russian text by
 Sources/ZNotesCore/TextCodec.swift | оеаинтсрвл | letters to recognise Russian text by
 Sources/ZNotesCore/TextCodec.swift | а | letters to recognise Russian text by

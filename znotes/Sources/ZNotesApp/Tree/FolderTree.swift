@@ -88,6 +88,7 @@ final class FolderTree: NSObject {
     /// Under 2 s: a change is on the screen not later than that, with the time of the question.
     static let checkInterval: TimeInterval = 1.5
     private let availability = FolderAvailability()
+    let finder = FinderMenu()
 
     init(expanded: [String], showsHidden: Bool, pageSize: Int, monitor: FolderMonitor = FolderMonitor()) {
         model = TreeModel(expanded: expanded, showsHidden: showsHidden, pageSize: pageSize)
@@ -118,6 +119,8 @@ final class FolderTree: NSObject {
         outline.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
         outline.registerForDraggedTypes([.znTreePath])
         outline.setAccessibilityLabel(L("Дерево папок", "Folder Tree"))
+        finder.entries = { [weak self] in self?.entriesForMenu.compactMap(\.entry).map { ($0.path, $0.file.kind) } ?? [] }
+        setUpFinderMenu()
         outline.menu = makeMenu()
         outline.onLeave = { [weak self] in self?.onLeave?() }
         outline.onOpenSelection = { [weak self] in self.map { $0.open($0.entries(at: $0.outline.selectedRowIndexes)) } }
@@ -591,6 +594,8 @@ final class FolderTree: NSObject {
                                 (L("Убрать из избранного", "Remove from Favorites"), #selector(removeFavorite(_:)))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Finder", action: nil, keyEquivalent: "").submenu = finder.menu
         return menu
     }
 

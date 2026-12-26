@@ -210,6 +210,10 @@
         "ru": "Не удалось скопировать плагин: {0}",
         "text": "Não é possível copiar o plugin: {0}"
       },
+      "Cannot open with “{0}”. {1}": {
+        "ru": "Не удалось открыть в программе «{0}». {1}",
+        "text": "Não foi possível abrir com “{0}”. {1}"
+      },
       "Cannot open {0}: {1}": {
         "ru": "Не удалось открыть {0}: {1}",
         "text": "Não é possível abrir {0}: {1}"
@@ -277,6 +281,14 @@
       "Choose a plugin folder (with plugin.json)": {
         "ru": "Выберите папку плагина (с plugin.json)",
         "text": "Escolha a pasta de um plugin (com plugin.json)"
+      },
+      "Choose an application for the selected files": {
+        "ru": "Выберите программу для выделенных файлов",
+        "text": "Escolha uma aplicação para os ficheiros selecionados"
+      },
+      "Choose an application to open “{0}”": {
+        "ru": "Выберите программу, чтобы открыть «{0}»",
+        "text": "Escolha uma aplicação para abrir “{0}”"
       },
       "Clear Menu": {
         "ru": "Очистить список",
@@ -902,6 +914,10 @@
         "ru": "Просмотр назад должен иметь ограниченную длину.",
         "text": "O olhar para trás tem de ter um comprimento limitado."
       },
+      "Looking for Applications…": {
+        "ru": "Поиск программ…",
+        "text": "A procurar aplicações…"
+      },
       "Main font": {
         "ru": "Основной шрифт",
         "text": "Tipo de letra principal"
@@ -1054,6 +1070,10 @@
         "ru": "Нет недавних файлов",
         "text": "Nenhum ficheiro recente"
       },
+      "No Suitable Applications": {
+        "ru": "Нет подходящих программ",
+        "text": "Nenhuma aplicação adequada"
+      },
       "No access": {
         "ru": "Нет доступа",
         "text": "Sem acesso"
@@ -1134,6 +1154,10 @@
         "ru": "Недавние",
         "text": "Abrir recente"
       },
+      "Open With": {
+        "ru": "Открыть в программе",
+        "text": "Abrir com"
+      },
       "Open in External Terminal": {
         "ru": "Открыть во внешнем терминале",
         "text": "Abrir no terminal externo"
@@ -1161,6 +1185,10 @@
       "Operation": {
         "ru": "Действие",
         "text": "Operação"
+      },
+      "Other…": {
+        "ru": "Другая…",
+        "text": "Outra…"
       },
       "Outdent": {
         "ru": "Уменьшить отступ",
@@ -1257,6 +1285,10 @@
       "Quantifier without an element: nothing to repeat before *, +, ? or {…}.": {
         "ru": "Повторитель без элемента: перед *, +, ? или {…} нечего повторять.",
         "text": "Quantificador sem elemento: não há nada para repetir antes de *, +, ? ou {…}."
+      },
+      "Quick Look": {
+        "ru": "Быстрый просмотр",
+        "text": "Vista rápida"
       },
       "Quit": {
         "ru": "Выйти",
@@ -1518,6 +1550,10 @@
         "ru": "Настройки…",
         "text": "Definições…"
       },
+      "Share…": {
+        "ru": "Поделиться…",
+        "text": "Partilhar…"
+      },
       "Shell for New Tabs": {
         "ru": "Shell для новых вкладок",
         "text": "Shell para novos separadores"
@@ -1661,6 +1697,10 @@
       "The JSON is valid": {
         "ru": "JSON корректен",
         "text": "O JSON é válido"
+      },
+      "The disk is not responding. Try again later.": {
+        "ru": "Диск не отвечает. Попробуйте ещё раз позже.",
+        "text": "O disco não está a responder. Tente novamente mais tarde."
       },
       "The disk is read-only.": {
         "ru": "Диск доступен только для чтения.",
@@ -2433,6 +2473,10 @@
       "znotes keyboard shortcuts": {
         "ru": "Сочетания клавиш znotes",
         "text": "Atalhos de teclado do znotes"
+      },
+      "{0} (default)": {
+        "ru": "{0} (по умолчанию)",
+        "text": "{0} (predefinida)"
       },
       "{0} (not available)": {
         "ru": "{0} (недоступен)",
