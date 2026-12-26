@@ -595,7 +595,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let folderIsGone = !saveAs && Self.folderIsGone(doc)
         if saveAs || doc.fileURL == nil || folderIsGone {
             let name = doc.fileURL?.lastPathComponent ?? (doc.displayName + ".txt")
-            let folder = folderIsGone ? nil : doc.fileURL?.deletingLastPathComponent()
+            let folder = folderIsGone ? nil : doc.fileURL.map { $0.deletingLastPathComponent() } ?? wc.treeFolderForSaving
             let message = folderIsGone ? L("Папки, где лежал файл, больше нет. Выберите, куда его сохранить.",
                                            "The folder of this file is gone. Choose where to save the file.") : nil
             savingDocs.insert(doc.id)
@@ -1115,6 +1115,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         windowControllers.forEach { $0.settingsDidChange() }
         settingsWindow?.sync()
         return true
+    }
+
+    /// The checkbox of a search bar: remembered for the next launch and new windows; other open bars keep theirs, as
+    /// with their other checkboxes.
+    func rememberSearchSpecialCharacters(_ on: Bool) {
+        guard settings.searchSpecialCharacters != on else { return }
+        do {
+            try SettingsFile.update(["searchSpecialCharacters"], to: JSONValue(any: on))
+            settings.searchSpecialCharacters = on
+        } catch {
+            reportSettingsWriteError(error)
+        }
     }
 
     // MARK: Language (settings window)
