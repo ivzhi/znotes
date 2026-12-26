@@ -36,6 +36,7 @@ jobs:
         run: |
           import json
           import os
+          import urllib.error
           import urllib.parse
           import urllib.request
 
@@ -88,6 +89,16 @@ jobs:
                          for other in runs)
 
 
+          def branch_head(api, branch):
+              """Returns the commit of the branch, or None if the branch was deleted."""
+              try:
+                  return api("/git/ref/heads/" + urllib.parse.quote(branch))["object"]["sha"]
+              except urllib.error.HTTPError as error:
+                  if error.code != 404:
+                      raise
+                  return None
+
+
           def decide(api, run_id):
               """Returns (re-run?, [(passed, explanation)])."""
               run = api(f"/actions/runs/{run_id}")
@@ -110,8 +121,9 @@ jobs:
                   checks.append((not passed, "the commit has not passed on Intel"))
                   checks.append((open_pull_request(api, run), "an open pull request still has this commit at its head"))
               elif run["event"] == "push":
-                  ref = api("/git/ref/heads/" + urllib.parse.quote(run["head_branch"]))
-                  checks.append((ref["object"]["sha"] == run["head_sha"], "the branch is still at this commit"))
+                  head = branch_head(api, run["head_branch"])
+                  checks.append((head == run["head_sha"],
+                                 "the branch is still at this commit" + (" (the branch was deleted)" if head is None else "")))
               else:
                   checks.append((False, "the run was started by a push or a pull request"))
               # A re-run joins the concurrency group of its branch and could cancel a newer run.

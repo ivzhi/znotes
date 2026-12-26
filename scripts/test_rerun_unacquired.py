@@ -5,6 +5,7 @@ import os
 import pathlib
 import textwrap
 import unittest
+import urllib.error
 from unittest import mock
 
 WORKFLOW = pathlib.Path(__file__).resolve().parent.parent / ".github/workflows/rerun-unacquired.yml"
@@ -37,11 +38,15 @@ class FakeGitHub:
         self.branch_sha = "aaa"
         self.runs = [self.run]
         self.reruns = []
+        self.errors = {}  # start of a path: HTTP status GitHub answers with
 
     def __call__(self, path, method="GET", **query):
         if method == "POST":
             self.reruns.append(path)
             return None
+        for start, code in self.errors.items():
+            if path.startswith(start):
+                raise urllib.error.HTTPError(path, code, "error", None, None)
         if path.endswith("/annotations"):
             return self.annotations
         if path.endswith("/jobs"):
@@ -62,8 +67,9 @@ class RerunUnacquiredTests(unittest.TestCase):
 
     def reruns(self, dry_run="false"):
         with mock.patch.dict(os.environ, {"RUN_ID": "5", "DRY_RUN": dry_run, "GITHUB_STEP_SUMMARY": ""}), \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()) as output:
             SCRIPT["main"](self.github)
+        self.report = output.getvalue()
         return self.github.reruns
 
     def test_run_without_runner_is_rerun(self):
@@ -143,6 +149,24 @@ class RerunUnacquiredTests(unittest.TestCase):
         self.assertEqual(self.reruns(), [])
         self.github.branch_sha = "aaa"
         self.assertEqual(len(self.reruns()), 1)
+
+    def test_push_to_a_deleted_branch(self):
+        self.github.run["event"] = "push"
+        self.github.errors = {"/git/ref/heads/feature": 404}
+        self.assertEqual(self.reruns(), [])
+        self.assertIn("- NO: the branch is still at this commit (the branch was deleted)\n", self.report)
+        self.assertIn("Decision: do not re-run\n", self.report)
+
+    def test_other_errors_of_github_fail_the_job(self):
+        self.github.run["event"] = "push"
+        for path, code in (("/git/ref/heads/", 403), ("/git/ref/heads/", 500), ("/git/ref/heads/", 503),
+                           ("/actions/runs/5", 404), ("/check-runs/", 404), ("/actions/workflows/", 404)):
+            with self.subTest(path=path, code=code):
+                self.github.errors = {path: code}
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self.reruns()
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(self.github.reruns, [])
 
     def test_newer_run_of_the_same_branch(self):
         self.github.runs = [dict(self.github.run, run_number=8), self.github.run]
