@@ -82,8 +82,18 @@ extension EditorController {
     /// Called before the tab leaves the screen, while the rows are the ones the user sees.
     func willHide() {
         hiddenTop = nil
-        guard let top = topAnchor() else { return }
-        hiddenTop = HiddenTop(offset: location(line: top.line, column: top.column), dy: CGFloat(top.dy), y: scrollView.contentView.bounds.minY)
+        let clip = scrollView.contentView.bounds
+        guard clip.height > 0 else { return }
+        if let pending = restored?.pending, isAtRestoredScroll {
+            hiddenTop = HiddenTop(offset: location(line: pending.line, column: pending.column), dy: CGFloat(pending.dy), y: clip.minY)
+            return
+        }
+        // The rows as they were drawn: a layout of the views now would be one more in the middle of switching tabs.
+        if textView.drawnRows.first.map({ $0.range.location > 0 && $0.minY > clip.minY }) ?? true || textView.rows(in: clip).isEmpty {
+            textView.layoutViewport() // scrolled, and not drawn there yet
+        }
+        guard let row = textView.rows(in: clip).first else { return }
+        hiddenTop = HiddenTop(offset: row.range.location, dy: clip.minY - row.minY, y: clip.minY)
     }
 
     /// The row the tab had when it was hidden, until it is put back; nil on the screen and in a tab nobody has seen.
