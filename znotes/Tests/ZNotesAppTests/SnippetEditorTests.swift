@@ -245,6 +245,14 @@ final class SnippetEditorTests: XCTestCase {
         XCTAssertEqual(view.string, "<div><br></div>")
     }
 
+    func testTagTypedAgainIsNotClosedTwice() {
+        open("<div|</div>", name: "a.html")
+        type(" id=a>")
+        XCTAssertEqual(view.string, "<div id=a></div>")
+        type("<div>")
+        XCTAssertEqual(view.string, "<div id=a><div></div></div>")
+    }
+
     func testClosingTagCanBeSwitchedOffAndIsOnlyInHTML() {
         var settings = AppSettings()
         settings.closeHTMLTags = false
