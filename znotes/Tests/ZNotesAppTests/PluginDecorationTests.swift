@@ -213,15 +213,17 @@ final class PluginDecorationTests: DecorationTestCase {
 
     /// 7. The same view while `deco_id` stays, in another layer content and at another place, too.
     func testViewOfAWidgetLivesWhileItsIDStays() throws {
-        open("a\n1\n2\nb")
-        send([raw(ZN_WIDGET_CUSTOM, NSRange(location: 2, length: 3), id: 5, height: 60)])
-        settle()
-        XCTAssertEqual(log("make"), ["make5"])
-        weak var view = try XCTUnwrap(views.first)
-        let frame = view!.frame
-        XCTAssertEqual(frame.height, 60, accuracy: 1)
-        XCTAssertGreaterThan(frame.width, 400, "0 is the rest of the line")
-        autoreleasepool {
+        weak var view: NSView?
+        // `subviews` returns an autoreleased array: outside of a pool it would hold the view up to the end of the test.
+        try autoreleasepool {
+            open("a\n1\n2\nb")
+            send([raw(ZN_WIDGET_CUSTOM, NSRange(location: 2, length: 3), id: 5, height: 60)])
+            settle()
+            XCTAssertEqual(log("make"), ["make5"])
+            view = try XCTUnwrap(views.first)
+            let frame = view!.frame
+            XCTAssertEqual(frame.height, 60, accuracy: 1)
+            XCTAssertGreaterThan(frame.width, 400, "0 is the rest of the line")
             select(0)
             type("new\n")
             send([raw(ZN_WIDGET_CUSTOM, NSRange(location: 6, length: 3), id: 5, height: 30), raw(ZN_WIDGET_CUSTOM, NSRange(location: 10, length: 1), id: 404)])
@@ -242,7 +244,7 @@ final class PluginDecorationTests: DecorationTestCase {
             settle()
         }
         XCTAssertEqual(log("make", "release"), ["make5", "make404", "release"])
-        XCTAssertEqual(views.count, 0)
+        autoreleasepool { XCTAssertEqual(views.count, 0) }
         autoreleasepool { settle() }
         XCTAssertNil(view, "the host lets it go")
     }
