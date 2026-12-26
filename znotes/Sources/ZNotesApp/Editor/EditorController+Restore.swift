@@ -89,20 +89,23 @@ extension EditorController {
     /// The row the tab had when it was hidden, until it is put back; nil on the screen and in a tab nobody has seen.
     func topWhileHidden() -> HiddenTop? {
         guard hiddenTop != nil else { return nil }
-        if hiddenTop?.y != scrollView.contentView.bounds.minY { willHide() } // scrolled since
+        if !isAtHiddenTop { willHide() } // scrolled since
         return hiddenTop
     }
+
+    /// AppKit moves the view to a whole pixel when it gets into a window or leaves it: less than a point is not scrolling.
+    private var isAtHiddenTop: Bool { hiddenTop.map { abs($0.y - scrollView.contentView.bounds.minY) < 1 } ?? false }
 
     /// The tab is on the screen again: the row it was left at is at the top, whatever its height is now.
     func putHiddenTopBack() {
         guard let top = hiddenTop else { return }
-        hiddenTop = nil
         // Scrolled while hidden: that is the place now. Another width: `putTopBack` does the same.
-        guard top.y == scrollView.contentView.bounds.minY, textView.topToPutBack == nil, let row = textView.visibleRows().first,
+        let stays = isAtHiddenTop && textView.topToPutBack == nil
+        hiddenTop = nil
+        guard stays, let row = textView.visibleRows().first,
               row.range.location != top.offset || abs(top.y - row.minY - top.dy) > 1 else { return }
-        let wasRestored = isAtRestoredScroll
-        scrollRow(at: top.offset, by: top.dy)
-        if wasRestored { restored?.y = scrollView.contentView.bounds.minY }
+        restores += 1
+        place(anchor(at: top.offset, dy: top.dy), checks: 6)
     }
 
     /// TextKit corrects its estimates while the window is being drawn and moves the row away, so it is put back a few
