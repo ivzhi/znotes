@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import ZNotesCore
 
 /// Repeats one action of the user in the real window and measures every repetition (scripts/bench-actions.py):
 /// - `action`: until the action itself returned;
@@ -68,6 +69,12 @@ enum PerfBench {
                 let item = NSMenuItem()
                 item.tag = i % 2 == 0 ? 2 : 1
                 app.setTheme(item)
+            })
+        case "text-color", "background-color": // as from the color panel: the setting, settings.json, every tab
+            let key = name == "text-color" ? "editorText" : "editorBackground"
+            return (nil, { i in
+                let color = HexColor(rgb: (name == "text-color" ? 0x101010 : 0xF0F0F0) + UInt32(i % 16))
+                app.changeSettings(["light", "dark"].map { (["colors", $0, key], .string(color.string)) })
             })
         case "scroll": // three lines, as one step of a wheel
             return (nil, { _ in

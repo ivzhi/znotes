@@ -217,7 +217,7 @@ final class BreakFieldCell: NSTextFieldCell {
     }
 }
 
-final class BreakFieldEditor: NSTextView {
+final class BreakFieldEditor: PlainTextView {
     /// Clipboard used by copy/cut/paste (tests use a private pasteboard).
     var pasteboard = NSPasteboard.general
     /// Undo of the field's own changes: the window hands out the undo manager of the document.

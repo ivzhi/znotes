@@ -48,7 +48,7 @@ extension SettingsWindowController {
     /// As the setting is called in the window; by its key when the window does not show it.
     private func name(of entry: SettingsCatalog.Entry) -> String {
         guard sections.contains(where: { $0.id == entry.section }) else { return entry.id }
-        return pane(entry.section).rows.first { $0.entry == entry }?.title ?? entry.id
+        return pane(entry.section).rows.first { $0.entry == entry }?.fullName ?? entry.id
     }
 
     private func reset(_ entries: [SettingsCatalog.Entry], changed: [SettingsCatalog.Entry], asking alert: NSAlert, id: String) {

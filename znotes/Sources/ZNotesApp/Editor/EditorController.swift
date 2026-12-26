@@ -193,8 +193,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                                          highlightCurrentLine: s.highlightCurrentLine, continueLists: s.continueLists,
                                          autoComplete: s.autoComplete, closeHTMLTags: s.closeHTMLTags)
         invisiblesFlag.on = s.showInvisibles
-        let recolored = old.colors != s.colors
-        if recolored { applyColors() }
+        // The text has its color in the storage; the backgrounds and the terminal do not touch it.
+        let recolored = ColorTheme.allCases.contains { old.colors[$0].editorText != s.colors[$0].editorText }
+        if old.colors != s.colors { applyColors(ofText: recolored) }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
             || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced
         if initial || recolored || rowsMove { applyTypography() }
@@ -275,13 +276,16 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private var textColor = NSColor.textColor
 
     /// The text itself is recolored by `applyTypography`.
-    private func applyColors() {
+    private func applyColors(ofText: Bool = true) {
         let background = Theme.editorBackground(settings.colors)
-        textColor = Theme.editorText(settings.colors)
-        textView.textColor = textColor
+        if ofText {
+            textColor = Theme.editorText(settings.colors)
+            textView.textColor = textColor // sets it in the whole storage
+        }
         textView.backgroundColor = background
         scrollView.backgroundColor = background
         ruler.background = background
+        decorations.backgroundChanged()
         applySelectionColor()
     }
 

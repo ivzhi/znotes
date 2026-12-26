@@ -548,6 +548,43 @@ final class TableCellTests: TableTestCase {
         settle()
         XCTAssertNotNil(cellEditor, "back to the cell")
     }
+
+    // MARK: Colors
+
+    /// The settings window changes only this color; the text keeps its own.
+    func testBackgroundOfTheEditorIsThatOfTheTable() throws {
+        try open(Self.text)
+        let grid = try XCTUnwrap(grid)
+        var s = AppSettings()
+        s.colors.light.editorBackground = HexColor(rgb: 0x102030)
+        s.colors.dark.editorBackground = HexColor(rgb: 0x102030)
+        XCTAssertNotEqual(decorations.cellStyle.background, Theme.editorBackground(s.colors))
+        // `needsDisplay` of a view in a window nobody sees is always false; its layer knows.
+        let layer = try XCTUnwrap(grid.layer)
+        layer.displayIfNeeded()
+        XCTAssertFalse(layer.needsDisplay())
+        editor.apply(settings: s)
+        let shown = try XCTUnwrap(decorations.cellStyle.background.usingColorSpace(.sRGB)), wanted = try XCTUnwrap(Theme.editorBackground(s.colors).usingColorSpace(.sRGB))
+        XCTAssertEqual(shown, wanted)
+        XCTAssertTrue(layer.needsDisplay(), "drawn again")
+    }
+
+    /// The color panel of the settings window sends its colors to the text with the focus too.
+    func testPanelDoesNotColorTheCell() throws {
+        try open(Self.text)
+        enter(after: "c")
+        let cell = try XCTUnwrap(cellEditor)
+        for length in [0, cell.string.utf16.count] {
+            cell.setSelectedRange(NSRange(location: 0, length: length))
+            let before = NSAttributedString(attributedString: cell.attributedString()), typing = cell.typingAttributes[.foregroundColor] as? NSColor
+            NSColorPanel.shared.color = .red
+            NSApp.sendAction(#selector(NSTextView.changeColor(_:)), to: cell, from: NSColorPanel.shared)
+            XCTAssertEqual(cell.attributedString(), before)
+            XCTAssertEqual(cell.typingAttributes[.foregroundColor] as? NSColor, typing)
+        }
+        XCTAssertEqual(tv.string, Self.text)
+        XCTAssertFalse(doc.undoManager.canUndo)
+    }
 }
 
 /// Keys, commands, selections.

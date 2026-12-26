@@ -8,11 +8,11 @@ struct SettingsSection {
     let makePane: (AppController) -> SettingsPane
 
     /// The ones that are ready, in the order of the list.
-    static var all: [SettingsSection] { [general, fonts, tree, plugins] }
+    static var all: [SettingsSection] { [general, fonts, colors, tree, plugins] }
 }
 
 /// The rows of one section, one under another.
-final class SettingsPane: NSView {
+class SettingsPane: NSView {
     let rows: [SettingsRow]
     /// What "Reset Section" resets: everything in the section, unless the section narrows it (colors: only the chosen theme).
     lazy var entriesToReset: [SettingsCatalog.Entry] = rows.map(\.entry) {
@@ -20,9 +20,17 @@ final class SettingsPane: NSView {
     }
     override var isFlipped: Bool { true }
 
-    init(rows: [SettingsRow]) {
+    convenience init(rows: [SettingsRow]) { self.init(rows: rows, view: Self.grid(rows)) }
+
+    /// `view` has the grids with the rows.
+    init(rows: [SettingsRow], view: NSView) {
         self.rows = rows
         super.init(frame: .zero)
+        put(view)
+        rows.forEach { $0.setMessage(nil) } // hides the rows, which takes effect only in the finished grid
+    }
+
+    static func grid(_ rows: [SettingsRow]) -> NSGridView {
         let empty = NSGridCell.emptyContentView
         let grid = NSGridView(numberOfColumns: 3, rows: 0)
         grid.rowSpacing = 4
@@ -39,16 +47,11 @@ final class SettingsPane: NSView {
         grid.column(at: 1).width = SettingsRow.controlWidth
         // The same with and without the buttons.
         grid.column(at: 2).width = rows.map { $0.resetButton.fittingSize.width.rounded(.up) }.max() ?? 0
-        put(grid)
-        rows.forEach { $0.setMessage(nil) } // hides the rows, which takes effect only in the finished grid
+        return grid
     }
 
     /// A section without settings.
-    init(view: NSView) {
-        rows = []
-        super.init(frame: .zero)
-        put(view)
-    }
+    convenience init(view: NSView) { self.init(rows: [], view: view) }
 
     required init?(coder: NSCoder) { fatalError() }
 
@@ -63,9 +66,18 @@ final class SettingsPane: NSView {
         ])
     }
 
+    /// The settings the controls show.
+    var json: JSONValue { rows.first.map { SettingsCatalog.json($0.app.settings) } ?? .object([:]) }
+
     func sync(finished: Bool = false) {
-        guard let app = rows.first?.app else { return }
-        let json = SettingsCatalog.json(app.settings)
+        guard !rows.isEmpty else { return }
+        let json = json
         rows.forEach { $0.sync(json, finished: finished) }
     }
+
+    /// Changes that are not in effect yet take effect now. `reportingErrors` is off when nobody is there to answer.
+    func applyChanges(reportingErrors: Bool = true) {}
+
+    /// Another section is shown or the window closes.
+    func leave() { applyChanges() }
 }
