@@ -9,6 +9,10 @@ struct TopRow {
     var dy: CGFloat
     /// The scroll position was the one restored from the session (see `RestoredScroll`).
     var isRestored: Bool
+    /// The scroll position that puts it there.
+    var y: CGFloat = 0
+    /// How many of the next layouts may still move it: TextKit goes on correcting its heights of the text above.
+    var layoutsToCheck = 3
 }
 
 /// With wrapping on, a new width gives every line other rows, and the same height is another place in the text.
@@ -37,19 +41,31 @@ extension EditorController {
         textView.topToPutBack = nil
         guard top.offset <= textView.text.length else { return }
         scrollRow(at: top.offset, by: top.dy)
-        // TextKit may draw the row a few points away from the place it named: enough to lose a row of which only its last
-        // points are seen. The drawn one counts.
+        keep(top)
+    }
+
+    /// Called after the next layouts. Somebody who has scrolled since then wants another place.
+    func keepTopInPlace() {
+        guard var top = textView.keptTop, top.layoutsToCheck > 0, abs(scrollView.contentView.bounds.minY - top.y) <= 1 else { return }
+        top.layoutsToCheck -= 1
+        keep(top)
+    }
+
+    /// TextKit may draw the row a few points away from the place it named: enough to lose a row of which only its last
+    /// points are seen. The drawn one counts.
+    private func keep(_ top: TopRow) {
+        let clip = scrollView.contentView
         for _ in 0..<4 {
             textView.layoutViewport()
             guard let row = textView.drawnRows.first(where: { NSLocationInRange(top.offset, $0.range) }) else { break }
             // Not past the end of the text, the same as `scrollRow`: a wider text has fewer rows.
-            let clip = scrollView.contentView
             let end = textView.frame.height + clip.contentInsets.bottom - clip.bounds.height
             let y = max(0, min(row.minY + min(top.dy, row.height - 1), end))
             if abs(clip.bounds.minY - y) <= 0.5 { break }
             scroll(toY: y)
         }
         textView.keptTop = top
-        if top.isRestored { restored?.y = scrollView.contentView.bounds.minY }
+        textView.keptTop?.y = clip.bounds.minY
+        if top.isRestored { restored?.y = clip.bounds.minY }
     }
 }

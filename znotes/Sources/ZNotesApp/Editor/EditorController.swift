@@ -122,6 +122,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         decorations.selectionChanged()
         textView.beforeWrapWidthChange = { [weak self] in self?.textWidthWillChange() }
         textView.afterWrapWidthChange = { [weak self] in self?.putTopBack() }
+        textView.afterLayoutOfSameWidth = { [weak self] in self?.keepTopInPlace() }
         apply(settings: settings, initial: true)
         invalidateHighlights()
     }
@@ -432,6 +433,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     @objc private func storageEdited(_ n: Notification) {
         guard let storage = n.object as? ZSoftTextStorage, storage.editedMask.contains(.editedCharacters) else { return }
         let r = storage.editedCharacterRange
+        textView.keptTop?.layoutsToCheck = 0 // its offset may be another character now
         if !suppressChanges { textView.textWasEdited(r) }
         lineIndex.update(textView.text, editedRange: r, changeInLength: storage.changeInLength)
         highlighter?.edited(in: textView.text, range: r, changeInLength: storage.changeInLength)

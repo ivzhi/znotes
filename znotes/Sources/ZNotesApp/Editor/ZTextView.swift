@@ -248,6 +248,7 @@ final class ZTextView: NSTextView {
     /// The wrapped text is about to get another width, and it was laid out for that width (see `EditorController+Width`).
     var beforeWrapWidthChange: (() -> Void)?
     var afterWrapWidthChange: (() -> Void)?
+    var afterLayoutOfSameWidth: (() -> Void)?
     /// Set from the change of the width to the layout that follows.
     var topToPutBack: TopRow?
     /// The last one put back; it counts while that row is at the top of the screen.
@@ -266,7 +267,7 @@ final class ZTextView: NSTextView {
         super.layout()
         updateViewportWidth()
         recordDrawnRows()
-        if topToPutBack != nil { afterWrapWidthChange?() }
+        if topToPutBack != nil { afterWrapWidthChange?() } else if keptTop != nil { afterLayoutOfSameWidth?() }
         onLayout?()
     }
 
