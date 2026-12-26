@@ -108,6 +108,7 @@ enum TestHooks {
 
     private static func perform(_ steps: ArraySlice<Step>, _ app: AppController) {
         guard let step = steps.first else { return }
+        MainLatency.step = step.op
         let rest = steps.dropFirst()
         let next = { (delay: Double) in
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { run(rest, app) }
@@ -1211,8 +1212,8 @@ enum MainLatency {
     /// fails once in a while, look at the longest turn first. Sleeping and drawing are not counted (a frame costs nothing for a
     /// covered window and tens of milliseconds without a GPU, whatever the app does in between).
     static var meanWaitMs: Double? { stopped > started ? squares / 2 / (stopped - started) : nil }
-    /// Average time of a fixed piece of work done on the main thread in between: the speed of this machine, build and
-    /// moment. It slows down together with the app; `meanWaitMs / referenceMs` is comparable between machines.
+    /// Average time of `work()` done on the main thread in between: the speed of this machine and moment. It slows down
+    /// together with the app; `meanWaitMs / referenceMs` is comparable between machines and builds.
     static var referenceMs: Double? { ticks > 0 ? reference / ticks : nil }
     private static var longestTurnMs = 0.0
     /// The most processor time the main thread took in one turn, in units of `work()` as fast as it ever was meanwhile:
@@ -1220,16 +1221,22 @@ enum MainLatency {
     /// that others keep busy, nor for a disk or a lock.
     static var longestTurnWork: Double? { fastestWork < .infinity ? longestTurnCPU / fastestWork : nil }
     private static var longestTurnCPU = 0.0, fastestWork = Double.infinity
+    /// Which turn that was: the step of the script (two, if the next one began in it) and the time since `start()`.
+    private(set) static var longestTurnPlace = "none"
+    /// The step the script is at. A step that waits stays the current one.
+    static var step: String?
 
     private static var running = false
     private static var started = 0.0, stopped = 0.0, squares = 0.0, ticks = 0.0, reference = 0.0
     private static var observers: [CFRunLoopObserver] = []
-    private static var sink: UInt64 = 0
+    private static var names: [String] = []
 
     static func start() {
+        // The same names in the same mixed order every time, ready before the first measurement.
+        names = (0..<100).map { "file \($0 * 37 % 100).txt" }
         maxMs = 0
         (squares, ticks, reference, longestTurnMs) = (0, 0, 0, 0)
-        (longestTurnCPU, fastestWork) = (0, .infinity)
+        (longestTurnCPU, fastestWork, longestTurnPlace) = (0, .infinity, "none")
         started = now()
         stopped = started
         running = true
@@ -1247,7 +1254,7 @@ enum MainLatency {
     /// Work happens between two calls of the run loop's observers; AppKit draws in the observers, between ours.
     private static func measureTurns() {
         observers.forEach(CFRunLoopObserverInvalidate)
-        var turnStart = now(), cpuStart = cpuTime(), asleep = false
+        var turnStart = now(), cpuStart = cpuTime(), asleep = false, firstStep = step
         let all = CFRunLoopActivity.allActivities.rawValue
         observers = [
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.min) { _, _ in
@@ -1255,11 +1262,16 @@ enum MainLatency {
                 let turn = now() - turnStart
                 squares += turn * turn
                 longestTurnMs = max(longestTurnMs, turn)
-                longestTurnCPU = max(longestTurnCPU, cpuTime() - cpuStart)
+                let cpu = cpuTime() - cpuStart
+                guard cpu > longestTurnCPU else { return }
+                longestTurnCPU = cpu
+                let steps = [firstStep, step == firstStep ? nil : step].compactMap { $0 }.joined(separator: " → ")
+                longestTurnPlace = "\(steps.isEmpty ? "" : steps + ", ")\(Int(turnStart - started)) ms after the start"
             },
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.max) { _, activity in
                 turnStart = now()
                 cpuStart = cpuTime()
+                firstStep = step
                 asleep = activity == .beforeWaiting
             },
         ]
@@ -1284,10 +1296,10 @@ enum MainLatency {
         }
     }
 
+    /// Sorts 100 names, as the folder tree does. Nearly all of it runs inside macOS, so it takes the same time in a debug and
+    /// in an optimized build: a loop of our own would get many times faster with `-O`, and the limits would lose their meaning.
     private static func work() {
-        var x = sink | 1
-        for _ in 0..<5_000 { x = x &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407 }
-        sink = x
+        _ = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// Adds the measurements to a dump.
@@ -1298,6 +1310,7 @@ enum MainLatency {
         json["mainLatencyReferenceMs"] = referenceMs
         json["mainLatencyLongestTurnMs"] = longestTurnMs
         json["mainLatencyLongestTurnWork"] = longestTurnWork
+        json["mainLatencyLongestTurnPlace"] = longestTurnPlace
     }
 }
 

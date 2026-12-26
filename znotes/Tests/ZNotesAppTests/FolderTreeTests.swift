@@ -409,11 +409,13 @@ final class FolderTreeTests: XCTestCase {
     }
 
     /// The main thread never had much to do at once. In units of work, not in milliseconds: a slow or a busy machine must
-    /// not fail this. That it does not wait for the disk is checked by `FolderReadingTests.testMainThreadDoesNotWaitForTheDisk`.
+    /// not fail this. Sorting all the names here (120 – 170) is noticed when the folder opens, not when it is sorted by size.
+    /// Waiting for the disk takes no processor time: `FolderReadingTests.testMainThreadDoesNotWaitForTheDisk` checks it for the
+    /// reading of folders, but nothing here would notice `FolderTree` itself waiting for the disk.
     private func assertMainThreadWasFree(line: UInt = #line) throws {
         let work = try XCTUnwrap(MainLatency.longestTurnWork, line: line)
-        print("znotes: big folder, longest turn of the main thread: \(Int(work)) units of work")
-        XCTAssertLessThan(work, 100, "usually 10 – 30; reading the folder or sorting its names here takes 120 and more", line: line)
+        print("znotes: big folder, longest turn of the main thread: \(Int(work)) units of work, \(MainLatency.longestTurnPlace)")
+        XCTAssertLessThan(work, 100, "usually 10 – 35; reading the folder here takes 170 and more", line: line)
     }
 
     /// NFR-2: the main thread while a folder with 10 000 files opens.
