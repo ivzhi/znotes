@@ -22,17 +22,28 @@ final class Document {
     private(set) var lineEnding: LineEnding { didSet { editor?.textView.lineEnding = lineEnding } }
     /// The user chose `lineEnding`; otherwise it follows the file when that is read again.
     private(set) var lineEndingChosen = false
+    /// The tab differs from its file. Setting false: the file has now exactly what the tab has. Setting true: what the
+    /// file has is not known, so no edit makes the tab unchanged again until it is saved or read.
     var isDirty: Bool {
+        get { differsFromFile }
+        set {
+            saved = newValue ? nil : savedNow()
+            differsFromFile = newValue
+        }
+    }
+    private var differsFromFile: Bool {
         didSet {
-            guard oldValue != isDirty else { return }
+            guard oldValue != differsFromFile else { return }
             notifyChange()
             NotificationCenter.default.post(name: .znOpenFilesChanged, object: nil)
         }
     }
+    /// What ⌘S wrote or the file was read as. Nil when it is not known, and in a tab without a file.
+    private var saved: SavedContent?
     /// Version on disk this document is based on.
     var fingerprint: FileFingerprint? { didSet { if fingerprint != nil { vanished = nil } } }
-    /// The file is gone from its place: what it was. Not in the session.
-    private(set) var vanished: VanishedFile?
+    /// The file is gone from its place: the version it had. Not in the session.
+    private(set) var vanished: FileFingerprint?
     /// Bumped on every text change; the session writer compares it with what it already persisted.
     private(set) var contentVersion = 0
     /// Text revision as plugins see it (`rev` in the ABI): +1 on every text change, with or without an editor.
@@ -91,7 +102,7 @@ final class Document {
     /// `restoredSelection` comes from a version that turned all breaks into LF: it is moved once the file is read.
     var restoredSelectionCountsLF = false
     /// The file on disk has not been read yet (tab restored from the session): the tab must not be saved over it.
-    var needsLoadFromDisk = false
+    var needsLoadFromDisk = false { didSet { if needsLoadFromDisk { saved = nil } } }
     /// Reading it failed: tried again when the file changes or the tab is shown, without repeating the message.
     var loadFailed = false
     /// Dirty file tab restored from the session: compare with disk when first shown.
@@ -111,7 +122,8 @@ final class Document {
         self.hasBOM = hasBOM
         self.lineEnding = lineEnding
         self.lineEndingChosen = lineEndingChosen
-        self.isDirty = isDirty
+        differsFromFile = isDirty
+        saved = isDirty ? nil : savedNow()
     }
 
     var isUntitled: Bool { fileURL == nil }
@@ -129,6 +141,7 @@ final class Document {
                 editor.replaceAllText(newValue) // the editor reports the change (textEdited)
             } else {
                 let old = NSRange(location: 0, length: (pendingText as NSString).length)
+                saved?.edits.willReplace(old, withLength: (newValue as NSString).length, in: pendingText as NSString)
                 pendingText = newValue
                 // The first read of the file is not a change: nobody has seen the text before it.
                 if !initialLoad { textEdited(old, newValue) }
@@ -157,6 +170,9 @@ final class Document {
         editor = e
         undoManager.textView = e.textView
         // Wherever the editor is created (shown tab or a plugin edit in a background tab), changes reach plugins.
+        e.willReplaceText = { [weak self, unowned e] range, length in
+            self?.saved?.edits.willReplace(range, withLength: length, in: e.textView.text)
+        }
         e.onTextEdited = { [weak self] range, text in self?.textEdited(range, text) }
         for (layer, decorations) in earlyDecorations { try? e.decorations.set(decorations, layer: layer, revision: revision) }
         earlyDecorations = [:]
@@ -195,7 +211,7 @@ final class Document {
     /// Called by the editor on every user edit.
     func textDidChange() {
         contentVersion += 1
-        isDirty = true
+        compareWithSaved()
         notifyChange()
     }
 
@@ -210,35 +226,53 @@ final class Document {
     /// Another tab takes over the choice of this one.
     func copyLineEnding(from other: Document) { (lineEnding, lineEndingChosen) = (other.lineEnding, other.lineEndingChosen) }
 
-    struct VanishedFile {
-        let version: FileFingerprint
-        fileprivate let hadEdits: Bool
-        fileprivate let state: SavedState
-    }
-
     /// What ⌘S would write: the text and its encoding.
-    fileprivate struct SavedState: Equatable {
-        var contentVersion: Int, encoding: TextEncoding, hasBOM: Bool
+    private struct SavedContent {
+        var encoding: TextEncoding, hasBOM: Bool
+        var edits = UnsavedEdits()
     }
 
-    private var savedState: SavedState {
-        SavedState(contentVersion: contentVersion, encoding: encoding, hasBOM: hasBOM)
+    private func savedNow() -> SavedContent? {
+        isUntitled || needsLoadFromDisk ? nil : SavedContent(encoding: encoding, hasBOM: hasBOM)
+    }
+
+    /// After every change of the text, the encoding or the BOM.
+    private func compareWithSaved() {
+        differsFromFile = vanished != nil || !hasSavedContent()
+    }
+
+    private func hasSavedContent() -> Bool {
+        guard saved?.encoding == encoding, saved?.hasBOM == hasBOM else { return false }
+        return saved?.edits.isUndone(in: editor?.textView.text ?? pendingText as NSString) ?? false
+    }
+
+    /// The text will be saved in another encoding. Back in the encoding of the file, it gets the BOM of the file.
+    func convert(to encoding: TextEncoding) {
+        self.encoding = encoding
+        if let saved, saved.encoding == encoding { hasBOM = saved.hasBOM }
+        else if encoding.bom == nil { hasBOM = false }
+        else if encoding == .utf16LE || encoding == .utf16BE { hasBOM = true }
+        compareWithSaved()
+    }
+
+    func toggleBOM() {
+        hasBOM.toggle()
+        compareWithSaved()
     }
 
     /// The file was deleted or moved away: only the tab has the text now.
     func fileVanished() {
         guard let version = fingerprint else { return }
-        let file = VanishedFile(version: version, hadEdits: isDirty, state: savedState)
         fingerprint = nil
-        vanished = file
-        isDirty = true
+        vanished = version
+        compareWithSaved()
     }
 
     /// The tab is based on the same version of the file as before it vanished; without edits it is saved again.
     func fileReturned() {
-        guard let file = vanished else { return }
-        fingerprint = file.version
-        isDirty = file.hadEdits || file.state != savedState
+        guard let version = vanished else { return }
+        fingerprint = version
+        compareWithSaved()
     }
 
     /// The editor's view state once it is on screen; before that, the restored one (also when a plugin edit
@@ -272,6 +306,7 @@ final class Document {
         self.initialLoad = initialLoad
         defer { self.initialLoad = false }
         needsLoadFromDisk = false
+        saved = nil // the caller says when the tab is the same as the file; until then the old text is not worth keeping
         needsIndentDetection = true
         encoding = decoded.encoding
         hasBOM = decoded.hasBOM

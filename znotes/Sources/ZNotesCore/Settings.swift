@@ -46,6 +46,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// The list of words opens by itself while code is typed.
     public var autoComplete = true
     public var showInvisibles = false
+    /// The "Escapes" checkbox of the search bar.
+    public var searchSpecialCharacters = false
     /// Button bar between the menu and the tabs (View › Button Bar).
     public var showToolbar = true
     /// The folder tree shows hidden files and folders.
@@ -97,6 +99,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         validateJSON = (try? c.decodeIfPresent(Bool.self, forKey: .validateJSON)) ?? d.validateJSON
         autoComplete = (try? c.decodeIfPresent(Bool.self, forKey: .autoComplete)) ?? d.autoComplete
         showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
+        searchSpecialCharacters = (try? c.decodeIfPresent(Bool.self, forKey: .searchSpecialCharacters)) ?? d.searchSpecialCharacters
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar
         showHiddenFiles = (try? c.decodeIfPresent(Bool.self, forKey: .showHiddenFiles)) ?? d.showHiddenFiles
         treePageSize = Self.pageSize((try? c.decodeIfPresent(Double.self, forKey: .treePageSize)) ?? Double(d.treePageSize))

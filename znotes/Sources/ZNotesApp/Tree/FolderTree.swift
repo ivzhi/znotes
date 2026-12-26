@@ -399,11 +399,19 @@ final class FolderTree: NSObject {
         model.setPage(page, of: section, in: folder)
         if !keep { outline.deselectAll(nil) }
         folderSetChanged()
-        // The page starts at its beginning, wherever the user was in the one before.
-        if let row = row(of: folder) {
-            show(row)
-        } else if folder == FilePath.root { scroll(to: 0) }
-        if let row = row(of: pager), !outline.rows(in: outline.visibleRect).contains(row) { outline.scrollRowToVisible(row) }
+        showPage(folder, section, pager)
+    }
+
+    /// The page starts at its beginning, wherever the user was in the one before. Its row of pages is at its end and stays
+    /// out of sight when the page is longer than the screen. A page that is seen as a whole does not move the screen.
+    private func showPage(_ folder: String, _ section: TreeModel.Section, _ pager: String) {
+        let first = model.rows(in: folder).first {
+            if case .entry(_, let file, _) = $0 { (file.kind == .folder) == (section == .folders) } else { false }
+        }
+        guard let start = first.flatMap({ row(of: $0.key) }), let end = row(of: pager) else { return }
+        view.layoutSubtreeIfNeeded()
+        let top = outline.rect(ofRow: start).minY, clip = view.scrollView.contentView.bounds
+        if top < clip.minY || outline.rect(ofRow: end).maxY > clip.maxY { scroll(to: top) }
     }
 
     private func turnSelectedPager(_ by: Int) -> Bool {

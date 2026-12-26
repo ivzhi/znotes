@@ -32,7 +32,8 @@ import ZNotesPlugins
 ///   `ui-open` (opens every window of znotes), `ui-texts` (path: every text in the windows and menus),
 ///   `ui-clipped` (path: the texts that do not fit, in the usual and in the smallest size of every window),
 ///   `ui-snapshots` (path: a folder for a picture of every window),
-///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`).
+///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`;
+///   goes on when the file is saved or opened, `timeout` seconds for each wait).
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
 ///   script is not run again.
 /// - `ZNOTES_TEST_PASTEBOARD=<name>`: with a script, this pasteboard is used instead of the clipboard.
@@ -187,6 +188,7 @@ enum TestHooks {
             wc.findBar.findField.stringValue = step.path ?? ""
             if let rep = step.text { wc.findBar.replaceField.stringValue = rep }
             wc.findBar.regexBox.state = step.flags?.contains("regex") == true ? .on : .off
+            wc.findBar.specialsBox.state = step.flags?.contains("specials") == true ? .on : .off
             wc.findBar.refresh()
             next(0.1)
         case "find-dump":
@@ -395,23 +397,46 @@ enum TestHooks {
             // Chooses the file like a person does: the panel is the real one of "Open…" or "Save As…".
             let before = Set(NSApp.windows.map(ObjectIdentifier.init))
             if step.name == "save" { wc.saveDocumentAs(nil) } else { app.openDocument(nil) }
-            let url = URL(fileURLWithPath: step.path ?? "")
+            let url = URL(fileURLWithPath: step.path ?? ""), saves = step.name == "save", timeout = step.timeout ?? 30
             var panel: NSWindow?
-            waitUntil(timeout: 10, app: app, what: "a file panel") {
+            waitUntil(timeout: timeout, app: app, what: "a file panel") {
                 panel = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.responds(to: NSSelectorFromString("directoryURL")) }
                 return panel != nil
             } done: {
                 guard let panel else { return next(0) }
                 // Another process draws the usual panel: it can only be cancelled from here.
-                guard !(panel is NSSavePanel) else { panel.perform(NSSelectorFromString("cancel:"), with: nil); return next(1) }
-                panel.setValue(step.name == "save" ? url.deletingLastPathComponent() : url, forKey: "directoryURL")
-                if step.name == "save" { panel.setValue(url.lastPathComponent, forKey: "nameFieldStringValue") }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard !(panel is NSSavePanel) else {
+                    panel.perform(NSSelectorFromString("cancel:"), with: nil)
+                    return waitUntil(timeout: timeout, app: app, what: "the end of the file panel") { !panel.isVisible } done: { next(0) }
+                }
+                // The panel reads the folder first and selects the file after that; "Open" does nothing until then.
+                // On a busy machine a panel that has just appeared may forget the file. The same file again changes nothing in a
+                // panel that already shows its folder: go to another folder first, and come back a moment later.
+                var again = Date(), pause = 1.0, away = true
+                waitUntil(timeout: timeout, app: app, what: "\(url.path) in the file panel") {
+                    if let chosen = panel.value(forKey: "URL") as? URL, isSameFile(chosen, url) { return true }
+                    guard Date() >= again else { return false }
+                    if away {
+                        panel.setValue(saves ? url.deletingLastPathComponent() : url, forKey: "directoryURL")
+                        if saves { panel.setValue(url.lastPathComponent, forKey: "nameFieldStringValue") }
+                        again = Date().addingTimeInterval(pause)
+                        pause *= 2
+                    } else {
+                        panel.setValue(URL(fileURLWithPath: "/"), forKey: "directoryURL")
+                        again = Date().addingTimeInterval(0.3)
+                    }
+                    away.toggle()
+                    return false
+                } done: {
                     if let p = step.text, let data = try? JSONSerialization.data(withJSONObject: UITexts.of(panel), options: [.prettyPrinted, .sortedKeys]) {
                         FileManager.default.createFile(atPath: p, contents: data)
                     }
                     panel.perform(NSSelectorFromString("ok:"), with: nil)
-                    next(1)
+                    waitUntil(timeout: timeout, app: app, what: "\(url.path) to be \(saves ? "saved" : "opened")") {
+                        !panel.isVisible && app.windowControllers.contains { $0.documents.contains { doc in
+                            doc.fileURL.map { isSameFile($0, url) } == true && !(saves ? doc.isDirty : doc.needsLoadFromDisk)
+                        } }
+                    } done: { next(0) }
                 }
             }
         case "press":
@@ -946,6 +971,16 @@ enum TestHooks {
     private static func expandEscapes(_ s: String) -> String {
         s.replacingOccurrences(of: "\\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
             .replacingOccurrences(of: "\\e", with: "\u{1b}")
+    }
+
+    /// The open panel gives a file reference (`file:///.file/id=…`), and the folder of temporary files is behind a symbolic link.
+    private static func isSameFile(_ a: URL, _ b: URL) -> Bool {
+        func path(_ url: URL) -> String {
+            let url = (url as NSURL).filePathURL ?? url
+            // The folder, not the file: the file to save does not exist yet.
+            return url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path
+        }
+        return path(a) == path(b)
     }
 
     /// Polls a condition every 50 ms. On timeout writes the dump (next to the script) and exits with code 3.

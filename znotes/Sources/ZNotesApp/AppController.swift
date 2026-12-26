@@ -828,7 +828,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// The file is back as it was: the tab belongs to it again. Another file at its place is left alone: ⌘S asks about it.
     private func relinkReturnedFile(_ doc: Document) {
-        guard let known = doc.vanished?.version, let url = doc.fileURL,
+        guard let known = doc.vanished, let url = doc.fileURL,
               let current = FileFingerprint.of(url), current.sameVersion(as: known) else { return }
         doc.fileReturned()
         watch(doc)
@@ -1038,6 +1038,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         windowControllers.forEach { $0.settingsDidChange() }
         settingsWindow?.sync()
         return true
+    }
+
+    /// The checkbox of a search bar: remembered for the next launch and new windows; other open bars keep theirs, as
+    /// with their other checkboxes.
+    func rememberSearchSpecialCharacters(_ on: Bool) {
+        guard settings.searchSpecialCharacters != on else { return }
+        do {
+            try SettingsFile.update(["searchSpecialCharacters"], to: JSONValue(any: on))
+            settings.searchSpecialCharacters = on
+        } catch {
+            reportSettingsWriteError(error)
+        }
     }
 
     // MARK: Language (settings window)

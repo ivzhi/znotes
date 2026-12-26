@@ -25,6 +25,10 @@ static const NSInteger ZSoftMaxPiece = 4000;
 /// What the current edit did to the characters. `editedRange` may be larger: it also covers moved boundaries.
 @property (readonly) NSRange editedCharacterRange;
 
+/// Called before every change of the characters, while `rawText` still has the old ones: the range and the length of the
+/// replacement.
+@property (nonatomic, copy, nullable) void (^willReplaceCharacters)(NSRange range, NSInteger length);
+
 /// Boundaries inside long lines, ascending (tests).
 @property (readonly) NSArray<NSNumber *> *boundaries;
 
