@@ -14,6 +14,10 @@ struct SettingsSection {
 /// The rows of one section, one under another.
 final class SettingsPane: NSView {
     let rows: [SettingsRow]
+    /// What "Reset Section" resets: everything in the section, unless the section narrows it (colors: only the chosen theme).
+    lazy var entriesToReset: [SettingsCatalog.Entry] = rows.map(\.entry) {
+        didSet { (window?.windowController as? SettingsWindowController)?.sync() } // the button follows
+    }
     override var isFlipped: Bool { true }
 
     init(rows: [SettingsRow]) {

@@ -1382,6 +1382,22 @@
         "ru": "Сбросить",
         "text": "Repor"
       },
+      "Reset All Settings…": {
+        "ru": "Сбросить все настройки…",
+        "text": "Repor todas as definições…"
+      },
+      "Reset Section": {
+        "ru": "Сбросить раздел",
+        "text": "Repor secção"
+      },
+      "Reset all settings?": {
+        "ru": "Сбросить все настройки?",
+        "text": "Repor todas as definições?"
+      },
+      "Reset the section “{0}”?": {
+        "ru": "Сбросить раздел «{0}»?",
+        "text": "Repor a secção «{0}»?"
+      },
       "Reset: {0}": {
         "ru": "Сбросить: {0}",
         "text": "Repor: {0}"
@@ -1730,6 +1746,10 @@
         "ru": "Имя «{0}» уже занято.",
         "text": "O nome “{0}” já está a ser utilizado."
       },
+      "The oldest recent files will be removed from the list: {0}.": {
+        "ru": "Из списка недавних файлов пропадут самые старые: {0}.",
+        "text": "Os ficheiros recentes mais antigos serão removidos da lista: {0}."
+      },
       "The paths were not copied": {
         "ru": "Пути не скопированы",
         "text": "Os caminhos não foram copiados"
@@ -1873,6 +1893,14 @@
       "There were no unsaved changes.": {
         "ru": "Несохранённых правок не было.",
         "text": "Não havia alterações por guardar."
+      },
+      "These will get their default values:\n{0}\n\nPlugins and their settings will not change. This cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nПлагины и их настройки не изменятся. Отменить сброс нельзя.",
+        "text": "Voltarão aos valores predefinidos:\n{0}\n\nOs plugins e as suas definições não serão alterados. Esta ação não pode ser anulada."
+      },
+      "These will get their default values:\n{0}\n\nThis cannot be undone.": {
+        "ru": "Значения по умолчанию получат:\n{0}\n\nОтменить сброс нельзя.",
+        "text": "Voltarão aos valores predefinidos:\n{0}\n\nEsta ação não pode ser anulada."
       },
       "They will be terminated on quit.": {
         "ru": "При выходе они будут завершены.",
