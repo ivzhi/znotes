@@ -478,6 +478,86 @@ final class FileRelocatorTests: XCTestCase {
         XCTAssertNil(field.field.superview)
     }
 
+    /// The user has gone to another row: the next key is for that one.
+    func testSelectionStaysWhereTheUserWent() throws {
+        let a = try file("a.txt"), c = try file("c.txt")
+        showRoot()
+        let field = try startField(a)
+        field.field.currentEditor()?.insertText("b")
+        wc.window?.makeFirstResponder(tree.outline)
+        tree.outline.selectRowIndexes([try XCTUnwrap(tree.testRow(c))], byExtendingSelection: false)
+        waitUntil("renamed") { tree.rename == nil && tree.testRow(root + "/b.txt") != nil }
+        pause(0.3)
+        XCTAssertEqual(names(), ["b.txt", "c.txt"])
+        XCTAssertEqual(selected, [c])
+    }
+
+    /// The tree closes the field itself: the typed name is applied, a reason is not lost.
+    func testTypedNameIsAppliedWhenTheTreeGoesElsewhere() throws {
+        let sub = try folder("sub"), z = try file("z.txt")
+        for i in 10..<25 { try file("p\(i).txt") }
+        showRoot()
+        let ways: [(String, () throws -> Void)] = [
+            ("favorite", { self.tree.reveal(sub, expandsLast: true) }),
+            ("another row", {
+                self.tree.outline.selectRowIndexes([try XCTUnwrap(self.tree.testRow(z))], byExtendingSelection: false)
+                self.tree.startRenaming()
+                XCTAssertEqual(self.tree.rename?.path, z)
+            }),
+            ("sorting", { self.tree.apply(showsHidden: false, pageSize: 10, sort: .size) }),
+            ("page", { self.tree.turn(self.root, .files, to: 1) }),
+            ("closed panel", { self.wc.toggleTree(nil) }),
+        ]
+        for (i, (name, go)) in ways.enumerated() {
+            for taken in [false, true] {
+                tree.rename?.close()
+                tree.apply(showsHidden: false, pageSize: 100)
+                wc.noticeBar.message = nil
+                let old = "a\(i)\(taken).txt", new = taken ? "z.txt" : "b\(i).txt"
+                try file(old)
+                showRoot()
+                try startField(root + "/" + old).field.currentEditor()?.selectAll(nil)
+                tree.rename?.field.currentEditor()?.insertText(new)
+                try go()
+                XCTAssertNotEqual(tree.rename?.path, root + "/" + old, name)
+                if taken {
+                    waitUntil("the reason: \(name)") { wc.noticeBar.text.contains(old) }
+                    XCTAssertTrue(exists(root + "/" + old), name)
+                } else {
+                    waitUntil("renamed: \(name)") { exists(root + "/" + new) }
+                    XCTAssertFalse(exists(root + "/" + old), name)
+                    pause(0.2)
+                    XCTAssertEqual(wc.noticeBar.text, "", name)
+                }
+            }
+        }
+        XCTAssertEqual(read(z), "text")
+    }
+
+    /// ↩ is pressed, the field goes before the answer.
+    func testReasonComesAfterTheFieldIsGone() throws {
+        let a = try file("a.txt")
+        showRoot()
+        app.relocator.willRename = { try? self.file("b.txt", "other") }
+        try startField(a).testCommit("b.txt")
+        XCTAssertEqual(tree.rename?.isBusy, true)
+        tree.reveal(root)
+        XCTAssertNil(tree.rename)
+        waitUntil("the reason") { wc.noticeBar.text.contains("a.txt") }
+        XCTAssertEqual(read(a), "text")
+        XCTAssertEqual(read(root + "/b.txt"), "other")
+    }
+
+    func testMarkerIsNotSeenUnderTheField() throws {
+        let a = try file("a.txt")
+        try type("edit ", in: open(a))
+        showRoot()
+        let field = try startField(a), cell = try XCTUnwrap(field.field.superview as? TreeEntryView)
+        XCTAssertTrue(cell.marker.isHidden)
+        try press(53, "\u{1b}")
+        XCTAssertFalse(cell.marker.isHidden)
+    }
+
     func testMenuItemIsForOneRow() throws {
         let a = try file("a.txt"), b = try file("b.txt")
         showRoot()

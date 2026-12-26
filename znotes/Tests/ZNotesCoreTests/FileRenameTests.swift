@@ -309,4 +309,19 @@ final class FileRenameTests: XCTestCase {
         model.rename("/zz/in/f20", to: "/zz/in/.f20")
         XCTAssertEqual(model.rows(in: "/zz/in").first?.key, "/zz/in/.f20", "open: shown though it is hidden")
     }
+
+    /// The tree is on its way to a file and waits for a folder to be read.
+    func testTreeStillGoesWhereItWasGoing() {
+        for (goal, folder) in [("/x/in/a", "/y/in"), ("/z/a", "/z")] {
+            let model = TreeModel(expanded: [], pageSize: 10)
+            model.setListing(DirectoryListing(path: "/", entries: [FileEntry(name: "x", kind: .folder), FileEntry(name: "z", kind: .folder)]))
+            model.setListing(DirectoryListing(path: "/x", entries: [FileEntry(name: "in", kind: .folder)]))
+            _ = model.reveal(goal)
+            model.rename("/x", to: "/y")
+            XCTAssertTrue(model.isRevealing)
+            guard case .read(folder) = model.continueReveal() else { XCTFail(goal); continue }
+            model.setListing(DirectoryListing(path: folder, entries: [FileEntry(name: "a", kind: .file)]))
+            guard case .done(folder + "/a") = model.continueReveal() else { XCTFail(goal); continue }
+        }
+    }
 }

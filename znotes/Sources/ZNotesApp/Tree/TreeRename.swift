@@ -80,17 +80,34 @@ final class TreeRename: NSObject, NSTextFieldDelegate {
     private func commit() {
         guard !isBusy, !isClosed else { return }
         let new = field.stringValue
-        guard new != name, let onRename = tree?.onRename else { return close() }
+        guard new != name else { return close() }
+        send(new)
+    }
+
+    private func send(_ new: String) {
+        guard let tree, let onRename = tree.onRename else { return close() }
         isBusy = true
-        onRename(path, new) { [weak self] reason in
-            guard let self else { return }
+        onRename(path, new) { [weak self, weak tree, name] reason in
+            // The field may be gone by now: the reason is shown all the same.
+            guard let self, !self.isClosed else {
+                if let reason { tree?.onRenameFailed?(name, reason) }
+                return
+            }
             self.isBusy = false
-            guard let reason else { return self.close(renamedTo: new) }
+            // The selection is where the user went.
+            guard let reason else { return self.close(renamedTo: self.isLeft ? nil : new) }
             guard self.isLeft else { return self.show(reason) }
-            let tree = self.tree
             self.close()
-            tree?.onRenameFailed?(self.name, reason)
+            tree?.onRenameFailed?(name, reason)
         }
+    }
+
+    /// The tree is about to show something else: the field goes at once, the typed name is applied.
+    func leave() {
+        guard !isClosed else { return }
+        let new = field.stringValue, isTyped = !isBusy && new != name
+        close()
+        if isTyped { send(new) }
     }
 
     /// For tests: the name as if it was typed, and ↩.
@@ -177,8 +194,8 @@ extension FolderTree {
     /// Exactly one file or folder can be renamed at a time.
     func startRenaming(_ nodes: [Node]? = nil) {
         let nodes = nodes ?? selectedEntries
-        guard nodes.count == 1, let entry = nodes[0].entry, isRunning else { return }
-        rename?.close()
+        guard nodes.count == 1, let entry = nodes[0].entry, isRunning, rename?.path != entry.path else { return }
+        rename?.leave()
         model.cancelReveal()
         let row = outline.row(forItem: nodes[0])
         guard row >= 0 else { return }

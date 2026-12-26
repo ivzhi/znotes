@@ -159,7 +159,8 @@ public final class TreeModel {
         func moved<T>(_ values: [String: T]) -> [String: T] {
             Dictionary(values.map { (moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
         }
-        target = nil
+        // The way to another place goes on, by the new name if it leads through this one.
+        if let t = target { target = (moved("/" + t.names.joined(separator: "/")).split(separator: "/").map(String.init), t.expandsLast) }
         let parent = FilePath.parent(old)
         let isLink = listings[parent].map { l in (l.folders + l.files).contains { $0.name == FilePath.name(old) && $0.isLink } } ?? false
         if let listing = listings[parent] {

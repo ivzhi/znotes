@@ -182,7 +182,7 @@ final class FolderTree: NSObject {
     /// Nothing is read any more.
     func stop() {
         guard isRunning else { return }
-        rename?.close()
+        rename?.leave()
         isRunning = false
         timer?.invalidate()
         timer = nil
@@ -196,7 +196,7 @@ final class FolderTree: NSObject {
     func apply(showsHidden: Bool, pageSize: Int, sort: TreeSort = .name, columns: [TreeColumn] = []) {
         let viewChanged = self.columns != columns || model.sort != sort
         guard model.showsHidden != showsHidden || model.pageSize != pageSize || viewChanged else { return }
-        rename?.close()
+        rename?.leave()
         model.showsHidden = showsHidden
         model.pageSize = pageSize
         model.sort = sort
@@ -263,7 +263,7 @@ final class FolderTree: NSObject {
     /// Expands the way to the path, selects it and scrolls to it. `expandsLast`: a folder to look into.
     func reveal(_ path: String, expandsLast: Bool = false) {
         guard isRunning else { return }
-        rename?.close()
+        rename?.leave()
         advance(model.reveal(path, expandsLast: expandsLast))
     }
 
@@ -441,7 +441,7 @@ final class FolderTree: NSObject {
 
     /// The selection goes: the user must not act on files that are not on the screen any more.
     func turn(_ folder: String, _ section: TreeModel.Section, to page: Int) {
-        rename?.close()
+        rename?.leave()
         model.cancelReveal()
         let pager = TreeModel.Row.pager(folder: folder, section, page: 0, pages: 0).key
         let keep = keys(at: outline.selectedRowIndexes) == [pager]
