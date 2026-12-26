@@ -41,6 +41,24 @@ pub struct Cell {
     pub missing: Option<[String; 2]>,
 }
 
+/// Where the cursor is, as znotes shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// In this cell of a grid of so many rows and columns.
+    Grid { cell: (usize, usize), size: (usize, usize) },
+    /// In the source of the table.
+    Source,
+    /// The grid for this text is not there yet, or znotes cannot tell.
+    Unknown,
+}
+
+/// What an action does, and the cell the cursor is in after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Done {
+    pub change: Change,
+    pub cell: Option<(usize, usize)>,
+}
+
 /// A table that can be shown as a grid.
 #[derive(Debug)]
 pub struct Table<'a> {
@@ -246,22 +264,29 @@ impl<'a> Table<'a> {
         Some((row, ends.take_while(|end| *end < at).count().min(last)))
     }
 
-    /// The action in the cell of the selection. Missing cells of a row are all at one place, and the plugin cannot know which
-    /// of them znotes shows the cursor in: no column is changed from there, it could be another one.
-    pub fn change_at(&self, action: Action, cell: (usize, usize), selection: Range16) -> Option<Change> {
-        let at = selection.start;
-        let of_column =
-            !matches!(action, Action::RowAbove | Action::RowBelow | Action::DeleteRow | Action::DeleteTable);
-        let here = self.rows.get(cell.0)?.iter().filter(|c| (c.range.start..=c.range.end()).contains(&at)).count();
-        if of_column && here > 1 {
-            None
-        } else {
-            self.change(action, cell, selection)
+    /// The cell an action works in. `cell` is that of the selection, which is not enough: missing cells of a row are all at one
+    /// place, and only znotes knows in which of them it shows the cursor. `None`: it could be another column.
+    pub fn cell_for(&self, action: Action, shown: Shown, cell: (usize, usize), at: u32) -> Option<(usize, usize)> {
+        let row = self.rows.get(cell.0)?;
+        match shown {
+            // A grid of an older text may have the same place in another row, or another number of columns.
+            Shown::Grid { cell: known, size }
+                if known.0 == cell.0 && size == (self.rows.len(), self.align.len()) && known.1 < size.1 =>
+            {
+                return Some(known);
+            }
+            _ if matches!(action, Action::RowAbove | Action::RowBelow | Action::DeleteRow | Action::DeleteTable) => {}
+            // Missing cells are not seen in the source.
+            Shown::Source if row[cell.1].missing.is_some() => return None,
+            Shown::Source => {}
+            _ if row.iter().filter(|c| (c.range.start..=c.range.end()).contains(&at)).count() > 1 => return None,
+            _ => {}
         }
+        Some(cell)
     }
 
     /// FR-T7: what an action does from this cell, in one step of undo. `None`: not available, or nothing to change.
-    pub fn change(&self, action: Action, cell: (usize, usize), selection: Range16) -> Option<Change> {
+    pub fn change(&self, action: Action, cell: (usize, usize), selection: Range16) -> Option<Done> {
         let (row, column) = cell;
         if row >= self.rows.len() || column >= self.align.len() {
             return None;
@@ -275,13 +300,15 @@ impl<'a> Table<'a> {
             Action::ColumnLeft => Some(self.add_column(row, column)),
             Action::ColumnRight => Some(self.add_column(row, column + 1)),
             Action::DeleteColumn if self.align.len() > 1 => self.delete_column(row, column),
-            Action::DeleteColumn | Action::DeleteTable => Some(self.delete()),
-            Action::Align(to) => self.set_align(column, to, selection),
+            Action::DeleteColumn | Action::DeleteTable => Some(Done { change: self.delete(), cell: None }),
+            Action::Align(to) => {
+                self.set_align(column, to, selection).map(|change| Done { change, cell: Some((row, column)) })
+            }
         }
     }
 
     /// `row`: the number of the new one. It is also the number of the line before it.
-    fn add_row(&self, row: usize, column: usize) -> Change {
+    fn add_row(&self, row: usize, column: usize) -> Done {
         let columns = self.align.len();
         let mut new = Row::read(self.lines[1].text);
         new.cells = vec![EMPTY.to_string(); columns];
@@ -293,7 +320,7 @@ impl<'a> Table<'a> {
         self.finish(vec![(row, end..end, format!("{eol}{}", new.write()))], row, column)
     }
 
-    fn delete_row(&self, row: usize, column: usize) -> Change {
+    fn delete_row(&self, row: usize, column: usize) -> Done {
         let (i, line) = (row + 1, &self.lines[row + 1]);
         let before = &self.lines[i - 1];
         // The last LF stays where the one below would become a part of the line break above.
@@ -308,7 +335,7 @@ impl<'a> Table<'a> {
     }
 
     /// `at`: the number of the new column.
-    fn add_column(&self, row: usize, at: usize) -> Change {
+    fn add_column(&self, row: usize, at: usize) -> Done {
         let columns = self.align.len();
         let patches = self.rewrite(|i, line| {
             let count = line.cells.len();
@@ -330,7 +357,7 @@ impl<'a> Table<'a> {
     }
 
     /// `None`: the rest would not be a table. For example, a header of dashes makes a header of the text above.
-    fn delete_column(&self, row: usize, column: usize) -> Option<Change> {
+    fn delete_column(&self, row: usize, column: usize) -> Option<Done> {
         let left = self.align.len() - 1;
         let patches = self.rewrite(|i, line| {
             if column < line.cells.len() {
@@ -344,16 +371,16 @@ impl<'a> Table<'a> {
             line.fix(i, left);
             true
         });
-        let change = self.finish(patches, row, column.min(left - 1));
+        let done = self.finish(patches, row, column.min(left - 1));
         let index = TextIndex::new(self.document);
         let mut whole = self.document.to_string();
-        for e in change.edits.iter().rev() {
+        for e in done.change.edits.iter().rev() {
             whole.replace_range(index.to_utf8(e.range.start)..index.to_utf8(e.range.end()), &e.text);
         }
         let same = |t: &Table| {
             t.lines[0].start == self.lines[0].start && t.align.len() == left && t.rows.len() == self.rows.len()
         };
-        tables(&whole).iter().any(same).then_some(change)
+        tables(&whole).iter().any(same).then_some(done)
     }
 
     /// The width of the cell stays the same when it can.
@@ -441,7 +468,7 @@ impl<'a> Table<'a> {
     }
 
     /// The cursor goes to a cell of the new table.
-    fn finish(&self, patches: Vec<Patch>, row: usize, column: usize) -> Change {
+    fn finish(&self, patches: Vec<Patch>, row: usize, column: usize) -> Done {
         let mut text = String::new();
         for (i, line) in self.lines.iter().enumerate() {
             let mut source = format!("{}{}", line.text, line.eol);
@@ -455,7 +482,8 @@ impl<'a> Table<'a> {
         let end = text[start..].find(['\r', '\n']).map_or(text.len(), |e| start + e);
         let at = start + Row::read(&text[start..end]).content(column).start;
         let cursor = Range16::new(self.lines[0].start + utf16_len(&text[..at]), 0);
-        Change { edits: self.edits(&patches), selection: vec![cursor] }
+        let change = Change { edits: self.edits(&patches), selection: vec![cursor] };
+        Done { change, cell: Some((row, column)) }
     }
 }
 
@@ -645,12 +673,17 @@ mod tests {
         String::from_utf16(&units).unwrap()
     }
 
-    /// An action in the cell with the cursor.
+    /// An action in the cell with the cursor, when znotes cannot tell which one it is.
     fn act(action: Action, marked: &str) -> Option<String> {
+        act_in(Shown::Unknown, action, marked)
+    }
+
+    fn act_in(shown: Shown, action: Action, marked: &str) -> Option<String> {
         let (text, selection) = read(marked);
         let (table, cell) =
             tables(&text).into_iter().find_map(|t| Some((t.cell_at(selection.start)?, t)).map(|(c, t)| (t, c)))?;
-        Some(write(&text, &table.change_at(action, cell, selection)?))
+        let cell = table.cell_for(action, shown, cell, selection.start)?;
+        Some(write(&text, &table.change(action, cell, selection)?.change))
     }
 
     fn check(action: Action, before: &str, after: &str) {
@@ -808,6 +841,86 @@ mod tests {
         // Only one is missing, or the cursor is in a cell of the text.
         check(DeleteColumn, "|a|b|c|\n|-|-|-|\n|1|2|¦\n", "|a|b|\n|-|-|\n|1|¦2|\n");
         check(DeleteColumn, "|a|b|c|\n|-|-|-|\n|1¦|\n|1|2|\n", "|b|c|\n|-|-|\n| ¦ |\n|2|\n");
+    }
+
+    /// znotes tells the cell: each of those at one place has its own column.
+    #[test]
+    fn columns_from_the_cell_on_the_screen() {
+        for (row, first) in [("| 1 |¦", "|  | 1 |"), ("1 |¦", "|  | 1 |"), ("1¦", "|  | 1")] {
+            let text = |names: &str, row: &str| format!("{names}\n{row}\n");
+            let start = text("|a|b|c|d|\n|-|-|-|-|", row);
+            let same = row.replace('¦', "");
+            for column in 0..4 {
+                let shown = Shown::Grid { cell: (1, column), size: (2, 4) };
+                let after = |action| act_in(shown, action, &start).unwrap().replace('¦', "");
+                let table = |at: usize, name: Option<&str>| {
+                    let (mut names, mut dashes) = (vec!["a", "b", "c", "d"], vec!["-"; 4]);
+                    match name {
+                        Some(name) => {
+                            names.insert(at, name);
+                            dashes.insert(at, " --- ");
+                        }
+                        None => {
+                            names.remove(at);
+                            dashes.remove(at);
+                        }
+                    }
+                    format!("|{}|\n|{}|", names.join("|"), dashes.join("|"))
+                };
+                let left = if column == 0 { first } else { &same };
+                assert_eq!(after(ColumnLeft), text(&table(column, Some("  ")), left), "{row:?} {column}");
+                assert_eq!(after(ColumnRight), text(&table(column + 1, Some("  ")), &same), "{row:?} {column}");
+                let rest = if column == 0 { "|  |" } else { &same };
+                assert_eq!(after(DeleteColumn), text(&table(column, None), rest), "{row:?} {column}");
+                let mut dashes = ["-"; 4];
+                dashes[column] = ":-:";
+                let dashes = format!("|a|b|c|d|\n|{}|", dashes.join("|"));
+                assert_eq!(after(Align(Center)), text(&dashes, &same), "{row:?} {column}");
+            }
+            // A grid of another text: as if znotes could not tell.
+            for (cell, size) in [((0, 3), (2, 4)), ((1, 3), (3, 4)), ((1, 3), (2, 5)), ((1, 4), (2, 4))] {
+                assert_eq!(act_in(Shown::Grid { cell, size }, DeleteColumn, &start), None, "{cell:?} {size:?}");
+                assert!(act_in(Shown::Grid { cell, size }, RowBelow, &start).is_some());
+            }
+        }
+    }
+
+    /// Only the cells of the text are there, and the cursor after the last `|` of a short row is in none.
+    #[test]
+    fn columns_in_the_source() {
+        let text = |row: &str| format!("|a|b|c|\n|-|-|-|\n{row}\n");
+        for action in [ColumnLeft, ColumnRight, DeleteColumn, Align(Center)] {
+            for row in ["| 1 |¦", "1 |¦", "|1|2|¦"] {
+                assert_eq!(act_in(Shown::Source, action, &text(row)), None, "{action:?} {row:?}");
+            }
+            for row in ["1¦", "| 1¦ |", "|1|2|3|¦"] {
+                assert!(act_in(Shown::Source, action, &text(row)).is_some(), "{action:?} {row:?}");
+            }
+        }
+        let after = act_in(Shown::Source, DeleteColumn, &text("1¦"));
+        assert_eq!(after.as_deref(), Some("|b|c|\n|-|-|\n| ¦ |\n"));
+        assert!(act_in(Shown::Source, DeleteRow, &text("| 1 |¦")).is_some());
+    }
+
+    /// Where the cursor goes, also among missing cells.
+    #[test]
+    fn the_cell_after_an_action() {
+        let table = &tables("|a|b|c|\n|-|-|-|\n|1|\n|2|\n")[0];
+        for (action, cell, next) in [
+            (RowAbove, (1, 2), Some((1, 2))),
+            (RowBelow, (1, 2), Some((2, 2))),
+            (DeleteRow, (1, 2), Some((1, 2))),
+            (DeleteRow, (2, 2), Some((1, 2))),
+            (ColumnLeft, (1, 2), Some((1, 2))),
+            (ColumnRight, (1, 2), Some((1, 3))),
+            (DeleteColumn, (1, 2), Some((1, 1))),
+            (DeleteColumn, (1, 1), Some((1, 1))),
+            (Align(Right), (1, 2), Some((1, 2))),
+            (DeleteTable, (1, 2), None),
+        ] {
+            let at = table.rows[cell.0][cell.1].range;
+            assert_eq!(table.change(action, cell, at).unwrap().cell, next, "{action:?} {cell:?}");
+        }
     }
 
     /// Criterion 63 and the table of the reviewer: rows without `|` at the edges.
@@ -1095,9 +1208,9 @@ mod tests {
                         align[column] = to;
                     }
                 }
-                let change = found.change(action, (row, column), cursor);
-                assert_eq!(change.is_some(), allowed, "{action:?} {row} {column} {text:?}");
-                let Some(change) = change else { continue };
+                let result = found.change(action, (row, column), cursor);
+                assert_eq!(result.is_some(), allowed, "{action:?} {row} {column} {text:?}");
+                let Some(Done { change, cell: went }) = result else { continue };
                 let new = apply(&text, &change);
                 let note = format!("{action:?} {row} {column}: {text:?} -> {new:?}");
                 let rest = new.strip_prefix(&before).and_then(|n| n.strip_suffix(&after)).expect(&note);
@@ -1112,6 +1225,7 @@ mod tests {
                 // New line breaks are of the same kind.
                 assert_eq!(rest.replace(eol, "").find(['\r', '\n']), None, "{note}");
                 // The cursor is in its cell.
+                assert_eq!(went, Some(want), "{note}");
                 let all = tables(&new);
                 let found = all.iter().find(|t| t.lines[0].start == start).expect(&note);
                 let cell = &found.rows[want.0][want.1];
@@ -1165,8 +1279,8 @@ mod tests {
                 for (r, row) in table.rows.iter().enumerate() {
                     for (c, cell) in row.iter().enumerate() {
                         for action in ACTIONS {
-                            if let Some(change) = table.change(action, (r, c), cell.range) {
-                                apply(&text, &change);
+                            if let Some(done) = table.change(action, (r, c), cell.range) {
+                                apply(&text, &done.change);
                             }
                         }
                     }
