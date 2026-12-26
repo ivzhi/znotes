@@ -115,6 +115,28 @@ final class KitTests: XCTestCase {
         XCTAssertEqual(Self.runs.count, 2)
     }
 
+    func testTableCursor() throws {
+        table.pointee.table_cursor_get = { me, doc, out in
+            guard KitTests.answer == ZnStatus(ZN_OK), let out, out.pointee.struct_size == 32 else { return KitTests.answer }
+            out.pointee = ZnTableCursor(struct_size: 32, row: 1, column: 2, rows: 3, columns: 4, reserved: 0, deco_id: me + doc)
+            return KitTests.answer
+        }
+        table.pointee.table_cursor_set = { _, _, row, column in row == 1 && column == 2 ? KitTests.answer : ZnStatus(ZN_ERR_PLUGIN) }
+        XCTAssertEqual(try doc.tableCursor(), ZNotesTableCursor(row: 1, column: 2, rows: 3, columns: 4, id: 3))
+        try doc.setTableCursor(row: 1, column: 2)
+        XCTAssertThrowsError(try doc.setTableCursor(row: -1, column: 2)) { XCTAssertEqual($0 as? ZNotesError, .invalidArgument) }
+        Self.answer = ZnStatus(ZN_ERR_NOT_FOUND)
+        XCTAssertNil(try doc.tableCursor())
+        XCTAssertThrowsError(try doc.setTableCursor(row: 1, column: 2)) { XCTAssertEqual($0 as? ZNotesError, .notFound) }
+        Self.answer = ZnStatus(ZN_ERR_STALE)
+        XCTAssertThrowsError(try doc.tableCursor()) { XCTAssertEqual($0 as? ZNotesError, .stale) }
+        // The table of an older znotes ends before the functions.
+        Self.answer = ZnStatus(ZN_OK)
+        table.pointee.struct_size = UInt32(MemoryLayout<ZnHostApiV1>.offset(of: \.table_cursor_get)!)
+        XCTAssertThrowsError(try doc.tableCursor()) { XCTAssertEqual($0 as? ZNotesError, .unsupported) }
+        XCTAssertThrowsError(try doc.setTableCursor(row: 1, column: 2)) { XCTAssertEqual($0 as? ZNotesError, .unsupported) }
+    }
+
     /// The table of an older znotes is shorter: nothing is read past its `struct_size`, what it does not have is absent.
     func testShortHostTable() throws {
         table.pointee.buf_free = { free($0) }

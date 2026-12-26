@@ -40,6 +40,11 @@ public protocol PluginDocument: AnyObject {
     func pluginApply(_ edits: [(range: NSRange, text: String)], undoName: String)
     func pluginSelection() -> PluginSelection
     func pluginSetSelection(_ ranges: [NSRange])
+    /// The cell with the cursor; nil: the cursor is in no grid.
+    func pluginTableCursor() -> PluginTableCursor?
+    /// Which of the cells at the caret has the cursor, until the caret moves. The grid may come later. False: there are several
+    /// selections, or the table is of another plugin than `plugin`.
+    func pluginSetTableCursor(row: Int, column: Int, plugin: String) -> Bool
     /// From the first visible screen line to the end of the last one.
     func pluginVisibleRange() -> NSRange?
     /// Puts the screen line of `offset` at the top (or the center) of the visible area.
@@ -53,6 +58,21 @@ public protocol PluginDocument: AnyObject {
     /// Saves the file as ⌘S does. False: impossible now, `done` is not called. Otherwise `done` comes after this call
     /// returns: false when the user cancelled or the file was not written.
     func pluginSave(done: @escaping (Bool) -> Void) -> Bool
+}
+
+/// The cell of a grid that has the cursor.
+public struct PluginTableCursor: Equatable, Sendable {
+    public var table: DecorationStore.WidgetID
+    /// From 0; row 0 is the header.
+    public var row: Int, column: Int
+    /// Of the grid.
+    public var rows: Int, columns: Int
+
+    public init(table: DecorationStore.WidgetID, row: Int, column: Int, rows: Int, columns: Int) {
+        self.table = table
+        (self.row, self.column) = (row, column)
+        (self.rows, self.columns) = (rows, columns)
+    }
 }
 
 /// The app side: documents, UI refresh and user-visible messages.

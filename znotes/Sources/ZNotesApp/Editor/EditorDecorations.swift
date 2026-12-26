@@ -374,8 +374,18 @@ final class EditorDecorations {
     /// The one with the cursor, as it is on the screen now.
     private var cell: TableCell?
     private(set) var cellEditor: TableCellEditor?
-    /// The cell the cursor went to: the missing cells of a row are all in one place of the text.
-    private var chosen: (index: Int, caret: Int)?
+    /// The cell the cursor went to: the missing cells of a row are all in one place of the text. Not its number: that is another
+    /// cell once the table has more or fewer columns.
+    private var chosen: (cell: Place, caret: Int)?
+    private struct Place {
+        var row: Int, column: Int
+
+        init(row: Int, column: Int) { (self.row, self.column) = (row, column) }
+        init(_ index: Int, of grid: TableGrid) { self.init(row: index / grid.columns, column: index % grid.columns) }
+
+        /// nil: the grid has no such cell.
+        func index(in grid: TableGrid) -> Int? { row < grid.rows && column < grid.columns ? row * grid.columns + column : nil }
+    }
     /// The user asked for the source of this table with the mouse.
     private var openTable: DecorationStore.WidgetID?
     /// The current match of a search, while it is selected.
@@ -408,20 +418,32 @@ final class EditorDecorations {
         guard matchRange != selection || selection.length == 0, let table = shownTable(at: selection), table.id != openTable,
               table.range.location <= selection.location, NSMaxRange(selection) <= NSMaxRange(table.range) else { return nil }
         let base = table.range.location
-        let known = expected?.id == table.id ? expected?.change.cell : chosen.flatMap { $0.caret == selection.location ? $0.index : nil }
+        let known = expected?.id == table.id ? expected?.change.cell : chosen.flatMap { $0.caret == selection.location ? $0.cell.index(in: table.grid) : nil }
         guard let index = table.grid.cell(at: NSRange(location: selection.location - base, length: selection.length), known: known) else { return nil }
         return TableCell(table: table.id, range: table.range, grid: table.grid, index: index,
                          shown: table.grid.shown(index, selection: selection, in: textView.text, at: base))
     }
 
     /// The next caret goes to this cell of the table.
-    func choose(_ index: Int) { nextCell = index }
-    private var nextCell: Int?
+    func choose(_ index: Int, of grid: TableGrid) { nextCell = Place(index, of: grid) }
+    private var nextCell: Place?
+
+    /// The same for a plugin that has just put the caret there; its new layer may not have come yet. False: there is no one
+    /// caret, or the table is of another plugin.
+    func setCursor(row: Int, column: Int, of plugin: String) -> Bool {
+        guard !textView.hasMultiSelection else { return false }
+        let selection = textView.selectedRange()
+        if let table = store.table(at: selection), table.id.layer.plugin != plugin { return false }
+        chosen = (Place(row: row, column: column), selection.location)
+        // The selection is the same, and the cell may be another one.
+        selectionChanged()
+        return true
+    }
 
     /// Called by the text view for every new selection.
     func caretMoved() {
         let caret = textView.selectedRange().location
-        if let next = nextCell { chosen = (next, caret) } else if let expected { chosen = (expected.change.cell, caret) } else if chosen?.caret != caret { chosen = nil }
+        if let next = nextCell { chosen = (next, caret) } else if let expected { chosen = (Place(expected.change.cell, of: expected.change.grid), caret) } else if chosen?.caret != caret { chosen = nil }
         nextCell = nil
     }
 
@@ -655,7 +677,7 @@ final class EditorDecorations {
         MainActor.assumeIsolated { CompletionController.shared.close(for: textView) }
         if cell?.table != grid.id || cell?.index != index {
             textView.collapseMultiSelection()
-            choose(index)
+            choose(index, of: table.grid)
             textView.setSelectedRange(NSRange(location: table.range.location + NSMaxRange(table.grid.cells[index].range), length: 0))
             selectionIsNew = true
             flush()
