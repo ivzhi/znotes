@@ -24,6 +24,7 @@ import ZNotesPlugins
 ///   `window-grow` (size: points added to the height of the window),
 ///   `replace-all` (path, name), `memory` (path), `view-state` (path), `top-state` (path; lines on the screen and their numbers), `save-as` (path), `save-place` (path: the answer to "where to save" from now on; none: cancelled), `scroll` (at: 0…1 of the document), `scroll-by` (size: points), `scroll-text` (range: the line of this offset comes to the top),
 ///   `system-key` (name: shortcut with B, I, K or 0…6), `press` (name: shortcut or key; a key event for the window, it goes where the focus is). Every step takes `window` (index; default: the key window).
+/// Tables: `type` with the flag `focus` types where the focus is, `compose` (text) leaves unfinished text of an input method there.
 /// Speed: `bench` (typing, see TypingBench), `perf` (name, count, intervalMs, path: repeats one action, see PerfBench).
 /// Closed windows: `reopen` (a click on the Dock icon), `main-menu-key` (name: a shortcut, given to the system menu),
 ///   `write-file` (path, text), `remove-file` (path) and `move-file` (path, text: the new path) as another program, `answer` (name: first, second or third button of
@@ -125,6 +126,15 @@ enum TestHooks {
         case "type":
             let chars = Array(step.text ?? "")
             let interval = Double(step.intervalMs ?? 0) / 1000
+            if step.flags?.contains("focus") == true {
+                // Key by key, where the focus is: a cell of a table, a field.
+                func press(_ i: Int) {
+                    guard i < chars.count, let view = wc.window?.firstResponder as? NSTextView else { return next(0.05) }
+                    view.insertText(String(chars[i]), replacementRange: NSRange(location: NSNotFound, length: 0))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + max(interval, 0.01)) { press(i + 1) }
+                }
+                return press(0)
+            }
             func typeFrom(_ i: Int) {
                 guard i < chars.count else { next(0); return }
                 if let tv = wc.activeDocument?.editor?.textView {
@@ -140,6 +150,12 @@ enum TestHooks {
                 DispatchQueue.main.asyncAfter(deadline: .now() + interval) { typeFrom(i + 1) }
             }
             typeFrom(0)
+        case "compose":
+            // Unfinished text of an input method, where the focus is.
+            if let s = step.text, let view = wc.window?.firstResponder as? NSTextView {
+                view.setMarkedText(s, selectedRange: NSRange(location: s.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+            next(0.05)
         case "bench":
             if let doc = wc.activeDocument, let editor = doc.editor {
                 let tv = editor.textView
@@ -209,7 +225,10 @@ enum TestHooks {
                 }
                 if let down = event(.leftMouseDown), let up = event(.leftMouseUp) {
                     NSApp.postEvent(up, atStart: true) // the view waits for it
-                    tv.mouseDown(with: down)
+                    // A grid is above the text.
+                    let hit = w.contentView?.superview.flatMap { w.contentView?.hitTest($0.convert(point, from: nil)) }
+                    let isInGrid = sequence(first: hit, next: { $0?.superview }).contains { $0 is TableGridView }
+                    (isInGrid ? hit! : tv).mouseDown(with: down)
                 }
             }
             next(0.05)
@@ -966,6 +985,12 @@ enum TestHooks {
                     }
                     return (shown ?? [row.range]).map { tv.text.substring(with: $0) }.joined()
                 }.joined()
+            }
+            if let tv = doc.editor?.textView {
+                // Grids on the screen, cell by cell, and the cell with the cursor.
+                json["tables"] = tv.subviews.compactMap { $0 as? TableGridView }.filter { !$0.isHidden }.sorted { $0.start < $1.start }
+                    .map { grid in grid.grid.cells.indices.map(grid.shownText) }
+                if let cell = tv.tableCell { json["cell"] = [cell.row, cell.column] }
             }
             json["dirty"] = doc.isDirty
             json["selection"] = [doc.editor?.textView.selectedRange().location ?? 0, doc.editor?.textView.selectedRange().length ?? 0]

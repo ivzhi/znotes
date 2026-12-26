@@ -20,15 +20,15 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
     }
 
     private let buttons = ["heading", "bold", "italic", "strikethrough", "code", "bulleted-list", "numbered-list", "checklist", "quote",
-                           "code-block", "link", "image", "rule"]
+                           "code-block", "link", "image", "table", "rule"]
 
-    // 2, 28, FR-W11: names of the buttons, commands and windows in both languages. There is no table yet.
+    // 2, 28, FR-W11: names of the buttons, commands and windows in both languages.
     func testTextsInTwoLanguages() throws {
         let names = [
             "ru": ["Заголовок", "Жирный", "Курсив", "Зачёркнутый", "Код", "Маркированный список", "Нумерованный список", "Чеклист", "Цитата",
-                   "Блок кода", "Ссылка…", "Картинка…", "Линия"],
+                   "Блок кода", "Ссылка…", "Картинка…", "Таблица…", "Линия"],
             "en": ["Heading", "Bold", "Italic", "Strikethrough", "Code", "Bulleted List", "Numbered List", "Checklist", "Quote",
-                   "Code Block", "Link…", "Image…", "Horizontal Line"],
+                   "Code Block", "Link…", "Image…", "Table…", "Horizontal Line"],
         ]
         let windows = [
             "ru": ("Ссылка", ["Вставить", "Отмена"], "Картинка", "Документ ещё не сохранён", ["Сохранить документ", "Вставить полный путь", "Отмена"]),
