@@ -113,6 +113,30 @@ class Retry(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"hang after {A}", report)
 
+    def test_hang_in_a_second_try_keeps_the_earlier_ones(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            first = log({A: "failed", B: "failed"})
+            hanging = f"Test Case '-[{B.replace('/', ' ')}]' started.\n"
+            (root / "swift.py").write_text(
+                "import sys, time\n"
+                "if '--filter' not in sys.argv:\n"
+                f"    print({first!r}, end=''); sys.exit(1)\n"
+                "if 'testA' in sys.argv[-1]:\n"
+                f"    print({log({A: 'passed'}, 'Selected')!r}, end=''); sys.exit(0)\n"
+                f"print({hanging!r}, end='', flush=True)\n"
+                "time.sleep(60)\n")
+            report = root / "report"
+            report.touch()
+            result = subprocess.run([sys.executable, str(SCRIPT), str(report), sys.executable, str(root / "swift.py"), "test"],
+                                    env=dict(os.environ, ZNOTES_TEST_HANG_SECONDS="1", GITHUB_STEP_SUMMARY=""),
+                                    capture_output=True, text=True, timeout=50)
+            text = report.read_text()
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("passed only on the second try", text)
+            self.assertIn(A, text)
+            self.assertIn(f"hang in {B}", text)
+
     def test_silence_outside_the_tests(self):
         """The end of a run takes its time (the stub sleeps longer than the limit), and so does a build."""
         self.assertEqual(self.run_hanging(log({A: "passed"}))[0::2], (0, ""))

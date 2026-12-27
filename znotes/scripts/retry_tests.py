@@ -75,7 +75,11 @@ def stop_hung(process: subprocess.Popen) -> None:
         if program in SAMPLED:
             print(f"=== stacks of {program} ({pid})", flush=True)
             try:
-                subprocess.run(["/usr/bin/sample", str(pid), "5", "-mayDie", "-file", "/dev/stdout"], timeout=60)
+                # Through a pipe: writing to our output itself, sample would overwrite what is already in a file.
+                stacks = subprocess.run(["/usr/bin/sample", str(pid), "5", "-mayDie", "-file", "/dev/stdout"],
+                                        stdout=subprocess.PIPE, timeout=60).stdout
+                sys.stdout.buffer.write(stacks)
+                sys.stdout.buffer.flush()
             except (OSError, subprocess.TimeoutExpired) as error:
                 print(f"retry_tests: no stacks: {error}", flush=True)
     for pid in [process.pid] + [pid for pid, _ in found]:
@@ -162,15 +166,31 @@ def write_report(report_path: str, report: str) -> None:
                 file.write(report)
 
 
+def repeated(passed: list[str], broken: list[str]) -> str:
+    """The part of the report about the second tries."""
+    report = ""
+    if broken:
+        report += "### Tests that failed twice\n\n" + "".join(f"- `{test}`\n" for test in broken) + "\n"
+    if passed:
+        report += ("### Tests that passed only on the second try\n\nEach one needs an issue.\n\n"
+                   + "".join(f"- `{test}`\n" for test in passed) + "\n")
+    return report
+
+
 def main(report_path: str, command: list[str]) -> int:
+    passed: list[str] = []
+    broken: list[str] = []
     try:
-        return run_and_repeat(report_path, command)
+        code = run_and_repeat(command, passed, broken)
     except Hung as hung:
-        write_report(report_path, f"### Tests hung\n\n{hung}. The stacks are in the log of the job.\n")
+        write_report(report_path, repeated(passed, broken) + f"### Tests hung\n\n{hung}. The stacks are in the log of the job.\n")
         return 1
+    write_report(report_path, repeated(passed, broken))
+    return code
 
 
-def run_and_repeat(report_path: str, command: list[str]) -> int:
+def run_and_repeat(command: list[str], passed: list[str], broken: list[str]) -> int:
+    """The exit code; `passed` and `broken` get the repeated tests as they end."""
     code, output = run(command)
     if code == 0:
         return 0
@@ -181,19 +201,11 @@ def run_and_repeat(report_path: str, command: list[str]) -> int:
               file=sys.stderr)
         return code if code > 0 else 1
 
-    passed, broken = [], []
     for test in failed:
         print(f"=== second try: {test}", flush=True)
         code, output = run([*command, "--skip-build", "--filter", f"^{re.escape(test)}$"])
         (passed if code == 0 and results(output) == {test: "passed"} else broken).append(test)
 
-    report = ""
-    if broken:
-        report += "### Tests that failed twice\n\n" + "".join(f"- `{test}`\n" for test in broken) + "\n"
-    if passed:
-        report += ("### Tests that passed only on the second try\n\nEach one needs an issue.\n\n"
-                   + "".join(f"- `{test}`\n" for test in passed) + "\n")
-    write_report(report_path, report)
     return 1 if broken else 0
 
 
