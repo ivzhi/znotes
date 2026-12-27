@@ -1,7 +1,7 @@
 //! Diagrams of the page: which blocks of code they are, what is drawn already, and what the page is told.
 
 use crate::diagram_load::{Drawer, Source, Trouble};
-use crate::diagram_wire::{Backing, Drawing, Fault, Language, LARGEST_TEXT, MERMAID};
+use crate::diagram_wire::{Backing, Drawing, Fault, Language, LARGEST_TEXT, MERMAID, PLANTUML};
 use crate::strings::{self, Text};
 use crate::tab::quote;
 use std::collections::HashMap;
@@ -16,12 +16,14 @@ const OVERHEAD: usize = 1 << 10;
 
 /// The language of a block of code, by the first word after the fence.
 pub fn language(name: &str) -> Option<Language> {
-    name.eq_ignore_ascii_case("mermaid").then_some(Language::Mermaid)
+    let names = [("mermaid", Language::Mermaid), ("plantuml", Language::PlantUml), ("puml", Language::PlantUml)];
+    names.iter().find(|n| n.0.eq_ignore_ascii_case(name)).map(|n| n.1)
 }
 
 fn engine(language: Language) -> String {
     match language {
         Language::Mermaid => format!("Mermaid {MERMAID}"),
+        Language::PlantUml => format!("PlantUML {PLANTUML}"),
     }
 }
 
@@ -34,6 +36,8 @@ pub struct Place {
     pub holder: u32,
     /// Which request of the holder it is.
     pub turn: u32,
+    /// Of the diagram there.
+    pub language: Language,
 }
 
 /// A picture with its number, the one in its address.
@@ -175,7 +179,7 @@ const WARNINGS: [(&str, &Text); 4] = [
 /// them on the page as text.
 pub fn call(host: Host, place: Place, answer: &Answer) -> String {
     let mut js = format!("zn.drawn({}, {}, {{ engine: ", place.holder, place.turn);
-    quote(&engine(Language::Mermaid), &mut js);
+    quote(&engine(place.language), &mut js);
     let mut add = |name: &str, text: &str| {
         let _ = write!(js, ", {name}: ");
         quote(text, &mut js);
@@ -234,6 +238,7 @@ fn reason(host: Host, trouble: &Trouble) -> String {
             Fault::Text | Fault::Engine => &strings::ENGINE_FAILED,
             Fault::Kind => &strings::UNKNOWN_DIAGRAM,
             Fault::Limit => &strings::LARGE_DIAGRAM,
+            Fault::Missing => return strings::NOT_LOADED.with(host, &f.message),
         },
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
         Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
@@ -261,7 +266,7 @@ mod tests {
     }
 
     fn place(tab: u64, holder: u32, turn: u32) -> Place {
-        Place { tab, generation: 1, holder, turn }
+        Place { tab, generation: 1, holder, turn, language: Language::Mermaid }
     }
 
     fn drawing(size: usize) -> Drawing {
@@ -272,8 +277,9 @@ mod tests {
 
     #[test]
     fn languages() {
-        assert!(["mermaid", "Mermaid"].iter().all(|n| language(n).is_some()));
-        assert!(["", "mermaid2", "js"].iter().all(|n| language(n).is_none()));
+        assert!(["mermaid", "Mermaid"].iter().all(|n| language(n) == Some(Language::Mermaid)));
+        assert!(["plantuml", "PlantUML", "puml"].iter().all(|n| language(n) == Some(Language::PlantUml)));
+        assert!(["", "mermaid2", "js", "uml"].iter().all(|n| language(n).is_none()));
     }
 
     #[test]

@@ -3084,6 +3084,10 @@
         "ru": "Следующий режим",
         "text": "Modo Seguinte"
       },
+      "Not loaded: {}": {
+        "ru": "Не загружено: {}",
+        "text": "Não carregado: {}"
+      },
       "Numbered List": {
         "ru": "Нумерованный список",
         "text": "Lista Numerada"

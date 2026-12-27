@@ -751,9 +751,10 @@ impl App {
         let (head, text) = message.split_once('\n')?;
         let mut head = head.split(' ');
         let mut number = || head.next()?.parse::<u32>().ok();
-        let place = diagram::Place { tab, generation, holder: number()?, turn: number()? };
-        let dark = number()? == 1;
-        let source = Source { language: diagram::language(head.next()?)?, dark, text: text.into() };
+        let (holder, turn, dark) = (number()?, number()?, number()? == 1);
+        let language = diagram::language(head.next()?)?;
+        let place = diagram::Place { tab, generation, holder, turn, language };
+        let source = Source { language, dark, text: text.into() };
         if let Some(answer) = self.diagrams.ask(place, source) {
             self.tell_diagram(place, &answer);
         }
