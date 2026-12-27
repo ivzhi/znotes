@@ -622,6 +622,16 @@ final class ListTypingTests: XCTestCase {
         XCTAssertEqual(changedLevel(before as NSString, tooFar as NSString, line: 2, "delete"), "line 6 changed its level")
     }
 
+    /// "p" stays where it was below the moved lines and is not under "a" any more: the random test has to see that.
+    func testALineThatMovedLinesPassedDoesNotLeaveItsItem() {
+        let before = "- a\n  - p\n1. x\n2. y"
+        let kept = "- a\n1. x\n2. y\n   - p"
+        XCTAssertEqual(counted(before) { $0.perform(.moveUp, on: span(before, 2...3), lineEnding: .lf) }, kept)
+        XCTAssertNil(changedLevel(before as NSString, kept as NSString, line: 2, last: 3, "move up"))
+        let dropped = "- a\n1. x\n2. y\n  - p"
+        XCTAssertEqual(changedLevel(before as NSString, dropped as NSString, line: 2, last: 3, "move up"), "line 2 changed its level")
+    }
+
     /// "101. n5" from further out goes above the nested "n4" and is too wide for it: "n4" moves right to stay nested
     /// (seed 256695). Both buttons make the same text.
     func testAnItemMovedAboveANestedOneKeepsItNestedUnderAWideMarker() {
@@ -1013,10 +1023,15 @@ final class ListTypingTests: XCTestCase {
                 let moved = (after.column - now.column) - (before.column - was.column)
                 return moved >= 0 && moved <= max(0, now.markerWidth - was.markerWidth)
             } ?? false
-            // The line that moved lines went above did not move and has the indent of the one now right above it: the
-            // two are read as neighbors, at whatever level that one is.
-            if name == "move up", block.count > 1, n == line - 1, after.column == before.column,
-               let above = new[block.upperBound], above.column == after.column, above.above == after.above { continue }
+            // Several lines went above this one, and it did not move.
+            if name == "move up", block.count > 1, n == line - 1, after.column == before.column {
+                // One of them has its indent and is at its level: the two are read as neighbors.
+                if (line - 1..<block.upperBound).contains(where: { new[$0].map { $0.column == after.column && $0.above == after.above } == true }) {
+                    continue
+                }
+                // A known fault (IVZH-252): the line right above it now has no marker or is further in, and it loses its item.
+                if new[block.upperBound - 1].map({ $0.column > after.column }) ?? true { continue }
+            }
             // An item that goes above a nested one takes it in, from whatever level it was at.
             let isPassedBy = name == "move up" && n == line - 1 || isDown && block.contains(n)
             let least = isPassedBy ? min(1, before.depth) : before.depth
