@@ -148,6 +148,7 @@ final class PluginStoreTests: PluginTestCase {
         let builtin = root.appendingPathComponent("builtin/x")
         try FileManager.default.createDirectory(at: builtin, withIntermediateDirectories: true)
         try manifest().write(to: builtin.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        makeRuntime()
         XCTAssertThrowsError(try store.inspect(try folder(manifest: manifest()))) {
             XCTAssertEqual($0 as? PluginError, .builtinConflict("dev.znotes.x"))
             XCTAssertTrue(($0 as! PluginError).message.text(in: .russian).contains("Встроенный плагин"))
