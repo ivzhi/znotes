@@ -1,7 +1,8 @@
 name: znotes-quick
 
 # Every push to an agent branch, before a pull request: the build and the fast tests with the compiler of CI.
-# Not required for a merge, that is `build-and-test` of znotes.yml.
+# Not required for a merge, that is `build-and-test` of znotes.yml. When that one is on the same commit, this one is skipped:
+# `quick-needed` sees a pull request opened right after the push, quick-superseded.yml handles one opened later.
 on:
   push:
     branches: ["agent/**"]
@@ -16,7 +17,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  quick-needed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      quick: ${{ steps.decide.outputs.quick }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Is the full check on this commit
+        id: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/quick_needed.py
+
   quick:
+    needs: quick-needed
+    # Skipped only on a clear "no": a broken choice must not hide the check.
+    if: ${{ !cancelled() && needs.quick-needed.outputs.quick != 'false' }}
     # The same runner and Xcode as in znotes.yml: the version of Swift must be the same.
     runs-on: macos-15
     timeout-minutes: 15

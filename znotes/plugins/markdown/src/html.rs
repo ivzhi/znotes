@@ -1,10 +1,10 @@
 //! The document as a list of page sections with their HTML.
 //!
 //! A section is a top-level block, or several of them when a raw HTML tag opened in one block is closed in another
-//! (`<details>` with blank lines inside). A long top-level list is several sections: the page gets it in portions. Line numbers in a section (`data-l`) count from its first line, so a new line
-//! at the top of the document does not change the sections below. A block of several lines says how many (`data-n`): blank
-//! lines after it take no place on the page. The HTML may contain anything the author wrote:
-//! `page.js` lets only known tags and attributes through.
+//! (`<details>` with blank lines inside). A long top-level list is several sections: the page gets it in portions. Line
+//! numbers in a section (`data-l`) count from its first line, so a new line at the top of the document does not change the
+//! sections below. A block of several lines says how many (`data-n`): blank lines after it take no place on the page. The
+//! HTML may contain anything the author wrote: `page.js` lets only known tags and attributes through.
 
 use crate::nesting;
 use crate::parse::options;

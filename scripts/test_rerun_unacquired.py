@@ -168,6 +168,41 @@ class RerunUnacquiredTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(self.github.reruns, [])
 
+    def bench(self):
+        self.github.run.update(path=".github/workflows/znotes-bench.yml", event="schedule", head_branch="main")
+        self.github.jobs[0]["name"] = "bench"
+        self.github.pulls = []
+        self.github.branch_sha = "bbb"  # main goes on during the night
+
+    def test_nightly_benchmark_without_runner(self):
+        self.bench()
+        self.assertEqual(self.reruns(), ["/actions/runs/5/rerun"])
+
+    def test_nightly_benchmark_has_a_limit_of_attempts(self):
+        self.bench()
+        self.github.run["run_attempt"] = 4
+        self.assertEqual(self.reruns(), [])
+
+    def test_nightly_benchmark_that_failed_or_ran_out_of_time(self):
+        self.bench()
+        for conclusion in ("failure", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                self.github.jobs[0].update(conclusion=conclusion, runner_id=3, runner_name="r", steps=[{}])
+                self.assertEqual(self.reruns(), [])
+
+    def test_benchmark_started_by_hand(self):
+        self.bench()
+        self.github.run["event"] = "workflow_dispatch"
+        self.assertEqual(self.reruns(), [])
+
+    def test_benchmark_of_the_next_night(self):
+        self.bench()
+        self.github.runs = [dict(self.github.run, run_number=8)]
+        self.assertEqual(self.reruns(), [])
+
+    def test_workflow_follows_both(self):
+        self.assertIn("workflows: [znotes, znotes-bench]\n", WORKFLOW.read_text())
+
     def test_newer_run_of_the_same_branch(self):
         self.github.runs = [dict(self.github.run, run_number=8), self.github.run]
         self.assertEqual(self.reruns(), [])

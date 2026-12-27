@@ -448,6 +448,14 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertLessThan(work, 100, "usually 10 – 35; reading the folder here takes 170 and more", line: line)
     }
 
+    /// A dot in the name makes the first expanding of a folder slow, see TreeRowViews.swift.
+    func testNamesOfRowViewsHaveNoDot() {
+        for type in [TreeEntryView.self, TreePagerView.self, TreeMessageView.self] as [NSView.Type] {
+            let animator = NSStringFromClass(object_getClass(type.init(frame: .zero).animator())!)
+            XCTAssertFalse(animator.contains("."), animator)
+        }
+    }
+
     /// NFR-2: the main thread while a folder with 10 000 files opens.
     func testBigFolderDoesNotStopTheWindow() throws {
         try folder("big")
