@@ -134,7 +134,9 @@ public final class FolderMonitor {
         if triedToWatch, watch == nil { unwatchable.insert(path) }
         guard known.contains(path) else { return } // collapsed in the meantime
         onListing?(listing)
-        if again || watch?.isAlive == false { changed(path) }
+        // It got a place among the watched ones during this reading: `watchMissing` leaves such a folder to us.
+        let gotAPlace = !triedToWatch && watches.isMissing(path)
+        if again || gotAPlace || watch?.isAlive == false { changed(path) }
         for child in shown where stale.contains(child) && FilePath.parent(child) == path { start(child) }
     }
 

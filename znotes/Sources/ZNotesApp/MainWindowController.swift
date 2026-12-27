@@ -171,7 +171,9 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
         sizeApplied = true
         let wanted = state.size > 0 ? CGFloat(state.size) : ((extent - dividerThickness) / 2).rounded()
         let size = min(wanted, max(0, extent - minPrimarySize - dividerThickness))
-        let primaryExtent = extent - size - dividerThickness
+        // Whole points between the text and the console: with an edge between two pixels AppKit rounds the scroll position
+        // each time the console opens or closes, and the text creeps to the start of the file. Older sessions have such sizes.
+        let primaryExtent = isVertical ? extent - size - dividerThickness : (extent - size - dividerThickness).rounded()
         let w = bounds.width, h = bounds.height
         if isVertical {
             primary.frame = NSRect(x: panelFirst ? size + dividerThickness : 0, y: 0, width: primaryExtent, height: h)
@@ -181,7 +183,8 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
             onPanelLayout?(size)
         } else {
             primary.frame = NSRect(x: 0, y: 0, width: w, height: primaryExtent)
-            panel.frame = NSRect(x: 0, y: primaryExtent + dividerThickness, width: w, height: size)
+            let top = primaryExtent + dividerThickness
+            panel.frame = NSRect(x: 0, y: top, width: w, height: h - top)
         }
     }
 
@@ -199,6 +202,11 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposed: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
         guard minPanelSize > 0 else { return proposed }
         return extent - dividerThickness - (panelFirst ? minPrimarySize : minPanelSize)
+    }
+
+    /// The divider of the console stands at whole points while it is dragged, too (see `applyState`).
+    func splitView(_ splitView: NSSplitView, constrainSplitPosition proposed: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        isVertical ? proposed : proposed.rounded()
     }
 
     /// While the window grows or shrinks, the editor area takes the change; the panel keeps its size.

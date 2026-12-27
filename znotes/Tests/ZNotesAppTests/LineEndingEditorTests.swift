@@ -6,6 +6,18 @@ import XCTest
 
 /// The storage and the line index over a text with mixed line breaks, whatever edit it gets.
 final class LineEndingEditorTests: XCTestCase {
+    /// The same numbers for the same seed (SplitMix64): a failure prints the seed, and `Random(state:)` with it repeats the edits.
+    private struct Random: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
     private var documents: [Document] = []
 
     private func editor(_ text: String) -> ZTextView {
@@ -53,7 +65,8 @@ final class LineEndingEditorTests: XCTestCase {
 
     /// Random edits, also between CR and LF: the paragraphs of TextKit and the line index agree with the text.
     func testRandomEdits() {
-        var random = SystemRandomNumberGenerator()
+        let seed = UInt64.random(in: 0...UInt64.max)
+        var random = Random(state: seed)
         let pieces = ["", "\n", "\r", "\r\n", "x", "yy\r", "\nz", "\r\r\n"]
         for _ in 0..<40 {
             let tv = editor("a\r\nb\nc\rd")
@@ -65,14 +78,15 @@ final class LineEndingEditorTests: XCTestCase {
                 let range = NSRange(location: location, length: length)
                 tv.textStorage!.replaceCharacters(in: range, with: piece)
                 model.replaceCharacters(in: range, with: piece)
-                guard check(tv, model, "step \(step) @\(range) \(piece.debugDescription)") else { return }
+                guard check(tv, model, "seed \(seed) step \(step) @\(range) \(piece.debugDescription)") else { return }
             }
         }
     }
 
     /// The same next to the ends of very long lines, where TextKit gets the line in pieces.
     func testRandomEditsAroundLongLines() {
-        var random = SystemRandomNumberGenerator()
+        let seed = UInt64.random(in: 0...UInt64.max)
+        var random = Random(state: seed)
         let pieces = ["", "\n", "\r", "\r\n", "x", " ", "\nz", String(repeating: "q", count: 3_000)]
         let long = String(repeating: "abcdefghij", count: 1_300)
         for round in 0..<6 {
@@ -88,8 +102,23 @@ final class LineEndingEditorTests: XCTestCase {
                 let range = NSRange(location: location, length: length)
                 tv.textStorage!.replaceCharacters(in: range, with: piece)
                 model.replaceCharacters(in: range, with: piece)
-                guard check(tv, model, "round \(round) step \(step) @\(range) \(piece.debugDescription.prefix(20))") else { return }
+                guard check(tv, model, "seed \(seed) round \(round) step \(step) @\(range) \(piece.debugDescription.prefix(20))") else { return }
             }
+        }
+    }
+
+    /// The fifth edit is right before a line whose first boundary is two characters after its start. The boundary was dropped, but
+    /// TextKit was not told, and after the sixth edit it had one paragraph in place of four.
+    func testBoundaryAtTheStartOfTheNextLine() {
+        let long = String(repeating: "abcdefghij", count: 1_300)
+        let tv = editor(long + "\r\n" + long + "\r" + long + "\nend")
+        let model = NSMutableString(string: tv.text)
+        let edits = [(2_000, 2, ""), (1_999, 2, " "), (3_996, 2, "x"), (1_999, 0, "\nz"), (1_999, 0, "x"), (10_000, 2, "\r\n")]
+        for (location, length, piece) in edits {
+            let range = NSRange(location: location, length: length)
+            tv.textStorage!.replaceCharacters(in: range, with: piece)
+            model.replaceCharacters(in: range, with: piece)
+            guard check(tv, model, "@\(range) \(piece.debugDescription)") else { return }
         }
     }
 
