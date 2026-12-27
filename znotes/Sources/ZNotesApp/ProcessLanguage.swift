@@ -46,6 +46,9 @@ extension InterfaceLanguage {
     /// The language of this run and the plugin its texts came from. nil: not chosen at launch (unit tests).
     nonisolated(unsafe) static var choice: PluginStore.LanguageChoice?
 
+    /// The plugins the language was chosen from, for the rest of the app: the disk is read once. nil: as `choice`.
+    private(set) nonisolated(unsafe) static var store: PluginStore?
+
     /// Chooses the language of this run. Until `apply` nothing may touch `Locale.current`, `localizedDescription`,
     /// `Bundle.main.url(forResource:)` or AppKit: they may fix the language of the process.
     /// scripts/check-bundle-language.sh checks the result on the app.
@@ -54,7 +57,9 @@ extension InterfaceLanguage {
         var failure: Error?
         var setting: String?
         do { setting = try storedSetting() } catch { failure = error }
-        let choice = PluginStore().chooseLanguage { resolve(setting: setting, available: $0) }
+        let store = PluginStore()
+        self.store = store
+        let choice = store.chooseLanguage { resolve(setting: setting, available: $0) }
         self.choice = choice
         L10n.language = choice.language
         L10n.catalog = choice.catalog

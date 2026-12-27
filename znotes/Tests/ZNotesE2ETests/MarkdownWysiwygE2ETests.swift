@@ -483,11 +483,11 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
             }
         })
         let u = "http://127.0.0.1:\(server.port)", names = ["endless", "huge.png", "file", "loop", "none", "a.svg"]
-        let text = "x\n\n" + names.map { "![\($0)](\(u)/\($0))\n\n" }.joined()
+        let text = "x\n\n" + names.map { "![\($0)](\(u)/\($0))\n\n" }.joined() + "![](http://[::1/bad)\n\n" // the last one is no address
         var steps: [[String: Any]] = [open(try file("a.md", text)), command("mode-wysiwyg"), state("a.svg\":\"frame+"),
                                       ["op": "measure-main-latency-start"], command("load-images"),
                                       state("a.svg\":\"image (80.0, 40.0)", timeout: 40)]
-        for name in names.dropLast() { steps.append(state("\(name)\":\"frame ", timeout: 40)) }
+        for name in names.dropLast() + ["bad"] { steps.append(state("\(name)\":\"frame ", timeout: 40)) }
         steps += [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], md("s"), ui("s"), ["op": "dump", "path": path("dump")]]
         // A runner can hold the main thread up for a moment, whatever znotes does. What znotes does comes again in every launch.
         var longest: [Double] = []

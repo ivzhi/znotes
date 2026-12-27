@@ -58,6 +58,9 @@ public final class PluginStore {
         var plugins: [String: PluginRecord] = [:]
     }
     private var state = State()
+    /// Read once, at launch: they come with the app and do not change while it runs. `records` is asked for on the main
+    /// thread at any time, also when the session is saved, and must not wait for the disk.
+    private let builtins: [PluginRecord]
     private let fm = FileManager.default
     public static let quarantineAttribute = "com.apple.quarantine"
 
@@ -65,6 +68,7 @@ public final class PluginStore {
                 builtinRoot: URL? = PluginStore.defaultBuiltinRoot) {
         self.root = root
         self.builtinRoot = builtinRoot
+        builtins = Self.readBuiltins(in: builtinRoot)
         load()
     }
 
@@ -95,7 +99,7 @@ public final class PluginStore {
     public var records: [PluginRecord] {
         // A built-in plugin this build does not have: its record stays in the state, but there is nothing to load.
         var all = state.plugins.filter { $0.value.builtin != true }
-        for b in builtinRecords() where all[b.id] == nil {
+        for b in builtins where all[b.id] == nil {
             var r = b
             if let saved = state.plugins[b.id] {
                 r.enabled = saved.enabled
@@ -113,15 +117,15 @@ public final class PluginStore {
         r.builtin == true ? URL(fileURLWithPath: r.directory, isDirectory: true) : root.appendingPathComponent(r.directory, isDirectory: true)
     }
 
-    private func builtinRecords() -> [PluginRecord] {
-        guard let b = builtinRoot, let dirs = try? fm.contentsOfDirectory(at: b, includingPropertiesForKeys: nil) else { return [] }
+    private static func readBuiltins(in root: URL?) -> [PluginRecord] {
+        guard let root, let dirs = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return [] }
         return dirs.compactMap { d in
             guard let m = try? ManifestValidator.read(folder: d) else { return nil }
             return PluginRecord(id: m.id, directory: d.path, enabled: true, builtin: true, language: m.language?.code)
         }
     }
 
-    var builtinIDs: Set<String> { Set(builtinRecords().map(\.id)) }
+    var builtinIDs: Set<String> { Set(builtins.map(\.id)) }
 
     // MARK: State
 
