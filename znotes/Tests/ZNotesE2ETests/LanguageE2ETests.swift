@@ -8,7 +8,9 @@ class LanguageE2ECase: XCTestCase {
     var settings: URL { root.appendingPathComponent("support/settings.json") }
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("zn-l-\(UUID().uuidString.prefix(8))")
+        // The folder tree goes here through the temporary folder, where other programs make folders all the time, and it
+        // shows a hundred of them on a page. With "!" the name sorts before theirs and stays on the first one.
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("!zn-l-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("support"), withIntermediateDirectories: true)
     }
 

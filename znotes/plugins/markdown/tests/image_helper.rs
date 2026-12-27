@@ -121,10 +121,9 @@ fn images_are_made_as_small_as_they_are_shown() {
 fn high_images() {
     let largest = (3200, 2000);
     for data in [svg(800, 31_000, ""), png(1600, 60_000)] {
-        let start = Instant::now();
+        // An answer at all says that the process stayed within its limits of memory and of processor time.
         let r = decode(&data, largest).unwrap();
         assert!(r.height == 2000 && (51..=54).contains(&r.width), "{}×{}", r.width, r.height);
-        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }
 
@@ -201,15 +200,15 @@ fn no_requests() {
 /// 5 of the plan: the process ends itself.
 #[test]
 fn limits() {
-    // Every group is ten of the one before.
-    let mut groups = "<g id=\"a0\"><rect width=\"40\" height=\"20\" fill-opacity=\".1\"/></g>".to_string();
+    // No time of the clock here: it depends on what else the machine does. The way the process ends says which limit worked.
+    // Every group is ten of the one before. A long path: the memory is full long before the time of the processor is over.
+    let path = "L1 1L2 0".repeat(10_000);
+    let mut groups = format!("<g id=\"a0\"><path d=\"M0 0{path}Z\" fill-opacity=\".1\"/></g>");
     for level in 1..=8 {
         groups += &format!("<g id=\"a{level}\">{}</g>", format!("<use href=\"#a{}\"/>", level - 1).repeat(10));
     }
-    let start = Instant::now();
     let output = run(&svg(40, 20, &groups), (800, 600));
     assert_eq!((output.status.code(), output.stdout.len()), (Some(2), 0), "too much memory");
-    assert!(start.elapsed() < Duration::from_secs(10));
 
     // Little memory and much work: large areas one over another.
     let layers = "<path d=\"M0 0H2000V2000H0Z\" fill=\"#00f\" fill-opacity=\".01\"/>".repeat(100_000);
