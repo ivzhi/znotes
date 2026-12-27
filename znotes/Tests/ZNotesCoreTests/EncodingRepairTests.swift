@@ -160,8 +160,10 @@ final class EncodingRepairTests: XCTestCase {
     func testShortTextInCapitalsIsStillSuggested() throws {
         let pangram = "съешь ещё этих мягких французских булок"
         let samples: [(actual: TextEncoding, readAs: TextEncoding, texts: [String])] = [
-            (.koi8r, .windows1251, ["привет", "мир", "договор", "как дела", "отчёт за год", "цех фарфор", pangram]),
-            (.windows1251, .koi8r, ["мир", "дом", "договор", "где мой кот", "отчёт за год", pangram]),
+            (.koi8r, .windows1251, ["привет", "мир", "договор", "как дела", "отчёт за год", "цех фарфор", pangram,
+                                     "Цена 100 руб."]),
+            (.windows1251, .koi8r, ["мир", "дом", "договор", "где мой кот", "отчёт за год", pangram,
+                                     "Рецепт борща", "Конец"]),
         ]
         for (actual, readAs, texts) in samples {
             for text in texts {

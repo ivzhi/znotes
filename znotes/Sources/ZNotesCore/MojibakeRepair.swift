@@ -137,7 +137,10 @@ public enum MojibakeRepair {
         }
         guard capitals > others else { return false }
         var words = 0, withVowel = 0, letters = 0, vowelCount = 0
-        for word in text.split(whereSeparator: { !$0.isLetter }) where word.count > 5 {
+        for word in text.split(whereSeparator: { !$0.isLetter }) {
+            // «лПОЕГ» is «Конец» with the case turned over, as KOI8-R and Windows-1251 do to each other.
+            if word.count > 2, word.first?.isLowercase == true, word.dropFirst().allSatisfy(\.isUppercase) { return false }
+            guard word.count > 5 else { continue }
             words += 1
             letters += word.count
             let found = word.filter(vowels.contains).count
