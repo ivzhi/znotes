@@ -25,6 +25,7 @@ extension SettingsSection {
                 CheckboxRow(app, "validateJSON", L("Проверять JSON при наборе", "Check JSON While Typing")),
                 CheckboxRow(app, "autoComplete", L("Дополнять при наборе", "Complete While Typing")),
                 CheckboxRow(app, "closeHTMLTags", L("Закрывать HTML-теги", "Close HTML Tags")),
+                CheckboxRow(app, "surroundSelection", L("Окружать выделение скобками и кавычками", "Surround Selection with Brackets and Quotes")),
                 CheckboxRow(app, "searchSpecialCharacters", L("Спецсимволы в поиске", "Escapes in search")),
             ])
         }

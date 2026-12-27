@@ -1,0 +1,12 @@
+C4Container
+    title Containers
+    Person(user, "User")
+    System_Boundary(b, "Shop") {
+        Container(web, "Web", "React", "Pages")
+        ContainerDb(db, "Database", "PostgreSQL", "Orders")
+        ContainerQueue(q, "Queue", "Kafka", "Events")
+    }
+    Rel(user, web, "Uses")
+    Rel(web, db, "Reads", "SQL")
+    BiRel(web, q, "Events")
+    UpdateElementStyle(web, $bgColor="#884400", $fontColor="white", $borderColor="red")

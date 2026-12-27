@@ -1,0 +1,12 @@
+classDiagram
+    direction LR
+    Animal <|-- Duck : is
+    Animal "1" *-- "many" Leg
+    Duck o-- Pond
+    Duck ..> Food
+    class Animal {
+        +int age
+        +isMammal() bool*
+        #weight$
+    }
+    note for Duck "can fly"

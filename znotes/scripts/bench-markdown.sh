@@ -2,12 +2,14 @@
 # The Markdown split in the release app: typing latency with the preview open, time from a pause to the new preview,
 # first opening of the split, documents of 1, 2, 4 and 12 million characters. And WYSIWYG: typing and switching to it.
 # And tables: typing in a cell of a document of 5 000 lines with 20 tables, and of a table of 2 000 cells.
-# Usage: scripts/bench-markdown.sh [--wysiwyg | --tables] [runs]   (default 5; typing takes min(runs, 3) runs of 200 keys). Medians are
-# printed. --wysiwyg, --tables: only that part.
+# And diagrams: typing between 20 of them, and how soon they are there.
+# Usage: scripts/bench-markdown.sh [--wysiwyg | --tables | --diagrams] [runs]   (default 5; typing takes min(runs, 3) runs
+# of 200 keys). Medians are printed. --wysiwyg, --tables, --diagrams: only that part.
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" = "--wysiwyg" ]; then export PART=wysiwyg; shift; fi
 if [ "${1:-}" = "--tables" ]; then export PART=tables; shift; fi
+if [ "${1:-}" = "--diagrams" ]; then export PART=diagrams; shift; fi
 RUNS="${1:-5}"
 [ -x build/znotes.app/Contents/MacOS/znotes ] || { echo "build the app first: make app" >&2; exit 1; }
 printf 'machine: %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
@@ -192,7 +194,35 @@ def tables(name, text, cell, runs):
     report(f"{name}: typing p95 above the table", around)
 
 
+def diagrams(runs):
+    """Goals: typing p95 of 16 ms, the first diagram in 2 s after the opening, the next in 500 ms."""
+    def block(n):
+        return (f"```mermaid\nsequenceDiagram\n    A{n}->>B: Hello\n    B->>C: Hello\n    C-->>A{n}: Bye\n```\n" if n % 2 else
+                f"```mermaid\nflowchart TD\n    A{n}[Start] --> B{{Ready?}}\n    B -->|yes| C\n    B -->|no| D --> A{n}\n```\n")
+
+    text = "".join(f"## Part {n}\n\n{block(n)}\nSome words after it.\n\n" for n in range(20))
+    first, following, p95, longest = [], [], [], []
+    for _ in range(runs):
+        r = Run(text)
+        images = "document.querySelectorAll('.diagram img').length > %d"
+        r.go([r.mark("t0"), command("mode-split"), r.js(images % 0, pattern="true"), r.mark("t1"),
+              {"op": "wait", "ms": 1000}, r.js(WATCH),
+              {"op": "select", "range": [text.index("Start"), 0]}, {"op": "type", "text": "Z"}, r.mark("typed"), {"op": "wait", "ms": 1000}, r.js("last", "last"),
+              {"op": "bench", "count": 200, "at": text.index("Start") / len(text), "intervalMs": 30, "path": r.path("bench.json")}])
+        first.append((r.read("t1") - r.read("t0")) * 1000)
+        following.append(r.read("last") - r.read("typed") * 1000 + 30)
+        b = r.read("bench.json")
+        p95.append(b["latencyP95Ms"])
+        longest.append(b["latencyMaxMs"])
+    report("20 diagrams: split to the first one (within 50 ms)", first)
+    report("20 diagrams: last key to the new picture", following)
+    report("20 diagrams: typing p95 in a diagram", p95)
+    report("20 diagrams: typing max in a diagram", longest)
+
+
 part = os.environ.get("PART", "all")
+if part in ("all", "diagrams"):
+    diagrams(min(RUNS, 3))
 if part in ("all", "tables"):
     lines = document(lines=5000 - 20 * 12).replace("| Name | Value |\n|------|------:|\n", "").split("\n## ")
     step = len(lines) // 20

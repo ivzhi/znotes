@@ -68,6 +68,7 @@
       if (node.nodeType === Node.TEXT_NODE) { to.appendChild(document.createTextNode(node.data)); continue; }
       if (node.nodeType !== Node.ELEMENT_NODE || DROPPED.has(node.localName)) continue;
       if (node.localName === 'img') { to.appendChild(image(node)); continue; }
+      if (node.localName === 'zn-diagram') { to.appendChild(diagram(node)); continue; }
       if (node.localName === 'zn-check') {
         to.appendChild(checkbox(node));
         to.closest('li')?.classList.add('task'); // `:has()` would do, but makes long lists slow
@@ -166,8 +167,9 @@
     report('self');
   }
 
-  /** Images that are in the old sections already go over to the new ones. */
+  /** Images and diagrams that are in the old sections already go over to the new ones. */
   function takeOver(gone, made) {
+    keepDiagrams(gone, made);
     const old = new Map(), key = (holder) => JSON.stringify(holder.image);
     for (const holder of gone.flatMap((s) => [...s.querySelectorAll('.pic')])) {
       if (!old.has(key(holder))) old.set(key(holder), []);
@@ -176,6 +178,134 @@
     for (const holder of made.flatMap((s) => [...s.querySelectorAll('.pic')])) {
       const same = old.get(key(holder))?.shift();
       if (same) holder.replaceWith(same); else draw(holder);
+    }
+  }
+
+  // ---- Diagrams --------------------------------------------------------------------------------------------
+
+  /**
+   * A diagram lives in a holder. `source`: its text and language; `good`: the last picture that was right, with what is
+   * under it; `bad`: why there is no picture of the text as it is now; `turn`: the number of its last request; `seen`: the
+   * last one that has been answered; `asked`: with what theme.
+   */
+  const holders = new Map();
+  let lastHolder = 0;
+  const night = matchMedia('(prefers-color-scheme: dark)');
+
+  function diagram(source) {
+    const holder = document.createElement('div');
+    holder.className = 'diagram';
+    for (const name of ['l', 'n']) if (source.dataset[name]) holder.dataset[name] = source.dataset[name];
+    Object.assign(holder, {
+      source: { language: source.getAttribute('lang') ?? '', text: source.textContent },
+      number: ++lastHolder, turn: 0, seen: 0, good: null, bad: null, asked: null, tries: 0,
+    });
+    holder.append(...parts(holder));
+    return holder;
+  }
+
+  /** What is in a holder. Every text goes on the page as text. */
+  function parts({ source, good, bad }) {
+    const out = [];
+    const add = (tag, name, text, to) => {
+      const node = document.createElement(tag);
+      if (name) node.className = name;
+      if (text) node.textContent = text;
+      if (to) to.appendChild(node); else out.push(node);
+      return node;
+    };
+    if (bad) {
+      const box = add('div', 'bad');
+      if (good) add('p', 'old', bad.old, box);
+      add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
+      add('p', 'engine', bad.engine, box);
+    }
+    if (good) {
+      const figure = add('figure', bad ? 'outdated' : '');
+      add('div', ('sheet ' + good.back).trim(), '', figure).appendChild(good.image);
+      for (const text of [good.shown, ...good.warnings]) if (text) add('figcaption', '', text, figure);
+    } else {
+      add('code', '', source.text, add('pre', ''));
+    }
+    return out;
+  }
+
+  function redraw(holder) {
+    const all = document.createDocumentFragment();
+    all.append(...parts(holder));
+    put(holder, all);
+  }
+
+  /** Asks for the pictures of diagrams on the screen and a screen around it. What is there stays until the answer. */
+  function askNear() {
+    const from = -innerHeight, to = 2 * innerHeight;
+    let i = topSection();
+    while (i > 0 && sections[i - 1].getBoundingClientRect().bottom > from) i--;
+    for (; i < sections.length && sections[i].getBoundingClientRect().top < to; i++) {
+      for (const holder of sections[i].getElementsByClassName('diagram')) {
+        if (holder.asked === night.matches) continue;
+        const r = holder.getBoundingClientRect();
+        if (r.bottom > from && r.top < to) ask(holder);
+      }
+    }
+  }
+
+  function ask(holder) {
+    holder.asked = night.matches;
+    holders.set(holder.number, new WeakRef(holder));
+    const { language, text } = holder.source;
+    post(`diagram ${holder.number} ${++holder.turn} ${Number(night.matches)} ${language}\n${text}`);
+  }
+  night.addEventListener('change', askNear);
+
+  /** The answer of diagram.rs. One to an older text is better than nothing if it is a picture. */
+  function drawn(number, turn, answer) {
+    const holder = holders.get(number)?.deref();
+    if (!holder) { holders.delete(number); return; }
+    if (turn <= holder.seen || (answer.error && turn < holder.turn)) return;
+    holder.seen = turn;
+    if (answer.error) {
+      holder.bad = answer;
+      redraw(holder);
+      return;
+    }
+    const image = new Image(answer.width, answer.height);
+    image.alt = answer.label;
+    image.title = answer.engine;
+    image.addEventListener('load', () => {
+      if (holder.seen !== turn) return;
+      holder.good = { ...answer, image };
+      holder.bad = null;
+      holder.tries = 0;
+      redraw(holder);
+    });
+    // The plugin does not keep pictures for ever.
+    image.addEventListener('error', () => { if (holder.turn === turn && holder.tries++ < 2) ask(holder); });
+    image.src = `znotes-md://page/diagram/${answer.number}`;
+  }
+
+  /** The same diagram stays as it is. One with a new text shows its old picture until there is a new one. */
+  function keepDiagrams(gone, made) {
+    const all = (list) => list.flatMap((s) => [...s.getElementsByClassName('diagram')]);
+    let old = all(gone);
+    const left = [];
+    for (const holder of all(made)) {
+      const { language, text } = holder.source;
+      const same = old.find((o) => o.source.text === text && o.source.language === language);
+      if (!same) { left.push(holder); continue; }
+      old = old.filter((o) => o !== same);
+      for (const name of ['l', 'n']) if (holder.dataset[name]) same.dataset[name] = holder.dataset[name]; else delete same.dataset[name];
+      holder.replaceWith(same);
+    }
+    for (const holder of left) {
+      const before = old.shift();
+      if (!before) break;
+      // It is the same place for the plugin too: requests for the old text are not needed any more.
+      const { number, turn, seen, good, bad } = before;
+      Object.assign(holder, { number, turn, seen, good, bad });
+      holder.replaceChildren(...parts(holder));
+      // Now, with its new text: the reader is looking at it, or the picture is on its way there anyway.
+      if (before.asked !== null) ask(holder);
     }
   }
 
@@ -295,8 +425,9 @@
   /** Longer blocks stay plain: coloring runs on the page's only thread. */
   const LONGEST_CODE = 100_000;
 
-  /** Colors the code on the screen. Colors do not change the layout. */
+  /** Colors the code on the screen, which does not change the layout, and asks for diagrams. */
   function color() {
+    askNear();
     for (let i = topSection(); i < sections.length; i++) {
       if (sections[i].getBoundingClientRect().top > innerHeight) break;
       for (const code of sections[i].querySelectorAll('pre > code[data-language]')) {
@@ -345,6 +476,8 @@
     setup(settings) {
       images = settings;
       document.querySelectorAll('.pic').forEach(draw);
+      for (const holder of document.getElementsByClassName('diagram')) if (holder.bad) holder.asked = null;
+      askNear();
     },
     /** A short message at the bottom of the panel. */
     say(text) {
@@ -367,6 +500,7 @@
       color();
       report('self');
     },
+    drawn,
     /** Size of the font and the margins, as in the editor. */
     sizes(font, margin) {
       look();

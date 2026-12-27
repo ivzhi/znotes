@@ -1,5 +1,8 @@
 //! The plugin: tabs, their modes, events of the host.
 
+use crate::diagram::{self, Diagrams};
+use crate::diagram_load::{Drawer, Source, Trouble};
+use crate::diagram_wire::{self, Drawing};
 use crate::image_load::{self, Decoder, Downloads};
 use crate::images::{Image, Reader};
 use crate::modes::{self, Mode, Opening};
@@ -98,6 +101,7 @@ pub struct App {
     pub files: Reader,
     pub downloads: Downloads,
     pub decoder: Decoder,
+    pub diagrams: Diagrams,
     /// The journal has been told that images cannot be decoded.
     pub told: bool,
     /// A file that is being opened by a link, and the heading to show in it.
@@ -152,6 +156,10 @@ impl App {
                 image_load::program(),
                 Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p))),
             ),
+            diagrams: Diagrams::new(Drawer::new(
+                image_load::program().with_file_name(diagram_wire::PROGRAM),
+                Arc::new(move |job, drawn| later(host, move |a| a.diagram_drawn(job, drawn))),
+            )),
             told: false,
             goal: None,
             form: None,
@@ -175,6 +183,7 @@ impl App {
             Event::DocDetached(doc) => {
                 self.worker.forget(doc.handle());
                 self.forget_images(doc.handle());
+                self.diagrams.forget_tab(doc.handle());
                 self.forget_form(doc.handle());
                 self.tabs.remove(&doc.handle());
                 self.next_images();
@@ -678,6 +687,7 @@ impl App {
 
     pub fn refresh(&mut self, key: u64) {
         self.reload_images(key, false);
+        self.diagrams.forget_troubles();
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
         tab.fail = None;
         self.set_up_page(key, true);
@@ -730,7 +740,40 @@ impl App {
         if let Some(held) = &mut self.held {
             held.push((key, task, image));
         } else if let Some(v) = self.tabs.get(&key).and_then(|t| t.view.as_ref()) {
-            v.answer_image(task, image);
+            v.answer_image(task, image.as_ref().map(|i| (i.0, &i.1[..])));
+        }
+    }
+
+    // ---- Diagrams ------------------------------------------------------------------------------------------
+
+    /// `<holder> <turn> <dark: 0 or 1> <language>`, and the text from the next line on.
+    fn draw_diagram(&mut self, tab: u64, generation: u64, message: &str) -> Option<()> {
+        let (head, text) = message.split_once('\n')?;
+        let mut head = head.split(' ');
+        let mut number = || head.next()?.parse::<u32>().ok();
+        let place = diagram::Place { tab, generation, holder: number()?, turn: number()? };
+        let dark = number()? == 1;
+        let source = Source { language: diagram::language(head.next()?)?, dark, text: text.into() };
+        if let Some(answer) = self.diagrams.ask(place, source) {
+            self.tell_diagram(place, &answer);
+        }
+        Some(())
+    }
+
+    fn diagram_drawn(&mut self, job: u64, drawn: std::result::Result<Drawing, Trouble>) {
+        let (places, answer) = self.diagrams.drawn(job, drawn);
+        if let Err(Trouble::NoProcess(e)) = &answer {
+            self.host.log(LogLevel::Error, &format!("diagrams cannot be drawn: {e}"));
+        }
+        for place in places {
+            self.tell_diagram(place, &answer);
+        }
+    }
+
+    fn tell_diagram(&self, place: diagram::Place, answer: &diagram::Answer) {
+        let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);
+        if let Some(v) = tab.and_then(|t| t.view.as_ref()) {
+            v.call(NO_ANSWER, &diagram::call(self.host, place, answer));
         }
     }
 
@@ -1092,6 +1135,12 @@ impl App {
                 let folder = tab.folder.clone();
                 self.images.read(key, task, path, folder);
             }
+            Msg::Diagram { task, number } => {
+                let picture = self.diagrams.svg(number);
+                if let Some(v) = &tab.view {
+                    v.answer_image(task, picture.as_ref().map(|d| ("image/svg+xml", d.svg.as_bytes())));
+                }
+            }
             Msg::Dead => self.lost_page(key, Fail::Crashed),
             Msg::Returned { call, result } => {
                 if tab.waiting.as_ref().is_none_or(|w| w.id != call) {
@@ -1126,6 +1175,9 @@ impl App {
                 Some(("link", href)) => self.follow(key, href),
                 Some(("check", m)) => {
                     self.check(key, m);
+                }
+                Some(("diagram", m)) => {
+                    self.draw_diagram(key, generation, m);
                 }
                 _ if m == "load" => self.load_images(key),
                 _ if m == "escape" => {
