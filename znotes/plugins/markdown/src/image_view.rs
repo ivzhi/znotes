@@ -111,11 +111,6 @@ impl ImageView {
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
 
-        let image = NSImageView::new(mtm);
-        image.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-        image.setImageAlignment(NSImageAlignment::AlignTopLeft);
-        image.setAnimates(false);
-
         let label = NSTextField::labelWithString(ns_string!(""), mtm);
         label.setFont(Some(&small));
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -143,14 +138,8 @@ impl ImageView {
         row.addArrangedSubview(&label);
         row.addArrangedSubview(&button);
 
-        for v in [&**row as &NSView, &***image] {
-            v.setTranslatesAutoresizingMaskIntoConstraints(true);
-            v.setFrame(root.bounds());
-            v.setAutoresizingMask(
-                NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
-            );
-            root.addSubview(v);
-        }
+        fill(&root, &row);
+        let image = picture(&root);
         Some(ImageView { root, image, row, label, button, shown: None })
     }
 
@@ -166,11 +155,11 @@ impl ImageView {
                 self.image.setAccessibilityLabel(Some(&text));
             }
             Shown::Nothing => {
-                self.image.setImage(None);
+                self.clear();
                 self.image.setAccessibilityLabel(Some(&text));
             }
             Shown::Frame { note, button } => {
-                self.image.setImage(None);
+                self.clear();
                 let note = NSString::from_str(note);
                 self.label.setStringValue(&note);
                 self.label.setToolTip(Some(&note));
@@ -185,6 +174,15 @@ impl ImageView {
         self.root.ivars().framed.set(framed);
         self.root.setNeedsDisplay(true);
         self.shown = Some((name.to_string(), what));
+    }
+
+    /// Lets the pixels go. A view keeps a copy of them in its layer until it is drawn again, and one in a tab that is not
+    /// shown is never drawn: only a new view has none.
+    fn clear(&mut self) {
+        if self.image.image().is_some() {
+            self.image.removeFromSuperview();
+            self.image = picture(&self.root);
+        }
     }
 
     pub fn shown(&self) -> Option<&Shown> {
@@ -229,6 +227,26 @@ impl ImageView {
             (size.width - insets.left - insets.right - around, size.height - insets.top - insets.bottom);
         (width >= 1.0 && height >= 1.0).then_some(Area { width, height, scale })
     }
+}
+
+/// The view for the pixels, with none yet.
+fn picture(root: &Root) -> Retained<NSImageView> {
+    let image = NSImageView::new(root.mtm());
+    image.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+    image.setImageAlignment(NSImageAlignment::AlignTopLeft);
+    image.setAnimates(false);
+    fill(root, &image);
+    image
+}
+
+/// Puts a view into the whole place.
+fn fill(root: &Root, view: &NSView) {
+    view.setTranslatesAutoresizingMaskIntoConstraints(true);
+    view.setFrame(root.bounds());
+    view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    root.addSubview(view);
 }
 
 /// The place for images.

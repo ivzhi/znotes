@@ -647,6 +647,30 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         }
     }
 
+    // The limit is for all tabs together, and the memory is really free: views in the tabs behind are not drawn any more.
+    func testImagesOfOtherTabsAreUnloaded() throws {
+        let count = 20, tabs = 4
+        _ = try png("x.png", 1600, 900, noise: true)
+        let text = "x\n\n" + (1...count).map { "![](x.png?\($0))" }.joined(separator: "\n\n") + "\n\nend"
+        var steps: [[String: Any]] = [["op": "window-width", "size": 1300], ["op": "window-grow", "size": 300]]
+        for tab in 0..<tabs {
+            steps += [open(try file("\(tab).md", text)), command("mode-wysiwyg"), formatted]
+            for i in 1...count { steps += see("x.png?\(i)", in: text) }
+            steps += [pause(500), ["op": "dump", "path": path("tabs-\(tab)")]]
+        }
+        // Back in the first tab, all of it is unloaded; what is on the screen is drawn again.
+        steps += [["op": "select-tab", "index": 0], pause(100)] + see("x.png?1", in: text)
+        steps += [pause(500), md("back"), ["op": "snapshot", "path": path("back.png")]]
+        try launch(steps)
+        let memory = try (0..<tabs).map { try XCTUnwrap(json("tabs-\($0)")["footprintMB"] as? Double) }
+        XCTAssertLessThan(try XCTUnwrap(memory.last) - memory[0], 100, "MB after every tab: \(memory)")
+        XCTAssertTrue(try XCTUnwrap(images("back")["x.png?1"]).hasPrefix("image ("))
+        XCTAssertTrue(try images("back").values.contains { $0.hasPrefix("unloaded (") })
+        let screen = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: root.appendingPathComponent("back.png"))))
+        let middle = (0..<100).compactMap { screen.colorAt(x: screen.pixelsWide / 2 + $0, y: screen.pixelsHigh / 2)?.description }
+        XCTAssertGreaterThan(Set(middle).count, 50, "the noise of the image is on the screen")
+    }
+
     // MARK: Limits
 
     // 21: extreme nesting, also at the next launch.
