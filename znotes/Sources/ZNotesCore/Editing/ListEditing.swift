@@ -374,7 +374,63 @@ struct ListLayout {
             layout = try ListLayout(rows, digits: digits, watch: watch)
             numbers = count(layout)
         }
-        return (numbers, layout.padding(rows, digits: digits))
+        var padding: [Int] = []
+        // The result is read again as it will stand: the columns added to the lines, or numbers that did not settle, may
+        // put into one list items that were counted apart.
+        for _ in 0..<10 {
+            digits = start
+            for (i, number) in numbers { digits[i] = decimalLength(number) }
+            padding = layout.padding(rows, digits: digits)
+            var shifted = rows
+            for i in shifted.indices {
+                shifted[i].line.indentColumns += padding[i]
+                shifted[i].parent = nil
+            }
+            if !(try close(&numbers, shifted, digits: digits, stoodUnder: { rows[$0].parent?.row })) { break }
+        }
+        return (numbers, padding)
+    }
+
+    /// Numbers one after another the items of every list that the change made or renumbered. A list of equal numbers
+    /// stays so. True when a number changed.
+    private static func close(_ numbers: inout [Int: Int], _ rows: [ListRow], digits: [Int],
+                              stoodUnder: (Int) -> Int?) throws -> Bool {
+        let layout = try ListLayout(rows, digits: digits)
+        var lists = [[Int]](repeating: [], count: layout.parents.count)
+        for (i, list) in layout.lists.enumerated() {
+            if let list, rows[i].line.kind == .numbered { lists[list].append(i) }
+        }
+        var had: [Int: Int] = [:]
+        for row in rows where row.line.kind == .numbered {
+            if let list = row.list { had[list, default: 0] += 1 }
+        }
+        var isChanged = false
+        for list in lists where !list.isEmpty {
+            // A list that was under a shifted item and still is keeps its numbers, though it was counted with another one.
+            let above = layout.above[list[0]], old = rows[list[0]].list
+            if above >= 0, rows[above].isShifted, stoodUnder(list[0]) == above, let old, had[old] == list.count,
+               list.allSatisfy({ rows[$0].list == old && !rows[$0].isMoved }), list.contains(where: { numbers[$0] != nil }) {
+                for i in list { numbers[i] = nil }
+                isChanged = true
+                continue
+            }
+            guard list.count > 1 else { continue }
+            // A list that was one before and has no new number is as the user left it.
+            let first = rows[list[0]]
+            let isOneList = list.allSatisfy { rows[$0].list == first.list }
+            guard !isOneList || list.contains(where: { numbers[$0] != nil }) else { continue }
+            let current = list.map { numbers[$0] ?? rows[$0].line.number ?? 1 }
+            // "1. 1. 1." of the user; two items that only got the same number here are counted.
+            if current.allSatisfy({ $0 == current[0] }) {
+                var had = Set<Int?>()
+                if list.contains(where: { rows[$0].line.number == current[0] && !had.insert(rows[$0].list).inserted }) { continue }
+            }
+            for (k, i) in list.enumerated() where current[k] != current[0] + k {
+                numbers[i] = current[0] + k == rows[i].line.number ? nil : current[0] + k
+                isChanged = true
+            }
+        }
+        return isChanged
     }
 
     private static func decimalLength(_ number: Int) -> Int {

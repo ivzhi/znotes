@@ -377,7 +377,12 @@ extension ListEditing {
         }
         var continued = Set<Int>()
         var numbers: [Int: Int] = [:]
-        for (id, list) in lists.enumerated() where !list.isEmpty {
+        // The list goes on in the part that is above: the order is that of the lines, not of the lists.
+        let order = lists.indices.filter { !lists[$0].isEmpty }
+            .map { id in (id: id, row: lists[id].first { !rows[$0].isMoved } ?? lists[id][0]) }
+            .sorted { $0.row < $1.row }
+        for id in order.map(\.id) {
+            let list = lists[id]
             let isNested = layout.parents[id] != nil
             let stayed = list.filter { !rows[$0].isMoved }
             // The list this one goes on from: that of the first item that stayed.
