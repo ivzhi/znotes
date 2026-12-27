@@ -57,8 +57,11 @@ final class RenameE2ETests: LanguageE2ECase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: c.journal), c.name, line: line)
     }
 
+    /// For the runs that are not killed.
+    private let soon = ["ZNOTES_TEST_SESSION_DELAY": "50"]
+
     private func lastRun(_ c: Case) -> [[String: Any]] {
-        [step("wait", ["ms": 1500]), step("dump", ["path": c.folder + "/dump.json"]), step("save"), step("wait", ["ms": 200]), step("quit")]
+        [step("notice-wait"), step("session-wait"), step("dump", ["path": c.folder + "/dump.json"]), step("save"), step("wait", ["ms": 200]), step("quit")]
     }
 
     func testKillWhileRenamingAFile() throws {
@@ -67,11 +70,12 @@ final class RenameE2ETests: LanguageE2ECase {
             finish(try cases.map { c, point, _ in
                 let a = c.x + "/a.txt"
                 return (c, try start(c, [step("open", ["path": a])] + (dirty ? [step("type", ["text": "edit "])] : []) + [
-                    step("wait", ["ms": 1300]), step("tree-toggle"), step("tree-wait", ["path": a]), step("tree-rename", ["path": a, "text": "b.txt"]), step("wait", ["ms": 20_000]),
+                    step("session-wait"), step("tree-toggle"), step("tree-wait", ["path": a]), step("tree-rename", ["path": a, "text": "b.txt"]),
+                    step("wait", ["ms": 20_000]), // killed meanwhile
                 ], killAt: point))
             }, killed: true)
             for (c, _, happened) in cases { XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: c.x), [happened ? "b.txt" : "a.txt"], c.name) }
-            finish(try cases.map { c, _, _ in (c, try start(c, lastRun(c))) })
+            finish(try cases.map { c, _, _ in (c, try start(c, lastRun(c), env: soon)) })
             for (c, _, happened) in cases {
                 try check(c, tab: happened ? "x/b.txt" : "x/a.txt", dirty: dirty)
                 XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: c.x).count, 1, "\(c.name): no file at the old path")
@@ -85,15 +89,15 @@ final class RenameE2ETests: LanguageE2ECase {
             let cases = try points.map { try (make("folder-\($0.0)-\(dirty)"), $0.0, $0.1) }
             finish(try cases.map { c, point, _ in
                 return (c, try start(c, [step("open", ["path": c.x + "/a.txt"])] + (dirty ? [step("type", ["text": "edit "])] : []) + [
-                    step("action", ["name": "newWindow:"]), step("wait", ["ms": 300]), step("action", ["name": "closeWindow:", "window": 0]), step("wait", ["ms": 1300]),
+                    step("action", ["name": "newWindow:"]), step("wait", ["ms": 300]), step("action", ["name": "closeWindow:", "window": 0]), step("session-wait"),
                     step("open", ["path": c.support + "/settings.json"]), step("tree-toggle"), step("tree-wait", ["path": c.support + "/settings.json"]),
-                    step("tree-rename", ["path": c.x, "text": "y"]), step("wait", ["ms": 20_000]),
+                    step("tree-rename", ["path": c.x, "text": "y"]), step("wait", ["ms": 20_000]), // killed meanwhile
                 ], killAt: point, answers: "closeWindowWithChangedFiles=third"))
             }, killed: true)
             for (c, _, happened) in cases { XCTAssertEqual(c.read(happened ? "y/a.txt" : "x/a.txt"), "text", c.name) }
             finish(try cases.map { c, _, _ in
-                (c, try start(c, [step("select-tab", ["index": 0, "window": 0]), step("wait", ["ms": 1500]), step("dump", ["path": c.folder + "/dump.json"]),
-                                  step("save", ["window": 0]), step("wait", ["ms": 200]), step("quit")]))
+                (c, try start(c, [step("select-tab", ["index": 0, "window": 0]), step("notice-wait"), step("session-wait"), step("dump", ["path": c.folder + "/dump.json"]),
+                                  step("save", ["window": 0]), step("wait", ["ms": 200]), step("quit")], env: soon))
             })
             for (c, _, happened) in cases {
                 let d = try dump("\(c.name)/dump.json"), tab = try XCTUnwrap(tabs(d).first, c.name)

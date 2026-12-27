@@ -115,11 +115,11 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         steps += both("opened")
         steps += [["op": "disablePlugin", "name": id], pause(200)]
         steps += both("off")
-        steps += [["op": "enablePlugin", "name": id], pause(500)]
+        steps += [["op": "enablePlugin", "name": id], on(0, formatted), on(1, formatted)]
         steps += both("on")
         steps.append(pause(500))
         try launch(steps)
-        steps = [pause(700)]
+        steps = [on(0, formatted), on(1, formatted)]
         steps += both("restarted")
         for w in 0..<2 { steps.append(on(w, command("mode-source"))) }
         steps += both("source")
@@ -276,7 +276,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         var steps: [[String: Any]] = [on(0, open(try file("a.md", "x\n\n**a**"))), on(0, command("mode-wysiwyg"))]
         steps += [["op": "action", "name": "newWindow:"], pause(300), on(1, open(try file("b.md", "x\n\n**b**"))), pause(300)]
         steps += [["op": "disablePlugin", "name": id], on(0, ["op": "replace-all", "path": big.path]), pause(300)]
-        steps += [["op": "enablePlugin", "name": id], pause(1000), on(0, ui("a")), on(0, md("a")), on(1, ui("b"))]
+        steps += [["op": "enablePlugin", "name": id], on(0, state("\"mode\":\"source\"")), on(1, formatted), pause(200), on(0, ui("a")), on(0, md("a")), on(1, ui("b"))]
         try launch(steps)
         XCTAssertEqual(try json("a.md")["mode"] as? String, "source")
         let titles = try XCTUnwrap(json("a.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
@@ -509,6 +509,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         try launch([open(try file("c.md", "last")), command("mode-wysiwyg"),
                     open(a), waits, md("local"), close, open(a), waits, command("refresh"), command("refresh"), command("mode-source"), pause(300), close,
                     open(b), command("mode-wysiwyg"), state("frame+"), command("load-images"), waits, md("web"), close,
+                    // The pauses: images that come now are nobody's, which must not end znotes.
                     open(b), state("frame+"), command("load-images"), waits, off, pause(1500), on, pause(200),
                     open(a), waits, off, pause(1500), on, pause(200), state("img/0.png\":\"image", timeout: 20), ui("s"), md("s")])
         XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
@@ -539,6 +540,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let text = "x\n\n" + (1...40).map { "![](\($0 % 3 == 1 ? "y" : "x").svg?\($0))" }.joined(separator: "\n\n")
         struct Sample { var time: Double, processes: Int, threads: Int, work: Double }
         var samples: [Sample] = []
+        // The pauses: the processes are counted while the images are decoded, and for 4 s after the tab is closed.
         try launch([open(try file("b.md", "last")), open(try file("a.md", text)), command("mode-wysiwyg"), state("\"waiting"), pause(6000), md("s"),
                     action("closeTab"), ["op": "mark", "path": path("closed")], pause(4500), ui("s")], during: { pid in
             samples.append(Sample(time: Date().timeIntervalSince1970, processes: ProcessInspector.children(of: pid, named: self.program).count,
@@ -563,7 +565,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         _ = try file("y.svg", layers)
         var processes: [pid_t] = []
         try launch([open(try file("a.md", "x\n\n![](y.svg?1)\n\n![](y.svg?2)")), command("mode-wysiwyg"), state("\"waiting"), pause(1000),
-                    ["op": "mark", "path": path("now")], pause(60_000)], killWhen: "now",
+                    ["op": "mark", "path": path("now")], pause(60_000) /* killed meanwhile */], killWhen: "now",
                    during: { processes = ProcessInspector.children(of: $0, named: self.program) })
         XCTAssertEqual(processes.count, 2)
         let deadline = Date().addingTimeInterval(10)
@@ -689,9 +691,9 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
     func testPasteOverTheLimit() throws {
         let big = try file("big.txt", String(repeating: "- **item** of a list\n", count: 100_000)) // 2.1M
         try launch([open(try file("small.md", "x\n\n**b**")), command("mode-wysiwyg"), formatted, md("small"),
-                    ["op": "replace-all", "path": big.path], pause(500), md("big"), ui("big"), pause(2000)])
+                    ["op": "replace-all", "path": big.path], state("\"mode\":\"source\""), pause(200), md("big"), ui("big")])
         XCTAssertEqual(try json("small.md")["mode"] as? String, "wysiwyg")
-        try launch([pause(1000), md("restored"), ui("restored")])
+        try launch([state("\"mode\":\"source\""), pause(200), md("restored"), ui("restored")])
         for s in ["big", "restored"] {
             XCTAssertEqual(try json(s + ".md")["mode"] as? String, "source", s)
             XCTAssertEqual(try json(s + ".md")["last"] as? String, "wysiwyg", s)

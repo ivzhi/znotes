@@ -26,6 +26,8 @@ final class MojibakeSession {
     private(set) var actual: TextEncoding = .utf8
     private(set) var suggested: MojibakeRepair.Pair?
     private(set) var isReady = false
+    /// The likely pair has been looked for, and the preview is of it (end-to-end tests wait for it).
+    private(set) var isSettled = false
     private(set) var preview = ""
     private(set) var unrecoverable = 0
     var onChange: (() -> Void)?
@@ -59,6 +61,7 @@ final class MojibakeSession {
         let first = select(readAs: readAs, actual: actual)
         let initial = generation
         return Task { [weak self] in
+            defer { self?.isSettled = true }
             let pair = await Task.detached(priority: .userInitiated) { MojibakeRepair.suggest(for: sample) }.value
             guard let self, let pair else { await first.value; return }
             self.suggested = pair

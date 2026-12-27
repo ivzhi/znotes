@@ -8,8 +8,8 @@ final class UndoE2ETests: XCTestCase {
     private let undo: [String: Any] = ["op": "action", "name": "undo:"]
     private let redo: [String: Any] = ["op": "action", "name": "redo:"]
     private let save: [String: Any] = ["op": "action", "name": "saveDocument:"]
-    /// Longer than the delay of the session writer: the text before the next step is on the disk.
-    private let written: [String: Any] = ["op": "wait", "ms": 1500]
+    /// The text before the next step is on the disk.
+    private let written: [String: Any] = ["op": "session-wait"]
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-undo-\(UUID().uuidString)")
@@ -31,7 +31,7 @@ final class UndoE2ETests: XCTestCase {
                     try? FileManager.default.removeItem(atPath: path("before.json"))
                     let p = try launch(all, answers: nil)
                     XCTAssertTrue(waitUntil { FileManager.default.fileExists(atPath: self.path("before.json")) }, message)
-                    Thread.sleep(forTimeInterval: 2)
+                    Thread.sleep(forTimeInterval: 2) // longer than the usual delay of the session writer
                     kill(p.processIdentifier, SIGKILL)
                     p.waitUntilExit()
                 } else {
@@ -108,14 +108,14 @@ final class UndoE2ETests: XCTestCase {
     }
 
     private func run(_ steps: [[String: Any]], answers: String? = nil, line: UInt = #line) throws {
-        let p = try launch(steps + [["op": "quit"]], answers: answers)
+        let p = try launch(steps + [["op": "quit"]], answers: answers, sessionDelay: 50)
         XCTAssertTrue(waitUntil { !p.isRunning }, "the app did not quit", line: line)
         if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
         XCTAssertEqual(p.terminationReason, .exit, line: line)
         XCTAssertEqual(p.terminationStatus, 0, "a wait step timed out", line: line)
     }
 
-    private func launch(_ steps: [[String: Any]], answers: String?) throws -> Process {
+    private func launch(_ steps: [[String: Any]], answers: String?, sessionDelay: Int? = nil) throws -> Process {
         let script = root.appendingPathComponent("script-\(UUID().uuidString).json")
         try JSONSerialization.data(withJSONObject: steps).write(to: script)
         let p = Process()
@@ -125,6 +125,7 @@ final class UndoE2ETests: XCTestCase {
         env["ZNOTES_LANG"] = "en"
         env["ZNOTES_TEST_SCRIPT"] = script.path
         env["ZNOTES_TEST_ALERT_ANSWER"] = answers
+        env["ZNOTES_TEST_SESSION_DELAY"] = sessionDelay.map(String.init) // not in a run that is killed
         p.environment = env
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice

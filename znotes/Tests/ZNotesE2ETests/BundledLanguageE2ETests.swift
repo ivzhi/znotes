@@ -125,7 +125,7 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
         for code in ["ru"] + languages.map(\.code) {
             let app = try launch(system: "ru", [["op": "type", "text": text], ["op": "select", "range": [0, 29]], ["op": "action", "name": "makeUpperCase:"],
                                                 ["op": "find", "path": "1234,5", "text": "5,4321"], ["op": "action", "name": "replaceAllMatches:"], ["op": "wait", "ms": 300],
-                                                ["op": "regex", "text": String(repeating: "a", count: 12_345), "pattern": "a"], ["op": "wait", "ms": 1500],
+                                                ["op": "regex", "text": String(repeating: "a", count: 12_345), "pattern": "a"], ["op": "regex-wait"],
                                                 ["op": "regex-dump", "path": path("r-\(code)")], ["op": "dump", "path": path("d-\(code)")], ["op": "quit"]],
                                  env: ["ZNOTES_LANG": code, "ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("support-\(code)")], region: "ru_RU")
             texts[code] = tabs(try dump("d-\(code)")).first?["text"] as? String

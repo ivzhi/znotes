@@ -38,8 +38,8 @@ final class MarkdownE2ETests: MarkdownTestCase {
         }
         try launch([open(a), command("mode-split"), ["op": "panel-drag", "size": 310], ["op": "select", "range": [5, 2]],
                     open(b), command("mode-source"), ["op": "select", "range": [6, 0]],
-                    open(c), command("mode-wysiwyg"), ["op": "select", "range": [2, 1]], pause(2000)] + steps("before")
-                    + [["op": "mark", "path": path("ready")], pause(60_000)], killWhen: "ready")
+                    open(c), command("mode-wysiwyg"), ["op": "select", "range": [2, 1]], sessionWritten] + steps("before")
+                    + [["op": "mark", "path": path("ready")], pause(60_000) /* killed meanwhile */], killWhen: "ready")
         try launch([pause(300)] + steps("after"))
         for run in ["before", "after"] {
             XCTAssertEqual(try json(run + "-a.md")["mode"] as? String, "split", run)
@@ -169,6 +169,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
     // then moved every paragraph at each key: 90 ms here instead of 3.
     func testTypingInALongDocumentInTheSplit() throws {
         let long = try file("long.md", String(repeating: "- item of a list\n", count: 100_000)) // 1.7M
+        // The pause: typing begins while the page is still being filled, as it is with a person.
         try launch([open(long), command("mode-split"), pause(1500), md("split"),
                     ["op": "bench", "count": 40, "at": 0.5, "intervalMs": 30, "path": path("bench.json")]])
         XCTAssertEqual(try json("split.md")["mode"] as? String, "split")
@@ -526,9 +527,10 @@ final class MarkdownE2ETests: MarkdownTestCase {
                 let n = "\(name)-\(way)"
                 steps += before
                 steps += [["op": "scroll-text", "range": [(text as NSString).range(of: line + "\n").location, 0]],
-                          state("\"first\":\"\(line)\""), pause(300), eval("scrollY", n + "-y0"), eval("innerHeight", n + "-h0"),
-                          grow, pause(700), md(n + "-high"), eval("innerHeight", n + "-h1"), eval("scrollY", n + "-y1"),
-                          shrink, pause(700), md(n + "-low"), eval("scrollY", n + "-y2")]
+                          state("\"first\":\"\(line)\""), pause(300), eval("globalThis.y0 = scrollY", n + "-y0"), eval("globalThis.h0 = innerHeight", n + "-h0"),
+                          // The pause: time for the source to follow the page, which it must not do.
+                          grow, until("innerHeight > h0 + 100 && scrollY < y0 - 50", "true"), pause(300), md(n + "-high"), eval("innerHeight", n + "-h1"), eval("scrollY", n + "-y1"),
+                          shrink, until("innerHeight === h0 && Math.abs(scrollY - y0) <= 1", "true"), pause(300), md(n + "-low"), eval("scrollY", n + "-y2")]
             }
             // The page leads: it still does.
             steps += [eval("scrollTo(0, 0)", "x"), state("\"place\":\"Top\""), eval("scrollTo(0, 1e9)", "x"), state("\"place\":\"End\""),
@@ -683,11 +685,11 @@ final class MarkdownE2ETests: MarkdownTestCase {
     func testThePreviewOpensAtTheSource() throws {
         let text = longDocument(), a = try file("a.md", text)
         let steps = [open(a), command("mode-split"), until("document.querySelectorAll('h2').length", "250"), command("mode-source"),
-                     scrollSource(text, 120), command("mode-split"), onTop(120), sourceShows(120), pause(1500)]
+                     scrollSource(text, 120), command("mode-split"), onTop(120), sourceShows(120)]
         try launch(steps)
         // The editor restores its scroll position, not the line: the page has to be where the source is.
         let section = "[...document.querySelectorAll('h2')].filter(h => h.getBoundingClientRect().top <= 1).length - 1"
-        try launch([until("document.querySelectorAll('h2').length", "250"), until("scrollY > 0", "true"), pause(1000), ui("s"), eval(section, "page")])
+        try launch([until("document.querySelectorAll('h2').length", "250"), until("scrollY > 0", "true"), placeRestored, pause(300), ui("s"), eval(section, "page")])
         let top = try XCTUnwrap(json("s.ui")["visibleRange"] as? [Int])[0]
         let source = (text as NSString).substring(to: top).components(separatedBy: "## Section").count - 2
         XCTAssertGreaterThan(source, 50)
@@ -873,7 +875,8 @@ final class MarkdownE2ETests: MarkdownTestCase {
                ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": false}"], click(8), sourceShows(200), onTop(200),
                // The other tab shows only its source: the message is above the text.
                ["op": "select-tab", "index": 1], command("mode-source"), ["op": "select-tab", "index": 0],
-               until("document.querySelectorAll('a').length > 5", "true"), click(10), pause(500), ui("above"), pause(5000), ui("later")])
+               until("document.querySelectorAll('a').length > 5", "true"), click(10), uiUntil("toolbar", has: "nothing"), ui("above"),
+               uiUntil("toolbar", hasNot: "nothing"), ui("later")])
         XCTAssertEqual(try json("opened.md")["opened"] as? [String],
                        ["https://a.example/x", "mailto:a@b.c", "reveal \(path("Tool.app"))", "reveal \(path("notes.txt"))"])
         XCTAssertEqual(try json("other.ui")["text"] as? String, try String(contentsOf: other, encoding: .utf8))
@@ -987,7 +990,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
     // 19, NFR-6: a panic in a handler that WebKit calls turns the plugin off; znotes and the text live on.
     func testPanicInAHandler() throws {
         try launch([open(try file("a.md", "text")), command("mode-split"), until("document.body.textContent", "text"),
-                    command("test-panic-handler"), pause(500), ["op": "type", "text": "alive "], ui("s")])
+                    command("test-panic-handler"), pluginIsOff, ["op": "type", "text": "alive "], ui("s")])
         let s = try json("s.ui")
         let plugin = try XCTUnwrap((s["plugins"] as? [[String: Any]])?.first { $0["id"] as? String == id })
         XCTAssertEqual(plugin["loaded"] as? Bool, false)
@@ -1000,20 +1003,20 @@ final class MarkdownE2ETests: MarkdownTestCase {
     func testDisableDuringAnUpdate() throws {
         let big = String(repeating: "- item of a list\n", count: 225_000) // 3.8M
         try launch([open(try file("big.md", big)), command("mode-split"), pause(500), command("test-press", "refresh"),
-                    state("\"busy\":true"), pause(900), md("busy"), ["op": "disablePlugin", "name": id], pause(11_000), ui("s")])
+                    state("\"busy\":true"), pause(900), md("busy"), ["op": "disablePlugin", "name": id]] + nobodyOwesAnswers + [ui("s")])
         XCTAssertEqual(try json("busy.md")["busy"] as? Bool, true, "disabled in the middle of the update")
         try checkGone(text: big)
     }
 
     func testDisableRightAfterTheSplit() throws {
-        try launch([open(try file("a.md", "text")), command("mode-split"), ["op": "disablePlugin", "name": id], pause(11_000), ui("s")])
+        try launch([open(try file("a.md", "text")), command("mode-split"), ["op": "disablePlugin", "name": id]] + nobodyOwesAnswers + [ui("s")])
         try checkGone(text: "text")
     }
 
     func testPanicInACommandDuringAnUpdate() throws {
         let big = String(repeating: "- item of a list\n", count: 225_000)
         try launch([open(try file("big.md", big)), command("mode-split"), pause(500), command("test-press", "refresh"),
-                    state("\"busy\":true"), pause(900), command("test-panic"), pause(11_000), ui("s")])
+                    state("\"busy\":true"), pause(900), command("test-panic")] + nobodyOwesAnswers + [ui("s")])
         try checkGone(text: big)
         XCTAssertFalse(try XCTUnwrap(json("s.ui")["notifications"] as? [String]).isEmpty)
     }

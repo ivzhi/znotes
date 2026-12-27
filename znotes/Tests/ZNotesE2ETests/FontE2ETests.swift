@@ -61,7 +61,7 @@ final class FontE2ETests: XCTestCase {
                               ["op": "select-tab", "index": 0], ["op": "action", "name": "toggleMonospacedFont:"],
                               ["op": "mark", "path": done.path]])
         XCTAssertTrue(wait { FileManager.default.fileExists(atPath: done.path) }, "script did not finish")
-        Thread.sleep(forTimeInterval: 2)
+        Thread.sleep(forTimeInterval: 2) // the usual delay of the session writer (1 s) is a part of the check: no quit writes it here
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
 

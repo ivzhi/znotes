@@ -111,7 +111,7 @@ final class MarkdownTableE2ETests: MarkdownTestCase {
         let text = "x\n\n\(table)\n"
         for (name, end) in [("off", ["op": "disablePlugin", "name": id]), ("panic", command("test-panic"))] as [(String, [String: Any])] {
             try launch([open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, select(after("| c", text)), type("1"), compose("に"),
-                        end, pause(500), ui(name), type("!"), ui(name + "-typed"), action("undo"), action("undo"), action("undo"), ui(name + "-undone")])
+                        end, pluginIsOff, ui(name), type("!"), ui(name + "-typed"), action("undo"), action("undo"), action("undo"), ui(name + "-undone")])
             XCTAssertEqual(try self.text(name), text.replacingOccurrences(of: "| c", with: "| c1に"), name)
             XCTAssertEqual(try tables(name), [], name)
             XCTAssertEqual(try ui(name, "focus"), "ZTextView", name)
@@ -124,9 +124,9 @@ final class MarkdownTableE2ETests: MarkdownTestCase {
     // AC-T5: what is typed in a cell is in the session after `kill -9`.
     func testKilledInACell() throws {
         let text = "x\n\n\(table)\n"
-        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, select(after("| c", text)), type("typed"), pause(2000),
-                    ["op": "mark", "path": path("ready")], pause(60_000)], killWhen: "ready")
-        try launch([pause(500), formatted, ui("again")])
+        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, select(after("| c", text)), type("typed"), sessionWritten,
+                    ["op": "mark", "path": path("ready")], pause(60_000) /* killed meanwhile */], killWhen: "ready")
+        try launch([formatted, ui("again")])
         XCTAssertEqual(try self.text("again"), text.replacingOccurrences(of: "| c", with: "| ctyped"))
         XCTAssertEqual(try tables("again").first?[2], "ctyped")
     }
@@ -167,7 +167,7 @@ final class MarkdownTableE2ETests: MarkdownTestCase {
     func testNewTable() throws {
         for (language, button, texts) in [("ru", "Таблица…", ["Таблица", "Вставить", "Отмена"]), ("en", "Table…", ["Table", "Insert", "Cancel"])] {
             let a = try file(language + ".md", "one\n")
-            try launch([open(a), command("mode-wysiwyg"), state("\"toolbox\":true"), ui("bar"), select(3), ["op": "toolbarClick", "name": "table"], pause(200),
+            try launch([open(a), command("mode-wysiwyg"), state("\"toolbox\":true"), ui("bar"), select(3), ["op": "toolbarClick", "name": "table"], formUntil("\"open\":true"),
                         command("test-form-state", path("form.json")), command("test-form-press", "0"), pause(300), formatted, ui("new"),
                         type("h"), key("insertTab"), key("insertTab"), key("insertTab"), type("z"), ui("typed")] + save, env: ["ZNOTES_LANG": language])
             let items = try XCTUnwrap(json("bar.ui")["toolbar"] as? [[String: Any]])

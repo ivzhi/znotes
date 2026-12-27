@@ -98,6 +98,10 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
     /// The running evaluation (tests await it).
     private(set) var pendingEvaluation: Task<Void, Never>?
     private var generation = 0
+    /// The generation whose result is shown.
+    private var shownGeneration = 0
+    /// The window shows the result for its fields (end-to-end tests wait for it).
+    var isUpToDate: Bool { !evaluationScheduled && shownGeneration == generation }
     private var evaluationScheduled = false
     /// The fields the latest evaluation took.
     private var evaluatedState = RegexEditorState()
@@ -235,6 +239,7 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
             busy.cancel()
             guard let self, self.generation == invocation, result != .cancelled else { return }
             self.show(result)
+            self.shownGeneration = invocation
         }
         pendingEvaluation = task
         return task
