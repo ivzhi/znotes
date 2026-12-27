@@ -225,7 +225,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if initial || old.showLineNumbers != s.showLineNumbers {
             scrollView.hasVerticalRuler = s.showLineNumbers
             scrollView.rulersVisible = s.showLineNumbers
-            if !s.wrapLines { textView.fitMargin() } // with wrapping the text view gets another width
+            if !s.wrapLines {
+                textView.fitMargin()
+            } else if !initial {
+                fitWrappedWidth()
+            }
         }
         updateLanguage()
         MainActor.assumeIsolated { jsonDiagnostics.configure() }
@@ -355,6 +359,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             scrollToLineStart()
         }
         relayout()
+    }
+
+    /// macOS 15 leaves the text as narrow as it was next to the line numbers when they go.
+    private func fitWrappedWidth() {
+        scrollView.tile()
+        let width = textView.visibleWidth
+        if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
     }
 
     /// The first characters of the lines, right of the line numbers. AppKit does not always put the text view at x = 0:

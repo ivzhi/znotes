@@ -69,7 +69,11 @@ final class TextMarginTests: XCTestCase {
     private func check(_ e: EditorController, _ margin: CGFloat, _ what: String, file: StaticString = #filePath, line: UInt = #line) throws {
         let p = try place(e)
         XCTAssertEqual(p.left, margin, accuracy: 0.01, "left, \(what)", file: file, line: line)
-        XCTAssertEqual(p.right, margin, accuracy: 0.01, "right, \(what)", file: file, line: line)
+        let tv = e.textView, scroll = e.scrollView, clip = scroll.contentView
+        let views = "text \(tv.frame), clip \(clip.frame) \(clip.bounds), insets \(clip.contentInsets), scroll view \(scroll.frame)"
+        XCTAssertEqual(p.right, margin, accuracy: 0.01, "right, \(what): \(views)", file: file, line: line)
+        // The right margin is inside the window: `visibleWidth` counts nothing that cannot be seen.
+        XCTAssertLessThanOrEqual(tv.convert(tv.bounds, to: scroll).maxX, scroll.bounds.maxX + 0.01, "\(what): \(views)", file: file, line: line)
     }
 
     /// One long word: it fills the rows up to their last point that has room for a character.
