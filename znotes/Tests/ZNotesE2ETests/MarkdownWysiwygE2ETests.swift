@@ -517,6 +517,98 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         _ = server.stop()
     }
 
+    /// An SVG that takes much memory to draw: every group is ten of the one before. In <defs> they would not be drawn.
+    private func groups(_ levels: Int) -> String {
+        let more = (1...levels).map { "<g id='a\($0)'>" + String(repeating: "<use href='#a\($0 - 1)'/>", count: 10) + "</g>" }.joined()
+        return "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><g id='a0'><rect width='40' height='20' fill-opacity='.1'/></g>\(more)</svg>"
+    }
+
+    /// An SVG that takes much time to draw: large areas one over another.
+    private let layers = "<svg xmlns='http://www.w3.org/2000/svg' width='2000' height='2000'>"
+        + String(repeating: "<path d='M0 0H2000V2000H0Z' fill='#00f' fill-opacity='.01'/>", count: 100_000) + "</svg>"
+    private let program = "znotes-markdown-image"
+    /// Scrolls to an image and waits until it is loaded. `far`: those above it are loaded too, become larger and move it away.
+    private func see(_ name: String, in text: String, far: Bool = false) -> [[String: Any]] {
+        let scroll: [String: Any] = ["op": "scroll-text", "range": [at("](\(name))", text), 0]]
+        return (far ? [scroll, pause(400), scroll, pause(400), scroll] : [scroll]) + [state("\"\(name)\":\"image (", timeout: 20)]
+    }
+
+    // Images that take long: at most two processes at once and no work in znotes itself; none is left when the tab is closed.
+    func testHeavyImages() throws {
+        _ = try file("x.svg", groups(8))
+        _ = try file("y.svg", layers)
+        let text = "x\n\n" + (1...40).map { "![](\($0 % 3 == 1 ? "y" : "x").svg?\($0))" }.joined(separator: "\n\n")
+        struct Sample { var time: Double, processes: Int, threads: Int, work: Double }
+        var samples: [Sample] = []
+        try launch([open(try file("b.md", "last")), open(try file("a.md", text)), command("mode-wysiwyg"), state("\"waiting"), pause(6000), md("s"),
+                    action("closeTab"), ["op": "mark", "path": path("closed")], pause(4500), ui("s")], during: { pid in
+            samples.append(Sample(time: Date().timeIntervalSince1970, processes: ProcessInspector.children(of: pid, named: self.program).count,
+                                  threads: ProcessInspector.threads(of: pid).filter { $0 == "znotes-md-decoder" }.count, work: ProcessInspector.work(of: pid)))
+        })
+        let closed = try XCTUnwrap(Double(String(contentsOfFile: path("closed"), encoding: .utf8)))
+        let before = samples.filter { $0.time < closed }, after = samples.filter { $0.time > closed + 1 && $0.time < closed + 4 }
+        XCTAssertEqual(before.map(\.processes).max(), 2)
+        XCTAssertEqual(samples.map(\.threads).max(), 0, "threads that decode")
+        XCTAssertGreaterThan(before.suffix(20).map(\.processes).max() ?? 0, 0, "closed in the middle of the work")
+        XCTAssertGreaterThan(after.count, 20)
+        XCTAssertEqual(after.map(\.processes).max(), 0)
+        XCTAssertLessThan(try XCTUnwrap(after.last).work - XCTUnwrap(after.first).work, 1, "seconds of work after the tab is closed")
+        XCTAssertTrue(try images("s").values.contains { $0.hasPrefix("frame ") }, "given up")
+        XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
+    }
+
+    // znotes is killed while images are decoded: their processes end too.
+    func testKilledWhileImagesAreDecoded() throws {
+        _ = try file("y.svg", layers)
+        var processes: [pid_t] = []
+        try launch([open(try file("a.md", "x\n\n![](y.svg?1)\n\n![](y.svg?2)")), command("mode-wysiwyg"), state("\"waiting"), pause(1000),
+                    ["op": "mark", "path": path("now")], pause(60_000)], killWhen: "now",
+                   during: { processes = ProcessInspector.children(of: $0, named: self.program) })
+        XCTAssertEqual(processes.count, 2)
+        let deadline = Date().addingTimeInterval(10)
+        var left: [pid_t] { processes.filter { ProcessInspector.name(of: $0) == program } }
+        while !left.isEmpty, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertEqual(left, [])
+    }
+
+    // Images much higher than the window take no more memory than they need on the screen, and the window does not wait for them.
+    func testHighImages() throws {
+        _ = try file("x.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='800' height='31000'><rect width='800' height='31000' fill='#0a0'/></svg>")
+        _ = try png("x.png", 1600, 60_000)
+        let count = 40
+        var peak: [String: Double] = [:]
+        for name in ["none", "x.svg", "x.png"] {
+            let text = "x\n\n" + (1...count).map { name == "none" ? "text" : "![](\(name)?\($0))" }.joined(separator: "\n\n") + "\n\nend"
+            var steps: [[String: Any]] = [open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, ["op": "measure-main-latency-start"]]
+            for i in 1...count where name != "none" { steps += see("\(name)?\(i)", in: text) }
+            steps += [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], ["op": "memory", "path": path("memory")], md(name)]
+            try launch(steps)
+            peak[name] = try XCTUnwrap(Double(String(contentsOfFile: path("memory"), encoding: .utf8)))
+            XCTAssertLessThan(try XCTUnwrap(json("latency")["mainLatencyLongestTurnMs"] as? Double), 100, name)
+            guard name != "none" else { continue }
+            XCTAssertEqual(try images(name).values.filter { $0.hasPrefix("image (") }.count, count, name)
+            XCTAssertLessThan(try XCTUnwrap(peak[name]) - XCTUnwrap(peak["none"]), 200, "MB, \(name): \(peak)")
+        }
+    }
+
+    // What waits for its turn is loaded when it is on the screen again: after scrolling, in another tab and in another window.
+    func testImagesAreLoadedWhenSeen() throws {
+        let noise = try png("", 1000, 1000, noise: true)
+        try FileManager.default.createDirectory(atPath: path("img"), withIntermediateDirectories: true)
+        for i in 0..<30 { try noise.write(to: root.appendingPathComponent("img/\(i).png")) }
+        let text = "x\n\n" + (0..<30).map { "![](img/\($0).png)" }.joined(separator: "\n\n") + "\n\nend"
+        let first = see("img/0.png", in: text), last = see("img/29.png", in: text, far: true)
+        func on(_ window: Int, _ step: [String: Any]) -> [String: Any] { step.merging(["window": window]) { $1 } }
+        var steps = [open(try file("a.md", text)), command("mode-wysiwyg"), state("img/0.png"), md("first")]
+        steps += last + first
+        steps += [open(try file("b.md", text)), ["op": "select-tab", "index": 0], pause(100), ["op": "select-tab", "index": 1]] + first + last
+        steps += [["op": "action", "name": "newWindow:"], pause(300), on(1, open(try file("c.md", text)))]
+        steps += (first + last).map { on(1, $0) } + first.map { on(0, $0) } + [ui("s")]
+        try launch(steps)
+        XCTAssertNil(try images("first")["img/29.png"], "not on the screen yet")
+        XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
+    }
+
     // MARK: Limits
 
     // 21: extreme nesting, also at the next launch.

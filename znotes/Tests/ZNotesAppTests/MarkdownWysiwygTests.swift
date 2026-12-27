@@ -206,6 +206,39 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         try check()
     }
 
+    // An image is made for the size it is shown at. In a larger window it is made again, unless its file is gone.
+    func testImagesAreSharp() throws {
+        try picture("wide.png", 3000, 300)
+        try picture("gone.png", 3000, 300)
+        try picture("high.png", 300, 6000)
+        try open("\n![w](wide.png)\n\n![g](gone.png)\n\n![h](high.png)\n", size: NSSize(width: 400, height: 700))
+        func pixels(_ state: [String: Any], _ name: String) -> [Double] { (state["pixels"] as? [String: [Double]])?[name] ?? [0, 0] }
+        func shown(_ state: [String: Any], _ name: String) -> [Double] {
+            let what = (state["images"] as? [String: String])?[name] ?? ""
+            let numbers = what.components(separatedBy: "(").last?.dropLast().components(separatedBy: ", ").compactMap(Double.init) ?? []
+            return numbers.count == 2 ? numbers : [.infinity, .infinity]
+        }
+        let scale = window.backingScaleFactor
+        /// Enough pixels, and not many more than needed.
+        func isSharp(_ state: [String: Any], _ name: String) -> Bool {
+            zip(pixels(state, name), shown(state, name)).allSatisfy { $0 >= $1 * scale && $0 <= ($1 + 2) * scale }
+        }
+        try until { isSharp($0, "wide.png") && isSharp($0, "gone.png") }
+        tv.scrollToEndOfDocument(nil)
+        try until { isSharp($0, "high.png") }
+        tv.scrollToBeginningOfDocument(nil)
+        let before = try state()
+        try FileManager.default.removeItem(at: support.appendingPathComponent("gone.png"))
+        window.setContentSize(NSSize(width: 900, height: 700))
+        runtime.scrolled(doc)
+        settle()
+        try until { shown($0, "wide.png")[0] > 600 && isSharp($0, "wide.png") }
+        let after = try state()
+        XCTAssertGreaterThan(pixels(after, "wide.png")[0], pixels(before, "wide.png")[0])
+        XCTAssertEqual(pixels(after, "gone.png"), pixels(before, "gone.png"), "the one for a smaller window stays")
+        XCTAssertGreaterThan(shown(after, "gone.png")[0], 600)
+    }
+
     // 8 of the plan: an image keeps its view while the text above it changes, and gets another one with another address.
     func testImageKeepsItsView() throws {
         try picture("a.png", 40, 30)

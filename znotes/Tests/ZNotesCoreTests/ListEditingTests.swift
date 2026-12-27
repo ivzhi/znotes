@@ -622,6 +622,31 @@ final class ListTypingTests: XCTestCase {
         XCTAssertEqual(changedLevel(before as NSString, tooFar as NSString, line: 2, "delete"), "line 6 changed its level")
     }
 
+    /// "101. n5" from further out goes above the nested "n4" and is too wide for it: "n4" moves right to stay nested
+    /// (seed 256695). Both buttons make the same text.
+    func testAnItemMovedAboveANestedOneKeepsItNestedUnderAWideMarker() {
+        let before = "100. n1\n     1. n3\n        1. n4\n           - x\n    101. n5"
+        XCTAssertEqual(perform(.moveUp, "100. n1\n     1. n3\n        1. n4\n    101. n5|"),
+                       "100. n1\n     1. n3\n    101. n5|\n         1. n4")
+        XCTAssertEqual(perform(.moveDown, "100. n1\n     1. n3\n        1. n4|\n    101. n5"),
+                       "100. n1\n     1. n3\n    101. n5\n         1. n4|")
+        // What is under the nested item moves with it.
+        XCTAssertEqual(counted(before) { $0.perform(.moveDown, on: span(before, 2...3), lineEnding: .lf) },
+                       "100. n1\n     1. n3\n    101. n5\n         1. n4\n            - x")
+        // A line without a marker that was under an item, too.
+        XCTAssertEqual(perform(.moveUp, "99. a\n    1. b\n       c\n   100. d|"), "99. a\n    1. b\n   100. d|\n        c")
+    }
+
+    /// "b" moves down together with what is under it: "- x" stays under "b", whose number gets wider, and is not
+    /// taken by "c" that went above them.
+    func testLinesUnderAMovedItemStayUnderIt() {
+        for x in ["- x", "x"] {
+            let source = "1. a\n   1. b\n      \(x)\n2. c\n   10. d"
+            XCTAssertEqual(counted(source) { $0.perform(.moveDown, on: span(source, 1...2), lineEnding: .lf) },
+                           "1. a\n2. c\n   10. b\n       \(x)\n   11. d")
+        }
+    }
+
     // MARK: Long lists: AC-24, AC-25
 
     private func long(_ count: Int) -> NSMutableString {

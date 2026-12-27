@@ -25,6 +25,7 @@ pub enum Shown {
 struct Ivars {
     host: Host,
     load: Rc<dyn Fn()>,
+    seen: Rc<dyn Fn()>,
     framed: Cell<bool>,
     button: RefCell<Option<Retained<NSButton>>>,
 }
@@ -52,6 +53,22 @@ define_class!(
             hit.filter(|v| button.as_ref().is_some_and(|b| v.isDescendantOf(b)))
         }
 
+        /// znotes hides a view that is not on the screen.
+        #[unsafe(method(viewDidUnhide))]
+        fn unhidden(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidUnhide] };
+            guarded(self.ivars().host, || (self.ivars().seen)());
+        }
+
+        /// The first time, and when its tab is shown again.
+        #[unsafe(method(viewDidMoveToWindow))]
+        fn moved(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidMoveToWindow] };
+            if self.window().is_some() {
+                guarded(self.ivars().host, || (self.ivars().seen)());
+            }
+        }
+
         #[unsafe(method(drawRect:))]
         fn draw(&self, _dirty: NSRect) {
             if self.ivars().framed.get() {
@@ -77,10 +94,11 @@ pub struct ImageView {
 }
 
 impl ImageView {
-    /// `load`: the button was pressed.
-    pub fn new(host: Host, load: Rc<dyn Fn()>) -> Option<ImageView> {
+    /// `load`: the button was pressed. `seen`: the view may have come to the screen; it is called in the middle of a
+    /// layout, and nothing may be changed then.
+    pub fn new(host: Host, load: Rc<dyn Fn()>, seen: Rc<dyn Fn()>) -> Option<ImageView> {
         let mtm = MainThreadMarker::new()?;
-        let ivars = Ivars { host, load, framed: Cell::new(false), button: RefCell::default() };
+        let ivars = Ivars { host, load, seen, framed: Cell::new(false), button: RefCell::default() };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
 
@@ -169,6 +187,11 @@ impl ImageView {
         std::ptr::addr_eq(Retained::as_ptr(&self.root), view)
     }
 
+    /// On the screen, as far as znotes tells: it hides the others.
+    pub fn is_visible(&self) -> bool {
+        self.root.window().is_some() && !self.root.isHiddenOrHasHiddenAncestor()
+    }
+
     /// Size of the view on the screen.
     pub fn size(&self) -> (f64, f64) {
         let s = self.root.frame().size;
@@ -210,9 +233,15 @@ impl Area {
         ((width * scale).floor().max(1.0) as f32, (height * scale).floor().max(1.0) as f32)
     }
 
-    /// How many pixels wide an image of any size can be.
-    pub fn pixels(&self) -> u32 {
-        (self.width * self.scale).ceil() as u32
+    /// How many pixels wide and high an image of any size can be.
+    pub fn pixels(&self) -> (u32, u32) {
+        ((self.width * self.scale).ceil() as u32, (self.height * self.scale).ceil() as u32)
+    }
+
+    /// An image of this size, made of so many pixels, would be blurred here.
+    pub fn needs_more(&self, size: (f64, f64), pixels: (u32, u32)) -> bool {
+        let (width, height) = self.fit(size);
+        f64::from(width) * self.scale > f64::from(pixels.0) || f64::from(height) * self.scale > f64::from(pixels.1)
     }
 }
 
@@ -231,6 +260,14 @@ mod tests {
         ] {
             assert_eq!(area.fit(size), want, "{size:?}");
         }
-        assert_eq!(area.pixels(), 800);
+        assert_eq!(area.pixels(), (800, 600));
+        for (size, pixels, want) in [
+            ((400.0, 3000.0), (80, 600), false),
+            ((400.0, 3000.0), (79, 600), true),
+            ((400.0, 3000.0), (80, 599), true),
+            ((8000.0, 1.0), (800, 2), false),
+        ] {
+            assert_eq!(area.needs_more(size, pixels), want, "{size:?} {pixels:?}");
+        }
     }
 }

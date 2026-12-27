@@ -13,6 +13,10 @@ fail() { echo "check-bundle-markdown: $1" >&2; exit 1; }
 codesign --verify --deep --strict "$APP" || fail "bad signature"
 codesign -dv "$APP" 2>&1 | grep -q "flags=.*runtime" || fail "no hardened runtime"
 [ -f "$APP/Contents/Resources/Plugins/dev.znotes.markdown/plugin.json" ] || fail "no built-in plugin"
+IMAGE="$APP/Contents/Resources/Plugins/dev.znotes.markdown/znotes-markdown-image"
+[ -x "$IMAGE" ] || fail "no program that decodes images"
+codesign --verify --strict "$IMAGE" || fail "bad signature of $IMAGE"
+codesign -dv "$IMAGE" 2>&1 | grep -q "flags=.*runtime" || fail "no hardened runtime in $IMAGE"
 [ -s "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt" ] || fail "no licenses"
 
 [ "$(plutil -extract NSAppTransportSecurity json -o - "$APP/Contents/Info.plist")" = '{"NSAllowsArbitraryLoads":true}' ] ||

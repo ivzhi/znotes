@@ -34,6 +34,11 @@ final class FolderTree: NSObject {
     private(set) var isRunning = false
     /// A folder just gone to: its contents are still being read and will need room under it.
     private var showWhenRead: String?
+    /// The tree is on its way to a file that is open in a tab.
+    private var goesToOpenFile = false
+    /// The tree went to an open file before it was known here as open: its real path is asked for in the background.
+    /// Then the file goes up to the open ones, maybe on another page, and the tree goes after it.
+    private var openFileToFollow: String?
     /// The name of a row is being changed: until then the rows stay as they are.
     var rename: TreeRename?
     /// Folders whose rows wait for it.
@@ -152,6 +157,7 @@ final class FolderTree: NSObject {
         outline.onUserEvent = { [weak self] in
             self?.model.cancelReveal()
             self?.showWhenRead = nil
+            self?.openFileToFollow = nil
         }
         view.showCurrent.target = self
         view.showCurrent.action = #selector(showCurrentClicked(_:))
@@ -275,7 +281,13 @@ final class FolderTree: NSObject {
     /// Real path → has unsaved changes.
     func setOpen(_ files: [String: Bool]) {
         let changed = model.setOpen(files)
-        if !changed.isEmpty, isRunning { sync(Set(changed)) }
+        guard !changed.isEmpty, isRunning else { return }
+        // Only while the user has not chosen anything else.
+        let followed = openFileToFollow.flatMap {
+            rename == nil && changed.contains(FilePath.parent($0)) && keys(at: outline.selectedRowIndexes) == [$0] ? $0 : nil
+        }
+        sync(Set(changed))
+        if let followed { reveal(followed, isOpenFile: true) }
     }
 
     private func received(_ listing: DirectoryListing) {
@@ -306,9 +318,12 @@ final class FolderTree: NSObject {
     // MARK: Going to a file
 
     /// Expands the way to the path, selects it and scrolls to it. `expandsLast`: a folder to look into.
-    func reveal(_ path: String, expandsLast: Bool = false) {
+    /// `isOpenFile`: a file open in a tab, whether the tree knows that already or not.
+    func reveal(_ path: String, expandsLast: Bool = false, isOpenFile: Bool = false) {
         guard isRunning else { return }
         rename?.leave()
+        goesToOpenFile = isOpenFile
+        openFileToFollow = nil
         advance(model.reveal(path, expandsLast: expandsLast))
     }
 
@@ -325,6 +340,7 @@ final class FolderTree: NSObject {
             show(row)
             // Also when the row was selected before, which the outline does not report.
             selectionWasChosen()
+            if goesToOpenFile, node(at: row)?.entry?.state == .closed { openFileToFollow = path }
             if model.isExpanded(path), model.listing(of: path) == nil { showWhenRead = path }
         case .done(nil): break
         }
