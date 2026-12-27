@@ -3999,6 +3999,12 @@
       }
     },
     "dev.znotes.markdown": {
+      "A block of code or HTML is not closed: no diagram was inserted": {
+        "ru": "Блок кода или HTML не закрыт: схема не вставлена",
+        "en": "A block of code or HTML is not closed: no diagram was inserted",
+        "note": "a short message: the command did nothing, because the block has no end and takes all the rest of the document",
+        "text": ""
+      },
       "Address": {
         "ru": "Адрес",
         "en": "Address",
@@ -4041,6 +4047,18 @@
         "en": "Cancel",
         "text": ""
       },
+      "Cancelled": {
+        "ru": "Отменён",
+        "en": "Cancelled",
+        "note": "in an example of a diagram: the state of an order",
+        "text": ""
+      },
+      "Check the stock": {
+        "ru": "Проверить наличие",
+        "en": "Check the stock",
+        "note": "in an example of a diagram: a step of work",
+        "text": ""
+      },
       "Checklist": {
         "ru": "Чеклист",
         "en": "Checklist",
@@ -4080,6 +4098,18 @@
         "note": "field: a number from 1 to 10",
         "text": ""
       },
+      "Customer": {
+        "ru": "Покупатель",
+        "en": "Customer",
+        "note": "in an example of a diagram: somebody who buys in an online store",
+        "text": ""
+      },
+      "Database": {
+        "ru": "База данных",
+        "en": "Database",
+        "note": "in an example of a diagram",
+        "text": ""
+      },
       "Delete Table": {
         "ru": "Удалить таблицу",
         "en": "Delete Table",
@@ -4099,6 +4129,12 @@
         "ru": "Описание",
         "en": "Description",
         "note": "field: text shown instead of an image",
+        "text": ""
+      },
+      "Diagram": {
+        "ru": "Схема",
+        "en": "Diagram",
+        "note": "a list on the toolbar: a choice inserts an example of a diagram. Also the name of that action in \"Undo\"",
         "text": ""
       },
       "Diagram {}": {
@@ -4195,6 +4231,12 @@
         "note": "a command that opens a window",
         "text": ""
       },
+      "In stock?": {
+        "ru": "Товар есть?",
+        "en": "In stock?",
+        "note": "in an example of a diagram: the question after “Check the stock”",
+        "text": ""
+      },
       "Insert": {
         "ru": "Вставить",
         "en": "Insert",
@@ -4272,6 +4314,12 @@
         "note": "name of a kind of diagram",
         "text": ""
       },
+      "New": {
+        "ru": "Новый",
+        "en": "New",
+        "note": "in an example of a diagram: the state of an order",
+        "text": ""
+      },
       "Next Mode": {
         "ru": "Следующий режим",
         "en": "Next Mode",
@@ -4296,9 +4344,27 @@
         "en": "Once it is saved, the path to the image will be short, from the folder of the document.",
         "text": ""
       },
+      "Online store": {
+        "ru": "Интернет-магазин",
+        "en": "Online store",
+        "note": "in an example of a diagram",
+        "text": ""
+      },
       "Open Link": {
         "ru": "Открыть ссылку",
         "en": "Open Link",
+        "text": ""
+      },
+      "Order": {
+        "ru": "Заказ",
+        "en": "Order",
+        "note": "in an example of a diagram: what a customer orders in a store",
+        "text": ""
+      },
+      "Order number": {
+        "ru": "Номер заказа",
+        "en": "Order number",
+        "note": "in an example of a diagram, on the arrow back from “Database” to “Website”",
         "text": ""
       },
       "Over 2 million characters: no WYSIWYG, the preview is updated by hand": {
@@ -4317,15 +4383,33 @@
         "en": "Over 2 million characters: the preview is updated by hand.",
         "text": ""
       },
+      "Paid": {
+        "ru": "Оплачен",
+        "en": "Paid",
+        "note": "in an example of a diagram: the state of an order",
+        "text": ""
+      },
       "Part of the document is shown.": {
         "ru": "Показана часть документа.",
         "en": "Part of the document is shown.",
+        "text": ""
+      },
+      "Payment system": {
+        "ru": "Платёжная система",
+        "en": "Payment system",
+        "note": "in an example of a diagram: a system of another company",
         "text": ""
       },
       "Pie chart": {
         "ru": "Круговая диаграмма",
         "en": "Pie chart",
         "note": "name of a kind of diagram",
+        "text": ""
+      },
+      "Places an order": {
+        "ru": "Оформляет заказ",
+        "en": "Places an order",
+        "note": "in an example of a diagram, on the arrow from “Customer” to “Website”",
         "text": ""
       },
       "Plain Text": {
@@ -4337,6 +4421,12 @@
       "Preview on the left of the source": {
         "ru": "Рендер слева от исходника",
         "en": "Preview on the left of the source",
+        "text": ""
+      },
+      "Product": {
+        "ru": "Товар",
+        "en": "Product",
+        "note": "in an example of a diagram",
         "text": ""
       },
       "Quote": {
@@ -4352,6 +4442,12 @@
       "Refresh Preview": {
         "ru": "Обновить рендер",
         "en": "Refresh Preview",
+        "text": ""
+      },
+      "Refund the money": {
+        "ru": "Вернуть деньги",
+        "en": "Refund the money",
+        "note": "in an example of a diagram: a step of work",
         "text": ""
       },
       "Remove Link": {
@@ -4380,6 +4476,12 @@
         "en": "Save the file to see the image",
         "text": ""
       },
+      "Saves the order": {
+        "ru": "Сохраняет заказ",
+        "en": "Saves the order",
+        "note": "in an example of a diagram, on the arrow from “Website” to “Database”",
+        "text": ""
+      },
       "Section not found: {}": {
         "ru": "Раздел не найден: {}",
         "en": "Section not found: {}",
@@ -4392,6 +4494,18 @@
         "ru": "Диаграмма последовательности",
         "en": "Sequence diagram",
         "note": "name of a kind of diagram; read aloud, with the title of the diagram after it",
+        "text": ""
+      },
+      "Ship the order": {
+        "ru": "Отправить заказ",
+        "en": "Ship the order",
+        "note": "in an example of a diagram: a step of work",
+        "text": ""
+      },
+      "Shipped": {
+        "ru": "Отправлен",
+        "en": "Shipped",
+        "note": "in an example of a diagram: the state of an order",
         "text": ""
       },
       "Show Table Source": {
@@ -4463,6 +4577,12 @@
         "ru": "Таблица…",
         "en": "Table…",
         "note": "a command that opens a window with the size of a new table",
+        "text": ""
+      },
+      "Takes the payment": {
+        "ru": "Проводит оплату",
+        "en": "Takes the payment",
+        "note": "in an example of a diagram, on the arrow from “Online store” to “Payment system”",
         "text": ""
       },
       "Text": {
@@ -4582,6 +4702,108 @@
         "ru": "WYSIWYG",
         "en": "WYSIWYG",
         "note": "view mode: the text of the document is formatted while it is edited; a common abbreviation, usually not translated",
+        "text": ""
+      },
+      "Website": {
+        "ru": "Сайт",
+        "en": "Website",
+        "note": "in an example of a diagram: a part of the online store",
+        "text": ""
+      },
+      "contains": {
+        "ru": "содержит",
+        "en": "contains",
+        "note": "in an example of a diagram: an order contains products",
+        "text": ""
+      },
+      "no": {
+        "ru": "нет",
+        "en": "no",
+        "note": "in an example of a diagram: an answer to “In stock?”",
+        "text": ""
+      },
+      "places": {
+        "ru": "оформляет",
+        "en": "places",
+        "note": "in an example of a diagram: a customer places an order",
+        "text": ""
+      },
+      "yes": {
+        "ru": "да",
+        "en": "yes",
+        "note": "in an example of a diagram: an answer to “In stock?”",
+        "text": ""
+      },
+      "{}: Activity": {
+        "ru": "{}: действия",
+        "en": "{}: Activity",
+        "note": "a command: inserts an example of an activity diagram of UML: the steps of some work",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
+        "text": ""
+      },
+      "{}: C4 Containers": {
+        "ru": "{}: контейнеры C4",
+        "en": "{}: C4 Containers",
+        "note": "a command: inserts an example; containers are the second level of the C4 model of software architecture",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
+        "text": ""
+      },
+      "{}: C4 Context": {
+        "ru": "{}: контекст C4",
+        "en": "{}: C4 Context",
+        "note": "a command: inserts an example; context is the first level of the C4 model of software architecture",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
+        "text": ""
+      },
+      "{}: Classes": {
+        "ru": "{}: классы",
+        "en": "{}: Classes",
+        "note": "a command: inserts an example of a class diagram of UML",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
+        "text": ""
+      },
+      "{}: Entities and Relationships": {
+        "ru": "{}: сущности и связи",
+        "en": "{}: Entities and Relationships",
+        "note": "a command: inserts an example of an entity relationship diagram of a database",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
+        "text": ""
+      },
+      "{}: Flowchart": {
+        "ru": "{}: блок-схема",
+        "en": "{}: Flowchart",
+        "note": "a command: inserts an example of a flowchart",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
+        "text": ""
+      },
+      "{}: Sequence": {
+        "ru": "{}: последовательность",
+        "en": "{}: Sequence",
+        "note": "a command: inserts an example of a sequence diagram; {} is “PlantUML” or “Mermaid”",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
+        "text": ""
+      },
+      "{}: States": {
+        "ru": "{}: состояния",
+        "en": "{}: States",
+        "note": "a command: inserts an example of a state diagram of UML",
+        "values": {
+          "{}": "“PlantUML” or “Mermaid”"
+        },
         "text": ""
       }
     }

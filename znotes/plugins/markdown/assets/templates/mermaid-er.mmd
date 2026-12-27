@@ -1,0 +1,12 @@
+erDiagram
+    customer["%CUSTOMER%"] {
+        int id PK
+        string name
+    }
+    order["%ORDER%"] {
+        int id PK
+        int customer_id FK
+        float total
+    }
+
+    customer ||--o{ order : "%PLACES%"

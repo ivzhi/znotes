@@ -1,0 +1,15 @@
+@startuml
+entity "%CUSTOMER%" as customer {
+    * id : number
+    --
+    name : text
+}
+entity "%ORDER%" as order {
+    * id : number
+    --
+    * customer_id : number <<FK>>
+    total : number
+}
+
+customer ||--o{ order : %PLACES%
+@enduml

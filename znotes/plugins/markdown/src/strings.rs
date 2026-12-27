@@ -94,6 +94,72 @@ texts! {
     ALIGN_NONE: "Убрать выравнивание колонки", "Clear Column Alignment";
     // note: the Markdown text of the table instead of its grid
     TABLE_SOURCE: "Показать исходник таблицы", "Show Table Source";
+    // note: a list on the toolbar: a choice inserts an example of a diagram. Also the name of that action in "Undo"
+    DIAGRAM: "Схема", "Diagram";
+    // note: a short message: the command did nothing, because the block has no end and takes all the rest of the document
+    NO_PLACE: "Блок кода или HTML не закрыт: схема не вставлена", "A block of code or HTML is not closed: no diagram was inserted";
+    // note: a command: inserts an example of a sequence diagram; {} is “PlantUML” or “Mermaid”
+    NEW_SEQUENCE: "{}: последовательность", "{}: Sequence";
+    // note: a command: inserts an example; context is the first level of the C4 model of software architecture
+    NEW_C4_CONTEXT: "{}: контекст C4", "{}: C4 Context";
+    // note: a command: inserts an example; containers are the second level of the C4 model of software architecture
+    NEW_C4_CONTAINER: "{}: контейнеры C4", "{}: C4 Containers";
+    // note: a command: inserts an example of a flowchart
+    NEW_FLOWCHART: "{}: блок-схема", "{}: Flowchart";
+    // note: a command: inserts an example of an activity diagram of UML: the steps of some work
+    NEW_ACTIVITY: "{}: действия", "{}: Activity";
+    // note: a command: inserts an example of a class diagram of UML
+    NEW_CLASS: "{}: классы", "{}: Classes";
+    // note: a command: inserts an example of a state diagram of UML
+    NEW_STATE: "{}: состояния", "{}: States";
+    // note: a command: inserts an example of an entity relationship diagram of a database
+    NEW_ER: "{}: сущности и связи", "{}: Entities and Relationships";
+    // note: in an example of a diagram: somebody who buys in an online store
+    CUSTOMER: "Покупатель", "Customer";
+    // note: in an example of a diagram
+    SHOP: "Интернет-магазин", "Online store";
+    // note: in an example of a diagram: a part of the online store
+    WEBSITE: "Сайт", "Website";
+    // note: in an example of a diagram
+    DATABASE: "База данных", "Database";
+    // note: in an example of a diagram: a system of another company
+    PAYMENTS: "Платёжная система", "Payment system";
+    // note: in an example of a diagram: what a customer orders in a store
+    ORDER: "Заказ", "Order";
+    // note: in an example of a diagram
+    PRODUCT: "Товар", "Product";
+    // note: in an example of a diagram, on the arrow from “Customer” to “Website”
+    PLACES_ORDER: "Оформляет заказ", "Places an order";
+    // note: in an example of a diagram, on the arrow from “Website” to “Database”
+    SAVES_ORDER: "Сохраняет заказ", "Saves the order";
+    // note: in an example of a diagram, on the arrow back from “Database” to “Website”
+    ORDER_NUMBER: "Номер заказа", "Order number";
+    // note: in an example of a diagram, on the arrow from “Online store” to “Payment system”
+    TAKES_PAYMENT: "Проводит оплату", "Takes the payment";
+    // note: in an example of a diagram: a step of work
+    CHECK_STOCK: "Проверить наличие", "Check the stock";
+    // note: in an example of a diagram: the question after “Check the stock”
+    IN_STOCK: "Товар есть?", "In stock?";
+    // note: in an example of a diagram: an answer to “In stock?”
+    YES: "да", "yes";
+    // note: in an example of a diagram: an answer to “In stock?”
+    NO: "нет", "no";
+    // note: in an example of a diagram: a step of work
+    SHIP: "Отправить заказ", "Ship the order";
+    // note: in an example of a diagram: a step of work
+    REFUND: "Вернуть деньги", "Refund the money";
+    // note: in an example of a diagram: a customer places an order
+    PLACES: "оформляет", "places";
+    // note: in an example of a diagram: an order contains products
+    CONTAINS: "содержит", "contains";
+    // note: in an example of a diagram: the state of an order
+    NEW: "Новый", "New";
+    // note: in an example of a diagram: the state of an order
+    PAID: "Оплачен", "Paid";
+    // note: in an example of a diagram: the state of an order
+    SHIPPED: "Отправлен", "Shipped";
+    // note: in an example of a diagram: the state of an order
+    CANCELLED: "Отменён", "Cancelled";
     // note: a command that opens a window
     LINK_COMMAND: "Ссылка…", "Link…";
     // note: a command that opens a window
