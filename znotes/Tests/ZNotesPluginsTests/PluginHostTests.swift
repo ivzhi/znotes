@@ -386,6 +386,13 @@ final class PluginHostTests: PluginTestCase {
             defer { host.buf_free!(b.ptr) }
             return String(decoding: UnsafeBufferPointer(start: b.ptr, count: b.len), as: UTF8.self)
         }
+        XCTAssertEqual(string("host.text_column_unit"), "none")
+        XCTAssertEqual(znstr("host.text_column") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_OK))
+        XCTAssertEqual(size, 0)
+        ui.textColumn = ("percent", 60)
+        XCTAssertEqual(string("host.text_column_unit"), "percent")
+        XCTAssertEqual(znstr("host.text_column") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_OK))
+        XCTAssertEqual(size, 60)
         XCTAssertTrue(["ru", "en"].contains(string("host.language")))
         let dir = root.appendingPathComponent("support/plugin-data/\(inst.id)").path
         XCTAssertEqual(string("host.data_dir"), dir)

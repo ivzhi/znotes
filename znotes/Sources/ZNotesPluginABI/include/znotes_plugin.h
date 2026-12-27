@@ -179,7 +179,11 @@ typedef enum ZnDecorationKind {
     ZN_DECO_STYLE = 0, ZN_DECO_HIDE = 1, ZN_DECO_BLOCK = 2, ZN_DECO_WIDGET = 3
 } ZnDecorationKind;
 
-enum { ZN_DECO_REVEAL_ON_CARET_LINE = 1u << 0 };
+enum {
+    ZN_DECO_REVEAL_ON_CARET_LINE = 1u << 0,
+    ZN_DECO_WIDE = 1u << 1  /* BLOCK, WIDGET: in a column of text (set_text_column) it may be wider than the column, up to
+                             * the margins, and stands in the middle then. Older hosts ignore it */
+};
 
 enum {
     ZN_STYLE_BOLD = 1u << 0, ZN_STYLE_ITALIC = 1u << 1, ZN_STYLE_MONO = 1u << 2,
@@ -381,6 +385,11 @@ typedef struct ZnHostApiV1 {
      * until the cursor moves. See api.md, "Decorations". */
     ZnStatus (*table_cursor_get)(ZnPlugin self, ZnDoc doc, ZnTableCursor *out);
     ZnStatus (*table_cursor_set)(ZnPlugin self, ZnDoc doc, uint32_t row, uint32_t column);
+
+    /* Capability "editor.text_column". `on`: the plugin shows formatted text in this tab, and znotes may keep it in a column
+     * of the width in the settings ("host.text_column_unit", "host.text_column"). false: the text takes the whole width again.
+     * With no limit in the settings it changes nothing. Detaching and disabling the plugin take it back. */
+    ZnStatus (*set_text_column)(ZnPlugin self, ZnDoc doc, bool on);
 } ZnHostApiV1;
 
 /* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */

@@ -61,6 +61,10 @@ extension AppController {
             lastTextMargin = settings.textMargin
             plugins?.runtime.hostSettingChanged("host.text_margin")
         }
+        let old = lastMarkdownWidth, new = settings.markdownWidth
+        lastMarkdownWidth = new
+        if old?.unit != new?.unit { plugins?.runtime.hostSettingChanged("host.text_column_unit") }
+        if old?.value != new?.value { plugins?.runtime.hostSettingChanged("host.text_column") }
     }
 
     /// Changes settings: only these keys in settings.json, and at once in every window. False: nothing has changed and the
@@ -224,6 +228,7 @@ extension AppController {
 
     @objc func toggleInvisibles(_ sender: Any?) { toggle("showInvisibles", \.showInvisibles) }
     @objc func toggleWrapLines(_ sender: Any?) { toggle("wrapLines", \.wrapLines) }
+    @objc func toggleMarkdownWidthLimit(_ sender: Any?) { toggle("limitMarkdownWidth", \.limitMarkdownWidth) }
     @objc func toggleToolbar(_ sender: Any?) { toggle("showToolbar", \.showToolbar) }
     @objc func toggleLineNumbers(_ sender: Any?) { toggle("showLineNumbers", \.showLineNumbers) }
     @objc func toggleCurrentLineHighlight(_ sender: Any?) { toggle("highlightCurrentLine", \.highlightCurrentLine) }

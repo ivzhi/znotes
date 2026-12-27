@@ -71,6 +71,8 @@ extension Document: PluginDocument {
         editor.textView.performListCommand(command, target: target ?? (wasShown ? nil : selection))
     }
 
+    func pluginSetTextColumn(_ on: Bool, plugin: String) { setTextColumn(on, plugin: plugin) }
+
     func pluginSave(done: @escaping (Bool) -> Void) -> Bool { Self.saver?(self, done) ?? false }
 }
 
@@ -199,6 +201,7 @@ final class PluginHost: PluginHostUI {
 
     func pluginEditorFontSize() -> Double { app.effectiveSettings.fontSize }
     func pluginTextMargin() -> Double { Double(app.settings.textMargin) }
+    func pluginTextColumn() -> (unit: String, value: Double)? { app.settings.markdownWidth.map { ($0.unit.rawValue, Double($0.value)) } }
 
     /// The previous run crashed inside this plugin: it is already disabled; offer to turn it back on.
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {

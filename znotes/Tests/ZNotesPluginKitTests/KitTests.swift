@@ -82,6 +82,20 @@ final class KitTests: XCTestCase {
         XCTAssertEqual([d.fg_token, d.bg_token, d.bar_token], [0, ZN_COLOR_HIGHLIGHT.rawValue, ZN_COLOR_QUOTE_BAR.rawValue])
     }
 
+    func testWideBlock() {
+        var d = ZNotesDecoration(id: 7, range: range, kind: .widget(.custom, reveal: .onCaretLine))
+        XCTAssertEqual(d.raw.flags & UInt32(ZN_DECO_WIDE), 0)
+        d.isWide = true
+        XCTAssertEqual(d.raw.flags, UInt32(ZN_DECO_WIDE) | UInt32(ZN_DECO_REVEAL_ON_CARET_LINE))
+    }
+
+    func testTextColumn() throws {
+        XCTAssertThrowsError(try doc.setTextColumn(true)) { XCTAssertEqual($0 as? ZNotesError, .unsupported) } // an older znotes
+        table.pointee.set_text_column = { _, _, on in ZnStatus(on ? ZN_OK : ZN_ERR_STALE) }
+        XCTAssertNoThrow(try doc.setTextColumn(true))
+        XCTAssertThrowsError(try doc.setTextColumn(false)) { XCTAssertEqual($0 as? ZNotesError, .stale) }
+    }
+
     func testRevealOfHidden() {
         for (reveal, flags) in [(ZNotesDecoration.Reveal.never, 0), (.onCaretLine, UInt32(ZN_DECO_REVEAL_ON_CARET_LINE))] {
             let d = raw(.hide(reveal))

@@ -89,6 +89,31 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertEqual([list[1].foreground, list[1].background], [Decoration.Color.link.rawValue, Decoration.Color.codeBackground.rawValue])
     }
 
+    func testWideBlocks() throws {
+        var wide = raw(ZN_DECO_BLOCK, 0, 9)
+        wide.flags = UInt32(ZN_DECO_WIDE)
+        var widget = raw(ZN_DECO_WIDGET, 10, 3, id: 1)
+        widget.widget_kind = ZN_WIDGET_CUSTOM.rawValue
+        widget.flags = UInt32(ZN_DECO_WIDE) | UInt32(ZN_DECO_REVEAL_ON_CARET_LINE)
+        XCTAssertEqual(send([wide, raw(ZN_DECO_BLOCK, 0, 9), widget]), ZnStatus(ZN_OK))
+        let list = try XCTUnwrap(layer())
+        XCTAssertEqual(list.map(\.isWide), [true, false, true])
+        XCTAssertEqual(list.map(\.reveal), [.never, .never, .onItsLines])
+    }
+
+    func testTextColumn() {
+        XCTAssertTrue(znstr("editor.text_column") { host.has_capability!($0) })
+        XCTAssertEqual(host.set_text_column!(inst.handle, h, true), ZnStatus(ZN_OK))
+        XCTAssertEqual(d.columnPlugins, [inst.id])
+        XCTAssertEqual(host.set_text_column!(inst.handle, h, false), ZnStatus(ZN_OK))
+        XCTAssertEqual(d.columnPlugins, [])
+        XCTAssertEqual(host.set_text_column!(inst.handle, 999, true), ZnStatus(ZN_ERR_STALE))
+        // Disabling the plugin takes it back.
+        XCTAssertEqual(host.set_text_column!(inst.handle, h, true), ZnStatus(ZN_OK))
+        runtime.disable(inst.id)
+        XCTAssertEqual(d.columnPlugins, [])
+    }
+
     func testRefusedLayersChangeNothing() {
         XCTAssertEqual(send([raw(ZN_DECO_HIDE, 0, 2)]), ZnStatus(ZN_OK))
         XCTAssertEqual(send([], revision: 0), ZnStatus(ZN_ERR_STALE_REV))
