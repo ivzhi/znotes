@@ -24,15 +24,15 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
     }
 
     private let buttons = ["heading", "bold", "italic", "strikethrough", "code", "bulleted-list", "numbered-list", "checklist", "quote",
-                           "code-block", "link", "image", "table", "rule"]
+                           "code-block", "link", "image", "table", "rule", "diagram"]
 
     // 2, 28, FR-W11: names of the buttons, commands and windows in both languages.
     func testTextsInTwoLanguages() throws {
         let names = [
             "ru": ["Заголовок", "Жирный", "Курсив", "Зачёркнутый", "Код", "Маркированный список", "Нумерованный список", "Чеклист", "Цитата",
-                   "Блок кода", "Ссылка…", "Картинка…", "Таблица…", "Линия"],
+                   "Блок кода", "Ссылка…", "Картинка…", "Таблица…", "Линия", "Схема"],
             "en": ["Heading", "Bold", "Italic", "Strikethrough", "Code", "Bulleted List", "Numbered List", "Checklist", "Quote",
-                   "Code Block", "Link…", "Image…", "Table…", "Horizontal Line"],
+                   "Code Block", "Link…", "Image…", "Table…", "Horizontal Line", "Diagram"],
         ]
         let windows = [
             "ru": ("Ссылка", ["Вставить", "Отмена"], "Картинка", "Документ ещё не сохранён", ["Сохранить документ", "Вставить полный путь", "Отмена"]),
@@ -55,7 +55,7 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
             XCTAssertEqual(items[1]["tip"] as? String, names[1] + " (⌘B)")
             XCTAssertEqual(items[0]["tip"] as? String, names[0] + " (⌥⌘0…⌥⌘6)")
             let menu = titles(try XCTUnwrap(json("bar.ui")["menu"] as? [[String: Any]]))
-            for name in names.dropFirst() { XCTAssertTrue(menu.contains(name), name) }
+            for name in names.dropFirst().dropLast() + ["PlantUML", "Mermaid"].map({ "\($0): \(language == "ru" ? "классы" : "Classes")" }) { XCTAssertTrue(menu.contains(name), name) }
             for name in [language == "ru" ? "Обычный текст" : "Plain Text"] + (1...6).map({ "\(names[0]) \($0)" }) { XCTAssertTrue(menu.contains(name), name) }
             let want = try XCTUnwrap(windows[language])
             XCTAssertEqual(try json("link.form")["title"] as? String, want.0)

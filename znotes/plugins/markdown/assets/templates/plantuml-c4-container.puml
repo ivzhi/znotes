@@ -1,0 +1,14 @@
+@startuml
+!include <C4/C4_Container>
+
+Person(customer, "%CUSTOMER%")
+System_Boundary(shop, "%SHOP%") {
+    Container(site, "%WEBSITE%", "HTML")
+    ContainerDb(db, "%DATABASE%", "PostgreSQL")
+}
+System_Ext(payments, "%PAYMENTS%")
+
+Rel(customer, site, "%PLACES_ORDER%", "HTTPS")
+Rel(site, db, "%SAVES_ORDER%", "SQL")
+Rel(site, payments, "%TAKES_PAYMENT%", "HTTPS")
+@enduml

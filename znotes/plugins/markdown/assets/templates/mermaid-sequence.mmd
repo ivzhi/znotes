@@ -1,0 +1,9 @@
+sequenceDiagram
+    actor customer as %CUSTOMER%
+    participant site as %WEBSITE%
+    participant db as %DATABASE%
+
+    customer->>site: %PLACES_ORDER%
+    site->>db: %SAVES_ORDER%
+    db-->>site: %ORDER_NUMBER%
+    site-->>customer: %ORDER_NUMBER%

@@ -1,0 +1,4 @@
+flowchart TD
+    check["%CHECK_STOCK%"] --> stock{"%IN_STOCK%"}
+    stock -->|"%YES%"| ship["%SHIP%"]
+    stock -->|"%NO%"| refund["%REFUND%"]

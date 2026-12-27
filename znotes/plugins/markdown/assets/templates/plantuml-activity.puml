@@ -1,0 +1,10 @@
+@startuml
+start
+:%CHECK_STOCK%;
+if (%IN_STOCK%) then (%YES%)
+    :%SHIP%;
+else (%NO%)
+    :%REFUND%;
+endif
+stop
+@enduml
