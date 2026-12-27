@@ -521,14 +521,23 @@
     ]
   },
   "dev.znotes.markdown": {
+    "Diagram {}": [
+      "kind of the diagram in English, as the engine calls it, such as “kanban”"
+    ],
     "File not found: {}": [
       "path of the file"
     ],
     "Heading {}": [
       "level of the heading, 1 to 6"
     ],
+    "Line {} of the diagram": [
+      "number of the line, from 1"
+    ],
     "Section not found: {}": [
       "name of the section"
+    ],
+    "Showing {} of {}": [
+      "first how many diagrams of the block are shown, then how many it has"
     ]
   }
 }

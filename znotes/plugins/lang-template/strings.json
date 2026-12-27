@@ -4012,6 +4012,12 @@
         "en": "Bulleted List",
         "text": ""
       },
+      "C4 diagram": {
+        "ru": "Диаграмма C4",
+        "en": "C4 diagram",
+        "note": "name of a kind of diagram: the C4 model of software architecture",
+        "text": ""
+      },
       "Cancel": {
         "ru": "Отмена",
         "en": "Cancel",
@@ -4026,6 +4032,12 @@
         "ru": "Выбрать…",
         "en": "Choose…",
         "note": "button that opens a window to choose a file",
+        "text": ""
+      },
+      "Class diagram": {
+        "ru": "Диаграмма классов",
+        "en": "Class diagram",
+        "note": "name of a kind of diagram, in UML",
         "text": ""
       },
       "Clear Column Alignment": {
@@ -4071,9 +4083,24 @@
         "note": "field: text shown instead of an image",
         "text": ""
       },
+      "Diagram {}": {
+        "ru": "Диаграмма {}",
+        "en": "Diagram {}",
+        "note": "another kind of diagram; {} is its name in the engine, in English",
+        "values": {
+          "{}": "kind of the diagram in English, as the engine calls it, such as “kanban”"
+        },
+        "text": ""
+      },
       "Done": {
         "ru": "Готово",
         "en": "Done",
+        "text": ""
+      },
+      "Entity relationship diagram": {
+        "ru": "Диаграмма «сущность — связь»",
+        "en": "Entity relationship diagram",
+        "note": "name of a kind of diagram: entities and relationships of a database",
         "text": ""
       },
       "File not found: {}": {
@@ -4087,6 +4114,30 @@
       "File or address": {
         "ru": "Файл или адрес",
         "en": "File or address",
+        "text": ""
+      },
+      "Flowchart": {
+        "ru": "Блок-схема",
+        "en": "Flowchart",
+        "note": "name of a kind of diagram",
+        "text": ""
+      },
+      "Formulas are shown as text": {
+        "ru": "Формулы показаны текстом",
+        "en": "Formulas are shown as text",
+        "note": "under a diagram; formulas are mathematical",
+        "text": ""
+      },
+      "Gantt chart": {
+        "ru": "Диаграмма Ганта",
+        "en": "Gantt chart",
+        "note": "name of a kind of diagram",
+        "text": ""
+      },
+      "Git graph": {
+        "ru": "Граф Git",
+        "en": "Git graph",
+        "note": "name of a kind of diagram: commits and branches of Git",
         "text": ""
       },
       "Go to Preview": {
@@ -4161,6 +4212,15 @@
         "en": "Italic",
         "text": ""
       },
+      "Line {} of the diagram": {
+        "ru": "Строка {} диаграммы",
+        "en": "Line {} of the diagram",
+        "note": "before the text of an error; the line is counted from the start of the diagram",
+        "values": {
+          "{}": "number of the line, from 1"
+        },
+        "text": ""
+      },
       "Link": {
         "ru": "Ссылка",
         "en": "Link",
@@ -4186,6 +4246,12 @@
       "Markdown Preview": {
         "ru": "Рендер Markdown",
         "en": "Markdown Preview",
+        "text": ""
+      },
+      "Mind map": {
+        "ru": "Интеллект-карта",
+        "en": "Mind map",
+        "note": "name of a kind of diagram",
         "text": ""
       },
       "Next Mode": {
@@ -4227,6 +4293,12 @@
       "Part of the document is shown.": {
         "ru": "Показана часть документа.",
         "en": "Part of the document is shown.",
+        "text": ""
+      },
+      "Pie chart": {
+        "ru": "Круговая диаграмма",
+        "en": "Pie chart",
+        "note": "name of a kind of diagram",
         "text": ""
       },
       "Plain Text": {
@@ -4289,10 +4361,31 @@
         },
         "text": ""
       },
+      "Sequence diagram": {
+        "ru": "Диаграмма последовательности",
+        "en": "Sequence diagram",
+        "note": "name of a kind of diagram; read aloud, with the title of the diagram after it",
+        "text": ""
+      },
       "Show Table Source": {
         "ru": "Показать исходник таблицы",
         "en": "Show Table Source",
         "note": "the Markdown text of the table instead of its grid",
+        "text": ""
+      },
+      "Showing {} of {}": {
+        "ru": "Показано {} из {}",
+        "en": "Showing {} of {}",
+        "note": "under a diagram, when a block has several of them: \"Showing 1 of 3\"",
+        "values": {
+          "{}": "first how many diagrams of the block are shown, then how many it has"
+        },
+        "text": ""
+      },
+      "Some icons are not drawn": {
+        "ru": "Некоторые значки не нарисованы",
+        "en": "Some icons are not drawn",
+        "note": "under a diagram",
         "text": ""
       },
       "Source": {
@@ -4305,6 +4398,12 @@
         "ru": "Сплит",
         "en": "Split",
         "note": "view mode: the text and its preview side by side",
+        "text": ""
+      },
+      "State diagram": {
+        "ru": "Диаграмма состояний",
+        "en": "State diagram",
+        "note": "name of a kind of diagram, in UML",
         "text": ""
       },
       "Stop": {
@@ -4350,6 +4449,22 @@
         "en": "The cursor is not on a link",
         "text": ""
       },
+      "The diagram could not be drawn": {
+        "ru": "Не удалось нарисовать диаграмму",
+        "en": "The diagram could not be drawn",
+        "text": ""
+      },
+      "The diagram is too large": {
+        "ru": "Диаграмма слишком большая",
+        "en": "The diagram is too large",
+        "text": ""
+      },
+      "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.": {
+        "ru": "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.",
+        "en": "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.",
+        "note": "\"refresh the preview\" is a command",
+        "text": ""
+      },
       "The document could not be rendered.": {
         "ru": "Не удалось показать документ.",
         "en": "The document could not be rendered.",
@@ -4358,6 +4473,12 @@
       "The document is not saved yet": {
         "ru": "Документ ещё не сохранён",
         "en": "The document is not saved yet",
+        "text": ""
+      },
+      "The last correct version of the diagram is shown": {
+        "ru": "Показан последний верный вариант диаграммы",
+        "en": "The last correct version of the diagram is shown",
+        "note": "next to a diagram whose new text has an error",
         "text": ""
       },
       "The markup is too complex: nothing was changed": {
@@ -4376,9 +4497,42 @@
         "en": "The preview quit unexpectedly.",
         "text": ""
       },
+      "The program that draws diagrams did not start": {
+        "ru": "Программа для рисования диаграмм не запустилась",
+        "en": "The program that draws diagrams did not start",
+        "text": ""
+      },
+      "The program that draws diagrams gave no valid answer": {
+        "ru": "Программа для рисования диаграмм не дала верного ответа",
+        "en": "The program that draws diagrams gave no valid answer",
+        "text": ""
+      },
       "The rendered document next to its source, and editing in a formatted view: CommonMark and GFM.": {
         "ru": "Готовый вид документа рядом с исходником и правка в оформленном виде: CommonMark и GFM.",
         "en": "The rendered document next to its source, and editing in a formatted view: CommonMark and GFM.",
+        "text": ""
+      },
+      "There is no ELK layout: the usual one is used": {
+        "ru": "Раскладки ELK нет, взята обычная",
+        "en": "There is no ELK layout: the usual one is used",
+        "note": "under a diagram; ELK is a way to lay it out",
+        "text": ""
+      },
+      "There is no such kind of diagram": {
+        "ru": "Нет такого вида диаграмм",
+        "en": "There is no such kind of diagram",
+        "text": ""
+      },
+      "There is no such layout: the usual one is used": {
+        "ru": "Такой раскладки нет, взята обычная",
+        "en": "There is no such layout: the usual one is used",
+        "note": "under a diagram; a layout is a way to place its parts",
+        "text": ""
+      },
+      "Timeline": {
+        "ru": "Лента времени",
+        "en": "Timeline",
+        "note": "name of a kind of diagram",
         "text": ""
       },
       "Toggle Done": {
@@ -4389,6 +4543,12 @@
       "Updating the preview…": {
         "ru": "Рендер обновляется…",
         "en": "Updating the preview…",
+        "text": ""
+      },
+      "User journey": {
+        "ru": "Путь пользователя",
+        "en": "User journey",
+        "note": "name of a kind of diagram: steps of a user and how they feel about each",
         "text": ""
       },
       "WYSIWYG": {

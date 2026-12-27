@@ -1,0 +1,334 @@
+//! Diagrams of the page: which blocks of code they are, what is drawn already, and what the page is told.
+
+use crate::diagram_load::{Drawer, Source, Trouble};
+use crate::diagram_wire::{Backing, Drawing, Fault, Language, LARGEST_TEXT, MERMAID};
+use crate::strings::{self, Text};
+use crate::tab::quote;
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::sync::Arc;
+use znotes_plugin::Host;
+
+/// Pictures kept, in bytes. More of them, and those that were not needed for the longest time are drawn again.
+const KEPT: usize = 32 << 20;
+/// Of an answer besides the SVG, about.
+const OVERHEAD: usize = 1 << 10;
+
+/// The language of a block of code, by the first word after the fence.
+pub fn language(name: &str) -> Option<Language> {
+    name.eq_ignore_ascii_case("mermaid").then_some(Language::Mermaid)
+}
+
+fn engine(language: Language) -> String {
+    match language {
+        Language::Mermaid => format!("Mermaid {MERMAID}"),
+    }
+}
+
+/// A place on a page that waits for a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub tab: u64,
+    /// The web view: numbers of holders start anew with each.
+    pub generation: u64,
+    pub holder: u32,
+    /// Which request of the holder it is.
+    pub turn: u32,
+}
+
+/// A picture with its number, the one in its address.
+pub type Figure = (u64, Arc<Drawing>);
+pub type Answer = Result<Figure, Trouble>;
+
+struct Known {
+    answer: Answer,
+    used: u64,
+}
+
+impl Known {
+    fn size(&self) -> usize {
+        OVERHEAD + self.answer.as_ref().map_or(0, |f| f.1.svg.len())
+    }
+}
+
+pub struct Diagrams {
+    drawer: Drawer,
+    known: HashMap<Source, Known>,
+    /// Being drawn, or waiting for it: by the number of the job.
+    asked: HashMap<u64, (Source, Vec<Place>)>,
+    /// Numbers of jobs and pictures, and the clock of `Known::used`.
+    last: u64,
+}
+
+impl Diagrams {
+    pub fn new(drawer: Drawer) -> Diagrams {
+        Diagrams { drawer, known: HashMap::new(), asked: HashMap::new(), last: 0 }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.last += 1;
+        self.last
+    }
+
+    /// `None`: the answer comes later, through `drawn`.
+    pub fn ask(&mut self, place: Place, source: Source) -> Option<Answer> {
+        // What the same place wanted before is not needed any more. A picture that is being drawn already will do for a
+        // while: somebody who types must see something.
+        let same = |p: &Place| (p.tab, p.generation, p.holder) == (place.tab, place.generation, place.holder);
+        let drawer = &self.drawer;
+        self.asked.retain(|job, (_, places)| !(places.iter().all(same) && drawer.forget(*job)));
+        let now = self.next();
+        if let Some(known) = self.known.get_mut(&source) {
+            known.used = now;
+            return Some(known.answer.clone());
+        }
+        if source.text.len() > LARGEST_TEXT {
+            let failure = crate::diagram_wire::Failure { fault: Fault::Limit, line: 0, message: String::new() };
+            return Some(Err(Trouble::Failed(failure)));
+        }
+        if let Some((_, places)) = self.asked.values_mut().find(|a| a.0 == source) {
+            places.push(place);
+            return None;
+        }
+        self.asked.insert(now, (source.clone(), vec![place]));
+        self.drawer.draw(now, source);
+        None
+    }
+
+    /// The drawer has finished a job: who waits for it.
+    pub fn drawn(&mut self, job: u64, result: Result<Drawing, Trouble>) -> (Vec<Place>, Answer) {
+        let used = self.next();
+        let answer = result.map(|d| (used, Arc::new(d)));
+        let Some((source, places)) = self.asked.remove(&job) else { return (Vec::new(), answer) };
+        // A program that did not start may do it the next time. All the rest would be the same again.
+        if !matches!(answer, Err(Trouble::NoProcess(_))) {
+            self.known.insert(source, Known { answer: answer.clone(), used });
+            self.make_room();
+        }
+        (places, answer)
+    }
+
+    fn make_room(&mut self) {
+        let mut size: usize = self.known.values().map(Known::size).sum();
+        if size <= KEPT {
+            return;
+        }
+        let mut old: Vec<(u64, Source)> = self.known.iter().map(|(s, k)| (k.used, s.clone())).collect();
+        old.sort_unstable_by_key(|o| o.0);
+        // The newest stays in any case.
+        old.pop();
+        for (_, source) in old {
+            if size <= KEPT / 2 {
+                break;
+            }
+            size -= self.known.remove(&source).map_or(0, |k| k.size());
+        }
+    }
+
+    pub fn svg(&self, number: u64) -> Option<Arc<Drawing>> {
+        self.known.values().filter_map(|k| k.answer.as_ref().ok()).find(|f| f.0 == number).map(|f| f.1.clone())
+    }
+
+    /// The tab is closed.
+    pub fn forget_tab(&mut self, tab: u64) {
+        let drawer = &self.drawer;
+        self.asked.retain(|job, (_, places)| {
+            places.retain(|p| p.tab != tab);
+            !places.is_empty() || !drawer.forget(*job)
+        });
+    }
+
+    /// The user wants to try again.
+    pub fn forget_troubles(&mut self) {
+        self.known.retain(|_, k| k.answer.is_ok());
+    }
+}
+
+// ---- What the page is told -----------------------------------------------------------------------------------
+
+/// Names of the engine for the kinds people use most.
+const KINDS: [(&str, &Text); 12] = [
+    ("sequence", &strings::SEQUENCE_DIAGRAM),
+    ("flowchart-v2", &strings::FLOWCHART),
+    ("classDiagram", &strings::CLASS_DIAGRAM),
+    ("stateDiagram", &strings::STATE_DIAGRAM),
+    ("er", &strings::ER_DIAGRAM),
+    ("c4", &strings::C4_DIAGRAM),
+    ("gantt", &strings::GANTT_CHART),
+    ("pie", &strings::PIE_CHART),
+    ("mindmap", &strings::MIND_MAP),
+    ("timeline", &strings::TIMELINE),
+    ("journey", &strings::USER_JOURNEY),
+    ("gitGraph", &strings::GIT_GRAPH),
+];
+
+/// Of all warnings of the engine only these say that the picture is not what the author meant.
+const WARNINGS: [(&str, &Text); 4] = [
+    ("ELK_NOT_INSTALLED", &strings::NO_ELK),
+    ("ICON_NOT_RENDERED", &strings::NO_ICON),
+    ("MATH_NOT_RENDERED", &strings::NO_MATH),
+    ("LAYOUT_UNKNOWN", &strings::NO_LAYOUT),
+];
+
+/// JavaScript that gives a holder its answer. Texts from a document or from the engine go as strings, and page.js puts
+/// them on the page as text.
+pub fn call(host: Host, place: Place, answer: &Answer) -> String {
+    let mut js = format!("zn.drawn({}, {}, {{ engine: ", place.holder, place.turn);
+    quote(&engine(Language::Mermaid), &mut js);
+    let mut add = |name: &str, text: &str| {
+        let _ = write!(js, ", {name}: ");
+        quote(text, &mut js);
+    };
+    match answer {
+        Ok((number, d)) => {
+            add("label", &label(host, d));
+            if d.shown.1 > d.shown.0 {
+                let shown = strings::SHOWN_OF.with(host, &d.shown.0.to_string());
+                add("shown", &shown.replacen("{}", &d.shown.1.to_string(), 1));
+            }
+            let back = match d.backing {
+                Backing::App => "",
+                Backing::Light => "light",
+                Backing::Dark => "dark",
+            };
+            add("back", back);
+            let _ = write!(js, ", number: {number}, width: {}, height: {}, warnings: [", d.size.0, d.size.1);
+            for (_, text) in WARNINGS.iter().filter(|w| d.warnings.iter().any(|d| d.code == w.0)) {
+                quote(&text.get(host), &mut js);
+                js.push(',');
+            }
+            js.push(']');
+        }
+        Err(trouble) => {
+            add("error", &reason(host, trouble));
+            add("old", &strings::OLD_DIAGRAM.get(host));
+            if let Trouble::Failed(f) = trouble {
+                if f.line > 0 {
+                    add("line", &strings::DIAGRAM_LINE.with(host, &f.line.to_string()));
+                }
+            }
+        }
+    }
+    js.push_str(" })");
+    js
+}
+
+/// The kind and the title, for VoiceOver.
+fn label(host: Host, d: &Drawing) -> String {
+    let kind = match KINDS.iter().find(|k| k.0 == d.kind) {
+        Some((_, name)) => name.get(host).into_owned(),
+        None => strings::OTHER_DIAGRAM.with(host, &d.kind),
+    };
+    if d.title.is_empty() {
+        kind
+    } else {
+        format!("{kind}: {}", d.title)
+    }
+}
+
+fn reason(host: Host, trouble: &Trouble) -> String {
+    let text = match trouble {
+        Trouble::Failed(f) => match f.fault {
+            Fault::Text if !f.message.is_empty() => return f.message.clone(),
+            Fault::Text | Fault::Engine => &strings::ENGINE_FAILED,
+            Fault::Kind => &strings::UNKNOWN_DIAGRAM,
+            Fault::Limit => &strings::LARGE_DIAGRAM,
+        },
+        Trouble::TooLong => &strings::SLOW_DIAGRAM,
+        Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
+        Trouble::NoAnswer => &strings::NO_DIAGRAM_ANSWER,
+    };
+    text.get(host).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::sync::Mutex;
+
+    /// Nothing is drawn: the program is not there, and answers are given by hand.
+    fn diagrams() -> (Diagrams, Receiver<u64>) {
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let done = Arc::new(move |job, _: Result<Drawing, Trouble>| tx.lock().unwrap().send(job).is_ok());
+        (Diagrams::new(Drawer::new("/no/such/program".into(), done)), rx)
+    }
+
+    fn source(text: &str) -> Source {
+        Source { language: Language::Mermaid, dark: false, text: text.into() }
+    }
+
+    fn place(tab: u64, holder: u32, turn: u32) -> Place {
+        Place { tab, generation: 1, holder, turn }
+    }
+
+    fn drawing(size: usize) -> Drawing {
+        let (kind, title) = (String::new(), String::new());
+        let svg = "x".repeat(size);
+        Drawing { svg, size: (1.0, 1.0), backing: Backing::App, shown: (1, 1), kind, title, warnings: vec![] }
+    }
+
+    #[test]
+    fn languages() {
+        assert!(["mermaid", "Mermaid"].iter().all(|n| language(n).is_some()));
+        assert!(["", "mermaid2", "js"].iter().all(|n| language(n).is_none()));
+    }
+
+    #[test]
+    fn the_same_diagram_is_drawn_once() {
+        let (mut d, _rx) = diagrams();
+        assert!(d.ask(place(1, 1, 1), source("a")).is_none() && d.ask(place(2, 1, 1), source("a")).is_none());
+        let job = *d.asked.keys().next().unwrap();
+        assert_eq!(d.asked.len(), 1);
+        let (places, answer) = d.drawn(job, Ok(drawing(3)));
+        assert_eq!(places, [place(1, 1, 1), place(2, 1, 1)]);
+        let number = answer.unwrap().0;
+        assert_eq!(d.ask(place(3, 1, 1), source("a")).unwrap().unwrap().0, number);
+        assert_eq!(d.svg(number).unwrap().svg, "xxx");
+        assert!(d.svg(number + 1).is_none());
+        // Another theme is another picture.
+        assert!(d.ask(place(3, 1, 2), Source { dark: true, ..source("a") }).is_none());
+    }
+
+    #[test]
+    fn troubles_are_remembered_until_the_user_asks_again() {
+        let (mut d, _rx) = diagrams();
+        let mut trouble = |trouble: Trouble| {
+            d.forget_troubles();
+            assert!(d.ask(place(1, 1, 1), source("a")).is_none());
+            let job = *d.asked.keys().max().unwrap();
+            assert_eq!(d.drawn(job, Err(trouble)).0, [place(1, 1, 1)]);
+            d.known.contains_key(&source("a"))
+        };
+        assert!(trouble(Trouble::TooLong) && trouble(Trouble::NoAnswer));
+        assert!(!trouble(Trouble::NoProcess("x".into())), "the next time it may start");
+        let long = source(&"a".repeat(LARGEST_TEXT + 1));
+        assert!(matches!(d.ask(place(1, 1, 1), long), Some(Err(Trouble::Failed(f))) if f.fault == Fault::Limit));
+    }
+
+    #[test]
+    fn old_pictures_make_room() {
+        let (mut d, _rx) = diagrams();
+        let mut numbers = Vec::new();
+        for i in 0..5 {
+            assert!(d.ask(place(1, i, 1), source(&i.to_string())).is_none());
+            let job = *d.asked.keys().next().unwrap();
+            numbers.push(d.drawn(job, Ok(drawing(KEPT / 4 - 2 * OVERHEAD))).1.unwrap().0);
+            // The first is used all the time.
+            assert!(d.ask(place(2, 0, i), source("0")).unwrap().is_ok());
+        }
+        let size: usize = d.known.values().map(Known::size).sum();
+        assert!(size <= KEPT && d.svg(numbers[0]).is_some() && d.svg(numbers[4]).is_some());
+        assert!(d.svg(numbers[1]).is_none());
+    }
+
+    #[test]
+    fn a_closed_tab_waits_for_nothing() {
+        let (mut d, _rx) = diagrams();
+        assert!(d.ask(place(1, 1, 1), source("a")).is_none() && d.ask(place(2, 1, 1), source("a")).is_none());
+        d.forget_tab(1);
+        assert_eq!(d.asked.values().next().unwrap().1, [place(2, 1, 1)]);
+        assert_eq!(d.drawn(99, Ok(drawing(1))).0, []);
+    }
+}
