@@ -1207,7 +1207,7 @@ enum TestHooks {
                 if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
                 exit(3)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { poll() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { poll() }
         }
         poll()
     }
