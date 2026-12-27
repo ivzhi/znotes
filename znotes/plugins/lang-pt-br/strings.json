@@ -1786,6 +1786,10 @@
         "ru": "Предложено: прочитан как {0}, на самом деле {1}.",
         "text": "Sugestão: foi lido como {0}, na verdade é {1}."
       },
+      "Surround Selection with Brackets and Quotes": {
+        "ru": "Окружать выделение скобками и кавычками",
+        "text": "Envolver a seleção com parênteses e aspas"
+      },
       "Syntax Highlighting": {
         "ru": "Подсветка синтаксиса",
         "text": "Realce de Sintaxe"

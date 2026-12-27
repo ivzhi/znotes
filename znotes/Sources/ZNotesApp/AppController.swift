@@ -1281,6 +1281,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             #selector(toggleJSONValidation(_:)): s.validateJSON,
             #selector(toggleAutoCompletion(_:)): s.autoComplete,
             #selector(toggleHTMLTagClosing(_:)): s.closeHTMLTags,
+            #selector(toggleSurroundSelection(_:)): s.surroundSelection,
         ]
         if let action = item.action, let on = toggles[action] { item.state = on ? .on : .off; return true }
         if item.action == #selector(setTabWidth(_:)) { item.state = item.tag == s.tabWidth ? .on : .off; return true }

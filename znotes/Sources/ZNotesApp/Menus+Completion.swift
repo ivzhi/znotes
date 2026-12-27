@@ -10,6 +10,8 @@ extension MenuBuilder {
                                    action: #selector(ZNotesActions.toggleAutoCompletion(_:)), keyEquivalent: "")
         let tags = NSMenuItem(title: L("Закрывать HTML-теги", "Close HTML Tags"),
                               action: #selector(ZNotesActions.toggleHTMLTagClosing(_:)), keyEquivalent: "")
-        return [complete, automatic, tags]
+        let surround = NSMenuItem(title: L("Окружать выделение скобками и кавычками", "Surround Selection with Brackets and Quotes"),
+                                  action: #selector(ZNotesActions.toggleSurroundSelection(_:)), keyEquivalent: "")
+        return [complete, automatic, tags, surround]
     }
 }
