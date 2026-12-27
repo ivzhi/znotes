@@ -106,10 +106,13 @@ pub struct Tab {
     queue: VecDeque<Vec<Splice>>,
     sent: Vec<Splice>,
     pub waiting: Option<Waiting>,
-    /// Hash and first line of every section of the page.
+    /// Hash of every section of the page and its first line in `text`.
     page: Vec<(u64, u32)>,
     /// The page has sections of two texts: some lines are wrong until the last portion.
     mixed: bool,
+    /// The first portion takes away sections that come back only with the next ones. The page is shorter until then, so its
+    /// place has to be remembered.
+    shrinks: bool,
     /// The text of the page.
     pub text: SourceText,
     pub sync: Sync,
@@ -170,6 +173,7 @@ impl Tab {
             waiting: None,
             page: Vec::new(),
             mixed: false,
+            shrinks: false,
             text: SourceText::default(),
             sync: Sync::new(),
             place: Place::Top,
@@ -255,6 +259,10 @@ impl Tab {
             let new = self.sections[splice.insert].iter().map(|s| (s.hash, s.line));
             self.page.splice(splice.at..splice.at + splice.remove, new);
         }
+        // Not earlier: until this answer the reader could scroll the whole page.
+        if std::mem::take(&mut self.shrinks) && self.restore.is_none() {
+            self.restore = Some(self.place);
+        }
         if self.next.is_none() && self.queue.is_empty() {
             self.complete();
         }
@@ -279,8 +287,15 @@ impl Tab {
             let splices = diff(&page, &hashes(&sections));
             self.queue = portions(splices, PORTION_SECTIONS, PORTION_BYTES, |i| sections[i].html.len());
             self.sections = sections;
-            self.text = text;
+            let old = std::mem::replace(&mut self.text, text);
+            self.page.iter_mut().for_each(|p| p.1 = old.line_in(&self.text, f64::from(p.1)) as u32);
+            for place in [Some(&mut self.place), self.restore.as_mut()].into_iter().flatten() {
+                if let Place::Line(line) = place {
+                    *line = old.line_in(&self.text, *line);
+                }
+            }
             self.mixed = !self.page.is_empty();
+            self.shrinks = self.mixed && self.queue.len() > 1;
             self.partial = self.cut;
         }
         if !self.queue.is_empty() && self.started.elapsed() > LONGEST_SHOW {
