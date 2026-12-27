@@ -7,7 +7,9 @@ on:
   pull_request:
     paths: ["znotes/**", ".github/workflows/znotes.yml"]
 
-# A new commit in a pull request cancels its older run. Every push to main has its own group: those runs always finish.
+# A new commit in a pull request cancels its older run. Every push to main has its own group: a run that got a macOS runner
+# always finishes, one that still waits is cancelled by the job `supersede-older` of a newer commit.
+# Not one group for main: a run that waits for a runner already holds its group, so the newer commit would wait behind it.
 concurrency:
   group: znotes-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -16,6 +18,25 @@ env:
   CARGO_GENERATE_VERSION: 0.26.1
 
 jobs:
+  supersede-older:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Cancel older runs of main without a macOS runner
+        # Says nothing about the commit, so it must not make its run red.
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/supersede_main.py
+
   build-and-test:
     # Apple Silicon runner: znotes is arm64-only, macOS 14+.
     runs-on: macos-15
