@@ -643,7 +643,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     /// Replaces every match (in the selection scope, if set) as one undo step: all of them or, if the search hits
-    /// a limit or the text or request changes meanwhile, none.
+    /// a limit or the text or request changes meanwhile, none. The caret stays at its text and the top row in its place.
     @objc func replaceAll(_ sender: Any?) { startReplaceAll() }
 
     @discardableResult
@@ -652,14 +652,21 @@ final class FindBar: NSView, NSTextFieldDelegate {
         let scope = range
         let expr = expression
         return run(.replace, search, { s, text in s.replaceAll(in: text, range: scope) }) { [weak self] outcome in
-            guard let self, let tv = self.editor?.textView else { return }
+            guard let self, let editor = self.editor else { return }
+            let tv = editor.textView
             switch outcome {
             case .done(let result):
                 guard let edit = result.edit else { NSSound.beep(); self.refresh(); return }
                 tv.collapseMultiSelection()
-                let keep = tv.selectedRange()
-                tv.apply([edit], selection: [NSRange(location: min(keep.location, tv.text.length + edit.delta), length: 0)],
-                         actionName: L("Заменить все", "Replace All"), literal: true)
+                let caret = result.places.moved(tv.selectedRange().location)
+                let top = editor.topRow().map { (offset: result.places.moved($0.offset), dy: $0.dy) }
+                tv.apply([edit], selection: [NSRange(location: caret, length: 0)],
+                         actionName: L("Заменить все", "Replace All"), scrolls: false, literal: true)
+                if let top {
+                    // The next layouts check it too: they correct the heights of the changed text.
+                    tv.topToPutBack = TopRow(offset: top.offset, dy: top.dy, isRestored: false)
+                    editor.putTopBack()
+                }
                 if let s = self.scope { self.scope = NSRange(location: s.location, length: max(0, s.length + edit.delta)) }
                 self.refresh()
                 self.showLabel(L("заменено: \(result.count)", "replaced: \(result.count)"))

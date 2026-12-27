@@ -88,7 +88,13 @@ extension EditorController {
         let clip = scrollView.contentView
         for _ in 0..<4 {
             textView.layoutViewport()
-            guard let row = textView.drawnRows.first(where: { NSLocationInRange(top.offset, $0.range) }) else { break }
+            guard let row = textView.drawnRows.first(where: { NSLocationInRange(top.offset, $0.range) }) else {
+                // After a large edit the corrected heights may take the row off the screen.
+                let y = clip.bounds.minY
+                scrollRow(at: top.offset, by: top.dy)
+                if clip.bounds.minY == y { break }
+                continue
+            }
             // Not past the end of the text, the same as `scrollRow`: a wider text has fewer rows.
             let end = textView.frame.height + clip.contentInsets.bottom - clip.bounds.height
             let y = max(0, min(row.minY + min(top.dy, row.height - 1), end))
