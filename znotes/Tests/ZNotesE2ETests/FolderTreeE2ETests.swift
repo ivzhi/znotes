@@ -143,8 +143,9 @@ final class FolderTreeE2ETests: LanguageE2ECase {
         XCTAssertLessThan(try time("shown") - time("start"), 2, "1 s in a release build")
         // Not milliseconds: a slow or a busy machine must not fail this.
         let work = try XCTUnwrap(dump("d.json")["mainLatencyLongestTurnWork"] as? Double)
-        print("znotes e2e: big folder, longest turn of the main thread: \(Int(work)) units of work")
-        XCTAssertLessThan(work, 100, "usually 10 – 30; reading the folder or sorting its names here takes 120 and more")
+        let place = try XCTUnwrap(dump("d.json")["mainLatencyLongestTurnPlace"] as? String)
+        print("znotes e2e: big folder, longest turn of the main thread: \(Int(work)) units of work, \(place)")
+        XCTAssertLessThan(work, 100, "usually 10 – 35; reading the folder here takes 170 and more")
         XCTAssertEqual(try rows("d.json").filter { $0.hasPrefix(big + "/") }.count, 100)
     }
 

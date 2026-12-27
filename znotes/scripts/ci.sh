@@ -21,18 +21,26 @@ python3 -B scripts/clean_test_temp.py
 # Everything is built first, at the same time: Rust (the E2E tests install the example plugin), the tests, the release app.
 # The release build has its own folder: SwiftPM allows one build at a time in a folder.
 RELEASE_BUILD=.build/ci-release
+# The build and the run of the tests need the same flags: with others `swift test` builds everything again.
+TEST_BUILD="--arch $ARCH"
+# ZNOTES_OPTIMIZED_TESTS=1 (CI on Intel): the tests and the app they start are optimized, `assert` still works. The tests run faster,
+# but the build takes longer: on the Apple Silicon runner nothing is won. Their own folder: `make test` uses the other flags.
+if [ "${ZNOTES_OPTIMIZED_TESTS:-0}" = 1 ]; then
+  TEST_BUILD="$TEST_BUILD --scratch-path .build/ci-tests -Xswiftc -O -Xswiftc -assert-config -Xswiftc Debug -Xcc -O2"
+fi
 logs=$(mktemp -d)
 rust() { scripts/sdk.sh && scripts/markdown.sh; }
-debug() { swift build --arch "$ARCH" && swift build --arch "$ARCH" --build-tests; }
+# shellcheck disable=SC2086 # several options
+tests() { swift build $TEST_BUILD && swift build $TEST_BUILD --build-tests; }
 release() { swift build -c release --arch "$ARCH" --product znotes --scratch-path "$RELEASE_BUILD"; }
 rust >"$logs/rust" 2>&1 & rust_pid=$!
-debug >"$logs/debug" 2>&1 & debug_pid=$!
+tests >"$logs/tests" 2>&1 & tests_pid=$!
 release >"$logs/release" 2>&1 & release_pid=$!
 failed=
 wait $rust_pid || failed="$failed rust"
-wait $debug_pid || failed="$failed debug"
+wait $tests_pid || failed="$failed tests"
 wait $release_pid || failed="$failed release"
-for name in rust debug release; do
+for name in rust tests release; do
   echo "=== build: $name"
   cat "$logs/$name"
 done
@@ -42,7 +50,8 @@ if [ -n "$failed" ]; then echo "ci.sh: build failed:$failed" >&2; exit 1; fi
 # The names of the repeated tests are the last lines of the output and go to the GitHub summary.
 report=$(mktemp)
 trap 'cat "$report"; rm -f "$report"' EXIT
-ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 python3 -B scripts/retry_tests.py "$report" swift test --arch "$ARCH"
+# shellcheck disable=SC2086 # several options
+ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 python3 -B scripts/retry_tests.py "$report" swift test $TEST_BUILD
 SCRATCH_PATH="$RELEASE_BUILD" scripts/bundle.sh release
 plutil -lint build/znotes.app/Contents/Info.plist
 test "$(plutil -extract CFBundleIconFile raw build/znotes.app/Contents/Info.plist)" = AppIcon
