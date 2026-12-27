@@ -6,6 +6,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "retry_tests.py"
@@ -67,6 +68,78 @@ class Retry(unittest.TestCase):
                                     env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), capture_output=True, text=True)
             self.assertEqual(report.read_text(), summary.read_text())
             return result.returncode, json.loads((root / "calls").read_text()), report.read_text()
+
+    def run_hanging(self, output: str, limit: float = 1) -> tuple[int, str, str]:
+        """A stub that prints `output`, leaves a child process and waits. Returns the code, the output and the report."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "swift.py").write_text(
+                "import os, subprocess, sys, time\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                "print('child', child.pid)\n"
+                "print('unbuffered', os.environ.get('NSUnbufferedIO'))\n"
+                f"print({output!r}, end='', flush=True)\n"
+                "time.sleep(float(sys.argv[1]))\n")
+            report = root / "report"
+            report.touch()
+            started = time.monotonic()
+            env = dict(os.environ, ZNOTES_TEST_HANG_SECONDS=str(limit), GITHUB_STEP_SUMMARY="")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(report), sys.executable, str(root / "swift.py"),
+                                     "60" if "Executed" not in output else "3"],
+                                    env=env, capture_output=True, text=True, timeout=50)
+            self.assertLess(time.monotonic() - started, 40)
+            return result.returncode, result.stdout + result.stderr, report.read_text()
+
+    def assert_killed(self, output: str) -> None:
+        pid = int(output.split("child ")[1].split()[0])
+        for _ in range(50):
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+            if not state or state.startswith("Z"):
+                return
+            time.sleep(0.1)
+        self.fail(f"process {pid} is alive")
+
+    def test_hung_test(self):
+        start = "Test Suite 'All tests' started at 2026-01-01 00:00:00.000.\n"
+        code, output, report = self.run_hanging(start + "Test Case '-[M.ATests testA]' started.\n")
+        self.assertEqual(code, 1)
+        self.assertIn("unbuffered YES", output)
+        self.assertIn("hang in M.ATests/testA", report)
+        self.assertNotIn("second try", output)
+        self.assert_killed(output)
+
+    def test_hang_between_tests(self):
+        code, _, report = self.run_hanging(log({A: "passed"}).split("Test Suite 'All tests' passed")[0])
+        self.assertEqual(code, 1)
+        self.assertIn(f"hang after {A}", report)
+
+    def test_hang_in_a_second_try_keeps_the_earlier_ones(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            first = log({A: "failed", B: "failed"})
+            hanging = f"Test Case '-[{B.replace('/', ' ')}]' started.\n"
+            (root / "swift.py").write_text(
+                "import sys, time\n"
+                "if '--filter' not in sys.argv:\n"
+                f"    print({first!r}, end=''); sys.exit(1)\n"
+                "if 'testA' in sys.argv[-1]:\n"
+                f"    print({log({A: 'passed'}, 'Selected')!r}, end=''); sys.exit(0)\n"
+                f"print({hanging!r}, end='', flush=True)\n"
+                "time.sleep(60)\n")
+            report = root / "report"
+            report.touch()
+            result = subprocess.run([sys.executable, str(SCRIPT), str(report), sys.executable, str(root / "swift.py"), "test"],
+                                    env=dict(os.environ, ZNOTES_TEST_HANG_SECONDS="1", GITHUB_STEP_SUMMARY=""),
+                                    capture_output=True, text=True, timeout=50)
+            text = report.read_text()
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("passed only on the second try", text)
+            self.assertIn(A, text)
+            self.assertIn(f"hang in {B}", text)
+
+    def test_silence_outside_the_tests(self):
+        """The end of a run takes its time (the stub sleeps longer than the limit), and so does a build."""
+        self.assertEqual(self.run_hanging(log({A: "passed"}))[0::2], (0, ""))
 
     def assert_not_repeated(self, output: str, code: int = 1) -> None:
         returned, calls, report = self.run_script((output, code))
