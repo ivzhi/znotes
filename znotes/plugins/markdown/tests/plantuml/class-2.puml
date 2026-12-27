@@ -1,0 +1,17 @@
+@startuml
+package "Заказы" {
+  class Заказ {
+    номер: int
+    --
+    сумма()
+  }
+  enum Статус {
+    Новый
+    Оплачен
+  }
+}
+Заказ --> Статус
+Заказ o-- "1..*" Строка
+note left of Заказ : главное здесь
+left to right direction
+@enduml

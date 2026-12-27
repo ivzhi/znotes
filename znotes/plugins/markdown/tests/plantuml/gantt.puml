@@ -1,0 +1,7 @@
+@startgantt
+Project starts 2026-01-05
+[Plan] lasts 5 days
+[Build] lasts 10 days
+[Build] starts at [Plan]'s end
+[Done] happens at [Build]'s end
+@endgantt

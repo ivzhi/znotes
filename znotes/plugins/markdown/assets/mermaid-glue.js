@@ -1,6 +1,7 @@
-// Runs in znotes-diagram after mermaid.min.js, before any text of a document. engine.rs calls what it returns.
+// Runs in znotes-diagram before any text of a document, and loads Mermaid there. engine.rs calls what it returns.
 'use strict';
-(({ width, metrics }) => {
+(({ width, metrics, load }) => {
+  load('mermaid');
   const { mermaid } = globalThis;
   mermaid.initialize({
     startOnLoad: false,
@@ -10,17 +11,6 @@
     // Those of the engine, written down: an update must not change them unnoticed.
     limits: { maxSourceLength: 50_000, maxEdges: 5_000, maxNodes: 10_000, maxDepth: 100, maxOutputLength: 4_000_000, maxLayoutWork: 1_500_000 },
   });
-
-  // Nothing makes code out of a string from here on. The text of a document is data for the engine, and this keeps it so
-  // even if the engine has a mistake.
-  const refuse = () => { throw new TypeError('no code from strings'); };
-  const lock = (object, name, value) => Object.defineProperty(object, name, { value, writable: false, enumerable: false, configurable: false });
-  for (const f of [function () {}, async function () {}, function* () {}, async function* () {}]) {
-    lock(Object.getPrototypeOf(f), 'constructor', refuse);
-  }
-  for (const name of ['eval', 'Function']) lock(globalThis, name, refuse);
-  // There are no timers either: the engine does not need them to draw.
-  for (const name of ['WebAssembly', 'ShadowRealm', 'setTimeout', 'setInterval', 'setImmediate']) lock(globalThis, name, undefined);
 
   /** Words that give a diagram colors of its own, whatever the theme. */
   const COLORS = [
@@ -99,6 +89,7 @@
         (e) => { answer = ['failed', e?.code ?? 'INTERNAL', e?.line ?? 0, String(e?.shortMessage ?? e?.message ?? e)]; },
       );
     },
+    step: () => 0,
     take: () => answer?.map(String) ?? [],
   };
 })

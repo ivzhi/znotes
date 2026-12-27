@@ -2,7 +2,7 @@
 
 use crate::diagram_wire::Part;
 use crate::raster::Raster;
-use resvg::tiny_skia::{Color, Pixmap, Transform};
+use resvg::tiny_skia::{Color, ColorU8, Pixmap, Transform};
 use resvg::usvg::{self, fontdb::Database, FontdbResolver, ImageHrefResolver, ImageKind, Options, Resolvers, Tree};
 use std::sync::Arc;
 
@@ -50,4 +50,22 @@ impl Render {
         let size = (part.area[2], part.area[3]);
         Ok(Raster { width, height, size, whole: false, wide: false, pixels: pixels.take() })
     }
+}
+
+/// A picture as an address with the picture in it. `pixels`: red, green, blue and alpha, not multiplied.
+pub fn png(width: u32, height: u32, pixels: &[u8]) -> Option<String> {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut picture = Pixmap::new(width, height)?;
+    for (to, from) in picture.pixels_mut().iter_mut().zip(pixels.chunks_exact(4)) {
+        *to = ColorU8::from_rgba(from[0], from[1], from[2], from[3]).premultiply();
+    }
+    let mut out = String::from("data:image/png;base64,");
+    for three in picture.encode_png().ok()?.chunks(3) {
+        let n = (0..3).fold(0u32, |n, i| n << 8 | u32::from(*three.get(i).unwrap_or(&0)));
+        for i in 0..4 {
+            let digit = DIGITS[(n >> (18 - 6 * i)) as usize & 63] as char;
+            out.push(if i <= three.len() { digit } else { '=' });
+        }
+    }
+    Some(out)
 }

@@ -1,0 +1,15 @@
+@startuml
+[*] --> Idle
+state Working {
+  [*] --> Reading
+  Reading --> Writing : read
+  --
+  [*] --> Waiting
+}
+Idle --> Working : start
+state choice <<choice>>
+Working --> choice
+choice --> Idle : [again]
+choice --> [*] : [done]
+Idle : waits for work
+@enduml

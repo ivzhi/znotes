@@ -1,0 +1,8 @@
+@startuml
+!$branch = "release/1-0"
+!include https://github.com/plantuml-stdlib/C4-PlantUML/raw/$branch/C4_Dynamic.puml
+ContainerDb(db, "Database", "SQL")
+Container(web, "Web", "JavaScript")
+RelIndex(1, web, db, "Asks")
+RelIndex(2, db, web, "Answers")
+@enduml

@@ -30,7 +30,16 @@ fn alone(name: &str) -> bool {
 /// Every way to make code out of a string, after the engine is loaded.
 #[test]
 fn no_code_from_strings() {
-    let engine = engine::Engine::load().unwrap();
+    let texts = [(Language::Mermaid, "graph TD; A-->B"), (Language::PlantUml, "class A")];
+    for (language, text) in texts {
+        let engine = engine::Engine::load(language).unwrap();
+        no_code(&engine);
+        // It draws without all that.
+        assert!(draw(&engine, text).svg.contains(">A<"));
+    }
+}
+
+fn no_code(engine: &engine::Engine) {
     assert_eq!(engine.try_script("String(1 + 1)"), Ok("2".into()));
     let kinds = [
         "function(){}",
@@ -44,9 +53,7 @@ fn no_code_from_strings() {
     let mut bad: Vec<String> = kinds.iter().map(|k| format!("({k}).constructor('return 1')")).collect();
     // Through the prototype, through a method of the language and through an object of the engine.
     bad.extend(kinds.map(|k| format!("Object.getPrototypeOf({k}).constructor('return 1')")));
-    bad.extend(
-        ["Map", "mermaid.render", "[].map", "Reflect.get", "Promise"].map(|k| format!("{k}.constructor('return 1')")),
-    );
+    bad.extend(["Map", "[].map", "Reflect.get", "Promise"].map(|k| format!("{k}.constructor('return 1')")));
     bad.extend(
         [
             "eval('1')",
@@ -65,7 +72,6 @@ fn no_code_from_strings() {
             "'use strict'; delete globalThis.Function",
             "Object.defineProperty(globalThis, 'eval', { value: 1 })",
             "Object.defineProperty(Object.getPrototypeOf(function(){}), 'constructor', { value: 1 })",
-            "import('data:text/javascript,1').then.x.y",
         ]
         .map(String::from),
     );
@@ -73,14 +79,24 @@ fn no_code_from_strings() {
         let got = engine.try_script(&script);
         assert!(got.is_err(), "{script}: {got:?}");
     }
-    // It draws without all that.
-    assert_eq!(draw(&engine, "graph TD; A-->B").kind, "flowchart-v2");
+    // Objects of the engines and what they were made with.
+    for script in ["typeof mermaid", "typeof Viz", "typeof __plantumlVizInstance"] {
+        let kind = engine.try_script(script).unwrap();
+        if kind != "undefined" {
+            let maker = format!("Object.getPrototypeOf({}).constructor.constructor('return 1')", &script[7..]);
+            assert!(engine.try_script(&maker).is_err(), "{maker}");
+        }
+    }
+    assert_eq!(engine.try_script("typeof WebAssembly + typeof setTimeout"), Ok("undefinedundefined".into()));
+    // This one is not an exception: a promise is broken. It is so for good when the call returns.
+    engine.try_script("import('data:text/javascript,1').then(() => got = 'loaded', () => got = 'refused')").unwrap();
+    assert_eq!(engine.try_script("got"), Ok("refused".into()));
 }
 
 /// The text of a document sets nothing that znotes has set, and nothing in it becomes a part of the program.
 #[test]
 fn a_text_cannot_change_the_engine() {
-    let engine = engine::Engine::load().unwrap();
+    let engine = engine::Engine::load(Language::Mermaid).unwrap();
     let plain = draw(&engine, "graph TD; A-->B").svg;
     for start in [
         r#"%%{init: {"securityLevel": "loose", "themeCSS": "* { fill: url(https://e.com) }"}}%%"#,
@@ -102,7 +118,7 @@ fn a_text_cannot_change_the_engine() {
 
 #[test]
 fn answers() {
-    let engine = engine::Engine::load().unwrap();
+    let engine = engine::Engine::load(Language::Mermaid).unwrap();
     let fault = |text: &str| engine.draw(text, false, "").map_err(|f| (f.fault, f.line)).map(|d| d.kind);
     assert_eq!(fault("sequenceDiagram\n  A->>B: x\n  foo bar"), Err((Fault::Text, 3)));
     assert_eq!(fault("nothing known").unwrap_err().0, Fault::Kind);
@@ -144,6 +160,140 @@ fn answers() {
         assert_eq!([both[0].backing, both[1].backing], [light, dark], "{text}");
         assert_eq!(both[0].svg == both[1].svg, light != Backing::App, "{text}");
     }
+}
+
+/// Errors of PlantUML come as pictures of many kinds, and znotes shows none of them.
+#[test]
+fn mistakes_in_plantuml() {
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    let uml = |text: &str| format!("@startuml\n{text}\n@enduml");
+    let long = "x".repeat(200_000);
+    for (text, fault, line, message) in [
+        (uml("A -> B\nfoo bar baz"), Fault::Text, 3, "Syntax Error? (Assumed diagram type: sequence)"),
+        // The lines are those of the block, with a start or without it.
+        ("A -> B\nfoo bar baz".into(), Fault::Text, 2, "Syntax Error? (Assumed diagram type: sequence)"),
+        ("\n\n@startuml\nclass A\nclass".into(), Fault::Text, 5, "Syntax Error?"),
+        ("A -> B\r\nfoo bar baz".into(), Fault::Text, 2, "Syntax Error?"),
+        (uml(""), Fault::Text, 2, "Empty description"),
+        (uml("!assert 1==2 : \"no way\""), Fault::Text, 2, "Assertion error : no way"),
+        (uml("!$x = %nosuch()"), Fault::Text, 2, "Unknown built-in function %nosuch"),
+        (uml("!theme nosuch\nA -> B"), Fault::Text, 2, "Cannot load theme nosuch"),
+        (uml("!import a.zip\nA -> B"), Fault::Text, 2, "Cannot import"),
+        ("@startjson\n{a\n@endjson".into(), Fault::Text, 0, "Your data does not sound like JSON data"),
+        (uml("!include https://example.com/a.puml"), Fault::Missing, 2, "https://example.com/a.puml"),
+        (uml("!includeurl https://example.com/a.puml"), Fault::Missing, 2, "https://example.com/a.puml"),
+        (uml("!include_many ../b.puml"), Fault::Missing, 2, "../b.puml"),
+        (uml("!includesub c.puml!PART"), Fault::Missing, 2, "c.puml!PART"),
+        (uml("!include ../../secret.txt"), Fault::Missing, 2, "../../secret.txt"),
+        (uml("!include <tupadr3/common>"), Fault::Missing, 2, "<tupadr3/common>"),
+        (uml("!theme x from https://example.com/themes\nA -> B"), Fault::Missing, 2, "https://example.com/themes"),
+        ("@startdot\ndigraph { a [image=\"/etc/hosts\"] }\n@enddot".into(), Fault::Kind, 0, "Diagram not supported"),
+        (
+            "@startdot\ndigraph { a [shapefile=\"/etc/hosts\"] }\n@enddot".into(),
+            Fault::Kind,
+            0,
+            "Diagram not supported",
+        ),
+        ("@startfoo\nx\n@endfoo".into(), Fault::Kind, 0, "Unsupported diagram type"),
+        (uml(&format!("A -> B : {long}")), Fault::Limit, 0, "Diagram too large"),
+    ] {
+        let failure = engine.draw(&text, false, "").map(|d| d.svg).expect_err(&text[..text.len().min(99)]);
+        assert_eq!((failure.fault, failure.line), (fault, line), "{failure:?}");
+        assert!(failure.message.contains(message), "{failure:?}");
+    }
+    // They leave nothing behind.
+    assert_eq!(draw(&engine, "A -> B").kind, "sequence");
+}
+
+#[test]
+fn answers_of_plantuml() {
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    let titled = draw(&engine, "@startuml\ntitle a <b>b</b>\nA -> B\n@enduml");
+    assert_eq!((&*titled.title, &*titled.kind, titled.shown), ("a b", "sequence", (1, 1)));
+    assert!(titled.size.0 > 50.0 && titled.svg.contains(&format!("height=\"{}\"", titled.size.1)));
+
+    // Several in one block: the first is drawn, and an error in another one is not seen.
+    let three = "@startuml\nclass A\n@enduml\n\n@startjson\n{}\n@endjson\n@startuml\nfoo bar\n@enduml\n";
+    let first = draw(&engine, three);
+    assert_eq!((first.shown, &*first.kind), ((1, 3), "classDiagram"));
+    assert_eq!(first.svg, draw(&engine, "@startuml\nclass A\n@enduml").svg);
+    // The version is that of the program, not a word of a template.
+    assert!(draw(&engine, "@startuml\nversion\n@enduml").svg.contains(PLANTUML.trim()));
+
+    // Colors: of the app, unless the author has their own.
+    for (text, light, dark) in [
+        ("A -> B : hello", Backing::App, Backing::App),
+        ("class A {\n#name: String\n}\nA --> B", Backing::App, Backing::App),
+        ("!theme cyborg\nA -> B : hello", Backing::Dark, Backing::Dark),
+        ("!theme blueprint\nA -> B : hello", Backing::Dark, Backing::Dark),
+        ("!theme materia\nA -> B : hello", Backing::Light, Backing::Light),
+        ("skinparam backgroundColor #222222\nA -> B", Backing::Dark, Backing::Dark),
+        ("skinparam class {\nBackgroundColor red\n}\nclass A", Backing::Light, Backing::Light),
+        ("<style>\nroot { FontColor red }\n</style>\nclass A", Backing::Light, Backing::Light),
+        ("A -[#red]> B", Backing::Light, Backing::Light),
+        ("class A #pink", Backing::Light, Backing::Light),
+    ] {
+        let both = [false, true].map(|dark| engine.draw(text, dark, "").unwrap());
+        assert_eq!([both[0].backing, both[1].backing], [light, dark], "{text}");
+        assert_eq!(both[0].svg == both[1].svg, light != Backing::App, "{text}");
+        assert!(light != Backing::App || !both[1].svg.contains("background-color"), "{text}");
+    }
+
+    // This version takes the words and draws no shadow. When it does, svg_clean.rs has to learn its filters.
+    let shadow = draw(&engine, "skinparam shadowing true\nclass A\nA --> B").svg;
+    assert!(!shadow.contains("filter"), "{shadow}");
+}
+
+/// What one block looks like does not depend on others: `A -> B` is right in several kinds, and the engine would take that
+/// of the last diagram.
+#[test]
+fn a_diagram_does_not_depend_on_the_last_one() {
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    let text = format!("A -> B : hello\nnote right: x\n{}", "' a comment\n".repeat(20));
+    let before = draw(&engine, &text);
+    draw(&engine, &format!("actor A\nusecase C\nA -> C\n{}", "' a comment\n".repeat(20)));
+    let after = draw(&engine, &text);
+    assert_eq!((before.kind.as_str(), before.svg), ("sequence", after.svg));
+}
+
+/// The functions of PlantUML that look at files, the environment and the network find nothing, and a link or a sprite
+/// brings no code. The sandbox is behind all this, and svg_clean.rs is after it.
+#[test]
+fn a_text_of_plantuml_reaches_nothing() {
+    std::env::set_var("ZNOTES_SECRET", "hunter2");
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    let plain = draw(&engine, "A -> B").svg;
+    for line in [
+        "!$x = %getenv(\"ZNOTES_SECRET\")\nA -> B : [$x]",
+        "!$x = %file_exists(\"/etc/hosts\")\nA -> B : [$x]",
+        "!$x = %dirpath()\nA -> B : [$x]",
+        "!$x = %filename()\nA -> B : [$x]",
+        "!$x = %load_json(\"/etc/hosts\")\nA -> B : [$x]",
+        "!$x = %load_json(\"https://example.com/a.json\")\nA -> B : [$x]",
+        "A -> B : <img:/etc/hosts>",
+        "A -> B : <img:https://example.com/a.png>",
+        "A -> B : [[javascript:alert(1) go]]",
+        "!pragma svginteractive true\nA -> B",
+        "sprite x <svg viewBox=\"0 0 9 9\"><script>alert(1)</script><image href=\"https://example.com/a.png\"/></svg>\nA -> B : <$x>",
+        "A -> B : \"><script>alert(1)</script>",
+    ] {
+        let text = match engine.draw(line, false, "") {
+            Ok(drawing) => svg_clean::clean(&drawing.svg, drawing.size).unwrap_or_else(|| panic!("{line}")),
+            Err(failure) => {
+                assert!([Fault::Text, Fault::Missing].contains(&failure.fault), "{line}: {failure:?}");
+                continue;
+            }
+        };
+        let document = roxmltree::Document::parse(&text).unwrap();
+        for n in document.descendants().filter(|n| n.is_element()) {
+            assert!(!["script", "a", "style"].contains(&n.tag_name().name()), "{line}: {text}");
+            assert!(!n.attributes().any(|a| a.name().starts_with("on") || a.name() == "href"), "{line}: {text}");
+        }
+        for bad in ["hunter2", "localhost", "[1]", "[true]", "/tests", "/Users"] {
+            assert!(!text.contains(bad), "{line}: {bad}: {text}");
+        }
+    }
+    assert_eq!(draw(&engine, "A -> B").svg, plain);
 }
 
 /// Widths and heights as WebKit gives them for its canvas: the page draws the text with the same fonts.

@@ -1,0 +1,9 @@
+class List<T> <<generic>>
+class Node<T>
+annotation Entity
+exception Broken
+List *-- Node
+Node --> Node : next
+List ..> Broken : throws
+(List, Node) .. Link
+hide empty members

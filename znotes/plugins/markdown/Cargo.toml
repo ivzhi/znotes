@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 name = "znotes-markdown-image"
 path = "src/bin/znotes-markdown-image.rs"
 
-# Draws diagrams (src/diagram_load.rs). It has the engine of Mermaid inside: build.rs packs it.
+# Draws diagrams (src/diagram_load.rs). It has the engines of Mermaid and PlantUML inside: build.rs packs it.
 [[bin]]
 name = "znotes-diagram"
 path = "src/bin/znotes-diagram/main.rs"

@@ -23,10 +23,25 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-const PROGRAM: &str = env!("CARGO_BIN_EXE_znotes-diagram");
+/// The program with the right to make code while it runs, as in the app: without it PlantUML is ten times slower.
+static PROGRAM: LazyLock<String> = LazyLock::new(|| {
+    let (built, signed) =
+        (env!("CARGO_BIN_EXE_znotes-diagram"), concat!(env!("CARGO_TARGET_TMPDIR"), "/znotes-diagram"));
+    let time = |path: &str| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if time(signed) <= time(built) {
+        // Tests may run in several processes: none of them sees half a file.
+        let new = format!("{signed}-{}", std::process::id());
+        std::fs::copy(built, &new).unwrap();
+        let rights = concat!(env!("CARGO_MANIFEST_DIR"), "/diagram.entitlements");
+        let output = Command::new("/usr/bin/codesign").args(["-fs", "-", "--entitlements", rights, &new]).output();
+        assert!(output.as_ref().is_ok_and(|o| o.status.success()), "{output:?}");
+        std::fs::rename(&new, signed).unwrap();
+    }
+    signed.into()
+});
 const LONG: Duration = Duration::from_secs(30);
 
 type Answers = Receiver<(u64, Result<Drawing, Trouble>)>;
@@ -39,11 +54,24 @@ fn idle_drawer(program: &Path, idle: Duration) -> (Drawer, Answers) {
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let done = Arc::new(move |job, drawn| tx.lock().unwrap().send((job, drawn)).is_ok());
-    (Drawer::with_idle(program.into(), done, idle), rx)
+    (Drawer::with(program.into(), done, idle, || false), rx)
 }
 
 fn source(text: &str) -> Source {
     Source { language: Language::Mermaid, dark: false, text: text.into() }
+}
+
+fn plantuml(text: &str) -> Source {
+    Source { language: Language::PlantUml, ..source(text) }
+}
+
+/// The diagrams of a folder in `tests`, by their names.
+fn files(folder: &str, kind: &str) -> Vec<(PathBuf, String)> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join(folder);
+    let files = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path());
+    let mut files: Vec<_> = files.filter(|f| f.extension().is_some_and(|e| e == kind)).collect();
+    files.sort();
+    files.into_iter().map(|f| (f.clone(), std::fs::read_to_string(f).unwrap())).collect()
 }
 
 /// Processes this test has started and that are still there.
@@ -61,9 +89,9 @@ fn wait(mut what: impl FnMut() -> bool) -> bool {
 struct Raw(Child);
 
 impl Raw {
-    fn new() -> Raw {
-        let mut command = Command::new(PROGRAM);
-        command.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped());
+    fn new(language: Language) -> Raw {
+        let mut command = Command::new(&*PROGRAM);
+        command.arg(language.name()).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped());
         // What started the tests may have left files open, as the runner of GitHub does: the program would refuse to work.
         // SAFETY: between `fork` and `exec` it only sets a flag of files: FD_CLOEXEC.
         unsafe {
@@ -76,8 +104,7 @@ impl Raw {
     }
 
     fn draw(&mut self, text: &str) -> Result<Drawing, Failure> {
-        let request =
-            Request::Draw { language: Language::Mermaid, dark: false, font: String::new(), text: text.into() };
+        let request = Request::Draw { dark: false, font: String::new(), text: text.into() };
         send(self.0.stdin.as_mut().unwrap(), &request.bytes()).unwrap();
         read_drawing(self.0.stdout.as_mut().unwrap()).unwrap()
     }
@@ -161,16 +188,21 @@ fn what_the_program_is_given() {
             assert_eq!(fcntl(fd, 2, 0), 0);
         }
     }
-    let (d, rx) = drawer(Path::new(PROGRAM));
+    let (d, rx) = drawer(Path::new(&*PROGRAM));
     d.draw(1, source("graph TD; A-->B"));
     assert!(rx.recv_timeout(LONG).unwrap().1.is_ok());
-    let pid = children("znotes-diagram$")[0];
+    let pid = children("znotes-diagram mermaid$")[0];
     assert_eq!(open_files(pid), [0, 1, 2]);
     // The system adds its own after an empty place.
-    assert_eq!(started_with(pid), [PROGRAM, "JSC_forceMiniVMMode=1", "JSC_useFTLJIT=0"]);
+    assert_eq!(started_with(pid), [&*PROGRAM, "mermaid", "JSC_forceMiniVMMode=1", "JSC_useFTLJIT=0"]);
+    d.draw(2, plantuml("A -> B"));
+    assert!(rx.recv_timeout(LONG).unwrap().1.is_ok());
+    assert!(started_with(pid).contains(&"mermaid".into()), "each language has a process of its own");
+    let other = children("znotes-diagram plantuml$")[0];
+    assert_eq!(open_files(other), [0, 1, 2]);
 
     // With something more it refuses to start: here the shell does not close a file.
-    let output = Command::new("/bin/sh").args(["-c", "exec \"$0\" 5</etc/hosts", PROGRAM]).output().unwrap();
+    let output = Command::new("/bin/sh").args(["-c", "exec \"$0\" mermaid 5</etc/hosts", &*PROGRAM]).output().unwrap();
     assert_eq!((output.status.code(), output.stdout.len()), (Some(2), 0), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("something is open"));
 
@@ -231,13 +263,9 @@ fn what_the_program_is_given() {
 /// Diagrams of all kinds: after the cleaning they have the same parts and look the same.
 #[test]
 fn reference_diagrams() {
-    let mut raw = Raw::new();
+    let mut raw = Raw::new(Language::Mermaid);
     let mut kinds = BTreeMap::new();
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/diagrams");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).collect();
-    files.sort();
-    for file in files {
-        let text = std::fs::read_to_string(&file).unwrap();
+    for (file, text) in files("diagrams", "mmd") {
         let drawing = raw.draw(&text).unwrap_or_else(|e| panic!("{file:?}: {e:?}"));
         let clean = svg_clean::clean(&drawing.svg, drawing.size).unwrap();
         // Another line break is no other diagram.
@@ -263,13 +291,146 @@ fn reference_diagrams() {
     assert!(kinds.len() >= 30, "{kinds:?}");
 }
 
+/// PlantUML: the same parts and texts as the engine gives in WebKit, and all of it is there after the cleaning.
+#[test]
+fn reference_diagrams_of_plantuml() {
+    let mut raw = Raw::new(Language::PlantUml);
+    let table = &files("plantuml", "txt")[0].1;
+    let all = files("plantuml", "puml");
+    let known: Vec<&str> = table.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(known.len(), all.len());
+    let mut kinds = BTreeMap::new();
+    for ((file, text), known) in all.iter().zip(known) {
+        let mut known = known.split('\t');
+        assert_eq!(known.next(), file.file_stem().unwrap().to_str());
+        let drawing = raw.draw(text).unwrap_or_else(|e| panic!("{file:?}: {e:?}"));
+        let clean = svg_clean::clean(&drawing.svg, drawing.size).unwrap_or_else(|| panic!("{file:?}: {}", drawing.svg));
+        for svg in [&drawing.svg, &clean] {
+            let document = roxmltree::Document::parse(svg).unwrap();
+            let (mut parts, mut texts) = (BTreeMap::new(), Vec::new());
+            for n in document.descendants().filter(|n| n.is_element()) {
+                let name = n.tag_name().name();
+                if name == "text" {
+                    texts.push(n.text().unwrap_or("").replace('\u{a0}', " "));
+                }
+                *parts.entry(name).or_insert(0) += 1;
+            }
+            let parts = parts.iter().filter(|p| !["a", "defs", "title"].contains(p.0));
+            let parts: Vec<String> = parts.map(|(name, count)| format!("{name}:{count}")).collect();
+            let mut known = known.clone();
+            let size: Vec<f64> = known.next().unwrap().split('x').map(|n| n.parse().unwrap()).collect();
+            // Fonts differ a little between versions of macOS.
+            let near = |a: f64, b: f64| (a - b).abs() <= 2.0 + b * 0.02;
+            assert!(near(drawing.size.0, size[0]) && near(drawing.size.1, size[1]), "{file:?}: {:?}", drawing.size);
+            assert_eq!(parts.join(" "), known.next().unwrap(), "{file:?}");
+            assert_eq!(texts, known.collect::<Vec<_>>(), "{file:?}");
+        }
+        let (before, after) = (raw.raster(&drawing.svg, drawing.size), raw.raster(&clean, drawing.size));
+        assert!(before == after, "{file:?} looks another way");
+        assert!(after.pixels.chunks(4).any(|p| p != [255; 4]), "{file:?} is empty");
+        *kinds.entry(drawing.kind).or_insert(0) += 1;
+    }
+    for (kind, count) in [("sequence", 4), ("c4", 6), ("flowchart-v2", 3), ("classDiagram", 4), ("er", 1), ("gantt", 1)]
+    {
+        assert_eq!(kinds.get(kind), Some(&count), "{kind}: {kinds:?}");
+    }
+}
+
+/// C4 of GitHub is inside znotes, however its address is written. What only looks like it is not.
+#[test]
+fn c4_and_what_looks_like_it() {
+    let mut raw = Raw::new(Language::PlantUml);
+    let mut draw = |start: &str| raw.draw(&format!("@startuml\n{start}\nPerson(u, \"User\")\n@enduml"));
+    let home = "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML";
+    let drawn = draw("!include <C4/C4_Container>").unwrap();
+    assert_eq!((&*drawn.kind, drawn.backing), ("c4", Backing::Light));
+    for start in [
+        format!("!include {home}/master/C4_Container.puml"),
+        format!("!includeurl {home}/v2.9.0/C4_Container.puml"),
+        format!("!define V v2.9.0\n!include {home}/V/C4_Container.puml"),
+        format!("!$branch = \"release/1-0\"\n!include {home}/$branch/C4_Container.puml"),
+        format!("!define C4 {home}/refs/heads/master\n!include C4/C4_Container.puml"),
+        "!include https://github.com/plantuml-stdlib/C4-PlantUML/blob/master/C4_Container.puml?raw=true".into(),
+    ] {
+        let other = draw(&start).unwrap_or_else(|e| panic!("{start}: {e:?}"));
+        let parts = |svg: &str| svg.matches("<text").count();
+        assert_eq!((other.size, parts(&other.svg)), (drawn.size, parts(&drawn.svg)), "{start}");
+    }
+    for address in [
+        "https://raw.githubusercontent.com.evil.example/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml",
+        "https://evil.example/raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml",
+        "https://raw.githubusercontent.com@example.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml",
+        "https://raw.githubusercontent.com/somebody/C4-PlantUML/master/C4_Container.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/../../somebody/x/master/C4_Container.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Other.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/percy/C4_Container.puml.txt",
+        "C4_Container.puml",
+    ] {
+        let failure = draw(&format!("!include {address}")).map(|d| d.kind).unwrap_err();
+        assert_eq!(failure, Failure { fault: Fault::Missing, line: 2, message: address.into() });
+    }
+}
+
+/// In Lockdown Mode programs may not make code while they run. Without that the engines are slower, and draw the same.
+#[test]
+fn lockdown_mode() {
+    let (tx, rx) = channel();
+    let tx = Mutex::new(tx);
+    let done = Arc::new(move |job, drawn| tx.lock().unwrap().send((job, drawn)).is_ok());
+    let copy = std::env::temp_dir().join(format!("znotes-lockdown-{}", std::process::id()));
+    std::fs::copy(&*PROGRAM, &copy).unwrap();
+    let d = Drawer::with(copy.clone(), done, LONG, || true);
+    d.draw(1, plantuml("A -> B"));
+    d.draw(2, source("graph TD; A-->B"));
+    for _ in 0..2 {
+        assert!(rx.recv_timeout(LONG).unwrap().1.is_ok());
+    }
+    let pids = children(copy.file_name().unwrap().to_str().unwrap());
+    assert_eq!(pids.len(), 2);
+    for pid in pids {
+        assert!(started_with(pid).contains(&"JSC_useJIT=0".into()));
+    }
+    std::fs::remove_file(&copy).unwrap();
+    // macOS tells the mode only on the main thread. Tests run on others, and there it must not say that all is allowed.
+    assert!(diagram_load::lockdown());
+}
+
+extern "C" {
+    fn proc_pid_rusage(pid: c_int, version: c_int, to: *mut u64) -> c_int;
+}
+
+/// Many different diagrams one after another do not make the process grow without end.
+#[test]
+fn memory_has_a_limit() {
+    let copy = std::env::temp_dir().join(format!("znotes-memory-{}", std::process::id()));
+    std::fs::copy(&*PROGRAM, &copy).unwrap();
+    let name = copy.file_name().unwrap().to_str().unwrap();
+    let (d, rx) = drawer(&copy);
+    let all: Vec<_> = files("plantuml", "puml").into_iter().filter(|f| f.1.contains("C4")).cycle().take(20).collect();
+    let mut most = 0;
+    for (i, (_, text)) in all.iter().enumerate() {
+        d.draw(i as u64, plantuml(&text.replace("@enduml", &format!("' {i}\n@enduml"))));
+        let drawn = rx.recv_timeout(LONG).unwrap().1;
+        assert!(drawn.is_ok(), "{text}: {:?}", drawn.err());
+        for pid in children(name) {
+            let mut all = [0u64; 12];
+            // SAFETY: the structure `rusage_info_v0` has this size.
+            unsafe { proc_pid_rusage(pid, 0, all.as_mut_ptr()) };
+            most = most.max(all[9]);
+        }
+    }
+    std::fs::remove_file(&copy).unwrap();
+    println!("the most memory after a drawing: {} MB", most >> 20);
+    assert!(most > 0 && most <= 256 << 20, "{most}");
+}
+
 /// A picture of the author may be anywhere; the page must not go there.
 #[test]
 fn nothing_is_loaded_from_a_diagram() {
-    let (d, rx) = drawer(Path::new(PROGRAM));
+    let (d, rx) = drawer(Path::new(&*PROGRAM));
     let text = "flowchart TD\n  A@{ img: \"https://example.com/a.png\", label: \"L\", h: 60, w: 60 }\n  A --> B\n  \
         click B \"javascript:alert(1)\"\n  click A \"https://example.com/\"";
-    let before = Raw::new().draw(text).unwrap().svg;
+    let before = Raw::new(Language::Mermaid).draw(text).unwrap().svg;
     assert!(before.contains("https://example.com/a.png"), "the engine lets it through: {before}");
     d.draw(1, source(text));
     let svg = rx.recv_timeout(LONG).unwrap().1.unwrap().svg;
@@ -443,7 +604,7 @@ fn a_program_that_ends() {
 #[test]
 fn an_idle_program_ends() {
     let copy = std::env::temp_dir().join(format!("znotes-idle-{}", std::process::id()));
-    std::fs::copy(PROGRAM, &copy).unwrap();
+    std::fs::copy(&*PROGRAM, &copy).unwrap();
     let name = copy.file_name().unwrap().to_str().unwrap();
     let (d, rx) = idle_drawer(&copy, Duration::from_millis(500));
     assert_eq!(children(name).len(), 0, "nothing runs before it is needed");
@@ -459,11 +620,11 @@ fn an_idle_program_ends() {
 /// An endless drawing cannot be asked for, but one that takes all the memory or time ends too.
 #[test]
 fn the_program_does_not_outlive_its_reader() {
-    let mut raw = Raw::new();
+    let mut raw = Raw::new(Language::Mermaid);
     raw.draw("graph TD; A-->B").unwrap();
     drop(raw.0.stdin.take());
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.success())));
-    let mut raw = Raw::new();
-    raw.0.stdin.as_mut().unwrap().write_all(b"ZND1\0\0\xff\xff\xff\xff").unwrap();
+    let mut raw = Raw::new(Language::PlantUml);
+    raw.0.stdin.as_mut().unwrap().write_all(b"ZND2\0\0\0\xff\xff\xff\xff").unwrap();
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.code() == Some(1))));
 }

@@ -1,0 +1,22 @@
+@startuml
+<style>
+classDiagram {
+  class { BackgroundColor #112233
+    FontColor white }
+}
+</style>
+sprite $dot [8x8/16] {
+00000000
+000FF000
+00FFFF00
+0FFFFFF0
+0FFFFFF0
+00FFFF00
+000FF000
+00000000
+}
+sprite cross <svg viewBox="0 0 10 10" xmlns:ink="urn:ink" ink:a="1"><path d="M1,1 L9,9 M9,1 L1,9" stroke="#ff0000" stroke-width="2"/></svg>
+class "<$dot> One" as A
+class "<$cross> Two" as B
+A --> B : <:rocket:> <&check>
+@enduml
