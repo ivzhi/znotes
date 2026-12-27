@@ -539,21 +539,31 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         _ = try file("y.svg", layers)
         let text = "x\n\n" + (1...40).map { "![](\($0 % 3 == 1 ? "y" : "x").svg?\($0))" }.joined(separator: "\n\n")
         struct Sample { var time: Double, processes: Int, threads: Int, work: Double }
-        var samples: [Sample] = []
-        // The pauses: the processes are counted while the images are decoded, and for 4 s after the tab is closed.
-        try launch([open(try file("b.md", "last")), open(try file("a.md", text)), command("mode-wysiwyg"), state("\"waiting"), pause(6000), md("s"),
-                    action("closeTab"), ["op": "mark", "path": path("closed")], pause(4500), ui("s")], during: { pid in
-            samples.append(Sample(time: Date().timeIntervalSince1970, processes: ProcessInspector.children(of: pid, named: self.program).count,
-                                  threads: ProcessInspector.threads(of: pid).filter { $0 == "znotes-md-decoder" }.count, work: ProcessInspector.work(of: pid)))
+        func isEnough(_ s: [Sample]) -> Bool { s.count > 20 && s[s.count - 1].time - s[0].time > 3 }
+        var samples: [Sample] = [], after: [Sample] = [], closed: Double?
+        let last = try file("b.md", "last"), enough = "counted enough"
+        // The pause: the processes are counted while the images are decoded. After the tab is closed znotes runs until they are
+        // counted often enough, however slow the machine is: then the test changes the file of the other tab,
+        // and znotes reloads it.
+        try launch([open(last), open(try file("a.md", text)), command("mode-wysiwyg"), state("\"waiting"), pause(6000), md("s"),
+                    action("closeTab"), ["op": "mark", "path": path("closed")],
+                    ["op": "text-wait", "text": enough, "timeout": 60], ui("s")], env: ["ZNOTES_TEST_ALERT_ANSWER": "changedOnDisk=second"], during: { pid in
+            let sample = Sample(time: Date().timeIntervalSince1970, processes: ProcessInspector.children(of: pid, named: self.program).count,
+                                threads: ProcessInspector.threads(of: pid).filter { $0 == "znotes-md-decoder" }.count, work: ProcessInspector.work(of: pid))
+            samples.append(sample)
+            closed = closed ?? (try? String(contentsOfFile: self.path("closed"), encoding: .utf8)).flatMap(Double.init)
+            // A second for the processes to end.
+            guard let closed, sample.time > closed + 1, !isEnough(after) else { return }
+            after.append(sample)
+            if isEnough(after) { try? enough.write(to: last, atomically: true, encoding: .utf8) }
         })
-        let closed = try XCTUnwrap(Double(String(contentsOfFile: path("closed"), encoding: .utf8)))
-        let before = samples.filter { $0.time < closed }, after = samples.filter { $0.time > closed + 1 && $0.time < closed + 4 }
+        let end = try XCTUnwrap(closed), before = samples.filter { $0.time < end }
         XCTAssertEqual(before.map(\.processes).max(), 2)
         XCTAssertEqual(samples.map(\.threads).max(), 0, "threads that decode")
         let working = before.filter { $0.processes > 0 }
         XCTAssertLessThan(try XCTUnwrap(working.last).work - XCTUnwrap(working.first).work, 2, "seconds of work in znotes while others decode")
         XCTAssertGreaterThan(before.suffix(20).map(\.processes).max() ?? 0, 0, "closed in the middle of the work")
-        XCTAssertGreaterThan(after.count, 20)
+        XCTAssertTrue(isEnough(after), "counted \(after.count) times")
         XCTAssertEqual(after.map(\.processes).max(), 0)
         XCTAssertLessThan(try XCTUnwrap(after.last).work - XCTUnwrap(after.first).work, 1, "seconds of work after the tab is closed")
         XCTAssertTrue(try images("s").values.contains { $0.hasPrefix("frame ") }, "given up")
