@@ -49,6 +49,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var autoComplete = true
     /// In HTML `>` after an opening tag adds the closing one.
     public var closeHTMLTags = true
+    /// A bracket or a quote typed over a selection goes around it instead of replacing it.
+    public var surroundSelection = true
     public var showInvisibles = false
     /// The "Escapes" checkbox of the search bar.
     public var searchSpecialCharacters = false
@@ -107,6 +109,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         validateJSON = (try? c.decodeIfPresent(Bool.self, forKey: .validateJSON)) ?? d.validateJSON
         autoComplete = (try? c.decodeIfPresent(Bool.self, forKey: .autoComplete)) ?? d.autoComplete
         closeHTMLTags = (try? c.decodeIfPresent(Bool.self, forKey: .closeHTMLTags)) ?? d.closeHTMLTags
+        surroundSelection = (try? c.decodeIfPresent(Bool.self, forKey: .surroundSelection)) ?? d.surroundSelection
         showInvisibles = (try? c.decodeIfPresent(Bool.self, forKey: .showInvisibles)) ?? d.showInvisibles
         searchSpecialCharacters = (try? c.decodeIfPresent(Bool.self, forKey: .searchSpecialCharacters)) ?? d.searchSpecialCharacters
         showToolbar = (try? c.decodeIfPresent(Bool.self, forKey: .showToolbar)) ?? d.showToolbar

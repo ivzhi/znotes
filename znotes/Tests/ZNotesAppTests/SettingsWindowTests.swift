@@ -281,7 +281,7 @@ private extension AppSettings {
         (s.wrapLines, s.showLineNumbers, s.showInvisibles, s.highlightCurrentLine) = (false, false, true, false)
         (s.highlightBrackets, s.syntaxHighlighting, s.indentWithSpaces, s.tabWidth) = (false, false, false, 2)
         (s.defaultEncoding, s.defaultLineEnding, s.searchSpecialCharacters) = (.cp866, .crlf, true)
-        (s.continueLists, s.validateJSON, s.autoComplete, s.closeHTMLTags) = (false, false, false, false)
+        (s.continueLists, s.validateJSON, s.autoComplete, s.closeHTMLTags, s.surroundSelection) = (false, false, false, false, false)
         (s.terminal.shell, s.terminal.shellArgs, s.terminal.env) = ("/bin/sh", ["-u"], ["A": "1"])
         (s.terminal.scrollbackLines, s.terminal.optionAsMeta, s.terminal.allowClipboardWrite) = (100, true, true)
         s.terminal.externalTerminal = "com.googlecode.iterm2"

@@ -191,7 +191,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         indent = document.effectiveIndent(settings: s, text: textView.text)
         textView.options = EditorOptions(tabWidth: s.tabWidth, indent: indent, language: document.language,
                                          highlightCurrentLine: s.highlightCurrentLine, continueLists: s.continueLists,
-                                         autoComplete: s.autoComplete, closeHTMLTags: s.closeHTMLTags)
+                                         autoComplete: s.autoComplete, closeHTMLTags: s.closeHTMLTags,
+                                         surroundSelection: s.surroundSelection)
         invisiblesFlag.on = s.showInvisibles
         // The text has its color in the storage; the backgrounds and the terminal do not touch it.
         let recolored = ColorTheme.allCases.contains { old.colors[$0].editorText != s.colors[$0].editorText }

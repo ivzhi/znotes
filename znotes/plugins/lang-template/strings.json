@@ -2415,6 +2415,11 @@
         },
         "text": ""
       },
+      "Surround Selection with Brackets and Quotes": {
+        "ru": "Окружать выделение скобками и кавычками",
+        "en": "Surround Selection with Brackets and Quotes",
+        "text": ""
+      },
       "Syntax Highlighting": {
         "ru": "Подсветка синтаксиса",
         "en": "Syntax Highlighting",

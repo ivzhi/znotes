@@ -112,6 +112,10 @@ enum UITexts {
                 let width = (v.title as NSString).size(withAttributes: [.font: v.font as Any]).width + arrow
                 return (v.title, NSSize(width: width, height: 0), v.toolTip?.contains(v.title) == true)
             case let v as NSButton where !v.title.isEmpty && v.imagePosition != .imageOnly:
+                // A title that goes on in the next line needs height, not width.
+                if let cell = v.cell, cell.wraps, cell.lineBreakMode == .byWordWrapping {
+                    return (v.title, cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: v.bounds.width, height: 100_000)), false)
+                }
                 return (v.title, NSSize(width: v.cell?.cellSize.width ?? 0, height: 0), false) // the height includes the bezel
             case let v as NSSegmentedControl:
                 return ((0..<v.segmentCount).compactMap(v.label).joined(separator: " | "), NSSize(width: v.cell?.cellSize.width ?? 0, height: 0), false)

@@ -15,6 +15,8 @@ struct EditorOptions {
     var autoComplete = true
     /// `>` of an HTML tag adds the closing one (`closeHTMLTags` of the settings).
     var closeHTMLTags = true
+    /// A bracket or a quote typed over a selection goes around it (`surroundSelection` of the settings).
+    var surroundSelection = true
 }
 
 /// Pasteboard marker: the string on the pasteboard was copied from a block selection.
@@ -596,7 +598,7 @@ final class ZTextView: PlainTextView {
     var text: NSString { (textStorage as! ZSoftTextStorage).rawText as! NSString }
 
     private var columns: Columns { Columns(tabWidth: options.tabWidth) }
-    private var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns, lineEnding: lineEnding) }
+    var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns, lineEnding: lineEnding) }
     var lineOps: LineOperations { LineOperations(text: text, lines: lineIndex, lineEnding: lineEnding) }
     var autoIndent: AutoIndent {
         AutoIndent(text: text, lines: lineIndex, style: options.indent, tabWidth: options.tabWidth, language: options.language,
@@ -1034,6 +1036,7 @@ final class ZTextView: PlainTextView {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let s = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        if replacementRange.location == NSNotFound, !hasMarkedText(), surroundSelection(typing: s) { return }
         if let cell = tableCell, !hasMarkedText(), replacementRange.location == NSNotFound || cell.shown.contains(replacementRange) {
             changeCell(replacementRange.location == NSNotFound ? selectedRange() : replacementRange, to: s)
             return
