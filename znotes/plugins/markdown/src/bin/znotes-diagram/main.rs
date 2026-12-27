@@ -73,12 +73,17 @@ fn main() -> ExitCode {
             }
         };
         let sent = objc2::rc::autoreleasepool(|_| match request {
-            Request::Draw { dark, font, text } => {
-                send(&mut to, &engine.draw(&text, dark, &font).map_or_else(|f| f.bytes(), |d| d.bytes()))
+            Request::Draw { dark, font, text, files, links } => {
+                let drawn = engine.include(&files, &links).and_then(|()| engine.draw(&text, dark, &font));
+                send(&mut to, &drawn.map_or_else(|f| f.bytes(), |d| d.bytes()))
             }
+            Request::Collect { text } => match engine.collect(&text) {
+                Ok(all) => send(&mut to, &paths(&all)),
+                Err(e) => Err(std::io::Error::other(e)),
+            },
             Request::Raster(part) => match render.raster(&part) {
                 Ok(raster) => raster.write(&mut to),
-                Err(message) => send(&mut to, &Failure { fault: Fault::Engine, line: 0, message }.bytes()),
+                Err(message) => send(&mut to, &Failure::new(Fault::Engine, 0, message).bytes()),
             },
         });
         if sent.is_err() {
