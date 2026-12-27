@@ -373,9 +373,11 @@ fn style(s: Style) -> DecorationKind {
         Style::Bold => (ZN_STYLE_BOLD, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Italic => (ZN_STYLE_ITALIC, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Strike => (ZN_STYLE_STRIKE, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
+        Style::Highlight => (0, 0.0, ZN_COLOR_NONE, ZN_COLOR_HIGHLIGHT),
         Style::Code => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_CODE_BG),
         Style::Mono => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Link => (0, 0.0, ZN_COLOR_LINK, ZN_COLOR_NONE),
+        Style::Marker => (0, 0.0, ZN_COLOR_SECONDARY, ZN_COLOR_NONE),
         Style::Heading(level) => {
             (ZN_STYLE_BOLD, HEADINGS[usize::from(level.clamp(1, 6)) - 1], ZN_COLOR_NONE, ZN_COLOR_NONE)
         }

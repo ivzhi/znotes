@@ -4116,6 +4116,12 @@
         },
         "text": ""
       },
+      "Highlight": {
+        "ru": "Выделение цветом",
+        "en": "Highlight",
+        "note": "a button: marks a piece of text with a color, as with a highlighter pen; not the selection of a text",
+        "text": ""
+      },
       "Horizontal Line": {
         "ru": "Линия",
         "en": "Horizontal Line",

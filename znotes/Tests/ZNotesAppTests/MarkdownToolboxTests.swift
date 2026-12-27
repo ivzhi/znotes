@@ -61,6 +61,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
         ("bold", nil, "bold", "⌘B", "‹слово › x", "**‹слово** › x"),
         ("italic", nil, "italic", "⌘I", "сл¦ово", "*сл¦ово*"),
         ("strikethrough", nil, "strikethrough", nil, "‹а›", "~~‹а›~~"),
+        ("highlight", nil, "highlight", nil, "сл‹ово дру›гое", "==сл‹ово дру›гое=="),
         ("code", nil, "code", nil, "‹а›", "`‹а›`"),
         ("bulleted-list", nil, "bulleted-list", nil, "‹а\nб›", "‹- а\n- б›"),
         ("numbered-list", nil, "numbered-list", nil, "а¦", "1. а¦"),
@@ -75,7 +76,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
     // 28, 29, FR-W12, FR-W13: a button, its command and its shortcut. The text is the same, one step of Undo brings the text
     // and the selection back.
     func testButtonsAndCommandsDoTheSame() throws {
-        XCTAssertEqual(Set(Self.actions.map(\.id)).count, 13)
+        XCTAssertEqual(Set(Self.actions.map(\.id)).count, 14)
         for a in Self.actions {
             var results: [String] = []
             for byButton in [true, false] {
@@ -155,7 +156,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
         XCTAssertEqual(state(), "2")
         select(range("k").location)
         try ready()
-        XCTAssertEqual(state(), "-heading -bold -italic -strikethrough -code -bulleted-list -numbered-list -checklist -quote +code-block -link -image -table -rule")
+        XCTAssertEqual(state(), "-heading -bold -italic -strikethrough -highlight -code -bulleted-list -numbered-list -checklist -quote +code-block -link -image -table -rule")
         run("bold")
         XCTAssertFalse(doc.undoManager.canUndo, "nothing to do in a block of code")
         select(range("c\n").location)

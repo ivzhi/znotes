@@ -69,7 +69,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
     // AC-C4: a round of modes changes no byte of any file and does not mark it as changed.
     func testModesDoNotChangeFiles() throws {
         let table = "| a | b\n|--|:-:|\n|  ragged| x | y |\n|broken\n"
-        let text = "Heading\n=======\n\n# Title #  \n\n*a* _b_ **c** __d__\t\n\n\(table)\n<div>\n<b>html\n\n```\ncode  \n"
+        let text = "Heading\n=======\n\n# Title #  \n\n*a* _b_ **c** __d__\t\n\n==e f== a==b and c==d\n\nterm\n:   one\n\n    > two\n: three  \n~ four\n\n\(table)\n<div>\n<b>html\n\n```\ncode  \n"
         var files: [(URL, Data)] = []
         func add(_ name: String, _ data: Data) throws {
             let url = root.appendingPathComponent(name)
@@ -85,7 +85,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
         var steps: [[String: Any]] = []
         for (i, f) in files.enumerated() {
             steps += [open(f.0), command("mode-split"), until("document.querySelector('main').children.length > 0", "true"),
-                      command("mode-next"), state("\"formatted\":true"), md("\(i)"), ["op": "command", "name": "moveDown:"], ["op": "scroll", "at": 1],
+                      command("mode-next"), state("\"formatted\":true"), md("\(i)")] + [[String: Any]](repeating: ["op": "command", "name": "moveDown:"], count: 30) + [["op": "scroll", "at": 1],
                       command("mode-next"), ui("\(i)"), command("mode-next"), command("mode-next"), ["op": "save"]]
         }
         try launch(steps)

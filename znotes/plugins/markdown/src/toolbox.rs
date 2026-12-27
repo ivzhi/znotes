@@ -33,10 +33,11 @@ const fn item(button: Button, id: &'static str, title: &'static Text, symbol: &'
 }
 
 /// After the list of headings, from left to right.
-const ITEMS: [Item; 13] = [
+const ITEMS: [Item; 14] = [
     Item { shortcut: Some("cmd+b"), ..item(Button::Style(Style::Bold), "bold", &strings::BOLD, "bold") },
     Item { shortcut: Some("cmd+i"), ..item(Button::Style(Style::Italic), "italic", &strings::ITALIC, "italic") },
     item(Button::Style(Style::Strike), "strikethrough", &strings::STRIKETHROUGH, "strikethrough"),
+    item(Button::Style(Style::Highlight), "highlight", &strings::HIGHLIGHT, "highlighter"),
     item(Button::Style(Style::Code), "code", &strings::CODE, "chevron.left.forwardslash.chevron.right"),
     Item { apart: true, ..item(Button::List(List::Bulleted), "bulleted-list", &strings::BULLETED_LIST, "list.bullet") },
     item(Button::List(List::Numbered), "numbered-list", &strings::NUMBERED_LIST, "list.number"),
@@ -487,7 +488,7 @@ mod tests {
     #[test]
     fn pressed_and_grey() {
         let blocks =
-            "-bold -italic -strikethrough -code -bulleted-list -numbered-list -checklist -quote -link -image -table -rule";
+            "-bold -italic -strikethrough -highlight -code -bulleted-list -numbered-list -checklist -quote -link -image -table -rule";
         for (text, selection, want) in [
             ("слово", &[(2, 0)][..], "0"),
             ("## **a** b", &[(6, 0)], "2 +bold"),
@@ -495,6 +496,9 @@ mod tests {
             ("**a** b", &[(0, 7)], "0"), // only a part is bold
             ("***a***", &[(3, 1)], "0 +bold +italic"),
             ("~~a~~ `b`", &[(2, 1)], "0 +strikethrough"),
+            ("==a== b", &[(2, 1)], "0 +highlight"),
+            ("a==b and c==d", &[(5, 0)], "0"),
+            ("a\n: b", &[(4, 1)], "0"),
             ("- a\n- b", &[(2, 5)], "0 +bulleted-list -link -image"), // two paragraphs
             ("- a\n1. b", &[(2, 6)], "0 -link -image"),               // two kinds
             ("1. a", &[(3, 1)], "0 +numbered-list"),

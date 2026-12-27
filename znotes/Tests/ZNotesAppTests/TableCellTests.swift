@@ -305,7 +305,8 @@ final class TableCellTests: TableTestCase {
 
     // 46, FR-T5: the buttons of a look work in a cell; a bar in code and in an address is written with a backslash.
     func testMarksInACell() throws {
-        for (command, after) in [("bold", "**‹word›**"), ("italic", "*‹word›*"), ("strikethrough", "~~‹word›~~"), ("code", "`‹word›`")] {
+        for (command, after) in [("bold", "**‹word›**"), ("italic", "*‹word›*"), ("strikethrough", "~~‹word›~~"), ("highlight", "==‹word›=="),
+                                 ("code", "`‹word›`")] {
             try openMarked("| a | b |\n|---|---|\n| ‹word› | d |")
             run(command)
             XCTAssertEqual(marked, "| a | b |\n|---|---|\n| \(after) | d |")
