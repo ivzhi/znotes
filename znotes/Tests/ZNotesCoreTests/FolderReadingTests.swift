@@ -194,6 +194,31 @@ final class FolderReadingTests: XCTestCase {
         waitUntil("nothing is watched") { watches.paths.isEmpty && descriptors() - before <= 5 }
     }
 
+    /// A place gets free while the folder that takes it is being read without a watch: it is watched after that.
+    func testPlaceGetsFreeDuringAReading() throws {
+        let paths = try (0..<FolderWatches.limit).map { i in try folder("d\(i)"); return root + "/d\(i)" }
+        try folder("waits")
+        let waits = root + "/waits", watches = FolderWatches(), release = DispatchSemaphore(value: 0), blocks = Log()
+        let window = FolderMonitor(watches: watches) { path in
+            if !blocks.all.isEmpty { release.wait() }
+            return DirectoryListing.read(path)
+        }
+        let other = FolderMonitor(watches: watches)
+        var listings = 0
+        window.onListing = { _ in listings += 1 }
+        window.show([waits])
+        waitUntil("it is watched") { watches.paths == [waits] && listings == 1 }
+        other.show(paths)
+        waitUntil("the other window has all places") { watches.paths == Set(paths) }
+        blocks.add("now")
+        window.reload(waits)
+        other.stop()
+        release.signal()
+        release.signal() // for the reading with the watch
+        waitUntil("the place is taken") { watches.paths == [waits] }
+        window.stop()
+    }
+
     /// A disk that does not answer: other folders are read, its own ones are not asked one after another.
     func testFolderThatDoesNotAnswer() throws {
         for name in ["dead", "dead/a", "dead/b", "live"] { try folder(name) }
