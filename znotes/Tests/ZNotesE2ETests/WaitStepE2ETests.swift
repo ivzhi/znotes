@@ -36,6 +36,9 @@ final class WaitStepE2ETests: XCTestCase {
         let r = try run([["op": "thread-wait", "name": "no-such-thread", "text": "runs", "timeout": 1.0]])
         XCTAssertEqual(r.status, 3)
         XCTAssertTrue(r.log.contains("no-such-thread"), r.log)
+        let misprint = try run([["op": "thread-wait", "name": "no-such-thread", "text": "run"]])
+        XCTAssertEqual(misprint.status, 3)
+        XCTAssertTrue(misprint.log.contains("unknown text run"), misprint.log)
     }
 
     private func run(_ steps: [[String: Any]]) throws -> (status: Int32, log: String) {

@@ -878,6 +878,7 @@ enum TestHooks {
         case "thread-wait":
             let name = step.name ?? ""
             let runs = step.text == "runs"
+            if let text = step.text, !runs { fail(app, "thread-wait: unknown text \(text), there is only runs") }
             waitUntil(timeout: step.timeout ?? 30, app: app, what: "the \(runs ? "start" : "end") of the thread \(name)") { hasThread(name) == runs } done: { next(0) }
         case "disk-wait":
             let path = URL(fileURLWithPath: step.path ?? "").standardizedFileURL.path
