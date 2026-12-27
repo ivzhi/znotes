@@ -406,6 +406,10 @@ impl App {
         f: impl FnOnce(&Page, &str, &[Range16]) -> core::result::Result<Option<edits::Change>, TooHard>,
     ) -> Result<()> {
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
+        // It may have grown while the window was open.
+        if self.refuses_big(key, doc)? {
+            return Ok(());
+        }
         let (text, rev, selection) = read(doc)?;
         let page = Page::new(&text, &selection);
         // Another program may have changed the file meanwhile.
