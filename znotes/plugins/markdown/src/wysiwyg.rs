@@ -709,8 +709,8 @@ impl App {
         }
     }
 
-    pub fn downloaded(&mut self, id: usize, data: Option<Bytes>) {
-        if let Some((key, task)) = self.downloads.finished(id) {
+    pub fn downloaded(&mut self, task: u64, data: Option<Bytes>) {
+        if let Some(key) = self.downloads.finished(task) {
             self.image_came(key, task, data);
         }
     }

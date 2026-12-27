@@ -148,7 +148,7 @@ impl App {
             files: Reader::new(Arc::new(move |key, task, image| {
                 later(host, move |a| a.image_came(key, task, image.map(|i| i.1)))
             })),
-            downloads: Downloads::new(Arc::new(move |id, data| later(host, move |a| a.downloaded(id, data)))),
+            downloads: Downloads::new(Arc::new(move |task, data| later(host, move |a| a.downloaded(task, data)))),
             decoder: Decoder::new(
                 image_load::program(),
                 Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p))),
