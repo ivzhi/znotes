@@ -10,8 +10,14 @@ mod diagram_wire;
 mod raster;
 #[path = "../src/spawn.rs"]
 mod spawn;
+#[path = "../src/strings.rs"]
+#[allow(dead_code)]
+mod strings;
 #[path = "../src/svg_clean.rs"]
 mod svg_clean;
+#[path = "../src/templates.rs"]
+#[allow(dead_code)]
+mod templates;
 
 use diagram_load::{Drawer, Source, Trouble};
 use diagram_wire::*;
@@ -342,6 +348,38 @@ fn reference_diagrams_of_plantuml() {
     {
         assert_eq!(kinds.get(kind), Some(&count), "{kind}: {kinds:?}");
     }
+}
+
+/// AC-D10: every template is drawn without an error or a warning, with the labels in both languages.
+#[test]
+fn templates_are_drawn() {
+    let mut raw = Language::ALL.map(|l| (l, Raw::new(l)));
+    let mut kinds = Vec::new();
+    for t in &templates::ALL {
+        let raw = &mut raw.iter_mut().find(|r| r.0 == t.language).unwrap().1;
+        for english in [false, true] {
+            let label = |l: &strings::Text| if english { l.en } else { l.ru }.to_string();
+            let text = t.text(label);
+            let drawing = raw.draw(&text).unwrap_or_else(|e| panic!("{}: {e:?}\n{text}", t.command()));
+            assert_eq!((&*drawing.warnings, drawing.shown), (&[][..], (1, 1)), "{}", t.command());
+            let clean = svg_clean::clean(&drawing.svg, drawing.size).unwrap();
+            let picture = raw.raster(&clean, drawing.size);
+            assert!(picture.pixels.chunks(4).any(|p| p != [255; 4]), "{} is empty", t.command());
+            // Every label is in the picture. A long one may take several lines.
+            let document = roxmltree::Document::parse(&clean).unwrap();
+            let letters = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+            let texts = document.descendants().filter(|n| n.is_text()).filter_map(|n| n.text());
+            let shown = letters(&texts.collect::<String>());
+            for name in t.labels() {
+                assert!(shown.contains(&letters(&label(name))), "{}: {} in {shown}", t.command(), label(name));
+            }
+            if english {
+                kinds.push(drawing.kind);
+            }
+        }
+    }
+    let same = ["sequence", "c4", "c4", "flowchart-v2", "classDiagram", "stateDiagram", "er"];
+    assert_eq!(kinds, [same, same].concat());
 }
 
 /// C4 of GitHub is inside znotes, however its address is written. What only looks like it is not.

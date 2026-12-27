@@ -169,7 +169,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
         try ready()
         XCTAssertEqual(state(), "0 +quote")
         run("mode-source")
-        XCTAssertEqual(toolbar.map(\.id), ["source", "split", "wysiwyg"], "only in WYSIWYG")
+        XCTAssertEqual(toolbar.map(\.id), ["source", "split", "wysiwyg", "diagrams", "diagram"], "the rest only in WYSIWYG")
         run("bold")
         XCTAssertTrue(tv.string.contains("****") || tv.string.contains("**c**"), "commands work in any mode: \(tv.string)")
     }
@@ -231,6 +231,73 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
         run("test-form-file:" + file.path)
         run("test-form-press:1")
         XCTAssertEqual(tv.string, "", "cancelled")
+    }
+
+    // FR-D20, FR-D21, AC-D10: in every mode the list and the commands insert a template after the block with the cursor. One
+    // step of Undo brings the text and the selection back.
+    func testDiagrams() throws {
+        let kinds = ["sequence", "c4-context", "c4-container", "", "class", "state", "er"]
+        let commands = ["plantuml", "mermaid"].map { l in kinds.map { "diagram-\(l)-\($0.isEmpty ? (l == "mermaid" ? "flowchart" : "activity") : $0)" } }
+        for (mode, before) in [("source", "- a¦\n- b\n\nc"), ("split", "> ‹a›\n\nc"), ("wysiwyg", "| a¦ |\n| - |\n\nc")] {
+            try show(before)
+            run("mode-" + mode)
+            var texts: [String] = []
+            for command in commands.joined() {
+                run(command)
+                texts.append(tv.string)
+                let block = marked, language = command.contains("mermaid") ? "mermaid" : "plantuml"
+                XCTAssertTrue(block.contains("\n\n```\(language)\n¦"), "\(command): \(block)")
+                XCTAssertTrue(block.hasSuffix("\n```\n\nc"), "\(command): \(block)")
+                XCTAssertTrue(doc.undoManager.undoMenuItemTitle.contains(L("Схема", "Diagram")))
+                doc.undoManager.undo()
+                settle()
+                XCTAssertEqual(marked, before, "\(command), \(mode)")
+                XCTAssertFalse(doc.undoManager.canUndo, "\(command): one step")
+            }
+            XCTAssertEqual(Set(texts).count, 14)
+            // The last one was in Mermaid, so its templates are the first in the list.
+            for (first, order) in [("Mermaid", texts.suffix(7) + texts.prefix(7)), ("PlantUML", texts)] {
+                run(first == "Mermaid" ? commands[1][0] : commands[0][0])
+                doc.undoManager.undo()
+                settle()
+                let options = try item("diagram").options
+                XCTAssertEqual(options.map { $0.hasPrefix(first) }, (0..<14).map { $0 < 7 }, "\(options)")
+                let bar = PluginToolbarView(frame: NSRect(x: 0, y: 0, width: 1600, height: 30))
+                bar.onRun = { [unowned self] item, option in run("\(item.commandID):\(option!)") }
+                bar.update(toolbar)
+                let list = try XCTUnwrap(bar.button("diagram") as? NSPopUpButton)
+                XCTAssertTrue(list.isEnabled)
+                for n in [0, 6] {
+                    list.selectItem(at: n)
+                    list.sendAction(list.action, to: list.target)
+                    XCTAssertEqual(tv.string, Array(order)[n], "\(options[n]), \(mode)")
+                    doc.undoManager.undo()
+                    settle()
+                }
+            }
+        }
+    }
+
+    func testDiagramInAFileWithOtherLineBreaks() throws {
+        for before in ["¦", "a¦\r\nb"] {
+            try show(before)
+            doc.chooseLineEnding(.crlf)
+            doc.undoManager.removeAllActions()
+            run("diagram-mermaid-er")
+            XCTAssertFalse(tv.string.replacingOccurrences(of: "\r\n", with: "").contains { $0.isNewline }, tv.string.debugDescription)
+            let at = tv.selectedRange().location
+            XCTAssertTrue((tv.string as NSString).substring(to: at).hasSuffix("```mermaid\r\n"))
+            XCTAssertTrue((tv.string as NSString).substring(from: at).hasPrefix("erDiagram"))
+        }
+    }
+
+    // A fence without an end takes all the rest: nothing changes, and the reason is above the text.
+    func testNoPlaceForADiagram() throws {
+        try show("```\na¦")
+        run("diagram:0")
+        XCTAssertEqual(marked, "```\na¦")
+        XCTAssertFalse(doc.undoManager.canUndo)
+        XCTAssertEqual(try item("note").title, L("Блок кода или HTML не закрыт: схема не вставлена", "A block of code or HTML is not closed: no diagram was inserted"))
     }
 
     // MARK: The bar

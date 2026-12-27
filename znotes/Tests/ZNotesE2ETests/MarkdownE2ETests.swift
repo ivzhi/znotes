@@ -14,18 +14,18 @@ final class MarkdownE2ETests: MarkdownTestCase {
                     ["op": "toolbarClick", "name": "split"], ui("again"),
                     open(files[1]), ui("txt"), ["op": "attachPlugin", "name": id], ui("txt-on"),
                     open(files[2]), md("second")])
-        XCTAssertEqual(try toolbar("first"), ["source", "split", "wysiwyg"])
+        XCTAssertEqual(try toolbar("first"), ["source", "split", "wysiwyg", "diagrams", "diagram"])
         XCTAssertEqual(try json("first.md")["mode"] as? String, "source", "nothing was chosen yet")
         XCTAssertEqual(try pressed("first"), ["source"])
         XCTAssertEqual(try pressed("clicked"), ["split"])
         XCTAssertEqual(try pressed("again"), ["split"], "a click on the current mode does not turn its button off")
         XCTAssertEqual(try toolbar("txt"), [])
-        XCTAssertEqual(try toolbar("txt-on"), ["source", "split", "wysiwyg"])
+        XCTAssertEqual(try toolbar("txt-on"), ["source", "split", "wysiwyg", "diagrams", "diagram"])
         XCTAssertEqual(try json("second.md")["mode"] as? String, "split")
 
         try launch([pause(300), open(files[3]), md("third"), ["op": "select-tab", "index": 1], ui("txt-restart")])
         XCTAssertEqual(try json("third.md")["mode"] as? String, "split", "the choice outlives the app")
-        XCTAssertEqual(try toolbar("txt-restart"), ["source", "split", "wysiwyg"])
+        XCTAssertEqual(try toolbar("txt-restart"), ["source", "split", "wysiwyg", "diagrams", "diagram"])
     }
 
     // AC-C2: kill -9 keeps modes, the width of the panel and the carets.
@@ -59,7 +59,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
                     command("mode-split"), ["op": "panel-drag", "size": 310], pause(100), ui("before"),
                     ["op": "action", "name": "closeTab:"], pause(200), ui("closed"),
                     ["op": "action", "name": "reopenClosedTab:"], pause(300), ui("after"), md("after")])
-        XCTAssertEqual(try toolbar("closed"), ["source", "split", "wysiwyg"], "the other tab")
+        XCTAssertEqual(try toolbar("closed"), ["source", "split", "wysiwyg", "diagrams", "diagram"], "the other tab")
         XCTAssertEqual(try panel("closed")["visible"] as? Bool, false)
         XCTAssertEqual(try json("after.md")["mode"] as? String, "split")
         XCTAssertEqual(try XCTUnwrap(panel("after")["width"] as? Double), try XCTUnwrap(panel("before")["width"] as? Double), accuracy: 1)
@@ -135,7 +135,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
                     state("\"busy\":false", timeout: 40), md("shown"), until("document.querySelector('p').textContent", "new")])
         XCTAssertEqual(try json("opened.md")["mode"] as? String, "source", "though the last choice is the split")
         XCTAssertEqual(try json("opened.md")["last"] as? String, "split")
-        XCTAssertEqual(try toolbar("opened"), ["source", "split", "wysiwyg", "big"])
+        XCTAssertEqual(try toolbar("opened"), ["source", "split", "wysiwyg", "big", "diagrams", "diagram"])
         let button = try XCTUnwrap((json("opened.ui")["toolbar"] as? [[String: Any]])?.first { $0["id"] as? String == "wysiwyg" })
         XCTAssertEqual(button["enabled"] as? Bool, false)
         for s in ["next", "no"] { XCTAssertEqual(try json(s + ".md")["mode"] as? String, "split", s) }
@@ -212,7 +212,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("3.md")["mode"] as? String, "source")
         XCTAssertEqual(try json("3.md")["last"] as? String, "split", "only the user's choice counts")
         XCTAssertEqual(try json("4.md")["mode"] as? String, "split", "enabled by hand: the last chosen mode")
-        XCTAssertEqual(try toolbar("5"), ["source", "split", "wysiwyg"], "enabled by hand stays with any name")
+        XCTAssertEqual(try toolbar("5"), ["source", "split", "wysiwyg", "diagrams", "diagram"], "enabled by hand stays with any name")
     }
 
     // FR-C6, 7: the caret's line stays on the screen; if it was not there, the first line stays.
@@ -951,8 +951,8 @@ final class MarkdownE2ETests: MarkdownTestCase {
                        ["https://a.example/x", "mailto:a@b.c", "reveal \(path("Tool.app"))", "reveal \(path("notes.txt"))"])
         XCTAssertEqual(try json("other.ui")["text"] as? String, try String(contentsOf: other, encoding: .utf8))
         let titles = { (s: String) in try XCTUnwrap(self.json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String } }
-        XCTAssertEqual(try titles("above"), ["Исходник", "Сплит", "WYSIWYG", "Раздел не найден: nothing"])
-        XCTAssertEqual(try titles("later"), ["Исходник", "Сплит", "WYSIWYG"])
+        XCTAssertEqual(try titles("above"), ["Исходник", "Сплит", "WYSIWYG", "Раздел не найден: nothing", "", "Схема"])
+        XCTAssertEqual(try titles("later"), ["Исходник", "Сплит", "WYSIWYG", "", "Схема"])
     }
 
     // The heading of a link is forgotten if its file cannot be opened: later the file may be opened by hand.
@@ -1042,7 +1042,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("editor.ui")["text"] as? String, "edit text")
         XCTAssertEqual(try json("hung.md")["strip"] as? String, "The preview is not responding.")
         let titles = try XCTUnwrap(json("ui.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-        XCTAssertEqual(titles, ["Source", "Split", "WYSIWYG"])
+        XCTAssertEqual(titles, ["Source", "Split", "WYSIWYG", "", "Diagram"])
         XCTAssertTrue("\(try XCTUnwrap(json("ui.ui")["menu"]))".contains("Refresh Preview"))
     }
 

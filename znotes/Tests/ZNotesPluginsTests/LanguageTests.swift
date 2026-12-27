@@ -57,7 +57,7 @@ final class LanguageTests: PluginTestCase {
             XCTAssertEqual(runtime.text(inst.manifest.name, of: inst), name, language)
             XCTAssertEqual(runtime.text(try XCTUnwrap(inst.manifest.settings.first?.title), of: inst), setting, language)
             XCTAssertEqual(try title(inst, "three"), text, language)
-            XCTAssertEqual(runtime.toolbarItems(for: d).map(\.title), [text], language)
+            XCTAssertEqual(runtime.toolbarItems(for: d).filter { $0.kind != .separator }.map(\.title), [text], language)
             XCTAssertEqual(try title(inst, "one"), "Одна", "a single string is the same in \(language)")
         }
     }
@@ -83,7 +83,7 @@ final class LanguageTests: PluginTestCase {
             let inst = try start(id, language)
             XCTAssertEqual(runtime.text(inst.manifest.name, of: inst), name, language)
             XCTAssertEqual(try title(inst, "panel"), panel, language)
-            XCTAssertEqual(runtime.toolbarItems(for: d).map(\.title), [button], language)
+            XCTAssertEqual(runtime.toolbarItems(for: d).filter { $0.kind != .separator }.map(\.title), [button], language)
             XCTAssertEqual(try title(inst, "upper"), pair, language)
             XCTAssertEqual(try title(inst, "nothing"), "Ничего", language)
         }
@@ -101,7 +101,7 @@ final class LanguageTests: PluginTestCase {
             XCTAssertEqual(runtime.text(inst.manifest.name, of: inst), "Uppercase", "a single string")
             XCTAssertTrue(runtime.text(try XCTUnwrap(inst.manifest.description), of: inst).hasPrefix(about), language)
             XCTAssertEqual(try title(inst, "upper"), upper, language)
-            XCTAssertEqual(runtime.toolbarItems(for: d).map(\.title), [upper], language)
+            XCTAssertEqual(runtime.toolbarItems(for: d).filter { $0.kind != .separator }.map(\.title), [upper], language)
             XCTAssertEqual(try title(inst, "split-right"), pair, language)
         }
     }
@@ -181,8 +181,8 @@ final class LanguageTests: PluginTestCase {
             runtime.pluginTranslations = catalog ? { "¡\($1) \($0)" } : nil
             let inst = try start("dev.znotes.markdown", language)
             let shown = runtime.commands.commands(of: inst.id).map { runtime.text($0.title, of: inst) }
-                + runtime.toolbarItems(for: d).map(\.title) + [inst.manifest.description, inst.manifest.settings[0].title].map { runtime.text($0!, of: inst) }
-            XCTAssertEqual(shown.count, 47)
+                + runtime.toolbarItems(for: d).filter { $0.kind != .separator }.map(\.title) + [inst.manifest.description, inst.manifest.settings[0].title].map { runtime.text($0!, of: inst) }
+            XCTAssertEqual(shown.count, 62)
             for text in shown {
                 XCTAssertTrue(text.hasPrefix(mark), text)
                 if text == "WYSIWYG" { continue } // in every language

@@ -4,6 +4,7 @@
 //! The parser only decides what is a table. It drops extra cells and does not tell a missing cell from an empty one, so
 //! the cells are found here.
 
+use crate::blocks::{self, split_eol, Gap};
 use crate::edits::Change;
 use crate::parse::{parse, SourceMap};
 use comrak::nodes::{AstNode, NodeValue, TableAlignment};
@@ -113,51 +114,13 @@ pub fn insert(text: &str, selection: &[Range16], columns: usize, rows: usize) ->
         return None;
     }
     let map = SourceMap::new(text);
-    let count = map.lines.len();
-    let source = |l: usize| split_eol(&text[map.lines[l]..*map.lines.get(l + 1).unwrap_or(&text.len())]);
-    let blank = |l: usize| source(l).0.trim().is_empty();
-    let line_at = |at: u32| map.lines.partition_point(|l| *l <= map.index.to_utf8(at)) - 1;
-    let (first, mut last) = (line_at(selected.start), line_at(selected.end()));
-    // A selection that ends at the start of a line does not touch it.
-    if last > first && map.index.to_utf8(selected.end()) == map.lines[last] {
-        last -= 1;
-    }
-
-    let arena = Arena::new();
-    let root = parse(&arena, text);
-    let mut tops = Vec::new();
-    for n in root.descendants().skip(1) {
-        let data = n.data.borrow();
-        let lines = data.sourcepos.start.line.max(1) - 1..data.sourcepos.end.line.min(count);
-        let closed = matches!(data.value, NodeValue::CodeBlock(_) | NodeValue::Table(_) | NodeValue::FrontMatter(_));
-        if closed && lines.start <= last && first < lines.end {
-            return None;
-        }
-        if n.parent().is_some_and(|p| p.same_node(root)) {
-            tops.push(lines);
-        }
-    }
-    let line = match tops.iter().find(|t| t.contains(&last)) {
-        Some(top) => (last..top.end).rev().find(|l| !blank(*l)).unwrap_or(last),
-        None if blank(last) => last,
-        // A definition of a link is not a block for the parser.
-        None => (last..count).take_while(|l| !blank(*l) && !tops.iter().any(|t| t.contains(l))).last()?,
-    };
-
-    let (body, eol) = source(line);
-    let eol = [eol, source(line.saturating_sub(1)).1].into_iter().find(|e| !e.is_empty()).unwrap_or("\n");
-    let before = match blank(line) {
-        true if body.is_empty() && (line == 0 || blank(line - 1)) => String::new(),
-        true => eol.to_string(),
-        false => eol.repeat(2),
-    };
+    let closed = |v: &NodeValue| matches!(v, NodeValue::CodeBlock(_) | NodeValue::Table(_) | NodeValue::FrontMatter(_));
+    let Gap { at, before, after, eol } = blocks::gap(text, &map, *selected, closed)?;
     let row = |cell: &str| format!("|{}", format!("{cell}|").repeat(columns));
     let mut new = vec![row(EMPTY); rows + 2];
     new[1] = row(" --- ");
-    let after = if line + 1 < count && blank(line + 1) { "" } else { eol };
     let new = format!("{before}{}{after}", new.join(eol));
 
-    let at = map.lines[line] + body.len();
     let start = map.index.to_utf16(at) + utf16_len(&before);
     // After an unclosed comment, for example, it would not be a table.
     let whole = format!("{}{new}{}", &text[..at], &text[at..]);
@@ -609,10 +572,6 @@ fn is_space(c: char) -> bool {
 
 fn trim(cell: &str) -> &str {
     cell.trim_matches(is_space)
-}
-
-fn split_eol(line: &str) -> (&str, &str) {
-    line.split_at(line.trim_end_matches(['\r', '\n']).len())
 }
 
 #[cfg(test)]
