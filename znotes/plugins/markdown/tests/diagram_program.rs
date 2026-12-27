@@ -19,7 +19,7 @@ mod svg_clean;
 #[allow(dead_code)]
 mod templates;
 
-use diagram_load::{Drawer, Source, Trouble};
+use diagram_load::{Drawer, Source, Trouble, LONGEST};
 use diagram_wire::*;
 use raster::Raster;
 use std::collections::BTreeMap;
@@ -31,7 +31,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// The program with the right to make code while it runs, as in the app: without it PlantUML is ten times slower.
@@ -50,22 +50,24 @@ static PROGRAM: LazyLock<String> = LazyLock::new(|| {
     }
     signed.into()
 });
-const LONG: Duration = Duration::from_secs(30);
-/// Tests that draw a lot next to each other are slow on a busy machine, and a drawing has only 10 seconds. The one that
-/// draws the most is alone, the others share.
-static TURN: RwLock<()> = RwLock::new(());
+/// For what has to happen, however slow the machine is.
+const LONG: Duration = Duration::from_secs(120);
+/// Longer than anything is waited for: a program that ends must have been stopped, not be tired of waiting for work.
+const NEVER_IDLE: Duration = Duration::from_secs(10 * LONG.as_secs());
+/// The time of a drawing where the time is not what is tested: on a busy machine 10 seconds may be too few.
+const PATIENT: Duration = Duration::from_secs(60);
 
 type Answers = Receiver<(u64, Result<Drawing, Trouble>)>;
 
 fn drawer(program: &Path) -> (Drawer, Answers) {
-    idle_drawer(program, LONG)
+    drawer_with(program, PATIENT, NEVER_IDLE)
 }
 
-fn idle_drawer(program: &Path, idle: Duration) -> (Drawer, Answers) {
+fn drawer_with(program: &Path, longest: Duration, idle: Duration) -> (Drawer, Answers) {
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let done = Arc::new(move |job, drawn| tx.lock().unwrap().send((job, drawn)).is_ok());
-    (Drawer::with(program.into(), done, idle, || false), rx)
+    (Drawer::with(program.into(), done, longest, idle, || false), rx)
 }
 
 fn source(text: &str) -> Source {
@@ -93,7 +95,16 @@ fn children(name: &str) -> Vec<c_int> {
 }
 
 fn wait(mut what: impl FnMut() -> bool) -> bool {
-    (0..1000).any(|_| what() || (std::thread::sleep(Duration::from_millis(10)), false).1)
+    let start = Instant::now();
+    loop {
+        if what() {
+            return true;
+        }
+        if start.elapsed() > LONG {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// A process that is asked without the plugin: what it says is not cleaned.
@@ -182,7 +193,6 @@ fn started_with(pid: c_int) -> Vec<String> {
 /// znotes has files and a terminal open; the program must get none of them, whatever is wrong with their flags.
 #[test]
 fn what_the_program_is_given() {
-    let _turn = TURN.read().unwrap_or_else(PoisonError::into_inner);
     // Alone: programs of other tests would get the files too.
     const AGAIN: &str = "ZNOTES_TEST_FILES";
     if std::env::var_os(AGAIN).is_none() {
@@ -275,7 +285,6 @@ fn what_the_program_is_given() {
 /// Diagrams of all kinds: after the cleaning they have the same parts and look the same.
 #[test]
 fn reference_diagrams() {
-    let _turn = TURN.read().unwrap_or_else(PoisonError::into_inner);
     let mut raw = Raw::new(Language::Mermaid);
     let mut kinds = BTreeMap::new();
     for (file, text) in files("diagrams", "mmd") {
@@ -307,7 +316,6 @@ fn reference_diagrams() {
 /// PlantUML: the same parts and texts as the engine gives in WebKit, and all of it is there after the cleaning.
 #[test]
 fn reference_diagrams_of_plantuml() {
-    let _turn = TURN.read().unwrap_or_else(PoisonError::into_inner);
     let mut raw = Raw::new(Language::PlantUml);
     let table = &files("plantuml", "txt")[0].1;
     let all = files("plantuml", "puml");
@@ -385,7 +393,6 @@ fn templates_are_drawn() {
 /// C4 of GitHub is inside znotes, however its address is written. What only looks like it is not.
 #[test]
 fn c4_and_what_looks_like_it() {
-    let _turn = TURN.read().unwrap_or_else(PoisonError::into_inner);
     let mut raw = Raw::new(Language::PlantUml);
     let mut draw = |start: &str| raw.draw(&format!("@startuml\n{start}\nPerson(u, \"User\")\n@enduml"));
     let home = "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML";
@@ -430,13 +437,12 @@ fn c4_and_what_looks_like_it() {
 /// In Lockdown Mode programs may not make code while they run. Without that the engines are slower, and draw the same.
 #[test]
 fn lockdown_mode() {
-    let _turn = TURN.read().unwrap_or_else(PoisonError::into_inner);
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let done = Arc::new(move |job, drawn| tx.lock().unwrap().send((job, drawn)).is_ok());
     let copy = std::env::temp_dir().join(format!("znotes-lockdown-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
-    let d = Drawer::with(copy.clone(), done, LONG, || true);
+    let d = Drawer::with(copy.clone(), done, PATIENT, NEVER_IDLE, || true);
     d.draw(1, plantuml("A -> B"));
     d.draw(2, source("graph TD; A-->B"));
     for _ in 0..2 {
@@ -459,7 +465,6 @@ extern "C" {
 /// Many different diagrams one after another do not make the process grow without end.
 #[test]
 fn memory_has_a_limit() {
-    let _turn = TURN.write().unwrap_or_else(PoisonError::into_inner);
     let copy = std::env::temp_dir().join(format!("znotes-memory-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
     let name = copy.file_name().unwrap().to_str().unwrap();
@@ -485,7 +490,6 @@ fn memory_has_a_limit() {
 /// A picture of the author may be anywhere; the page must not go there.
 #[test]
 fn nothing_is_loaded_from_a_diagram() {
-    let _turn = TURN.read().unwrap_or_else(PoisonError::into_inner);
     let (d, rx) = drawer(Path::new(&*PROGRAM));
     let text = "flowchart TD\n  A@{ img: \"https://example.com/a.png\", label: \"L\", h: 60, w: 60 }\n  A --> B\n  \
         click B \"javascript:alert(1)\"\n  click A \"https://example.com/\"";
@@ -617,7 +621,7 @@ fn a_program_that_hangs() {
         "if [ $(wc -l <pids) != 1 ]; then head -c 1 >/dev/null; cat answer; fi; while :; do sleep 0.2; done",
     );
     std::fs::write(fake.folder.join("answer"), good().bytes()).unwrap();
-    let (d, rx) = drawer(&fake.path);
+    let (d, rx) = drawer_with(&fake.path, LONGEST, NEVER_IDLE);
     let start = Instant::now();
     d.draw(1, source("1"));
     assert!(wait(|| fake.started() == 1));
@@ -662,11 +666,10 @@ fn a_program_that_ends() {
 /// The real program ends without work, and is started again.
 #[test]
 fn an_idle_program_ends() {
-    let _turn = TURN.read().unwrap_or_else(PoisonError::into_inner);
     let copy = std::env::temp_dir().join(format!("znotes-idle-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
     let name = copy.file_name().unwrap().to_str().unwrap();
-    let (d, rx) = idle_drawer(&copy, Duration::from_millis(500));
+    let (d, rx) = drawer_with(&copy, PATIENT, Duration::from_millis(500));
     assert_eq!(children(name).len(), 0, "nothing runs before it is needed");
     for i in 1..=2 {
         d.draw(i, source("graph TD; A-->B"));
