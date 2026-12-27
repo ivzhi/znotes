@@ -719,10 +719,11 @@ impl App {
         tab.images += 1;
         let mut js =
             format!("zn.setup({{ folder: {}, web: {}, version: {}, ", tab.folder.is_some(), tab.web_images, tab.images);
-        let acts = figures::Act::ALL.map(|a| (a.name(), a.title()));
+        // The names of the buttons of diagrams have `act_` before them: "save" is taken.
+        let acts = figures::Act::ALL.map(|a| (format!("act_{}", a.name()), a.title()));
         for (name, text) in [("load", &strings::LOAD), ("save", &strings::SAVE_TO_SEE)]
             .into_iter()
-            .chain(acts.iter().map(|a| (a.0, a.1)))
+            .chain(acts.iter().map(|a| (a.0.as_str(), a.1)))
         {
             js += name;
             js += ": ";

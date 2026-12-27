@@ -264,7 +264,8 @@ define_class!(
     /// The web view with menus of its own for diagrams.
     #[unsafe(super(WKWebView))]
     #[thread_kind = MainThreadOnly]
-    #[name = "ZNMarkdownWeb"]
+    // The name says what it is: the focus and the tools of macOS show it.
+    #[name = "ZNMarkdownWKWebView"]
     #[ivars = Retained<Bridge>]
     struct PageView;
 

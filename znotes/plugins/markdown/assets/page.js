@@ -234,8 +234,8 @@
         const button = add('button', '', sign, tools);
         button.type = 'button';
         button.tabIndex = 0;
-        button.title = images[act];
-        button.setAttribute('aria-label', images[act]);
+        button.title = images[`act_${act}`];
+        button.setAttribute('aria-label', button.title);
         button.dataset.act = act;
         button.dataset.holder = number;
       }
