@@ -31,6 +31,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     var fontSizeOverride: Double?
     /// Font size the plugins know about.
     lazy var lastFontSize = effectiveSettings.fontSize
+    /// The same for the margins of the text.
+    lazy var lastTextMargin = settings.textMargin
     var recent = RecentFiles()
     private(set) var windowControllers: [MainWindowController] = []
     private var closed = ClosedItems()
@@ -93,7 +95,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         Theme.apply(settings.theme)
         recent = RecentFiles.load(limit: settings.recentFilesLimit)
         favorites = Favorites.load()
-        _ = lastFontSize
+        _ = (lastFontSize, lastTextMargin)
         openFiles.onChange = { [weak self] in
             guard let self else { return }
             for wc in self.windowControllers { wc.folderTree?.setOpen(self.openFiles.files) }

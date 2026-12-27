@@ -191,10 +191,11 @@ SDK: [Rust](rust-sdk.md), [Swift](swift.md). Манифест: [manifest.md](man
 | Ключ | Функция | Значение |
 |---|---|---|
 | `host.editor_font_size` | `setting_double` | размер шрифта редактора в пунктах, вместе с «Крупнее» и «Мельче» |
+| `host.text_margin` | `setting_double` | настройка «Поля слева и справа» в пунктах, от 0 до 400. В узком окне поля редактора меньше, значение при этом прежнее |
 | `host.language` | `setting_string` | язык интерфейса: `ru`, `en`, `es`, `pt-BR`… Пока znotes работает, он не меняется. См. «Языки» |
 | `host.data_dir` | `setting_string` | папка для файлов плагина `<служебная папка>/plugin-data/<id>/`; её создаёт хост, обновление плагина её не трогает, удаление стирает |
 
-Когда меняется размер шрифта, приходит `ZN_EV_SETTINGS_CHANGED` с ключом `host.editor_font_size`. Чужой тип — `ZN_ERR_INVALID_ARG`, неизвестный ключ с `host.` — `ZN_ERR_NOT_FOUND`.
+Когда меняется размер шрифта или поля, приходит `ZN_EV_SETTINGS_CHANGED` с ключом `host.editor_font_size` или `host.text_margin`. Версии znotes без ключа `host.text_margin` отвечают на него `ZN_ERR_NOT_FOUND`. Чужой тип — `ZN_ERR_INVALID_ARG`, неизвестный ключ с `host.` — `ZN_ERR_NOT_FOUND`.
 
 ## События
 

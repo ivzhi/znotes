@@ -101,7 +101,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         textView.isAutomaticDataDetectionEnabled = false
         textView.isAutomaticTextCompletionEnabled = false
         textView.smartInsertDeleteEnabled = false
-        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.textContainerInset = NSSize(width: 0, height: 6) // the width: `fitMargin`
+        textView.fitMargin()
         textView.drawsBackground = true
         textView.lineIndex = lineIndex
         textView.lineEnding = document.lineEnding
@@ -127,6 +128,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(visibleWidthChanged),
+                                               name: NSView.frameDidChangeNotification, object: scrollView.contentView)
         forgetRestoredScrollWhenUserScrolls()
         textView.onMultiSelectionChange = { [weak self] in
             self?.decorations.selectionChanged()
@@ -167,11 +170,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             return
         }
         pendingSettings = nil
-        let top = initial ? nil : topRow()
+        // Other margins break the lines elsewhere, as another width of the window does: the same row stays through both.
+        let isOtherWidth = !initial && s.wrapLines == settings.wrapLines && s.textMargin != settings.textMargin
+        let kept = isOtherWidth ? topToKeep() : nil, top = initial || isOtherWidth ? nil : topRow()
         let layoutChanged = applyNow(s, initial: initial)
         if layoutChanged {
             textView.topToPutBack = nil
             if let top { scrollRow(at: top.offset, by: top.dy) }
+            if let kept { putBack(kept) }
         }
     }
 
@@ -202,6 +208,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if initial || recolored || rowsMove { applyTypography() }
         let previousMargin = textView.lineEndingMargin
         textView.lineEndingMargin = s.showInvisibles && !s.wrapLines ? invisiblesFlag.labelWidth : 0
+        textView.textMargin = s.textMargin
+        let marginMoved = textView.fitMargin()
         if initial || old.wrapLines != s.wrapLines { applyWrap(s.wrapLines) }
         if !s.wrapLines, previousMargin != textView.lineEndingMargin {
             if !initial, !old.showInvisibles, s.showInvisibles, let manager = textView.textLayoutManager,
@@ -217,6 +225,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if initial || old.showLineNumbers != s.showLineNumbers {
             scrollView.hasVerticalRuler = s.showLineNumbers
             scrollView.rulersVisible = s.showLineNumbers
+            if !s.wrapLines {
+                textView.fitMargin()
+            } else if !initial {
+                fitWrappedWidth()
+            }
         }
         updateLanguage()
         MainActor.assumeIsolated { jsonDiagnostics.configure() }
@@ -224,7 +237,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if !initial { invalidateHighlights() }
         textView.needsDisplay = true
         // New attributes for the whole text, colors too, turn the heights of the rows into estimates again.
-        return recolored || rowsMove || old.wrapLines != s.wrapLines
+        return recolored || rowsMove || marginMoved || old.wrapLines != s.wrapLines
     }
 
     /// The row at the top of the screen and how far it is scrolled above the edge; nil at the start of the text.
@@ -346,6 +359,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             scrollToLineStart()
         }
         relayout()
+    }
+
+    /// macOS 15 leaves the text as narrow as it was next to the line numbers when they go.
+    private func fitWrappedWidth() {
+        scrollView.tile()
+        let width = textView.visibleWidth
+        if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
     }
 
     /// The first characters of the lines, right of the line numbers. AppKit does not always put the text view at x = 0:
@@ -532,6 +552,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         updateBracketHighlight()
         ruler.needsDisplay = true
         onSelectionChange?()
+    }
+
+    /// Without wrapping the text view keeps its width in a narrower window, but wide margins shrink. The rows stay.
+    @objc private func visibleWidthChanged() {
+        if textView.isHorizontallyResizable { textView.fitMargin() }
     }
 
     @objc private func boundsChanged() {

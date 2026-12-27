@@ -151,6 +151,8 @@ final class FakeUI: PluginHostUI {
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue? { settings[pluginID]?[key] }
     var fontSize = 13.0
     func pluginEditorFontSize() -> Double { fontSize }
+    var textMargin = 9.0
+    func pluginTextMargin() -> Double { textMargin }
     var crashDisabled: [String] = []
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) { crashDisabled.append(id) }
 }

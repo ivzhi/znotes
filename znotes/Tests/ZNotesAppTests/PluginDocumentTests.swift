@@ -17,6 +17,7 @@ final class PluginTestUI: PluginHostUI {
     func pluginWasDisabled(id: String, name: String, reason: String) {}
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue? { nil }
     func pluginEditorFontSize() -> Double { 13 }
+    func pluginTextMargin() -> Double { 9 }
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {}
 }
 
