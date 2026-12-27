@@ -100,6 +100,14 @@ final class FakeDoc: PluginDocument {
 
     func pluginSelection() -> PluginSelection { selection }
     func pluginSetSelection(_ ranges: [NSRange]) { selection = PluginSelection(kind: ranges.count > 1 ? .multi : .linear, ranges: ranges) }
+    var tableCursor: PluginTableCursor?
+    var tableCursorsSet: [[Int]] = []
+    func pluginTableCursor() -> PluginTableCursor? { tableCursor }
+    func pluginSetTableCursor(row: Int, column: Int, plugin: String) -> Bool {
+        if let tableCursor, tableCursor.table.layer.plugin != plugin { return false }
+        tableCursorsSet.append([row, column])
+        return true
+    }
     func pluginVisibleRange() -> NSRange? { NSRange(location: 0, length: storage.length) }
     var scrolls: [(offset: Int, center: Bool)] = []
     func pluginScroll(to offset: Int, center: Bool) { scrolls.append((offset, center)) }

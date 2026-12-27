@@ -226,6 +226,15 @@ typedef enum ZnTableAction {
     ZN_TABLE_DELETE_ROW = 2  /* the row with the cursor; never the header */
 } ZnTableAction;
 
+/* The cell of a TABLE that has the cursor on the screen (table_cursor_get). */
+typedef struct ZnTableCursor {
+    uint32_t struct_size;
+    uint32_t row, column;    /* from 0; row 0 is the header */
+    uint32_t rows, columns;  /* of the grid on the screen, the header included */
+    uint32_t reserved;
+    uint64_t deco_id;
+} ZnTableCursor;
+
 /* Theme colour tokens (0 = none). The host maps them to light/dark colours. */
 typedef enum ZnColorToken {
     ZN_COLOR_NONE = 0, ZN_COLOR_TEXT = 1, ZN_COLOR_SECONDARY = 2, ZN_COLOR_ACCENT = 3, ZN_COLOR_LINK = 4,
@@ -363,6 +372,15 @@ typedef struct ZnHostApiV1 {
     ZnStatus (*run_host_command)(ZnPlugin self, ZnDoc doc, uint64_t base_rev, ZnStr id, const ZnRange *target);
 
     /* The end of the final revision of v1. Functions are added below: before a call check that struct_size covers it. */
+
+    /* Capability "decorations.widget.table.cursor". The missing cells of a row are all at one place of the text, so the
+     * selection does not tell them apart; these two do.
+     * get: the cell with the cursor. ZN_ERR_NOT_FOUND: the cursor is not in a grid of this plugin (outside of a table, the
+     * source is shown, several selections, or the layer for the new text has not come yet).
+     * set: which of the cells at the cursor has it. Call it right after set_selection; the grid may come later. It counts
+     * until the cursor moves. See api.md, "Decorations". */
+    ZnStatus (*table_cursor_get)(ZnPlugin self, ZnDoc doc, ZnTableCursor *out);
+    ZnStatus (*table_cursor_set)(ZnPlugin self, ZnDoc doc, uint32_t row, uint32_t column);
 } ZnHostApiV1;
 
 /* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */
