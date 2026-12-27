@@ -2157,7 +2157,8 @@ impl<'a> Page<'a> {
 mod tests {
     use super::Style::*;
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::sync::{mpsc::channel, Arc, Mutex};
+    use std::time::Duration;
     use Button::{CodeBlock, Heading, Image, Link, Quote, Rule};
 
     const BOLD: Button = Button::Style(Bold);
@@ -2977,12 +2978,31 @@ mod tests {
         out
     }
 
-    /// What all the buttons do with a text, one after another. The time is with a reserve: it is a debug build.
+    /// How long this thread has been on a processor. Unlike the time on the clock, it does not grow while the thread
+    /// waits for its turn behind other tests.
+    fn thread_time() -> Duration {
+        #[repr(C)]
+        struct TimeSpec {
+            seconds: i64,
+            nanos: i64,
+        }
+        extern "C" {
+            fn clock_gettime(clock: u32, time: *mut TimeSpec) -> i32;
+        }
+        const THREAD_CPUTIME_ID: u32 = 16;
+        let mut t = TimeSpec { seconds: 0, nanos: 0 };
+        // SAFETY: `TimeSpec` is `timespec` of 64-bit macOS, and the call only writes there.
+        assert_eq!(unsafe { clock_gettime(THREAD_CPUTIME_ID, &mut t) }, 0);
+        Duration::new(t.seconds as u64, t.nanos as u32)
+    }
+
+    /// What all the buttons do with a text, one after another. The time is with a reserve: it is a debug build, and
+    /// Intel runners of CI need up to three times more than Apple Silicon.
     #[test]
     fn the_limit_of_work() {
         const LONGEST: Duration = Duration::from_secs(4);
-        // `true`: something was refused.
-        let refuses = |name: &str, text: &str, middle: usize| {
+        // `Ok(true)`: something was refused. `Err`: something took too long.
+        fn refuses(name: &str, text: &str, middle: usize) -> Result<bool, String> {
             let end = text.len() as u32;
             let mut refused = false;
             for (start, len) in [(0, 0), (middle as u32, 0), (end, 0), (0, end)] {
@@ -2990,32 +3010,48 @@ mod tests {
                 let steps = page.left.get();
                 let mut act = |what: &str, f: &dyn Fn()| {
                     page.left.set(steps);
-                    let now = Instant::now();
+                    let before = thread_time();
                     f();
-                    let took = now.elapsed();
-                    assert!(took < LONGEST, "{name}, {start} {len}, {what}: {took:?}");
+                    let took = thread_time() - before;
                     refused |= page.is_over();
+                    if took < LONGEST {
+                        Ok(())
+                    } else {
+                        Err(format!("{name}, {start} {len}, {what}: {took:?}"))
+                    }
                 };
                 act("the state", &|| {
                     let _ = ALL.map(|b| page.state(b));
-                });
+                })?;
                 for b in ALL {
                     act(&format!("{b:?}"), &|| match page.form(b) {
                         Ok(Some(f)) => drop(page.insert(b, &f.text, "z")),
                         Ok(None) => drop(page.press(b)),
                         Err(TooHard) => {}
-                    });
+                    })?;
                 }
             }
-            refused
-        };
-        let refused: Vec<&str> = std::thread::scope(|s| {
-            let texts = hard_texts()
-                .into_iter()
-                .map(|(name, text, middle)| (name, s.spawn(move || refuses(name, &text, middle))));
-            let texts: Vec<_> = texts.collect();
-            texts.into_iter().filter_map(|(name, t)| t.join().unwrap().then_some(name)).collect()
-        });
+            Ok(refused)
+        }
+        let texts = hard_texts();
+        let count = texts.len();
+        let texts = Arc::new(Mutex::new(texts.into_iter()));
+        let (tx, rx) = channel();
+        // Not a thread for every text: the other tests need the processors too. And not scoped threads: without the
+        // limit a text may take many minutes, and the test fails at the first answer that is too late.
+        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+            let (texts, tx) = (texts.clone(), tx.clone());
+            std::thread::spawn(move || loop {
+                let Some((name, text, middle)) = texts.lock().unwrap().next() else { break };
+                if tx.send((name, refuses(name, &text, middle))).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        let answers: Vec<_> = rx.iter().map(|(name, refused)| (name, refused.unwrap())).collect();
+        assert_eq!(answers.len(), count, "a thread panicked");
+        let refused: Vec<&str> = answers.into_iter().filter_map(|(name, refused)| refused.then_some(name)).collect();
         let want = ["nested images", "nested *", "many lines inside", "many nodes in a line", "a long word"];
         assert!(want.iter().all(|n| refused.contains(n)), "{refused:?}");
         let simple = [

@@ -189,6 +189,17 @@ pub struct ZnTable {
 pub const ZN_TABLE_ADD_ROW: ZnTableAction = 1;
 pub const ZN_TABLE_DELETE_ROW: ZnTableAction = 2;
 pub type ZnTableAction = ::core::ffi::c_uint;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct ZnTableCursor {
+    pub struct_size: u32,
+    pub row: u32,
+    pub column: u32,
+    pub rows: u32,
+    pub columns: u32,
+    pub reserved: u32,
+    pub deco_id: u64,
+}
 pub const ZN_COLOR_NONE: ZnColorToken = 0;
 pub const ZN_COLOR_TEXT: ZnColorToken = 1;
 pub const ZN_COLOR_SECONDARY: ZnColorToken = 2;
@@ -406,6 +417,21 @@ pub struct ZnHostApiV1 {
             base_rev: u64,
             id: ZnStr,
             target: *const ZnRange,
+        ) -> ZnStatus,
+    >,
+    pub table_cursor_get: ::core::option::Option<
+        unsafe extern "C" fn(
+            self_: ZnPlugin,
+            doc: ZnDoc,
+            out: *mut ZnTableCursor,
+        ) -> ZnStatus,
+    >,
+    pub table_cursor_set: ::core::option::Option<
+        unsafe extern "C" fn(
+            self_: ZnPlugin,
+            doc: ZnDoc,
+            row: u32,
+            column: u32,
         ) -> ZnStatus,
     >,
 }
