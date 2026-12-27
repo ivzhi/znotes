@@ -112,6 +112,16 @@ fn answers() {
     assert_eq!((draw(&engine, two).shown, draw(&engine, two).kind), ((1, 3), "flowchart-v2".into()));
     assert_eq!(draw(&engine, "graph TD; A-->B").shown, (1, 1));
     assert_eq!(fault("sequenceDiagram\n  foo bar\ngraph TD; A-->B"), Err((Fault::Text, 2)));
+    // A word that starts diagrams does not hide an error in its line or above it.
+    for line in
+        ["graph", "graph TD", "pie", "pie x", "timeline of events", "mindmap", "graph\n  B->>A: y", "pie\n  B->>A: y"]
+    {
+        let answer = fault(&format!("sequenceDiagram\n  A->>B: x\n  {line}\n"));
+        assert!(matches!(answer, Err((Fault::Text, 3..))), "{line:?}: {answer:?}");
+    }
+    assert!(fault("sequenceDiagram\n  A->>B: x\n  foo bar\n  graph\n").is_err());
+    assert!(fault("graph TD; A-->B\nsequenceDiagram\n  foo bar").is_err());
+    assert!(fault(&format!("sequenceDiagram\n  foo bar\n{}", "graph\n".repeat(8_000))).is_err());
 
     // Colors: of the app, unless the author has their own.
     for (text, light, dark) in [

@@ -59,15 +59,32 @@
     return { svg, width, height, kind: diagramType, title: String(title), warnings, backing: theirs ? (theirs.dark ? 2 : 1) : 0 };
   }
 
-  /** Several diagrams in one block: the engine takes one. The first is drawn if it is right on its own. */
+  /** More words that may start a diagram are not looked at: each costs a parse. */
+  const MOST_STARTS = 50;
+
+  /** Is it a whole diagram? One line is not, unless `;` divides it: some kinds take any words after their name. */
+  async function whole(text) {
+    if (!/[\n;]\s*[^\s;]/.test(text.trim())) return false;
+    return mermaid.parse(text).then(() => true, () => false);
+  }
+
+  /**
+   * Several diagrams in one block: the engine takes one. The first is drawn if all of them are right. Otherwise a word such
+   * as `graph` below a mistake, or in it, would hide the mistake.
+   */
   async function draw(text, dark, font) {
     try {
       return { ...await one(text, dark, font), total: 1 };
     } catch (e) {
-      const starts = [...text.matchAll(STARTS)].map((m) => m.index);
-      if (e?.code !== 'SYNTAX' || starts.length < 2) throw e;
+      const starts = [...text.matchAll(STARTS)].map((m) => m.index).slice(1);
+      if (e?.code !== 'SYNTAX' || starts.length > MOST_STARTS) throw e;
+      let end = text.length, total = 1;
+      for (const start of starts.reverse()) {
+        if (await whole(text.slice(start, end))) { end = start; total++; }
+      }
+      if (total === 1) throw e;
       try {
-        return { ...await one(text.slice(0, starts[1]), dark, font), total: starts.length };
+        return { ...await one(text.slice(0, end), dark, font), total };
       } catch { throw e; }
     }
   }

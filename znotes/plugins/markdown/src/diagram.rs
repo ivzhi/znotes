@@ -46,8 +46,9 @@ struct Known {
 }
 
 impl Known {
-    fn size(&self) -> usize {
-        OVERHEAD + self.answer.as_ref().map_or(0, |f| f.1.svg.len())
+    /// With the text of its block, which may be long when the answer is only an error.
+    fn size(&self, source: &Source) -> usize {
+        OVERHEAD + source.text.len() + self.answer.as_ref().map_or(0, |f| f.1.svg.len())
     }
 }
 
@@ -109,7 +110,7 @@ impl Diagrams {
     }
 
     fn make_room(&mut self) {
-        let mut size: usize = self.known.values().map(Known::size).sum();
+        let mut size: usize = self.known.iter().map(|(s, k)| k.size(s)).sum();
         if size <= KEPT {
             return;
         }
@@ -121,7 +122,7 @@ impl Diagrams {
             if size <= KEPT / 2 {
                 break;
             }
-            size -= self.known.remove(&source).map_or(0, |k| k.size());
+            size -= self.known.remove(&source).map_or(0, |k| k.size(&source));
         }
     }
 
@@ -318,9 +319,21 @@ mod tests {
             // The first is used all the time.
             assert!(d.ask(place(2, 0, i), source("0")).unwrap().is_ok());
         }
-        let size: usize = d.known.values().map(Known::size).sum();
+        let size: usize = d.known.iter().map(|(s, k)| k.size(s)).sum();
         assert!(size <= KEPT && d.svg(numbers[0]).is_some() && d.svg(numbers[4]).is_some());
         assert!(d.svg(numbers[1]).is_none());
+    }
+
+    #[test]
+    fn texts_with_errors_make_room_too() {
+        let (mut d, _rx) = diagrams();
+        let long = "a".repeat(LARGEST_TEXT - 10);
+        for i in 0..KEPT / LARGEST_TEXT * 2 {
+            assert!(d.ask(place(1, 1, i as u32), source(&format!("{i}{long}"))).is_none());
+            let job = *d.asked.keys().next().unwrap();
+            let _ = d.drawn(job, Err(Trouble::TooLong));
+            assert!(d.known.keys().map(|s| s.text.len()).sum::<usize>() <= KEPT);
+        }
     }
 
     #[test]
