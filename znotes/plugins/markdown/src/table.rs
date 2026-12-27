@@ -5,9 +5,9 @@
 //! the cells are found here.
 
 use crate::edits::Change;
-use crate::parse::{options, SourceMap};
+use crate::parse::{parse, SourceMap};
 use comrak::nodes::{AstNode, NodeValue, TableAlignment};
-use comrak::{parse_document, Arena};
+use comrak::Arena;
 use core::ops::Range;
 use znotes_plugin::{utf16_len, Edit, Range16, TextIndex};
 
@@ -101,7 +101,7 @@ pub fn at<'a>(text: &'a str, selection: &[Range16]) -> Option<(Table<'a>, (usize
 /// many cells are left out.
 pub fn tables(text: &str) -> Vec<Table<'_>> {
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &options());
+    let root = parse(&arena, text);
     let map = SourceMap::new(text);
     root.children().filter_map(|n| Table::new(text, &map, n)).collect()
 }
@@ -124,7 +124,7 @@ pub fn insert(text: &str, selection: &[Range16], columns: usize, rows: usize) ->
     }
 
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &options());
+    let root = parse(&arena, text);
     let mut tops = Vec::new();
     for n in root.descendants().skip(1) {
         let data = n.data.borrow();
@@ -699,7 +699,7 @@ mod tests {
     /// The table that starts in this line, as the parser sees it.
     fn parsed(text: &str, line: usize) -> Option<Grid> {
         let arena = Arena::new();
-        let root = parse_document(&arena, text, &options());
+        let root = parse(&arena, text);
         let node = root.children().find(|n| {
             let data = n.data.borrow();
             matches!(data.value, NodeValue::Table(_)) && data.sourcepos.start.line == line
@@ -1270,7 +1270,7 @@ mod tests {
             let text: String = (0..random(24) + 3).map(|_| PIECES[random(PIECES.len())]).collect();
             let map = SourceMap::new(&text);
             let arena = Arena::new();
-            for node in parse_document(&arena, &text, &options()).children() {
+            for node in parse(&arena, &text).children() {
                 let Some(table) = Table::new(&text, &map, node) else { continue };
                 let NodeValue::Table(parsed) = &node.data.borrow().value else { panic!("{text:?}") };
                 let written = table.rows.iter().flatten().filter(|c| c.missing.is_none()).count();
