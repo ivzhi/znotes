@@ -166,8 +166,8 @@ final class EditorTests: XCTestCase {
             tv.keyDown(with: try XCTUnwrap(Self.arrow(code, [.option, .shift])))
         }
         XCTAssertEqual(tv.block, BlockSelection(anchorLine: 0, anchorColumn: 1, headLine: 2, headColumn: 3))
-        type("_")
-        XCTAssertEqual(text, "a_d\na_d\na_d")
+        type("-")
+        XCTAssertEqual(text, "a-d\na-d\na-d")
     }
 
     func testEscapeAndArrowsEndBlock() {

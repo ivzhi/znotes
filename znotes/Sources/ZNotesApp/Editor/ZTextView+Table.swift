@@ -37,11 +37,14 @@ extension ZTextView {
     /// Puts `s` in place of `range` of the document, a part of `known` or else of the cell with the cursor, by the rules of
     /// `TableGrid.change`.
     /// Without a name it is typing: letters one after another are one step of Undo. `selects`: the new text is selected.
+    /// `selectsInside`: `length` characters of it that are followed by `after` more, also after ⇧⌘Z (needs a name).
     @discardableResult
-    func changeCell(_ range: NSRange, to s: String, actionName: String? = nil, selects: Bool = false, in known: TableCell? = nil) -> Bool {
+    func changeCell(_ range: NSRange, to s: String, actionName: String? = nil, selects: Bool = false,
+                    selectsInside inside: (after: Int, length: Int)? = nil, in known: TableCell? = nil) -> Bool {
         guard isEditable, let cell = known ?? tableCell else { return false }
         guard let change = cell.grid.change(cell.index, shown: cell.shown, replacing: range, with: s, in: text, at: cell.range.location) else { return false }
         let isDeletion = s.isEmpty, old = selectedRange(), edit = change.edits[0]
+        let inner = inside.map { NSRange(location: change.caret - $0.after - $0.length, length: $0.length) }
         decorations?.expect(change, in: cell.table)
         defer { decorations?.expect(nil, in: cell.table) }
         if actionName == nil, change.edits.count == 1 {
@@ -49,14 +52,14 @@ extension ZTextView {
                 && text.rangeOfComposedCharacterSequence(at: edit.range.location) == edit.range
             if isOneCharacter { typeBackspace() } else { typePlain(edit.replacement, at: edit.range == old ? NSRange(location: NSNotFound, length: 0) : edit.range) }
         } else {
-            apply(change.edits, selection: [NSRange(location: change.caret, length: 0)],
+            apply(change.edits, selection: [inner ?? NSRange(location: change.caret, length: 0)],
                   actionName: actionName ?? (isDeletion ? L("Удаление", "Delete") : L("Ввод", "Typing")))
         }
         let end = min(change.caret, text.length)
         // A bar at the start of the line goes before the cell.
         let isMoved = change.grid.cells[change.cell].place.location != cell.grid.cells[cell.index].place.location
         let length = selects ? max(0, end - range.location - (isMoved ? 2 : 0)) : 0
-        let caret = NSRange(location: end - length, length: length)
+        let caret = inner ?? NSRange(location: end - length, length: length)
         if selectedRange() != caret { setSelectedRange(caret) }
         decorations?.flush()
         return true

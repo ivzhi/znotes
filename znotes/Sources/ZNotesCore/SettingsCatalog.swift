@@ -46,7 +46,7 @@ public enum SettingsCatalog {
         + entries(.editor, ["wrapLines", "showLineNumbers", "showInvisibles", "highlightCurrentLine", "highlightBrackets",
                             "syntaxHighlighting", "indentWithSpaces", "tabWidth"])
         + entries(.editor, ["defaultEncoding", "defaultLineEnding"], .newFiles)
-        + entries(.editor, ["continueLists", "validateJSON", "autoComplete", "closeHTMLTags"])
+        + entries(.editor, ["continueLists", "validateJSON", "autoComplete", "closeHTMLTags", "surroundSelection"])
         + entries(.editor, ["searchSpecialCharacters"], .newWindows)
         + entries(.tree, ["showHiddenFiles", "treePageSize", "treeSort", "treeColumns", "treeDateFormat"])
         + entries(.terminal, ["terminal.shell", "terminal.shellArgs", "terminal.env", "terminal.scrollbackLines"], .newTabs)
