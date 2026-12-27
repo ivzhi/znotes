@@ -22,7 +22,13 @@ extension EditorController {
         // The next width before the text was laid out for the last one: the rows are still the ones before both.
         guard textView.topToPutBack == nil else { return }
         // Not in the middle of an edit: the rows are the ones before it, and TextKit must not lay anything out.
-        guard textView.textStorage?.editedMask.isEmpty ?? true, let row = topRow() else { return }
+        guard textView.textStorage?.editedMask.isEmpty ?? true, let top = topToKeep() else { return }
+        textView.topToPutBack = top
+    }
+
+    /// The row at the top of the screen; nil at the start of the text.
+    func topToKeep() -> TopRow? {
+        guard let row = topRow() else { return nil }
         // The user has not scrolled since the last change while the character is still in the top row.
         let shown = textView.rows(in: scrollView.contentView.bounds).first?.range ?? NSRange()
         var top = TopRow(offset: row.offset, dy: row.dy, isRestored: isAtRestoredScroll)
@@ -31,7 +37,7 @@ extension EditorController {
             // AppKit scrolls to whole pixels: taken anew each time, the difference would add up to a row.
             if abs(kept.dy - row.dy) <= 1 { top.dy = kept.dy }
         }
-        textView.topToPutBack = top
+        return top
     }
 
     /// An edit gave the line numbers one digit more or less, and with it the text another width. The ruler gets it when
@@ -70,6 +76,10 @@ extension EditorController {
     func putTopBack() {
         guard let top = textView.topToPutBack else { return }
         textView.topToPutBack = nil
+        putBack(top)
+    }
+
+    func putBack(_ top: TopRow) {
         guard top.offset <= textView.text.length else { return }
         scrollRow(at: top.offset, by: top.dy)
         keep(top)

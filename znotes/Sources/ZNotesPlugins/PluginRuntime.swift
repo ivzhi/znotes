@@ -89,6 +89,8 @@ public protocol PluginHostUI: AnyObject {
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue?
     /// Font size of the text in points, zoom included (`host.editor_font_size`).
     func pluginEditorFontSize() -> Double
+    /// The setting for the margins of the text in points (`host.text_margin`).
+    func pluginTextMargin() -> Double
     /// The previous run crashed in this plugin (`hostTwice`: the last two runs crashed in the host inside its calls);
     /// it was disabled before loading. Offer "Enable Again".
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool)

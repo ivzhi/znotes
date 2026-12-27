@@ -198,6 +198,25 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual([t.recentFilesLimit, Int(t.fontSize), t.tabWidth], [100, 6, 4])
     }
 
+    func testTextMargin() throws {
+        XCTAssertEqual(AppSettings().textMargin, 9)
+        for (value, margin) in ["-1": 0, "401": 400, "0": 0, "60": 60, "\"x\"": 9, "null": 9] {
+            let json = #"{"settingsVersion":1,"colors":{},"tabWidth":2,"textMargin":\#(value)}"#
+            try put(json)
+            let s = start().settings
+            XCTAssertEqual([s.textMargin, s.tabWidth], [margin, 2], value)
+            XCTAssertEqual(try text(), json)
+        }
+    }
+
+    /// Wide margins leave 160 points for the text, but a small one never changes.
+    func testTextMarginInANarrowWindow() {
+        for (margin, width, expected) in [(400, 1_000.0, 400.0), (400, 959, 399), (400, 500, 170), (400, 178, 9), (400, 0, 9),
+                                          (60, 280, 60), (60, 279, 59), (9, 100, 9), (3, 0, 3), (0, 500, 1), (0, 0, 1)] {
+            XCTAssertEqual(AppSettings.effectiveTextMargin(margin, width: width), expected, "\(margin) in \(width)")
+        }
+    }
+
     func testSmallerLimitShortensTheRecentFiles() {
         var recent = RecentFiles(paths: ["/a", "/b", "/c"], limit: 3)
         recent.limit = 2

@@ -367,9 +367,11 @@
       color();
       report('self');
     },
-    font(size) {
+    /** Size of the font and the margins, as in the editor. */
+    sizes(font, margin) {
       look();
-      document.documentElement.style.setProperty('--size', size + 'px');
+      document.documentElement.style.setProperty('--size', font + 'px');
+      document.documentElement.style.setProperty('--margin', margin + 'px');
       go(kept);
     },
   };

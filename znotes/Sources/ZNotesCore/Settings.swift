@@ -67,6 +67,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var treeDateFormat = TreeDateFormat.systemSetting
     public var wrapLines = true
     public var showLineNumbers = true
+    /// Points between the text and the edges, left (from the line numbers, if any) and right. See `effectiveTextMargin`.
+    public var textMargin = AppSettings.defaultTextMargin
+    public static let textMargins = 0...400
+    public static let defaultTextMargin = 9
     public var highlightCurrentLine = true
     public var highlightBrackets = true
     public var syntaxHighlighting = true
@@ -119,12 +123,25 @@ public struct AppSettings: Codable, Equatable, Sendable {
         treeDateFormat = (try? c.decodeIfPresent(String.self, forKey: .treeDateFormat)) ?? d.treeDateFormat
         wrapLines = (try? c.decodeIfPresent(Bool.self, forKey: .wrapLines)) ?? d.wrapLines
         showLineNumbers = (try? c.decodeIfPresent(Bool.self, forKey: .showLineNumbers)) ?? d.showLineNumbers
+        textMargin = (try? c.decodeIfPresent(Int.self, forKey: .textMargin)) ?? d.textMargin
+        textMargin = min(Self.textMargins.upperBound, max(Self.textMargins.lowerBound, textMargin))
         highlightCurrentLine = (try? c.decodeIfPresent(Bool.self, forKey: .highlightCurrentLine)) ?? d.highlightCurrentLine
         highlightBrackets = (try? c.decodeIfPresent(Bool.self, forKey: .highlightBrackets)) ?? d.highlightBrackets
         syntaxHighlighting = (try? c.decodeIfPresent(Bool.self, forKey: .syntaxHighlighting)) ?? d.syntaxHighlighting
         colors = (try? c.decodeIfPresent(ColorSettings.self, forKey: .colors)) ?? d.colors
         terminal = (try? c.decodeIfPresent(TerminalSettings.self, forKey: .terminal)) ?? d.terminal
         plugins = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .plugins)) ?? nil
+    }
+
+    /// The text gets at least so many points between wide margins.
+    public static let narrowestText = 160.0
+
+    /// The margin on both sides of a text area `width` points wide. A narrow area shrinks a wide margin so that the text
+    /// keeps `narrowestText`, but never below the default one. Without margins there is still one point: the caret is two
+    /// points wide and stands on both sides of its place, so the edge would cut a half of it off.
+    public static func effectiveTextMargin(_ margin: Int, width: Double) -> Double {
+        let room = ((width - narrowestText) / 2).rounded(.down)
+        return max(1, min(Double(margin), max(Double(min(margin, defaultTextMargin)), room)))
     }
 
     public var treeDates: TreeDateFormat { TreeDateFormat(setting: treeDateFormat) ?? .system }

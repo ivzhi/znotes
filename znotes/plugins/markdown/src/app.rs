@@ -87,6 +87,8 @@ pub struct App {
     /// Both sides of the split scroll together.
     synced: bool,
     font: f64,
+    /// Margins of the text, left and right.
+    margin: f64,
     /// Tabs the user has already seen, with or without the plugin.
     pub seen: HashSet<u64>,
     pub tabs: HashMap<u64, Tab>,
@@ -137,6 +139,7 @@ impl App {
             render_left: host.setting_bool("render_left").unwrap_or(false),
             synced: host.setting_bool("sync_scroll").unwrap_or(true),
             font: font_size(host),
+            margin: text_margin(host),
             seen: HashSet::new(),
             tabs: HashMap::new(),
             worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
@@ -234,11 +237,17 @@ impl App {
                         }
                     }
                 }
-                if key.is_empty() || key == "host.editor_font_size" {
+                if key.is_empty() || key == "host.editor_font_size" || key == "host.text_margin" {
                     self.font = font_size(self.host);
-                    let js = self.font_call();
+                    self.margin = text_margin(self.host);
+                    let js = self.size_call();
                     for v in self.tabs.values().filter(|t| t.loaded).filter_map(|t| t.view.as_ref()) {
                         v.call(NO_ANSWER, &js);
+                    }
+                }
+                if key == "host.text_margin" {
+                    for key in self.tabs.keys().copied().collect::<Vec<_>>() {
+                        self.fit_images(key);
                     }
                 }
             }
@@ -656,8 +665,8 @@ impl App {
 
     // ---- The page ------------------------------------------------------------------------------------------
 
-    fn font_call(&self) -> String {
-        format!("zn.font({})", self.font)
+    fn size_call(&self) -> String {
+        format!("zn.sizes({}, {})", self.font, self.margin)
     }
 
     fn emit(&self, key: u64, generation: u64) -> view::Emit {
@@ -1064,14 +1073,14 @@ impl App {
             }
             msg => msg,
         };
-        let font = self.font_call();
+        let sizes = self.size_call();
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.generation == generation) else { return };
         match msg {
             Msg::Loaded => {
                 tab.loaded = true;
                 tab.waiting = None;
                 if let Some(v) = &tab.view {
-                    v.call(NO_ANSWER, &font);
+                    v.call(NO_ANSWER, &sizes);
                 }
                 self.set_up_page(key, true);
                 self.pass_note(key);
@@ -1139,6 +1148,10 @@ pub fn folder_of(doc: Doc) -> Option<PathBuf> {
 /// After a crash or a hang only the button starts the page again: the text that caused it is still there.
 fn may_retry(fail: Option<Fail>) -> bool {
     matches!(fail, None | Some(Fail::Parser))
+}
+
+fn text_margin(host: Host) -> f64 {
+    host.setting_double("host.text_margin").ok().filter(|m| (0.0..=400.0).contains(m)).unwrap_or(0.0)
 }
 
 fn font_size(host: Host) -> f64 {

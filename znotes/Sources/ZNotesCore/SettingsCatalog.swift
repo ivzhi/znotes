@@ -43,8 +43,8 @@ public enum SettingsCatalog {
         + entries(.colors, ["light", "dark"].flatMap { theme in
             ["editorBackground", "editorText", "terminalBackground", "terminalText", "terminalAnsi"].map { "colors.\(theme).\($0)" }
         })
-        + entries(.editor, ["wrapLines", "showLineNumbers", "showInvisibles", "highlightCurrentLine", "highlightBrackets",
-                            "syntaxHighlighting", "indentWithSpaces", "tabWidth"])
+        + entries(.editor, ["wrapLines", "showLineNumbers", "textMargin", "showInvisibles", "highlightCurrentLine",
+                            "highlightBrackets", "syntaxHighlighting", "indentWithSpaces", "tabWidth"])
         + entries(.editor, ["defaultEncoding", "defaultLineEnding"], .newFiles)
         + entries(.editor, ["continueLists", "validateJSON", "autoComplete", "closeHTMLTags"])
         + entries(.editor, ["searchSpecialCharacters"], .newWindows)

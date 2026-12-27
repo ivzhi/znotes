@@ -279,7 +279,7 @@ private extension AppSettings {
         (s.terminal.fontName, s.terminal.fontSize) = ("Monaco", 14)
         (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns, s.treeDateFormat) = (true, 50, .size, [.created], "YYYY-MM-DD")
         (s.wrapLines, s.showLineNumbers, s.showInvisibles, s.highlightCurrentLine) = (false, false, true, false)
-        (s.highlightBrackets, s.syntaxHighlighting, s.indentWithSpaces, s.tabWidth) = (false, false, false, 2)
+        (s.highlightBrackets, s.syntaxHighlighting, s.indentWithSpaces, s.tabWidth, s.textMargin) = (false, false, false, 2, 60)
         (s.defaultEncoding, s.defaultLineEnding, s.searchSpecialCharacters) = (.cp866, .crlf, true)
         (s.continueLists, s.validateJSON, s.autoComplete, s.closeHTMLTags) = (false, false, false, false)
         (s.terminal.shell, s.terminal.shellArgs, s.terminal.env) = ("/bin/sh", ["-u"], ["A": "1"])

@@ -4,10 +4,12 @@ import ZNotesCore
 extension SettingsSection {
     static var editor: SettingsSection {
         SettingsSection(id: .editor, title: L("Редактор", "Editor", note: "section of the settings window")) { app in
-            let widths = AppSettings.tabWidths
+            let widths = AppSettings.tabWidths, margins = AppSettings.textMargins
             return SettingsPane(rows: [
                 CheckboxRow(app, "wrapLines", L("Перенос строк", "Wrap Lines")),
                 CheckboxRow(app, "showLineNumbers", L("Номера строк", "Line Numbers")),
+                NumberRow(app, "textMargin", L("Поля слева и справа", "Left and Right Margins"),
+                          range: Double(margins.lowerBound)...Double(margins.upperBound), isWhole: true),
                 CheckboxRow(app, "showInvisibles", L("Непечатные символы", "Show Invisibles")),
                 CheckboxRow(app, "highlightCurrentLine", L("Подсветка текущей строки", "Highlight Current Line")),
                 CheckboxRow(app, "highlightBrackets", L("Подсветка парных скобок", "Highlight Matching Brackets")),
