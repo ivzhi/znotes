@@ -70,7 +70,9 @@ fn parse_by_rules<'a>(arena: &'a Arena<'a>, text: &str, first: Node<'a>, o: &mut
     let absent = |c: &char| {
         let mut found = text.contains(*c);
         // An entity may have made it.
-        each_string(first, |s| found |= s.contains(*c));
+        if text.contains("&#") {
+            each_string(first, |s| found |= s.contains(*c));
+        }
         !found
     };
     let (highlight, tilde) = (highlight.find(absent)?.to_string(), tilde.find(absent)?.to_string());
@@ -129,18 +131,14 @@ fn has_new(root: Node) -> bool {
 
 /// Everything in the document that comes from its text.
 fn each_string(root: Node, mut change: impl FnMut(&mut Cow<'static, str>)) {
-    let mut with = |s: &mut String| {
-        let mut text = Cow::Owned(std::mem::take(s));
-        change(&mut text);
-        *s = text.into_owned();
-    };
     for n in root.descendants() {
+        let mut with = |s: &mut String| {
+            let mut text = Cow::Owned(std::mem::take(s));
+            change(&mut text);
+            *s = text.into_owned();
+        };
         match &mut n.data.borrow_mut().value {
-            NodeValue::Text(t) => {
-                let mut text = std::mem::take(t).into_owned();
-                with(&mut text);
-                *t = text.into();
-            }
+            NodeValue::Text(t) => change(t),
             NodeValue::Code(c) => with(&mut c.literal),
             NodeValue::HtmlInline(h) | NodeValue::Raw(h) | NodeValue::FrontMatter(h) => with(h),
             NodeValue::HtmlBlock(h) => with(&mut h.literal),
@@ -151,7 +149,7 @@ fn each_string(root: Node, mut change: impl FnMut(&mut Cow<'static, str>)) {
             NodeValue::Link(l) | NodeValue::Image(l) => {
                 with(&mut l.url);
                 with(&mut l.title);
-                l.reference.iter_mut().for_each(&mut with);
+                l.reference.iter_mut().for_each(with);
             }
             _ => {}
         }
