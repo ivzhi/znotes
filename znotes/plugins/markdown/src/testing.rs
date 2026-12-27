@@ -35,6 +35,21 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         }
         return Ok(());
     }
+    // The window of a large diagram, and where files of pictures go.
+    match name {
+        "test-large" => return write(arg, &large(app)),
+        "test-large-key" => {
+            if let Some(view) = &app.figures.large {
+                view.key(arg);
+            }
+            return Ok(());
+        }
+        "test-save-to" => {
+            app.figures.save_to = Some(arg.into());
+            return Ok(());
+        }
+        _ => {}
+    }
     if name == "test-slow" {
         app.worker.set_slow(arg.parse().unwrap_or(0));
         return Ok(());
@@ -79,6 +94,13 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         _ => return Err(Error::NOT_FOUND),
     }
     Ok(())
+}
+
+fn large(app: &App) -> String {
+    let Some(view) = &app.figures.large else { return "{\"open\":false}".into() };
+    let mut out = String::from("{\"title\":");
+    quote(&view.title(), &mut out);
+    out + "," + &view.state() + "}"
 }
 
 pub fn write(file: &str, text: &str) -> Result<()> {

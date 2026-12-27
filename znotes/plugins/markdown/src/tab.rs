@@ -389,6 +389,19 @@ impl Tab {
         }
     }
 
+    /// Where a line of a section starts in the text. `None`: the text has changed there.
+    pub fn line_start(&self, section: usize, line: u32) -> Option<u32> {
+        if self.mixed {
+            return None;
+        }
+        self.text.exact(self.page.get(section)?.1.checked_add(line)?, 0)
+    }
+
+    /// Where page.js has the line of an offset, as it takes places.
+    pub fn page_place(&self, offset: u32) -> Option<String> {
+        self.on_page(Place::Line(self.text.line(offset))).filter(|p| p.starts_with('['))
+    }
+
     /// Where in the text the character of a check box is: section of the page, line in it, place on the line. The start of
     /// the line and the character. `None`: the text has changed there.
     pub fn check_box(&self, section: usize, line: u32, unit: u32) -> Option<(u32, u32)> {

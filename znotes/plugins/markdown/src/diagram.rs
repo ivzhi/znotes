@@ -1,7 +1,7 @@
 //! Diagrams of the page: which blocks of code they are, what is drawn already, and what the page is told.
 
-use crate::diagram_load::{Drawer, Source, Trouble};
-use crate::diagram_wire::{Backing, Drawing, Fault, Language, LARGEST_TEXT, MERMAID, PLANTUML};
+use crate::diagram_load::{Drawer, Pictured, Source, Trouble};
+use crate::diagram_wire::{Backing, Drawing, Fault, Language, Part, LARGEST_TEXT, MERMAID, PLANTUML};
 use crate::strings::{self, Text};
 use crate::tab::quote;
 use std::collections::HashMap;
@@ -130,6 +130,11 @@ impl Diagrams {
         }
     }
 
+    /// Pixels of a picture, by the processes that draw.
+    pub fn raster(&self, language: Language, part: Part, done: Pictured) {
+        self.drawer.raster(language, part, done);
+    }
+
     pub fn svg(&self, number: u64) -> Option<Arc<Drawing>> {
         self.known.values().filter_map(|k| k.answer.as_ref().ok()).find(|f| f.0 == number).map(|f| f.1.clone())
     }
@@ -219,7 +224,7 @@ pub fn call(host: Host, place: Place, answer: &Answer) -> String {
 }
 
 /// The kind and the title, for VoiceOver.
-fn label(host: Host, d: &Drawing) -> String {
+pub fn label(host: Host, d: &Drawing) -> String {
     let kind = match KINDS.iter().find(|k| k.0 == d.kind) {
         Some((_, name)) => name.get(host).into_owned(),
         None => strings::OTHER_DIAGRAM.with(host, &d.kind),
@@ -231,7 +236,7 @@ fn label(host: Host, d: &Drawing) -> String {
     }
 }
 
-fn reason(host: Host, trouble: &Trouble) -> String {
+pub fn reason(host: Host, trouble: &Trouble) -> String {
     let text = match trouble {
         Trouble::Failed(f) => match f.fault {
             Fault::Text if !f.message.is_empty() => return f.message.clone(),

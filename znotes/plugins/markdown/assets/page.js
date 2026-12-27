@@ -199,13 +199,14 @@
     Object.assign(holder, {
       source: { language: source.getAttribute('lang') ?? '', text: source.textContent },
       number: ++lastHolder, turn: 0, seen: 0, good: null, bad: null, asked: null, tries: 0,
+      zoom: null, // pixels of the page in a point of the picture; null: fitted
     });
     holder.append(...parts(holder));
     return holder;
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ source, good, bad }) {
+  function parts({ source, good, bad, zoom, number }) {
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -222,12 +223,88 @@
     }
     if (good) {
       const figure = add('figure', bad ? 'outdated' : '');
-      add('div', ('sheet ' + good.back).trim(), '', figure).appendChild(good.image);
+      const sheet = add('div', ('sheet ' + good.back).trim(), '', figure);
+      sheet.tabIndex = 0;
+      sheet.setAttribute('role', 'group');
+      sheet.setAttribute('aria-label', good.label);
+      sheet.appendChild(good.image);
+      size(good, zoom);
+      const tools = add('div', 'tools', '', figure);
+      for (const [act, sign] of ACTS) {
+        const button = add('button', '', sign, tools);
+        button.type = 'button';
+        button.tabIndex = 0;
+        button.title = images[act];
+        button.setAttribute('aria-label', images[act]);
+        button.dataset.act = act;
+        button.dataset.holder = number;
+      }
       for (const text of [good.shown, ...good.warnings]) if (text) add('figcaption', '', text, figure);
     } else {
       add('code', '', source.text, add('pre', ''));
     }
     return out;
+  }
+
+  // ---- What is done with a diagram -------------------------------------------------------------------------
+
+  /** The names are those of figures.rs. */
+  const ACTS = [['in', '+'], ['out', '−'], ['fit', '↔'], ['open', '⤢'], ['copy', '⧉'], ['save', '↓']];
+  const STEP = 1.25, LARGEST_ZOOM = 4, SMALLEST_ZOOM = 0.25;
+
+  function size(good, zoom) {
+    good.image.style.maxWidth = zoom ? 'none' : '';
+    good.image.style.width = zoom ? good.width * zoom + 'px' : '';
+  }
+
+  /** 'in', 'out' or 'fit'. The reader stays at the same place. */
+  function zoomed(holder, act) {
+    const { good } = holder, sheet = good.image.parentElement;
+    if (!sheet) return;
+    // Of a fitted picture.
+    const fit = Math.min(1, sheet.parentElement.clientWidth / good.width);
+    const now = holder.zoom ?? good.image.getBoundingClientRect().width / good.width;
+    let next = null;
+    if (act === 'in') next = Math.min(LARGEST_ZOOM, now * STEP);
+    else if (act === 'out') next = Math.max(fit < 1 ? fit : SMALLEST_ZOOM, now / STEP);
+    if (next !== null && Math.abs(next - fit) < 0.001) next = null;
+    look();
+    const at_top = pin();
+    holder.zoom = next;
+    size(good, next);
+    if (at_top) restore(at_top);
+    remember();
+    color();
+    report('self');
+  }
+
+  /** `holder`: its number. Without a diagram the plugin says so. */
+  function act(name, holder) {
+    const it = typeof holder === 'number' ? holders.get(holder)?.deref() : holder;
+    if (!it?.good) post('figure none');
+    else if (name === 'in' || name === 'out' || name === 'fit') zoomed(it, name);
+    else {
+      const { language, text } = it.good.source;
+      post(`figure ${name} ${Number(night.matches)} ${language}\n${text}`);
+    }
+  }
+
+  const holderOf = (node) => (node instanceof Element ? node.closest('.diagram') : null);
+
+  /** For a command of the menu: the diagram with the keyboard, the one at the cursor, or the first one on the screen. */
+  function chosen(at) {
+    const focused = holderOf(document.activeElement);
+    if (focused) return focused;
+    if (at && sections[at[0]]) {
+      for (const holder of sections[at[0]].getElementsByClassName('diagram')) {
+        const l = Number(holder.dataset.l) || 0;
+        if (at[1] >= l && at[1] < l + (Number(holder.dataset.n) || 1)) return holder;
+      }
+    }
+    return [...document.getElementsByClassName('diagram')].find((h) => {
+      const r = h.getBoundingClientRect();
+      return h.good && r.bottom > 0 && r.top < innerHeight;
+    });
   }
 
   function redraw(holder) {
@@ -253,6 +330,8 @@
   function ask(holder) {
     holder.asked = night.matches;
     holders.set(holder.number, new WeakRef(holder));
+    holder.before = holder.sent;
+    holder.sent = holder.source;
     const { language, text } = holder.source;
     post(`diagram ${holder.number} ${++holder.turn} ${Number(night.matches)} ${language}\n${text}`);
   }
@@ -262,6 +341,8 @@
   function drawn(number, turn, answer) {
     const holder = holders.get(number)?.deref();
     if (!holder) { holders.delete(number); return; }
+    // The text of this answer, unless the holder has asked again since.
+    const asked = turn === holder.turn ? holder.sent : holder.before ?? holder.sent;
     if (turn <= holder.seen || (answer.error && turn < holder.turn)) return;
     holder.seen = turn;
     if (answer.error) {
@@ -274,7 +355,7 @@
     image.title = answer.engine;
     image.addEventListener('load', () => {
       if (holder.seen !== turn) return;
-      holder.good = { ...answer, image };
+      holder.good = { ...answer, image, source: asked };
       holder.bad = null;
       holder.tries = 0;
       redraw(holder);
@@ -301,8 +382,8 @@
       const before = old.shift();
       if (!before) break;
       // It is the same place for the plugin too: requests for the old text are not needed any more.
-      const { number, turn, seen, good, bad } = before;
-      Object.assign(holder, { number, turn, seen, good, bad });
+      const { number, turn, seen, good, bad, zoom, sent } = before;
+      Object.assign(holder, { number, turn, seen, good, bad, zoom, sent });
       holder.replaceChildren(...parts(holder));
       // Now, with its new text: the reader is looking at it, or the picture is on its way there anyway.
       if (before.asked !== null) ask(holder);
@@ -480,6 +561,9 @@
       askNear();
     },
     /** A short message at the bottom of the panel. */
+    act,
+    /** A command of the menu; `at`: where the cursor is, or null. */
+    command: (name, at) => act(name, chosen(at)),
     say(text) {
       const note = document.getElementById('note');
       note.textContent = text;
@@ -513,7 +597,7 @@
   let noting = 0;
 
   /** Which section and what in it has the keyboard: after an update the same place gets it again. */
-  const focusable = (s) => (s ? [...s.querySelectorAll('a[href], button, input, summary')] : []);
+  const focusable = (s) => (s ? [...s.querySelectorAll('a[href], button, input, summary, .sheet')] : []);
   function focused(gone) {
     const i = gone.findIndex((s) => s.contains(document.activeElement));
     return i < 0 ? null : [i, focusable(gone[i]).indexOf(document.activeElement)];
@@ -568,6 +652,18 @@
         e.preventDefault();
         return;
       }
+      const holder = holderOf(e.target);
+      if (holder) {
+        // A click on the picture goes to its code; one on a button does only what the button says.
+        const button = e.target.closest('button[data-act]');
+        if (type === 'click' && button) act(button.dataset.act, holder);
+        else if (type === 'click' && e.target.closest('.sheet')) {
+          const section = sections.findIndex((s) => s.contains(holder));
+          post(`source ${section} ${Number(holder.dataset.l) || 0}`);
+        }
+        e.preventDefault();
+        return;
+      }
       // An image may be in a link.
       if (e.target instanceof HTMLButtonElement) {
         if (type === 'click') post('load');
@@ -582,5 +678,20 @@
   }
   // The menu of a link offers to open or download it past links.rs.
   document.addEventListener('contextmenu', (e) => { if (linkOf(e)) e.preventDefault(); }, true);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') post('escape'); });
+  document.addEventListener('contextmenu', (e) => {
+    const holder = holderOf(e.target);
+    if (holder?.good && e.target.closest('figure')) post(`context ${holder.number}`);
+  }, true);
+  const KEYS = { '=': 'in', '+': 'in', '-': 'out', 0: 'fit' };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') post('escape');
+    const holder = holderOf(e.target);
+    if (!holder) return;
+    // Return on a button presses it.
+    if (e.key === 'Enter' && e.target.classList.contains('sheet')) act('open', holder);
+    else if (e.metaKey && !e.ctrlKey && !e.altKey && Object.hasOwn(KEYS, e.key)) act(KEYS[e.key], holder);
+    else return;
+    // Otherwise the menu of the app takes it: it changes the font of the editor.
+    e.preventDefault();
+  });
 })();

@@ -1,0 +1,452 @@
+//! What is done with a diagram that is drawn: the large window, a copy of the picture, a PNG file.
+//!
+//! The page and the large window send the text of the diagram, not the picture they show: a picture for copying is drawn
+//! on its own, in the light theme when the diagram has no colors of its own.
+
+use crate::app::{later, App};
+use crate::diagram::{self, Answer, Place};
+use crate::diagram_load::{Source, Trouble};
+use crate::diagram_view::{bitmap, Event, LargeView};
+use crate::diagram_wire::{Backing, Drawing, Language, Part, MOST_PIXELS};
+use crate::raster::Raster;
+use crate::strings::{self, Text};
+use crate::view::{document_window, guarded};
+use block2::RcBlock;
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::MainThreadMarker;
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use znotes_plugin::*;
+
+/// The generation of a `Place` that is not on a page.
+pub const NO_PAGE: u64 = 0;
+/// Pixels in a point of a copied or saved picture.
+const SHARP: f64 = 2.0;
+const WHITE: [u8; 4] = [255, 255, 255, 255];
+const BLACK: [u8; 4] = [30, 30, 30, 255];
+
+/// What can be done with a diagram, in the order of its buttons and menus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    In,
+    Out,
+    Fit,
+    Open,
+    Copy,
+    Save,
+}
+
+impl Act {
+    pub const ALL: [Act; 6] = [Act::In, Act::Out, Act::Fit, Act::Open, Act::Copy, Act::Save];
+
+    /// In page.js, and after `diagram-` in the names of commands.
+    pub fn name(self) -> &'static str {
+        ["in", "out", "fit", "open", "copy", "save"][self as usize]
+    }
+
+    /// Of a button.
+    pub fn title(self) -> &'static Text {
+        match self {
+            Act::In => &strings::BIGGER,
+            Act::Out => &strings::SMALLER,
+            Act::Fit => &strings::FIT,
+            Act::Open => &strings::OPEN_LARGE,
+            Act::Copy => &strings::COPY_PICTURE,
+            Act::Save => &strings::SAVE_PNG,
+        }
+    }
+
+    pub fn command(id: &str) -> Option<Act> {
+        let name = id.strip_prefix("diagram-")?;
+        Act::ALL.into_iter().find(|a| a.name() == name)
+    }
+}
+
+pub fn register(host: Host) -> Result<()> {
+    let titles = [
+        &strings::DIAGRAM_BIGGER,
+        &strings::DIAGRAM_SMALLER,
+        &strings::DIAGRAM_FIT,
+        &strings::DIAGRAM_OPEN,
+        &strings::DIAGRAM_COPY,
+        &strings::DIAGRAM_SAVE,
+    ];
+    for (act, title) in Act::ALL.into_iter().zip(titles) {
+        host.register_command(&Command::titled(&format!("diagram-{}", act.name()), &title.get(host)))?;
+    }
+    Ok(())
+}
+
+/// A picture that is wanted.
+#[derive(Clone)]
+struct Wanted {
+    /// The tab it is from.
+    tab: u64,
+    /// `Open`, `Copy` or `Save`.
+    act: Act,
+    source: Source,
+    /// Asked for by the large window: its answers go there too.
+    large: bool,
+}
+
+/// A PNG that is ready.
+struct Png {
+    data: Vec<u8>,
+    /// Less sharp than it should be: the diagram is too large.
+    smaller: bool,
+    /// For the file.
+    name: String,
+}
+
+#[derive(Default)]
+pub struct Figures {
+    /// Waiting for the drawing.
+    wanted: HashMap<u32, Wanted>,
+    last: u32,
+    pub large: Option<LargeView>,
+    /// The tab and the text of what the large window shows.
+    shown: Option<(u64, Source)>,
+    /// Tests: where "Save PNG…" writes without asking.
+    pub save_to: Option<PathBuf>,
+}
+
+impl App {
+    /// `<act> <dark: 0 or 1> <language>`, and the text from the next line on; or `none`.
+    pub fn figure_asked(&mut self, tab: u64, message: &str) -> Option<()> {
+        if message == "none" {
+            self.tell(tab, strings::NO_DIAGRAM.get(self.host).into_owned());
+            return Some(());
+        }
+        let (head, text) = message.split_once('\n')?;
+        let mut head = head.split(' ');
+        let act = Act::command(&format!("diagram-{}", head.next()?))?;
+        let dark = head.next()? == "1";
+        let language = diagram::language(head.next()?)?;
+        // A copy of a diagram without colors of its own is light.
+        let source = Source { language, dark: dark && act == Act::Open, text: text.into() };
+        self.want(Wanted { tab, act, source, large: false });
+        Some(())
+    }
+
+    /// A command of the menu: the page knows which diagram it is for.
+    pub fn figure_command(&mut self, tab: u64, act: Act) {
+        let Some(t) = self.tabs.get(&tab) else { return };
+        let page = t.view.as_ref().filter(|v| v.has_web() && t.loaded && t.on_screen);
+        let Some(page) = page else {
+            return self.tell(tab, strings::NO_DIAGRAM.get(self.host).into_owned());
+        };
+        let cursor = t.doc.selection().ok().and_then(|s| s.ranges.last().map(|r| r.start));
+        let at = cursor.and_then(|c| t.page_place(c)).unwrap_or_else(|| "null".into());
+        page.call(0, &format!("zn.command('{}', {at})", act.name()));
+    }
+
+    /// `<section> <line in it>` of the fence of a diagram that was clicked: the cursor goes to the first line of its code.
+    pub fn go_to_diagram(&mut self, tab: u64, message: &str) -> Option<()> {
+        let (section, line) = message.split_once(' ')?;
+        let t = self.tabs.get(&tab)?;
+        let start = t.line_start(section.parse().ok()?, line.parse::<u32>().ok()?.checked_add(1)?)?;
+        let length = t.doc.info().ok()?.length;
+        // A range that cuts a character gives no text: the start of the line then.
+        let rest = t.doc.text_range(Range16::new(start, length.saturating_sub(start).min(256))).unwrap_or_default();
+        let at = start + code_column(&rest);
+        if let Err(e) = t.doc.set_selection(&[Range16::new(at, 0)]).and_then(|()| t.doc.scroll_to(at, false)) {
+            self.host.log(LogLevel::Warn, &format!("the cursor does not move: {e}"));
+        }
+        if let Some(c) = t.panel.view() {
+            crate::view::focus_text(&c);
+        }
+        Some(())
+    }
+
+    fn want(&mut self, wanted: Wanted) {
+        let figures = &mut self.figures;
+        figures.last = figures.last.wrapping_add(1);
+        let id = figures.last;
+        // The newest wish of a window is the only one.
+        if wanted.act == Act::Open {
+            figures.wanted.retain(|_, w| w.act != Act::Open);
+        }
+        let place =
+            Place { tab: wanted.tab, generation: NO_PAGE, holder: id, turn: 0, language: wanted.source.language };
+        let source = wanted.source.clone();
+        figures.wanted.insert(id, wanted);
+        if let Some(answer) = self.diagrams.ask(place, source) {
+            self.figure_drawn(id, &answer);
+        }
+    }
+
+    /// The drawing a `want` waits for.
+    pub fn figure_drawn(&mut self, id: u32, answer: &Answer) {
+        let Some(wanted) = self.figures.wanted.remove(&id) else { return };
+        let drawing = match answer {
+            Ok((_, drawing)) => drawing.clone(),
+            Err(trouble) => return self.say(wanted.tab, wanted.large, diagram::reason(self.host, trouble)),
+        };
+        match wanted.act {
+            Act::Open => self.open_large(wanted.tab, wanted.source, drawing),
+            _ => self.picture(wanted, drawing),
+        }
+    }
+
+    /// Makes a PNG, and then does with it what was wanted.
+    fn picture(&mut self, wanted: Wanted, drawing: Arc<Drawing>) {
+        let (part, smaller) = export_part(&drawing);
+        let points = drawing.size;
+        let name = self.file_name(wanted.tab, &drawing.title);
+        let (host, language) = (self.host, wanted.source.language);
+        let done = Box::new(move |pixels: std::result::Result<Raster, Trouble>| {
+            // Here, in the background: a large picture takes a while to pack.
+            let data = pixels.map(|p| autoreleasepool(|_| png(&p, points)));
+            later(host, move |a| match data {
+                Ok(Some(data)) => a.pictured(wanted, Png { data, smaller, name }),
+                Ok(None) => a.say(wanted.tab, wanted.large, strings::NOT_COPIED.get(a.host).into_owned()),
+                Err(trouble) => a.say(wanted.tab, wanted.large, diagram::reason(a.host, &trouble)),
+            });
+        });
+        self.diagrams.raster(language, part, done);
+    }
+
+    fn pictured(&mut self, wanted: Wanted, png: Png) {
+        if wanted.act == Act::Save {
+            return self.save(wanted, png);
+        }
+        let text = if !Self::copy(&png.data) {
+            &strings::NOT_COPIED
+        } else if png.smaller {
+            &strings::COPIED_SMALLER
+        } else {
+            &strings::COPIED
+        };
+        self.say(wanted.tab, wanted.large, text.get(self.host).into_owned());
+    }
+
+    fn copy(png: &[u8]) -> bool {
+        let board = NSPasteboard::generalPasteboard();
+        board.clearContents();
+        // SAFETY: a constant of AppKit.
+        board.setData_forType(Some(&NSData::with_bytes(png)), unsafe { NSPasteboardTypePNG })
+    }
+
+    /// Asks where, in a sheet of the window the request came from.
+    fn save(&mut self, wanted: Wanted, png: Png) {
+        if let Some(path) = self.figures.save_to.clone() {
+            return self.write_picture(&wanted, &png.data, png.smaller, &path);
+        }
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let panel = NSSavePanel::savePanel(mtm);
+        #[allow(deprecated)] // the new way needs another library for one word
+        panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("png")])));
+        panel.setNameFieldStringValue(&NSString::from_str(&png.name));
+        if let Some(folder) = self.tabs.get(&wanted.tab).and_then(|t| crate::app::folder_of(t.doc)) {
+            panel.setDirectoryURL(folder.to_str().map(|f| NSURL::fileURLWithPath(&NSString::from_str(f))).as_deref());
+        }
+        let large = self.figures.large.as_ref().filter(|_| wanted.large).map(LargeView::window);
+        let window = large.or_else(|| document_window(mtm));
+        let (host, shown, data, smaller) = (self.host, panel.clone(), png.data, png.smaller);
+        let done = RcBlock::new(move |response: NSModalResponse| {
+            guarded(host, || {
+                let path = shown.URL().and_then(|u| u.path()).filter(|_| response == NSModalResponseOK);
+                if let Some(path) = path {
+                    let (wanted, data, path) = (wanted.clone(), data.clone(), PathBuf::from(path.to_string()));
+                    later(host, move |a| a.write_picture(&wanted, &data, smaller, &path));
+                }
+            });
+        });
+        match window {
+            Some(w) => panel.beginSheetModalForWindow_completionHandler(&w, &done),
+            None => panel.beginWithCompletionHandler(&done),
+        }
+    }
+
+    fn write_picture(&mut self, wanted: &Wanted, data: &[u8], smaller: bool, path: &Path) {
+        let text = match std::fs::write(path, data) {
+            Err(e) => strings::NOT_WRITTEN.with(self.host, &e.to_string()),
+            Ok(()) if smaller => strings::SAVED_SMALLER.get(self.host).into_owned(),
+            Ok(()) => strings::SAVED.get(self.host).into_owned(),
+        };
+        self.say(wanted.tab, wanted.large, text);
+    }
+
+    fn file_name(&self, tab: u64, title: &str) -> String {
+        let path = self.tabs.get(&tab).and_then(|t| t.doc.info().ok()?.path);
+        let stem = path.as_deref().and_then(|p| Path::new(p).file_stem()?.to_str());
+        let name = [Some(title), stem].into_iter().flatten().map(clean_name).find(|n| !n.is_empty());
+        name.unwrap_or_else(|| strings::DIAGRAM_FILE.get(self.host).into_owned()) + ".png"
+    }
+
+    /// A message of an action: on the page, and in the large window if the action was there.
+    fn say(&mut self, tab: u64, large: bool, text: String) {
+        if let Some(view) = self.figures.large.as_ref().filter(|_| large) {
+            return view.say(&text);
+        }
+        self.tell(tab, text);
+    }
+
+    // ---- The large window ------------------------------------------------------------------------------------
+
+    fn open_large(&mut self, tab: u64, source: Source, drawing: Arc<Drawing>) {
+        if self.figures.large.is_none() {
+            let host = self.host;
+            let emit = Rc::new(move |event| {
+                later(host, move |a| a.large_says(event));
+            });
+            self.figures.large = LargeView::new(host, emit);
+        }
+        let label = diagram::label(self.host, &drawing);
+        let Some(view) = &mut self.figures.large else { return };
+        // The same text again: the theme has changed, the place and the zoom stay.
+        let again = self.figures.shown.as_ref().is_some_and(|s| s.0 == tab && s.1.text == source.text);
+        self.figures.shown = Some((tab, source));
+        view.show(drawing, &label, again);
+        self.large_draws();
+    }
+
+    fn large_says(&mut self, event: Event) {
+        let Some(view) = &mut self.figures.large else { return };
+        match event {
+            Event::Moved => view.moved(),
+            Event::Zoom(zoom) => view.zoom(zoom),
+            // Unless it has been opened again meanwhile.
+            Event::Closed if view.is_open() => {}
+            Event::Closed => {
+                self.figures.large = None;
+                self.figures.shown = None;
+                return;
+            }
+            Event::Theme => {
+                let dark = view.is_dark();
+                if let Some((tab, source)) = self.figures.shown.clone().filter(|s| s.1.dark != dark) {
+                    self.want(Wanted { tab, act: Act::Open, source: Source { dark, ..source }, large: true });
+                }
+            }
+            Event::Act(act) => {
+                if let Some((tab, source)) = self.figures.shown.clone() {
+                    self.want(Wanted { tab, act, source: Source { dark: false, ..source }, large: true });
+                }
+            }
+        }
+        self.large_draws();
+    }
+
+    /// Asks for the pixels of what is on the screen, if they are not there.
+    fn large_draws(&mut self) {
+        let Some((_, source)) = &self.figures.shown else { return };
+        let language: Language = source.language;
+        let Some((serial, part)) = self.figures.large.as_mut().and_then(LargeView::next_part) else { return };
+        let host = self.host;
+        let done = Box::new(move |pixels: std::result::Result<Raster, Trouble>| {
+            later(host, move |a| a.large_drawn(serial, pixels));
+        });
+        self.diagrams.raster(language, part, done);
+    }
+
+    fn large_drawn(&mut self, serial: u64, pixels: std::result::Result<Raster, Trouble>) {
+        let Some(view) = &mut self.figures.large else { return };
+        match pixels {
+            Ok(raster) => {
+                view.tile(serial, bitmap(&raster));
+                self.large_draws();
+            }
+            // Not again by itself: the next change of the view tries once more.
+            Err(trouble) => {
+                view.tile(serial, None);
+                view.say(&diagram::reason(self.host, &trouble));
+            }
+        }
+    }
+
+    pub fn forget_figures(&mut self, tab: u64) {
+        self.figures.wanted.retain(|_, w| w.tab != tab);
+        if self.figures.shown.as_ref().is_some_and(|s| s.0 == tab) {
+            self.figures.large = None;
+            self.figures.shown = None;
+        }
+    }
+}
+
+/// The whole diagram as sharp as a copy is, or as sharp as the limit of a picture allows.
+fn export_part(d: &Drawing) -> (Part, bool) {
+    let (width, height) = d.size;
+    let background = if d.backing == Backing::Dark { BLACK } else { WHITE };
+    let scale = SHARP.min((MOST_PIXELS / (width * height)).sqrt());
+    let mut part = Part { svg: d.svg.clone(), scale, area: [0.0, 0.0, width, height], background };
+    // Sides are whole pixels: rounding may go over the limit.
+    while part.pixels().is_none() && part.scale > 1e-6 {
+        part.scale *= 0.99;
+    }
+    let smaller = part.scale < SHARP;
+    (part, smaller)
+}
+
+/// A PNG that other programs show as large as the diagram, `points`, and as sharp as it is.
+fn png(raster: &Raster, points: (f64, f64)) -> Option<Vec<u8>> {
+    let bitmap: Retained<NSBitmapImageRep> = bitmap(raster)?;
+    bitmap.setSize(NSSize::new(points.0, points.1));
+    // SAFETY: no properties, so none of a wrong type.
+    let data = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) };
+    data.map(|d| d.to_vec())
+}
+
+/// Of a file: without what a name cannot have.
+fn clean_name(name: &str) -> String {
+    let kept: String =
+        name.chars().filter(|c| !c.is_control()).map(|c| if "/:\\".contains(c) { '-' } else { c }).take(80).collect();
+    kept.trim().trim_start_matches('.').to_string()
+}
+
+/// In UTF-16 units: where the code of a line starts, after indentation and the marks of quotes around the block.
+fn code_column(line: &str) -> u32 {
+    line.chars().take_while(|c| matches!(c, ' ' | '\t' | '>')).count() as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drawing(size: (f64, f64), backing: Backing) -> Drawing {
+        let (kind, title) = (String::new(), String::new());
+        Drawing { svg: "<svg/>".into(), size, backing, shown: (1, 1), kind, title, warnings: vec![] }
+    }
+
+    #[test]
+    fn a_copy_is_twice_as_sharp_and_has_a_background() {
+        let (part, smaller) = export_part(&drawing((100.0, 50.5), Backing::App));
+        assert_eq!((part.pixels(), part.background, smaller), (Some((200, 101)), WHITE, false));
+        assert_eq!(export_part(&drawing((10.0, 10.0), Backing::Light)).0.background, WHITE);
+        assert_eq!(export_part(&drawing((10.0, 10.0), Backing::Dark)).0.background, BLACK);
+    }
+
+    #[test]
+    fn a_large_copy_is_within_the_limit() {
+        for size in [(8000.0, 4000.0), (100_000.0, 100_000.0), (100_000.0, 1000.0), (4000.5, 2000.5)] {
+            let (part, smaller) = export_part(&drawing(size, Backing::App));
+            let (width, height) = part.pixels().unwrap();
+            assert!(smaller && f64::from(width) * f64::from(height) <= MOST_PIXELS, "{size:?}");
+            assert!(f64::from(width) * f64::from(height) > MOST_PIXELS / 2.0, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn names_of_files() {
+        assert_eq!(clean_name(" ..a/b:c\\d\n "), "a-b-c-d");
+        assert_eq!(clean_name(" / "), "-");
+        assert_eq!(clean_name("..."), "");
+    }
+
+    #[test]
+    fn the_cursor_goes_to_the_code() {
+        assert_eq!(code_column("graph TD\n"), 0);
+        assert_eq!(code_column("  > >   A-->B\n"), 8);
+        assert_eq!(code_column("\n  x"), 0);
+    }
+
+    #[test]
+    fn commands() {
+        assert!(Act::ALL.into_iter().all(|a| Act::command(&format!("diagram-{}", a.name())) == Some(a)));
+        assert_eq!(Act::command("diagram-none"), None);
+    }
+}

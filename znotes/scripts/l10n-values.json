@@ -544,6 +544,9 @@
     ],
     "Showing {} of {}": [
       "first how many diagrams of the block are shown, then how many it has"
+    ],
+    "The picture could not be saved: {}": [
+      "why, a message of macOS"
     ]
   }
 }

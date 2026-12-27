@@ -2948,6 +2948,10 @@
         "ru": "Колонки (от 1 до 10)",
         "text": "Colunas (1 a 10)"
       },
+      "Copy Picture": {
+        "ru": "Копировать картинку",
+        "text": "Copiar imagem"
+      },
       "Delete Table": {
         "ru": "Удалить таблицу",
         "text": "Apagar tabela"
@@ -2964,9 +2968,37 @@
         "ru": "Описание",
         "text": "Descrição"
       },
+      "Diagram": {
+        "ru": "Диаграмма",
+        "text": "Diagrama"
+      },
       "Diagram {}": {
         "ru": "Диаграмма {}",
         "text": "Diagrama {}"
+      },
+      "Diagram: Copy Picture": {
+        "ru": "Диаграмма: копировать картинку",
+        "text": "Diagrama: copiar imagem"
+      },
+      "Diagram: Fit": {
+        "ru": "Диаграмма: вписать",
+        "text": "Diagrama: ajustar"
+      },
+      "Diagram: Open Large": {
+        "ru": "Диаграмма: открыть крупно",
+        "text": "Diagrama: abrir em grande"
+      },
+      "Diagram: Save PNG…": {
+        "ru": "Диаграмма: сохранить PNG…",
+        "text": "Diagrama: guardar PNG…"
+      },
+      "Diagram: Zoom In": {
+        "ru": "Диаграмма: крупнее",
+        "text": "Diagrama: ampliar"
+      },
+      "Diagram: Zoom Out": {
+        "ru": "Диаграмма: мельче",
+        "text": "Diagrama: reduzir"
       },
       "Done": {
         "ru": "Готово",
@@ -2983,6 +3015,10 @@
       "File or address": {
         "ru": "Файл или адрес",
         "text": "Ficheiro ou endereço"
+      },
+      "Fit": {
+        "ru": "Вписать",
+        "text": "Ajustar"
       },
       "Flowchart": {
         "ru": "Блок-схема",
@@ -3084,6 +3120,10 @@
         "ru": "Следующий режим",
         "text": "Modo seguinte"
       },
+      "No diagram: the commands for diagrams work in Split": {
+        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите»",
+        "text": "Sem diagrama: os comandos de diagramas funcionam em «Dividido»"
+      },
       "Not loaded: {}": {
         "ru": "Не загружено: {}",
         "text": "Não carregado: {}"
@@ -3095,6 +3135,10 @@
       "Once it is saved, the path to the image will be short, from the folder of the document.": {
         "ru": "После сохранения путь к картинке будет коротким, от папки документа.",
         "text": "Depois de guardado, o caminho da imagem será curto, a partir da pasta do documento."
+      },
+      "Open Large": {
+        "ru": "Открыть крупно",
+        "text": "Abrir em grande"
       },
       "Open Link": {
         "ru": "Открыть ссылку",
@@ -3151,6 +3195,10 @@
       "Save Document": {
         "ru": "Сохранить документ",
         "text": "Guardar documento"
+      },
+      "Save PNG…": {
+        "ru": "Сохранить PNG…",
+        "text": "Guardar PNG…"
       },
       "Save the file to open links to other files": {
         "ru": "Сохраните файл, чтобы открывать ссылки на другие файлы",
@@ -3232,6 +3280,14 @@
         "ru": "Диаграмма слишком большая",
         "text": "O diagrama é demasiado grande"
       },
+      "The diagram is too large: a smaller picture is copied": {
+        "ru": "Диаграмма слишком большая: картинка скопирована уменьшенной",
+        "text": "O diagrama é demasiado grande: foi copiada uma imagem reduzida"
+      },
+      "The diagram is too large: a smaller picture is saved": {
+        "ru": "Диаграмма слишком большая: картинка сохранена уменьшенной",
+        "text": "O diagrama é demasiado grande: foi guardada uma imagem reduzida"
+      },
       "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.": {
         "ru": "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.",
         "text": "O diagrama demorou mais de 10 segundos e foi interrompido. Para tentar novamente, atualize a pré-visualização."
@@ -3251,6 +3307,22 @@
       "The markup is too complex: nothing was changed": {
         "ru": "Слишком сложная разметка: команда не выполнена",
         "text": "A marcação é demasiado complexa: nada foi alterado"
+      },
+      "The picture could not be copied": {
+        "ru": "Не удалось скопировать картинку",
+        "text": "Não foi possível copiar a imagem"
+      },
+      "The picture could not be saved: {}": {
+        "ru": "Не удалось сохранить картинку: {}",
+        "text": "Não foi possível guardar a imagem: {}"
+      },
+      "The picture is copied": {
+        "ru": "Картинка скопирована",
+        "text": "Imagem copiada"
+      },
+      "The picture is saved": {
+        "ru": "Картинка сохранена",
+        "text": "Imagem guardada"
       },
       "The preview is not responding.": {
         "ru": "Рендер не отвечает.",
@@ -3303,6 +3375,14 @@
       "WYSIWYG": {
         "ru": "WYSIWYG",
         "text": "WYSIWYG"
+      },
+      "Zoom In": {
+        "ru": "Крупнее",
+        "text": "Ampliar"
+      },
+      "Zoom Out": {
+        "ru": "Мельче",
+        "text": "Reduzir"
       }
     }
   }
