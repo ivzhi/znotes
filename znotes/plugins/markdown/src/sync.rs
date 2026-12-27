@@ -104,6 +104,17 @@ impl SourceText {
         }
     }
 
+    /// The same place in a newer text: a line of this one as a line of `new`. Both know all changes up to now.
+    pub fn line_in(&self, new: &SourceText, line: f64) -> f64 {
+        let start = self.lines.offset(line.floor());
+        let now = match self.changed {
+            // An insertion right before it moves it.
+            Some((_, old, now)) if start >= old => start - old + now,
+            _ => self.offset(line.floor()),
+        };
+        new.line(now).floor() + line.fract()
+    }
+
     pub fn offset(&self, line: f64) -> u32 {
         let offset = self.lines.offset(line);
         match self.changed {
@@ -320,6 +331,21 @@ mod tests {
         let mut s = SourceText { lines: Lines::new("a\nb\n"), ..SourceText::default() };
         s.edited(1, Range16::new(0, 0), 3);
         assert_eq!((s.offset(0.0), s.offset(1.0), s.line(5)), (0, 5, 1.0));
+    }
+
+    /// The page gets a new text, and the reader stays at the same line.
+    #[test]
+    fn a_line_in_a_newer_text() {
+        let text = |text: &str, rev| SourceText { lines: Lines::new(text), rev, ..SourceText::default() };
+        let mut old = text("a\nb\nc\nd\n", 1);
+        assert_eq!(old.line_in(&text("a\nb\nc\nd\n", 1), 2.25), 2.25);
+        old.edited(2, Range16::new(2, 0), 4);
+        let mut new = text("a\nx\ny\nb\nc\nd\n", 2);
+        assert_eq!([0.5, 1.0, 2.25, 3.0].map(|l| old.line_in(&new, l)), [0.5, 3.0, 4.25, 5.0]);
+        // Changed again while the new text was being parsed.
+        old.edited(3, Range16::new(0, 2), 0);
+        new.edited(3, Range16::new(0, 2), 0);
+        assert_eq!([2.25, 3.0].map(|l| old.line_in(&new, l)), [4.25, 5.0]);
     }
 
     fn at(start: u32) -> Seen {

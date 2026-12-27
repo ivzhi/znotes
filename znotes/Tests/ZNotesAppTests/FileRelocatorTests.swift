@@ -15,7 +15,8 @@ final class FileRelocatorTests: XCTestCase {
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-move-\(UUID().uuidString.prefix(8))")
+        // "!" keeps the folder on the first page of the temporary folder, as in FolderTreeTests.
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-move-\(UUID().uuidString.prefix(8))")
         removeAtExit(support)
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
