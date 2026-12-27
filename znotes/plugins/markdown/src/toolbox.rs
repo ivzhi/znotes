@@ -2,10 +2,13 @@
 //! What they do is in `edits`; the windows of links and images are in `forms`.
 
 use crate::app::App;
+use crate::blocks;
+use crate::diagram_wire::Language;
 use crate::edits::{Button, Change, List, Page, Style, TooHard};
 use crate::modes::{self, Mode};
 use crate::strings::{self, Text};
 use crate::table::{self, Action, Done, Shown, Table};
+use crate::templates::{self, Template};
 use comrak::nodes::TableAlignment;
 use znotes_plugin::sys::{ZN_TABLE_ADD_ROW, ZN_TABLE_DELETE_ROW};
 use znotes_plugin::*;
@@ -105,7 +108,35 @@ pub fn register(host: Host) -> Result<()> {
     for (id, title, _) in &TABLE_ACTIONS {
         host.register_command(&Command::titled(id, &title.get(host)))?;
     }
+    for t in &templates::ALL {
+        host.register_command(&Command::titled(&t.command(), &diagram_title(host, t)))?;
+    }
     Ok(())
+}
+
+fn diagram_title(host: Host, template: &Template) -> String {
+    template.title.with(host, templates::name(template.language))
+}
+
+/// The button "Diagram": a list of templates. It is always available, and says why when there is no place.
+pub struct DiagramTitles {
+    title: String,
+    options: Vec<String>,
+}
+
+impl DiagramTitles {
+    pub fn new(host: Host, first: Language) -> DiagramTitles {
+        DiagramTitles {
+            title: strings::DIAGRAM.get(host).into_owned(),
+            options: templates::list(first).map(|t| diagram_title(host, t)).collect(),
+        }
+    }
+
+    pub fn items(&self) -> [ToolbarItem<'_>; 2] {
+        let options = self.options.iter().map(String::as_str).collect();
+        let list = ToolbarItem::dropdown(templates::COMMAND, &self.title, templates::COMMAND, options);
+        [ToolbarItem::separator("diagrams"), list]
+    }
 }
 
 /// The button of a command.
@@ -308,6 +339,34 @@ impl App {
                 }
             },
         }
+    }
+
+    /// A new diagram after the block with the cursor, in any mode.
+    pub fn insert_diagram(&mut self, key: u64, template: &Template) -> Result<()> {
+        let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
+        if self.refuses_big(key, doc)? {
+            return Ok(());
+        }
+        let host = self.host;
+        let (text, rev, selection) = read(doc)?;
+        let code = template.text(|label| label.get(host).into_owned());
+        let Some(change) = blocks::insert_code(&text, &selection, template.language.name(), &code) else {
+            self.tell(key, strings::NO_PLACE.get(host).into_owned());
+            return Ok(());
+        };
+        apply(doc, rev, change, &strings::DIAGRAM.get(host))?;
+        if self.last_diagram.language != template.language {
+            if let Err(e) = self.last_diagram.set(template.language) {
+                host.log(LogLevel::Warn, &format!("the last language of diagrams is not saved: {e}"));
+            }
+            // A choice is a number in the list, which has changed: other windows show it, too.
+            for key in self.tabs.keys().copied().collect::<Vec<_>>() {
+                if let Err(e) = self.set_toolbar(key) {
+                    host.log(LogLevel::Warn, &format!("no buttons: {e}"));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn tell_too_hard(&mut self, key: u64) {

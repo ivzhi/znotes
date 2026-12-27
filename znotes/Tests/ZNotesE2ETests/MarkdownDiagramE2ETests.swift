@@ -408,6 +408,34 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         XCTAssertEqual(try value("dark"), want)
     }
 
+    // AC-D10, FR-D20: every template is drawn, with the labels of every language of znotes. Undo removes them one by one.
+    func testTemplates() throws {
+        let names = ["sequence", "c4-context", "c4-container", "class", "state", "er"]
+        let commands = names.map { "diagram-plantuml-" + $0 } + ["diagram-plantuml-activity", "diagram-mermaid-flowchart"] + names.map { "diagram-mermaid-" + $0 }
+        let folder = root.appendingPathComponent("plugins")
+        try FileManager.default.copyItem(at: dist(), to: folder)
+        for name in ["lang-es", "lang-pt-br", "lang-pt-pt"] {
+            try FileManager.default.copyItem(at: packageRoot.appendingPathComponent("plugins/\(name)"), to: folder.appendingPathComponent(name))
+        }
+        for (language, customer) in [("ru", "Покупатель"), ("en", "Customer"), ("es", "Cliente"), ("pt-BR", "Cliente"), ("pt-PT", "Cliente")] {
+            let url = try file("\(language).md", "")
+            var steps = [open(url), command("mode-split")] + commands.map { command($0) }
+            steps += [until("document.querySelectorAll('.diagram').length", "14", timeout: 20)]
+            // Pictures are drawn when they are close to the screen.
+            for n in 0..<14 {
+                steps += [eval("document.querySelectorAll('.diagram')[\(n)].scrollIntoView(), 1", "x"),
+                          until("document.querySelectorAll('.diagram')[\(n)].querySelector('img')?.naturalWidth > 50", "true", timeout: 20)]
+            }
+            steps += [eval("document.querySelectorAll('.bad, .diagram figcaption').length", "troubles"), ui("all")]
+            steps += commands.map { _ in ["op": "action", "name": "undo:"] } + [ui("none")]
+            try launch(steps, env: ["ZNOTES_LANG": language, "ZNOTES_BUILTIN_PLUGINS_DIR": folder.path])
+            XCTAssertEqual(try value("troubles"), "0", language)
+            XCTAssertTrue(try XCTUnwrap(json("all.ui")["text"] as? String).contains("\"\(customer)\""), language)
+            XCTAssertEqual(try json("none.ui")["text"] as? String, "", language)
+            for name in ["all", "none"] { try FileManager.default.removeItem(atPath: path(name + ".ui")) }
+        }
+    }
+
     // NFR-D2, NFR-D4: a program that breaks, lies or hangs leaves znotes as it was.
     func testAProgramThatIsNotTheRealOne() throws {
         let text = block("graph TD; A-->B") + "\nafter\n"

@@ -1,0 +1,13 @@
+@startuml
+state "%NEW%" as created
+state "%PAID%" as paid
+state "%SHIPPED%" as shipped
+state "%CANCELLED%" as cancelled
+
+[*] --> created
+created --> paid
+created --> cancelled
+paid --> shipped
+shipped --> [*]
+cancelled --> [*]
+@enduml

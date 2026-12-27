@@ -1,0 +1,14 @@
+classDiagram
+    class Customer["%CUSTOMER%"] {
+        +String name
+    }
+    class Order["%ORDER%"] {
+        +int number
+        +total() double
+    }
+    class Product["%PRODUCT%"] {
+        +double price
+    }
+
+    Customer "1" -- "*" Order : %PLACES%
+    Order "*" -- "1..*" Product : %CONTAINS%

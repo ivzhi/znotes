@@ -571,6 +571,30 @@
     ],
     "znotes loads only https addresses with the name of a server: {}": [
       "address"
+    ],
+    "{}: Activity": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: C4 Containers": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: C4 Context": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Classes": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Entities and Relationships": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Flowchart": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Sequence": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: States": [
+      "“PlantUML” or “Mermaid”"
     ]
   }
 }

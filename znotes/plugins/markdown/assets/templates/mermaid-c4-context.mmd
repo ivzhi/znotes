@@ -1,0 +1,7 @@
+C4Context
+    Person(customer, "%CUSTOMER%")
+    System(shop, "%SHOP%")
+    System_Ext(payments, "%PAYMENTS%")
+
+    Rel(customer, shop, "%PLACES_ORDER%")
+    Rel(shop, payments, "%TAKES_PAYMENT%")
