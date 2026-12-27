@@ -142,11 +142,20 @@ final class PanelSplitView: NSSplitView, NSSplitViewDelegate {
         if wasShown || isPanelShown { applyState() }
     }
 
+    /// A side panel that is not on the screen has no divider, not even at the edge of the window.
+    override var dividerColor: NSColor { isVertical && !isPanelShown ? .clear : super.dividerColor }
+
     private var extent: CGFloat { isVertical ? bounds.width : bounds.height }
 
     func applyState() {
         applying = true
-        defer { applying = false }
+        let before = (panel.isHidden, primary.frame)
+        defer {
+            applying = false
+            // NSSplitView moves the layer of its divider only in its own layout: without one the line stays where it was,
+            // over the text. Only after a change, as this is also called from a layout.
+            if before != (panel.isHidden, primary.frame) { needsLayout = true }
+        }
         if !isPanelShown {
             panel.isHidden = true
             // `adjustSubviews` leaves room for the divider: the text would get narrower and wider again at every size of the

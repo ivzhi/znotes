@@ -684,6 +684,58 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertEqual(widths[0], 300, accuracy: 1)
     }
 
+    /// NSSplitView draws its divider in a layer of its own, which it moves only when it lays itself out: left alone it stays
+    /// over the text of a panel that is gone (IVZH-219).
+    func testNoDividerStaysWhenAPanelIsHidden() throws {
+        /// The divider lines on the screen, from the left edge of the split.
+        func dividers(_ split: PanelSplitView) throws -> [CGFloat] {
+            layout()
+            wc.window!.displayIfNeeded()
+            let panes = split.subviews.compactMap(\.layer)
+            return try XCTUnwrap(split.layer?.sublayers).filter { l in
+                !panes.contains { $0 === l } && !l.isHidden && (l.backgroundColor?.alpha ?? 0) > 0 && l.frame.intersects(split.bounds)
+            }.map(\.frame.minX)
+        }
+        let side = wc.sideSplit, tree = wc.treeSplit
+        XCTAssertEqual(try dividers(side), [])
+        for command in ["panel-split-right", "panel-split-left"] {
+            run(command)
+            let drawn = try dividers(side)
+            XCTAssertEqual(drawn, [min(side.primary.frame.maxX, side.panel.frame.maxX)], command)
+            // Dragged, then hidden and shown several times.
+            side.setPosition(300, ofDividerAt: 0)
+            let dragged = try dividers(side)
+            XCTAssertEqual(dragged, [min(side.primary.frame.maxX, side.panel.frame.maxX)], command)
+            let width = side.panel.frame.width
+            for _ in 0..<3 {
+                side.state.collapsed = true
+                XCTAssertEqual(try dividers(side), [], command)
+                XCTAssertEqual(side.primary.frame, side.bounds, command)
+                side.state.collapsed = false
+                XCTAssertEqual(try dividers(side), dragged, command)
+                XCTAssertEqual(side.panel.frame.width, width, accuracy: 0.5, command)
+            }
+            side.state.collapsed = true
+        }
+        wc.toggleTree(nil)
+        XCTAssertEqual(try dividers(tree), [tree.panel.frame.maxX])
+        wc.toggleTree(nil)
+        XCTAssertEqual(try dividers(tree), [])
+        XCTAssertEqual(tree.primary.frame, tree.bounds)
+
+        // The console: its line moves to the bottom edge with it, it does not stay across the text.
+        let bottom = wc.bottomSplit
+        func dividerTop() throws -> CGFloat {
+            _ = try dividers(bottom)
+            let panes = bottom.subviews.compactMap(\.layer)
+            return try XCTUnwrap(bottom.layer?.sublayers?.first { l in !panes.contains { $0 === l } }).frame.minY
+        }
+        bottom.state = PanelState(collapsed: false, size: 150)
+        XCTAssertEqual(try dividerTop(), bottom.primary.frame.maxY)
+        bottom.state.collapsed = true
+        XCTAssertEqual(try dividerTop(), bottom.bounds.height - bottom.dividerThickness)
+    }
+
     // MARK: Attachments in the app (criterion 4)
 
     func testReplacingTheEmptyTabDetachesIt() throws {
