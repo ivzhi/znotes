@@ -545,7 +545,7 @@ fn blank<'a>(link: &'a AstNode<'a>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const EOLS: [&str; 3] = ["\n", "\r", "\r\n"];
@@ -564,7 +564,7 @@ mod tests {
     }
 
     /// The text as it is seen when the cursor is somewhere else. Widgets: `☐`, `☑`, `―` and `{address}`.
-    fn seen(text: &str) -> String {
+    pub fn seen(text: &str) -> String {
         let mut out = text.to_string();
         let index = znotes_plugin::TextIndex::new(text);
         for d in decorations(text).iter().rev().filter(|d| replaces(d)) {
@@ -580,7 +580,7 @@ mod tests {
     }
 
     /// Styles and blocks with their source.
-    fn styled(text: &str) -> Vec<(What, String)> {
+    pub fn styled(text: &str) -> Vec<(What, String)> {
         decorations(text)
             .into_iter()
             .filter(|d| !replaces(d) && !is_table(d))

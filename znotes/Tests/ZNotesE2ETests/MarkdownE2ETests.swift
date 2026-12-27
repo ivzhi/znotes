@@ -165,6 +165,25 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(lines.indices.filter { lines[$0].contains("[x]") }, [1102])
     }
 
+    // IVZH-282: the same for a long definition list, and both sides scroll together in it.
+    func testLongDefinitionList() throws {
+        let text = "before\n\n" + (0..<1200).map { "term \($0)\n: words about it\n\n" }.joined() + "# after\n\n" + String(repeating: "end\n\n", count: 60)
+        let rect = { (i: Int, tag: String) in "document.querySelectorAll('\(tag)')[\(i)].getBoundingClientRect()" }
+        let top = "[...document.querySelectorAll('dt')].find(t => t.getBoundingClientRect().bottom > 1).textContent + '.'"
+        var steps = [open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('dt').length", "1200"),
+                     eval("document.querySelectorAll('dl').length", "lists"),
+                     eval("Math.abs((\(rect(500, "dt")).top - \(rect(499, "dd")).bottom) - (\(rect(499, "dt")).top - \(rect(498, "dd")).bottom)) < 0.1", "gap"),
+                     eval("\(rect(3, "dd")).left > \(rect(3, "dt")).left && +getComputedStyle(document.querySelector('dt')).fontWeight > 500", "look")]
+        for n in [3, 499, 500, 501, 1100, 620] {
+            steps += [["op": "scroll-text", "range": [(text as NSString).range(of: "term \(n)\n").location, 0]], until(top, "term \(n).")]
+        }
+        for n in [700, 1000, 999, 40] { steps += [eval("scrollBy(0, \(rect(n, "dt")).top)", "x"), state("\"first\":\"term \(n)\"")] }
+        try launch(steps)
+        XCTAssertEqual(try value("lists"), "3")
+        XCTAssertEqual(try value("gap"), "true")
+        XCTAssertEqual(try value("look"), "true")
+    }
+
     // 21: the split does not make keys slower as the text grows. Opening the panel once laid out the whole text, and TextKit
     // then moved every paragraph at each key: 90 ms here instead of 3.
     func testTypingInALongDocumentInTheSplit() throws {

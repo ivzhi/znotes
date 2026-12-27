@@ -709,9 +709,7 @@ mod tests {
             "{html}"
         );
         assert_eq!(page("Дистанция\n~ 5 км\n"), "<p data-l=\"0\" data-n=\"2\">Дистанция\n~ 5 км</p>\n");
-        let deep = page(
-            &(0..700).map(|n| format!("{}a\n{}: ", if n == 0 { "" } else { "" }, "  ".repeat(n))).collect::<String>(),
-        );
+        let deep = page(&(0..700).map(|n| format!("a\n{}: ", "  ".repeat(n))).collect::<String>());
         assert_eq!(deep.matches("<dd").count(), deep.matches("</dd>").count());
     }
 
