@@ -217,7 +217,7 @@ fn nothing_is_allowed_inside() {
     for program in programs {
         assert!(run(program).is_ok(), "{program}");
     }
-    jail::enter(jail::PROFILE).unwrap();
+    jail::enter(PROFILE).unwrap();
 
     // Everything that is wrong is told at once: versions of macOS differ.
     let mut wrong = Vec::new();
