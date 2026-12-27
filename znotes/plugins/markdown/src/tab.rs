@@ -71,13 +71,17 @@ impl Waiting {
     }
 }
 
+/// What the toolbar shows: the mode, whether the document is big, a message, the state of the buttons and the language
+/// that is the first in the list of diagrams.
+type ToolbarNow = (Mode, bool, Option<String>, Option<Buttons>, Language);
+
 pub struct Tab {
     pub doc: Doc,
     /// `None`: not known before the tab is active, looks like the source.
     pub mode: Option<Mode>,
     pub panel: Panel,
     /// Mode, whether the document is big, the message, and the toolbox if it is there.
-    pub toolbar: Option<(Mode, bool, Option<String>, Option<Buttons>, Language)>,
+    pub toolbar: Option<ToolbarNow>,
     pub big: bool,
     pub on_screen: bool,
     /// Grows with every showing: the page shown longest ago goes first.
