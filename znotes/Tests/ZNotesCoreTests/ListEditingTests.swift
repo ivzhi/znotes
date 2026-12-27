@@ -541,6 +541,62 @@ final class ListTypingTests: XCTestCase {
         XCTAssertEqual(perform(.indent(unit: "  "), "|99. a|\n     1. b"), "|  99. a|\n     100. b", "b stays where it is, next to a")
     }
 
+    // MARK: The numbers of the result as it stands
+
+    /// The command as the editor does it, without the selection; the numbers of every list follow each other.
+    private func counted(_ source: String, _ command: (ListEditing) -> ListTyping?,
+                         file: StaticString = #filePath, line: UInt = #line) -> String? {
+        let text = source as NSString
+        guard let typing = command(ListEditing(text: text, lines: LineIndex(text))) else { return nil }
+        let next = apply(typing, to: text)
+        XCTAssertNil(gap(next), file: file, line: line)
+        return next as String
+    }
+
+    private func span(_ text: String, _ range: ClosedRange<Int>) -> NSRange {
+        let lines = LineIndex(text as NSString), start = lines.start(ofLine: range.lowerBound)
+        return NSRange(location: start, length: lines.contentEnd(ofLine: range.upperBound) - start)
+    }
+
+    /// With the number "100." the line "b" is next to "a", with "2." it is under it: counted for one, it must not be
+    /// written for the other.
+    func testNumbersThatChangeTheNestingWhichChangesTheNumbers() {
+        let source = "- p\n  99. \n  100. a\n       1. b\n  101. \n  - x"
+        XCTAssertEqual(counted(source) { $0.perform(.indent(unit: "  "), on: span(source, 1...2), lineEnding: .lf) },
+                       "- p\n    1. \n    2. a\n       1. b\n  3. \n  - x")
+        let back = "- p\n      1. a\n      2. b\n      3. c\n      w\n      - x\n      99. e\n  100. d"
+        XCTAssertEqual(counted(back) { $0.perform(.outdent(tabWidth: 4), on: span(back, 1...2), lineEnding: .lf) },
+                       "- p\n  1. a\n  2. b\n      1. c\n      w\n      - x\n      99. e\n  3. d")
+    }
+
+    /// The line without a marker moves right with its item and no longer ends the list: "d" is counted after "b".
+    func testLinesMovedRightJoinLists() {
+        let source = "- p\n  98. a\n      1. b\n  - [x] c\n   w\n   99. d"
+        XCTAssertEqual(counted(source) { $0.unnest(NSRange(location: span(source, 1...1).location, length: 0)) },
+                       "- p\n98. a\n        1. b\n    - [x] c\n     w\n     2. d")
+    }
+
+    /// The first number stays with the items that are above, also when the others are now in an outer list.
+    func testTheUpperPartKeepsTheFirstNumber() {
+        let source = "- p\n  8. a\n     1. c\n   9. d\n  10. e"
+        XCTAssertEqual(counted(source) { $0.perform(.outdent(tabWidth: 2), on: span(source, 2...3), lineEnding: .lf) },
+                       "- p\n  8. a\n   9. c\n 1. d\n  2. e")
+    }
+
+    /// The new level under "a" starts with 1 and does not take the first number from the list around it.
+    func testANewLevelLeavesTheFirstNumberToTheListAroundIt() {
+        let source = "- b\n1. a\n  2. c\n3. d"
+        XCTAssertEqual(counted(source) { $0.perform(.moveUp, on: span(source, 1...1), lineEnding: .lf) },
+                       "1. a\n- b\n  1. c\n2. d")
+    }
+
+    /// "a" stays the top of its list, also when "b" that did not move is in a list of its own.
+    func testALineMovedToTheTopOfAListKeepsTheFirstNumber() {
+        let source = "1. a\n\n   1. b\n2. c"
+        XCTAssertNil(counted(source) { $0.perform(.moveDown, on: span(source, 0...0), lineEnding: .lf) },
+                     "the plain move is enough: \"\\n1. a\\n   1. b\\n2. c\"")
+    }
+
     func testCommandsOnOrdinaryTextAreLeftToTheEditor() {
         XCTAssertNil(perform(.indent(unit: "  "), "|a\nb|"))
         XCTAssertEqual(perform(.indent(unit: "   "), "1. a\n|b|\n1. c"), "1. a\n|   b|\n2. c", "the lists around become one")
@@ -564,6 +620,31 @@ final class ListTypingTests: XCTestCase {
         // Further to the right than the wider number asks for.
         let tooFar = after.replacingOccurrences(of: "        1. x", with: "          1. x")
         XCTAssertEqual(changedLevel(before as NSString, tooFar as NSString, line: 2, "delete"), "line 6 changed its level")
+    }
+
+    /// "101. n5" from further out goes above the nested "n4" and is too wide for it: "n4" moves right to stay nested
+    /// (seed 256695). Both buttons make the same text.
+    func testAnItemMovedAboveANestedOneKeepsItNestedUnderAWideMarker() {
+        let before = "100. n1\n     1. n3\n        1. n4\n           - x\n    101. n5"
+        XCTAssertEqual(perform(.moveUp, "100. n1\n     1. n3\n        1. n4\n    101. n5|"),
+                       "100. n1\n     1. n3\n    101. n5|\n         1. n4")
+        XCTAssertEqual(perform(.moveDown, "100. n1\n     1. n3\n        1. n4|\n    101. n5"),
+                       "100. n1\n     1. n3\n    101. n5\n         1. n4|")
+        // What is under the nested item moves with it.
+        XCTAssertEqual(counted(before) { $0.perform(.moveDown, on: span(before, 2...3), lineEnding: .lf) },
+                       "100. n1\n     1. n3\n    101. n5\n         1. n4\n            - x")
+        // A line without a marker that was under an item, too.
+        XCTAssertEqual(perform(.moveUp, "99. a\n    1. b\n       c\n   100. d|"), "99. a\n    1. b\n   100. d|\n        c")
+    }
+
+    /// "b" moves down together with what is under it: "- x" stays under "b", whose number gets wider, and is not
+    /// taken by "c" that went above them.
+    func testLinesUnderAMovedItemStayUnderIt() {
+        for x in ["- x", "x"] {
+            let source = "1. a\n   1. b\n      \(x)\n2. c\n   10. d"
+            XCTAssertEqual(counted(source) { $0.perform(.moveDown, on: span(source, 1...2), lineEnding: .lf) },
+                           "1. a\n2. c\n   10. b\n       \(x)\n   11. d")
+        }
     }
 
     // MARK: Long lists: AC-24, AC-25

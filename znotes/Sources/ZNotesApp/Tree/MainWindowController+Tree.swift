@@ -112,7 +112,7 @@ extension MainWindowController {
 
     /// Only when asked: switching tabs does not move the tree.
     func showCurrentFile() {
-        if let url = activeDocument?.fileURL { folderTree?.reveal(url.standardizedFileURL.path) }
+        if let url = activeDocument?.fileURL { folderTree?.reveal(url.standardizedFileURL.path, isOpenFile: true) }
     }
 
     /// Where a tab without a file is offered to be saved. Nil: the tree is not on the screen, has no current folder, or

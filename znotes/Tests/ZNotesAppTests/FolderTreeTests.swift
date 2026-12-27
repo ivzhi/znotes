@@ -22,6 +22,8 @@ final class FolderTreeTests: XCTestCase {
         // The tree goes here through the temporary folder, where other programs make folders all the time, and it shows a
         // hundred of them on a page. With "!" the name sorts before theirs and stays on the first one.
         support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-tree-\(UUID().uuidString.prefix(8))")
+        // A late save of the settings writes the folder again after tearDown.
+        removeAtExit(support)
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         root = files.standardizedFileURL.path
@@ -364,6 +366,36 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertEqual(tree.model.pageSize, 100)
         XCTAssertTrue(tree.model.showsHidden)
         waitUntil("a hidden file") { rows().contains(".dot") }
+    }
+
+    /// The tree learns in the background that a file is open, and then the file goes to the first page. The tree goes after it,
+    /// but not after the user has chosen something else.
+    func testCurrentFileIsFollowedToTheOpenOnes() throws {
+        for i in 100..<350 { try file("f\(i)") }
+        showRoot()
+        func isKnownAsOpen(_ path: String) -> Bool { app.openFiles.files.keys.contains { FilePath.name($0) == FilePath.name(path) } }
+        let clip = tree.view.scrollView.contentView
+
+        let f300 = root + "/f300"
+        open(f300)
+        wc.showCurrentFile()
+        XCTAssertFalse(isKnownAsOpen(f300), "the case this test is about")
+        XCTAssertEqual(selected, [f300])
+        XCTAssertEqual(rows().last, "files 3/3")
+        waitUntil("known as open") { isKnownAsOpen(f300) }
+        XCTAssertEqual(selected, [f300])
+        XCTAssertEqual(rows().first, "f300*")
+        XCTAssertEqual(rows().last, "files 1/3")
+        XCTAssertTrue(clip.bounds.contains(outline.rect(ofRow: try XCTUnwrap(row(f300)))), "on the screen")
+
+        let f250 = root + "/f250", f251 = root + "/f251"
+        open(f250)
+        wc.showCurrentFile()
+        XCTAssertFalse(isKnownAsOpen(f250))
+        select(f251)
+        waitUntil("known as open") { isKnownAsOpen(f250) }
+        XCTAssertEqual(selected, [f251])
+        XCTAssertEqual(rows().last, "files 2/3")
     }
 
     /// Wherever the user was on the page before, the new one is seen from its beginning.

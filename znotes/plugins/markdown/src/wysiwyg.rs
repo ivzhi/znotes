@@ -6,7 +6,7 @@
 use crate::app::App;
 use crate::decorate::{self, Block, Style, What, Widget};
 use crate::identity::{Identity, Kind};
-use crate::image_load::{address, Address, Picture};
+use crate::image_load::{address, Address, Picture, Trouble};
 use crate::image_view::{Area, ImageView, Shown, FRAME};
 use crate::modes::Mode;
 use crate::strings;
@@ -25,6 +25,11 @@ const SHORT: u32 = 300_000;
 const QUICK: Duration = Duration::from_millis(4);
 /// Before a view is in the text its width is not known.
 const SOME_AREA: Area = Area { width: 600.0, height: 400.0, scale: 2.0 };
+/// Images that are read, downloaded or decoded at once, in all tabs together: from the disk and from the web.
+const LOCAL_AT_ONCE: usize = 2;
+const WEB_AT_ONCE: usize = 4;
+/// Files from the web kept for a wider window, in all tabs together. The rest is not kept.
+const KEPT_FILES: usize = 100 << 20;
 /// Every level of headings has its size.
 const HEADINGS: [f32; 6] = [1.7, 1.45, 1.3, 1.2, 1.1, 1.0];
 
@@ -41,12 +46,34 @@ enum Load {
 
 struct Loaded {
     load: Load,
-    /// Of its reading, download or decoding.
+    web: bool,
+    /// Of its reading, download or decoding; 0: nothing is going on.
     task: u64,
-    /// The file: a wider window needs more pixels.
+    /// The file, only from the web: a larger window needs more pixels. A local one is read again.
     data: Option<Arc<Vec<u8>>>,
-    /// Width it was decoded for.
-    pixels: u32,
+    /// The place it was decoded for last, in pixels.
+    place: (u32, u32),
+}
+
+impl Loaded {
+    fn new(load: Load, web: bool) -> Loaded {
+        Loaded { load, web, task: 0, data: None, place: (0, 0) }
+    }
+
+    /// There is something to do for it, once it is on the screen.
+    fn is_wanted(&self, area: Area) -> bool {
+        self.task == 0
+            && match &self.load {
+                Load::Waiting => true,
+                Load::Ready(p) => {
+                    !p.whole
+                        && (!self.web || self.data.is_some())
+                        && self.place != area.pixels()
+                        && area.needs_more(p.size, p.pixels)
+                }
+                Load::Blocked | Load::NoFolder | Load::Failed => false,
+            }
+    }
 }
 
 /// What the tab has while it is in this mode.
@@ -102,7 +129,8 @@ impl Look {
     }
 
     /// `selection`: a table that comes out of an edit of its part stays the source while the cursor is in it.
-    fn take(&mut self, rev: u64, marks: Vec<decorate::Decoration>, selection: &[Range16]) {
+    /// Returns what goes on for images that are not in the text any more.
+    fn take(&mut self, rev: u64, marks: Vec<decorate::Decoration>, selection: &[Range16]) -> Vec<u64> {
         let widgets = marks.iter().filter_map(|m| match &m.what {
             What::Widget(w) => Some((m.range, kind(w))),
             _ => None,
@@ -119,7 +147,15 @@ impl Look {
         self.marks = marks;
         self.rev = rev;
         let used: HashSet<String> = self.pictures().map(|p| p.1.to_string()).collect();
-        self.images.retain(|url, _| used.contains(url));
+        let mut tasks = Vec::new();
+        self.images.retain(|url, i| {
+            let keep = used.contains(url);
+            if !keep && i.task != 0 {
+                tasks.push(i.task);
+            }
+            keep
+        });
+        tasks
     }
 
     /// Number, address and text of every image.
@@ -218,8 +254,39 @@ impl Look {
         self.views = views;
     }
 
-    fn task(&mut self, task: u64) -> Option<(&String, &mut Loaded)> {
-        self.images.iter_mut().find(|i| i.1.task == task)
+    fn task(&mut self, task: u64) -> Option<&mut Loaded> {
+        self.images.values_mut().find(|i| i.task == task)
+    }
+
+    /// Addresses of what is on the screen and has something to do, in the order of the text.
+    fn wanted(&self) -> Vec<String> {
+        if !self.images.values().any(|i| i.is_wanted(self.area)) {
+            return Vec::new();
+        }
+        let mut seen = HashSet::new();
+        self.pictures()
+            .filter(|(id, url, _)| {
+                self.images.get(*url).is_some_and(|i| i.is_wanted(self.area))
+                    && self.views.get(id).is_some_and(ImageView::is_visible)
+                    && seen.insert(*url)
+            })
+            .map(|p| p.1.to_string())
+            .collect()
+    }
+
+    /// Takes the place for images from the window. `true`: it is another one.
+    fn measure(&mut self) -> bool {
+        let area = self.views.values().find_map(ImageView::area).unwrap_or(self.area);
+        std::mem::replace(&mut self.area, area) != area
+    }
+
+    /// Tests: what every image is made of.
+    pub fn pixels(&self) -> Vec<(&str, (u32, u32))> {
+        let of = |(url, i): (_, &Loaded)| match &i.load {
+            Load::Ready(p) => Some((url, p.pixels)),
+            _ => None,
+        };
+        self.images.iter().map(|(url, i)| (url.as_str(), i)).filter_map(of).collect()
     }
 
     /// Tests: what every image on the screen is, and its size.
@@ -368,7 +435,8 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         let doc = tab.doc;
         if let Some(look) = &mut tab.look {
-            look.take(rev, marks.unwrap_or_default(), &selected(doc));
+            let tasks = look.take(rev, marks.unwrap_or_default(), &selected(doc));
+            self.forget_tasks(tasks);
             self.send_layer(key);
             self.want_images(key);
         }
@@ -405,13 +473,14 @@ impl App {
 
     /// The tab goes to another mode.
     pub fn undecorate(&mut self, key: u64) {
+        self.forget_images(key);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.look.is_some()) else { return };
         tab.look = None;
         tab.forget_source();
         if let Err(e) = tab.doc.clear_decorations(LAYER) {
             self.host.log(LogLevel::Warn, &format!("the text stays formatted: {e}"));
         }
-        self.forget_images(key);
+        self.next_images();
     }
 
     /// A click on a check box changes one character: the selection and the scroll position stay. `action`: for a table.
@@ -431,14 +500,21 @@ impl App {
 
     // ---- Images --------------------------------------------------------------------------------------------
 
+    /// All images of a tab. `next_images` has to follow: others may have been waiting for their places.
     pub fn forget_images(&mut self, key: u64) {
-        self.downloads.forget(key);
-        for (key, task) in self.decoder.forget(key) {
-            self.worker.call_later(key, task, crate::image_load::DECODE_TIME);
+        let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
+        let tasks = look.images.drain().map(|i| i.1.task).filter(|t| *t != 0).collect();
+        self.forget_tasks(tasks);
+    }
+
+    fn forget_tasks(&mut self, tasks: Vec<u64>) {
+        for task in tasks {
+            self.downloads.forget(task);
+            self.decoder.forget(task);
         }
     }
 
-    /// An image came on the screen: only now it is read.
+    /// An image came on the screen for the first time.
     pub fn make_view(&mut self, doc: Doc, id: u64) -> Option<WidgetView> {
         let key = doc.handle();
         let host = self.host;
@@ -447,7 +523,10 @@ impl App {
         let load = Rc::new(move || {
             crate::app::later(host, move |a| a.load_images(key));
         });
-        let view = ImageView::new(host, load)?;
+        let seen = Rc::new(move || {
+            crate::app::later(host, App::next_images);
+        });
+        let view = ImageView::new(host, load, seen)?;
         let given = view.view();
         look.views.insert(id, view);
         self.want_images(key);
@@ -460,7 +539,7 @@ impl App {
         }
     }
 
-    /// Starts to load what is on the screen and is not there yet.
+    /// Finds out what images are, now that they have views.
     fn want_images(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         let web = tab.web_images;
@@ -471,21 +550,69 @@ impl App {
             .map(|p| p.1.to_string())
             .collect();
         for url in missing {
-            self.ids += 1;
-            let task = self.ids;
-            let load = match address(&url) {
+            let of = address(&url);
+            let load = match of {
                 Address::Web if !web => Load::Blocked,
-                Address::Web if self.downloads.load(key, task, &url) => Load::Waiting,
                 Address::Local if look.folder.is_none() && !url.trim().starts_with('/') => Load::NoFolder,
-                Address::Local => {
-                    self.files.read(key, task, url.trim().to_string(), look.folder.clone());
-                    Load::Waiting
-                }
-                Address::Web | Address::Other => Load::Failed,
+                Address::Web | Address::Local => Load::Waiting,
+                Address::Other => Load::Failed,
             };
-            look.images.insert(url, Loaded { load, task, data: None, pixels: 0 });
+            look.images.insert(url, Loaded::new(load, of == Address::Web));
         }
         look.show(self.host);
+        self.next_images();
+    }
+
+    /// Starts to load what is on the screen, as much as may be loaded at once. A file is read only now: those that wait
+    /// take no memory.
+    pub fn next_images(&mut self) {
+        let mut free = [LOCAL_AT_ONCE, WEB_AT_ONCE];
+        for i in self.tabs.values().filter_map(|t| t.look.as_ref()).flat_map(|l| l.images.values()) {
+            if i.task != 0 {
+                let free = &mut free[usize::from(i.web)];
+                *free = free.saturating_sub(1);
+            }
+        }
+        let (mut moved, mut failed) = (Vec::new(), Vec::new());
+        for (key, tab) in &mut self.tabs {
+            let Some(look) = &mut tab.look else { continue };
+            if look.wanted().is_empty() {
+                continue;
+            }
+            if look.measure() {
+                moved.push(*key);
+            }
+            for url in look.wanted() {
+                let Some(image) = look.images.get_mut(&url) else { continue };
+                let free = &mut free[usize::from(image.web)];
+                if *free == 0 {
+                    continue;
+                }
+                self.ids += 1;
+                (image.task, image.place) = (self.ids, look.area.pixels());
+                match &image.data {
+                    Some(data) => self.decoder.decode(*key, image.task, data.clone(), image.place),
+                    None if !image.web => {
+                        self.files.read(*key, image.task, url.trim().to_string(), look.folder.clone());
+                    }
+                    None if self.downloads.load(*key, image.task, &url) => {}
+                    None => {
+                        (image.task, image.load) = (0, Load::Failed);
+                        failed.push(*key);
+                        continue;
+                    }
+                }
+                *free -= 1;
+            }
+        }
+        for key in failed {
+            if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
+                look.show(self.host);
+            }
+        }
+        for key in moved {
+            self.send_layer(key);
+        }
     }
 
     /// `web`: only those that were waiting for the permission. Otherwise all: the files may have changed.
@@ -494,8 +621,9 @@ impl App {
         let folder = crate::app::folder_of(tab.doc);
         let Some(look) = &mut tab.look else { return };
         look.folder = folder;
-        look.images.retain(|_, i| web && !matches!(i.load, Load::Blocked));
-        if !web {
+        if web {
+            look.images.retain(|_, i| !matches!(i.load, Load::Blocked));
+        } else {
             self.forget_images(key);
         }
         self.want_images(key);
@@ -519,76 +647,64 @@ impl App {
     /// The file of an image has been read.
     pub fn image_came(&mut self, key: u64, task: u64, data: Option<Vec<u8>>) {
         let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
-        let area = look.views.values().find_map(ImageView::area).unwrap_or(look.area);
-        look.area = area;
-        let Some((_, image)) = look.task(task) else { return };
-        match data {
-            Some(data) => {
-                let data = Arc::new(data);
-                image.data = Some(data.clone());
-                image.pixels = area.pixels();
-                self.start_decoding(key, task, data, area.pixels());
-            }
-            None => {
-                image.load = Load::Failed;
-                look.show(self.host);
-            }
+        if look.measure() {
+            self.send_layer(key);
         }
-    }
-
-    fn start_decoding(&mut self, key: u64, task: u64, data: Arc<Vec<u8>>, pixels: u32) {
-        for (key, task) in self.decoder.decode(key, task, data, pixels) {
-            self.worker.call_later(key, task, crate::image_load::DECODE_TIME);
-        }
-    }
-
-    /// `None`: it cannot be decoded, or not in time.
-    pub fn image_decoded(&mut self, task: u64, picture: Option<Picture>) {
-        let (key, started) = self.decoder.finished(task);
-        for (key, task) in started {
-            self.worker.call_later(key, task, crate::image_load::DECODE_TIME);
-        }
-        let Some(key) = key else { return };
         let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
-        let Some((_, image)) = look.task(task) else { return };
+        let place = look.area.pixels();
+        let Some(image) = look.task(task) else { return };
+        if let Some(data) = data {
+            let data = Arc::new(data);
+            image.data = image.web.then(|| data.clone());
+            image.place = place;
+            self.decoder.decode(key, task, data, place);
+            return;
+        }
+        image.task = 0;
+        // The one for a smaller window stays: its file is gone.
+        if !matches!(image.load, Load::Ready(_)) {
+            image.load = Load::Failed;
+        }
+        look.show(self.host);
+        self.next_images();
+    }
+
+    /// The process that decoded an image is gone.
+    pub fn image_decoded(&mut self, task: u64, picture: std::result::Result<Picture, Trouble>) {
+        if let Err(Trouble::NoProcess(why)) = &picture {
+            if !std::mem::replace(&mut self.told, true) {
+                self.host.log(LogLevel::Error, &format!("images cannot be decoded: {why}"));
+            }
+        }
+        let Some(key) = self.decoder.finished(task) else { return };
+        let looks = self.tabs.values().filter_map(|t| t.look.as_ref());
+        // Without those on their way: they are asked when they come.
+        let ready = looks.flat_map(|l| l.images.values()).filter(|i| i.task == 0 || i.task == task);
+        let kept: usize = ready.filter_map(|i| i.data.as_ref()).map(|d| d.len()).sum();
+        let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
+        let Some(image) = look.task(task) else { return };
+        image.task = 0;
         match picture {
-            Some(p) => {
-                if p.whole {
+            Ok(p) => {
+                if p.whole || kept > KEPT_FILES {
                     image.data = None;
                 }
                 image.load = Load::Ready(p);
             }
-            // The one for a narrower window stays.
-            None if matches!(image.load, Load::Ready(_)) => return,
-            None => image.load = Load::Failed,
+            // The one for a smaller window stays.
+            Err(_) if matches!(image.load, Load::Ready(_)) => {}
+            Err(_) => (image.load, image.data) = (Load::Failed, None),
         }
-        self.sharpen(key); // the window may have become wider meanwhile
         self.send_layer(key);
+        self.next_images(); // also this one again: the window may have become larger meanwhile
     }
 
     /// The window may have got another size.
     pub fn fit_images(&mut self, key: u64) {
         let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
-        let Some(area) = look.views.values().find_map(ImageView::area).filter(|a| *a != look.area) else { return };
-        look.area = area;
-        self.sharpen(key);
-        self.send_layer(key);
-    }
-
-    /// Images decoded for a narrower window are decoded again.
-    fn sharpen(&mut self, key: u64) {
-        let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
-        let area = look.area;
-        let mut again = Vec::new();
-        for image in look.images.values_mut().filter(|i| matches!(i.load, Load::Ready(_)) && i.pixels < area.pixels()) {
-            if let Some(data) = &image.data {
-                self.ids += 1;
-                (image.task, image.pixels) = (self.ids, area.pixels());
-                again.push((image.task, data.clone()));
-            }
-        }
-        for (task, data) in again {
-            self.start_decoding(key, task, data, area.pixels());
+        if look.measure() {
+            self.send_layer(key);
+            self.next_images();
         }
     }
 }
@@ -725,7 +841,7 @@ mod tests {
         let mut l = look("![x](a)\n\n![x](b)\n\n![y](a)\n");
         assert_eq!(l.pictures().map(|p| p.1).collect::<Vec<_>>(), ["a", "b", "a"]);
         for url in ["a", "b"] {
-            l.images.insert(url.into(), Loaded { load: Load::Failed, task: 0, data: None, pixels: 0 });
+            l.images.insert(url.into(), Loaded::new(Load::Failed, false));
         }
         l.take(2, decorate::decorations("![x](b)\n"), &[]);
         assert_eq!(l.images.keys().collect::<Vec<_>>(), ["b"]);

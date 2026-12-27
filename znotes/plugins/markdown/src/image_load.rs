@@ -1,26 +1,37 @@
 //! Images for the formatted text: downloads and decoding, both in the background and both with limits.
 //!
-//! The queues belong to the main thread. What is finished comes back through a sink and has to be given to `finished`.
+//! Both belong to the main thread. What is finished comes back through a sink and has to be given to `finished`.
+//! What to load next is decided in `wysiwyg`.
 
 use crate::images::LARGEST;
+use crate::raster::{Raster, PROGRAM};
 use block2::DynBlock;
-use objc2::rc::{autoreleasepool, Allocated, Retained};
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::collections::{HashMap, VecDeque};
+use std::ffi::{c_char, c_int, c_short, c_void, CStr, OsStr};
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-const DOWNLOADS: usize = 4;
 const DOWNLOAD_TIME: f64 = 30.0;
 const REDIRECTS: usize = 10;
+/// Processes at once, for all tabs together.
 const DECODERS: usize = 2;
-/// An image that takes longer is not shown.
-pub const DECODE_TIME: Duration = Duration::from_secs(5);
-const LARGEST_AREA: f64 = 100e6;
+/// An image that takes longer is not shown. The process ends itself after 5 s of work, but other programs may keep the
+/// processor busy.
+const DECODE_TIME: Duration = Duration::from_secs(10);
+/// How soon a process that nobody needs any more is stopped.
+const STOP_TIME: Duration = Duration::from_millis(20);
 
 // ---- Addresses -----------------------------------------------------------------------------------------------
 
@@ -154,63 +165,42 @@ define_class!(
     }
 );
 
-struct Running {
-    key: u64,
-    task: u64,
-    download: Retained<NSURLSessionDataTask>,
-}
-
 /// Images from the web. Nothing is written to the disk, and there are no cookies and no passwords.
 pub struct Downloads {
     done: Done,
     /// It keeps its delegate until it is invalidated.
     session: Option<Retained<NSURLSession>>,
-    waiting: VecDeque<(u64, u64, String)>,
-    running: HashMap<usize, Running>,
+    /// Whose they are, and their tasks.
+    running: HashMap<usize, (u64, u64, Retained<NSURLSessionDataTask>)>,
 }
 
 impl Downloads {
     pub fn new(done: Done) -> Downloads {
-        Downloads { done, session: None, waiting: VecDeque::new(), running: HashMap::new() }
+        Downloads { done, session: None, running: HashMap::new() }
     }
 
     /// `false`: this is no address at all.
     pub fn load(&mut self, key: u64, task: u64, url: &str) -> bool {
-        if NSURL::URLWithString(&NSString::from_str(url.trim())).is_none() {
-            return false;
-        }
-        self.waiting.push_back((key, task, url.trim().to_string()));
-        self.start();
+        let Some(url) = NSURL::URLWithString(&NSString::from_str(url.trim())) else { return false };
+        let session = self.session.get_or_insert_with(|| session(self.done.clone()));
+        let download = session.dataTaskWithURL(&url);
+        self.running.insert(download.taskIdentifier(), (key, task, download.clone()));
+        download.resume();
         true
-    }
-
-    fn start(&mut self) {
-        while self.running.len() < DOWNLOADS {
-            let Some((key, task, url)) = self.waiting.pop_front() else { return };
-            let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) else { continue };
-            let session = self.session.get_or_insert_with(|| session(self.done.clone()));
-            let download = session.dataTaskWithURL(&url);
-            self.running.insert(download.taskIdentifier(), Running { key, task, download: download.clone() });
-            download.resume();
-        }
     }
 
     /// Whose download it was: `None` if nobody waits for it any more.
     pub fn finished(&mut self, id: usize) -> Option<(u64, u64)> {
-        let running = self.running.remove(&id);
-        self.start();
-        running.map(|r| (r.key, r.task))
+        self.running.remove(&id).map(|r| (r.0, r.1))
     }
 
-    pub fn forget(&mut self, key: u64) {
-        self.waiting.retain(|w| w.0 != key);
+    pub fn forget(&mut self, task: u64) {
         self.running.retain(|_, r| {
-            if r.key == key {
-                r.download.cancel();
+            if r.1 == task {
+                r.2.cancel();
             }
-            r.key != key
+            r.1 != task
         });
-        self.start();
     }
 }
 
@@ -247,160 +237,247 @@ pub struct Picture {
     pub image: Retained<NSImage>,
     /// In points, one for each pixel of the file.
     pub size: (f64, f64),
-    /// There is nothing sharper in the file, or it has no pixels at all (then it is made for the width asked for).
+    /// What it is made of.
+    pub pixels: (u32, u32),
+    /// There is nothing sharper in the file.
     pub whole: bool,
 }
 
 // SAFETY: made on one thread and then only read: nothing changes an image after it has left its thread.
 unsafe impl Send for Picture {}
 
-/// Called on the decoding thread with the number of the job.
-type Decoded = Arc<dyn Fn(u64, Option<Picture>) -> bool + Send + Sync>;
+impl Picture {
+    fn new(raster: &Raster) -> Option<Picture> {
+        let (w, h, row) = (raster.width as isize, raster.height as isize, raster.width as usize * 4);
+        // SAFETY: with no planes given the bitmap has its own memory.
+        let bitmap = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(), std::ptr::null_mut(), w, h, 8, 4, true, false, NSDeviceRGBColorSpace, row as isize, 32,
+            )?
+        };
+        let to = bitmap.bitmapData();
+        if to.is_null() || bitmap.bytesPerRow() != row as isize || raster.pixels.len() != raster.length() {
+            return None;
+        }
+        // SAFETY: the bitmap has `h` rows of `row` bytes, that is `length`, and nobody else knows of it yet.
+        unsafe { std::ptr::copy_nonoverlapping(raster.pixels.as_ptr(), to, raster.pixels.len()) };
+        let space = if raster.wide { NSColorSpace::displayP3ColorSpace() } else { NSColorSpace::sRGBColorSpace() };
+        let bitmap = bitmap.bitmapImageRepByRetaggingWithColorSpace(&space)?;
+        let pixels = (raster.width, raster.height);
+        Some(Picture { image: shown(&bitmap, raster.size), size: raster.size, pixels, whole: raster.whole })
+    }
+}
 
-/// Every image has a thread of its own: one that hangs cannot be stopped, only left alone.
+/// Why there is no picture.
+#[derive(Debug, PartialEq)]
+pub enum Trouble {
+    /// The process did not start.
+    NoProcess(String),
+    /// It gave no picture, or not in time.
+    NoPicture,
+}
+
+/// Called on a background thread with the number of the job, when its process is gone.
+type Decoded = Arc<dyn Fn(u64, Result<Picture, Trouble>) -> bool + Send + Sync>;
+
+struct Job {
+    key: u64,
+    task: u64,
+    data: Arc<Vec<u8>>,
+    largest: (u32, u32),
+}
+
+/// Every image is decoded by a process of its own (`raster::PROGRAM`), which can be stopped at any moment.
 pub struct Decoder {
+    program: PathBuf,
     done: Decoded,
-    waiting: VecDeque<(u64, u64, Arc<Vec<u8>>, u32)>,
-    running: HashMap<u64, u64>,
+    waiting: VecDeque<Job>,
+    /// By task: whose it is, and the sign for its thread to stop the process.
+    running: HashMap<u64, (u64, Arc<AtomicBool>)>,
 }
 
 impl Decoder {
-    pub fn new(done: Decoded) -> Decoder {
-        Decoder { done, waiting: VecDeque::new(), running: HashMap::new() }
+    pub fn new(program: PathBuf, done: Decoded) -> Decoder {
+        Decoder { program, done, waiting: VecDeque::new(), running: HashMap::new() }
     }
 
-    /// `width`: how many pixels wide it can be on the screen. Returns the jobs that have started: after `DECODE_TIME`
-    /// each of them has to be given to `finished`.
-    #[must_use]
-    pub fn decode(&mut self, key: u64, task: u64, data: Arc<Vec<u8>>, width: u32) -> Vec<(u64, u64)> {
-        self.waiting.push_back((key, task, data, width));
-        self.start()
+    /// `largest`: how many pixels wide and high it can be on the screen.
+    pub fn decode(&mut self, key: u64, task: u64, data: Arc<Vec<u8>>, largest: (u32, u32)) {
+        self.waiting.push_back(Job { key, task, data, largest });
+        self.start();
     }
 
-    fn start(&mut self) -> Vec<(u64, u64)> {
-        let mut started = Vec::new();
+    fn start(&mut self) {
         while self.running.len() < DECODERS {
-            let Some((key, task, data, width)) = self.waiting.pop_front() else { break };
-            let done = self.done.clone();
-            let thread = std::thread::Builder::new().name("znotes-md-decoder".into()).spawn(move || {
-                let picture = autoreleasepool(|_| catch_unwind(|| decode(&data, width)).ok().flatten());
-                done(task, picture);
-            });
-            if thread.is_ok() {
-                self.running.insert(task, key);
-                started.push((key, task));
+            let Some(Job { key, task, data, largest }) = self.waiting.pop_front() else { break };
+            let (done, program, stop) = (self.done.clone(), self.program.clone(), Arc::new(AtomicBool::new(false)));
+            self.running.insert(task, (key, stop.clone()));
+            let work = move || {
+                let picture = catch_unwind(|| {
+                    let raster = ask(&program, &data, largest, &stop)?;
+                    autoreleasepool(|_| Picture::new(&raster)).ok_or(Trouble::NoPicture)
+                });
+                done(task, picture.unwrap_or(Err(Trouble::NoPicture)));
+            };
+            if let Err(e) = std::thread::Builder::new().name("znotes-md-image".into()).spawn(work) {
+                // The answer comes later in this case too.
+                (self.done)(task, Err(Trouble::NoProcess(e.to_string())));
             }
         }
-        started
     }
 
-    /// The answer has come, or its time is over. `None`: nobody waits for it any more.
-    pub fn finished(&mut self, task: u64) -> (Option<u64>, Vec<(u64, u64)>) {
-        (self.running.remove(&task), self.start())
+    /// The answer has come. `None`: nobody waits for it any more.
+    pub fn finished(&mut self, task: u64) -> Option<u64> {
+        let running = self.running.remove(&task);
+        self.start();
+        running.filter(|r| !r.1.load(Ordering::Relaxed)).map(|r| r.0)
     }
 
-    /// Returns the jobs that have started instead.
-    #[must_use]
-    pub fn forget(&mut self, key: u64) -> Vec<(u64, u64)> {
-        self.waiting.retain(|w| w.0 != key);
-        // Their threads end by themselves.
-        self.running.retain(|_, k| *k != key);
-        self.start()
-    }
-}
-
-/// The first frame, not wider than `width` pixels.
-pub fn decode(data: &[u8], width: u32) -> Option<Picture> {
-    let start = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data).trim_ascii_start();
-    if start.starts_with(b"<") {
-        drawing(data, width)
-    } else {
-        pixels(data, width)
+    /// Its place is free only when the process is gone: `finished` is called for it as for all others.
+    pub fn forget(&mut self, task: u64) {
+        self.waiting.retain(|w| w.task != task);
+        if let Some((_, stop)) = self.running.get(&task) {
+            stop.store(true, Ordering::Relaxed);
+        }
     }
 }
 
-#[link(name = "ImageIO", kind = "framework")]
-extern "C-unwind" {
-    // CFData, CFDictionary and CFString are NSData, NSDictionary and NSString. What `Create` and `Copy` give is owned.
-    fn CGImageSourceCreateWithData(data: &NSData, options: Option<&Options>) -> *mut AnyObject;
-    fn CGImageSourceCopyPropertiesAtIndex(source: &AnyObject, at: usize, options: Option<&Options>) -> *mut Options;
-    fn CGImageSourceCreateThumbnailAtIndex(source: &AnyObject, at: usize, options: &Options) -> *mut AnyObject;
-    static kCGImagePropertyPixelWidth: &'static NSString;
-    static kCGImagePropertyPixelHeight: &'static NSString;
-    static kCGImagePropertyOrientation: &'static NSString;
-    static kCGImageSourceCreateThumbnailFromImageAlways: &'static NSString;
-    static kCGImageSourceCreateThumbnailWithTransform: &'static NSString;
-    static kCGImageSourceThumbnailMaxPixelSize: &'static NSString;
-    static kCGImageSourceShouldCacheImmediately: &'static NSString;
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        self.running.values().for_each(|r| r.1.store(true, Ordering::Relaxed));
+    }
 }
 
-type Options = NSDictionary<NSString, AnyObject>;
+/// The program next to the library this code is in.
+pub fn program() -> PathBuf {
+    let mut about =
+        Library { file: std::ptr::null(), base: std::ptr::null(), name: std::ptr::null(), at: std::ptr::null() };
+    let here: fn() -> PathBuf = program;
+    // SAFETY: the address is one of this library, and the name lives as long as the library.
+    let library = unsafe {
+        let found = dladdr(here as *const c_void, &raw mut about) != 0 && !about.file.is_null();
+        found.then(|| Path::new(OsStr::from_bytes(CStr::from_ptr(about.file).to_bytes())))
+    };
+    library.and_then(Path::parent).unwrap_or(Path::new("/")).join(PROGRAM)
+}
 
-/// PNG, JPEG, GIF, HEIC, WebP…
-fn pixels(data: &[u8], width: u32) -> Option<Picture> {
-    let data = NSData::with_bytes(data);
-    // SAFETY: the types are as described above, and the results are checked for NULL by `from_raw`.
+/// `Dl_info` of macOS.
+#[repr(C)]
+struct Library {
+    file: *const c_char,
+    base: *const c_void,
+    name: *const c_char,
+    at: *const c_void,
+}
+
+/// `pollfd` of macOS.
+#[repr(C)]
+struct Poll {
+    fd: RawFd,
+    events: c_short,
+    revents: c_short,
+}
+
+const POLLIN: c_short = 1;
+const POLLOUT: c_short = 4;
+const F_GETFL: c_int = 3;
+const F_SETFL: c_int = 4;
+const F_SETNOSIGPIPE: c_int = 73;
+const O_NONBLOCK: c_int = 4;
+
+extern "C" {
+    fn dladdr(address: *const c_void, about: *mut Library) -> c_int;
+    fn poll(fds: *mut Poll, count: u32, ms: c_int) -> c_int;
+    fn fcntl(fd: RawFd, command: c_int, ...) -> c_int;
+}
+
+/// Ends the process whatever happens, and waits until it is gone.
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// One image: the process gets the file and gives the pixels. When it returns, the process is gone.
+fn ask(program: &Path, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> Result<Raster, Trouble> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(Trouble::NoPicture);
+    }
+    let child = Command::new(program)
+        .args([largest.0.to_string(), largest.1.to_string()])
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Trouble::NoProcess(format!("{}: {e}", program.display())))?;
+    talk(&mut Process(child), data, largest, stop).ok_or(Trouble::NoPicture)
+}
+
+/// The pipes may be open in another process that was started at the same moment, so their end is not waited for alone.
+fn talk(process: &mut Process, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> Option<Raster> {
+    let deadline = Instant::now() + DECODE_TIME;
+    let (mut to, mut from) = (process.0.stdin.take(), process.0.stdout.take()?);
+    // SAFETY: calls for open files of this function. znotes would end with the first write to a process that is gone.
     unsafe {
-        let source = Retained::from_raw(CGImageSourceCreateWithData(&data, None))?;
-        // Only the header is read here.
-        let about = Retained::from_raw(CGImageSourceCopyPropertiesAtIndex(&source, 0, None))?;
-        let number = |key| about.objectForKey(key)?.downcast_ref::<NSNumber>().map(|n| n.doubleValue());
-        let (w, h) = (number(kCGImagePropertyPixelWidth)?, number(kCGImagePropertyPixelHeight)?);
-        if w < 1.0 || h < 1.0 || w * h > LARGEST_AREA {
+        for fd in [to.as_ref()?.as_raw_fd(), from.as_raw_fd()] {
+            if fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) < 0 {
+                return None;
+            }
+        }
+        if fcntl(to.as_ref()?.as_raw_fd(), F_SETNOSIGPIPE, 1) < 0 {
             return None;
         }
-        // 5…8: the camera was turned on its side.
-        let turned = number(kCGImagePropertyOrientation).is_some_and(|o| o >= 5.0);
-        let size = if turned { (h, w) } else { (w, h) };
-        let scale = (f64::from(width.max(1)) / size.0).min(1.0);
-        let longest = (w.max(h) * scale).ceil().max(1.0);
-        let (yes, longest) = (NSNumber::new_bool(true), NSNumber::new_f64(longest));
-        let options = NSDictionary::<NSString, AnyObject>::from_slices(
-            &[
-                kCGImageSourceCreateThumbnailFromImageAlways,
-                kCGImageSourceCreateThumbnailWithTransform,
-                kCGImageSourceShouldCacheImmediately,
-                kCGImageSourceThumbnailMaxPixelSize,
-            ],
-            &[&*yes, &*yes, &*yes, &*longest],
-        );
-        let image = Retained::from_raw(CGImageSourceCreateThumbnailAtIndex(&source, 0, &options))?;
-        let image: *const AnyObject = &*image;
-        let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &*image.cast());
-        Some(Picture { image: shown(&bitmap, size), size, whole: scale >= 1.0 })
     }
-}
-
-/// SVG. `NSImage` has no address to start from here, and it loads nothing that the file refers to.
-fn drawing(data: &[u8], width: u32) -> Option<Picture> {
-    let source = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(data))?;
-    let size = source.size();
-    let sane = |n: f64| n.is_finite() && (1.0..1e6).contains(&n);
-    if !sane(size.width) || !sane(size.height) {
-        return None;
+    let (mut left, mut answer, mut part) = (data, Vec::new(), vec![0; 1 << 16]);
+    // One byte more than expected is enough to see that the answer is wrong.
+    let mut expected = Raster::HEADER;
+    loop {
+        if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return None;
+        }
+        // Asked before reading: what the process has written is then all there.
+        let gone = process.0.try_wait().ok()?.is_some();
+        loop {
+            match from.read(&mut part) {
+                Ok(0) => return Raster::read(answer, largest),
+                Ok(n) => answer.extend_from_slice(&part[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => return None,
+            }
+            if expected == Raster::HEADER && answer.len() >= expected {
+                expected += Raster::about(&answer, largest)?.length();
+                answer.reserve_exact(expected.saturating_sub(answer.len()) + part.len());
+            }
+            if answer.len() > expected {
+                return None;
+            }
+        }
+        if gone {
+            return Raster::read(answer, largest);
+        }
+        while let Some(pipe) = to.as_mut() {
+            match pipe.write(left) {
+                Ok(n) => left = &left[n..],
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                // It wants no more. The answer may still be there.
+                Err(_) => left = &[],
+            }
+            if left.is_empty() {
+                to = None;
+            }
+        }
+        let wait = |fd, events| Poll { fd, events, revents: 0 };
+        // A negative number is skipped.
+        let mut fds = [wait(from.as_raw_fd(), POLLIN), wait(to.as_ref().map_or(-1, |t| t.as_raw_fd()), POLLOUT)];
+        // SAFETY: two structures, as said.
+        unsafe { poll(fds.as_mut_ptr(), 2, STOP_TIME.as_millis() as c_int) };
     }
-    // It has no pixels of its own: twice as many as points are enough for any screen.
-    let scale = (f64::from(width.max(1)) / size.width).min(2.0);
-    let (w, h) = ((size.width * scale).ceil().max(1.0), (size.height * scale).ceil().max(1.0));
-    if w * h > LARGEST_AREA {
-        return None;
-    }
-    // SAFETY: with no planes given the bitmap has its own memory.
-    let bitmap = unsafe {
-        let rep: Allocated<NSBitmapImageRep> = NSBitmapImageRep::alloc();
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            rep, std::ptr::null_mut(), w as isize, h as isize, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0,
-        )?
-    };
-    let bitmap = bitmap.bitmapImageRepByRetaggingWithColorSpace(&NSColorSpace::sRGBColorSpace())?;
-    // The current context belongs to the thread.
-    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap)?;
-    NSGraphicsContext::setCurrentContext(Some(&context));
-    source.drawInRect(NSRect::new(NSPoint::ZERO, NSSize::new(w, h)));
-    context.flushGraphics();
-    NSGraphicsContext::setCurrentContext(None);
-    let size = (size.width, size.height);
-    Some(Picture { image: shown(&bitmap, size), size, whole: scale >= 2.0 })
 }
 
 /// `size` in points.
@@ -415,24 +492,44 @@ fn shown(bitmap: &NSBitmapImageRep, size: (f64, f64)) -> Retained<NSImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
+    use crate::files::tests::Folder;
     use std::net::{TcpListener, TcpStream};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{channel, Receiver};
 
     const LONG: Duration = Duration::from_secs(20);
 
-    fn bitmap(w: isize, h: isize) -> Vec<u8> {
-        unsafe {
-            let rep = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-                NSBitmapImageRep::alloc(), std::ptr::null_mut(), w, h, 8, 1, false, false, NSDeviceWhiteColorSpace, 0, 0,
-            ).unwrap();
-            rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()).unwrap().to_vec()
+    /// A program instead of the real one. The answer of the script goes to the plugin.
+    struct Program(Folder, PathBuf);
+
+    impl Program {
+        fn new(name: &str, script: &str) -> Program {
+            let folder = Folder::new(name);
+            let path = folder.file("program");
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Program(folder, path)
+        }
+
+        /// It answers with these bytes.
+        fn answering(name: &str, answer: &[u8]) -> Program {
+            let program = Program::new(name, "cat >/dev/null; cat \"${0%program}answer\"");
+            std::fs::write(program.0 .0.join("answer"), answer).unwrap();
+            program
+        }
+
+        fn ask(&self, data: &[u8]) -> Result<Raster, Trouble> {
+            ask(&self.1, data, (8, 8), &AtomicBool::new(false))
         }
     }
 
-    fn pixels_wide(p: &Picture) -> isize {
-        p.image.representations().iter().map(|r| r.pixelsWide()).max().unwrap_or(0)
+    fn answer(width: u32, height: u32) -> Vec<u8> {
+        let mut raster = Raster { width, height, size: (4.0, 2.0), whole: true, wide: false, pixels: Vec::new() };
+        raster.pixels = vec![255; raster.length()];
+        let mut out = Vec::new();
+        raster.write(&mut out).unwrap();
+        out
     }
 
     #[test]
@@ -452,72 +549,150 @@ mod tests {
         }
     }
 
+    /// 7 of the plan: only an answer that is right in everything becomes a picture.
     #[test]
-    fn images_are_made_as_small_as_they_are_shown() {
-        let png = bitmap(400, 100);
-        let p = decode(&png, 1000).unwrap();
-        assert_eq!((p.size, p.whole, pixels_wide(&p)), ((400.0, 100.0), true, 400), "never larger than itself");
-        let p = decode(&png, 200).unwrap();
-        assert_eq!((p.size, p.whole, pixels_wide(&p)), ((400.0, 100.0), false, 200));
-    }
-
-    /// 19: the size is known from the header, before anything is decoded.
-    #[test]
-    fn too_many_pixels() {
-        let png = |w: u32, h: u32| {
-            let mut data = bitmap(1, 1);
-            data[16..20].copy_from_slice(&w.to_be_bytes());
-            data[20..24].copy_from_slice(&h.to_be_bytes());
-            let crc = data[12..29].iter().fold(!0u32, |c, b| {
-                (0..8).fold(c ^ u32::from(*b), |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 })
-            });
-            data[29..33].copy_from_slice(&(!crc).to_be_bytes());
-            data
+    fn wrong_answers() {
+        let good = answer(4, 2);
+        let program = Program::answering("good", &good);
+        let raster = program.ask(b"abc").unwrap();
+        assert_eq!((raster.width, raster.height, raster.pixels.len()), (4, 2, 32));
+        let picture = Picture::new(&raster).unwrap();
+        assert_eq!((picture.size, picture.pixels, picture.whole), ((4.0, 2.0), (4, 2), true));
+        let space = |wide| {
+            let picture = Picture::new(&Raster { wide, ..raster.clone() }).unwrap();
+            let bitmap = picture.image.representations().firstObject().unwrap().downcast::<NSBitmapImageRep>().unwrap();
+            bitmap.colorSpace()
         };
-        assert!(decode(&png(1, 1), 100).is_some(), "the header is still good");
-        assert!(decode(&png(20_000, 20_000), 100).is_none());
-        assert!(decode(b"not an image", 100).is_none());
-        assert!(decode(b"", 100).is_none());
-    }
-
-    #[test]
-    fn svg() {
-        let svg = |more: &str| {
-            format!("<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\" fill=\"#f00\"/>{more}</svg>")
+        assert_eq!((space(true), space(false)), (NSColorSpace::displayP3ColorSpace(), NSColorSpace::sRGBColorSpace()));
+        let with = |at: usize, byte: u8| {
+            let mut a = good.clone();
+            a[at] = byte;
+            a
         };
-        let p = decode(svg("").as_bytes(), 1000).unwrap();
-        assert_eq!((p.size, p.whole, pixels_wide(&p)), ((40.0, 20.0), true, 80));
-        let p = decode(svg("").as_bytes(), 50).unwrap();
-        assert_eq!((p.size, p.whole, pixels_wide(&p)), ((40.0, 20.0), false, 50));
-        assert!(decode(b"<html>", 100).is_none());
-        // Nothing it refers to is asked for.
-        let (port, count) = serve(|_, _| {});
-        let more = format!(
-            "<image xlink:href=\"http://127.0.0.1:{port}/a.png\" width=\"9\" height=\"9\"/><use href=\"http://127.0.0.1:{port}/b.svg#x\"/>\
-             <style>@import url(http://127.0.0.1:{port}/c.css);</style>"
-        );
-        assert!(decode(svg(&more).as_bytes(), 100).is_some());
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(count.load(Ordering::Relaxed), 0);
+        let mut endless_size = good.clone();
+        endless_size[12..20].copy_from_slice(&f64::NAN.to_le_bytes());
+        for (name, bytes) in [
+            ("empty", Vec::new()),
+            ("part of the header", good[..20].to_vec()),
+            ("no pixels", good[..Raster::HEADER].to_vec()),
+            ("a byte less", good[..good.len() - 1].to_vec()),
+            ("a byte more", [&good[..], b"x"].concat()),
+            ("much more", [&good[..], &[0; 1 << 20]].concat()),
+            ("wider than asked", answer(9, 2)),
+            ("higher than asked", answer(2, 9)),
+            ("no width", answer(0, 2)),
+            ("huge", with(7, 255)),
+            ("another format", with(0, b'X')),
+            ("not a yes or no", with(28, 2)),
+            ("no size", endless_size),
+        ] {
+            assert_eq!(Program::answering("wrong", &bytes).ask(b"abc"), Err(Trouble::NoPicture), "{name}");
+        }
     }
 
+    /// 6 of the plan: the process ends while it is given a large file. Without F_SETNOSIGPIPE the signal ends the
+    /// program that writes, so the test runs itself once more with the default action, as in znotes.
     #[test]
-    fn decoding_goes_on_after_one_that_hangs() {
+    fn a_process_that_ends_early() {
+        const AGAIN: &str = "ZNOTES_TEST_SIGPIPE";
+        if std::env::var_os(AGAIN).is_none() {
+            let mut again = Command::new(std::env::current_exe().unwrap());
+            again.args(["--exact", "image_load::tests::a_process_that_ends_early"]).env(AGAIN, "1");
+            let output = again.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            return;
+        }
+        extern "C" {
+            fn signal(number: c_int, action: usize) -> usize;
+        }
+        // SAFETY: SIGPIPE gets its default action.
+        unsafe { signal(13, 0) };
+        let large = vec![0; 20 << 20];
+        // The first one takes no more, but its answer may still come: the plugin goes on writing.
+        for script in ["exec 0<&-; sleep 0.5", "exit 0", "head -c 100000 >/dev/null; exit 1", "kill -9 $$"] {
+            assert_eq!(Program::new("early", script).ask(&large), Err(Trouble::NoPicture), "{script}");
+        }
+        // It has all it needs before the end of the file.
+        let program = Program::answering("half", &answer(4, 2));
+        std::fs::write(&program.1, "#!/bin/sh\nexec cat \"${0%program}answer\"\n").unwrap();
+        assert!(program.ask(&large).is_ok());
+        let none = ask(Path::new("/no/such/program"), &large, (8, 8), &AtomicBool::new(false));
+        assert!(matches!(none, Err(Trouble::NoProcess(why)) if why.contains("/no/such/program")));
+    }
+
+    type Answers = Receiver<(u64, bool)>;
+
+    fn decoder(program: &Program) -> (Decoder, Answers) {
         let (tx, rx) = channel();
         let tx = Mutex::new(tx);
-        let mut d = Decoder::new(Arc::new(move |task, p| tx.lock().unwrap().send((task, p.is_some())).is_ok()));
-        let png = Arc::new(bitmap(10, 10));
-        assert_eq!(d.decode(1, 10, png.clone(), 5), [(1, 10)]);
-        assert_eq!(d.decode(1, 11, png.clone(), 5), [(1, 11)]);
-        assert_eq!(d.decode(2, 12, png.clone(), 5), []);
-        // The first one is given up, whether it has answered or not.
-        assert_eq!(d.finished(10), (Some(1), vec![(2, 12)]));
-        assert_eq!(d.finished(10).0, None);
-        let mut got: Vec<_> = (0..3).map(|_| rx.recv_timeout(LONG).unwrap()).collect();
-        got.sort_unstable();
-        assert_eq!(got, [(10, true), (11, true), (12, true)]);
-        assert_eq!(d.forget(1), []);
-        assert_eq!(d.finished(11).0, None);
+        let done: Decoded = Arc::new(move |task, p| tx.lock().unwrap().send((task, p.is_ok())).is_ok());
+        (Decoder::new(program.1.clone(), done), rx)
+    }
+
+    /// Numbers of the processes that have started, from the file they write.
+    fn started(program: &Program, count: usize) -> Vec<String> {
+        let read = || std::fs::read_to_string(program.0 .0.join("pids")).unwrap_or_default();
+        for _ in 0..1000 {
+            if read().lines().count() >= count {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        read().lines().map(str::to_string).collect()
+    }
+
+    fn alive(pid: &str) -> bool {
+        Command::new("/bin/kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success()
+    }
+
+    #[test]
+    fn two_processes_at_once() {
+        let program = Program::new("two", "echo $$ >>\"${0%program}pids\"; exec sleep 100");
+        let (mut d, rx) = decoder(&program);
+        let data = Arc::new(b"abc".to_vec());
+        for task in 10..15 {
+            d.decode(task % 2, task, data.clone(), (8, 8));
+        }
+        let first = started(&program, 2);
+        assert_eq!((first.len(), d.running.len(), d.waiting.len()), (2, 2, 3));
+        // One that waits is only taken out. One that runs keeps its place until its process is gone.
+        d.forget(12);
+        d.forget(10);
+        assert_eq!((d.running.len(), d.waiting.len()), (2, 2));
+        assert_eq!(rx.recv_timeout(LONG), Ok((10, false)));
+        assert_eq!(d.finished(10), None, "nobody waits for it");
+        assert_eq!((d.running.len(), d.waiting.len()), (2, 1));
+        assert_eq!(d.finished(10), None);
+        let all = started(&program, 3);
+        assert_eq!(all.iter().map(|p| alive(p)).filter(|a| *a).count(), 2);
+        // The plugin is turned off.
+        drop(d);
+        for _ in 0..2 {
+            assert!(!rx.recv_timeout(LONG).unwrap().1);
+        }
+        assert!(!all.iter().any(|p| alive(p)));
+    }
+
+    #[test]
+    fn a_process_that_hangs_is_stopped() {
+        let program = Program::new("hangs", "echo $$ >>\"${0%program}pids\"; exec sleep 100");
+        let (mut d, rx) = decoder(&program);
+        let start = Instant::now();
+        d.decode(1, 10, Arc::new(vec![0; 1 << 20]), (8, 8));
+        assert_eq!(rx.recv_timeout(LONG), Ok((10, false)));
+        assert!(start.elapsed() >= DECODE_TIME);
+        assert_eq!(d.finished(10), Some(1));
+        assert!(!alive(&started(&program, 1)[0]));
+    }
+
+    /// Another process of znotes, such as a shell, may have got the end of the pipe.
+    #[test]
+    fn a_pipe_open_elsewhere() {
+        let program = Program::answering("elsewhere", &answer(4, 2));
+        std::fs::write(&program.1, "#!/bin/sh\nsleep 5 &\nexec cat \"${0%program}answer\"\n").unwrap();
+        let start = Instant::now();
+        assert!(program.ask(b"abc").is_ok());
+        assert!(start.elapsed() < Duration::from_secs(4));
     }
 
     /// A server that counts its connections.
@@ -581,26 +756,24 @@ mod tests {
             assert_eq!((got, d.finished(id)), (want, Some((7, 70))), "{path}");
         }
         assert!(!d.load(7, 70, "http://[::1"));
+        assert!(d.running.is_empty());
     }
 
     #[test]
-    fn four_at_once_and_none_after_the_tab_is_closed() {
+    fn forgotten_downloads_are_cancelled() {
         let (port, count) = serve(|_, _| std::thread::sleep(LONG));
         let (mut d, rx) = downloads();
-        for i in 0..9 {
-            d.load(i % 2, i, &format!("http://127.0.0.1:{port}/{i}"));
+        for i in 0..4 {
+            d.load(1, i, &format!("http://127.0.0.1:{port}/{i}"));
         }
-        let wait = |n: usize| {
-            (0..500).any(|_| (count.load(Ordering::Relaxed) >= n, std::thread::sleep(Duration::from_millis(10))).0)
-        };
-        assert!(wait(4));
-        assert_eq!((d.running.len(), d.waiting.len()), (4, 5));
+        let all =
+            (0..500).any(|_| (count.load(Ordering::Relaxed) >= 4, std::thread::sleep(Duration::from_millis(10))).0);
+        assert!(all);
         d.forget(0);
-        assert!(wait(6));
-        assert_eq!((d.running.len(), d.waiting.len()), (4, 0));
-        d.forget(1);
-        assert!(d.running.is_empty() && d.waiting.is_empty());
-        for _ in 0..6 {
+        assert_eq!(d.running.len(), 3);
+        (1..4).for_each(|i| d.forget(i));
+        assert!(d.running.is_empty());
+        for _ in 0..4 {
             let (id, data) = rx.recv_timeout(LONG).unwrap();
             assert_eq!((d.finished(id), data), (None, None));
         }
