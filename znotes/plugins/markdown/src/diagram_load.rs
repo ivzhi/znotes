@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// A drawing that takes longer is stopped.
-const LONGEST: Duration = Duration::from_secs(10);
+pub const LONGEST: Duration = Duration::from_secs(10);
 /// After this time others do not wait for it any more: they get a second process.
 const PATIENCE: Duration = Duration::from_secs(2);
 const PROCESSES: usize = 2;
@@ -62,6 +62,7 @@ struct Shared {
     program: PathBuf,
     language: Language,
     done: Drawn,
+    longest: Duration,
     idle: Duration,
     state: Mutex<State>,
     change: Condvar,
@@ -86,14 +87,15 @@ impl Shared {
 
 impl Drawer {
     pub fn new(program: PathBuf, done: Drawn) -> Drawer {
-        Drawer::with(program, done, IDLE, lockdown)
+        Drawer::with(program, done, LONGEST, IDLE, lockdown)
     }
 
-    /// `idle`: how long a process without work lives. `lockdown`: is macOS in Lockdown Mode?
-    pub fn with(program: PathBuf, done: Drawn, idle: Duration, lockdown: fn() -> bool) -> Drawer {
+    /// `longest`: how long one drawing may take. `idle`: how long a process without work lives. `lockdown`: is macOS in
+    /// Lockdown Mode?
+    pub fn with(program: PathBuf, done: Drawn, longest: Duration, idle: Duration, lockdown: fn() -> bool) -> Drawer {
         let queue = |language| {
             let (program, done) = (program.clone(), done.clone());
-            Arc::new(Shared { program, language, done, idle, state: Mutex::default(), change: Condvar::new() })
+            Arc::new(Shared { program, language, done, longest, idle, state: Mutex::default(), change: Condvar::new() })
         };
         Drawer { queues: Language::ALL.map(queue), lockdown }
     }
@@ -213,7 +215,7 @@ fn draw(
                     .map_err(|e| Trouble::NoProcess(format!("{}: {e}", shared.program.display())))?,
             ),
         };
-        let answer = it.ask(&request, started + LONGEST, shared);
+        let answer = it.ask(&request, started + shared.longest, shared);
         if it.child.memory() > MOST_MEMORY {
             *process = None;
         }
