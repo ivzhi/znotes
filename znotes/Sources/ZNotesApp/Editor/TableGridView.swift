@@ -309,7 +309,7 @@ final class TableGridView: NSView {
         style.background.setFill()
         dirty.fill()
         if isTaken {
-            (owner.textHasFocus ? NSColor.selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor).setFill()
+            owner.selectionColor.setFill()
             all.intersection(dirty).fill()
         }
         NSColor.labelColor.withAlphaComponent(0.05).setFill()
