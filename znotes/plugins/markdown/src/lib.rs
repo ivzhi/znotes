@@ -1,6 +1,7 @@
 //! Markdown for znotes: the rendered document next to its source, or the source itself formatted in place.
 
 mod app;
+mod bytes;
 mod decorate;
 mod diff;
 mod edits;

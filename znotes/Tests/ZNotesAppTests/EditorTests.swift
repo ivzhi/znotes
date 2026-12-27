@@ -239,6 +239,27 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(text, "a a a\nb b b\na a a")
     }
 
+    func testReplaceAllKeepsTheCaretAtItsText() {
+        // The caret is at "|", which is not in the text.
+        for (before, pattern, replacement, after) in [
+            ("cat dog cat |end cat", "cat", "tiger", "tiger dog tiger |end tiger"),
+            ("cat dog cat |end cat", "cat ", "", "dog |end cat"),
+            ("cat |cat", "cat", "tiger", "tiger |tiger"), ("cat| cat", "cat", "tiger", "tiger| tiger"),
+            ("cat tiger ti|ger", "tiger", "ox", "cat ox ox|"), ("cat ca|t", "cat", "tiger", "tiger ti|ger"),
+            ("one c|at", "cat", "\u{1F431}", "one |\u{1F431}"), // not in the middle of a character
+        ] {
+            make(before.replacingOccurrences(of: "|", with: ""))
+            tv.setSelectedRange(NSRange(location: (before as NSString).range(of: "|").location, length: 0))
+            let bar = FindBar(frame: .zero)
+            bar.editor = editor
+            bar.findField.stringValue = pattern
+            bar.replaceField.stringValue = replacement
+            bar.replaceAll(nil)
+            XCTAssertEqual(text, after.replacingOccurrences(of: "|", with: ""))
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: (after as NSString).range(of: "|").location, length: 0), after)
+        }
+    }
+
     @MainActor
     func testFindNextAndReplaceOne() async {
         make("cat dog cat dog")

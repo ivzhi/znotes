@@ -92,6 +92,30 @@ public final class SearchBudget: @unchecked Sendable {
     }
 }
 
+/// Where the places of a text are after "Replace All". Its edit is one from the first match to the last and does not tell
+/// how far the text between the matches moved.
+public struct ReplacedPlaces: Sendable {
+    /// From the first match to the last: its start and end in the old text and its end in the new one.
+    private var matches: [(start: Int, end: Int, newEnd: Int)] = []
+
+    mutating func add(_ match: NSRange, newEnd: Int) { matches.append((match.location, NSMaxRange(match), newEnd)) }
+
+    /// The offset in the new text of what is at `offset` in the old one. Inside a match it stays as far from the start of
+    /// the match as it was, but not past the end of the replacement.
+    public func moved(_ offset: Int) -> Int {
+        var low = 0, high = matches.count // the matches before `low` start before `offset`
+        while low < high {
+            let middle = (low + high) / 2
+            if matches[middle].start < offset { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0 else { return offset }
+        let match = matches[low - 1]
+        if offset >= match.end { return offset + match.newEnd - match.end }
+        let shift = low > 1 ? matches[low - 2].newEnd - matches[low - 2].end : 0
+        return min(offset + shift, match.newEnd)
+    }
+}
+
 /// Find and replace over an NSString. Plain text, whole word and case options are compiled into one
 /// regular expression; in regex mode the replacement may use groups as `$1` or `\1` (`$0` is the whole match).
 public struct TextSearch {
@@ -315,22 +339,25 @@ public struct TextSearch {
 
     /// Replaces every match in `range` with one edit spanning first to last match (one undo step).
     /// All or nothing: a scan stopped by the budget or given up by the engine gives no edit.
-    public func replaceAll(in s: NSString, range: NSRange? = nil) -> (edit: TextEdit?, count: Int) {
+    /// `places` tells where each place of the text is after the edit.
+    public func replaceAll(in s: NSString, range: NSRange? = nil) -> (edit: TextEdit?, count: Int, places: ReplacedPlaces) {
         let full = range ?? NSRange(location: 0, length: s.length)
         let out = NSMutableString()
         var pos = -1
         var start = 0
         var count = 0
+        var places = ReplacedPlaces()
         let complete = enumerate(s, full) { m, off, str in
             let loc = m.range.location + off
             if pos < 0 { pos = loc; start = loc }
             out.append(s.substring(with: NSRange(location: pos, length: loc - pos)))
             out.append(regex.replacementString(for: m, in: str, offset: 0, template: template))
             pos = loc + m.range.length
+            places.add(NSRange(location: loc, length: m.range.length), newEnd: start + out.length)
             count += 1
             return true
         }
-        guard complete, count > 0, budget?.isExhausted != true else { return (nil, 0) }
-        return (TextEdit(NSRange(location: start, length: pos - start), out as String), count)
+        guard complete, count > 0, budget?.isExhausted != true else { return (nil, 0, ReplacedPlaces()) }
+        return (TextEdit(NSRange(location: start, length: pos - start), out as String), count, places)
     }
 }
