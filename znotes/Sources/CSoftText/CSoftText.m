@@ -293,6 +293,13 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
         end = newline == NSNotFound ? length : newline + 1;
     }
 
+    // Boundaries after that part are in the next lines, which did not change: they only move. Dropped here, they would
+    // be missing with no word to TextKit, which joins wrong paragraphs at some later edit.
+    while (end < length && moved.count && moved.items[moved.count - 1] > end) {
+        moved.count--;
+        far--;
+    }
+
     NSUInteger first = firstAfter(&soft, start); // <= near: nothing before the edit moved
     if (first > near) first = near;
     NSUInteger last = far;

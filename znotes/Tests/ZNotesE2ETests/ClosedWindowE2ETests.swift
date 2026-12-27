@@ -368,7 +368,9 @@ final class ClosedWindowE2ETests: XCTestCase {
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_LANG"] = "en"
         env["ZNOTES_TEST_SCRIPT"] = script.path
-        env["ZNOTES_TEST_ALERT_ANSWER"] = answers
+        // The start-up files of a shell run programs just before its prompt. On a loaded machine that is when the app quits: it asks
+        // about the running process, and without an answer it would wait forever.
+        env["ZNOTES_TEST_ALERT_ANSWER"] = ["quitWithRunningProcesses=first", answers].compactMap { $0 }.joined(separator: ",")
         p.environment = env
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
