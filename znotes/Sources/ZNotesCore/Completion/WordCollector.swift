@@ -58,12 +58,15 @@ public struct WordCollector: Sendable {
         if !units.isEmpty { text.getCharacters(&units, range: NSRange(location: low, length: units.count)) }
 
         /// The least distance to the word being typed, and the first place with it.
-        var found: [String: (distance: Int, at: Int)] = [:]
+        typealias Place = (distance: Int, at: Int)
+        var found: [String: (place: Place, spelled: String)] = [:]
         // A word cut by an end of the part read is not one of the text.
         let cutBefore = low > 0 && isWordCharacter(text.character(at: low - 1))
         let cutAfter = high < text.length && isWordCharacter(text.character(at: high))
         let first = typed.utf16.first
         units.withUnsafeBufferPointer { units in
+            // The same word comes thousands of times in a long text: a string is made of it once, not every time.
+            var places: [Spelling: Place] = [:]
             var i = 0
             let n = units.count
             while i < n {
@@ -77,19 +80,26 @@ public struct WordCollector: Sendable {
                       // Numbers are not words.
                       !(units[i] >= 0x30 && units[i] <= 0x39),
                       at >= caret || at + length <= prefix.location else { continue }
-                // Most words fail here, without a string made of them.
+                // Most words fail here.
                 if let first, first < 128, units[i] < 128 {
                     let c = units[i]
                     if (c >= 0x41 && c <= 0x5A ? c | 0x20 : c) != first { continue }
                 }
-                let word = String(decoding: UnsafeBufferPointer(rebasing: units[i..<k]), as: UTF16.self)
-                guard word.lowercased().hasPrefix(typed) else { continue }
+                let spelling = Spelling(units: UnsafeBufferPointer(rebasing: units[i..<k]))
                 let distance = abs(at - prefix.location)
-                if let known = found[word], known.distance <= distance { continue }
-                found[word] = (distance, at)
+                if let known = places[spelling], known.distance <= distance { continue }
+                places[spelling] = (distance, at)
+            }
+            for (spelling, place) in places {
+                let word = String(decoding: spelling.units, as: UTF16.self)
+                guard word.lowercased().hasPrefix(typed) else { continue }
+                // Two spellings in units may be one string: composed and decomposed letters.
+                // The nearest is offered: the order of `places` is not the same every time.
+                if let known = found[word], (known.place.distance, known.place.at) <= (place.distance, place.at) { continue }
+                found[word] = (place, word)
             }
         }
-        var words = found.sorted { ($0.value.distance, $0.value.at) < ($1.value.distance, $1.value.at) }.map(\.key)
+        var words = found.values.sorted { ($0.place.distance, $0.place.at) < ($1.place.distance, $1.place.at) }.map(\.spelled)
         var keywords: [String] = []
         if let language {
             if language.ignoresCase {
@@ -101,6 +111,15 @@ public struct WordCollector: Sendable {
             }
         }
         return words.map { Candidate(word: $0, isKeyword: false) } + keywords.map { Candidate(word: $0, isKeyword: true) }
+    }
+
+    /// A word as it stands in the text read, not copied.
+    private struct Spelling: Hashable {
+        let units: UnsafeBufferPointer<unichar>
+
+        static func == (a: Spelling, b: Spelling) -> Bool { a.units.elementsEqual(b.units) }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(bytes: UnsafeRawBufferPointer(units)) }
     }
 
     /// What to offer for `typed`, which begins like the prefix the candidates were collected for. What is typed already

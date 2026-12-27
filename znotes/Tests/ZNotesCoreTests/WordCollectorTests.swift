@@ -22,6 +22,14 @@ final class WordCollectorTests: XCTestCase {
         XCTAssertEqual(offered("x1 12345 123abc 12|", language: nil), [])
     }
 
+    func testAWordThatComesManyTimesStandsWhereItIsNearest() {
+        XCTAssertEqual(offered("abc_far abc_near x x x x x x x abc_far ab|", language: nil), ["abc_far", "abc_near"])
+        // The same letters written in two ways (é as one character and as e with an accent) are one word, written as where it is nearest.
+        let composed = "caf\u{E9}", decomposed = "cafe\u{301}"
+        let words = offered("\(composed) cab x x x x x x x \(decomposed) ca|", language: nil)
+        XCTAssertEqual(words.map { Array($0.unicodeScalars) }, [Array(decomposed.unicodeScalars), Array("cab".unicodeScalars)])
+    }
+
     func testCaseDoesNotMatterAndTheTypedWordIsNotOffered() {
         XCTAssertEqual(offered("Total total TOTAL tot|", language: nil), ["TOTAL", "total", "Total"])
         XCTAssertEqual(offered("total total|", language: nil), [])
