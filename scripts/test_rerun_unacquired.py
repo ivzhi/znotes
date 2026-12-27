@@ -108,6 +108,24 @@ class RerunUnacquiredTests(unittest.TestCase):
         self.github.run.update(event="push", head_branch="main")
         self.assertEqual(len(self.reruns()), 1)
 
+    def moved_to_intel(self, conclusion, runner="r"):
+        """The attempt started by early-intel.yml: Intel instead of macos-15."""
+        self.intel(conclusion, runner)
+        self.github.run["run_attempt"] = 2
+        self.github.jobs[0]["conclusion"] = "skipped"
+
+    def test_attempt_moved_to_intel(self):
+        self.moved_to_intel("failure")
+        self.assertEqual(self.reruns(), [])
+        self.github.jobs.pop()
+        self.moved_to_intel("cancelled", runner="")
+        self.assertEqual(len(self.reruns()), 1)
+
+    def test_wait_cancelled_by_early_intel(self):
+        self.github.run["conclusion"] = "cancelled"
+        self.github.annotations = []
+        self.assertEqual(self.reruns(), [])
+
     def test_failure_on_intel_stays(self):
         self.intel("failure")
         self.assertEqual(self.reruns(), [])

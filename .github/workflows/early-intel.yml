@@ -1,0 +1,36 @@
+name: early-intel
+
+# A pull request that waits for macos-15 for more than 20 minutes is checked on Intel instead: scripts/early_intel.py.
+# One job watches the queue of the whole repository, so two pull requests never take the same free runner. It ends when nothing waits.
+# `workflow_run` works only from the default branch. A manual run only shows what would be done now.
+on:
+  workflow_run:
+    workflows: [znotes]
+    types: [requested, completed]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  watch:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request'
+    # A run that waits here takes over when the current one ends, a newer one replaces it. So most runs end as cancelled.
+    concurrency:
+      group: early-intel${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      # The default branch, not the commit of the pull request.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Move pull requests that wait too long to Intel
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name != 'workflow_run' }}
+        run: python3 scripts/early_intel.py watch
