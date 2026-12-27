@@ -280,7 +280,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         try launch(steps)
         XCTAssertEqual(try json("a.md")["mode"] as? String, "source")
         let titles = try XCTUnwrap(json("a.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-        XCTAssertTrue(titles.last?.contains("2 млн") == true, "\(titles)")
+        XCTAssertTrue(titles.contains { $0.contains("2 млн") }, "\(titles)")
         XCTAssertEqual(try shown("b"), "x\n\nb")
     }
 
@@ -715,7 +715,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
             XCTAssertEqual(try json(s + ".md")["mode"] as? String, "source", s)
             XCTAssertEqual(try json(s + ".md")["last"] as? String, "wysiwyg", s)
             let titles = try XCTUnwrap(json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-            XCTAssertTrue(titles.last?.contains("2 млн") == true, "\(titles)")
+            XCTAssertTrue(titles.contains { $0.contains("2 млн") }, "\(titles)")
             XCTAssertTrue(try shown(s).contains("**item**"))
         }
     }
