@@ -185,6 +185,8 @@ struct ListRow {
         var list: Int
         var column: Int
         var row: Int
+        /// The line stays under the item of `row` wherever either of them starts, and under no other one instead.
+        var isExact = false
     }
 
     var line: ListLine
@@ -200,6 +202,8 @@ struct ListRow {
     var isMoved = false
     /// The line got another indent: the lines it stood above are read as they stand.
     var isShifted = false
+    /// No padding: the item was under no other one before a move, and it stays where it is when one takes it in.
+    var staysPut = false
 }
 
 /// Follows the nesting of list items line by line, from the top of a list down. Every nesting level under one parent
@@ -222,13 +226,20 @@ struct ListNesting {
 
     var innermost: Int? { open.last?.id }
 
+    /// How deep the last item of an open list is, by the row of that item.
+    func depth(ofRow row: Int) -> Int? { open.firstIndex { $0.row == row } }
+
+    /// The row of the open item at this depth, or of the deepest one when there are fewer.
+    func row(atDepth depth: Int) -> Int? { open.isEmpty ? nil : open[min(depth, open.count - 1)].row }
+
     /// An empty line ends all lists.
     mutating func blank() { open.removeAll(keepingCapacity: true) }
 
     /// A line without a marker ends the lists at its indent and deeper. Returns their ids.
     mutating func plain(column: Int, parent: ListRow.Parent? = nil) -> [Int] {
         var ended: [Int] = []
-        while let top = open.last, top.indent >= column || isOutside(parent, column: column) {
+        while let top = open.last,
+              top.indent >= column && !(parent?.isExact == true && parent?.row == top.row) || isOutside(parent, column: column) {
             ended.append(top.id)
             open.removeLast()
         }
@@ -238,7 +249,9 @@ struct ListNesting {
     /// Does the line stay under the last item of the open list `k`, although it may not reach the text of it any more?
     /// So it does when it stood under an item of that list or under one in the same column.
     private func keeps(_ k: Int, _ parent: ListRow.Parent?, column: Int) -> Bool {
-        guard let parent, column > open[k].indent else { return false }
+        guard let parent else { return false }
+        if parent.isExact { return open[k].row == parent.row }
+        guard column > open[k].indent else { return false }
         return open[k].oldList == parent.list || open[k].indent == parent.column
     }
 
@@ -275,6 +288,16 @@ struct ListNesting {
         if line.isBlank { blank(); return nil }
         guard line.kind != nil else { _ = plain(column: line.indentColumns); return nil }
         return item(column: line.indentColumns, content: line.textColumn, row: row)
+    }
+
+    /// Takes a line of a change, which may stay under the item it stood under. Returns its list and, for a line without
+    /// a marker, the lists it ends. `digits` is the length of its number.
+    mutating func add(_ row: ListRow, at i: Int, digits: Int) -> (list: Int?, ended: [Int]) {
+        let line = row.line, column = line.indentColumns
+        if line.isBlank { blank(); return (nil, []) }
+        guard line.kind != nil else { return (nil, plain(column: column, parent: row.parent)) }
+        return (item(column: column, content: line.textColumn(at: column, digits: digits), row: i,
+                     oldList: row.isShifted ? nil : row.list, parent: row.parent), [])
     }
 
     /// The item the line just added stands under. A line without a marker has to reach the text of it.
@@ -317,24 +340,16 @@ struct ListLayout {
         var nesting = ListNesting()
         for i in rows.indices {
             if i % 4096 == 0 { try Task.checkCancellation() }
-            let line = rows[i].line, column = line.indentColumns
-            if line.isBlank {
-                nesting.blank()
-                lists.append(nil)
+            let column = rows[i].line.indentColumns
+            let (list, ended) = nesting.add(rows[i], at: i, digits: digits[i])
+            lists.append(list)
+            if rows[i].line.isBlank {
                 above.append(-1)
                 continue
             }
-            if line.kind == nil {
-                let ended = nesting.plain(column: column, parent: rows[i].parent)
-                if watch(i) {
-                    cut.formUnion(ended)
-                    if let list = nesting.innermost { cut.insert(list) }
-                }
-                lists.append(nil)
-            } else {
-                lists.append(nesting.item(column: column, content: line.textColumn(at: column, digits: digits[i]), row: i,
-                                          oldList: rows[i].isShifted ? nil : rows[i].list,
-                                          parent: rows[i].parent))
+            if rows[i].line.kind == nil, watch(i) {
+                cut.formUnion(ended)
+                if let list = nesting.innermost { cut.insert(list) }
             }
             let item = nesting.rowAbove(rows[i])
             above.append(item?.row ?? -1)
@@ -350,7 +365,7 @@ struct ListLayout {
         /// What is missing under the item of each row.
         var missing = padding
         for i in rows.indices {
-            if above[i] >= 0 { padding[i] = padding[above[i]] + missing[above[i]] }
+            if above[i] >= 0, !rows[i].staysPut { padding[i] = padding[above[i]] + missing[above[i]] }
             guard leftmost[i] != .max else { continue }
             let text = rows[i].line.textColumn(at: rows[i].line.indentColumns + padding[i], digits: digits[i])
             missing[i] = max(0, text - leftmost[i] - padding[i])
@@ -366,10 +381,14 @@ struct ListLayout {
         var layout = try ListLayout(rows, digits: digits, watch: watch)
         var numbers = count(layout)
         // Two or three rounds in practice; the limit is for a text where they would go on for ever.
+        var isSettled = false
         for _ in 0..<10 {
             var new = start
             for (i, number) in numbers { new[i] = decimalLength(number) }
-            if new == digits { break }
+            if new == digits {
+                isSettled = true
+                break
+            }
             digits = new
             layout = try ListLayout(rows, digits: digits, watch: watch)
             numbers = count(layout)
@@ -386,14 +405,14 @@ struct ListLayout {
                 shifted[i].line.indentColumns += padding[i]
                 shifted[i].parent = nil
             }
-            if !(try close(&numbers, shifted, digits: digits, stoodUnder: { rows[$0].parent?.row })) { break }
+            if !(try close(&numbers, shifted, digits: digits, isSettled: isSettled, stoodUnder: { rows[$0].parent?.row })) { break }
         }
         return (numbers, padding)
     }
 
     /// Numbers one after another the items of every list that the change made or renumbered. A list of equal numbers
     /// stays so. True when a number changed.
-    private static func close(_ numbers: inout [Int: Int], _ rows: [ListRow], digits: [Int],
+    private static func close(_ numbers: inout [Int: Int], _ rows: [ListRow], digits: [Int], isSettled: Bool,
                               stoodUnder: (Int) -> Int?) throws -> Bool {
         let layout = try ListLayout(rows, digits: digits)
         var lists = [[Int]](repeating: [], count: layout.parents.count)
@@ -407,8 +426,10 @@ struct ListLayout {
         var isChanged = false
         for list in lists where !list.isEmpty {
             // A list that was under a shifted item and still is keeps its numbers, though it was counted with another one.
+            // So does any untouched list when the numbers did not settle: they were counted for another nesting.
             let above = layout.above[list[0]], old = rows[list[0]].list
-            if above >= 0, rows[above].isShifted, stoodUnder(list[0]) == above, let old, had[old] == list.count,
+            let wasUnder = above >= 0 && rows[above].isShifted && stoodUnder(list[0]) == above
+            if wasUnder || !isSettled, let old, had[old] == list.count,
                list.allSatisfy({ rows[$0].list == old && !rows[$0].isMoved }), list.contains(where: { numbers[$0] != nil }) {
                 for i in list { numbers[i] = nil }
                 isChanged = true
