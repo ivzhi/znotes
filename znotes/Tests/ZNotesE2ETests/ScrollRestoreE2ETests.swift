@@ -34,7 +34,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
         let first = try state("0")
         XCTAssertGreaterThan(first.top[0], 10_000, line: line)
         for n in 1...count {
-            try run([["op": "wait", "ms": 700], top("\(n)")] + (n < count ? [] : dumps("\(n)") + [["op": "scroll-by", "size": place < 1 ? 3 : -3], top("moved")]))
+            try run([["op": "place-wait"], top("\(n)")] + (n < count ? [] : dumps("\(n)") + [["op": "scroll-by", "size": place < 1 ? 3 : -3], top("moved")]))
             let now = try state("\(n)")
             assertSameRow(now, first, "restart \(n)", line: line)
             assertNumbersMatch(now, "restart \(n)", line: line)
@@ -58,7 +58,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
         let first = try state("0")
         for (n, change) in [["fontSize": 19], ["fontSize": 13, "wrapLines": false], ["wrapLines": true]].enumerated() {
             try settings(change as [String: Any])
-            try run([["op": "wait", "ms": 700], top("a\(n)")])
+            try run([["op": "place-wait"], top("a\(n)")])
             let now = try state("a\(n)")
             XCTAssertEqual(now.top[0], first.top[0], "\(change)")
             XCTAssertLessThanOrEqual(now.top[1], first.top[1], "\(change)")
@@ -73,7 +73,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
             windows[0]["frame"] = frame
             session["windows"] = windows
         }
-        try run([["op": "wait", "ms": 700], top("narrow")])
+        try run([["op": "place-wait"], top("narrow")])
         let now = try state("narrow")
         XCTAssertEqual(now.top[0], before.top[0])
         XCTAssertLessThanOrEqual(now.top[1], before.top[1])
@@ -88,7 +88,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
             try Data(text.utf8).write(to: URL(fileURLWithPath: file))
             try run([["op": "open", "path": file], ["op": "tree-toggle"], ["op": "wait", "ms": 300], ["op": "scroll", "at": 0.6],
                      ["op": "wait", "ms": 300], top(name)])
-            try run([["op": "wait", "ms": 1000], top(name + "-after")])
+            try run([["op": "place-wait"], top(name + "-after")])
             let now = try state(name + "-after")
             assertSameRow(now, try state(name), name)
             assertNumbersMatch(now, name)
@@ -103,13 +103,13 @@ final class ScrollRestoreE2ETests: XCTestCase {
         try run([["op": "open", "path": file], ["op": "scroll", "at": 0.6], ["op": "wait", "ms": 300], top("0")])
         // The line of the same number: the text moves by the ten new lines.
         try Data(((0..<10).map { "new \($0)" } + lines).joined(separator: "\n").utf8).write(to: URL(fileURLWithPath: file))
-        try run([["op": "wait", "ms": 700], top("longer")])
+        try run([["op": "place-wait"], top("longer")])
         let longer = try state("longer")
         XCTAssertEqual(longer.top[0], try state("0").top[0])
         assertNumbersMatch(longer, "longer")
         // Shorter than the place: its end.
         try Data(lines.prefix(2000).joined(separator: "\n").utf8).write(to: URL(fileURLWithPath: file))
-        try run([["op": "wait", "ms": 700], top("shorter")])
+        try run([["op": "place-wait"], top("shorter")])
         let shorter = try state("shorter")
         XCTAssertEqual(shorter.text.last?[0], 1999)
         assertNumbersMatch(shorter, "shorter")
@@ -131,7 +131,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
                 windows[0]["tabs"] = tabs
                 session["windows"] = windows
             }
-            try run([["op": "wait", "ms": 700], top("s\(n)"), dump("s\(n)")])
+            try run([["op": "place-wait"], top("s\(n)"), dump("s\(n)")])
             let now = try state("s\(n)")
             XCTAssertGreaterThan(now.top[0], 5_000, "case \(n)") // about there: the height is all we have
             assertNumbersMatch(now, "case \(n)")
@@ -148,10 +148,10 @@ final class ScrollRestoreE2ETests: XCTestCase {
         try run([["op": "open", "path": file], ["op": "scroll", "at": 0.6], ["op": "wait", "ms": 300], top("0"), ["op": "new"], ["op": "type", "text": "x"]])
         let first = try state("0")
         try run([["op": "wait", "ms": 300]]) // the other tab is shown
-        try run([["op": "wait", "ms": 300], ["op": "select-tab", "index": 0], ["op": "wait", "ms": 500], top("shown"),
+        try run([["op": "wait", "ms": 300], ["op": "select-tab", "index": 0], ["op": "place-wait"], top("shown"),
                  ["op": "action", "name": "closeWindow:"], ["op": "wait", "ms": 200]], env: ["ZNOTES_TEST_ALERT_ANSWER": "closeWindowWithChangedFiles=third"])
         assertSameRow(try state("shown"), first, "the tab that was hidden")
-        try run([["op": "wait", "ms": 700], top("window")])
+        try run([["op": "place-wait"], top("window")])
         assertSameRow(try state("window"), first, "the window that was closed")
     }
 
@@ -160,7 +160,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
         let file = try bigFile(6)
         try run([["op": "open", "path": file], ["op": "scroll", "at": 0.6], ["op": "wait", "ms": 300], top("0")])
         for _ in 0..<3 { try run([]) }
-        try run([["op": "wait", "ms": 700], top("1")])
+        try run([["op": "place-wait"], top("1")])
         assertSameRow(try state("1"), try state("0"), "after three short launches")
     }
 

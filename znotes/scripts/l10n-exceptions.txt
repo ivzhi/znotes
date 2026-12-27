@@ -1,6 +1,7 @@
 # Texts that deliberately bypass L (scripts/l10n.py): file | text | reason. `*` as the file or the text matches any.
 # An entry nothing uses is an error.
 * | OK | the same in every language
+Sources/ZNotesApp/AboutPanel.swift | yyyy-MM-dd HH:mm | format of a date, the same in every language
 Sources/ZNotesApp/Editor/FindBar.swift | Aa | a sign, not a word; the tooltip explains it
 Sources/ZNotesApp/Menus.swift | znotes | name of the app
 Sources/ZNotesApp/Tree/FolderTree.swift | Finder | name of an app

@@ -12,7 +12,11 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
     private func key(_ shortcut: String) -> [String: Any] { ["op": "system-key", "name": shortcut] }
     /// The window of a link or an image → `<name>.form`.
     private func form(_ name: String) -> [String: Any] { command("test-form-state", path(name + ".form")) }
-    private func answer(_ button: Int) -> [[String: Any]] { [command("test-form-press", "\(button)"), pause(500)] }
+    /// Presses a button. Then the window is closed, or another one has the button `next`.
+    private func answer(_ button: Int, next: String? = nil) -> [[String: Any]] {
+        [command("test-form-press", "\(button)"), formUntil(next ?? "\"open\":false"), pause(100)]
+    }
+    private var opened: [String: Any] { formUntil("\"open\":true") }
     private func text(_ name: String) throws -> String { try XCTUnwrap(json(name + ".ui")["text"] as? String) }
     private func focus(_ name: String) throws -> String { try XCTUnwrap(json(name + ".ui")["focus"] as? String) }
     private func item(_ id: String, _ name: String) throws -> [String: Any] {
@@ -39,7 +43,7 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
                                           command("link"), command("test-form", "a\nb"), form("link")]
             steps += answer(1)
             steps += [command("image"), command("test-form-file", path("a.png")), form("image")]
-            steps += answer(0)
+            steps += answer(0, next: language == "ru" ? "Вставить полный путь" : "Insert Full Path")
             steps.append(form("question"))
             steps += answer(2)
             steps.append(ui("end"))
@@ -91,7 +95,7 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
         let keys = ["cmd+b", "cmd+k", "opt+cmd+1"]
         let a = try file("a.md", "one"), plain = try file("b.txt", "two")
         var steps: [[String: Any]] = [open(a), command("mode-wysiwyg"), state(ready), select(0, 3)]
-        steps += [["op": "console-toggle"], pause(700), ui("terminal")]
+        steps += [["op": "console-toggle"], uiUntil("focus", hasNot: "ZTextView"), ui("terminal")]
         steps += keys.map(key) + [form("terminal"), ui("terminal-after")]
         steps += [["op": "console-toggle"], pause(300), ["op": "find", "path": "one"], pause(200), ui("find")]
         steps += keys.map(key) + [form("find"), ui("find-after"), command("bold"), state(ready), ui("menu")]
@@ -110,7 +114,7 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
         let c = try file("c.md", "one")
         steps = [open(c), command("mode-source"), command("mode-wysiwyg"), state(ready), select(0, 3), key("cmd+b"), key("cmd+i"), key("opt+cmd+1"), ui("keys")]
         for level in 2...6 { steps += [key("opt+cmd+\(level)"), ui("h\(level)")] }
-        steps += [key("opt+cmd+0"), ui("h0"), key("cmd+k"), pause(300), ui("k"), form("k")] + answer(1)
+        steps += [key("opt+cmd+0"), ui("h0"), key("cmd+k"), opened, ui("k"), form("k")] + answer(1)
         try launch(steps)
         XCTAssertEqual(try text("keys"), "# ***one***")
         for level in 2...6 { XCTAssertEqual(try text("h\(level)"), String(repeating: "#", count: level) + " ***one***") }
@@ -148,10 +152,10 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
     // FR-W14: a new link, its change, "Remove link", "Cancel". The address must not be empty.
     func testLinkWindow() throws {
         var steps: [[String: Any]] = [open(try file("a.md", "one two")), command("mode-wysiwyg"), state(ready), select(0, 3),
-                                      click("link"), pause(300), form("new")]
-        steps += [command("test-form", "one\nhttp://a.example")] + answer(0) + [state(ready), ui("new"), click("link"), pause(300), form("edit")]
-        steps += [command("test-form", "One\nb (c).md")] + answer(0) + [state(ready), ui("edit"), command("link"), pause(300)]
-        steps += [command("test-form", "x\ny")] + answer(1) + [ui("cancel"), command("link"), pause(300)] + answer(2)
+                                      click("link"), opened, form("new")]
+        steps += [command("test-form", "one\nhttp://a.example")] + answer(0) + [state(ready), ui("new"), click("link"), opened, form("edit")]
+        steps += [command("test-form", "One\nb (c).md")] + answer(0) + [state(ready), ui("edit"), command("link"), opened]
+        steps += [command("test-form", "x\ny")] + answer(1) + [ui("cancel"), command("link"), opened] + answer(2)
         steps += [state(ready), ui("removed"), ["op": "action", "name": "undo:"], state(ready), ui("undone")]
         try launch(steps)
         let new = try json("new.form")
@@ -173,7 +177,7 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
     // AC-W8, FR-W17: the path from the folder of the file; the image is seen in both modes.
     func testImageOfASavedFile() throws {
         _ = try png("img/мой кот.png", 40, 30)
-        var steps: [[String: Any]] = [open(try file("a.md", "x\n\n")), command("mode-wysiwyg"), state(ready), select(3), command("image"), pause(300)]
+        var steps: [[String: Any]] = [open(try file("a.md", "x\n\n")), command("mode-wysiwyg"), state(ready), select(3), command("image"), opened]
         steps += [command("test-form-file", path("img/мой кот.png")), form("chosen")] + answer(0)
         steps += [ui("inserted"), select(0), state("image (40"), md("wysiwyg"), command("mode-split"),
                   until("[...document.images].map((i) => i.naturalWidth).join()", "40")]
@@ -187,17 +191,17 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
     func testImageOfAnUntitledDocument() throws {
         _ = try png("img/кот 1.png", 40, 30)
         func start(_ name: String) -> [[String: Any]] {
-            [["op": "new"], ["op": "attachPlugin", "name": id], command("mode-wysiwyg"), state(ready), ["op": "type", "text": "x"], command("image"), pause(300),
-             command("test-form-file", path("img/кот 1.png"))] + answer(0) + [form(name)]
+            [["op": "new"], ["op": "attachPlugin", "name": id], command("mode-wysiwyg"), state(ready), ["op": "type", "text": "x"], command("image"), opened,
+             command("test-form-file", path("img/кот 1.png"))] + answer(0, next: "Вставить полный путь") + [form(name)]
         }
         func place(_ name: String?) -> [String: Any] { ["op": "save-place"].merging(name.map { ["path": path($0)] } ?? [:]) { $1 } }
         // The full path.
         var steps = start("full") + answer(1) + [ui("full")]
         // Saved.
-        steps += [place("saved.md")] + start("save") + answer(0) + [pause(700), ui("save")]
+        steps += [place("saved.md")] + start("save") + answer(0) + [["op": "text-wait", "text": "![]("], ui("save")]
         // "Cancel" in the question, and in the panel where to save. Then ⌘S.
         steps += start("no") + answer(2) + [ui("no")]
-        steps += [place(nil)] + start("panel") + answer(0) + [pause(500), ui("panel"), place("later.md"), ["op": "save"], pause(700), ui("later")]
+        steps += [place(nil)] + start("panel") + answer(0) + [pause(500), ui("panel"), place("later.md"), ["op": "save"], uiUntil("dirty", has: "false"), ui("later")]
         try launch(steps)
         for name in ["full", "save", "no", "panel"] {
             XCTAssertEqual(try json(name + ".form")["buttons"] as? [String], ["Сохранить документ", "Вставить полный путь", "Отмена"], name)

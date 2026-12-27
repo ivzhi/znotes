@@ -120,7 +120,7 @@ final class IndentE2ETests: XCTestCase {
             ["op": "mark", "path": done],
         ])])
         XCTAssertTrue(waitFor(done, timeout: 30))
-        Thread.sleep(forTimeInterval: 1.6)
+        Thread.sleep(forTimeInterval: 1.6) // the usual delay of the session writer (1 s) is a part of the check: no quit writes it here
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
         let tabs = try restoredTabs()

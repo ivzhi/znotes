@@ -54,6 +54,8 @@ texts! {
     CHECK: "Отметить пункт", "Toggle Done";
     // note: a short message: the command did nothing
     TOO_HARD: "Слишком сложная разметка: команда не выполнена", "The markup is too complex: nothing was changed";
+    // note: a short message: the command did nothing
+    TOO_BIG: "Документ больше 2 млн символов: команда не выполнена", "Over 2 million characters: nothing was changed";
     // note: name of the list with the levels of headings, and a button's name when the selected lines have different levels
     HEADING: "Заголовок", "Heading";
     // note: a line that is not a heading, first in the list of heading levels

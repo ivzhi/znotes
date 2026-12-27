@@ -68,9 +68,9 @@ final class RegexE2ETests: XCTestCase {
             ["op": "regex-dump", "path": opened],
             ["op": "measure-main-latency-start"],
             ["op": "regex", "pattern": "(a+)+$", "text": String(repeating: "a", count: 40) + "b"],
-            ["op": "wait", "ms": 1000],
+            ["op": "wait", "ms": 1000], // the search is stopped after 2 s, not before
             ["op": "regex-dump", "path": early],
-            ["op": "wait", "ms": 1800],
+            ["op": "regex-wait"],
             ["op": "measure-main-latency-stop"],
             ["op": "regex-dump", "path": late],
         ])
@@ -101,7 +101,7 @@ final class RegexE2ETests: XCTestCase {
         let dump = root.appendingPathComponent("dump.json").path
         let again = try launch([
             ["op": "regex"],
-            ["op": "wait", "ms": 300],
+            ["op": "regex-wait"],
             ["op": "regex-dump", "path": dump],
         ])
         defer { stop(again) }
@@ -131,7 +131,7 @@ final class RegexE2ETests: XCTestCase {
             for (action, value, result) in [("", new, newResult), ("undo:", old, oldResult), ("redo:", new, newResult)] {
                 if !action.isEmpty { steps.append(["op": "regex-action", "name": action]) }
                 let path = root.appendingPathComponent("dump-\(checks.count).json").path
-                steps.append(["op": "wait", "ms": 500])
+                steps.append(["op": "regex-wait"])
                 steps.append(["op": "regex-dump", "path": path])
                 checks.append((path, key, value, result.0, result.1))
             }

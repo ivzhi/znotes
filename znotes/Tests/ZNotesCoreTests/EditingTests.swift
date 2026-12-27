@@ -119,6 +119,22 @@ final class TextSearchTests: XCTestCase {
         XCTAssertEqual(s as String, "aaa|bbb|aaa")
     }
 
+    func testPlacesAfterReplaceAll() throws {
+        let s: NSString = "ab--cd--ef"
+        func places(_ replacement: String, _ range: NSRange? = nil) throws -> [Int] {
+            let r = try TextSearch(pattern: "--", replacement: replacement, options: SearchOptions()).replaceAll(in: s, range: range)
+            XCTAssertNotNil(r.edit)
+            return (0...s.length).map(r.places.moved)
+        }
+        XCTAssertEqual(try places("12345"), [0, 1, 2, 3, 7, 8, 9, 10, 14, 15, 16])
+        XCTAssertEqual(try places("1"), [0, 1, 2, 3, 3, 4, 5, 6, 6, 7, 8])
+        XCTAssertEqual(try places(""), [0, 1, 2, 2, 2, 3, 4, 4, 4, 5, 6])
+        XCTAssertEqual(try places("", NSRange(location: 4, length: 6)), [0, 1, 2, 3, 4, 5, 6, 6, 6, 7, 8], "only in the selection")
+        // Matches next to each other.
+        let r = try TextSearch(pattern: "a", replacement: "xyz", options: SearchOptions()).replaceAll(in: "aaa")
+        XCTAssertEqual((0...3).map(r.places.moved), [0, 3, 6, 9])
+    }
+
     func testNextAndPreviousWrap() throws {
         let s: NSString = "foo bar foo baz foo"
         let t = try TextSearch(pattern: "foo", options: SearchOptions())

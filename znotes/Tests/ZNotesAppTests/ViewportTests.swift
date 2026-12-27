@@ -297,6 +297,58 @@ final class ViewportTests: XCTestCase {
         }
     }
 
+    /// The caret is on the screen, far above it or far below it; the replacement makes the text above longer, adds lines to
+    /// it or removes them.
+    @MainActor
+    private func checkReplaceAll(wrap: Bool) throws {
+        let text = (0..<9_000).map { "item \($0) of many " + String(repeating: "abc def ", count: $0 * 7 % 13) + "\n(note)\n" }.joined()
+        if app.settings.wrapLines != wrap { app.toggleWrapLines(nil) }
+        for (name, pattern, replacement) in [("longer", "many", "very very many"), ("shorter", " of many", ""),
+                                             ("more lines", "\\n\\(note", "\\nnew\\n\\(note"), ("fewer lines", "\\(note\\)\\n", "")] {
+            for caretItem in [100, 5_003, 8_900] {
+                let what = "\(name), caret \(caretItem), wrap \(wrap)"
+                let e = add(text), tv = e.textView
+                func place(_ item: Int) -> Int { tv.text.range(of: "item \(item) ").location }
+                func itemAtTop() throws -> String {
+                    let row = try XCTUnwrap(tv.visibleRows().first)
+                    return tv.text.substring(with: NSRange(location: row.range.location, length: 10))
+                }
+                tv.setSelectedRange(NSRange(location: place(caretItem) + 3, length: 0))
+                // Again when TextKit has corrected its heights.
+                for _ in 0..<3 {
+                    e.scrollRow(at: place(5_000), by: 7)
+                    settle(0.05)
+                }
+                XCTAssertEqual(try itemAtTop(), "item 5000 ", what)
+                let dy = try XCTUnwrap(e.topRow()).dy
+                let bar = wc.findBar
+                bar.editor = e
+                bar.regexBox.state = .on
+                bar.findField.stringValue = pattern
+                bar.replaceField.stringValue = replacement
+                // Not awaited: in an async test the run loop leaves out what the editor puts off to the main queue.
+                bar.startReplaceAll()
+                let deadline = Date().addingTimeInterval(20)
+                while tv.text.isEqual(to: text), Date() < deadline { settle(0.01) }
+                XCTAssertFalse(tv.text.isEqual(to: text), what)
+                XCTAssertEqual(tv.selectedRange(), NSRange(location: place(caretItem) + 3, length: 0), what)
+                for wait in [0.03, 0.3] {
+                    settle(wait)
+                    XCTAssertEqual(try itemAtTop(), "item 5000 ", "\(what), \(wait) s later")
+                    XCTAssertEqual(try XCTUnwrap(e.topRow()).dy, dy, accuracy: 1, "\(what), \(wait) s later")
+                }
+                checkNumbers(e, what)
+                wc.activeDocument?.undoManager.undo()
+                XCTAssertTrue(tv.text.isEqual(to: text), "one undo step, \(what)")
+            }
+        }
+    }
+
+    @MainActor
+    func testReplaceAllMovesNeitherTheTopLineNorTheCaretWithWrapping() throws { try checkReplaceAll(wrap: true) }
+    @MainActor
+    func testReplaceAllMovesNeitherTheTopLineNorTheCaretWithoutWrapping() throws { try checkReplaceAll(wrap: false) }
+
     func testTopLineStaysInAHiddenTabThatIsReadAgain() {
         for wrap in [false, true] {
             if app.settings.wrapLines != wrap { app.toggleWrapLines(nil) }

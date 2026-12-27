@@ -44,7 +44,7 @@ jobs:
           BENCH = ".github/workflows/znotes-bench.yml"
           MARKER = "was not acquired by Runner"
           INTEL = "build-and-test-intel"  # checks the commit when macos-15 gives no runner (znotes.yml)
-          INTEL_CHOICE = "intel-needed"  # only decides whether INTEL runs
+          HELPERS = ("intel-needed", "supersede-older")  # they do not check the commit
           MAX_ATTEMPTS = 4  # manual re-runs count too
 
 
@@ -112,7 +112,7 @@ jobs:
                   return False, checks
 
               jobs = api(f"/actions/runs/{run_id}/jobs", filter="latest", per_page=100)["jobs"]
-              bad = [job for job in jobs if job["conclusion"] not in ("success", "skipped") and job["name"] != INTEL_CHOICE]
+              bad = [job for job in jobs if job["conclusion"] not in ("success", "skipped") and job["name"] not in HELPERS]
               checks.append((bool(bad) and all(unacquired(api, job) for job in bad),
                              f"every unsuccessful job ({len(bad)}) got no runner and ran no steps"))
               checks.append((run["run_attempt"] < MAX_ATTEMPTS, f"attempt {run['run_attempt']} of {MAX_ATTEMPTS}"))

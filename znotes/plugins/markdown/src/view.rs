@@ -381,8 +381,8 @@ impl View {
         let Some(task) = self.web.as_ref().and_then(|w| w.bridge.ivars().tasks.borrow_mut().remove(&task)) else {
             return;
         };
-        let (mime, data) = image.unwrap_or(("image/png", Vec::new()));
-        answer(&task, mime, &data);
+        let (mime, data) = image.as_ref().map_or(("image/png", &[][..]), |i| (i.0, &i.1));
+        answer(&task, mime, data);
     }
 
     pub fn close_page(&mut self) {

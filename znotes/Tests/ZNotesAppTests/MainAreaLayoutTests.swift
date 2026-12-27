@@ -183,6 +183,12 @@ final class MainAreaLayoutTests: XCTestCase {
         XCTAssertEqual(wc.documents.count, 3, "a double click beside the tabs makes a new one")
     }
 
+    /// A dot in the name makes the first shift of tabs slow, see TabBarView.swift.
+    func testNameOfTabViewHasNoDot() {
+        let animator = NSStringFromClass(object_getClass(TabItemView(frame: .zero).animator())!)
+        XCTAssertFalse(animator.contains("."), animator)
+    }
+
     func testFilesCanBeDroppedOnTheTabs() throws {
         wc.toggleTree(nil)
         wc.rootView.layoutSubtreeIfNeeded()

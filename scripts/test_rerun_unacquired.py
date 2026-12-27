@@ -128,6 +128,19 @@ class RerunUnacquiredTests(unittest.TestCase):
                                  "runner_name": "l", "steps": [{}]})
         self.assertEqual(len(self.reruns()), 1)
 
+    def test_broken_cancel_of_older_runs_does_not_stop_the_rerun(self):
+        self.github.run.update(event="push", head_branch="main")
+        self.github.jobs.append({"id": 14, "name": "supersede-older", "conclusion": "failure", "runner_id": 4,
+                                 "runner_name": "l", "steps": [{}]})
+        self.assertEqual(len(self.reruns()), 1)
+
+    def test_run_of_main_cancelled_by_a_newer_commit(self):
+        self.github.run.update(event="push", head_branch="main")
+        self.github.runs = [dict(self.github.run, run_number=8), self.github.run]
+        self.github.branch_sha = "bbb"
+        self.github.annotations = [{"message": "The operation was canceled."}]
+        self.assertEqual(self.reruns(), [])
+
     def test_manual_cancel_before_a_runner(self):
         self.github.annotations = [{"message": "The operation was canceled."}]
         self.assertEqual(self.reruns(), [])

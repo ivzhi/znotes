@@ -240,6 +240,14 @@
         "en": "Built-in plugin",
         "text": ""
       },
+      "Built: {0} UTC": {
+        "ru": "Сборка: {0} UTC",
+        "en": "Built: {0} UTC",
+        "values": {
+          "{0}": "date and time of the build, such as 2026-12-27 09:41"
+        },
+        "text": ""
+      },
       "Bulleted List": {
         "ru": "Маркированный список",
         "en": "Bulleted List",
@@ -4211,6 +4219,12 @@
       "Over 2 million characters: no WYSIWYG, the preview is updated by hand": {
         "ru": "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке",
         "en": "Over 2 million characters: no WYSIWYG, the preview is updated by hand",
+        "text": ""
+      },
+      "Over 2 million characters: nothing was changed": {
+        "ru": "Документ больше 2 млн символов: команда не выполнена",
+        "en": "Over 2 million characters: nothing was changed",
+        "note": "a short message: the command did nothing",
         "text": ""
       },
       "Over 2 million characters: the preview is updated by hand.": {

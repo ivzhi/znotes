@@ -198,6 +198,10 @@
         "ru": "Встроенный плагин",
         "text": "Plugin integrado"
       },
+      "Built: {0} UTC": {
+        "ru": "Сборка: {0} UTC",
+        "text": "Compilación: {0} UTC"
+      },
       "Bulleted List": {
         "ru": "Маркированный список",
         "text": "Lista con viñetas"
@@ -3047,6 +3051,10 @@
       "Over 2 million characters: no WYSIWYG, the preview is updated by hand": {
         "ru": "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке",
         "text": "Más de 2 millones de caracteres: sin WYSIWYG, la vista previa se actualiza a mano"
+      },
+      "Over 2 million characters: nothing was changed": {
+        "ru": "Документ больше 2 млн символов: команда не выполнена",
+        "text": "Más de 2 millones de caracteres: no se ha cambiado nada"
       },
       "Over 2 million characters: the preview is updated by hand.": {
         "ru": "Документ больше 2 млн символов: рендер обновляется по кнопке.",
