@@ -1,5 +1,7 @@
 //! Markdown for znotes: the rendered document next to its source, or the source itself formatted in place.
 
+mod address;
+mod allow;
 mod app;
 mod bytes;
 mod decorate;
@@ -15,6 +17,8 @@ mod identity;
 mod image_load;
 mod image_view;
 mod images;
+mod include_scan;
+mod includes;
 mod links;
 mod modes;
 mod nesting;

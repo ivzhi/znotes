@@ -4,6 +4,7 @@
 //! has now → send the differences in portions, each after the answer to the previous one. `page` changes only when the
 //! web view has answered, so a new text can replace the one being shown at any moment.
 
+use crate::allow::Includes;
 use crate::diff::{diff, portions, Splice};
 use crate::html::Section;
 use crate::modes::Mode;
@@ -131,6 +132,8 @@ pub struct Tab {
 
     /// The reader allowed images from the web. Never saved: the next time the tab is opened it asks again.
     pub web_images: bool,
+    /// What diagrams may include.
+    pub includes: Includes,
     /// The folder paths start from, as the page knows it.
     pub folder: Option<PathBuf>,
     /// Grows when images have to be read from the disk again.
@@ -187,6 +190,7 @@ impl Tab {
             reveal: None,
             reveal_at_top: false,
             web_images: false,
+            includes: Includes::default(),
             folder: None,
             images: 0,
             search: None,
@@ -230,6 +234,7 @@ impl Tab {
         }
         self.generation += 1;
         self.loaded = false;
+        self.includes.close_page();
         self.stop();
         self.waiting = None;
         self.patches = 0;
