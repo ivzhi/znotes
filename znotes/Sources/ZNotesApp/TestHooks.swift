@@ -129,7 +129,7 @@ enum TestHooks {
         MainLatency.step = step.op
         let rest = steps.dropFirst()
         let next = { (delay: Double) in
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { run(rest, app) }
+            after(delay) { run(rest, app) }
         }
         if performWithoutWindow(step, app, next) { return }
         let chosen = step.window.flatMap { app.windowControllers.indices.contains($0) ? app.windowControllers[$0] : nil }
@@ -150,7 +150,7 @@ enum TestHooks {
                 func press(_ i: Int) {
                     guard i < chars.count, let view = wc.window?.firstResponder as? NSTextView else { return next(0.05) }
                     view.insertText(String(chars[i]), replacementRange: NSRange(location: NSNotFound, length: 0))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + max(interval, 0.01)) { press(i + 1) }
+                    after(max(interval, 0.01)) { press(i + 1) }
                 }
                 return press(0)
             }
@@ -166,7 +166,7 @@ enum TestHooks {
                     }
                     tv.insertText(String(chars[i]), replacementRange: tv.selectedRange())
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + interval) { typeFrom(i + 1) }
+                after(interval) { typeFrom(i + 1) }
             }
             typeFrom(0)
         case "compose":
@@ -312,7 +312,7 @@ enum TestHooks {
                 guard let doc = wc.activeDocument else { return next(0) }
                 doc.pluginScroll(to: step.range?.first ?? 0, center: false)
                 let line = doc.pluginVisibleRange()?.location
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                after(0.05) {
                     if attempts > 0, doc.pluginVisibleRange()?.location != line { scroll(attempts - 1) } else { next(0) }
                 }
             }
@@ -849,7 +849,7 @@ enum TestHooks {
             next(0)
         case "session-wait":
             // Not at once: a restored session is marked as changed a turn of the main loop later.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            after(0.05) {
                 waitUntil(timeout: step.timeout ?? 10, app: app, what: "the session to be written") { app.isSessionWritten } done: { next(0) }
             }
         case "alert-wait":
@@ -913,7 +913,7 @@ enum TestHooks {
                                           windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) {
             NSApp.postEvent(event, atStart: false)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.005) { endEvent(app, tries: tries - 1, done: done) }
+        after(0.005) { endEvent(app, tries: tries - 1, done: done) }
     }
 
     /// The app and its web views use the pasteboard named in `ZNOTES_TEST_PASTEBOARD` instead of the clipboard, which
@@ -941,6 +941,18 @@ enum TestHooks {
         let aimed = ((w as? MainWindow)?.menuBar?.menus ?? []).flatMap(items).filter { $0.target == nil && $0.action != nil }
         for i in aimed { i.target = chain.first { $0.responds(to: i.action!) } }
         return { aimed.forEach { $0.target = nil } }
+    }
+
+    /// `asyncAfter` lets macOS join timers of an app that is not active: on the CI runner a step came up to 150 ms late
+    /// while the main thread was free. A strict timer comes on time.
+    private static func after(_ seconds: Double, _ body: @escaping () -> Void) {
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+        timer.schedule(deadline: .now() + seconds, leeway: .nanoseconds(0))
+        timer.setEventHandler {
+            timer.cancel()
+            body()
+        }
+        timer.resume()
     }
 
     private static func hasThread(_ name: String) -> Bool {
@@ -1207,7 +1219,7 @@ enum TestHooks {
                 if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
                 exit(3)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { poll() }
+            after(0.01) { poll() }
         }
         poll()
     }
