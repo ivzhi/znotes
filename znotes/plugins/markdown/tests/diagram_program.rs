@@ -46,13 +46,15 @@ static PROGRAM: LazyLock<String> = LazyLock::new(|| {
 });
 /// For what has to happen, however slow the machine is.
 const LONG: Duration = Duration::from_secs(120);
+/// Longer than anything is waited for: a program that ends must have been stopped, not be tired of waiting for work.
+const NEVER_IDLE: Duration = Duration::from_secs(10 * LONG.as_secs());
 /// The time of a drawing where the time is not what is tested: on a busy machine 10 seconds may be too few.
 const PATIENT: Duration = Duration::from_secs(60);
 
 type Answers = Receiver<(u64, Result<Drawing, Trouble>)>;
 
 fn drawer(program: &Path) -> (Drawer, Answers) {
-    drawer_with(program, PATIENT, LONG)
+    drawer_with(program, PATIENT, NEVER_IDLE)
 }
 
 fn drawer_with(program: &Path, longest: Duration, idle: Duration) -> (Drawer, Answers) {
@@ -402,7 +404,7 @@ fn lockdown_mode() {
     let done = Arc::new(move |job, drawn| tx.lock().unwrap().send((job, drawn)).is_ok());
     let copy = std::env::temp_dir().join(format!("znotes-lockdown-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
-    let d = Drawer::with(copy.clone(), done, PATIENT, LONG, || true);
+    let d = Drawer::with(copy.clone(), done, PATIENT, NEVER_IDLE, || true);
     d.draw(1, plantuml("A -> B"));
     d.draw(2, source("graph TD; A-->B"));
     for _ in 0..2 {
@@ -581,7 +583,7 @@ fn a_program_that_hangs() {
         "if [ $(wc -l <pids) != 1 ]; then head -c 1 >/dev/null; cat answer; fi; while :; do sleep 0.2; done",
     );
     std::fs::write(fake.folder.join("answer"), good().bytes()).unwrap();
-    let (d, rx) = drawer_with(&fake.path, LONGEST, LONG);
+    let (d, rx) = drawer_with(&fake.path, LONGEST, NEVER_IDLE);
     let start = Instant::now();
     d.draw(1, source("1"));
     assert!(wait(|| fake.started() == 1));
