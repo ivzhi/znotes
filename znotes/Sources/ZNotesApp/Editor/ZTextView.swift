@@ -425,10 +425,8 @@ final class ZTextView: PlainTextView {
     /// It must get the text: a check switched on in the context menu starts with the one from the last layout. Outside of
     /// the layout AppKit asks for the paragraph of the caret, or for a command of the menu, and gets everything.
     override func annotatedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
-        // Finding the language of the text is always on, but only the other checks use it.
-        let checks = enabledTextCheckingTypes & ~NSTextCheckingResult.CheckingType.orthography.rawValue
         if isLayingOut {
-            if checks == 0, range.location <= text.length {
+            if !Self.isAnythingChecked(enabledTextCheckingTypes), range.location <= text.length {
                 let r = NSIntersectionRange(range, NSRange(location: 0, length: text.length))
                 actualRange?.pointee = r
                 return NSAttributedString(string: text.substring(with: r))
@@ -436,6 +434,18 @@ final class ZTextView: PlainTextView {
             visibleTextsToCheck += 1
         }
         return super.annotatedSubstring(forProposedRange: range, actualRange: actualRange)
+    }
+
+    /// A moment after the layout AppKit checks the text it got, also when nothing is to be checked. On macOS 15 the first
+    /// time makes the spell checker, with its menus and services, on the main thread: the window stands still meanwhile.
+    override func checkText(in range: NSRange, types checkingTypes: NSTextCheckingTypes, options: [NSSpellChecker.OptionKey: Any] = [:]) {
+        guard Self.isAnythingChecked(checkingTypes) else { return }
+        super.checkText(in: range, types: checkingTypes, options: options)
+    }
+
+    /// Finding the language of the text is always on, but only the other checks use it.
+    private static func isAnythingChecked(_ types: NSTextCheckingTypes) -> Bool {
+        types & ~NSTextCheckingResult.CheckingType.orthography.rawValue != 0
     }
 
     private func recordDrawnRows() {
