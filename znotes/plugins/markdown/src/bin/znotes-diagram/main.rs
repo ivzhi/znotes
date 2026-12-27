@@ -8,6 +8,7 @@
 mod diagram_wire;
 mod engine;
 mod fonts;
+#[path = "../../jail.rs"]
 mod jail;
 #[path = "../../raster.rs"]
 #[allow(dead_code)] // the plugin reads what is written here
@@ -21,6 +22,18 @@ mod tests;
 
 use diagram_wire::*;
 use std::process::ExitCode;
+use std::time::Duration;
+
+const PROFILE: &str = "(version 1)
+(deny default)
+; fonts of macOS: to measure and to draw text
+(allow file-read* (subpath \"/System/Library/Fonts\"))
+; fonts installed for all users
+(allow file-read* (subpath \"/Library/Fonts\"))
+";
+
+/// Memory in bytes, as Activity Monitor counts it.
+const MEMORY: u64 = 768 << 20;
 
 fn main() -> ExitCode {
     if !jail::only_pipes() {
@@ -32,14 +45,14 @@ fn main() -> ExitCode {
         eprintln!("{PROGRAM}: the argument is the language: mermaid or plantuml");
         return ExitCode::from(2);
     };
-    if !jail::watch() {
+    if !jail::watch(MEMORY, Duration::from_millis(50), 3) {
         return ExitCode::from(2);
     }
     // CoreText needs a while for the first text of a process, and the engine for its loading: both at once.
     let warm = std::thread::spawn(|| objc2::rc::autoreleasepool(|_| fonts::warm_up()));
     let engine = engine::Engine::load(language).and_then(|engine| {
         let _ = warm.join();
-        jail::enter(jail::PROFILE).map(|()| engine)
+        jail::enter(PROFILE).map(|()| engine)
     });
     let engine = match engine {
         Ok(engine) => engine,

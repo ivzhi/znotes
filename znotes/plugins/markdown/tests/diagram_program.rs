@@ -8,6 +8,8 @@ mod diagram_wire;
 #[path = "../src/raster.rs"]
 #[allow(dead_code)]
 mod raster;
+#[path = "../src/spawn.rs"]
+mod spawn;
 #[path = "../src/svg_clean.rs"]
 mod svg_clean;
 
