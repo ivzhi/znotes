@@ -79,8 +79,12 @@ struct TextColumn: Equatable {
 final class LineMeasure {
     private let font: NSFont
     private let tab: CGFloat
+    /// For the tests: how many lines were typeset.
+    private(set) var typesetLines = 0
     /// By UTF-16 unit; NaN: not asked for yet, negative: the character needs typesetting.
     private var advances = [CGFloat](repeating: .nan, count: 0x3000)
+    /// Typeset lines of the range measured last, by the hash of their text: after a key only the changed one is typeset.
+    private var typeset: [UInt64: CGFloat] = [:]
 
     init(font: NSFont, tab: CGFloat) {
         self.font = font
@@ -89,12 +93,17 @@ final class LineMeasure {
 
     /// The width of the longest line of `range`; it stops at `enough`.
     func widest(in text: NSString, _ range: NSRange, enough: CGFloat) -> CGFloat {
-        var widest: CGFloat = 0, x: CGFloat = 0, lineStart = range.location, isPlain = true
+        var widest: CGFloat = 0, x: CGFloat = 0, lineStart = range.location, isPlain = true, hash = Self.emptyHash
+        var used: [UInt64: CGFloat] = [:]
+        defer { typeset = used }
         var buffer = [unichar](repeating: 0, count: 4_096)
         func endLine(at end: Int) {
-            if !isPlain { x = typeset(text.substring(with: NSRange(location: lineStart, length: end - lineStart)), enough: enough) }
+            if !isPlain {
+                x = used[hash] ?? typeset[hash] ?? typeset(text.substring(with: NSRange(location: lineStart, length: end - lineStart)), enough: enough)
+                used[hash] = x
+            }
             widest = max(widest, x)
-            (x, isPlain) = (0, true)
+            (x, isPlain, hash) = (0, true, Self.emptyHash)
         }
         var at = range.location
         while at < NSMaxRange(range), widest < enough {
@@ -105,7 +114,10 @@ final class LineMeasure {
                 if c == 0x0A || c == 0x0D {
                     endLine(at: at + i)
                     lineStart = at + i + 1
-                } else if c == 0x09 {
+                    continue
+                }
+                hash = (hash ^ UInt64(c)) &* 0x100_0000_01B3
+                if c == 0x09 {
                     x = nextTab(after: x)
                 } else {
                     let advance = advance(of: c)
@@ -119,6 +131,9 @@ final class LineMeasure {
         endLine(at: NSMaxRange(range))
         return min(widest, enough)
     }
+
+    /// FNV-1a.
+    private static let emptyHash: UInt64 = 0xCBF2_9CE4_8422_2325
 
     private func nextTab(after x: CGFloat) -> CGFloat { tab > 0 ? ((x / tab + 0.001).rounded(.down) + 1) * tab : x }
 
@@ -135,6 +150,7 @@ final class LineMeasure {
     }
 
     private func typeset(_ line: String, enough: CGFloat) -> CGFloat {
+        typesetLines += 1
         var x: CGFloat = 0
         for (i, part) in line.components(separatedBy: "\t").enumerated() {
             if i > 0 { x = nextTab(after: x) }

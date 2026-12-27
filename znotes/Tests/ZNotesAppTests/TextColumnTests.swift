@@ -374,4 +374,27 @@ final class TextColumnTests: DecorationTestCase {
             XCTAssertEqual(widest(s, font), exact, accuracy: exact * 0.05, s)
         }
     }
+
+    /// Lines with emoji and hieroglyphs are typeset, but after a key only the one that has changed.
+    func testLineMeasureTypesetsOnlyTheChangedLine() {
+        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), measure = LineMeasure(font: font, tab: 32)
+        var lines = (0..<1_000).map { "let a\($0) = \"日本語 😀\"\t// \($0)" }
+        func widest() -> CGFloat {
+            let s = lines.joined(separator: "\n") as NSString
+            let known = measure.widest(in: s, NSRange(location: 0, length: s.length), enough: 5_000)
+            XCTAssertEqual(known, LineMeasure(font: font, tab: 32).widest(in: s, NSRange(location: 0, length: s.length), enough: 5_000))
+            return known
+        }
+        let before = widest()
+        XCTAssertEqual(measure.typesetLines, 1_000)
+        for n in 1...5 {
+            lines[500] += "語"
+            _ = widest()
+            XCTAssertEqual(measure.typesetLines, 1_000 + n)
+        }
+        lines[500] += String(repeating: "語", count: 50)
+        XCTAssertGreaterThan(widest(), before)
+        lines[500] = "short"
+        XCTAssertEqual(widest(), before, "and the longest line may get shorter")
+    }
 }
