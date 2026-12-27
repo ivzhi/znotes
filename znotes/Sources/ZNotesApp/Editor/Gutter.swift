@@ -4,6 +4,8 @@ import ZNotesCore
 /// Draws spaces, tabs, line breaks, NBSP and other invisible characters on top of a paragraph's text.
 final class InvisiblesFlag {
     var on = false
+    /// Rows end at the right indent of their paragraph.
+    var wraps = true
     var labelFont = NSFont.systemFont(ofSize: 9)
     var labelWidth: CGFloat = 0
     /// Of the font of the text; kept also while invisibles are off.
@@ -161,8 +163,11 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         let width = flag.spaceWidth * CGFloat(NSMaxRange(r) - first)
         var x = line.typographicBounds.minX + line.locationForCharacter(at: first).x
         // Inside the edge when the line fills the whole width.
-        if let container = textLayoutManager?.textContainer, container.widthTracksTextView {
-            x = min(x, container.size.width - layoutFragmentFrame.minX - width)
+        if flag.wraps, let container = textLayoutManager?.textContainer {
+            let style = (textElement as? NSTextParagraph)?.attributedString.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+            // The room for the label of the break is the break's.
+            let indent = min(0, (style?.tailIndent ?? 0) + (flag.on ? flag.labelWidth : 0))
+            x = min(x, container.size.width + indent - layoutFragmentFrame.minX - width)
         }
         for c in first..<NSMaxRange(r) {
             left[c - r.location] = x
@@ -265,6 +270,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
 
 /// Line numbers next to the editor. Numbers come from the editor's `LineIndex`, so the gutter stays cheap in
 /// files with millions of lines; wrapped continuation lines get no number. A double click selects the line.
+/// Next to a column of text (`TextColumn`) the ruler is hidden, and the text view draws its numbers.
 final class LineNumberRuler: NSRulerView {
     var lineIndex: LineIndex?
     var font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
@@ -303,17 +309,39 @@ final class LineNumberRuler: NSRulerView {
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
+        guard let tv = clientView as? ZTextView, tv.numbersWidth == 0 else { return }
+        // Only what the view already drew: drawing must not start a layout. New rows ask for drawing again.
+        drawLabels(tv.rows(in: tv.visibleRect).filter(startsLine), of: tv) { row, height in
+            let y = convert(NSPoint(x: 0, y: row.minY), from: tv).y
+            return NSRect(x: 0, y: y, width: ruleThickness - 8, height: height)
+        }
+    }
+
+    /// Called by the text view when it draws its background.
+    func drawInText(_ dirty: NSRect) {
+        guard let tv = clientView as? ZTextView else { return }
+        drawLabels(tv.rows(in: tv.visibleRect).filter(startsLine), of: tv) { row, height in place(of: row, height: height, in: tv) }
+    }
+
+    /// The place of a number left of the column, or of the wide block the row is in.
+    private func place(of row: DrawnRow, height: CGFloat, in tv: ZTextView) -> NSRect {
+        guard let column = tv.column else { return .zero }
+        let right = column.x + (row.look?.wide?.shift ?? 0) - min(column.margin, CGFloat(AppSettings.defaultTextMargin)) - 8
+        return NSRect(x: right - ruleThickness, y: row.minY, width: ruleThickness, height: height)
+    }
+
+    /// Right-aligned in the places.
+    private func drawLabels(_ rows: [DrawnRow], of tv: ZTextView, at place: (DrawnRow, CGFloat) -> NSRect) {
+        guard let lines = lineIndex else { return }
         // A grid has the number of its first line only.
-        let caretLine = (clientView as? ZTextView).flatMap { tv in lineIndex?.line(at: tv.tableCell?.range.location ?? tv.selectedRange().location) }
+        let caretLine = lines.line(at: tv.tableCell?.range.location ?? tv.selectedRange().location)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
         let current: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
-        // Only what the view already drew: drawing must not start a layout. New rows ask for drawing again.
-        let rows = (clientView as? ZTextView).map { $0.rows(in: $0.visibleRect) } ?? []
-        for (line, row) in lines(in: rows) {
-            let label = "\(line + 1)" as NSString
+        for row in rows {
+            let line = lines.line(at: row.range.location), label = "\(line + 1)" as NSString
             let a = line == caretLine ? current : attrs
-            let size = label.size(withAttributes: a)
-            label.draw(at: NSPoint(x: ruleThickness - 8 - size.width, y: row.minY + (row.height - size.height) / 2), withAttributes: a)
+            let size = label.size(withAttributes: a), place = place(row, height(of: row, in: tv))
+            label.draw(at: NSPoint(x: place.maxX - size.width, y: place.minY + (place.height - size.height) / 2), withAttributes: a)
         }
     }
 
@@ -323,20 +351,32 @@ final class LineNumberRuler: NSRulerView {
     override func mouseDown(with event: NSEvent) {
         let y = convert(event.locationInWindow, from: nil).y
         guard event.clickCount == 2, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
-              let tv = clientView as? ZTextView, line(at: y) != nil else { return super.mouseDown(with: event) }
+              let tv = clientView as? ZTextView, selectLine(at: tv.convert(NSPoint(x: 0, y: y), from: self).y) else { return super.mouseDown(with: event) }
+    }
+
+    /// A double click in the text view. False: there is no number at `point`.
+    func selectLine(atNumber point: NSPoint) -> Bool {
+        guard let tv = clientView as? ZTextView, let row = tv.visibleRows().last(where: { $0.height >= 1 && $0.minY <= point.y }),
+              place(of: row, height: row.height, in: tv).minX...place(of: row, height: row.height, in: tv).maxX + 4 ~= point.x else { return false }
+        return selectLine(at: point.y)
+    }
+
+    /// Both take a place in the text view.
+    private func selectLine(at y: CGFloat) -> Bool {
+        guard let tv = clientView as? ZTextView, line(at: y) != nil else { return false }
         // The letters an input method has not finished become text, and what is after them moves.
         tv.finishComposition()
-        guard let lines = lineIndex, let line = line(at: y) else { return }
+        guard let lines = lineIndex, let line = line(at: y) else { return true }
         let start = lines.start(ofLine: line), end = line + 1 < lines.lineCount ? lines.start(ofLine: line + 1) : lines.length
         // The selection first: with the cursor in a table its cell would take the focus back.
         tv.setSelectedRange(NSRange(location: start, length: end - start))
-        window?.makeFirstResponder(tv)
+        tv.window?.makeFirstResponder(tv)
+        return true
     }
 
-    /// The line (0-based) whose row, any of them, is at `y` of the ruler; nil under the last one.
+    /// The line (0-based) whose row, any of them, is there; nil under the last one.
     private func line(at y: CGFloat) -> Int? {
         guard let tv = clientView as? ZTextView, let lines = lineIndex else { return nil }
-        let y = tv.convert(NSPoint(x: 0, y: y), from: self).y
         // Rows without a height are hidden.
         let rows = tv.visibleRows().filter { $0.height >= 1 }
         guard let last = rows.last, y < last.maxY else { return nil }
@@ -344,22 +384,21 @@ final class LineNumberRuler: NSRulerView {
         return (rows.last { $0.minY <= y } ?? rows.first).map { lines.line(at: $0.range.location) }
     }
 
-    /// Lines that start on the screen (0-based), with the first row of each in the ruler's coordinates.
+    /// Lines that start on the screen (0-based), with the first row of each in the coordinates of the text view.
     func visibleLines() -> [(line: Int, row: NSRect)] {
-        lines(in: (clientView as? ZTextView)?.visibleRows() ?? [])
+        guard let tv = clientView as? ZTextView, let lines = lineIndex else { return [] }
+        return tv.visibleRows().filter(startsLine).map { row in
+            (lines.line(at: row.range.location), NSRect(x: 0, y: row.minY, width: ruleThickness, height: height(of: row, in: tv)))
+        }
     }
 
-    private func lines(in rows: ArraySlice<DrawnRow>) -> [(line: Int, row: NSRect)] {
-        guard let tv = clientView as? ZTextView, let lines = lineIndex else { return [] }
-        return rows.compactMap { row in
-            // Neither a wrapped row (the empty one after the last line break counts as one) nor a further piece of a very
-            // long line.
-            // Nor a line that has no height: a plugin hides it, or it is behind a widget of several lines.
-            guard row.height >= 1, row.range.location == row.paragraph.location, row.range.location <= tv.text.length, tv.text.startsLine(at: row.range.location) else { return nil }
-            let p = convert(NSPoint(x: 0, y: row.minY), from: tv)
-            // The number of a grid is next to its first row.
-            let height = tv.decorations?.headerHeight(of: row) ?? row.height
-            return (lines.line(at: row.range.location), NSRect(x: 0, y: p.y, width: ruleThickness, height: height))
-        }
+    /// The number of a grid is next to its first row.
+    private func height(of row: DrawnRow, in tv: ZTextView) -> CGFloat { tv.decorations?.headerHeight(of: row) ?? row.height }
+
+    /// Neither a wrapped row (the empty one after the last line break counts as one) nor a further piece of a very long line.
+    /// Nor a line that has no height: a plugin hides it, or it is behind a widget of several lines.
+    private func startsLine(_ row: DrawnRow) -> Bool {
+        guard let tv = clientView as? ZTextView else { return false }
+        return row.height >= 1 && row.range.location == row.paragraph.location && row.range.location <= tv.text.length && tv.text.startsLine(at: row.range.location)
     }
 }

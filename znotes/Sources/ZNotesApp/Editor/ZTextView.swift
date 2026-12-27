@@ -86,9 +86,57 @@ final class ZTextView: PlainTextView {
 
     private var fittingMargin: CGFloat { AppSettings.effectiveTextMargin(textMargin, width: visibleWidth) }
 
+    /// Set by the editor: the text is a column of this width in the middle (`limitMarkdownWidth`). Only with wrapping.
+    private(set) var columnLimit: TextColumn.Limit?
+    /// Where the column is now. `textContainerInset` has the margins around everything, also here: plugins read them.
+    private(set) var column: TextColumn?
+    var columnReserve = TextColumn.widest
+    /// The line numbers in the text view, left of the column. Their own view is hidden then: next to the edge of a wide window
+    /// they would be far from the text. 0: there are none.
+    var numbersWidth: CGFloat = 0
+
+    private func fittingColumn(_ limit: TextColumn.Limit) -> TextColumn {
+        TextColumn(limit, area: visibleWidth, numbers: numbersWidth, textMargin: textMargin, reserve: columnReserve)
+    }
+
+    /// `fitMargin` puts the text there. nil: the text takes the whole width again.
+    func limitWidth(to limit: TextColumn.Limit?) {
+        columnLimit = limit
+        guard limit == nil, column != nil, let container = textContainer else { return }
+        isFittingMargin = true
+        defer { isFittingMargin = false }
+        column = nil
+        numbersWidth = 0
+        container.lineFragmentPadding = 0
+        textContainerInset.width = 0
+        container.widthTracksTextView = true
+        container.size.width = frame.width
+        invalidateTextContainerOrigin()
+    }
+
+    private func fitColumn(_ limit: TextColumn.Limit) -> Bool {
+        let new = fittingColumn(limit)
+        guard !isFittingMargin, let container = textContainer,
+              new != column || container.widthTracksTextView || container.size.width != new.containerWidth else { return false }
+        isFittingMargin = true
+        defer { isFittingMargin = false }
+        let old = column
+        column = new
+        container.widthTracksTextView = false
+        if container.lineFragmentPadding != 0 { container.lineFragmentPadding = 0 }
+        if container.size.width != new.containerWidth { container.size = NSSize(width: new.containerWidth, height: .greatestFiniteMagnitude) }
+        textContainerInset.width = new.margin + numbersWidth / 2
+        invalidateTextContainerOrigin()
+        needsLayout = true
+        needsDisplay = true
+        decorations?.roomChanged(from: old)
+        return true
+    }
+
     /// Gives the text the margins for its width on the screen. True: they are other ones now.
     @discardableResult
     func fitMargin() -> Bool {
+        if let columnLimit, !isHorizontallyResizable { return fitColumn(columnLimit) }
         let old = margin, new = fittingMargin
         guard !isFittingMargin, new != old, let container = textContainer else { return false }
         isFittingMargin = true // AppKit may set the size of the view in between
@@ -391,7 +439,7 @@ final class ZTextView: PlainTextView {
     var keptTop: TopRow?
 
     /// The stock property lays out the whole text to find the place of the container; ours never moves.
-    override var textContainerOrigin: NSPoint { NSPoint(x: textContainerInset.width, y: textContainerInset.height) }
+    override var textContainerOrigin: NSPoint { NSPoint(x: column?.origin ?? textContainerInset.width, y: textContainerInset.height) }
 
     /// Rows of text as they were drawn last, from top to bottom (see `DrawnRow`).
     private(set) var drawnRows: [DrawnRow] = []
@@ -455,11 +503,13 @@ final class ZTextView: PlainTextView {
         drawnRows = DrawnRow.rows(of: self)
         if let decorations {
             // The blocks are drawn by the view, not by the paragraphs.
-            if hadLook || drawnRows.contains(where: { $0.look != nil }) { needsDisplay = true }
+            if hadLook || column != nil || drawnRows.contains(where: { $0.look != nil }) { needsDisplay = true }
             decorations.placeViews()
         }
-        (enclosingScrollView?.verticalRulerView as? LineNumberRuler)?.needsDisplay = true
+        numbers?.needsDisplay = true
     }
+
+    private var numbers: LineNumberRuler? { enclosingScrollView?.verticalRulerView as? LineNumberRuler }
 
     /// Until the changed text is drawn, the rows keep their places and move to the new offsets.
     func moveDrawnRows(byEdit edited: NSRange, changeInLength delta: Int) {
@@ -547,7 +597,7 @@ final class ZTextView: PlainTextView {
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
         if !isHorizontallyResizable, !isFittingMargin {
-            let fits = fittingMargin == margin
+            let fits = columnLimit.map { fittingColumn($0) == column } ?? (fittingMargin == margin)
             if newSize.width != frame.width || !fits { beforeWrapWidthChange?() }
             if !fits { fitMargin() }
         }
@@ -953,6 +1003,7 @@ final class ZTextView: PlainTextView {
             addCaret(at: outsideHidden(characterIndexForInsertion(at: point), near: point))
             return
         }
+        if flags.isEmpty, event.clickCount == 2, numbersWidth > 0, numbers?.selectLine(atNumber: point) == true { return }
         if flags.isEmpty, trackWidget(from: event, at: point) || trackCheckbox(from: event, at: point) { return }
         selectingLines = event.clickCount >= 3
         defer { selectingLines = false }
@@ -1656,6 +1707,7 @@ final class ZTextView: PlainTextView {
                 line.fill()
             }
         }
+        if numbersWidth > 0 { numbers?.drawInText(rect) }
         drawMultiSelection(in: rect)
         drawHalfBreaks()
         drawErrorMark(in: rect)

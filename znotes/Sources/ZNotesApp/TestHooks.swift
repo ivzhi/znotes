@@ -1192,7 +1192,7 @@ enum TestHooks {
             "scrollY": editor.scrollView.contentView.bounds.minY,
             "text": linesOnScreen(editor).map { [Double($0.line), $0.y] },
             "top": topRowOnScreen(editor).map { [Double($0.line), Double($0.column), $0.y] } ?? [],
-            "numbers": editor.ruler.visibleLines().map { [Double($0.line), Double(editor.textView.convert($0.row.origin, from: editor.ruler).y)] },
+            "numbers": editor.ruler.visibleLines().map { [Double($0.line), Double($0.row.minY)] },
         ]
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) {
             FileManager.default.createFile(atPath: path, contents: data)

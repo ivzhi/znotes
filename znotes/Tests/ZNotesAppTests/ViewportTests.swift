@@ -70,7 +70,7 @@ final class ViewportTests: XCTestCase {
         func inside(_ y: Double) -> Bool { y > visible.minY - 12 && y < visible.maxY - 2 }
         let text = Dictionary(uniqueKeysWithValues: TestHooks.linesOnScreen(e).map { ($0.line, $0.y) })
         let numbers = Dictionary(uniqueKeysWithValues: e.ruler.visibleLines().map {
-            ($0.line, Double(e.textView.convert($0.row.origin, from: e.ruler).y))
+            ($0.line, Double($0.row.minY))
         })
         XCTAssertGreaterThan(text.count, 2, what, file: file, line: line)
         for (l, y) in text where inside(y) {

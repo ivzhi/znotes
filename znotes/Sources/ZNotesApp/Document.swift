@@ -209,7 +209,9 @@ final class Document {
     var hasTextColumn: Bool { !columnPlugins.isEmpty }
 
     func setTextColumn(_ on: Bool, plugin: String) {
+        let had = hasTextColumn
         if on { columnPlugins.insert(plugin) } else { columnPlugins.remove(plugin) }
+        if hasTextColumn != had { editor?.textColumnChanged() }
     }
 
     /// The width of Markdown means something here: a file the built-in plugin formats, or one it was switched on for.

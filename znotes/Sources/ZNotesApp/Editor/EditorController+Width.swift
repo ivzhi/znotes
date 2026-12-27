@@ -58,6 +58,8 @@ extension EditorController {
         guard settings.wrapLines, scrollView.window != nil else { return ruler.invalidateThickness() }
         let hadCaret = isCaretOnScreen // also lays out the edited text: `textWidthWillChange` needs its rows
         ruler.invalidateThickness()
+        // macOS 15 does not always make the text wider when the numbers get narrower.
+        fitWrappedWidth()
         scrollView.layoutSubtreeIfNeeded()
         // The top row stays, but the rows above the caret may have become more.
         if hadCaret, !isCaretOnScreen { textView.scrollRangeToVisible(NSRange(location: textView.selectedRange().location, length: 0)) }
