@@ -645,17 +645,20 @@ enum TestHooks {
             var asked = false, last = "none"
             waitUntil(timeout: step.timeout ?? 10, app: app,
                       what: "\(want) from \(step.name ?? "") \(step.text ?? ""), last answer: \(last.prefix(500))") {
-                if asked, let answer = FileManager.default.contents(atPath: file) {
-                    last = String(decoding: answer, as: UTF8.self)
-                    if want.isEmpty || last.contains(want) { return true }
-                    asked = false
+                // The file is written and read here, on the main thread, again and again: a busy disk makes that wait.
+                MainLatency.withoutCounting {
+                    if asked, let answer = FileManager.default.contents(atPath: file) {
+                        last = String(decoding: answer, as: UTF8.self)
+                        if want.isEmpty || last.contains(want) { return true }
+                        asked = false
+                    }
+                    if !asked {
+                        try? FileManager.default.removeItem(atPath: file)
+                        runPluginCommand(step.name, argument: file + (step.text.map { "\n" + $0 } ?? ""), app, wc)
+                        asked = true
+                    }
+                    return false
                 }
-                if !asked {
-                    try? FileManager.default.removeItem(atPath: file)
-                    runPluginCommand(step.name, argument: file + (step.text.map { "\n" + $0 } ?? ""), app, wc)
-                    asked = true
-                }
-                return false
             } done: { next(0) }
         case "attachPlugin":
             // name: plugin id; "Enable for This Tab"
@@ -1298,7 +1301,7 @@ enum TestHooks {
         }
         var json: [String: Any] = ["windows": windows,
                                    "windowsOnScreen": NSApp.windows.filter { $0 is MainWindow && $0.isVisible }.count,
-                                   "alerts": Alerts.shown, "alive": true,
+                                   "alerts": Alerts.shown, "alive": true, "spellChecker": NSSpellChecker.sharedSpellCheckerExists,
                                    "language": L10n.language.code, "languageSetting": app.settings.language,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }
@@ -1362,6 +1365,19 @@ enum MainLatency {
     /// The step the script is at. A step that waits stays the current one.
     static var step: String?
 
+    /// What the current turn spent in `withoutCounting`.
+    private static var notCounted = (wall: 0.0, cpu: 0.0)
+
+    /// Work of the test itself in the middle of a turn: the turn is measured as if it took no time.
+    static func withoutCounting<T>(_ work: () -> T) -> T {
+        let began = now(), cpuBegan = cpuTime()
+        defer {
+            notCounted.wall += now() - began
+            notCounted.cpu += cpuTime() - cpuBegan
+        }
+        return work()
+    }
+
     private static var running = false
     private static var started = 0.0, stopped = 0.0, squares = 0.0, ticks = 0.0, reference = 0.0
     private static var observers: [CFRunLoopObserver] = []
@@ -1395,16 +1411,17 @@ enum MainLatency {
         observers = [
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.min) { _, _ in
                 guard !asleep else { return }
-                let turn = now() - turnStart
+                let turn = now() - turnStart - notCounted.wall
                 squares += turn * turn
                 longestTurnMs = max(longestTurnMs, turn)
-                let cpu = cpuTime() - cpuStart
+                let cpu = cpuTime() - cpuStart - notCounted.cpu
                 guard cpu > longestTurnCPU else { return }
                 longestTurnCPU = cpu
                 let steps = [firstStep, step == firstStep ? nil : step].compactMap { $0 }.joined(separator: " → ")
                 longestTurnPlace = "\(steps.isEmpty ? "" : steps + ", ")\(Int(turnStart - started)) ms after the start"
             },
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.max) { _, activity in
+                notCounted = (0, 0)
                 turnStart = now()
                 cpuStart = cpuTime()
                 firstStep = step
