@@ -17,7 +17,8 @@ final class FileTransferTests: XCTestCase {
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-paste-\(UUID().uuidString.prefix(8))")
+        // "!" keeps the folder on the first page of the temporary folder, as in FolderTreeTests.
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-paste-\(UUID().uuidString.prefix(8))")
         let files = support.appendingPathComponent("files")
         for f in [files, support.appendingPathComponent("trash"), files.appendingPathComponent("x")] {
             try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
