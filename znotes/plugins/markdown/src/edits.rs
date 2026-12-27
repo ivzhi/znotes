@@ -1715,35 +1715,60 @@ impl<'a> Page<'a> {
         ops.finish(self, &self.selection)
     }
 
-    /// An empty line after a former heading if `---` or `===` below would make it a heading again. `lines`: those that
-    /// become plain text after `ops`.
+    /// An empty line after a former heading if `---` or `===` below would make it a heading again, or if it would take
+    /// in a heading with `===` below. `lines`: those that become plain text after `ops`.
     fn keep_apart(&self, lines: &[usize], ops: &mut Ops) {
         // The last line of the text and of all the heading.
         let ends = |line: usize| match self.block(line) {
             Some(b) if b.setext() => (b.last - 1, b.last),
             _ => (line, line),
         };
-        let at = |line: &usize| self.lines[ends(*line).0].text.end;
-        let old: Vec<Bytes> = lines.iter().map(|l| at(l)..at(l)).collect();
-        let Some(change) = ops.clone().finish(self, &old) else { return };
-        let text = self.applied(&change);
-        let new = Page::with_steps(&text, &change.selection, self.left.clone());
-        let places: Vec<usize> = new.selection.iter().map(|s| new.line_at(s.start)).collect();
-        let heading = |i: usize| new.block(*places.get(i)?).filter(|b| b.setext());
-        for (i, line) in lines.iter().enumerate() {
-            let Some(block) = heading(i).filter(|b| !b.underline(places[i])) else { continue };
-            let last = match lines.get(i + 1) {
-                // The next of these lines is under the heading now.
-                Some(next) if block.underline(places[i + 1]) => next - 1,
-                // Several lines may be in one block: only after the last one.
-                Some(_) if places[i + 1] < block.last => continue,
-                _ => ends(*line).1,
-            };
-            if last + 1 < self.lines.len() {
-                // The quotes around go on.
-                let quotes = &self.text[self.lines[last + 1].text.start..self.prefix(last + 1).tail];
-                let gap = format!("{}{}", self.newline(last), quotes.trim_end());
-                ops.insert(self.lines[last].text.end, Side::Close, gap);
+        // A heading with `===` right below that stays one.
+        let next_heading = |line: &usize| {
+            let next = ends(*line).1 + 1;
+            let heading =
+                self.lines.get(next).and_then(|_| self.block(next)).is_some_and(|b| b.setext() && b.first == next);
+            (heading && lines.binary_search(&next).is_err()).then_some(next)
+        };
+        let below: Vec<Option<usize>> = lines.iter().map(next_heading).collect();
+        let at = |line: usize| self.lines[line].text.end..self.lines[line].text.end;
+        let mut old: Vec<Bytes> = lines.iter().map(|l| at(ends(*l).0)).collect();
+        old.extend(below.iter().flatten().map(|l| at(*l)));
+        // The lines that have an empty line after them.
+        let mut gaps = vec![false; self.lines.len()];
+        // An empty line changes what is below: a line under a heading becomes text, which may have its own `===` next.
+        loop {
+            let Some(change) = ops.clone().finish(self, &old) else { return };
+            let text = self.applied(&change);
+            let new = Page::with_steps(&text, &change.selection, self.left.clone());
+            let places: Vec<usize> = new.selection.iter().map(|s| new.line_at(s.start)).collect();
+            let heading = |i: usize| new.block(*places.get(i)?).filter(|b| b.setext());
+            let mut below_places = places.iter().skip(lines.len());
+            let mut added = false;
+            for (i, line) in lines.iter().enumerate() {
+                let taken = below[i]
+                    .and_then(|_| below_places.next())
+                    .is_some_and(|p| !new.block(*p).is_some_and(Block::setext));
+                let again = heading(i).filter(|b| !b.underline(places[i])).and_then(|block| {
+                    match lines.get(i + 1) {
+                        // The next of these lines is under the heading now.
+                        Some(next) if block.underline(places[i + 1]) => Some(next - 1),
+                        // Several lines may be in one block: only after the last one.
+                        Some(_) if places[i + 1] < block.last => None,
+                        _ => Some(ends(*line).1),
+                    }
+                });
+                let Some(last) = again.or_else(|| taken.then(|| ends(*line).1)) else { continue };
+                if last + 1 < self.lines.len() && !std::mem::replace(&mut gaps[last], true) {
+                    // The quotes around go on.
+                    let quotes = &self.text[self.lines[last + 1].text.start..self.prefix(last + 1).tail];
+                    let gap = format!("{}{}", self.newline(last), quotes.trim_end());
+                    ops.insert(self.lines[last].text.end, Side::Close, gap);
+                    added = true;
+                }
+            }
+            if !added || !self.spend(text.len()) {
+                return;
             }
         }
     }
@@ -2828,6 +2853,46 @@ mod tests {
             press(Heading(2), &format!("## а¦\n{below}"), &format!("а¦\n{below}"));
         }
         press(Heading(2), "> ## а¦\n---", "> а¦\n---");
+    }
+
+    /// An empty line under a former heading leaves the next line under a heading without its text: the line after it
+    /// must not take that one as its new text.
+    #[test]
+    fn heading_above_several_underlines() {
+        for (on, off) in [
+            ("‹## а\n===›\n===\n===", "‹а\n\n===›\n\n==="),
+            ("‹## а\n===›\n===\n---", "‹а\n\n===›\n\n---"),
+            ("‹## а\n===›\n---\n===", "‹а\n\n===›\n\n==="),
+            ("‹## а\n===›\n---\n---", "‹а\n\n===›\n\n---"),
+            ("‹## а\n===\n===\n===›", "‹а\n\n===\n\n===›"),
+            // Each of these is made plain text, and each would be a line under the one before it.
+            ("‹## а\n===\n===\n===\n===\n===\n===›", "‹а\n\n===\n\n===\n\n===›"),
+            // Without the lines in the selection all three stay as they are.
+            ("## а¦\n===\n===\n===", "а¦\n\n===\n===\n==="),
+            ("## а¦\n---\n---\n---", "а¦\n\n---\n---\n---"),
+            ("## а¦\n===\n---\n===", "а¦\n\n===\n---\n==="),
+        ] {
+            press(Heading(0), on, off);
+            assert!(is_pressed(Heading(0), off), "{off}");
+            assert_eq!(changed(off, |p| p.press(Heading(0))), None, "{off}");
+        }
+    }
+
+    /// A former heading must not take in the heading below it: in a quote or a list item it goes on with a line
+    /// without markers, and that line cannot have `===` then.
+    #[test]
+    fn heading_above_a_heading() {
+        for (on, off) in [
+            ("> ## г¦\nа\n===", "> г¦\n\nа\n==="),
+            ("> ## г¦\nа\n---", "> г¦\n\nа\n---"),
+            ("- ## г¦\nа\n===", "- г¦\n\nа\n==="),
+            ("> > ## г¦\nа\nб\n===", "> > г¦\n\nа\nб\n==="),
+            ("## г¦\nа\n===", "г¦\n\nа\n==="),
+        ] {
+            press(Heading(0), on, off);
+            assert!(is_pressed(Heading(0), off), "{off}");
+            assert_eq!(changed(off, |p| p.press(Heading(0))), None, "{off}");
+        }
     }
 
     /// The YAML block selected with the rest of the text, as with ⌘A, does not count.
