@@ -1,14 +1,14 @@
 //! The document as a list of page sections with their HTML.
 //!
 //! A section is a top-level block, or several of them when a raw HTML tag opened in one block is closed in another
-//! (`<details>` with blank lines inside). Line numbers in a section (`data-l`) count from its first line, so a new line
+//! (`<details>` with blank lines inside). A long top-level list is several sections: the page gets it in portions. Line numbers in a section (`data-l`) count from its first line, so a new line
 //! at the top of the document does not change the sections below. A block of several lines says how many (`data-n`): blank
 //! lines after it take no place on the page. The HTML may contain anything the author wrote:
 //! `page.js` lets only known tags and attributes through.
 
 use crate::nesting;
 use crate::parse::options;
-use comrak::nodes::{ListType, Node, NodeValue, TableAlignment};
+use comrak::nodes::{ListType, Node, NodeList, NodeValue, TableAlignment};
 use comrak::{parse_document, Arena};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -31,19 +31,42 @@ pub fn render(text: &str) -> Vec<Section> {
     let mut out = Vec::with_capacity(blocks.len());
     let mut i = 0;
     for end in section_ends(&blocks) {
-        let line = line_of(blocks[i]);
-        let mut html = String::new();
-        for b in &blocks[i..end] {
-            block(b, line, &mut html);
+        match &blocks[i..end] {
+            [list] if matches!(list.data.borrow().value, NodeValue::List(_)) => {
+                let items: Vec<Node> = list.children().collect();
+                let NodeValue::List(kind) = &list.data.borrow().value else { continue };
+                for (n, piece) in items.chunks(LIST_PIECE).enumerate() {
+                    let line = line_of(piece[0]);
+                    let mut html = String::new();
+                    open_piece(kind, n * LIST_PIECE, items.len(), &mut html);
+                    for item in piece {
+                        block(item, 1, line, &mut html);
+                    }
+                    close_piece(kind, &mut html);
+                    out.push(section(html, line, piece[piece.len() - 1]));
+                }
+            }
+            blocks => {
+                let line = line_of(blocks[0]);
+                let mut html = String::new();
+                for b in blocks {
+                    block(b, 0, line, &mut html);
+                }
+                out.push(section(html, line, blocks[blocks.len() - 1]));
+            }
         }
-        let html = nesting::limit(html, nesting::DEEPEST);
-        let lines = blocks[end - 1].data.borrow().sourcepos.end.line.saturating_sub(line).max(1) as u32;
-        let mut h = std::hash::DefaultHasher::new();
-        (&html, lines).hash(&mut h);
-        out.push(Section { hash: h.finish(), html, line: line as u32, lines });
         i = end;
     }
     out
+}
+
+/// `line`: the first one of the section; `last`: its last block.
+fn section(html: String, line: usize, last: Node) -> Section {
+    let html = nesting::limit(html, nesting::DEEPEST);
+    let lines = last.data.borrow().sourcepos.end.line.saturating_sub(line).max(1) as u32;
+    let mut h = std::hash::DefaultHasher::new();
+    (&html, lines).hash(&mut h);
+    Section { hash: h.finish(), html, line: line as u32, lines }
 }
 
 fn line_of(n: Node) -> usize {
@@ -169,22 +192,22 @@ pub fn escape(s: &str, out: &mut String) {
     out.push_str(&s[from..]);
 }
 
-/// WebKit lays out a list in quadratic time: 125 000 items would take minutes. A long one goes out in pieces.
+/// WebKit lays out a list in quadratic time: 125 000 items would take minutes. A long one goes out in pieces. At the top
+/// level every piece is a section: the page lays out all it gets in one call, and that must not take too long either.
 const LIST_PIECE: usize = 500;
 
 /// Tags of Markdown below this level are left out, their text is not. A little less than the limit for the whole section
 /// (nesting.rs): the paragraph in the last of them stays, and it knows its lines.
 const DEEPEST: usize = 500;
 
-/// One block. The tree is walked without recursion: its depth is up to the author of the document.
-fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
+/// One block inside of `depth` others. The tree is walked without recursion: its depth is up to the author of the document.
+fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut String) {
     use comrak::arena_tree::NodeEdge;
     // Inside an image only text counts: it becomes `alt`.
     let mut images = 0;
     let mut column = 0;
-    // Items so far in every open list.
-    let mut items: Vec<usize> = Vec::new();
-    let mut depth = 0;
+    // Items so far in every open list, and all of them.
+    let mut items: Vec<(usize, usize)> = Vec::new();
     for edge in root.traverse() {
         let (node, enter) = match edge {
             NodeEdge::Start(n) => (n, true),
@@ -233,20 +256,13 @@ fn block<'a>(root: Node<'a>, first_line: usize, out: &mut String) {
             ),
             NodeValue::BlockQuote => tag("blockquote", l, 1, enter, out),
             NodeValue::List(list) => {
-                let ordered = list.list_type == ListType::Ordered;
                 if enter {
-                    items.push(0);
+                    let all = node.children().count();
+                    items.push((0, all));
+                    open_piece(list, 0, all, out);
                 } else {
                     items.pop();
-                }
-                if !enter {
-                    out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
-                } else if !ordered {
-                    out.push_str("<ul>\n");
-                } else if list.start == 1 {
-                    out.push_str("<ol>\n");
-                } else {
-                    let _ = writeln!(out, "<ol start=\"{}\">", list.start);
+                    close_piece(list, out);
                 }
             }
             NodeValue::Item(_) => {
@@ -329,16 +345,31 @@ fn nests(v: &NodeValue) -> bool {
 }
 
 /// Before an item: ends the piece of the list if it is full, and starts the next one.
-fn next_piece(item: Node, enter: bool, items: &mut [usize], out: &mut String) {
-    let (true, Some(n), Some(list)) = (enter, items.last_mut(), item.parent()) else { return };
-    *n += 1;
+fn next_piece(item: Node, enter: bool, items: &mut [(usize, usize)], out: &mut String) {
+    let (true, Some((n, all)), Some(list)) = (enter, items.last_mut(), item.parent()) else { return };
     let NodeValue::List(list) = &list.data.borrow().value else { return };
-    if *n > 1 && (*n - 1) % LIST_PIECE == 0 {
-        let _ = match list.list_type {
-            ListType::Bullet => writeln!(out, "</ul>\n<ul data-more>"),
-            ListType::Ordered => writeln!(out, "</ol>\n<ol data-more start=\"{}\">", list.start + *n - 1),
-        };
+    if *n > 0 && *n % LIST_PIECE == 0 {
+        close_piece(list, out);
+        open_piece(list, *n, *all, out);
     }
+    *n += 1;
+}
+
+/// The piece of a list that starts after `before` of its `all` items. `data-more`: another piece follows.
+fn open_piece(list: &NodeList, before: usize, all: usize, out: &mut String) {
+    let ordered = list.list_type == ListType::Ordered;
+    out.push_str(if ordered { "<ol" } else { "<ul" });
+    if all - before > LIST_PIECE {
+        out.push_str(" data-more");
+    }
+    if ordered && list.start + before != 1 {
+        let _ = write!(out, " start=\"{}\"", list.start + before);
+    }
+    out.push_str(">\n");
+}
+
+fn close_piece(list: &NodeList, out: &mut String) {
+    out.push_str(if list.list_type == ListType::Ordered { "</ol>\n" } else { "</ul>\n" });
 }
 
 fn tag(name: &str, line: usize, lines: usize, enter: bool, out: &mut String) {
@@ -546,9 +577,30 @@ mod tests {
     fn long_lists_go_in_pieces() {
         let html = page(&"7. a\n   - b\n".repeat(1200));
         assert_eq!(html.matches("<ol").count(), 3);
-        assert!(html.contains("<ol data-more start=\"507\">\n<li data-l=\"1000\">a"), "{}", &html[..200]);
+        assert!(html.contains("<ol data-more start=\"507\">\n<li data-l=\"0\">a"), "{}", &html[..200]);
         assert_eq!(html.matches("<ul>").count(), 1200);
+        assert_eq!(html.matches("data-more").count(), 2, "not the last one");
         assert_eq!(page(&"- a\n".repeat(500)).matches("<ul").count(), 1);
+    }
+
+    /// Every piece is a section with its own lines, so the page gets a long list in portions. What is inside of another
+    /// block stays together.
+    #[test]
+    fn pieces_of_a_long_list_are_sections() {
+        let s = render(&("before\n\n".to_string() + &"3. [ ] a\n\n   b\n\n".repeat(1200) + "after\n"));
+        let lines = [(0, 1), (2, 1999), (2002, 1999), (4002, 799), (4802, 1)];
+        assert_eq!(s.iter().map(|s| (s.line, s.lines)).collect::<Vec<_>>(), lines);
+        for (i, start) in
+            [(1, "<ol data-more start=\"3\">"), (2, "<ol data-more start=\"503\">"), (3, "<ol start=\"1003\">")]
+        {
+            assert!(s[i].html.starts_with(&format!("{start}\n<li data-l=\"0\">")), "{}", &s[i].html[..100]);
+            assert!(s[i].html.contains("<zn-check at=\"4 4\">") && s[i].html.ends_with("</li>\n</ol>\n"));
+        }
+        assert_eq!(render(&"> - a\n".repeat(1200)).len(), 1);
+        // A change in one piece leaves the others as they are.
+        let (old, new) = (render(&"- a\n".repeat(1200)), render(&("- b\n".to_string() + &"- a\n".repeat(1199))));
+        assert_ne!(old[0].hash, new[0].hash);
+        assert_eq!(old[1..], new[1..]);
     }
 
     #[test]
