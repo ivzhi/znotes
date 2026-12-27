@@ -2,7 +2,7 @@
 """THIRD_PARTY_LICENSES.txt: licenses of everything that is linked into znotes.app.
 
 scripts/licenses.py          writes the file (after a change of dependencies; needs `cargo` and a finished `swift build`)
-scripts/licenses.py --check  fails if a crate of `cargo tree`, SwiftTerm, highlight.js or Mermaid is missing or has another version
+scripts/licenses.py --check  fails if a crate of `cargo tree`, SwiftTerm, highlight.js, Mermaid or PlantUML is missing or has another version
 """
 import json
 import os
@@ -45,9 +45,13 @@ def mermaid_version():
     return read(os.path.join(PLUGIN, "assets/mermaid.version"))
 
 
+def plantuml_version():
+    return read(os.path.join(PLUGIN, "assets/plantuml.version"))
+
+
 def titles():
     return [f"SwiftTerm {swiftterm_version()}", f"highlight.js {highlight_version()}", "Rust standard library",
-            f"Mermaid {mermaid_version()} and what is in it"] + [
+            f"Mermaid {mermaid_version()} and what is in it", f"PlantUML {plantuml_version()} and what is in it"] + [
         f"{name} {version}" for name, version in crates()]
 
 
@@ -72,6 +76,7 @@ def write():
         titles()[1]: read(os.path.join(PLUGIN, "assets/highlight.LICENSE")),
         titles()[2]: read(os.path.join(ROOT, "scripts/licenses/rust-std.txt")),
         titles()[3]: read(os.path.join(PLUGIN, "assets/mermaid.LICENSE")),
+        titles()[4]: read(os.path.join(PLUGIN, "assets/plantuml.LICENSE")),
     }
     for name, version in crates():
         texts[f"{name} {version}"] = crate_text(packages[name, version])
