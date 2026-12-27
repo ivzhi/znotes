@@ -601,7 +601,12 @@ impl<'a> Page<'a> {
             Line { text: start..start + body.len(), ..Line::default() }
         });
         let lines = lines.collect();
-        let bytes = |r: &Range16| map.index.to_utf8(r.start)..map.index.to_utf8(r.end());
+        // Inside a line break is the end of its line.
+        let place = |at: u32| {
+            let at = map.index.to_utf8(at);
+            at - usize::from(text[..at].ends_with('\r') && text[at..].starts_with('\n'))
+        };
+        let bytes = |r: &Range16| place(r.start)..place(r.end());
         let selection = selection.iter().map(bytes).collect();
         let mut page = Page {
             text,
@@ -3001,6 +3006,26 @@ mod tests {
         assert!(want.iter().all(|n| refused.contains(n)), "{refused:?}");
         let simple = ["nested links", "spaces in a list", "spaces in a paragraph", "code and brackets", "runs of `"];
         assert!(!simple.iter().any(|n| refused.contains(n)), "{refused:?}");
+    }
+
+    /// The editor does not put a cursor there, but another program may.
+    #[test]
+    fn inside_a_line_break() {
+        for text in ["\r\n", "а\r\n", "а\r\nб", "- а\r\n\r\n", "|а|\r\n|-|\r\n"] {
+            let inside = text.encode_utf16().position(|u| u == 13).unwrap() as u32 + 1;
+            let end = text.encode_utf16().count() as u32;
+            for (start, len) in [(inside, 0), (0, inside), (inside, end - inside)] {
+                let page = Page::new(text, &[Range16::new(start, len)]);
+                let moved = |at| if at == inside { at - 1 } else { at };
+                let (from, to) = (moved(start), moved(start + len));
+                let same = Page::new(text, &[Range16::new(from, to - from)]);
+                for b in ALL {
+                    assert_eq!(page.state(b), same.state(b), "{text:?} {start} {len} {b:?}");
+                    assert_eq!(page.press(b), same.press(b), "{text:?} {start} {len} {b:?}");
+                    assert_eq!(page.insert(b, "x", "y"), same.insert(b, "x", "y"), "{text:?} {start} {len} {b:?}");
+                }
+            }
+        }
     }
 
     /// After the limit nothing of what was found goes out.
