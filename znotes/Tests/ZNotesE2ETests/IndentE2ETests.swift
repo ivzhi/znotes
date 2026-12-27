@@ -92,7 +92,7 @@ final class IndentE2ETests: XCTestCase {
             let changed = root.appendingPathComponent("changed-\(ending)").path
             let themes: [[String: Any]] = [1, 2, 0, 1, 2].map { ["op": "theme", "index": $0] }
             let app = try launch(["ZNOTES_TEST_SCRIPT": try script(themes + [
-                ["op": "mark", "path": changed], ending == "quit" ? ["op": "quit"] : ["op": "wait", "ms": 20_000],
+                ["op": "mark", "path": changed], ending == "quit" ? ["op": "quit"] : ["op": "wait", "ms": 20_000], // ended by SIGTERM
             ])])
             XCTAssertTrue(waitFor(changed, timeout: 30), ending)
             if ending == "SIGTERM" { kill(app.processIdentifier, SIGTERM) }
