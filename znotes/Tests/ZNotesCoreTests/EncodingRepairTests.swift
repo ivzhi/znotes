@@ -148,6 +148,40 @@ final class EncodingRepairTests: XCTestCase {
         }
     }
 
+    // IVZH-233: words without vowels made a lowercase reading, Windows-1251 → KOI8-R, look better.
+    func testAbbreviationsGetNoSuggestion() {
+        for text in ["ОАО «РЖД»", "ТВ, ПК, СМС", "ОАО «РЖД» И ПАО «МТС»", "ТВ, ПК, СМС и др.", "НДС", "СССР", "ИНН, КПП, ОГРН",
+                     "ДОГОВОР ОАО РЖД", "ПРИКАЗ МВД РФ № 12", "ЖКХ, ЖЭК, ТСЖ", "ПН ВТ СР ЧТ ПТ СБ ВС", "ВХОД", "СТАРТ"] {
+            XCTAssertNil(MojibakeRepair.suggest(for: text), text)
+        }
+    }
+
+    /// Lowercase KOI8-R read as Windows-1251, and the other way round, is all capitals like the abbreviations.
+    func testShortTextInCapitalsIsStillSuggested() throws {
+        let pangram = "съешь ещё этих мягких французских булок"
+        let samples: [(actual: TextEncoding, readAs: TextEncoding, texts: [String])] = [
+            (.koi8r, .windows1251, ["привет", "мир", "договор", "как дела", "отчёт за год", "цех фарфор", pangram,
+                                     "Цена 100 руб."]),
+            (.windows1251, .koi8r, ["мир", "дом", "договор", "где мой кот", "отчёт за год", pangram,
+                                     "Рецепт борща", "Конец"]),
+        ]
+        for (actual, readAs, texts) in samples {
+            for text in texts {
+                let data = try TextCodec.encode(text, encoding: actual, hasBOM: false, lineEnding: .lf)
+                let wrong = try TextCodec.decode(data, forced: readAs).text
+                XCTAssertEqual(MojibakeRepair.suggest(for: wrong), MojibakeRepair.Pair(readAs: readAs, actual: actual), text)
+            }
+        }
+    }
+
+    /// The abbreviations themselves are repaired when their bytes are valid UTF-8 or the wrong text is not Russian.
+    func testGarbledAbbreviationsAreSuggested() throws {
+        for text in ["ОАО «РЖД»", "ТВ, ПК, СМС"] {
+            let utf8 = try TextCodec.decode(Data(text.utf8), forced: .windows1251).text
+            XCTAssertEqual(MojibakeRepair.suggest(for: utf8), MojibakeRepair.Pair(readAs: .windows1251, actual: .utf8), text)
+        }
+    }
+
     func testUppercaseMojibakeIsStillSuggested() throws {
         let text = "привет мир, это обычный текст на русском языке"
         let koi = try TextCodec.encode(text, encoding: .koi8r, hasBOM: false, lineEnding: .lf)
