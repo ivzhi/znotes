@@ -550,6 +550,33 @@ final class MarkdownE2ETests: MarkdownTestCase {
         }
     }
 
+    // IVZH-275: a terminal with a height between two pixels moved the text at every opening.
+    func testTheTerminalKeepsTheRowOfFormattedText() throws {
+        let text = (0..<150).map { "## Part \($0)\n\n**bold** \(String(repeating: "word ", count: 60))\n\n- [ ] item\n\n" }.joined()
+        let place = (text as NSString).range(of: "## Part 80\n").location, toggle: [String: Any] = ["op": "console-toggle"]
+        let row = { (name: String) -> [String: Any] in ["op": "top-state", "path": self.path(name + ".json")] }
+        var steps = [open(try file("a.md", text)), command("mode-wysiwyg"), state("\"formatted\":true")], names: [String] = []
+        for size in [301.25, 327.5] {
+            steps += [["op": "panel-size", "size": size], pause(100), toggle, pause(100)]
+            for caret in [0, place] {
+                let name = "\(size)-\(caret)"
+                names.append(name)
+                steps += [["op": "select", "range": [caret, 0]], ["op": "scroll-text", "range": [place, 0]], ["op": "scroll-by", "size": 5], pause(200),
+                          toggle, pause(100), toggle, pause(100), row(name + "-0")]
+                for _ in 0..<10 { steps += [toggle, toggle] }
+                steps += [pause(100), row(name + "-10")]
+            }
+        }
+        try launch(steps)
+        for name in names {
+            let before = try json(name + "-0.json"), after = try json(name + "-10.json")
+            let y = try XCTUnwrap(before["scrollY"] as? Double)
+            XCTAssertGreaterThan(y, 1000, name)
+            XCTAssertEqual(after["top"] as? [Double], before["top"] as? [Double], name)
+            XCTAssertEqual(try XCTUnwrap(after["scrollY"] as? Double), y, accuracy: 0.1, name)
+        }
+    }
+
     // Places inside a long block are in proportion; a closed <details> takes no place.
     func testScrollingInsideBlocks() throws {
         let code = (0..<400).map { "line \($0)" }.joined(separator: "\n")

@@ -773,6 +773,41 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertEqual(try dividerTop(), bottom.bounds.height - bottom.dividerThickness)
     }
 
+    /// An edge of the text between two pixels makes AppKit round its scroll position at every opening of the console (IVZH-275).
+    func testTheConsoleStandsAtWholePoints() throws {
+        let split = wc.bottomSplit
+        func assertWhole(_ size: CGFloat, _ message: String, line: UInt = #line) {
+            layout()
+            XCTAssertEqual(split.primary.frame.height, split.primary.frame.height.rounded(), message, line: line)
+            XCTAssertEqual(split.panel.frame.minY, split.primary.frame.maxY + split.dividerThickness, message, line: line)
+            XCTAssertEqual(split.panel.frame.maxY, split.bounds.height, message, line: line)
+            XCTAssertEqual(split.panel.frame.height, size, accuracy: 0.51, message, line: line)
+        }
+        // The size of a session written before.
+        for size in [150.25, 150.5, 150.75] {
+            split.state = PanelState(collapsed: false, size: size)
+            assertWhole(size, "\(size)")
+            split.state.collapsed = true
+            layout()
+            split.state.collapsed = false
+            assertWhole(size, "\(size), opened again")
+        }
+        // Dragged to a place between two points.
+        func event(_ type: NSEvent.EventType, _ y: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: 50, y: y), to: nil), modifierFlags: [], timestamp: 0,
+                                             windowNumber: wc.window!.windowNumber, context: nil, eventNumber: Self.ownEventNumber, clickCount: 1, pressure: 1))
+        }
+        let from = split.primary.frame.maxY + split.dividerThickness / 2, start = try event(.leftMouseDown, from)
+        _ = takeMouseEvents()
+        NSApp.postEvent(try event(.leftMouseDragged, from - 30.3), atStart: false)
+        NSApp.postEvent(try event(.leftMouseUp, from - 30.3), atStart: false)
+        split.mouseDown(with: start)
+        _ = takeMouseEvents()
+        XCTAssertGreaterThan(split.panel.frame.height, 160, "dragged") // about 180: see `dragWithMouse`
+        assertWhole(split.panel.frame.height, "dragged")
+        XCTAssertEqual(split.state.size, Double(split.panel.frame.height), accuracy: 0.01)
+    }
+
     // MARK: Attachments in the app (criterion 4)
 
     func testReplacingTheEmptyTabDetachesIt() throws {

@@ -164,6 +164,49 @@ final class ScrollRestoreE2ETests: XCTestCase {
         assertSameRow(try state("1"), try state("0"), "after three short launches")
     }
 
+    // MARK: The terminal (IVZH-275)
+
+    func testTerminalKeepsTheRow() throws { try checkTerminal(wrap: true) }
+    func testTerminalKeepsTheRowWithoutWrapping() throws { try checkTerminal(wrap: false) }
+
+    /// Opened and closed ten times, the terminal leaves the text where it was, also with a height between two pixels, which
+    /// a drag of its divider gave it.
+    private func checkTerminal(wrap: Bool, line: UInt = #line) throws {
+        try settings(["wrapLines": wrap])
+        let file = path("a.txt"), text = Self.lines(1).prefix(600).joined(separator: "\n")
+        try Data(text.utf8).write(to: URL(fileURLWithPath: file))
+        let toggle: [String: Any] = ["op": "console-toggle"], pause: [String: Any] = ["op": "wait", "ms": 100]
+        let middle = (text as NSString).range(of: "line 300 ").location
+        let grow = { (by: Double) -> [String: Any] in ["op": "window-grow", "size": by] }
+        // Both steps of a cycle.
+        let ways: [(name: String, there: [String: Any], back: [String: Any])] = [
+            ("toggle", toggle, toggle), ("new", ["op": "console-new"], toggle), ("window", grow(-120), grow(120))]
+        for size in [301.25, 327.5] {
+            var steps: [[String: Any]] = [["op": "open", "path": file], ["op": "panel-size", "size": size], pause, toggle, pause], names: [String] = []
+            for (place, caret) in [("middle", 0), ("middle", middle), ("end", 0)] {
+                for way in ways {
+                    let name = "\(size)-\(place)-\(caret)-\(way.name)"
+                    names.append(name)
+                    steps += [["op": "select", "range": [caret, 0]]]
+                    steps += place == "end" ? [["op": "scroll", "at": 1]] : [["op": "scroll-text", "range": [middle, 0]], ["op": "scroll-by", "size": 5]]
+                    // The first one moves the text to a whole point.
+                    steps += [pause, way.there, pause, way.back, pause, top(name + "-0")]
+                    for _ in 0..<10 { steps += [way.there, way.back] }
+                    steps += [pause, top(name + "-10")]
+                }
+            }
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("support/session"))
+            try run(steps, line: line)
+            for name in names {
+                let before = try state(name + "-0"), after = try state(name + "-10")
+                XCTAssertGreaterThan(before.top[0], 200, name, line: line)
+                XCTAssertEqual(after.top, before.top, name, line: line)
+                XCTAssertEqual(after.y, before.y, accuracy: 0.1, name, line: line)
+                XCTAssertEqual(after.scrollY, before.scrollY, accuracy: 0.1, name, line: line)
+            }
+        }
+    }
+
     // MARK: Helpers
 
     private struct State {
