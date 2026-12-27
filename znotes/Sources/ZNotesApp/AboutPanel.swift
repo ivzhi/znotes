@@ -3,12 +3,12 @@ import ZNotesCore
 
 /// The standard "About" panel of macOS and, under the version, when the app was built.
 enum AboutPanel {
-    /// scripts/bundle.sh writes it into Info.plist of the app; an executable without a bundle has none.
+    /// scripts/bundle.sh writes it into Info.plist of the app, such as `2026-12-27T09:41:59Z`; an executable without a bundle has none.
     static let buildDateKey = "ZNotesBuildDate"
     static var info: [String: Any] = Bundle.main.infoDictionary ?? [:] // replaced in tests
 
     static func options(info: [String: Any]) -> [NSApplication.AboutPanelOptionKey: Any] {
-        guard let date = info[buildDateKey] as? Date else { return [:] }
+        guard let text = info[buildDateKey] as? String, let date = ISO8601DateFormatter().date(from: text) else { return [:] }
         let time = utc(date)
         let style = NSMutableParagraphStyle()
         style.alignment = .center

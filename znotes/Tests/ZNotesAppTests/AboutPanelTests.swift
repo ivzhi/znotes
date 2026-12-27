@@ -5,7 +5,7 @@ import XCTest
 
 /// The build time in the "About" panel.
 final class AboutPanelTests: XCTestCase {
-    private let date = Date(timeIntervalSince1970: 1_798_364_519) // 2026-12-27 09:41:59 UTC
+    private let date = "2026-12-27T09:41:59Z"
     private let savedLanguage = L10n.language
     private let savedInfo = AboutPanel.info
     private let savedZone = NSTimeZone.default
@@ -40,7 +40,7 @@ final class AboutPanelTests: XCTestCase {
 
     func testNoLineWithoutBuildTime() {
         XCTAssertTrue(AboutPanel.options(info: [:]).isEmpty)
-        XCTAssertTrue(AboutPanel.options(info: [AboutPanel.buildDateKey: ""]).isEmpty)
+        XCTAssertTrue(AboutPanel.options(info: [AboutPanel.buildDateKey: "yesterday"]).isEmpty)
     }
 
     /// Both items, in the Help menu and in the system menu, open the panel with the line.
