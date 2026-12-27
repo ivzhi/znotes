@@ -19,6 +19,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -61,7 +62,17 @@ struct Raw(Child);
 
 impl Raw {
     fn new() -> Raw {
-        Raw(Command::new(PROGRAM).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap())
+        let mut command = Command::new(PROGRAM);
+        command.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped());
+        // What started the tests may have left files open, as the runner of GitHub does: the program would refuse to work.
+        // SAFETY: between `fork` and `exec` it only sets a flag of files: FD_CLOEXEC.
+        unsafe {
+            command.pre_exec(|| {
+                (3..256).for_each(|fd| _ = fcntl(fd, 2, 1));
+                Ok(())
+            })
+        };
+        Raw(command.spawn().unwrap())
     }
 
     fn draw(&mut self, text: &str) -> Result<Drawing, Failure> {
