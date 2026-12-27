@@ -749,7 +749,10 @@ impl<'a> Page<'a> {
             }
             Button::Quote => {
                 let mut lines = self.touched().filter(|l| !self.blank(*l) && !self.front(*l)).peekable();
-                lines.peek().is_some() && self.blocks_allowed() && lines.all(|l| self.quoted(l))
+                lines.peek().is_some() && self.blocks_allowed() && {
+                    let mut first = None;
+                    lines.all(|l| self.quoted(l, &mut first))
+                }
             }
             Button::CodeBlock => self.all_in(Block::code),
             Button::Rule | Button::Table => false,
@@ -895,9 +898,14 @@ impl<'a> Page<'a> {
     }
 
     /// The line is in a quote, maybe without its own `>`: then it goes on with a paragraph that has one.
-    fn quoted(&self, line: usize) -> bool {
+    /// `first`: the first line of the last paragraph and the answer for it, not to read a long one again for every line.
+    fn quoted(&self, line: usize, first: &mut Option<(usize, bool)>) -> bool {
         let marked = |l: usize| self.prefix(l).quote.is_some();
-        marked(line) || self.lines[line].quotes > 0 && self.block(line).is_some_and(|b| marked(b.first))
+        let mut first = |l: usize| match *first {
+            Some((of, marked)) if of == l => marked,
+            _ => first.insert((l, marked(l))).1,
+        };
+        marked(line) || self.lines[line].quotes > 0 && self.block(line).is_some_and(|b| first(b.first))
     }
 
     /// The list of a line as the host reads it: only by the start of the line. Not in code, tables and rules.
