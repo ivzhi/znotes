@@ -344,13 +344,18 @@ enum TestHooks {
             }
             next(0.05)
         case "tree-select":
-            if let tree = wc.folderTree {
+            // A row that is missing would leave less selected, and the steps after it would act on that.
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "\(step.paths ?? []) in the tree to select") {
+                guard let tree = wc.folderTree else { return false }
+                return (step.paths ?? []).allSatisfy { tree.testRow($0) != nil }
+            } done: {
+                guard let tree = wc.folderTree else { return next(0.05) }
                 tree.outline.selectRowIndexes(IndexSet((step.paths ?? []).compactMap(tree.testRow)), byExtendingSelection: false)
                 wc.window?.makeFirstResponder(tree.outline)
                 // `confirm`: the look of the selection in an active window; the app is not active in tests.
                 if step.confirm == true { tree.outline.enumerateAvailableRowViews { view, _ in view.isEmphasized = true } }
+                next(0.05)
             }
-            next(0.05)
         case "tree-open":
             if let tree = wc.folderTree, let row = tree.testRow(step.path) { tree.activate(row: row) }
             next(0.05)
@@ -395,7 +400,10 @@ enum TestHooks {
                     drag.hover(tree, step.path)
                     _ = tree.outline.performDragOperation(drag)
                 case "tabs": _ = wc.tabBar.performDragOperation(drag)
-                case "terminal": if let v = consoleViews(in: wc.bottomSplit.panel).first { _ = v.performDragOperation(drag) }
+                case "terminal":
+                    return waitUntil(timeout: step.timeout ?? 10, app: app, what: "the terminal to take the files") {
+                        consoleViews(in: wc.bottomSplit.panel).first?.performDragOperation(drag) == true
+                    } done: { next(0) }
                 default: _ = wc.activeDocument?.editor?.textView.performDragOperation(drag)
                 }
             }
@@ -738,14 +746,15 @@ enum TestHooks {
             wc.console?.send(text: expandEscapes(step.text ?? ""))
             next(0.05)
         case "console-wait-for":
-            let needle = step.text ?? ""
+            // `joined`: the text may go on in the next row, as a long path does.
+            let needle = step.text ?? "", joined = step.name == "joined"
             // The timeout is for silence: while the output goes on, a slow machine may take as long as it needs.
             var last: String?
             waitUntil(timeout: step.timeout ?? 10, app: app, what: "console text \(needle)", progress: {
                 let tail = wc.console?.activeTail(rows: 300)
                 defer { last = tail }
                 return tail != last
-            }) { last?.contains(needle) == true } done: { next(0) }
+            }) { (joined ? last?.replacingOccurrences(of: "\n", with: "") : last)?.contains(needle) == true } done: { next(0) }
         case "console-wait-cwd":
             let want = step.path ?? ""
             waitUntil(timeout: step.timeout ?? 10, app: app, what: "console cwd \(want)") {

@@ -95,14 +95,17 @@ final class FolderTreeE2ETests: LanguageE2ECase {
     /// AC-22, and the same with a folder.
     func testDraggingToTheTerminal() throws {
         let a = try file("a.txt"), b = try file("мой файл.txt"), sub = try folder("my folder"), inside = try file("my folder/inside.txt")
+        // The end of the last name: a space at the end of a row does not show, and й may be two characters.
+        func typed(_ path: String) -> [String: Any] { step("console-wait-for", ["text": path, "name": "joined"]) }
         // The first `ls` tells that it ran by a file; the prompt after it by the marker.
         try run([
             step("open", ["path": a]), step("tree-toggle"), step("tree-wait", ["path": b]),
             step("console-toggle"), step("console-send", ["text": "PS1='$ '; clear; echo __ZN_OK''_1__\n"]), step("console-wait-for", ["text": "__ZN_OK_1__"]),
-            step("console-send", ["text": "ls "]), step("tree-select", ["paths": [a, b]]), step("tree-drag", ["name": "terminal"]), step("wait", ["ms": 700]),
+            step("console-send", ["text": "ls "]), step("tree-select", ["paths": [a, b]]), step("tree-drag", ["name": "terminal"]),
+            typed("л.txt"),
             dumpStep("before.json"),
             step("console-send", ["text": " > '\(path("two"))'; echo __ZN_OK''_2__\n"]), step("console-wait-for", ["text": "__ZN_OK_2__"]),
-            step("console-send", ["text": "ls "]), step("tree-select", ["paths": [sub]]), step("tree-drag", ["name": "terminal"]), step("wait", ["ms": 300]),
+            step("console-send", ["text": "ls "]), step("tree-select", ["paths": [sub]]), step("tree-drag", ["name": "terminal"]), typed("folder"),
             step("console-send", ["text": " > '\(path("folder"))'; echo __ZN_OK''_3__\n"]), step("console-wait-for", ["text": "__ZN_OK_3__"]),
             dumpStep("after.json"),
         ])

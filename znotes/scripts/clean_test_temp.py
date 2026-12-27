@@ -14,7 +14,7 @@ import subprocess
 import time
 
 # A prefix of the tests and the start or the whole of a UUID, as Swift writes it.
-NAME = re.compile(r"(?:!?znotes|zn|fixture-cache)-(?:[a-z0-9]+-)*[0-9A-F]{8}(?:(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})?"
+NAME = re.compile(r"(?:!?znotes|!?zn|fixture-cache)-(?:[a-z0-9]+-)*[0-9A-F]{8}(?:(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})?"
                   r"(?:-new)?(?:\.(?:dylib|json))?")
 AGE = 24 * 60 * 60
 
