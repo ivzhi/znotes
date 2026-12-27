@@ -1,0 +1,9 @@
+C4Deployment
+    title Deployment
+    Deployment_Node(dc, "Data center", "Linux") {
+        Deployment_Node(app, "App server") {
+            Container(api, "API", "Go")
+        }
+        ContainerDb(db, "Database", "SQLite")
+    }
+    Rel(api, db, "Reads")

@@ -1,0 +1,7 @@
+C4Context
+    title Система заметок
+    Person(user, "Пользователь", "Пишет заметки")
+    System(notes, "Заметки", "Хранит и показывает")
+    System_Ext(mail, "Почта", "Отправляет письма")
+    Rel(user, notes, "Пишет", "HTTPS")
+    Rel(notes, mail, "Шлёт", "SMTP")

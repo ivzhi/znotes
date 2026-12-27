@@ -1,0 +1,249 @@
+import AppKit
+import XCTest
+
+/// Diagrams of Mermaid in the preview (IVZH-256).
+final class MarkdownDiagramE2ETests: MarkdownTestCase {
+    /// For every diagram: what is shown and with what words.
+    private let shown = """
+        [...document.querySelectorAll('.diagram')].map(d => (d.querySelector('img') ? 'image' : 'source') + (d.querySelector('.bad') ? '+error' : ''))
+        """
+    private let words = "document.querySelector('main').innerText"
+    private func block(_ text: String, _ language: String = "mermaid") -> String { "```\(language)\n\(text)\n```\n" }
+
+    private func programs(of pid: pid_t) -> [pid_t] { ProcessInspector.children(of: pid, named: "znotes-diagram") }
+
+    /// Another program in the place of the one that draws; the rest of the plugin is the same.
+    private func plugins(drawing script: String) throws -> [String: String] {
+        let folder = root.appendingPathComponent("plugins")
+        try FileManager.default.copyItem(at: dist(), to: folder)
+        let program = folder.appendingPathComponent("\(id)/znotes-diagram")
+        try "#!/bin/sh\n\(script)\n".write(to: program, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        return ["ZNOTES_BUILTIN_PLUGINS_DIR": folder.path]
+    }
+
+    // AC-D1, FR-D1, FR-D3, FR-D25: diagrams anywhere in a document, whatever line breaks it has; the file does not change.
+    func testDiagramsInADocument() throws {
+        let text = """
+            # Diagrams
+
+            ```mermaid
+            sequenceDiagram
+                title Вход
+                Аня->>Bob: Привет
+            ```
+
+            - item
+
+              ~~~Mermaid
+              graph TD; A[one]-->B
+              ~~~
+
+            > ```mermaid
+            > %%{init: {"layout": "elk"}}%%
+            > graph TD; A[one]-->B
+            > ```
+
+            ```mermaid
+            graph LR; X-->Y
+            pie
+              "a" : 1
+            ```
+
+            ```mermaid
+            graph TD; A[one]-->B
+            ```
+
+            ```mermaid
+
+            ```
+
+            ```js
+            let x
+            ```
+
+            ```mermaid
+            graph TD; not closed
+            """
+        let all = "JSON.stringify(\(shown)) === JSON.stringify(Array(5).fill('image'))"
+        let facts = """
+            [...document.querySelectorAll('.diagram img')].map(i => [i.alt, i.title, i.naturalWidth > 50, i.width <= innerWidth, i.src.split('/').slice(0, 4).join('/')])
+            """
+        for (name, breaks) in [("lf.md", "\n"), ("crlf.md", "\r\n"), ("mixed.md", "")] {
+            var body = "\u{feff}" + text.replacingOccurrences(of: "\n", with: breaks.isEmpty ? "\n" : breaks)
+            if breaks.isEmpty { body = body.replacingOccurrences(of: "graph TD; A[one]-->B\n", with: "graph TD; A[one]-->B\r\n") }
+            let url = try file(name, body), before = try Data(contentsOf: url)
+            try launch([open(url), command("mode-split"), until(all, "true", timeout: 20), eval(facts, "facts"), eval(words, "words"),
+                        eval("[...document.querySelectorAll('.diagram figcaption')].map(c => c.innerText)", "notes"),
+                        eval("[...document.querySelectorAll('pre')].map(p => p.innerText)", "code"),
+                        eval("document.querySelectorAll('.diagram')[1].closest('li') !== null && document.querySelectorAll('.diagram')[2].closest('blockquote') !== null", "inside"),
+                        eval("new Set([...document.querySelectorAll('.diagram img')].map(i => i.src)).size", "different")])
+            let facts = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(value("facts").utf8)) as? [[Any]])
+            XCTAssertEqual(facts.map { $0[0] as? String }, ["Диаграмма последовательности: Вход", "Блок-схема", "Блок-схема", "Блок-схема", "Блок-схема"], name)
+            for fact in facts {
+                XCTAssertEqual(fact[1] as? String, "Mermaid 13.0.0")
+                XCTAssertEqual(fact[2] as? Bool, true)
+                XCTAssertEqual(fact[3] as? Bool, true)
+                XCTAssertEqual(fact[4] as? String, "znotes-md://page/diagram")
+            }
+            XCTAssertEqual(try value("notes"), "[\"Раскладки ELK нет, взята обычная\",\"Показано 1 из 2\"]", name)
+            XCTAssertEqual(try value("inside"), "true")
+            XCTAssertEqual(try value("different"), "4", "the same diagram is drawn once")
+            let code = try value("code")
+            XCTAssertTrue(code.contains("graph TD; not closed") && code.contains("let x") && !code.contains("sequenceDiagram"), code)
+            XCTAssertFalse(try value("words").contains("diagram"), "an empty block is not an error")
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+    }
+
+    // FR-D10, FR-D11, FR-D22: while the text is wrong the last good picture stays, with the reason in words that can be copied.
+    func testATextWithAnError() throws {
+        let text = "top\n\n" + block("sequenceDiagram\n  A->>B: one") + "\n" + block("sequenceDiagram\n  A->>B: <b>bold</b>\n  <i>wrong</i> line")
+        let at = (text as NSString).range(of: "one").location + 3
+        let first = "document.querySelectorAll('.diagram')[0]", second = "document.querySelectorAll('.diagram')[1]"
+        try launch([open(try file("a.md", text)), command("mode-split"), until(shown, #"["image","source+error"]"#, timeout: 20),
+                    eval("\(second).innerText", "second"), eval("\(second).querySelectorAll('b, i').length", "tags"),
+                    eval("globalThis.image = \(first).querySelector('img'), 1", "x"),
+                    ["op": "select", "range": [at, 0]], ["op": "type", "text": "\nwrong "],
+                    until(shown, #"["image+error","source+error"]"#),
+                    eval("\(first).innerText", "wrong"), eval("\(first).querySelector('img') === image", "same"),
+                    eval("(getSelection().selectAllChildren(\(first).querySelector('.bad')), getSelection().toString())", "copied"),
+                    ["op": "action", "name": "undo:"], until(shown, #"["image","source+error"]"#),
+                    // Without its last line the block goes on to the end of the next one.
+                    ["op": "select", "range": [(text as NSString).range(of: "```\n\n").location, 3]], ["op": "type", "text": "~"],
+                    until("document.querySelectorAll('.diagram').length", "1")])
+        let reason = try value("second")
+        XCTAssertTrue(reason.contains("Строка 3 диаграммы: Expected"), reason)
+        XCTAssertTrue(reason.contains("Mermaid 13.0.0") && reason.contains("<i>wrong</i> line"), reason)
+        XCTAssertEqual(try value("tags"), "0")
+        let wrong = try value("wrong")
+        XCTAssertTrue(wrong.contains("Показан последний верный вариант диаграммы"), wrong)
+        XCTAssertFalse(wrong.contains("sequenceDiagram"), "the picture is instead of the text")
+        XCTAssertEqual(try value("same"), "true")
+        XCTAssertTrue(try value("copied").contains("Строка 3 диаграммы"))
+    }
+
+    // AC-D5, FR-D10: a pause of the user brings a new picture in a second, and typing without pauses one every two.
+    func testPicturesFollowTheText() throws {
+        let text = block("graph TD; A[x]-->B")
+        let watch = """
+            (globalThis.times = [performance.now()], new MutationObserver((all) => {
+              if (all.some(m => [...m.addedNodes].some(n => n.querySelector?.('img')))) times.push(performance.now());
+            }).observe(document.querySelector('main'), { childList: true, subtree: true }), 1)
+            """
+        try launch([open(try file("a.md", text)), command("mode-split"), until(shown, "image", timeout: 20), eval(watch, "x"),
+                    ["op": "select", "range": [(text as NSString).range(of: "x").location, 0]],
+                    ["op": "type", "text": String(repeating: "word ", count: 50), "intervalMs": 20],
+                    eval("Math.max(...times.slice(1).map((t, i) => t - times[i]))", "gap"),
+                    eval("globalThis.typed = performance.now(), 1", "x"), pause(1000),
+                    eval("document.querySelector('.diagram img').naturalWidth", "width"), eval("times.at(-1) - typed", "pause")])
+        XCTAssertLessThan(try XCTUnwrap(Double(try value("gap"))), 2000)
+        XCTAssertLessThan(try XCTUnwrap(Double(try value("pause"))), 1000)
+        XCTAssertGreaterThan(try XCTUnwrap(Double(try value("width"))), 150)
+    }
+
+    // FR-D18: colors of the app, and those of the author on a sheet of their own.
+    func testThemes() throws {
+        let text = block("graph TD; A-->B") + "\n" + block("%%{init: {\"theme\": \"forest\"}}%%\ngraph TD; A-->B") + "\n"
+            + block("%%{init: {\"theme\": \"dark\"}}%%\ngraph TD; A-->B")
+        let sheets = "[...document.querySelectorAll('.diagram .sheet')].map(s => getComputedStyle(s).backgroundColor)"
+        let sources = "[...document.querySelectorAll('.diagram img')].map(i => i.src).join()"
+        let dark = "matchMedia('(prefers-color-scheme: dark)').matches"
+        try launch([open(try file("a.md", text)), command("mode-split"), ["op": "theme", "index": 1], until(dark, "false"),
+                    until("\(shown).join()", "image,image,image", timeout: 20), pause(500), eval(sheets, "light"),
+                    eval("globalThis.before = \(sources), 1", "x"),
+                    ["op": "theme", "index": 2], until("\(dark) && \(sources) !== before", "true"), pause(500), eval(sheets, "dark"),
+                    ["op": "theme", "index": 1], until("!\(dark) && \(sources) === before", "true")])
+        let want = #"["rgba(0, 0, 0, 0)","rgb(255, 255, 255)","rgb(30, 30, 30)"]"#
+        XCTAssertEqual(try value("light"), want)
+        XCTAssertEqual(try value("dark"), want)
+    }
+
+    // FR-D12, FR-D17: a diagram is one block for scrolling together, and its appearing does not move the reader.
+    func testScrollingWithDiagrams() throws {
+        let wide = "graph LR; " + (0..<30).map { "n\($0)[node number \($0)]-->n\($0 + 1)" }.joined(separator: "; ")
+        let part = { (n: Int) in "## Section \(n)\n\n" + self.block(n % 2 == 0 ? wide + "; z\(n)" : "graph TD; A\(n)-->B-->C-->D") + "\nsome words\n\n" }
+        let text = (0..<30).map(part).joined()
+        let top = "(() => { const h = [...document.querySelectorAll('h2')].find(h => h.getBoundingClientRect().bottom > 0); return h.textContent + ' ' + Math.round(h.getBoundingClientRect().top) })()"
+        func section(_ n: Int) -> [String: Any] { ["op": "scroll-text", "range": [(text as NSString).range(of: "## Section \(n)\n").location, 0]] }
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('h2').length", "30", timeout: 20),
+                    until("document.querySelectorAll('.diagram img').length > 0", "true"),
+                    eval("document.querySelectorAll('.diagram img').length < 30", "lazy"),
+                    section(15), until(top, "Section 15 "), pause(1000), eval(top, "top-0"),
+                    section(25), until(top, "Section 25 "), pause(1000), eval(top, "top-1"),
+                    section(15), until(top, "Section 15 "), pause(300), eval(top, "top-2"),
+                    eval("[...document.querySelectorAll('.diagram img')].every(i => i.getBoundingClientRect().right <= innerWidth)", "fits"),
+                    // The page leads: the middle of a diagram is the middle of its lines.
+                    eval("(scrollTo(0, 0), 1)", "x"), state("\"first\":\"## Section 0\"")])
+        XCTAssertEqual(try value("lazy"), "true")
+        XCTAssertEqual(try value("fits"), "true")
+        XCTAssertEqual(try value("top-0"), try value("top-2"))
+        for name in ["top-0", "top-1"] {
+            let y = try XCTUnwrap(Int(value(name).trimmingCharacters(in: ["\""]).split(separator: " ").last ?? ""))
+            XCTAssertLessThan(abs(y), 60, name)
+        }
+    }
+
+    // NFR-D6: without diagrams nothing is started, and turning the plugin off ends the program.
+    func testTheProgramRunsOnlyWhenItIsNeeded() throws {
+        var seen: [Int] = []
+        try launch([open(try file("a.md", "# plain\n\n```js\nx\n```\n")), command("mode-split"), until("document.body.innerText", "plain"), pause(700)],
+                   during: { seen.append(self.programs(of: $0).count) })
+        XCTAssertEqual(seen.max(), 0)
+        seen = []
+        try launch([open(try file("b.md", block("graph TD; A-->B"))), command("mode-split"), until(shown, "image", timeout: 20), pause(500),
+                    ["op": "disablePlugin", "name": id], pause(1500), ui("off")], during: {
+                        let here = FileManager.default.fileExists(atPath: self.path("off.ui"))
+                        if !here || seen.last != 0 { seen.append(self.programs(of: $0).count) }
+                    })
+        XCTAssertEqual(seen.max(), 1)
+        XCTAssertEqual(seen.last, 0)
+    }
+
+    // NFR-D1, NFR-D3: nothing goes to the network, whatever the author has written.
+    func testHostileDiagrams() throws {
+        let server = try CountingServer()
+        let web = "http://127.0.0.1:\(server.port)"
+        let text = [
+            "flowchart TD\n  A@{ img: \"\(web)/image.png\", label: \"L\", h: 60, w: 60 }\n  A-->B\n  click B \"\(web)/click\"",
+            "%%{init: {\"themeCSS\": \"* { background: url(\(web)/css) } @import '\(web)/import'\", \"securityLevel\": \"loose\"}}%%\ngraph TD; A-->B",
+            "%%{init: {\"fontFamily\": \"x</style><img src=\(web)/font>\"}}%%\ngraph TD; A-->B",
+            "%%{init: {\"flowchart\": {\"htmlLabels\": true}}}%%\ngraph TD; A[\"<img src=\(web)/label onerror=alert(1)>\"]-->B",
+            "sequenceDiagram\n  accTitle: <img src=\(web)/title>\n  participant A\n  link A: Site @ \(web)/link\n  A->>A: x",
+            "graph TD; A-->B\nstyle A fill:url(\(web)/fill)",
+        ].map { block($0) }.joined(separator: "\n")
+        try launch([open(try file("a.md", text)), command("mode-split"), until("\(shown).filter(s => s.startsWith('image')).length >= 5", "true", timeout: 20),
+                    pause(1000), eval("document.querySelectorAll('.diagram script, .diagram a, .diagram style, .diagram svg').length", "bad"),
+                    eval("[...document.querySelectorAll('.diagram img')].map(i => i.alt).join('|')", "labels")])
+        XCTAssertEqual(server.stop(), 0, "\(server.paths)")
+        XCTAssertEqual(try value("bad"), "0")
+        XCTAssertTrue(try value("labels").contains("<img src="), "HTML in a title is a text")
+    }
+
+    // NFR-D2, NFR-D4: a program that breaks, lies or hangs leaves znotes as it was.
+    func testAProgramThatIsNotTheRealOne() throws {
+        let text = block("graph TD; A-->B") + "\nafter\n"
+        for (name, script, want) in [
+            ("ends", "exit 1", "не дала верного ответа"),
+            ("noise", "head -c 1 >/dev/null; printf 'ZNS1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; sleep 1", "не дала верного ответа"),
+            ("html", "head -c 1 >/dev/null; printf 'ZNE1\\000\\007\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
+        ] {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("plugins"))
+            try launch([open(try file("\(name).md", text)), command("mode-split"), until(words, want, timeout: 20),
+                        eval("document.querySelectorAll('.diagram b').length", "tags"), eval(words, "words"),
+                        ["op": "type", "text": "still "], until(words, "still")], env: plugins(drawing: script))
+            XCTAssertEqual(try value("tags"), "0")
+            XCTAssertTrue(try value("words").contains("graph TD; A-->B"), "the text is there")
+        }
+    }
+
+    func testAProgramThatHangs() throws {
+        let text = block("graph TD; A-->B") + "\nafter\n"
+        var most = 0
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('.diagram pre').length", "1", timeout: 20),
+                    ["op": "select", "range": [(text as NSString).length, 0]], ["op": "type", "text": "typed "], until(words, "typed"),
+                    until(words, "дольше 10 секунд", timeout: 20), ["op": "mark", "path": path("stopped")], pause(500)],
+                   env: plugins(drawing: "while :; do sleep 0.2; done"), during: { most = max(most, ProcessInspector.children(of: $0, named: "sh").count) })
+        XCTAssertLessThanOrEqual(most, 1, "it is not started again for the same text")
+    }
+}
