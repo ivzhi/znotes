@@ -19,13 +19,18 @@ pub const FRAME: f32 = 44.0;
 #[derive(Clone, PartialEq)]
 pub enum Shown {
     Image(Retained<NSImage>),
-    Frame { note: String, button: bool },
+    Frame {
+        note: String,
+        button: bool,
+    },
+    /// An empty place: the image was here and comes again.
+    Nothing,
 }
 
 struct Ivars {
     host: Host,
     load: Rc<dyn Fn()>,
-    seen: Rc<dyn Fn()>,
+    moved: Rc<dyn Fn()>,
     framed: Cell<bool>,
     button: RefCell<Option<Retained<NSButton>>>,
 }
@@ -57,16 +62,20 @@ define_class!(
         #[unsafe(method(viewDidUnhide))]
         fn unhidden(&self) {
             let _: () = unsafe { msg_send![super(self), viewDidUnhide] };
-            guarded(self.ivars().host, || (self.ivars().seen)());
+            guarded(self.ivars().host, || (self.ivars().moved)());
         }
 
-        /// The first time, and when its tab is shown again.
+        #[unsafe(method(viewDidHide))]
+        fn hidden(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidHide] };
+            guarded(self.ivars().host, || (self.ivars().moved)());
+        }
+
+        /// The first time, and when its tab is shown or left.
         #[unsafe(method(viewDidMoveToWindow))]
-        fn moved(&self) {
+        fn window_changed(&self) {
             let _: () = unsafe { msg_send![super(self), viewDidMoveToWindow] };
-            if self.window().is_some() {
-                guarded(self.ivars().host, || (self.ivars().seen)());
-            }
+            guarded(self.ivars().host, || (self.ivars().moved)());
         }
 
         #[unsafe(method(drawRect:))]
@@ -94,18 +103,13 @@ pub struct ImageView {
 }
 
 impl ImageView {
-    /// `load`: the button was pressed. `seen`: the view may have come to the screen; it is called in the middle of a
-    /// layout, and nothing may be changed then.
-    pub fn new(host: Host, load: Rc<dyn Fn()>, seen: Rc<dyn Fn()>) -> Option<ImageView> {
+    /// `load`: the button was pressed. `moved`: the view may have come to the screen or left it; it is called in the
+    /// middle of a layout, and nothing may be changed then.
+    pub fn new(host: Host, load: Rc<dyn Fn()>, moved: Rc<dyn Fn()>) -> Option<ImageView> {
         let mtm = MainThreadMarker::new()?;
-        let ivars = Ivars { host, load, seen, framed: Cell::new(false), button: RefCell::default() };
+        let ivars = Ivars { host, load, moved, framed: Cell::new(false), button: RefCell::default() };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
-
-        let image = NSImageView::new(mtm);
-        image.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
-        image.setImageAlignment(NSImageAlignment::AlignTopLeft);
-        image.setAnimates(false);
 
         let label = NSTextField::labelWithString(ns_string!(""), mtm);
         label.setFont(Some(&small));
@@ -134,14 +138,8 @@ impl ImageView {
         row.addArrangedSubview(&label);
         row.addArrangedSubview(&button);
 
-        for v in [&**row as &NSView, &***image] {
-            v.setTranslatesAutoresizingMaskIntoConstraints(true);
-            v.setFrame(root.bounds());
-            v.setAutoresizingMask(
-                NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
-            );
-            root.addSubview(v);
-        }
+        fill(&root, &row);
+        let image = picture(&root);
         Some(ImageView { root, image, row, label, button, shown: None })
     }
 
@@ -156,8 +154,12 @@ impl ImageView {
                 self.image.setImage(Some(image));
                 self.image.setAccessibilityLabel(Some(&text));
             }
+            Shown::Nothing => {
+                self.clear();
+                self.image.setAccessibilityLabel(Some(&text));
+            }
             Shown::Frame { note, button } => {
-                self.image.setImage(None);
+                self.clear();
                 let note = NSString::from_str(note);
                 self.label.setStringValue(&note);
                 self.label.setToolTip(Some(&note));
@@ -172,6 +174,15 @@ impl ImageView {
         self.root.ivars().framed.set(framed);
         self.root.setNeedsDisplay(true);
         self.shown = Some((name.to_string(), what));
+    }
+
+    /// Lets the pixels go. A view keeps a copy of them in its layer until it is drawn again, and one in a tab that is not
+    /// shown is never drawn: only a new view has none.
+    fn clear(&mut self) {
+        if self.image.image().is_some() {
+            self.image.removeFromSuperview();
+            self.image = picture(&self.root);
+        }
     }
 
     pub fn shown(&self) -> Option<&Shown> {
@@ -216,6 +227,26 @@ impl ImageView {
             (size.width - insets.left - insets.right - around, size.height - insets.top - insets.bottom);
         (width >= 1.0 && height >= 1.0).then_some(Area { width, height, scale })
     }
+}
+
+/// The view for the pixels, with none yet.
+fn picture(root: &Root) -> Retained<NSImageView> {
+    let image = NSImageView::new(root.mtm());
+    image.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+    image.setImageAlignment(NSImageAlignment::AlignTopLeft);
+    image.setAnimates(false);
+    fill(root, &image);
+    image
+}
+
+/// Puts a view into the whole place.
+fn fill(root: &Root, view: &NSView) {
+    view.setTranslatesAutoresizingMaskIntoConstraints(true);
+    view.setFrame(root.bounds());
+    view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    root.addSubview(view);
 }
 
 /// The place for images.

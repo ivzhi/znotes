@@ -4,6 +4,7 @@
 //! the old layer along with the text, so nothing blinks.
 
 use crate::app::App;
+use crate::bytes::Bytes;
 use crate::decorate::{self, Block, Style, What, Widget};
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
@@ -28,7 +29,9 @@ const SOME_AREA: Area = Area { width: 600.0, height: 400.0, scale: 2.0 };
 /// Images that are read, downloaded or decoded at once, in all tabs together: from the disk and from the web.
 const LOCAL_AT_ONCE: usize = 2;
 const WEB_AT_ONCE: usize = 4;
-/// Files from the web kept for a wider window, in all tabs together. The rest is not kept.
+/// Memory for images that are not on the screen, in all tabs together. Those seen last stay.
+const HIDDEN_IMAGES: usize = 128 << 20;
+/// Files from the web kept to decode them again, in all tabs together. The rest is not kept.
 const KEPT_FILES: usize = 100 << 20;
 /// Every level of headings has its size.
 const HEADINGS: [f32; 6] = [1.7, 1.45, 1.3, 1.2, 1.1, 1.0];
@@ -42,6 +45,8 @@ enum Load {
     NoFolder,
     Failed,
     Ready(Picture),
+    /// It was ready, but has not been on the screen for long: only its size in points is left.
+    Unloaded((f64, f64)),
 }
 
 struct Loaded {
@@ -49,22 +54,25 @@ struct Loaded {
     web: bool,
     /// Of its reading, download or decoding; 0: nothing is going on.
     task: u64,
-    /// The file, only from the web: a larger window needs more pixels. A local one is read again.
-    data: Option<Arc<Vec<u8>>>,
+    /// The file, only from the web: a larger window needs more pixels, and an unloaded image all of them. A local one is
+    /// read again.
+    data: Option<Arc<Bytes>>,
     /// The place it was decoded for last, in pixels.
     place: (u32, u32),
+    /// When it was on the screen last. Those seen together have the same number.
+    seen: u64,
 }
 
 impl Loaded {
     fn new(load: Load, web: bool) -> Loaded {
-        Loaded { load, web, task: 0, data: None, place: (0, 0) }
+        Loaded { load, web, task: 0, data: None, place: (0, 0), seen: 0 }
     }
 
     /// There is something to do for it, once it is on the screen.
     fn is_wanted(&self, area: Area) -> bool {
         self.task == 0
             && match &self.load {
-                Load::Waiting => true,
+                Load::Waiting | Load::Unloaded(_) => true,
                 Load::Ready(p) => {
                     !p.whole
                         && (!self.web || self.data.is_some())
@@ -230,6 +238,7 @@ impl Look {
     fn size(&self, url: &str) -> (f32, f32) {
         match self.images.get(url).map(|i| &i.load) {
             Some(Load::Ready(p)) => self.area.fit(p.size),
+            Some(Load::Unloaded(size)) => self.area.fit(*size),
             _ => (0.0, FRAME),
         }
     }
@@ -240,6 +249,7 @@ impl Look {
             let Some(view) = views.get_mut(&id) else { continue };
             let what = match self.images.get(url).map(|i| &i.load) {
                 Some(Load::Ready(p)) => Shown::Image(p.image.clone()),
+                Some(Load::Unloaded(_)) => Shown::Nothing,
                 load => {
                     let note = match load {
                         Some(Load::NoFolder) => strings::SAVE_TO_SEE.get(host).into_owned(),
@@ -274,6 +284,33 @@ impl Look {
             .collect()
     }
 
+    /// Notes what is on the screen now. Returns how much memory the other images take.
+    fn note_seen(&mut self, now: u64) -> usize {
+        let on_screen = |(id, _, _): &(u64, &str, &str)| self.views.get(id).is_some_and(ImageView::is_visible);
+        let seen: HashSet<String> = self.pictures().filter(on_screen).map(|p| p.1.to_string()).collect();
+        for url in seen {
+            self.images.entry(url).and_modify(|i| i.seen = now);
+        }
+        self.hidden(now).map(|h| h.2).sum()
+    }
+
+    /// Ready images that are not on the screen `now`: when they were there, their addresses and bytes.
+    fn hidden(&self, now: u64) -> impl Iterator<Item = (u64, &str, usize)> {
+        self.images.iter().filter(move |(_, i)| i.seen != now).filter_map(|(url, i)| match &i.load {
+            Load::Ready(p) => Some((i.seen, url.as_str(), p.bytes())),
+            _ => None,
+        })
+    }
+
+    /// Leaves the place of an image and lets its pixels go.
+    fn unload(&mut self, url: &str) {
+        if let Some(image) = self.images.get_mut(url) {
+            if let Load::Ready(p) = &image.load {
+                image.load = Load::Unloaded(p.size);
+            }
+        }
+    }
+
     /// Takes the place for images from the window. `true`: it is another one.
     fn measure(&mut self) -> bool {
         let area = self.views.values().find_map(ImageView::area).unwrap_or(self.area);
@@ -296,6 +333,7 @@ impl Look {
             let what = match (view.shown()?, self.images.get(url).map(|i| &i.load)) {
                 (Shown::Image(_), _) => "image".to_string(),
                 (_, Some(Load::Waiting)) => "waiting".to_string(),
+                (Shown::Nothing, _) => "unloaded".to_string(),
                 (Shown::Frame { note, button }, _) => format!("frame{} {note}", if *button { "+" } else { "" }),
             };
             Some((url.to_string(), format!("{what} {:?}", view.size())))
@@ -523,10 +561,10 @@ impl App {
         let load = Rc::new(move || {
             crate::app::later(host, move |a| a.load_images(key));
         });
-        let seen = Rc::new(move || {
+        let moved = Rc::new(move || {
             crate::app::later(host, App::next_images);
         });
-        let view = ImageView::new(host, load, seen)?;
+        let view = ImageView::new(host, load, moved)?;
         let given = view.view();
         look.views.insert(id, view);
         self.want_images(key);
@@ -563,9 +601,42 @@ impl App {
         self.next_images();
     }
 
-    /// Starts to load what is on the screen, as much as may be loaded at once. A file is read only now: those that wait
-    /// take no memory.
+    /// Images that are not on the screen take only so much memory.
+    fn unload_images(&mut self) {
+        self.ids += 1;
+        let now = self.ids;
+        let looks = self.tabs.values_mut().filter_map(|t| t.look.as_mut());
+        let mut bytes: usize = looks.map(|l| l.note_seen(now)).sum();
+        if bytes <= HIDDEN_IMAGES {
+            return;
+        }
+        let looks = self.tabs.iter().filter_map(|(key, t)| Some((*key, t.look.as_ref()?)));
+        let mut hidden: Vec<(u64, u64, String, usize)> = looks
+            .flat_map(|(key, l)| l.hidden(now).map(move |(seen, url, bytes)| (seen, key, url.to_string(), bytes)))
+            .collect();
+        hidden.sort_unstable();
+        let mut changed = HashSet::new();
+        for (_, key, url, size) in hidden {
+            if bytes <= HIDDEN_IMAGES {
+                break;
+            }
+            if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
+                look.unload(&url);
+                bytes -= size;
+                changed.insert(key);
+            }
+        }
+        for key in changed {
+            if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
+                look.show(self.host);
+            }
+        }
+    }
+
+    /// Lets go what has left the screen and starts to load what is on it, as much as may be loaded at once. A file is
+    /// read only now: those that wait take no memory.
     pub fn next_images(&mut self) {
+        self.unload_images();
         let mut free = [LOCAL_AT_ONCE, WEB_AT_ONCE];
         for i in self.tabs.values().filter_map(|t| t.look.as_ref()).flat_map(|l| l.images.values()) {
             if i.task != 0 {
@@ -638,14 +709,14 @@ impl App {
         }
     }
 
-    pub fn downloaded(&mut self, id: usize, data: Option<Vec<u8>>) {
+    pub fn downloaded(&mut self, id: usize, data: Option<Bytes>) {
         if let Some((key, task)) = self.downloads.finished(id) {
             self.image_came(key, task, data);
         }
     }
 
     /// The file of an image has been read.
-    pub fn image_came(&mut self, key: u64, task: u64, data: Option<Vec<u8>>) {
+    pub fn image_came(&mut self, key: u64, task: u64, data: Option<Bytes>) {
         let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
         if look.measure() {
             self.send_layer(key);
@@ -686,7 +757,7 @@ impl App {
         image.task = 0;
         match picture {
             Ok(p) => {
-                if p.whole || kept > KEPT_FILES {
+                if kept > KEPT_FILES {
                     image.data = None;
                 }
                 image.load = Load::Ready(p);
@@ -834,6 +905,32 @@ mod tests {
         assert_eq!(grids(&l), [true, false]);
         assert!(l.left(&cursor(0)));
         assert_eq!(grids(&l), [true, true]);
+    }
+
+    /// An unloaded image leaves its place as it was, and is wanted again.
+    #[test]
+    fn an_unloaded_image_keeps_its_place() {
+        let mut l = look("![x](a)\n\n![x](b)\n\n![x](c)\n");
+        for (url, seen) in [("a", 2), ("b", 1), ("c", 3)] {
+            let picture = Picture {
+                image: objc2_app_kit::NSImage::new(),
+                size: (1200.0, 300.0),
+                pixels: (1200, 300),
+                whole: true,
+            };
+            let image = Loaded { seen, ..Loaded::new(Load::Ready(picture), false) };
+            assert!(!image.is_wanted(l.area));
+            l.images.insert(url.into(), image);
+        }
+        let mut hidden: Vec<_> = l.hidden(3).collect();
+        hidden.sort_unstable();
+        assert_eq!(hidden, [(1, "b", 2_880_000), (2, "a", 2_880_000)], "the one seen first goes first");
+        let before = l.layer();
+        l.unload("b");
+        assert_eq!(l.layer(), before);
+        assert_eq!(l.size("b"), (600.0, 150.0));
+        assert!(l.images["b"].is_wanted(l.area) && !l.images["a"].is_wanted(l.area));
+        assert_eq!(l.hidden(3).count(), 1);
     }
 
     #[test]
