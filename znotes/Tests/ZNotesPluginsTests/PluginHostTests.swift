@@ -377,6 +377,9 @@ final class PluginHostTests: PluginTestCase {
         ui.fontSize = 17.5
         XCTAssertEqual(znstr("host.editor_font_size") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_OK))
         XCTAssertEqual(size, 17.5)
+        ui.textMargin = 60
+        XCTAssertEqual(znstr("host.text_margin") { host.setting_double!(inst.handle, $0, &size) }, ZnStatus(ZN_OK))
+        XCTAssertEqual(size, 60)
         func string(_ key: String) -> String? {
             var b = ZnBuf()
             guard znstr(key, { host.setting_string!(inst.handle, $0, &b) }) == ZnStatus(ZN_OK) else { return nil }

@@ -1,21 +1,12 @@
-//! What the program may do: almost nothing. After `enter` it can read the fonts of macOS and talk through the pipes it
-//! was started with. `sandbox_init` is deprecated and its language is not documented, so every start proves that it works.
+//! What the programs of the plugin may do: almost nothing. After `enter` a program can read what its profile names and
+//! talk through the pipes it was started with. `sandbox_init` is deprecated and its language is not documented, so every
+//! start proves that it works. The file is a part of both programs.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::io::Error;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-pub const PROFILE: &str = "(version 1)
-(deny default)
-; fonts of macOS: to measure and to draw text
-(allow file-read* (subpath \"/System/Library/Fonts\"))
-; fonts installed for all users
-(allow file-read* (subpath \"/Library/Fonts\"))
-";
-
-/// Memory in bytes, as Activity Monitor counts it.
-const MEMORY: u64 = 768 << 20;
 const EPERM: i32 = 1;
 const PROC_PIDLISTFDS: c_int = 1;
 const RUSAGE_INFO_V0: c_int = 0;
@@ -64,8 +55,9 @@ pub fn only_pipes() -> bool {
     count > 0 && count < files.len() && files[..count].iter().all(|f| (0..3).contains(&f.number))
 }
 
-/// The process ends itself when it takes too much memory, and when znotes is gone.
-pub fn watch() -> bool {
+/// The process ends itself with `code` when it takes more than `memory` bytes, as Activity Monitor counts them, and when
+/// znotes is gone. It looks once in `every`.
+pub fn watch(memory: u64, every: Duration, code: c_int) -> bool {
     // SAFETY: plain calls of the system with a structure of its own type.
     let parent = unsafe { getppid() };
     let watch = move || loop {
@@ -73,11 +65,11 @@ pub fn watch() -> bool {
         // SAFETY: as above. `_exit` waits for nobody: the other thread may hold any lock.
         unsafe {
             let known = proc_pid_rusage(getpid(), RUSAGE_INFO_V0, (&raw mut usage).cast()) == 0;
-            if !known || usage.footprint > MEMORY || getppid() != parent {
-                _exit(3);
+            if !known || usage.footprint > memory || getppid() != parent {
+                _exit(code);
             }
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(every);
     };
     // 1: the parent has ended before the first question.
     parent != 1 && std::thread::Builder::new().spawn(watch).is_ok()
@@ -101,7 +93,7 @@ pub fn enter(profile: &str) -> Result<(), String> {
 /// listens refuses in any case.
 fn prove() -> Result<(), String> {
     let port = SocketAddr::from((Ipv4Addr::LOCALHOST, 9));
-    let name = format!("/tmp/znotes-diagram-{}-{:?}", std::process::id(), Instant::now()).replace(' ', "");
+    let name = format!("/tmp/znotes-jail-{}-{:?}", std::process::id(), Instant::now()).replace(' ', "");
     let written = std::fs::File::create_new(&name);
     if written.is_ok() {
         let _ = std::fs::remove_file(&name);

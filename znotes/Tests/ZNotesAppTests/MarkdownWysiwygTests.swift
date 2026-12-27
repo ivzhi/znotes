@@ -233,6 +233,22 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         try check()
     }
 
+    // Text and images keep the margins of the settings; the plugin hears of new ones.
+    func testMarginsOfTheEditor() throws {
+        try picture("wide.png", 3000, 100)
+        try open("text\n\n![w](wide.png)\n", size: NSSize(width: 600, height: 400))
+        for margin in [9, 60] {
+            var s = AppSettings()
+            s.textMargin = margin
+            editor.apply(settings: s)
+            runtime.hostSettingChanged("host.text_margin")
+            settle()
+            XCTAssertEqual(try XCTUnwrap(tv.caretRect(at: 0)).minX, CGFloat(margin), accuracy: 0.01)
+            let width = tv.visibleWidth - 2 * CGFloat(margin)
+            try until { _ in self.images().first.map { abs($0.frame.width - width) <= 2 && abs($0.frame.minX - CGFloat(margin)) <= 2 } == true }
+        }
+    }
+
     // An image is made for the size it is shown at. In a larger window it is made again, unless its file is gone.
     func testImagesAreSharp() throws {
         try picture("wide.png", 3000, 300)

@@ -1,7 +1,8 @@
-/* All colors are here. --size: font size of the editor, set by page.js. */
+/* All colors are here. --size and --margin: font size and margins of the editor, set by page.js. */
 :root {
   color-scheme: light dark;
   --size: 13px;
+  --margin: 0px;
   --back: #ffffff; --text: #1f2328; --dim: #59636e; --line: #d1d9e0; --soft: #f6f8fa; --link: #0969da; --mark: #fff8c5;
   --keyword: #cf222e; --string: #0a3069; --number: #0550ae; --comment: #59636e; --name: #6639ba; --tag: #116329; --type: #953800;
 }
@@ -15,7 +16,10 @@
 /* The script keeps the place itself when the page changes. */
 html { overflow-anchor: none; background: var(--back); }
 body { margin: 0; font: var(--size)/1.55 -apple-system, sans-serif; color: var(--text); overflow-wrap: break-word; }
-main { padding: 12px 20px 24px; }
+/* Not on body: #note would stand in it instead of the window. */
+main { padding: 12px 0 24px; container-type: inline-size; }
+/* Wide margins shrink so that the text keeps 160px, as in the editor. */
+main > div { padding: 0 max(20px, min(var(--margin), (100cqi - 160px) / 2)); }
 
 h1, h2, h3, h4, h5, h6 { margin: 1.2em 0 0.6em; line-height: 1.25; font-weight: 600; }
 h1 { font-size: 2em; } h2 { font-size: 1.5em; } h3 { font-size: 1.25em; } h4 { font-size: 1em; }
