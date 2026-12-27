@@ -391,6 +391,11 @@
         },
         "text": ""
       },
+      "Characters per Line in Markdown": {
+        "ru": "Знаков в строке Markdown",
+        "en": "Characters per Line in Markdown",
+        "text": ""
+      },
       "Cheat Sheet": {
         "ru": "Шпаргалка",
         "en": "Cheat Sheet",
@@ -1113,6 +1118,18 @@
         "en": "In Selection",
         "text": ""
       },
+      "In characters": {
+        "ru": "В знаках",
+        "en": "In characters",
+        "note": "unit of the text width in Markdown",
+        "text": ""
+      },
+      "In percent of the window width": {
+        "ru": "В процентах от ширины окна",
+        "en": "In percent of the window width",
+        "note": "unit of the text width in Markdown",
+        "text": ""
+      },
       "In the range [x-y], x is greater than y.": {
         "ru": "В диапазоне [x-y] x больше y.",
         "en": "In the range [x-y], x is greater than y.",
@@ -1307,6 +1324,11 @@
       "Light theme": {
         "ru": "Светлая тема",
         "en": "Light theme",
+        "text": ""
+      },
+      "Limit Text Width in Markdown": {
+        "ru": "Ограничивать ширину текста в Markdown",
+        "en": "Limit Text Width in Markdown",
         "text": ""
       },
       "Line 1–{0}. A column may follow: 120:5": {
@@ -2533,6 +2555,16 @@
       "Test text": {
         "ru": "Тестовый текст",
         "en": "Test text",
+        "text": ""
+      },
+      "Text Width in Markdown": {
+        "ru": "Ширина текста в Markdown",
+        "en": "Text Width in Markdown",
+        "text": ""
+      },
+      "Text Width in Markdown, %": {
+        "ru": "Ширина текста в Markdown, %",
+        "en": "Text Width in Markdown, %",
         "text": ""
       },
       "Text changed. Result discarded.": {
