@@ -92,7 +92,8 @@ jobs:
 
   # Temporary: GitHub often has no free macos-15 runner, then the same commit is checked on Intel.
   # GitHub keeps macos-15-intel until August 2027. To remove: these two jobs, scripts/intel_fallback.py with its test,
-  # the Intel rules in rerun-unacquired.yml, ZNOTES_ARCH in znotes/scripts and the x86_64 branch in crashguard.c.
+  # the Intel rules in rerun-unacquired.yml, ZNOTES_ARCH in znotes/scripts, ZNOTES_OPTIMIZED_TESTS in ci.sh and the x86_64
+  # branch in crashguard.c.
   intel-needed:
     needs: build-and-test
     # Not `result == 'cancelled'`: the API shows that for a job without a runner, but here it does not hold.
@@ -131,6 +132,8 @@ jobs:
         working-directory: znotes
     env:
       ZNOTES_ARCH: x86_64
+      # Saves about 10 minutes here. To repeat a failure: ZNOTES_OPTIMIZED_TESTS=1 make ci
+      ZNOTES_OPTIMIZED_TESTS: 1
       CARGO_GENERATE_TARGET: x86_64-apple-darwin
       CARGO_GENERATE_SHA256: 027a67edcc5d5978940ed1fe34ba057adbae71e46ecb49d603bc4eed0876eaf1
     steps: *steps

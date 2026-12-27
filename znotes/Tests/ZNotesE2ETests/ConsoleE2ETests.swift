@@ -351,7 +351,7 @@ final class ConsoleE2ETests: XCTestCase {
         let summary = String(format: "mean wait %.2f ms, reference %.2f ms, ratio %.2f, longest turn %.0f ms, timer late by %.0f ms",
                              wait, reference, ratio, longest, timer)
         print("znotes e2e: main thread during `seq 1 1000000`: \(summary)")
-        XCTAssertLessThanOrEqual(ratio, 20, summary)
+        XCTAssertLessThanOrEqual(ratio, 10, summary)
     }
 
     func testClosingATabEndsItsShellAndForegroundProcess() throws { try closeTab(ignoresHangup: false) }

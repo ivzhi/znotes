@@ -280,9 +280,12 @@ final class HighlightUpdateTests: XCTestCase {
             window.appearance = NSAppearance(named: appearance)
             check(appearance.rawValue)
             // The colors themselves follow the theme, but the text already drawn has to be drawn again.
-            // TextKit may have made new paragraphs instead.
-            let now = paragraphsOnScreen()
-            XCTAssertEqual(now.filter { $0.shownMatches == nil }.count, 0, "\(appearance.rawValue)")
+            // TextKit may have made new paragraphs instead. macOS draws them itself, some turns of the run loop later.
+            func notDrawn() -> Int { paragraphsOnScreen().filter { $0.shownMatches == nil }.count }
+            let deadline = Date().addingTimeInterval(2)
+            while notDrawn() > 0, Date() < deadline { settle() }
+            XCTAssertGreaterThan(paragraphsOnScreen().count, 5)
+            XCTAssertEqual(notDrawn(), 0, "\(appearance.rawValue)")
         }
         doc.text = "/* " + Self.code
         check("reload")

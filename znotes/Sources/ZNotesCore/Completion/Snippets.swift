@@ -14,6 +14,14 @@ public struct Snippet: Equatable, Sendable {
         public var fields: [NSRange]
         /// Where the caret goes after the last field.
         public var end: Int
+
+        /// The same as the source of a cell of a table: every `|` is escaped, the fields and the end move with it.
+        /// Only for a text of one line.
+        public func inTableCell() -> Expansion {
+            func place(_ at: Int) -> Int { CellText.normalized(text, caret: at, spaceFollows: true).caret }
+            let moved = fields.map { NSRange(location: place($0.location), length: place(NSMaxRange($0)) - place($0.location)) }
+            return Expansion(text: CellText.normalized(text, caret: 0, spaceFollows: true).text, fields: moved, end: place(end))
+        }
     }
 
     init(_ trigger: String, _ body: String) {

@@ -1258,3 +1258,104 @@ final class TableCommandTests: TableTestCase {
         XCTAssertTrue(grid.accessibilityChildren()?[3] as AnyObject === cellEditor)
     }
 }
+
+/// Snippets with the cursor in a cell: a cell is one line.
+@MainActor
+final class TableSnippetTests: TableTestCase {
+    private func openCell(_ language: String) throws {
+        try openMarked("| a¦ | b |\n|---|---|\n|  | d |\n\nend\n")
+        doc.languageOverride = .language(language)
+        settle()
+        select(NSMaxRange(range("|---|---|\n| ")))
+        XCTAssertNotNil(cellEditor, "the cell has the focus")
+    }
+
+    override func tearDown() {
+        MainActor.assumeIsolated { CompletionController.shared.close() }
+        super.tearDown()
+    }
+
+    private var shape: [Int] { grid.map { [$0.grid.rows, $0.grid.columns] } ?? [] }
+    private var selected: String { tv.text.substring(with: tv.selectedRange()) }
+
+    func testNoSnippetOfSeveralLinesInACell() throws {
+        for (language, trigger) in [("python", "if"), ("sql", "select"), ("go", "iferr")] {
+            for selector in [#selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertNewline(_:))] {
+                try openCell(language)
+                try write(trigger)
+                XCTAssertEqual(CompletionController.shared.snippetRows, [], trigger)
+                try key(selector)
+                XCTAssertEqual(shape, [2, 2], trigger)
+                XCTAssertTrue(tv.string.hasPrefix("| a | b |\n|---|---|\n| \(trigger)"), tv.string)
+                XCTAssertNil(tv.snippet, trigger)
+            }
+        }
+    }
+
+    // IVZH-73: Tab goes through the fields before it goes to the next cell, Esc leaves them.
+    func testASnippetOfOneLineInACellAndItsFields() throws {
+        try openCell("sql")
+        try write("join")
+        XCTAssertEqual(CompletionController.shared.snippetRows.first, 0)
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertTrue(tv.string.contains("| join table_name on left_id = right_id | d |"), tv.string)
+        XCTAssertEqual(selected, "table_name")
+        try write("t")
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(selected, "left_id")
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(selected, "right_id")
+        // To the end of the snippet, and then to the next cell.
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertNil(tv.snippet)
+        XCTAssertTrue(marked.contains("right_id¦ | d |"), marked)
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertTrue(marked.contains("| d¦ |"), marked)
+        XCTAssertEqual(shape, [2, 2])
+    }
+
+    // IVZH-73: the list of completions takes Tab and Esc before the fields; Enter goes to the row below.
+    func testTheListEscAndEnterWithTheFieldsOfASnippetInACell() throws {
+        try openCell("sql")
+        try write("join")
+        try key(#selector(NSResponder.insertTab(_:)))
+        try write("jo")
+        // The word typed above and the snippet.
+        XCTAssertEqual(CompletionController.shared.items, ["join", "join"])
+        try key(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(CompletionController.shared.items, [])
+        XCTAssertNotNil(tv.snippet)
+        try key(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertNil(tv.snippet)
+        XCTAssertNotNil(cellEditor)
+
+        try openCell("sql")
+        try write("join")
+        try key(#selector(NSResponder.insertTab(_:)))
+        try key(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertTrue(marked.contains("right_id | d |\n\nend¦") || marked.contains("right_id | d |\n¦"), marked)
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertNil(tv.snippet)
+        XCTAssertEqual(shape, [2, 2])
+    }
+
+    func testAPipeInASnippetDoesNotSplitTheCell() throws {
+        try openCell("sql")
+        try write("x")
+        CompletionController.shared.close()
+        let typed = NSRange(location: tv.selectedRange().location - 1, length: 1)
+        grouped { SnippetSession.insert(Snippet("x", "a |${1:b|c}| ${2:d}$0"), replacing: typed, typed: "x", in: tv) }
+        settle()
+        XCTAssertTrue(tv.string.contains("| a \\|b\\|c\\| d | d |"), tv.string)
+        XCTAssertEqual(shape, [2, 2])
+        XCTAssertEqual(selected, "b\\|c")
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(selected, "d")
+        // One step of Undo takes all of it away. The Tab above made a step with nothing in it.
+        undo()
+        undo()
+        XCTAssertTrue(tv.string.contains("| x | d |"), tv.string)
+        redo()
+        XCTAssertTrue(tv.string.contains("| a \\|b\\|c\\| d | d |"), tv.string)
+    }
+}
