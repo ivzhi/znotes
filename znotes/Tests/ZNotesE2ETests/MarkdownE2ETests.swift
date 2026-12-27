@@ -610,8 +610,8 @@ final class MarkdownE2ETests: MarkdownTestCase {
     }
 
     // Changes on both sides of the reader before the page is updated: "Replace All" is one edit from the first match to the
-    // last one, and an insertion above comes together with one below. The reader stays at the same item. With synchronized
-    // scrolling "Replace All" takes the source to the caret, and the page goes with it.
+    // last one, and an insertion above comes together with one below. The reader stays at the same item, and with synchronized
+    // scrolling so does the source, wherever the caret is.
     func testChangesAroundTheReaderInALongList() throws {
         let text = (0..<20_000).map { "- item \($0), one of the many items of this list\n" }.joined()
         let top = "[...document.querySelectorAll('li')].find((l) => l.getBoundingClientRect().bottom > 1).textContent.trim().split(',')[0]"
@@ -628,14 +628,14 @@ final class MarkdownE2ETests: MarkdownTestCase {
                 var steps = [open(try file(n + ".md", text)), command("mode-split"), until(count, "20000", timeout: 30),
                              ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": \(synced)}"],
                              ["op": "find", "path": "the many", "text": "the very very many"], pause(500),
-                             ["op": "select", "range": [(text as NSString).range(of: "- item 15000,").location, 0]],
+                             ["op": "select", "range": [(text as NSString).range(of: "- item 3000,").location, 0]],
                              eval("scrollBy(0, document.querySelectorAll('li')[15000].getBoundingClientRect().top)", "x"),
                              until(top, "item 15000"), state("\"place\":\"Line(15000")]
                 if synced { steps.append(state("\"first\":\"- item 15000,")) }
                 steps += change + [state("\"busy\":false"), pause(500), eval(top, n + "-top"), md(n)]
                 try launch(steps)
                 let page = try value(n + "-top").trimmingCharacters(in: ["\""])
-                if !synced || name == "two" { XCTAssertEqual(page, "item 15000", n) }
+                XCTAssertEqual(page, "item 15000", n)
                 if synced { XCTAssertEqual((try json(n + ".md")["first"] as? String)?.components(separatedBy: ",")[0], "- " + page, n) }
             }
         }
