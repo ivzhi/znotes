@@ -168,6 +168,7 @@ fn what_the_program_is_given() {
     let allowed = |operation: &std::ffi::CStr, kind: c_int, what: &std::ffi::CStr| unsafe {
         sandbox_check(pid, operation.as_ptr(), kind, what.as_ptr()) == 0
     };
+    let mut wrong = Vec::new();
     let none = c"";
     for operation in [
         c"network-outbound",
@@ -190,7 +191,9 @@ fn what_the_program_is_given() {
         c"job-creation",
         c"file-read-metadata",
     ] {
-        assert!(!allowed(operation, 0, none), "{operation:?}");
+        if allowed(operation, 0, none) {
+            wrong.push((operation, none));
+        }
     }
     for path in [
         c"/etc/hosts",
@@ -200,14 +203,17 @@ fn what_the_program_is_given() {
         c"/System/Library/CoreServices",
         c"/Library/Preferences",
     ] {
-        assert!(!allowed(c"file-read-data", 1, path), "{path:?}");
-        assert!(!allowed(c"file-write-data", 1, path), "{path:?}");
+        wrong
+            .extend([c"file-read-data", c"file-write-data"].iter().filter(|o| allowed(o, 1, path)).map(|o| (*o, path)));
     }
     for name in
         [c"com.apple.pasteboard.1", c"com.apple.SecurityServer", c"com.apple.lsd.open", c"com.apple.cfprefsd.agent"]
     {
-        assert!(!allowed(c"mach-lookup", 2, name), "{name:?}");
+        if allowed(c"mach-lookup", 2, name) {
+            wrong.push((c"mach-lookup", name));
+        }
     }
+    assert!(wrong.is_empty(), "allowed: {wrong:#?}");
     assert!(allowed(c"file-read-data", 1, c"/System/Library/Fonts/Helvetica.ttc"));
 }
 

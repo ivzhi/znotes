@@ -17,7 +17,12 @@ fn alone(name: &str) -> bool {
         return true;
     }
     let mut again = Command::new(std::env::current_exe().unwrap());
-    let output = again.args(["--exact", &format!("tests::{name}"), "--nocapture"]).env(AGAIN, "1").output().unwrap();
+    let output = again
+        .args(["--exact", &format!("tests::{name}"), "--nocapture"])
+        .env(AGAIN, "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     false
 }
@@ -206,11 +211,21 @@ fn nothing_is_allowed_inside() {
     assert!([&home, &own].iter().all(|p| std::fs::File::open(p).is_ok()));
     let before = SERVICES.iter().filter(|s| service(s)).count();
     assert!(before >= 5, "the names are right: {before}");
+    let programs = ["/usr/bin/true", "/usr/bin/open", "/bin/sh"];
+    // With the files that are open already: a new one would be refused before the program is.
+    let run = |program: &str| Command::new(program).status();
+    for program in programs {
+        assert!(run(program).is_ok(), "{program}");
+    }
     jail::enter(jail::PROFILE).unwrap();
 
-    let refused = |what: &str, error: Option<Error>| {
+    // Everything that is wrong is told at once: versions of macOS differ.
+    let mut wrong = Vec::new();
+    let mut refused = |what: &str, error: Option<Error>| {
         let code = error.map(|e| e.raw_os_error());
-        assert_eq!(code, Some(Some(1)), "{what}");
+        if code != Some(Some(1)) {
+            wrong.push(format!("{what}: {code:?}"));
+        }
     };
     // All of them exist: about others macOS may say so before it asks the sandbox.
     for path in ["/etc/hosts", "/etc/passwd", "/usr/lib/dyld", &home, &own] {
@@ -224,14 +239,12 @@ fn nothing_is_allowed_inside() {
         refused(address, std::net::TcpStream::connect(address).err());
     }
     refused("a server", std::net::TcpListener::bind("127.0.0.1:0").err());
-    for program in ["/usr/bin/true", "/usr/bin/open", "/bin/sh"] {
-        refused(program, Command::new(program).spawn().err());
-    }
     // SAFETY: signal 0 only asks.
     refused("a signal", unsafe { (kill(getppid(), 0) != 0).then(Error::last_os_error) });
-    for name in SERVICES {
-        assert!(!service(name), "{name}");
-    }
+    // The code differs between versions of macOS. That they have just been started says enough.
+    wrong.extend(programs.iter().filter_map(|p| run(p).ok().map(|status| format!("{p}: {status}"))));
+    wrong.extend(SERVICES.iter().filter(|s| service(s)).map(|s| s.to_string()));
+    assert!(wrong.is_empty(), "{wrong:#?}");
     // Fonts are still there, and the engine draws.
     assert!(std::fs::read_dir("/System/Library/Fonts").is_ok_and(|d| d.count() > 0));
     assert!(fonts::Fonts::default().width("abc", "Arial", 14.0, 400.0, 0) > 10.0);
