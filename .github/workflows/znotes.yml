@@ -132,7 +132,7 @@ jobs:
         working-directory: znotes
     env:
       ZNOTES_ARCH: x86_64
-      # Saves about 10 minutes here. To repeat a failure: ZNOTES_OPTIMIZED_TESTS=1 make ci
+      # Saves about 7 minutes here. To repeat a failure: ZNOTES_OPTIMIZED_TESTS=1 make ci
       ZNOTES_OPTIMIZED_TESTS: 1
       CARGO_GENERATE_TARGET: x86_64-apple-darwin
       CARGO_GENERATE_SHA256: 027a67edcc5d5978940ed1fe34ba057adbae71e46ecb49d603bc4eed0876eaf1
