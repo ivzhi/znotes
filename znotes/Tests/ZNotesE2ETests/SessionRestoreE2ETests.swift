@@ -259,12 +259,12 @@ final class SessionRestoreE2ETests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         let after = root.appendingPathComponent("after.json")
         // The new empty tab is not saved here: ⌘S would open the save panel.
-        try runToEnd([["op": "write-file", "path": file.path, "text": text], ["op": "dump", "path": after.path]])
+        // The message comes a moment after the window; only then is the disk back.
+        try runToEnd([["op": "notice-wait", "text": "away.txt"], ["op": "write-file", "path": file.path, "text": text], ["op": "dump", "path": after.path]])
         let tabs = (try json(after)["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]] ?? []
         XCTAssertEqual(tabs.count, 1)
         XCTAssertNil(tabs.first?["path"])
-        let notices = { (url: URL) in (try self.json(url)["windows"] as? [[String: Any]])?.map { $0["notice"] as? String } }
-        XCTAssertEqual(try notices(after), [""], "the message comes after the window")
+        XCTAssertEqual(try json(after)["alerts"] as? [String], [], "the message asks nothing")
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), text)
     }
 
