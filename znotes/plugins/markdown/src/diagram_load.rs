@@ -2,8 +2,10 @@
 //!
 //! A process lives as long as there is work and a minute more: it loads the engine once. It is stopped when a drawing
 //! takes too long or its answer is wrong in anything. What it answers is cleaned here, on the thread of the process.
+//! The same processes make pixels of a clean drawing.
 
-use crate::diagram_wire::{read_drawing, Drawing, Failure, Language, Request};
+use crate::diagram_wire::{read_drawing, read_failure, Drawing, Failure, Language, Part, Request};
+use crate::raster::Raster;
 use crate::{spawn, svg_clean};
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKWebpagePreferences;
@@ -52,6 +54,14 @@ pub enum Trouble {
 /// Called on a background thread with the number of the job; `false`: the plugin is gone.
 type Drawn = Arc<dyn Fn(u64, Result<Drawing, Trouble>) -> bool + Send + Sync>;
 
+/// Gets the pixels of a part, on a background thread.
+pub type Pictured = Box<dyn FnOnce(Result<Raster, Trouble>) + Send>;
+
+enum Work {
+    Draw(u64, Source),
+    Raster(Box<Part>, Pictured),
+}
+
 /// A queue and processes for each language: a file with one of them does not pay for the engine of the other.
 pub struct Drawer {
     queues: [Arc<Shared>; Language::ALL.len()],
@@ -69,7 +79,7 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    jobs: VecDeque<(u64, Source)>,
+    jobs: VecDeque<Work>,
     threads: usize,
     /// Of them, those that wait for work.
     free: usize,
@@ -100,12 +110,21 @@ impl Drawer {
 
     /// On the main thread. The answer comes later, also when nothing can be started.
     pub fn draw(&self, job: u64, source: Source) {
-        let shared = &self.queues[source.language as usize];
+        self.put(source.language, Work::Draw(job, source));
+    }
+
+    /// On the main thread. Pixels of a clean drawing, by the processes of its language.
+    pub fn raster(&self, language: Language, part: Part, done: Pictured) {
+        self.put(language, Work::Raster(Box::new(part), done));
+    }
+
+    fn put(&self, language: Language, work: Work) {
+        let shared = &self.queues[language as usize];
         let mut state = shared.state();
         if state.threads == 0 {
             state.lockdown = (self.lockdown)();
         }
-        state.jobs.push_back((job, source));
+        state.jobs.push_back(work);
         if state.threads == 0 {
             start(shared, &mut state);
         }
@@ -117,7 +136,7 @@ impl Drawer {
         self.queues.iter().any(|shared| {
             let mut state = shared.state();
             let before = state.jobs.len();
-            state.jobs.retain(|j| j.0 != job);
+            state.jobs.retain(|j| !matches!(j, Work::Draw(n, _) if *n == job));
             state.jobs.len() < before
         })
     }
@@ -153,8 +172,14 @@ fn start(shared: &Arc<Shared>, state: &mut State) {
     match std::thread::Builder::new().name("znotes-md-diagram".into()).spawn(work) {
         Ok(_) => state.threads += 1,
         Err(e) if state.threads == 0 => {
-            for (job, _) in std::mem::take(&mut state.jobs) {
-                (shared.done)(job, Err(Trouble::NoProcess(e.to_string())));
+            for work in std::mem::take(&mut state.jobs) {
+                let trouble = Trouble::NoProcess(e.to_string());
+                match work {
+                    Work::Draw(job, _) => {
+                        (shared.done)(job, Err(trouble));
+                    }
+                    Work::Raster(_, done) => done(Err(trouble)),
+                }
             }
         }
         Err(_) => {}
@@ -165,7 +190,7 @@ fn start(shared: &Arc<Shared>, state: &mut State) {
 fn serve(shared: &Arc<Shared>) {
     let mut process = None;
     loop {
-        let (job, source, lockdown) = {
+        let (work, lockdown) = {
             let mut state = shared.state();
             state.free += 1;
             let nothing = |s: &mut State| s.jobs.is_empty() && !s.stopped;
@@ -173,22 +198,42 @@ fn serve(shared: &Arc<Shared>) {
                 shared.change.wait_timeout_while(state, shared.idle, nothing).unwrap_or_else(|e| e.into_inner());
             state.free -= 1;
             // Under the same lock as the count of threads: a new job either is seen here or starts a new thread.
-            let Some((job, source)) = state.jobs.pop_front().filter(|_| !state.stopped) else {
+            let Some(work) = state.jobs.pop_front().filter(|_| !state.stopped) else {
                 state.threads -= 1;
                 return;
             };
-            (job, source, state.lockdown)
+            (work, state.lockdown)
         };
-        let drawn = catch_unwind(AssertUnwindSafe(|| draw(shared, &mut process, source, lockdown)));
-        let drawn = drawn.unwrap_or_else(|_| {
-            process = None;
-            Err(Trouble::NoAnswer)
-        });
-        if shared.state().stopped || !(shared.done)(job, drawn) {
+        let goes_on = match work {
+            Work::Draw(job, source) => {
+                let drawn = guarded(&mut process, |p| draw(shared, p, source, lockdown));
+                !shared.state().stopped && (shared.done)(job, drawn)
+            }
+            Work::Raster(part, done) => {
+                let pixels = guarded(&mut process, |p| raster(shared, p, *part, lockdown));
+                let stopped = shared.state().stopped;
+                if !stopped {
+                    done(pixels);
+                }
+                !stopped
+            }
+        };
+        if !goes_on {
             shared.state().threads -= 1;
             return;
         }
     }
+}
+
+/// A panic here leaves the process in an unknown state.
+fn guarded<T>(
+    process: &mut Option<Process>,
+    f: impl FnOnce(&mut Option<Process>) -> Result<T, Trouble>,
+) -> Result<T, Trouble> {
+    catch_unwind(AssertUnwindSafe(|| f(process))).unwrap_or_else(|_| {
+        *process = None;
+        Err(Trouble::NoAnswer)
+    })
 }
 
 fn draw(
@@ -199,6 +244,45 @@ fn draw(
 ) -> Result<Drawing, Trouble> {
     let Source { dark, text, .. } = source;
     let request = Request::Draw { dark, font: String::new(), text: text.to_string() }.bytes();
+    let drawing = exchange(shared, process, &request, lockdown, |mut from| read_drawing(&mut from))?;
+    match svg_clean::clean(&drawing.svg, drawing.size) {
+        Some(svg) => Ok(Drawing { svg, ..drawing }),
+        None => {
+            *process = None;
+            Err(Trouble::NoAnswer)
+        }
+    }
+}
+
+fn raster(shared: &Arc<Shared>, process: &mut Option<Process>, part: Part, lockdown: bool) -> Result<Raster, Trouble> {
+    let pixels = part.pixels().ok_or(Trouble::NoAnswer)?;
+    let request = Request::Raster(part).bytes();
+    exchange(shared, process, &request, lockdown, |from| read_raster(from, pixels))
+}
+
+/// The answer has to be of exactly the size that was asked for.
+fn read_raster(mut from: &mut dyn Read, size: (u32, u32)) -> Result<Result<Raster, Failure>, Error> {
+    let mut head = [0; Raster::HEADER];
+    from.read_exact(&mut head[..4])?;
+    if &head[..4] == b"ZNE1" {
+        return read_failure(&mut from).map(Err);
+    }
+    from.read_exact(&mut head[4..])?;
+    let raster = Raster::about(&head, size).filter(|r| (r.width, r.height) == size);
+    let mut raster = raster.ok_or(ErrorKind::InvalidData)?;
+    raster.pixels = vec![0; raster.length()];
+    from.read_exact(&mut raster.pixels)?;
+    Ok(Ok(raster))
+}
+
+/// One request and its answer, by the process there is or by a new one.
+fn exchange<T>(
+    shared: &Arc<Shared>,
+    process: &mut Option<Process>,
+    request: &[u8],
+    lockdown: bool,
+    read: impl Fn(&mut dyn Read) -> Result<Result<T, Failure>, Error>,
+) -> Result<T, Trouble> {
     let started = Instant::now();
     if process.as_mut().is_some_and(|p| p.silence().is_err()) {
         *process = None;
@@ -213,17 +297,12 @@ fn draw(
                     .map_err(|e| Trouble::NoProcess(format!("{}: {e}", shared.program.display())))?,
             ),
         };
-        let answer = it.ask(&request, started + LONGEST, shared);
+        let answer = it.ask(request, started + LONGEST, shared, &read);
         if it.child.memory() > MOST_MEMORY {
             *process = None;
         }
         let error = match answer {
-            Ok(Ok(drawing)) => {
-                if let Some(svg) = svg_clean::clean(&drawing.svg, drawing.size) {
-                    return Ok(Drawing { svg, ..drawing });
-                }
-                ErrorKind::InvalidData
-            }
+            Ok(Ok(answer)) => return Ok(answer),
             Ok(Err(failure)) => return Err(Trouble::Failed(failure)),
             Err(e) => e.kind(),
         };
@@ -271,15 +350,16 @@ impl Process {
         Ok(Process { child, to, from })
     }
 
-    fn ask(
+    fn ask<T>(
         &mut self,
         request: &[u8],
         deadline: Instant,
         shared: &Arc<Shared>,
-    ) -> Result<Result<Drawing, Failure>, Error> {
+        read: impl Fn(&mut dyn Read) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let mut talk = Talk { process: self, deadline, patience: Some(Instant::now() + PATIENCE), shared };
         talk.write_all(request)?;
-        let answer = read_drawing(&mut talk)?;
+        let answer = read(&mut talk)?;
         self.silence()?;
         Ok(answer)
     }

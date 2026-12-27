@@ -231,7 +231,7 @@ pub fn read_drawing(from: &mut impl Read) -> io::Result<Result<Drawing, Failure>
 }
 
 /// After its sign.
-fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
+pub fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
     let fault = match array(from)? {
         [0] => Fault::Text,
         [1] => Fault::Kind,
