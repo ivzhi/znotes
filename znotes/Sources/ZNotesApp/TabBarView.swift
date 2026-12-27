@@ -123,7 +123,9 @@ final class TabBarView: NSView {
 }
 
 /// One tab: the red dot of unsaved changes, the title, × for the active tab and the one under the pointer.
-final class TabItemView: NSView {
+/// The name for Objective-C has no dot, as in TreeRowViews.swift: with one, the first shift of tabs by dragging took 100 – 535 ms
+/// on a slow Mac whose disk cache was empty.
+@objc(ZNTabItemView) final class TabItemView: NSView {
     weak var bar: TabBarView?
     fileprivate(set) var index = 0
     fileprivate(set) var isDragging = false
