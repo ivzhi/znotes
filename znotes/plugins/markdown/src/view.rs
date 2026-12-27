@@ -516,10 +516,13 @@ fn text_view(container: &NSView) -> Option<Retained<NSTextView>> {
     text
 }
 
-/// Scroll position of the text, width and height of its visible part.
+/// Scroll position of the text, width of its lines (with the line numbers) and height of its visible part.
 pub fn text_stand(container: &NSView) -> Option<(f64, f64, f64)> {
-    let visible = text_view(container)?.enclosingScrollView()?.contentView().bounds();
-    Some((visible.origin.y, visible.size.width, visible.size.height))
+    let text = text_view(container)?;
+    let visible = text.enclosingScrollView()?.contentView().bounds();
+    let padding = unsafe { text.textContainer() }.map_or(0.0, |c| c.lineFragmentPadding());
+    let width = visible.size.width - 2.0 * (text.textContainerInset().width + padding);
+    Some((visible.origin.y, width, visible.size.height))
 }
 
 /// Gives the keyboard back to the text next to the panel.

@@ -198,6 +198,7 @@ final class PluginHost: PluginHostUI {
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue? { app.settings.plugins?[pluginID]?[key] }
 
     func pluginEditorFontSize() -> Double { app.effectiveSettings.fontSize }
+    func pluginTextMargin() -> Double { Double(app.settings.textMargin) }
 
     /// The previous run crashed inside this plugin: it is already disabled; offer to turn it back on.
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {

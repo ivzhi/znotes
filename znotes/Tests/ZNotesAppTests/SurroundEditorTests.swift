@@ -38,6 +38,27 @@ final class SurroundEditorTests: DecorationTestCase {
         }
     }
 
+    /// The setting `textMargin`: the text is surrounded in place, also when the selection takes several rows.
+    func testWithWideMargins() throws {
+        var settings = AppSettings()
+        settings.textMargin = 60
+        let long = String(repeating: "слово ", count: 60)
+        open("‹\(long)›", settings: settings)
+        let left = try XCTUnwrap(tv.caretRect(at: 0)).minX
+        XCTAssertEqual(left, 60, accuracy: 0.01)
+        key("(")
+        XCTAssertEqual(marked, "(‹\(long)›)")
+        XCTAssertEqual(try XCTUnwrap(tv.caretRect(at: 0)).minX, left, accuracy: 0.01)
+        for i in 0...(tv.string as NSString).length {
+            let x = try XCTUnwrap(tv.caretRect(at: i)).minX
+            XCTAssertGreaterThanOrEqual(x, left - 0.01, "at \(i)")
+            XCTAssertLessThanOrEqual(x, tv.frame.width - 60 + 0.01, "at \(i)")
+        }
+        undo()
+        XCTAssertEqual(marked, "‹\(long)›")
+        XCTAssertEqual(try XCTUnwrap(tv.caretRect(at: 0)).minX, left, accuracy: 0.01)
+    }
+
     func testTwiceGivesAPairOfMarks() {
         for mark in ["*", "=", "~", "_"] {
             open("‹текст›", ext: "md")

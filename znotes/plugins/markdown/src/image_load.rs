@@ -6,6 +6,7 @@
 use crate::bytes::Bytes;
 use crate::images::LARGEST;
 use crate::raster::{Raster, PROGRAM};
+use crate::spawn;
 use block2::DynBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::ProtocolObject;
@@ -13,13 +14,13 @@ use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::collections::{HashMap, VecDeque};
-use std::ffi::{c_char, c_int, c_short, c_void, CStr, OsStr};
+use std::ffi::{c_char, c_int, c_short, c_void, CStr, CString, OsStr};
+use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -423,25 +424,10 @@ struct Poll {
 
 const POLLIN: c_short = 1;
 const POLLOUT: c_short = 4;
-const F_GETFL: c_int = 3;
-const F_SETFL: c_int = 4;
-const F_SETNOSIGPIPE: c_int = 73;
-const O_NONBLOCK: c_int = 4;
 
 extern "C" {
     fn dladdr(address: *const c_void, about: *mut Library) -> c_int;
     fn poll(fds: *mut Poll, count: u32, ms: c_int) -> c_int;
-    fn fcntl(fd: RawFd, command: c_int, ...) -> c_int;
-}
-
-/// Ends the process whatever happens, and waits until it is gone.
-struct Process(Child);
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
 }
 
 /// One image: the process gets the file and gives its answer, here with the header already read. When it returns, the
@@ -450,32 +436,24 @@ fn ask(program: &Path, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> R
     if stop.load(Ordering::Relaxed) {
         return Err(Trouble::NoPicture);
     }
-    let child = Command::new(program)
-        .args([largest.0.to_string(), largest.1.to_string()])
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let side = |n: u32| CString::new(n.to_string()).map_err(|_| Trouble::NoPicture);
+    let (width, height) = (side(largest.0)?, side(largest.1)?);
+    let (mut child, to, from) = spawn::start(program, &[&width, &height], &[])
         .map_err(|e| Trouble::NoProcess(format!("{}: {e}", program.display())))?;
-    talk(&mut Process(child), data, largest, stop).ok_or(Trouble::NoPicture)
+    talk(&mut child, to, from, data, largest, stop).ok_or(Trouble::NoPicture)
 }
 
 /// The pipes may be open in another process that was started at the same moment, so their end is not waited for alone.
-fn talk(process: &mut Process, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> Option<(Raster, Bytes)> {
+fn talk(
+    child: &mut spawn::Child,
+    to: File,
+    mut from: File,
+    data: &[u8],
+    largest: (u32, u32),
+    stop: &AtomicBool,
+) -> Option<(Raster, Bytes)> {
     let deadline = Instant::now() + DECODE_TIME;
-    let (mut to, mut from) = (process.0.stdin.take(), process.0.stdout.take()?);
-    // SAFETY: calls for open files of this function. znotes would end with the first write to a process that is gone.
-    unsafe {
-        for fd in [to.as_ref()?.as_raw_fd(), from.as_raw_fd()] {
-            if fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) < 0 {
-                return None;
-            }
-        }
-        if fcntl(to.as_ref()?.as_raw_fd(), F_SETNOSIGPIPE, 1) < 0 {
-            return None;
-        }
-    }
+    let mut to = Some(to);
     let (mut left, mut part) = (data, vec![0; 1 << 16]);
     let most = (largest.0 as usize).checked_mul(largest.1 as usize)?.checked_mul(4)?;
     let mut answer = Bytes::with_room(most.checked_add(Raster::HEADER + part.len())?)?;
@@ -487,7 +465,7 @@ fn talk(process: &mut Process, data: &[u8], largest: (u32, u32), stop: &AtomicBo
             return None;
         }
         // Asked before reading: what the process has written is then all there.
-        let gone = process.0.try_wait().ok()?.is_some();
+        let gone = child.gone()?;
         loop {
             match from.read(&mut part) {
                 Ok(0) => return whole(answer),
@@ -542,6 +520,7 @@ mod tests {
     use crate::files::tests::Folder;
     use std::net::{TcpListener, TcpStream};
     use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
     use std::sync::atomic::AtomicUsize;
 
     const LONG: Duration = Duration::from_secs(20);

@@ -8,6 +8,7 @@
 mod diagram_wire;
 mod engine;
 mod fonts;
+#[path = "../../jail.rs"]
 mod jail;
 #[path = "../../raster.rs"]
 #[allow(dead_code)] // the plugin reads what is written here
@@ -18,16 +19,28 @@ mod tests;
 
 use diagram_wire::*;
 use std::process::ExitCode;
+use std::time::Duration;
+
+const PROFILE: &str = "(version 1)
+(deny default)
+; fonts of macOS: to measure and to draw text
+(allow file-read* (subpath \"/System/Library/Fonts\"))
+; fonts installed for all users
+(allow file-read* (subpath \"/Library/Fonts\"))
+";
+
+/// Memory in bytes, as Activity Monitor counts it.
+const MEMORY: u64 = 768 << 20;
 
 fn main() -> ExitCode {
     if !jail::only_pipes() {
         eprintln!("{PROGRAM}: something is open besides the standard input and output");
         return ExitCode::from(2);
     }
-    if !jail::watch() {
+    if !jail::watch(MEMORY, Duration::from_millis(50), 3) {
         return ExitCode::from(2);
     }
-    let engine = match engine::Engine::load().and_then(|e| jail::enter(jail::PROFILE).map(|()| e)) {
+    let engine = match engine::Engine::load().and_then(|e| jail::enter(PROFILE).map(|()| e)) {
         Ok(engine) => engine,
         Err(e) => {
             eprintln!("{PROGRAM}: {e}");
