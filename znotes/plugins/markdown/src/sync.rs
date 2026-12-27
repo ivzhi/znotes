@@ -36,9 +36,13 @@ impl Lines {
     /// The fraction is the part of the line before `offset`: a long line takes many lines of the screen.
     fn line(&self, offset: u32) -> f64 {
         let offset = offset.min(self.length);
-        let Some(i) = self.starts.partition_point(|s| *s <= offset).checked_sub(1) else { return 0.0 };
+        let Some(i) = self.index(offset) else { return 0.0 };
         let (start, end) = self.bounds(i);
         i as f64 + if end > start { f64::from(offset - start) / f64::from(end - start) } else { 0.0 }
+    }
+
+    fn index(&self, offset: u32) -> Option<usize> {
+        self.starts.partition_point(|s| *s <= offset).checked_sub(1)
     }
 
     fn offset(&self, line: f64) -> u32 {
@@ -55,17 +59,26 @@ impl Lines {
     }
 }
 
-/// Lines of the text that was parsed, and what has been changed since. All changes together are one replacement: that is
-/// exact outside of it, and the next update of the page comes soon.
+/// One replacement: start and end in the parsed text, and in the text as it is now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Change {
+    old: (u32, u32),
+    now: (u32, u32),
+    /// Some edit in it put more or less units than it took: places inside are a guess.
+    shifted: bool,
+}
+
+/// More separate changes than this become one. The page of a tab that is not on the screen is not updated.
+const MOST_CHANGES: usize = 64;
+
+/// Lines of the text that was parsed, and what has been changed since. Places outside of the changes are exact.
 #[derive(Debug, Default)]
 pub struct SourceText {
     pub lines: Lines,
     /// Changes up to this revision are in `lines`.
     pub rev: u64,
-    /// Start of the replacement, its end in the parsed text and its end now.
-    changed: Option<(u32, u32, u32)>,
-    /// Some change put more or less units than it took: places inside the replacement are a guess.
-    shifted: bool,
+    /// In the order of the text. They do not touch each other.
+    changes: Vec<Change>,
 }
 
 impl SourceText {
@@ -78,49 +91,90 @@ impl SourceText {
         if rev <= self.rev {
             return; // the event was still on its way when the text was read
         }
-        self.shifted |= range.len != length;
-        let (start, old, now) = self.changed.unwrap_or((range.start, range.start, range.start));
-        let end = now.max(range.end());
-        self.changed = Some((start.min(range.start), old + (end - now), end - range.len + length));
+        // The changes it touches become one with it.
+        let from = self.changes.partition_point(|c| c.now.1 < range.start);
+        let to = self.changes.partition_point(|c| c.now.0 <= range.end());
+        let touched = &self.changes[from..to];
+        let start = touched.first().map_or(range.start, |c| c.now.0.min(range.start));
+        let end = touched.last().map_or(range.end(), |c| c.now.1.max(range.end()));
+        // The text between two changes has moved as a whole.
+        let parsed = |offset: u32, before: usize| match self.changes[..before].last() {
+            Some(c) => offset - c.now.1 + c.old.1,
+            None => offset,
+        };
+        let change = Change {
+            old: (parsed(start, from), parsed(end, to)),
+            now: (start, end - range.len + length),
+            shifted: range.len != length || touched.iter().any(|c| c.shifted),
+        };
+        for c in &mut self.changes[to..] {
+            c.now = (c.now.0 - range.len + length, c.now.1 - range.len + length);
+        }
+        self.changes.splice(from..to, [change]);
+        if self.changes.len() > MOST_CHANGES {
+            let (first, last) = (self.changes[0], self.changes[MOST_CHANGES]);
+            let all = Change { old: (first.old.0, last.old.1), now: (first.now.0, last.now.1), shifted: true };
+            self.changes = vec![all];
+        }
+    }
+
+    /// Offset in the parsed text. Where something was deleted: the end of it.
+    fn parsed(&self, offset: u32) -> u32 {
+        match self.changes[..self.changes.partition_point(|c| c.now.0 <= offset)].last() {
+            Some(c) if offset >= c.now.1 => offset - c.now.1 + c.old.1,
+            Some(c) => (offset - c.now.0 + c.old.0).min(c.old.1),
+            None => offset,
+        }
     }
 
     pub fn line(&self, offset: u32) -> f64 {
-        self.lines.line(match self.changed {
-            Some((start, old, now)) if offset >= now && offset > start => offset - now + old,
-            Some((start, old, _)) if offset > start => offset.min(old),
-            _ => offset,
-        })
+        self.lines.line(self.parsed(offset))
+    }
+
+    /// The last change that starts at this offset of the parsed text or before it.
+    fn change_at(&self, offset: u32) -> Option<&Change> {
+        self.changes[..self.changes.partition_point(|c| c.old.0 <= offset)].last()
     }
 
     /// Offset of the `unit`-th unit of a parsed line in the text as it is now. `None`: changed since, or no such place.
     pub fn exact(&self, line: u32, unit: u32) -> Option<u32> {
         let start = *self.lines.starts.get(line as usize)?;
         let offset = start.checked_add(unit).filter(|o| *o < self.lines.length)?;
-        match self.changed {
-            Some((start, old, _)) if self.shifted && offset >= start && offset < old => None,
+        match self.change_at(offset) {
             // An insertion right before it moves it.
-            Some((_, old, now)) if offset >= old => Some(offset - old + now),
-            _ => Some(offset),
+            Some(c) if offset >= c.old.1 => Some(offset - c.old.1 + c.now.1),
+            Some(c) => (!c.shifted).then(|| offset - c.old.0 + c.now.0),
+            None => Some(offset),
         }
     }
 
     /// The same place in a newer text: a line of this one as a line of `new`. Both know all changes up to now.
     pub fn line_in(&self, new: &SourceText, line: f64) -> f64 {
         let start = self.lines.offset(line.floor());
-        let now = match self.changed {
+        let now = match self.change_at(start) {
             // An insertion right before it moves it.
-            Some((_, old, now)) if start >= old => start - old + now,
-            _ => self.offset(line.floor()),
+            Some(c) if start >= c.old.1 => start - c.old.1 + c.now.1,
+            Some(c) => {
+                // "Replace All" is one change from the first match to the last one. With as many lines as before they
+                // are taken for the same lines: what exactly has changed in them is not known.
+                let old = [c.old.0, c.old.1].map(|o| self.lines.index(o).unwrap_or(0));
+                let now = [c.now.0, c.now.1].map(|o| new.lines.index(new.parsed(o)).unwrap_or(0));
+                if old[1] - old[0] == now[1].saturating_sub(now[0]) {
+                    return line - old[0] as f64 + now[0] as f64;
+                }
+                self.offset(line.floor())
+            }
+            None => start,
         };
         new.line(now).floor() + line.fract()
     }
 
     pub fn offset(&self, line: f64) -> u32 {
         let offset = self.lines.offset(line);
-        match self.changed {
-            Some((start, old, now)) if offset >= old && offset > start => offset - old + now,
-            Some((start, _, now)) if offset > start => offset.min(now),
-            _ => offset,
+        match self.changes[..self.changes.partition_point(|c| c.old.0 < offset)].last() {
+            Some(c) if offset >= c.old.1 => offset - c.old.1 + c.now.1,
+            Some(c) => (offset - c.old.0 + c.now.0).min(c.now.1),
+            None => offset,
         }
     }
 }
@@ -297,19 +351,22 @@ mod tests {
             s.edited(rev, Range16::new(start, len), new.len() as u32);
         };
         s.edited(5, Range16::new(0, 3), 100); // known already
-        assert_eq!(s.changed, None);
+        assert_eq!(s.changes, []);
         edit(&mut s, 6, 6, 1, "three");
         edit(&mut s, 7, 12, 2, "");
         edit(&mut s, 8, 4, 0, "x\ny\n");
         let now: String = text.iter().collect();
         assert_eq!(now, "0\n1\nx\ny\n2\nthree\n5\n6\n7\n8\n9\n");
-        for digit in ["0", "1", "5", "6", "9"] {
+        for digit in ["0", "1", "2", "5", "6", "9"] {
             let offset = now.find(digit).unwrap() as u32;
             let line: f64 = digit.parse().unwrap();
             assert_eq!(s.exact(line as u32, 0), Some(offset), "{digit}");
-            assert_eq!((s.line(offset), s.offset(line)), (line, offset), "{digit}");
+            assert_eq!(s.line(offset), line, "{digit}");
+            if digit != "2" {
+                assert_eq!(s.offset(line), offset, "{digit}"); // the insertion is right before it
+            }
         }
-        assert_eq!([2, 3, 4, 99].map(|line| s.exact(line, 0)), [None; 4], "changed, or not there");
+        assert_eq!([3, 4, 99].map(|line| s.exact(line, 0)), [None; 3], "changed, or not there");
         for offset in 4..16 {
             assert!((2.0..=5.0).contains(&s.line(offset)), "{offset}");
         }
@@ -323,7 +380,9 @@ mod tests {
         s.edited(2, Range16::new(19, 1), 1);
         assert_eq!([0, 1, 2].map(|line| s.exact(line, 3)), [Some(3), Some(11), Some(19)]);
         s.edited(3, Range16::new(0, 0), 2);
-        assert_eq!([0, 1, 2].map(|line| s.exact(line, 3)), [None, None, None]);
+        assert_eq!([0, 1, 2].map(|line| s.exact(line, 3)), [Some(5), Some(13), Some(21)]);
+        s.edited(4, Range16::new(4, 10), 11);
+        assert_eq!([0, 1, 2].map(|line| s.exact(line, 3)), [None, None, Some(22)]);
     }
 
     #[test]
@@ -346,6 +405,86 @@ mod tests {
         old.edited(3, Range16::new(0, 2), 0);
         new.edited(3, Range16::new(0, 2), 0);
         assert_eq!([2.25, 3.0].map(|l| old.line_in(&new, l)), [4.25, 5.0]);
+    }
+
+    /// `text` with `edits` (range, replacement) as the page knows it before the update, and the new text.
+    fn change(text: &str, edits: &[(Range16, &str)]) -> (SourceText, SourceText) {
+        let mut old = SourceText { lines: Lines::new(text), ..SourceText::default() };
+        let mut now = text.to_string();
+        for (rev, (range, new)) in (1..).zip(edits) {
+            now.replace_range(range.start as usize..range.end() as usize, new);
+            old.edited(rev, *range, new.len() as u32);
+        }
+        let rev = edits.len() as u64;
+        (old, SourceText { lines: Lines::new(&now), rev, ..SourceText::default() })
+    }
+
+    /// "Replace All" is one edit from the first match to the last one.
+    #[test]
+    fn replace_all_keeps_the_lines() {
+        let text: String = (0..100).map(|i| format!("- {i} of the many\n")).collect();
+        let (first, last) = (text.find("the many").unwrap(), text.rfind("the many").unwrap() + 8);
+        for to in ["the very very many", "x"] {
+            let new = text[first..last].replace("the many", to);
+            let range = Range16::new(first as u32, (last - first) as u32);
+            let (mut old, mut new) = change(&text, &[(range, &new)]);
+            for i in 0..100 {
+                assert_eq!(old.line_in(&new, f64::from(i) + 0.25), f64::from(i) + 0.25, "{to} {i}");
+            }
+            // Changed again while the new text was being parsed.
+            for s in [&mut old, &mut new] {
+                s.edited(2, Range16::new(0, 0), 2);
+            }
+            assert_eq!([1.0, 50.25, 99.0].map(|l| old.line_in(&new, l)), [1.0, 50.25, 99.0], "{to}");
+        }
+    }
+
+    /// Edits on both sides of the reader before the page is updated.
+    #[test]
+    fn edits_above_and_below() {
+        let text: String = (0..100).map(|i| format!("{i:03}\n")).collect();
+        let insert = |line: u32| (Range16::new(line * 4, 0), "new\n");
+        let delete = |line: u32| (Range16::new(line * 4, 4), "");
+        for (edits, by) in [
+            ([insert(10), insert(90)], 1.0),
+            ([insert(90), insert(10)], 1.0),
+            ([delete(10), insert(90)], -1.0), // as many lines as before, but not the same
+            ([insert(90), delete(10)], -1.0),
+        ] {
+            let (old, new) = change(&text, &edits);
+            assert_eq!([5.0, 50.25].map(|l| old.line_in(&new, l)), [5.0, 50.25 + by], "{edits:?}");
+        }
+    }
+
+    /// Compared with a text where every unit knows where it came from.
+    #[test]
+    fn many_changes() {
+        let mut random = 1u32;
+        let mut next = |below: u32| {
+            random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (random >> 16) % below
+        };
+        let lines = Lines::new(&"a\n".repeat(500));
+        for count in [1, 5, 40, 300] {
+            let mut s = SourceText { lines: Lines::new(&"a\n".repeat(500)), ..SourceText::default() };
+            let mut units: Vec<Option<u32>> = (0..1000).map(Some).collect();
+            for rev in 1..=count {
+                let (start, length) = (next(units.len() as u32 - 5), next(5));
+                let range = Range16::new(start, next(5));
+                units.splice(range.start as usize..range.end() as usize, (0..length).map(|_| None));
+                s.edited(rev, range, length);
+                assert!(s.changes.len() <= MOST_CHANGES);
+                assert!(s.changes.windows(2).all(|c| c[0].now.1 < c[1].now.0 && c[0].old.1 < c[1].old.0));
+            }
+            for (now, old) in (0..).zip(&units) {
+                let inside = s.changes.iter().any(|c| (c.now.0..c.now.1).contains(&now));
+                assert!(inside || old.is_some());
+                if let Some(old) = old.filter(|_| !inside) {
+                    assert_eq!(s.exact(old / 2, old % 2), Some(now));
+                    assert!(s.line(now) == lines.line(old) || s.changes.iter().any(|c| c.now == (now, now)));
+                }
+            }
+        }
     }
 
     fn at(start: u32) -> Seen {

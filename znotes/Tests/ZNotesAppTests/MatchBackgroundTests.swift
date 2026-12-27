@@ -61,6 +61,19 @@ final class MatchBackgroundTests: XCTestCase {
         return out.filter { NSLocationInRange($0, range) && tv.text.character(at: $0) != 0x0A }
     }
 
+    /// Where the matches of the last drawing start, those of line breaks too.
+    private func drawnStarts() -> [Int] {
+        guard let tlm = tv.textLayoutManager else { return [] }
+        var out: [Int] = []
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: []) { fragment in
+            if let f = fragment as? InvisiblesLayoutFragment, let place = f.characterRange {
+                out += (f.shownMatches ?? []).map { place.location + $0.location }
+            }
+            return true
+        }
+        return out
+    }
+
     /// The layers of the editor as a picture.
     private func screen() throws -> NSBitmapImageRep {
         let view = editor.scrollView, size = view.bounds.size
@@ -200,17 +213,9 @@ final class MatchBackgroundTests: XCTestCase {
         // A LF has its place too; `marked` leaves LF out, so ask what was drawn.
         bar.findField.stringValue = "\\n"
         bar.refresh()
-        spin()
-        spin()
-        var shown: [Int] = []
-        let tlm = try XCTUnwrap(tv.textLayoutManager)
-        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: []) { fragment in
-            if let f = fragment as? InvisiblesLayoutFragment, let place = f.characterRange {
-                shown += (f.shownMatches ?? []).map { place.location + $0.location }
-            }
-            return true
-        }
-        XCTAssertEqual(shown, [4, 9, 11])
+        // The bar searches in the next turn of the run loop, the editor marks in one after it, and the window draws in its own time.
+        spin(until: 5) { self.drawnStarts() == [4, 9, 11] }
+        XCTAssertEqual(drawnStarts(), [4, 9, 11])
     }
 
     /// Characters of several UTF-16 units have the background from edge to edge, painted once, and their neighbors do not.
