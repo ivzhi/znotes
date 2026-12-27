@@ -345,6 +345,10 @@ fn c4_and_what_looks_like_it() {
     let drawn = draw("!include <C4/C4_Container>").unwrap();
     assert_eq!((&*drawn.kind, drawn.backing), ("c4", Backing::Light));
     for start in [
+        "!include <C4/C4_Container.puml>".into(),
+        "!include <c4/c4_container.PUML>".into(),
+        format!("!include {home}/feature/a+b/C4_Container.puml"),
+        format!("!include {home}/release%2F1-0/C4_Container.puml"),
         format!("!include {home}/master/C4_Container.puml"),
         format!("!includeurl {home}/v2.9.0/C4_Container.puml"),
         format!("!define V v2.9.0\n!include {home}/V/C4_Container.puml"),
@@ -362,6 +366,11 @@ fn c4_and_what_looks_like_it() {
         "https://raw.githubusercontent.com@example.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml",
         "https://raw.githubusercontent.com/somebody/C4-PlantUML/master/C4_Container.puml",
         "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/../../somebody/x/master/C4_Container.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/%2e%2e/%2E./somebody/x/master/C4_Container.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/..%2f..%2Fsomebody/x/master/C4_Container.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/..%5C..%5Csomebody/x/master/C4_Container.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/%2e%2e/C4_Container.puml",
+        "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/100%/C4_Container.puml",
         "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Other.puml",
         "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/percy/C4_Container.puml.txt",
         "C4_Container.puml",

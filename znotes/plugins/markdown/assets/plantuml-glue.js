@@ -153,12 +153,17 @@
   }
   let usedC4 = false;
   /** Its files on GitHub, in any branch or tag. The engine has put the address together already. */
-  const HOME = /^https?:\/\/(?:raw\.githubusercontent\.com\/plantuml-stdlib\/C4-PlantUML|github\.com\/plantuml-stdlib\/C4-PlantUML\/(?:raw|blob))\/[\w.\/-]+\/(C4\w*)\.puml(?:\?raw=true)?$/i;
+  const HOME = /^https?:\/\/(?:raw\.githubusercontent\.com\/plantuml-stdlib\/C4-PlantUML|github\.com\/plantuml-stdlib\/C4-PlantUML\/(?:raw|blob))(\/[^\s?#\\]+)\/(C4\w*)\.puml(?:\?raw=true)?$/i;
+  /** The name of the file, if the address does not go up from the repository, plainly or as `%2e%2e`. */
+  function atHome(path) {
+    const [, branch, name] = HOME.exec(path) ?? [];
+    try { return name && !/\/\.{1,2}(\/|$)/.test(decodeURIComponent(branch).replace(/\\/g, '/')) ? name : null; } catch { return null; }
+  }
   /** An address for one file of the copy in another. Nobody has it. */
   const INSIDE = 'https://c4.znotes.invalid/';
   g.PLANTUML_FILE_LOADER = (path, from, ok, err) => {
-    const name = path.startsWith(INSIDE) ? path.slice(INSIDE.length, -'.puml'.length) : HOME.exec(path)?.[1];
-    const text = name && !/\/\.{1,2}\//.test(path) && c4(name);
+    const name = path.startsWith(INSIDE) ? path.slice(INSIDE.length, -'.puml'.length) : atHome(path);
+    const text = name && c4(name);
     // One includes another by its name in the library, and `!define C4 https://…` would change that name.
     if (text) { usedC4 = true; ok(path, text.replace(/^(\s*!include\w*\s+)<C4\/(\w+)>/gm, (_, start, name) => `${start}${INSIDE}${name.toLowerCase()}.puml`)); return; }
     err('it is not in znotes');
@@ -168,7 +173,10 @@
     if (Object.hasOwn(TABLES, name)) load(TABLES[name]);
     else if (name === 'c4.min.js') {
       c4('c4');
-      const files = Object.fromEntries([...copy].map(([file, text]) => [file, text.split(/\r?\n/)]));
+      const files = Object.fromEntries([...copy].flatMap(([file, text]) => {
+        const lines = text.split(/\r?\n/);
+        return [[file, lines], [`${file}.puml`, lines]]; // PlantUML for computers takes both names
+      }));
       g.PLANTUML_STDLIB = { get c4() { usedC4 = true; return files; } };
     } else { err('it is not in znotes'); return; }
     ok();
@@ -254,14 +262,23 @@
     return UML.find((k) => k[1].test(text))?.[0] ?? 'PlantUML';
   }
 
-  /** Errors come as pictures. `null`: it is not one. */
-  function mistake(root) {
-    const texts = [...all(root)].filter((n) => n.tagName === 'text').map((n) => ({ text: n.textContent.replace(/\u00a0/g, ' ').trim(), color: n.getAttribute('fill') }));
+  /**
+   * Errors come as pictures. `null`: it is not one. The author may write the same words, so one line is not enough to
+   * know an error by. Its lines are right in the picture, and most of what the author writes is in groups. A title, which
+   * is a group too, may stand before them.
+   */
+  function mistake(root, word) {
+    const parts = root.children.find((c) => c.tagName === 'g')?.children.filter((c) => c.tagName && c.tagName !== 'g') ?? [];
+    const texts = parts.filter((n) => n.tagName === 'text').map((n) => ({ text: n.textContent.replace(/\u00a0/g, ' ').trim(), color: n.getAttribute('fill') }));
     const start = texts[0]?.text ?? '';
-    if (/^Diagram not supported by this release/.test(start)) return ['UNSUPPORTED_DIAGRAM', 0, start];
-    if (texts.length === 1 && /^Your data does not sound like /.test(start)) return ['SYNTAX', 0, start];
-    if (/^An error has occ?urr?ed/.test(start)) return ['INTERNAL', 0, start];
-    if (!start.startsWith('PlantUML version ') || texts[0].color !== '#33FF02') return null;
+    const has = (line) => texts.some((t) => line.test(t.text));
+    if (/^Diagram not supported by this release/.test(start) && has(/^Sorry, but the following directive/)) return ['UNSUPPORTED_DIAGRAM', 0, start];
+    // Real data are in a frame.
+    if (/^(json|yaml)$/.test(word) && parts.length === 1 && /^Your data does not sound like /.test(start)) return ['SYNTAX', 0, start];
+    // What has been drawn before a crash may stay there.
+    const crash = texts.findIndex((t, i) => /^An error has occurred/.test(t.text) && /^PlantUML \(.*\) has crashed\.$/.test(texts[i + 2]?.text ?? ''));
+    if (crash >= 0) return ['INTERNAL', 0, texts[crash].text];
+    if (!start.startsWith('PlantUML version ') || texts[0].color !== '#33FF02' || !has(/^\[From /)) return null;
     const line = texts.map((t) => /^\[From textarea \(line (\d+)\)/.exec(t.text)?.[1]).filter(Boolean).at(-1) ?? 0;
     const reason = texts.filter((t) => t.color === '#FF0000' && t.text).map((t) => t.text).join(' ');
     const address = /^cannot include (.+)$/i.exec(reason)?.[1] ?? /^Cannot load theme \S+ in (.+)$/.exec(reason)?.[1];
@@ -285,7 +302,7 @@
       timers = [];
       renderToString(lines, (svg) => {
         const root = last;
-        const failed = mistake(root);
+        const failed = mistake(root, word);
         if (failed) { answer = ['failed', ...failed]; return; }
         // Its name was put together from parts.
         if (usedC4 && !own) { render(true); return; }

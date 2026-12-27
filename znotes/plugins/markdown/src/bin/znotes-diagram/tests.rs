@@ -180,6 +180,14 @@ fn mistakes_in_plantuml() {
         (uml("!theme nosuch\nA -> B"), Fault::Text, 2, "Cannot load theme nosuch"),
         (uml("!import a.zip\nA -> B"), Fault::Text, 2, "Cannot import"),
         ("@startjson\n{a\n@endjson".into(), Fault::Text, 0, "Your data does not sound like JSON data"),
+        // A title is above the error.
+        ("@startjson\ntitle T\n{a\n@endjson".into(), Fault::Text, 0, "Your data does not sound like JSON data"),
+        (
+            "@startyaml\ntitle A title that is much wider than the words under it, so that they are in the middle\n- a\nb: c\n - d\n@endyaml".into(),
+            Fault::Text,
+            0,
+            "Your data does not sound like YAML data",
+        ),
         (uml("!include https://example.com/a.puml"), Fault::Missing, 2, "https://example.com/a.puml"),
         (uml("!includeurl https://example.com/a.puml"), Fault::Missing, 2, "https://example.com/a.puml"),
         (uml("!include_many ../b.puml"), Fault::Missing, 2, "../b.puml"),
@@ -203,6 +211,55 @@ fn mistakes_in_plantuml() {
     }
     // They leave nothing behind.
     assert_eq!(draw(&engine, "A -> B").kind, "sequence");
+}
+
+/// The words of an error in a right diagram do not make it wrong.
+#[test]
+fn a_diagram_about_errors_is_not_an_error() {
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    for words in [
+        "An error has occurred",
+        "An error has occurred!",
+        "Diagram not supported by this release of PlantUML",
+        "Your data does not sound like JSON data",
+        "PlantUML version 1.2026.10",
+        "<color:#33FF02>PlantUML version 1.2026.10",
+    ] {
+        for text in [
+            format!(":{words};"),
+            format!("title {words}: how we handle it\nA -> B"),
+            format!("header {words}\nA -> B"),
+            format!("caption {words}\nclass A"),
+            format!("legend\n{words}\nend legend"),
+            format!("participant \"{words}\" as A"),
+            format!("A -> B : {words}"),
+            format!("note \"{words}\" as N"),
+            format!("rectangle \"{words}\""),
+            format!("class \"{words}\" as A"),
+            format!("state \"{words}\" as A"),
+            format!("@startmindmap\n* {words}\n@endmindmap"),
+            format!("@startmindmap\n*_ {words}\n@endmindmap"),
+            format!("@startwbs\n*_ {words}\n@endwbs"),
+            format!("@startsalt\n{{\n{words}\n}}\n@endsalt"),
+            format!("@startgantt\n[{words}] lasts 2 days\n@endgantt"),
+            format!("@startjson\n\"{words}\"\n@endjson"),
+            format!("@startjson\ntitle {words}\n{{\"a\": 1}}\n@endjson"),
+            format!("@startyaml\ntitle {words}\na: 1\n@endyaml"),
+        ] {
+            draw(&engine, &text);
+        }
+    }
+}
+
+/// No text is known that breaks this version, so Graphviz is broken instead. The picture of a crash is under the title.
+#[test]
+fn a_crash_is_not_a_diagram() {
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    engine.try_script("__plantumlVizInstance.renderString = () => ''").unwrap();
+    for text in ["class A\nA --> B", "title T\nclass A\nA --> B", "title An error has occurred\nstate x\nx --> y"] {
+        let failure = engine.draw(text, false, "").map(|d| d.svg).expect_err(text);
+        assert_eq!((failure.fault, &*failure.message), (Fault::Engine, "An error has occurred!"), "{text}");
+    }
 }
 
 #[test]
