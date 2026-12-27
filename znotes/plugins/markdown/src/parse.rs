@@ -11,7 +11,7 @@ use std::sync::Arc;
 use znotes_plugin::{Range16, TextIndex};
 
 /// CommonMark with tables, task lists, strikethrough, autolinks and a YAML block at the top of the file.
-pub fn options() -> Options<'static> {
+fn options() -> Options<'static> {
     let mut o = Options::default();
     o.extension.strikethrough = true;
     o.extension.table = true;
