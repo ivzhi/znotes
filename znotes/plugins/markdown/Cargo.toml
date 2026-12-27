@@ -15,6 +15,11 @@ crate-type = ["cdylib"]
 name = "znotes-markdown-image"
 path = "src/bin/znotes-markdown-image.rs"
 
+# Draws diagrams (src/diagram_load.rs). It has the engine of Mermaid inside: build.rs packs it.
+[[bin]]
+name = "znotes-diagram"
+path = "src/bin/znotes-diagram/main.rs"
+
 [workspace]
 
 [dependencies]
@@ -24,7 +29,11 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-text = "0.3"
 objc2-web-kit = "0.3"
+resvg = { version = "0.51", default-features = false, features = ["text", "fontdb", "memmap-fonts", "raster-images"] }
+roxmltree = "0.21"
 
 # A panic is caught at the ABI boundary (docs/plugins/rust-sdk.md): never "abort".
 [profile.release]

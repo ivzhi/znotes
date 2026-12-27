@@ -1,0 +1,61 @@
+//! Draws diagrams for the Markdown plugin: requests of `diagram_wire` come on the standard input, answers go to the
+//! standard output, one for each. It ends with the input.
+//!
+//! The text of a diagram may be written by anybody, and the engine that reads it is large. So the order below matters: by
+//! the time the first byte of a request is read, the process cannot open files, reach the network or start programs.
+
+#[path = "../../diagram_wire.rs"]
+mod diagram_wire;
+mod engine;
+mod fonts;
+mod jail;
+#[path = "../../raster.rs"]
+#[allow(dead_code)] // the plugin reads what is written here
+mod raster;
+mod render;
+#[cfg(test)]
+mod tests;
+
+use diagram_wire::*;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    if !jail::only_pipes() {
+        eprintln!("{PROGRAM}: something is open besides the standard input and output");
+        return ExitCode::from(2);
+    }
+    if !jail::watch() {
+        return ExitCode::from(2);
+    }
+    let engine = match engine::Engine::load().and_then(|e| jail::enter(jail::PROFILE).map(|()| e)) {
+        Ok(engine) => engine,
+        Err(e) => {
+            eprintln!("{PROGRAM}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let render = render::Render::new();
+    let (mut from, mut to) = (std::io::stdin().lock(), std::io::stdout().lock());
+    loop {
+        let request = match Request::read(&mut from) {
+            Ok(Some(request)) => request,
+            Ok(None) => return ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{PROGRAM}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let sent = objc2::rc::autoreleasepool(|_| match request {
+            Request::Draw { language: Language::Mermaid, dark, font, text } => {
+                send(&mut to, &engine.draw(&text, dark, &font).map_or_else(|f| f.bytes(), |d| d.bytes()))
+            }
+            Request::Raster(part) => match render.raster(&part) {
+                Ok(raster) => raster.write(&mut to),
+                Err(message) => send(&mut to, &Failure { fault: Fault::Engine, line: 0, message }.bytes()),
+            },
+        });
+        if sent.is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+}

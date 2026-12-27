@@ -1,0 +1,11 @@
+classDiagram
+    title Фигуры
+    class Фигура {
+        <<interface>>
+        +площадь() float
+    }
+    class Круг {
+        -float радиус
+        +площадь() float
+    }
+    Фигура <|.. Круг

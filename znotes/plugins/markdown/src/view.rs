@@ -4,7 +4,6 @@
 //! it, and none of them touches the plugin's state: they only put a `Msg` into the main queue.
 
 use crate::files::decode;
-use crate::images::Image;
 use crate::strings::{self, Text};
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -37,6 +36,11 @@ pub enum Msg {
         task: u64,
         path: String,
     },
+    /// The page shows a picture of a diagram, by the number `App` has given it.
+    Diagram {
+        task: u64,
+        number: u64,
+    },
     Refresh,
     Stop,
 }
@@ -54,6 +58,8 @@ const SCHEME: &str = "znotes-md";
 const PAGE: &str = "znotes-md://page/";
 /// Then a number that changes when the file has to be read again, `?`, and the path.
 const IMAGE: &str = "znotes-md://page/image/";
+/// Then the number of the picture.
+const DIAGRAM: &str = "znotes-md://page/diagram/";
 
 type Task = ProtocolObject<dyn WKURLSchemeTask>;
 
@@ -156,6 +162,12 @@ define_class!(
                     let id = LAST_TASK.fetch_add(1, Ordering::Relaxed) + 1;
                     self.ivars().tasks.borrow_mut().insert(id, task.retain());
                     (self.ivars().emit)(Msg::Image { task: id, path: decode(path) });
+                    return;
+                }
+                if let Some(number) = url.strip_prefix(DIAGRAM).and_then(|n| n.parse().ok()) {
+                    let id = LAST_TASK.fetch_add(1, Ordering::Relaxed) + 1;
+                    self.ivars().tasks.borrow_mut().insert(id, task.retain());
+                    (self.ivars().emit)(Msg::Diagram { task: id, number });
                     return;
                 }
                 match url.as_str() {
@@ -377,11 +389,11 @@ impl View {
     }
 
     /// `None`: there is nothing to show.
-    pub fn answer_image(&self, task: u64, image: Option<Image>) {
+    pub fn answer_image(&self, task: u64, image: Option<(&str, &[u8])>) {
         let Some(task) = self.web.as_ref().and_then(|w| w.bridge.ivars().tasks.borrow_mut().remove(&task)) else {
             return;
         };
-        let (mime, data) = image.as_ref().map_or(("image/png", &[][..]), |i| (i.0, &i.1));
+        let (mime, data) = image.unwrap_or(("image/png", &[]));
         answer(&task, mime, data);
     }
 

@@ -3,6 +3,9 @@
 mod app;
 mod bytes;
 mod decorate;
+mod diagram;
+mod diagram_load;
+mod diagram_wire;
 mod diff;
 mod edits;
 mod files;
@@ -19,6 +22,7 @@ mod parse;
 mod raster;
 mod read;
 mod strings;
+mod svg_clean;
 mod sync;
 mod tab;
 mod table;

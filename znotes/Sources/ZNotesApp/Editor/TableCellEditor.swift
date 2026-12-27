@@ -89,6 +89,7 @@ final class TableCellEditor: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         if isComposing { composing { super.insertText(string, replacementRange: replacementRange) }; return }
         let s = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        if replacementRange.location == NSNotFound, owner?.surroundSelection(typing: s) == true { return }
         owner?.changeCell(inDocument(replacementRange.location == NSNotFound ? selectedRange() : replacementRange), to: s)
     }
 

@@ -228,6 +228,7 @@ extension AppController {
     @objc func toggleJSONValidation(_ sender: Any?) { toggle("validateJSON", \.validateJSON) }
     @objc func toggleAutoCompletion(_ sender: Any?) { toggle("autoComplete", \.autoComplete) }
     @objc func toggleHTMLTagClosing(_ sender: Any?) { toggle("closeHTMLTags", \.closeHTMLTags) }
+    @objc func toggleSurroundSelection(_ sender: Any?) { toggle("surroundSelection", \.surroundSelection) }
     @objc func toggleIndentWithSpaces(_ sender: Any?) { toggle("indentWithSpaces", \.indentWithSpaces) }
 
     @objc func setTabWidth(_ sender: Any?) {
