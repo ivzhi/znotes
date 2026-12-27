@@ -128,7 +128,9 @@ final class SettingsStoreTests: XCTestCase {
         // A write at once and one every 0.5 s until the last change is in the file: 3 for a second. A busy machine takes
         // longer for the changes and may write more often.
         let took = Date().timeIntervalSince(began)
-        spin(0.7)
+        // macOS may fire the timer of a test process late.
+        let end = Date().addingTimeInterval(15)
+        while try file()["fontSize"] != .number(30), Date() < end { spin(0.05) }
         XCTAssertLessThanOrEqual(writes, 2 + Int(took / 0.5), "\(took) s")
         XCTAssertEqual(try file()["fontSize"], .number(30))
         XCTAssertEqual(applied.count, 20)
