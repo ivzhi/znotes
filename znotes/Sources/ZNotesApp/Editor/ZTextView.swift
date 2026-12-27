@@ -78,6 +78,46 @@ final class ZTextView: PlainTextView {
         return clip.bounds.width - clip.contentInsets.left - clip.contentInsets.right
     }
 
+    /// The setting: points between the text and the edges, left and right. A narrow window has less, see `fitMargin`.
+    var textMargin = AppSettings.defaultTextMargin
+    /// What it is now: the inset of the container and the padding of its lines together.
+    private var margin: CGFloat { textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0) }
+    private var isFittingMargin = false
+
+    private var fittingMargin: CGFloat { AppSettings.effectiveTextMargin(textMargin, width: visibleWidth) }
+
+    /// Gives the text the margins for its width on the screen. True: they are other ones now.
+    @discardableResult
+    func fitMargin() -> Bool {
+        let old = margin, new = fittingMargin
+        guard !isFittingMargin, new != old, let container = textContainer else { return false }
+        isFittingMargin = true // AppKit may set the size of the view in between
+        defer { isFittingMargin = false }
+        // The padding of TextKit: selections and backgrounds of whole rows are drawn over it.
+        let padding = min(5, new)
+        if container.lineFragmentPadding != padding { container.lineFragmentPadding = padding }
+        textContainerInset.width = new - padding
+        if isHorizontallyResizable {
+            // The lines are as wide as before, only their place is another one.
+            if usageIsStale { knownWidth += new - old }
+            viewportWidth = 0
+            widthMustRefit = true
+            widthMayShrink = true
+            // Scrolled to the right, the same letters stay at the edge. When the start of the lines is seen, so is the margin.
+            if let scrollView = enclosingScrollView {
+                let clip = scrollView.contentView, start = frame.minX - clip.contentInsets.left
+                if clip.bounds.minX > start {
+                    let x = clip.bounds.minX - start <= old ? start : max(start, clip.bounds.minX + new - old)
+                    clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
+                    scrollView.reflectScrolledClipView(clip)
+                }
+            }
+        }
+        needsLayout = true
+        needsDisplay = true
+        return true
+    }
+
     /// The text changed: an unwrapped view may now be wider than its longest line needs.
     func contentWidthChanged() {
         guard isHorizontallyResizable else { return }
@@ -358,6 +398,8 @@ final class ZTextView: PlainTextView {
     private(set) var isLayingOut = false
 
     override func layout() {
+        // The line numbers may have got another width.
+        if isHorizontallyResizable { fitMargin() }
         isLayingOut = true
         defer { isLayingOut = false }
         super.layout()
@@ -504,7 +546,11 @@ final class ZTextView: PlainTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
-        if !isHorizontallyResizable, newSize.width != frame.width { beforeWrapWidthChange?() }
+        if !isHorizontallyResizable, !isFittingMargin {
+            let fits = fittingMargin == margin
+            if newSize.width != frame.width || !fits { beforeWrapWidthChange?() }
+            if !fits { fitMargin() }
+        }
         if isHorizontallyResizable {
             if usageIsStale {
                 // AppKit sizes the view by the usage bounds.
@@ -544,7 +590,16 @@ final class ZTextView: PlainTextView {
         if range.length > 0, range.length <= ZSoftPiece, let r = laidOutCaretRect(at: NSMaxRange(range)),
            abs(r.minY - start.minY) < 1 { end = r }
         widen(toShow: end.maxX)
+        let before = enclosingScrollView?.contentView.bounds.minX ?? 0
         super.scrollRangeToVisible(range)
+        // AppKit scrolls left just as far as the caret: at the start of a line the margin would stay hidden.
+        if let scrollView = enclosingScrollView {
+            let clip = scrollView.contentView, x = frame.minX - clip.contentInsets.left
+            if clip.bounds.minX < before, clip.bounds.minX > x, clip.bounds.minX - x <= margin {
+                clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
+                scrollView.reflectScrolledClipView(clip)
+            }
+        }
         scrollSideways(from: frame.minX + start.minX, to: frame.minX + end.maxX)
     }
 

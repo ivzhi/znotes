@@ -374,6 +374,7 @@ extension PluginRuntime {
     func hostSetting(_ key: String, for inst: PluginInstance) -> (kind: PluginManifest.Setting.Kind, value: JSONValue)? {
         switch key {
         case "host.editor_font_size": return ui.map { (.double, .number($0.pluginEditorFontSize())) }
+        case "host.text_margin": return ui.map { (.double, .number($0.pluginTextMargin())) }
         case "host.language": return (.string, .string(language.code))
         case "host.data_dir": return store.makeDataDirectory(inst.id).map { (.string, .string($0.path)) }
         default: return nil

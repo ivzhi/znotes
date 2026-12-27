@@ -367,6 +367,30 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(try value("light"), "\"rgb(255, 255, 255) rgb(31, 35, 40)\"")
     }
 
+    // The margins of the editor are in the page too, but not less than 20 points; the text keeps 160.
+    func testMarginsOfThePage() throws {
+        let place = "(() => { const s = document.querySelector('main > div'), c = getComputedStyle(s); "
+            + "return [parseFloat(c.paddingLeft), parseFloat(c.paddingRight), s.getBoundingClientRect().left, "
+            + "document.documentElement.clientWidth - s.getBoundingClientRect().right].join(' ') })()"
+        let text = "document.querySelector('main > div p').getBoundingClientRect()"
+        func margin(_ n: Int) -> [String: Any] {
+            ["op": "write-file", "path": path("support/settings.json"), "text": #"{"settingsVersion":1,"colors":{},"textMargin":\#(n)}"#]
+        }
+        let padding = "getComputedStyle(document.querySelector('main > div')).paddingLeft"
+        try launch([["op": "window-width", "size": 1200], open(try file("a.md", String(repeating: "word ", count: 500) + "\n\n# B\n")),
+                    command("mode-split"), until("document.body.textContent", "word"), eval(place, "default"),
+                    margin(60), until(padding, "60px"), eval(place, "60"),
+                    margin(400), until("\(text).width < 162", "true"), eval("\(text).width", "narrow"),
+                    margin(0), until(padding, "20px"), eval(place, "0"),
+                    margin(60), until(padding, "60px"), sessionWritten])
+        XCTAssertEqual(try value("default"), "\"20 20 0 0\"")
+        XCTAssertEqual(try value("60"), "\"60 60 0 0\"")
+        XCTAssertEqual(try value("0"), "\"20 20 0 0\"")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(Double(value("narrow"))), 159.9)
+        // After a restart the page has them from the start.
+        try launch([until(padding, "60px")])
+    }
+
     // FR-S2, 13, 25: the preview can be selected and copied but not edited; the keyboard goes there and back.
     func testSelectionCopyAndFocus() throws {
         // Not the clipboard: it belongs to the whole machine.

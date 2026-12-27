@@ -57,6 +57,10 @@ extension AppController {
             lastFontSize = size
             plugins?.runtime.hostSettingChanged("host.editor_font_size")
         }
+        if settings.textMargin != lastTextMargin {
+            lastTextMargin = settings.textMargin
+            plugins?.runtime.hostSettingChanged("host.text_margin")
+        }
     }
 
     /// Changes settings: only these keys in settings.json, and at once in every window. False: nothing has changed and the
