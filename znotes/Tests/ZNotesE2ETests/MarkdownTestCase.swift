@@ -89,7 +89,8 @@ class MarkdownTestCase: XCTestCase {
         while !FileManager.default.fileExists(atPath: path(name)), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
     }
 
-    func launch(_ steps: [[String: Any]], env extra: [String: String] = [:], killWhen: String? = nil,
+    /// `during` gets the number of the process again and again while the app runs, and once right before it is killed.
+    func launch(_ steps: [[String: Any]], env extra: [String: String] = [:], killWhen: String? = nil, during: ((pid_t) -> Void)? = nil,
                         file: StaticString = #filePath, line: UInt = #line) throws {
         let script = root.appendingPathComponent("script-\(UUID().uuidString).json")
         try JSONSerialization.data(withJSONObject: steps + [["op": "quit"]]).write(to: script)
@@ -108,12 +109,16 @@ class MarkdownTestCase: XCTestCase {
         try p.run()
         if let killWhen {
             wait(for: killWhen)
+            during?(p.processIdentifier)
             kill(p.processIdentifier, SIGKILL)
             p.waitUntilExit()
             return
         }
         let deadline = Date().addingTimeInterval(90)
-        while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        while p.isRunning, Date() < deadline {
+            during?(p.processIdentifier)
+            Thread.sleep(forTimeInterval: 0.05)
+        }
         if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit", file: file, line: line) }
         let why = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").filter { $0.contains("znotes") }.suffix(4).joined(separator: "\n") ?? ""
         XCTAssertEqual(p.terminationReason, .exit, why, file: file, line: line)
@@ -156,6 +161,43 @@ class MarkdownTestCase: XCTestCase {
          "permissions": ["editor.read", "editor.write", "ui"], "activation": "global"}
         """)
         return folder
+    }
+}
+
+/// What macOS tells about a running process.
+enum ProcessInspector {
+    /// Processes started by this one that have this name.
+    static func children(of pid: pid_t, named name: String) -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: 1000)
+        let count = proc_listchildpids(pid, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        return pids.prefix(max(0, Int(count))).filter { self.name(of: $0) == name }
+    }
+
+    static func name(of pid: pid_t) -> String {
+        var name = [CChar](repeating: 0, count: 256)
+        return proc_name(pid, &name, UInt32(name.count)) > 0 ? String(cString: name) : ""
+    }
+
+    /// Names of its threads.
+    static func threads(of pid: pid_t) -> [String] {
+        var ids = [UInt64](repeating: 0, count: 1000)
+        let size = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, &ids, Int32(ids.count * MemoryLayout<UInt64>.size))
+        return ids.prefix(max(0, Int(size)) / MemoryLayout<UInt64>.size).compactMap { id in
+            var info = proc_threadinfo()
+            guard proc_pidinfo(pid, PROC_PIDTHREADINFO, id, &info, Int32(MemoryLayout<proc_threadinfo>.size)) > 0 else { return nil }
+            return withUnsafeBytes(of: info.pth_name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+    }
+
+    /// Seconds of the processor it has used, without its children.
+    static func work(of pid: pid_t) -> Double {
+        var usage = rusage_info_v0()
+        let known = withUnsafeMutablePointer(to: &usage) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V0, $0) == 0 }
+        }
+        var base = mach_timebase_info()
+        guard known, mach_timebase_info(&base) == KERN_SUCCESS else { return 0 }
+        return Double(usage.ri_user_time + usage.ri_system_time) * Double(base.numer) / Double(base.denom) / 1e9
     }
 }
 

@@ -129,6 +129,12 @@ fn state(app: &App, key: u64) -> String {
                 out.push(':');
                 quote(&what, &mut out);
             }
+            out.push_str("},\"pixels\":{");
+            for (i, (url, (width, height))) in l.pixels().into_iter().enumerate() {
+                out.push_str(if i > 0 { "," } else { "" });
+                quote(url, &mut out);
+                let _ = write!(out, ":[{width},{height}]");
+            }
             out.push('}');
         }
         let first = t.doc.visible_range().and_then(|v| t.doc.text_range(v)).unwrap_or_default();

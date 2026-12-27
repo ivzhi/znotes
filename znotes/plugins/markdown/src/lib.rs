@@ -15,6 +15,7 @@ mod links;
 mod modes;
 mod nesting;
 mod parse;
+mod raster;
 mod read;
 mod strings;
 mod sync;
