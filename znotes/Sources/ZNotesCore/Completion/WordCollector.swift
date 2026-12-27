@@ -63,7 +63,7 @@ public struct WordCollector: Sendable {
         // A word cut by an end of the part read is not one of the text.
         let cutBefore = low > 0 && isWordCharacter(text.character(at: low - 1))
         let cutAfter = high < text.length && isWordCharacter(text.character(at: high))
-        let first = typed.utf16.first
+        let typedUnits = Array(typed.utf16)
         units.withUnsafeBufferPointer { units in
             // The same word comes thousands of times in a long text: a string is made of it once, not every time.
             var places: [Spelling: Place] = [:]
@@ -81,10 +81,7 @@ public struct WordCollector: Sendable {
                       !(units[i] >= 0x30 && units[i] <= 0x39),
                       at >= caret || at + length <= prefix.location else { continue }
                 // Most words fail here.
-                if let first, first < 128, units[i] < 128 {
-                    let c = units[i]
-                    if (c >= 0x41 && c <= 0x5A ? c | 0x20 : c) != first { continue }
-                }
+                if !Self.mayBegin(units, at: i, length: length, with: typedUnits) { continue }
                 let spelling = Spelling(units: UnsafeBufferPointer(rebasing: units[i..<k]))
                 let distance = abs(at - prefix.location)
                 if let known = places[spelling], known.distance <= distance { continue }
@@ -111,6 +108,17 @@ public struct WordCollector: Sendable {
             }
         }
         return words.map { Candidate(word: $0, isKeyword: false) } + keywords.map { Candidate(word: $0, isKeyword: true) }
+    }
+
+    /// False when the word at `start` cannot begin with `typed` (lowercased), seen from the units alone. Only ASCII
+    /// is compared: from the first other letter on, the string made of the word decides.
+    private static func mayBegin(_ units: UnsafeBufferPointer<unichar>, at start: Int, length: Int, with typed: [unichar]) -> Bool {
+        for j in 0..<min(length, typed.count) {
+            let c = units[start + j]
+            if c >= 128 || typed[j] >= 128 { return true }
+            if (c >= 0x41 && c <= 0x5A ? c | 0x20 : c) != typed[j] { return false }
+        }
+        return true
     }
 
     /// A word as it stands in the text read, not copied.

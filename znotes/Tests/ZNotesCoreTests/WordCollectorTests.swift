@@ -42,6 +42,12 @@ final class WordCollectorTests: XCTestCase {
         XCTAssertEqual(offered("данные_1 ДАН|", language: nil), ["данные_1"])
     }
 
+    func testLettersOutsideASCIIAfterTheBeginningOfAWord() {
+        XCTAssertEqual(offered("naive NAÏVE Naïf nb naï|", language: nil), ["Naïf", "NAÏVE"])
+        // The Kelvin sign is a k in lower case.
+        XCTAssertEqual(offered("o\u{212A}ay ok|", language: nil), ["o\u{212A}ay"])
+    }
+
     func testDollarIsAPartOfANameInJavaScript() {
         XCTAssertEqual(offered("const $element = 1\n$el|", language: "javascript"), ["$element"])
         XCTAssertEqual(offered("cost$element el|", language: nil), ["element"])
