@@ -20,8 +20,8 @@ public final class SettingsStore {
     public var onDelayedWriteError: (Error) -> Void = { _ in }
 
     private let url: URL
-    /// Changes that follow a write sooner than this are written together.
-    private let interval: TimeInterval
+    /// Changes that follow a write sooner than this are written together. Tests of what waits make it longer than any machine needs.
+    var interval: TimeInterval
     /// The settings without the edits that wait.
     private var saved = AppSettings()
     /// Edits in effect that are not in the file yet.
