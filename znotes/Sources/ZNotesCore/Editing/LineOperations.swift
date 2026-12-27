@@ -111,7 +111,10 @@ public struct LineOperations {
         guard span.upperBound + 1 < lines.lineCount else { return nil }
         let below = span.upperBound + 1
         let swapped = swap(span, below...below)
-        return (swapped.edit, NSRange(location: sel.location + swapped.moved, length: sel.length))
+        // At the end of a text that has no break there, the selected break does not come along with its line.
+        let end = text.length - swapped.edit.range.length + (swapped.edit.replacement as NSString).length
+        let location = min(sel.location + swapped.moved, end)
+        return (swapped.edit, NSRange(location: location, length: min(sel.length, end - location)))
     }
 
     /// The lines of `span` changed by `change`, each with its own break; the last one without it.

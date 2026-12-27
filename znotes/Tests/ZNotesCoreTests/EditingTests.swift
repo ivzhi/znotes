@@ -64,6 +64,21 @@ final class LineOperationsTests: XCTestCase {
         XCTAssertEqual(moved?.1, NSRange(location: 2, length: 3))
     }
 
+    /// The selected break stays behind when its line comes to the end of a text that has none (IVZH-253).
+    func testMovingSelectedLinesDownToTheEnd() {
+        for (text, sel, result, selection) in [
+            ("a\nb\nc", NSRange(location: 2, length: 2), "a\nc\nb", NSRange(location: 4, length: 1)),
+            ("a\r\nb\r\nc", NSRange(location: 3, length: 3), "a\r\nc\r\nb", NSRange(location: 6, length: 1)),
+            ("a\nb\nc", NSRange(location: 0, length: 4), "c\na\nb", NSRange(location: 2, length: 3)),
+            // A break at the end of the text stays selected.
+            ("a\nb\nc\n", NSRange(location: 2, length: 2), "a\nc\nb\n", NSRange(location: 4, length: 2)),
+        ] {
+            let moved = run(text, sel) { $0.moveDown(sel) }
+            XCTAssertEqual(moved?.0, result, text.debugDescription)
+            XCTAssertEqual(moved?.1, selection, text.debugDescription)
+        }
+    }
+
     func testIndentAndOutdent() {
         let sel = NSRange(location: 0, length: 5)
         XCTAssertEqual(run("a\n\nb\nc", sel) { $0.indent(sel, unit: "\t") }?.0, "\ta\n\n\tb\nc")

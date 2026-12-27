@@ -456,6 +456,7 @@ final class ListTypingTests: XCTestCase {
         XCTAssertEqual(perform(.moveUp, "1. a\n2. b|\n3. c"), "1. b|\n2. a\n3. c")
         XCTAssertEqual(perform(.moveDown, "1. |a\n2. b|\n3. c"), "1. c\n2. |a\n3. b|")
         XCTAssertEqual(perform(.moveUp, "1. a\n\n5. |b\n6. c"), "1. a\n2. |b\n\n5. c")
+        XCTAssertEqual(perform(.moveDown, "1. a\n|2. b\n|3. c"), "1. a\n2. c\n|3. b|")
         XCTAssertEqual(perform(.moveDown, "1. a|\n\n5. b\n6. c"), "\n5. a|\n6. b\n7. c")
         XCTAssertNil(perform(.moveUp, "1. a|\n2. b"))
         XCTAssertNil(perform(.moveDown, "1. a\n2. b|"))
@@ -898,7 +899,6 @@ final class ListTypingTests: XCTestCase {
             let name: String
             var sorted = false, removed: Int?, touched = line...line
             /// The selected lines were taken with the break of the last one.
-            var endsWithBreak = false
             switch Int.random(in: 0..<12, using: &random) {
             case 8, 9:
                 // Several lines at once.
@@ -928,7 +928,6 @@ final class ListTypingTests: XCTestCase {
                     let last = Int.random(in: line..<lines.lineCount, using: &random)
                     moved = NSRange(location: start, length: lines.contentEnd(ofLine: last) - start)
                     touched = operations.lineSpan(moved)
-                    endsWithBreak = touched.upperBound < last
                 }
                 let isUp = kind == 7 || Bool.random(using: &random)
                 name = isUp ? "move up" : "move down"
@@ -945,10 +944,7 @@ final class ListTypingTests: XCTestCase {
             if let removed { before.remove(at: removed) }
             if sorted { before.sort(); after.sort() }
             if before.joined() != after.joined() { return "the texts changed\n" + log.joined(separator: "\n") }
-            // A known fault of the plain "move down" (IVZH-253): when such lines come to the end of a text that has no
-            // break there, the selection keeps the length of the break and reaches past the end.
-            let isKnown = name == "move down" && endsWithBreak && touched.upperBound + 1 == lines.lineCount - 1
-            if !isKnown, NSMaxRange(typing.selection) > next.length { return "the selection is outside\n" + log.joined(separator: "\n") }
+            if NSMaxRange(typing.selection) > next.length { return "the selection is outside\n" + log.joined(separator: "\n") }
             if let gap = gap(next) { return gap + "\n" + log.joined(separator: "\n") }
             if !name.contains("dent to"), let failure = changedLevel(text, next, line: line, last: touched.upperBound, name) {
                 return failure + "\n" + log.joined(separator: "\n")
