@@ -63,6 +63,25 @@ final class PluginStoreTests: PluginTestCase {
         }
     }
 
+    // MARK: Built-in plugins
+
+    /// The session is saved on the main thread, which must not wait for the disk.
+    func testBuiltinPluginsAreReadOnlyOnce() throws {
+        let dir = root.appendingPathComponent("builtin")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: folder(manifest: manifest()), to: dir.appendingPathComponent("x"))
+        makeRuntime()
+        let id = try XCTUnwrap(store.records.first).id
+        let tab = UUID()
+        runtime.restoreTabState(tab, [id: TabPluginState(attached: true), "dev.znotes.gone": TabPluginState(attached: true)])
+        try FileManager.default.removeItem(at: dir)
+        XCTAssertEqual(runtime.tabStateForSession(tab).map { Array($0.keys) }, [id])
+        store.setEnabled(id, false)
+        XCTAssertEqual(store.records.map(\.enabled), [false], "what the user chooses is seen at once")
+        makeRuntime()
+        XCTAssertTrue(store.records.isEmpty, "the next launch reads them again")
+    }
+
     // MARK: Why a plugin was disabled (AC-23)
 
     private func installed() throws -> String {
@@ -129,6 +148,7 @@ final class PluginStoreTests: PluginTestCase {
         let builtin = root.appendingPathComponent("builtin/x")
         try FileManager.default.createDirectory(at: builtin, withIntermediateDirectories: true)
         try manifest().write(to: builtin.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        makeRuntime()
         XCTAssertThrowsError(try store.inspect(try folder(manifest: manifest()))) {
             XCTAssertEqual($0 as? PluginError, .builtinConflict("dev.znotes.x"))
             XCTAssertTrue(($0 as! PluginError).message.text(in: .russian).contains("Встроенный плагин"))

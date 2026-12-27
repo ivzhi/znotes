@@ -119,7 +119,7 @@ final class PluginHost: PluginHostUI {
 
     init(app: AppController) {
         self.app = app
-        let store = PluginStore()
+        let store = InterfaceLanguage.store ?? PluginStore()
         store.removeUnusedDirectories()
         runtime = PluginRuntime(store: store)
         runtime.language = L10n.language
