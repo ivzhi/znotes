@@ -215,6 +215,7 @@ final class SettingsFileTests: XCTestCase {
     /// A sheet would vanish with the app: the user has to see that the last change is lost.
     func testFailedWriteAtQuitWaitsForTheUser() throws {
         try XCTSkipIf(getuid() == 0)
+        app.settingsStore.interval = 60 // on a busy machine every change takes longer than the usual one and is written at once
         for size in 14...20 { app.setSetting("fontSize", .number(Double(size))) }
         chmod(url.path, 0o444)
         chmod(support.path, 0o555)
@@ -227,6 +228,7 @@ final class SettingsFileTests: XCTestCase {
 
     func testClosingTheWindowWritesWhatWaits() throws {
         app.showSettings(nil)
+        app.settingsStore.interval = 60
         for size in 14...20 { app.setSetting("fontSize", .number(Double(size))) }
         XCTAssertNotEqual(AppSettings.load().fontSize, 20, "still waits")
         window.window?.performClose(nil)
