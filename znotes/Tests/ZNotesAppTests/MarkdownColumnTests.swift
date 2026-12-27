@@ -1,0 +1,201 @@
+import AppKit
+import XCTest
+@testable import ZNotesApp
+@testable import ZNotesCore
+@testable import ZNotesPlugins
+
+/// The column of text with the Markdown plugin in the WYSIWYG mode: which blocks are wide and what every mode asks for.
+final class MarkdownColumnTests: MarkdownEditorTestCase {
+    private var limited: AppSettings {
+        var s = AppSettings()
+        s.limitMarkdownWidth = true
+        return s
+    }
+
+    private static let cell = "a cell with quite a lot of text in it, which would not fit"
+    private static let table = "|" + String(repeating: " \(cell) |", count: 3) + "\n|---|---|---|\n|" + String(repeating: " \(cell) |", count: 3)
+    private static let text = """
+        # Heading
+
+        \(String(repeating: "An ordinary paragraph of the text. ", count: 12))
+
+        \(table)
+
+        > A quote. \(String(repeating: "Some more words. ", count: 12))
+        >
+        > ![in a quote](wide.png)
+
+        ```
+        \(String(repeating: "c", count: 150))
+        short
+        ```
+
+        - an item
+
+          ```
+          \(String(repeating: "i", count: 150))
+          ```
+
+        ![image](wide.png)
+
+        |a|b|
+        |-|-|
+        |c|d|
+
+        The end.
+        """
+
+    private func open(_ s: AppSettings, width: CGFloat, height: CGFloat = 1300) throws {
+        let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                     isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for x in 0..<1200 { for y in 0..<200 { image.setColor(.systemTeal, atX: x, y: y) } }
+        try image.representation(using: .png, properties: [:])!.write(to: support.appendingPathComponent("wide.png"))
+        try open(Self.text, caret: Self.text.utf16.count, size: NSSize(width: width, height: height))
+        editor.apply(settings: s)
+        app.setSetting("limitMarkdownWidth", .bool(s.limitMarkdownWidth))
+        settle()
+        guard height > 1_000 else { return } // the images are not on the screen
+        let deadline = Date().addingTimeInterval(8)
+        while images().count < 2 || images().contains(where: { $0.width < 300 }), Date() < deadline { settle() }
+    }
+
+    private func widgets(_ kind: Decoration.WidgetKind) -> [NSRect] {
+        tv.drawnRows.flatMap { row in
+            (row.look?.widgets ?? []).filter { $0.kind == kind && NSLocationInRange(row.paragraph.location + $0.at, row.range) }
+                .compactMap { editor.decorations.rect(of: $0, inParagraphAt: row.paragraph.location) }
+        }
+    }
+    private func images() -> [NSRect] { widgets(.custom) }
+    private func x(_ part: String, _ n: Int = 0) -> CGFloat { tv.caretRect(at: range(part, n).location)!.minX }
+
+    func testWideBlocks() throws {
+        try open(limited, width: 2560)
+        let column = try XCTUnwrap(tv.column), middle = tv.visibleWidth / 2
+        XCTAssertEqual(x("Heading"), column.x, accuracy: 0.5)
+        XCTAssertEqual(x("An ordinary"), column.x, accuracy: 0.5)
+        XCTAssertEqual(x("The end"), column.x, accuracy: 0.5)
+        let tables = widgets(.table)
+        XCTAssertEqual(tables.count, 2)
+        XCTAssertGreaterThan(tables[0].width, column.width)
+        XCTAssertEqual(tables[0].midX, middle, accuracy: 1.5)
+        XCTAssertEqual(tables[1].minX, column.x, accuracy: 0.5)
+        // One whole line of code; the code in the list wraps in the column.
+        XCTAssertEqual(rows(ofLine: editor.lineIndex.line(at: range("ccc").location)).count, 1)
+        XCTAssertLessThan(x("ccc"), column.x)
+        XCTAssertEqual(x("short"), x("ccc"))
+        XCTAssertGreaterThan(rows(ofLine: editor.lineIndex.line(at: range("iii").location)).count, 1)
+        let images = images()
+        XCTAssertEqual(images.map(\.width), [column.width - ParagraphLook.barStep, 1200], "that in the quote stays in the column")
+        XCTAssertEqual(images[1].midX, middle, accuracy: 1.5)
+        XCTAssertEqual(images[0].height, (200 * column.width / 1200).rounded(.down), accuracy: 3)
+    }
+
+    /// The host puts everything back when the plugin goes, and every mode but this one shows the text on the whole width.
+    func testModesAndThePlugin() throws {
+        try open(limited, width: 1440, height: 600)
+        XCTAssertNotNil(tv.column)
+        run("mode-source")
+        XCTAssertNil(tv.column)
+        XCTAssertEqual(x("# Heading"), 9, accuracy: 0.1)
+        run("mode-split")
+        XCTAssertNil(tv.column)
+        run("mode-wysiwyg")
+        XCTAssertNotNil(tv.column)
+        runtime.disable(id)
+        settle()
+        XCTAssertNil(tv.column)
+        XCTAssertTrue(editor.scrollView.rulersVisible)
+        XCTAssertEqual(x("# Heading"), 9, accuracy: 0.1)
+    }
+
+    /// Without the limit nothing knows about the column.
+    func testWithoutTheLimit() throws {
+        try open(AppSettings(), width: 1440, height: 600)
+        XCTAssertNil(tv.column)
+        XCTAssertTrue(doc.hasTextColumn)
+        XCTAssertEqual(x("Heading"), 9, accuracy: 0.1)
+    }
+
+    func testEditingAWideTable() throws {
+        try open(limited, width: 2560, height: 700)
+        let cell = range("a cell", 4)
+        select(cell.location)
+        XCTAssertNotNil(tv.tableCell)
+        let top = tv.visibleRows().first!.range.location, y = editor.scrollView.contentView.bounds.minY
+        for _ in 0..<5 {
+            type("wider ")
+            XCTAssertEqual(tv.visibleRows().first!.range.location, top)
+            XCTAssertEqual(editor.scrollView.contentView.bounds.minY, y, accuracy: 1)
+            XCTAssertEqual(widgets(.table)[0].midX, tv.visibleWidth / 2, accuracy: 1.5)
+        }
+    }
+
+    /// In the middle of a long text: the row at the top is the same after every change, and none of them is an edit.
+    func testTheTopRowStays() throws {
+        let code = String(repeating: "c", count: 150)
+        let text = (0..<120).map { n in
+            "Paragraph \(n). " + String(repeating: "Some *more* words. ", count: n * 7 % 30) + (n % 5 == 0 ? "\n\n```\n\(code)\nshort \(n)\n```" : "")
+        }.joined(separator: "\n\n")
+        try open(text, size: NSSize(width: 1440, height: 500))
+        app.setSetting("limitMarkdownWidth", .bool(true))
+        let apply = { [self] (change: (AppController) -> Void) in
+            change(app)
+            editor.apply(settings: app.settings)
+            settle()
+        }
+        apply { _ in }
+        XCTAssertNotNil(tv.column)
+        doc.undoManager.removeAllActions()
+        editor.scroll(toY: tv.caretRect(at: range("Paragraph 60.").location)!.minY + 3)
+        settle()
+        let offset = tv.visibleRows().first!.range.location
+        func check(_ what: String) {
+            let top = tv.visibleRows().first!.range
+            XCTAssertTrue(NSLocationInRange(offset, top), "\(what): \(top), not \(offset)")
+        }
+        for (key, value) in [("limitMarkdownWidth", JSONValue.bool(false)), ("limitMarkdownWidth", .bool(true)), ("markdownWidthUnit", .string("percent")),
+                             ("markdownWidthPercent", .number(35)), ("fontSize", .number(16)), ("showInvisibles", .bool(true))] {
+            apply { $0.setSetting(key, value) }
+            check(key)
+        }
+        for mode in ["mode-source", "mode-wysiwyg"] {
+            run(mode)
+            try until { $0["formatted"] as? Bool == (mode == "mode-wysiwyg") || mode == "mode-source" }
+            settle()
+            check(mode)
+        }
+        // Into a block of code and out of it: its fences come and go, and the row with the cursor stays, as without the limit.
+        for on in [true, false] {
+            apply { $0.setSetting("limitMarkdownWidth", .bool(on)) }
+            for part in ["short 60", "Paragraph 61.", "short 60"] {
+                let at = range(part).location, y = { [self] in tv.caretRect(at: at)!.minY - tv.visibleRect.minY }, before = y()
+                select(at)
+                XCTAssertEqual(y(), before, accuracy: 1, "\(part), \(on)")
+            }
+        }
+        XCTAssertFalse(doc.undoManager.canUndo)
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertEqual(tv.string, text)
+    }
+
+    /// Blocks far from the screen get their new place too.
+    func testBlocksOffTheScreenFollowTheWidth() throws {
+        let code = String(repeating: "c", count: 150)
+        let text = "```\n\(code)\n```\n\n" + String(repeating: "word\n\n", count: 300) + "The end"
+        try open(text, size: NSSize(width: 2560, height: 500))
+        app.setSetting("limitMarkdownWidth", .bool(true))
+        editor.apply(settings: app.settings)
+        settle()
+        let wide = x("ccc")
+        editor.scroll(toY: tv.frame.height)
+        settle()
+        window.setContentSize(NSSize(width: 1000, height: 500))
+        settle()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        editor.scroll(toY: 0)
+        settle()
+        XCTAssertNotEqual(x("ccc"), wide)
+        XCTAssertEqual(x("ccc"), try XCTUnwrap(tv.column).left, accuracy: 0.5)
+        XCTAssertEqual(rows(ofLine: 1).count, 2)
+    }
+}
