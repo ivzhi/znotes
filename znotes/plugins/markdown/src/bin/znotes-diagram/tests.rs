@@ -202,6 +202,8 @@ fn nothing_is_allowed_inside() {
         return;
     }
     let home = std::env::var("HOME").unwrap();
+    let own = std::env::current_exe().unwrap().into_os_string().into_string().unwrap();
+    assert!([&home, &own].iter().all(|p| std::fs::File::open(p).is_ok()));
     let before = SERVICES.iter().filter(|s| service(s)).count();
     assert!(before >= 5, "the names are right: {before}");
     jail::enter(jail::PROFILE).unwrap();
@@ -210,7 +212,8 @@ fn nothing_is_allowed_inside() {
         let code = error.map(|e| e.raw_os_error());
         assert_eq!(code, Some(Some(1)), "{what}");
     };
-    for path in ["/etc/hosts", "/etc/passwd", "/usr/lib/dyld", &home, &format!("{home}/.zshrc")] {
+    // All of them exist: about others macOS may say so before it asks the sandbox.
+    for path in ["/etc/hosts", "/etc/passwd", "/usr/lib/dyld", &home, &own] {
         refused(path, std::fs::File::open(path).err());
     }
     refused("a list of files", std::fs::read_dir(&home).err());
