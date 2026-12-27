@@ -1,4 +1,5 @@
 """Tests of scripts/early_intel.py and of the workflows that use it."""
+import http.client
 import os
 import pathlib
 import re
@@ -32,7 +33,7 @@ class FakeGitHub:
     def __init__(self):
         self.runs, self.jobs, self.pulls, self.files = {}, {}, [], {}
         self.posts = []
-        self.fail = []  # (path, method, HTTP status), each answers once
+        self.fail = []  # (path, method, HTTP status or an exception), each answers once
         self.on_cancel = lambda run: run.update(status="completed", conclusion="cancelled")
 
     def add(self, number, jobs, **changes):
@@ -53,6 +54,8 @@ class FakeGitHub:
         for failure in self.fail:
             if failure[:2] == (path, method):
                 self.fail.remove(failure)
+                if isinstance(failure[2], Exception):
+                    raise failure[2]
                 raise urllib.error.HTTPError(path, failure[2], "error", None, None)
         if method == "POST":
             self.posts.append(path)
@@ -126,6 +129,9 @@ class WatchTests(unittest.TestCase):
     def test_main(self):
         self.github.runs[5].update(event="push", head_branch="main")
         self.assertEqual(self.tick(), [])
+        self.assertFalse(early_intel.watched(self.github.runs[5]))
+        self.github.runs[5]["event"] = "pull_request"
+        self.assertTrue(early_intel.watched(self.github.runs[5]))
 
     def test_other_workflow(self):
         self.github.runs[5]["path"] = ".github/workflows/znotes-quick.yml"
@@ -184,9 +190,26 @@ class WatchTests(unittest.TestCase):
         with mock.patch.object(early_intel, "jobs_of", lambda api, run: answers.pop(0) if answers else jobs(api, run)):
             self.assertEqual(self.tick(), [])
 
+    def end(self, conclusion, *jobs):
+        def cancel(run):
+            run.update(status="completed", conclusion=conclusion)
+            self.github.jobs[5] = list(jobs)
+        self.github.on_cancel = cancel
+
     def test_run_that_ended_before_the_cancel(self):
-        self.github.on_cancel = lambda run: run.update(status="completed", conclusion="failure")
-        self.assertEqual(self.tick(), self.moves(5)[:1])
+        refused = job("build-and-test", "completed", conclusion="cancelled")
+        for conclusion, jobs in (("failure", [job("build-and-test", "completed", runner=1, conclusion="failure")]),
+                                 ("failure", [refused, job("build-and-test-intel", "completed", runner=1, conclusion="failure")]),
+                                 ("success", [refused])):
+            with self.subTest(conclusion=conclusion, jobs=len(jobs)):
+                self.setUp()
+                self.end(conclusion, *jobs)
+                self.assertEqual(self.tick(), self.moves(5)[:1])
+
+    def test_refusal_of_github_just_before_the_cancel(self):
+        self.end("failure", job("build-and-test", "completed", conclusion="cancelled"),
+                 job("build-and-test-intel", "completed", conclusion="cancelled"))
+        self.assertEqual(self.tick(), self.moves(5))
 
     def test_newer_commit_during_the_move(self):
         def cancel(run):
@@ -197,10 +220,11 @@ class WatchTests(unittest.TestCase):
 
     def test_errors_during_the_move_do_not_lose_the_check(self):
         for path, method in (("/actions/runs/5/cancel", "POST"), ("/actions/runs/5", "GET"), ("/actions/runs/5/rerun", "POST")):
-            with self.subTest(path=path):
-                self.setUp()
-                self.github.fail = [(path, method, 503)] * 2
-                self.assertEqual(self.tick(), self.moves(5))
+            for error in (503, http.client.IncompleteRead(b""), ValueError("broken JSON")):
+                with self.subTest(path=path, error=error):
+                    self.setUp()
+                    self.github.fail = [(path, method, error)] * 2
+                    self.assertEqual(self.tick(), self.moves(5))
 
     def test_somebody_else_started_it_again(self):
         self.github.on_cancel = lambda run: run.update(run_attempt=2)

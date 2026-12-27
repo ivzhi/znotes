@@ -11,6 +11,7 @@ Left to wait for macos-15: main, a run started again by hand, pull requests that
 from __future__ import annotations
 
 import datetime
+import http.client
 import os
 import sys
 import time
@@ -32,6 +33,8 @@ ARM_ONLY_NAMES = ("Makefile", "Package.swift", "Package.resolved", "Cargo.toml",
 TICK = 180  # seconds; GITHUB_TOKEN has 1000 requests an hour for the whole repository
 IDLE_TICKS = 3  # a run that ended without a runner is started again a minute later (rerun-unacquired.yml)
 WATCH = 5.5 * 60 * 60  # seconds, the limit of a job is 6 hours. The next job already waits in the concurrency group.
+# An answer other than 200 or no network, an answer cut short, broken JSON.
+ERRORS = (OSError, http.client.HTTPException, ValueError)
 SETTLE_PAUSE = 3  # seconds
 SETTLE_POLLS = 200
 
@@ -139,13 +142,15 @@ def move(api, run, sleep):
             if state["run_attempt"] > run["run_attempt"]:
                 return "moved to Intel"
             if state["status"] == "completed":
-                if state["conclusion"] != "cancelled":
+                # GitHub may refuse the runner just before the cancel: that ends as a failure, and nothing was checked.
+                checked = any(job["name"] in (ARM, INTEL) and has_runner(job) for job in jobs_of(api, run))
+                if state["conclusion"] != "cancelled" and (checked or state["conclusion"] == "success"):
                     return f"left alone: it ended as {state['conclusion']}"
                 if newer_run(api, run):  # they share a concurrency group: the older one would cancel the newer
                     return "not started again: there is a newer run"
                 api(path + "/rerun", method="POST")
                 return "moved to Intel"
-        except OSError as caught:  # an answer of GitHub other than 200, no network
+        except ERRORS as caught:
             error = caught
         sleep(SETTLE_PAUSE)
     raise SystemExit(f"run {run['id']} may be cancelled and not started again, look at it by hand: gh run rerun {run['id']} ({error})")
@@ -208,7 +213,7 @@ def watch(api, sleep=time.sleep, clock=time.time, dry_run=False):
         try:
             waits, report = tick(api, clock(), files, sleep, dry_run)
             errors = 0
-        except OSError as error:
+        except ERRORS as error:
             errors += 1
             if errors == 5:
                 raise
