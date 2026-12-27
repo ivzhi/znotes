@@ -1003,7 +1003,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
     func testDisableDuringAnUpdate() throws {
         let big = String(repeating: "- item of a list\n", count: 225_000) // 3.8M
         try launch([open(try file("big.md", big)), command("mode-split"), pause(500), command("test-press", "refresh"),
-                    state("\"busy\":true"), pause(900), md("busy"), ["op": "disablePlugin", "name": id]] + nobodyOwesAnswers + [ui("s")])
+                    state("\"busy\":true"), workerRuns, pause(900), md("busy"), ["op": "disablePlugin", "name": id]] + nobodyOwesAnswers + [ui("s")])
         XCTAssertEqual(try json("busy.md")["busy"] as? Bool, true, "disabled in the middle of the update")
         try checkGone(text: big)
     }
@@ -1016,7 +1016,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
     func testPanicInACommandDuringAnUpdate() throws {
         let big = String(repeating: "- item of a list\n", count: 225_000)
         try launch([open(try file("big.md", big)), command("mode-split"), pause(500), command("test-press", "refresh"),
-                    state("\"busy\":true"), pause(900), command("test-panic")] + nobodyOwesAnswers + [ui("s")])
+                    state("\"busy\":true"), workerRuns, pause(900), command("test-panic")] + nobodyOwesAnswers + [ui("s")])
         try checkGone(text: big)
         XCTAssertFalse(try XCTUnwrap(json("s.ui")["notifications"] as? [String]).isEmpty)
     }

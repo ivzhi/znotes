@@ -31,9 +31,13 @@ class MarkdownTestCase: XCTestCase {
     }
     /// The plugin is turned off and has taken its buttons away.
     var pluginIsOff: [String: Any] { uiUntil("toolbar", hasNot: "\"id\":\"split\"") }
+    /// The worker of the plugin runs. A test that is sure of it checks here the name that `nobodyOwesAnswers` looks for:
+    /// after a renaming of the thread that wait would end at once.
+    var workerRuns: [String: Any] { ["op": "thread-wait", "name": worker, "text": "runs"] }
+    private var worker: String { "znotes-markdown" } // plugins/markdown/src/worker.rs
     /// Nothing can come from the plugin that was turned off: its worker is over. The pause is for the page, whose last
     /// answers have no event of their own.
-    var nobodyOwesAnswers: [[String: Any]] { [["op": "thread-wait", "name": "znotes-markdown"], pause(1000)] }
+    var nobodyOwesAnswers: [[String: Any]] { [["op": "thread-wait", "name": worker], pause(1000)] }
     /// The window of a link, an image or a table: `want` is a part of `test-form-state`.
     func formUntil(_ want: String) -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-form-state", "path": path("until-\(UUID().uuidString)"), "pattern": want]

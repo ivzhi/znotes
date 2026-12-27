@@ -40,9 +40,10 @@ import ZNotesPlugins
 /// Waiting for an event, `timeout` seconds at most (10): `session-wait` (all changes so far are in the session on the disk),
 ///   `place-wait` (a restored tab has its text, and its scroll position is not corrected any more), `notice-wait` (text: the message
 ///   about missing files has it; none: no message is on its way), `alert-wait` (name; count: that many of them, 1 without it),
-///   `text-wait` (text: the active tab has it), `disk-wait` (path: znotes has looked at the file since a step changed it),
-///   `regex-wait` (the regular expression editor shows the result for its fields), `thread-wait` (name: no thread has it any more),
-///   `ui-wait` (name: a key of `pluginState`; text: its JSON has it, `pattern`: does not have it).
+///   `text-wait` (text: the active tab has it), `disk-wait` (path: znotes has looked at the file since a step changed it; an
+///   error if no step has), `regex-wait` (the regular expression editor shows the result for its fields),
+///   `thread-wait` (name: no thread has it any more; text `runs`: a thread has it),
+///   `ui-wait` (name: a key of `pluginState`; text: its JSON has it, `pattern`: does not have it; times out without the key).
 ///   A plain `wait` is for what has no event: that nothing happens meanwhile, or that the app is killed during it.
 /// - `ZNOTES_TEST_SESSION_DELAY=<ms>`: with a script, the session is written this long after a change instead of 1 s. Not for
 ///   tests of what `kill -9` may lose.
@@ -76,7 +77,13 @@ enum TestHooks {
 
     /// Files that steps have changed and `AppController.checkDisk` has not looked at since.
     private static var uncheckedFiles: Set<String> = []
-    private static func fileChanged(_ path: String) { uncheckedFiles.insert(URL(fileURLWithPath: path).standardizedFileURL.path) }
+    /// All files that steps have changed.
+    private static var changedFiles: Set<String> = []
+    private static func fileChanged(_ path: String) {
+        let path = URL(fileURLWithPath: path).standardizedFileURL.path
+        changedFiles.insert(path)
+        uncheckedFiles.insert(path)
+    }
     static func diskChecked(_ url: URL) { uncheckedFiles.remove(url.standardizedFileURL.path) }
 
     /// `kill -9` at a point of a renaming.
@@ -463,9 +470,14 @@ enum TestHooks {
             var last = ""
             waitUntil(timeout: step.timeout ?? 10, app: app,
                       what: "\(step.name ?? "") \(step.text.map { "with \($0)" } ?? "") \(step.pattern.map { "without \($0)" } ?? ""), now: \(last.prefix(500))") {
-                let value = pluginStateObject(app, wc)[step.name ?? ""]
-                last = value.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) }
-                    .map { String(decoding: $0, as: UTF8.self) } ?? ""
+                let state = pluginStateObject(app, wc)
+                // Some keys come later, with a tab for example. One that never comes must not pass as "does not have it".
+                guard let value = state[step.name ?? ""],
+                      let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) else {
+                    last = "no such key, there are \(state.keys.sorted().joined(separator: ", "))"
+                    return false
+                }
+                last = String(decoding: data, as: UTF8.self)
                 return (step.text.map(last.contains) ?? true) && !(step.pattern.map(last.contains) ?? false)
             } done: { next(0) }
         case "mark":
@@ -741,7 +753,8 @@ enum TestHooks {
             let needle = step.text ?? ""
             // The timeout is for silence: while the output goes on, a slow machine may take as long as it needs.
             var last: String?
-            waitUntil(timeout: step.timeout ?? 10, app: app, what: "console text \(needle)", progress: {
+            // Not more often: each look reads 300 rows on the main thread, whose latency tests measure meanwhile.
+            waitUntil(timeout: step.timeout ?? 10, every: 0.05, app: app, what: "console text \(needle)", progress: {
                 let tail = wc.console?.activeTail(rows: 300)
                 defer { last = tail }
                 return tail != last
@@ -864,9 +877,12 @@ enum TestHooks {
             } done: { next(0.05) }
         case "thread-wait":
             let name = step.name ?? ""
-            waitUntil(timeout: step.timeout ?? 30, app: app, what: "the end of the thread \(name)") { !hasThread(name) } done: { next(0) }
+            let runs = step.text == "runs"
+            if let text = step.text, !runs { fail(app, "thread-wait: unknown text \(text), there is only runs") }
+            waitUntil(timeout: step.timeout ?? 30, app: app, what: "the \(runs ? "start" : "end") of the thread \(name)") { hasThread(name) == runs } done: { next(0) }
         case "disk-wait":
             let path = URL(fileURLWithPath: step.path ?? "").standardizedFileURL.path
+            guard changedFiles.contains(path) else { fail(app, "disk-wait: no step has changed \(path)") }
             waitUntil(timeout: step.timeout ?? 10, app: app, what: "a look at \(path)") { !uncheckedFiles.contains(path) } done: { next(0.05) }
         case "answer":
             let button = ["first", "second", "third"].firstIndex(of: step.name ?? "") ?? -1
@@ -960,9 +976,10 @@ enum TestHooks {
         timer.resume()
     }
 
-    private static func hasThread(_ name: String) -> Bool {
+    /// Nil: the threads cannot be listed.
+    private static func hasThread(_ name: String) -> Bool? {
         var threads: thread_act_array_t?, count = mach_msg_type_number_t(0)
-        guard task_threads(mach_task_self_, &threads, &count) == KERN_SUCCESS, let threads else { return false }
+        guard task_threads(mach_task_self_, &threads, &count) == KERN_SUCCESS, let threads else { return nil }
         defer {
             for i in 0..<Int(count) { mach_port_deallocate(mach_task_self_, threads[i]) }
             vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: threads)), vm_size_t(Int(count) * MemoryLayout<thread_act_t>.stride))
@@ -1210,21 +1227,24 @@ enum TestHooks {
         return path(a) == path(b)
     }
 
-    /// Polls a condition every 50 ms. On timeout writes the dump (next to the script) and exits with code 3.
+    /// Writes the dump (next to the script) and exits with code 3.
+    private static func fail(_ app: AppController, _ why: String) -> Never {
+        NSLog("znotes test: \(why)")
+        if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
+        exit(3)
+    }
+
+    /// Polls a condition every 10 ms, or as often as `every` says (seconds). A timeout is a failure of the script, see `fail`.
     /// `progress` is asked before each check; true starts the timeout anew.
-    private static func waitUntil(timeout: Double, app: AppController, what: @escaping @autoclosure () -> String, progress: @escaping () -> Bool = { false },
+    private static func waitUntil(timeout: Double, every interval: Double = 0.01, app: AppController, what: @escaping @autoclosure () -> String, progress: @escaping () -> Bool = { false },
                                   condition: @escaping () -> Bool,
                                   done: @escaping () -> Void) {
         var deadline = Date().addingTimeInterval(timeout)
         func poll() {
             if progress() { deadline = Date().addingTimeInterval(timeout) }
             if condition() { done(); return }
-            if Date() > deadline {
-                NSLog("znotes test: timed out waiting for \(what())")
-                if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
-                exit(3)
-            }
-            after(0.01) { poll() }
+            if Date() > deadline { fail(app, "timed out waiting for \(what())") }
+            after(interval) { poll() }
         }
         poll()
     }
