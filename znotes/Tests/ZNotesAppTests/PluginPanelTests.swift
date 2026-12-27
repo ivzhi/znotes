@@ -256,23 +256,57 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertEqual(wc.sideSplit.panel.frame.width, 300, accuracy: 1)
     }
 
+    /// Tells the events of `dragWithMouse` from those of the real mouse, which have running numbers counted from the start
+    /// of the session. A posted event keeps only 16 bits of its number.
+    private static let ownEventNumber = -0x5A4E
+
+    private func mouse(_ type: NSEvent.EventType, x: CGFloat, number: Int) -> NSEvent {
+        let split = wc.sideSplit
+        return NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: x, y: split.bounds.midY), to: nil), modifierFlags: [],
+                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: wc.window!.windowNumber, context: nil,
+                                  eventNumber: number, clickCount: 1, pressure: 1)!
+    }
+
+    private func takeMouseEvents() -> [NSEvent] {
+        var events: [NSEvent] = []
+        while let e = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) {
+            events.append(e)
+        }
+        return events
+    }
+
     /// Drags the divider with real mouse events, step by step, so that the panel gets about these widths: in some
     /// sessions macOS hands out posted events with a shifted location, so tests must not expect the exact numbers.
-    private func dragWithMouse(to widths: [CGFloat], file: StaticString = #filePath, line: UInt = #line) {
-        let split = wc.sideSplit, window = wc.window!, thickness = split.dividerThickness
+    /// The windows are on screen and the queue also gets the mouse of whoever sits at the computer. `queuedBehind`
+    /// is what arrives there after the events of the drag.
+    private func dragWithMouse(to widths: [CGFloat], queuedBehind: [NSEvent] = [], file: StaticString = #filePath, line: UInt = #line) {
+        let split = wc.sideSplit, thickness = split.dividerThickness
         func event(_ type: NSEvent.EventType, _ width: CGFloat) -> NSEvent {
             let x = split.panelFirst ? width + thickness / 2 : split.bounds.width - width - thickness / 2
-            return NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: x, y: split.bounds.midY), to: nil), modifierFlags: [],
-                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                                      eventNumber: 0, clickCount: 1, pressure: 1)!
+            return mouse(type, x: x, number: Self.ownEventNumber)
         }
         let start = event(.leftMouseDown, split.panel.frame.width)
+        // A button release already waiting in the queue would end the drag before its first step.
+        _ = takeMouseEvents()
         for w in widths { NSApp.postEvent(event(.leftMouseDragged, w), atStart: false) }
         NSApp.postEvent(event(.leftMouseUp, widths.last!), atStart: false)
+        for e in queuedBehind { NSApp.postEvent(e, atStart: false) }
         split.mouseDown(with: start)
-        XCTAssertNil(NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true),
-                     "the drag was tracked to the end", file: file, line: line)
+        XCTAssertTrue(takeMouseEvents().allSatisfy { $0.eventNumber != Self.ownEventNumber },
+                      "the drag was tracked to the end", file: file, line: line)
         layout()
+    }
+
+    func testDragWithTheMouseIgnoresTheMouseOfTheUser() {
+        run("panel-split-right")
+        let split = wc.sideSplit
+        NSApp.postEvent(mouse(.leftMouseUp, x: 10, number: 17), atStart: false)
+        dragWithMouse(to: [300], queuedBehind: [mouse(.leftMouseDragged, x: 20, number: 18), mouse(.leftMouseUp, x: 20, number: 19)])
+        XCTAssertLessThan(split.panel.frame.width, split.bounds.width / 2 - 20)
+        // An event of the drag itself that nobody took is still a failure.
+        XCTExpectFailure("the drag was not tracked to the end") {
+            dragWithMouse(to: [300], queuedBehind: [mouse(.leftMouseDragged, x: 20, number: Self.ownEventNumber)])
+        }
     }
 
     /// The widths on the way to the edge are not the user's choice: the panel comes back as wide as before the drag.
