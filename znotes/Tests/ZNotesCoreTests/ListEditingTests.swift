@@ -898,7 +898,6 @@ final class ListTypingTests: XCTestCase {
             let typing: ListTyping?
             let name: String
             var sorted = false, removed: Int?, touched = line...line
-            /// The selected lines were taken with the break of the last one.
             switch Int.random(in: 0..<12, using: &random) {
             case 8, 9:
                 // Several lines at once.
