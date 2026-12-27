@@ -739,6 +739,19 @@ fn files_from_the_web() {
     assert!(library.len() == 1 && library[0].ends_with("/stdlib/Office/Servers/Web_Server.puml"), "{library:?}");
     tab.page(&library[0], "class Server");
     assert_eq!(tab.texts(&d, "!include <Office/Servers/Web_Server>\nclass A"), ["A", "Server"]);
+    // As they are there: with signs of a diagram around, and under another name.
+    let common = "' Of an icon\n@startuml\n!define ENTITY(sprite, alias) rectangle \"<$sprite>\" as alias\n@enduml\n";
+    let dot = format!(
+        "@startuml\nsprite $dot [16x16/16] {{\n{}}}\n!define DOT(alias) ENTITY(dot, alias)\n@enduml\n",
+        "0123456789ABCDEF\n".repeat(16)
+    );
+    let icons = "!include <tupadr3/common>\n!include <awslib/Icons/Dot>\nDOT(x)\nrectangle Near";
+    let library = tab.addresses(&d, icons);
+    assert!(library[0].ends_with("/stdlib/awslib14/Icons/Dot.puml") && library[1].ends_with("/tupadr3/common.puml"));
+    tab.page(&library[0], &dot);
+    tab.page(&library[1], common);
+    let drawn = tab.draw(&d, icons).unwrap();
+    assert!(drawn.svg.contains(">Near<") && drawn.svg.contains("<image"), "{}", drawn.svg);
     assert_eq!(tab.draw(&d, "!include <C4/C4_Context>\nPerson(a, \"A\")").unwrap().kind, "c4");
     // Only what the engine comes to is a mistake.
     let far = "!if (1 == 2)\n!include http://a.b/x\n!endif\nclass A";

@@ -216,7 +216,9 @@ fn draw(
     let mut work = Work { shared, process, lockdown, deadline: Instant::now() + LONGEST };
     let mut included = match includes {
         Some(access) => {
-            let built = if scan(first_diagram(&text)).uncertain { work.collect(&text)? } else { Arc::default() };
+            let block = text.clone();
+            let uncertain = work.within(move || scan(first_diagram(&block)).uncertain)?;
+            let built = if uncertain { work.collect(&text)? } else { Arc::default() };
             let text = text.clone();
             Some(work.within(move || Included::find(&text, &built, access))?.map_err(Trouble::Include)?)
         }

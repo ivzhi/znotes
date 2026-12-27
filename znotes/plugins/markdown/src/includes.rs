@@ -20,6 +20,14 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+/// Other names of libraries: `link` in `README.md` of their folders, in the same commit.
+const OTHER_NAMES: [(&str, &str); 5] = [
+    ("awslib", "awslib14"),
+    ("bootstrap", "bootstrap1.13.1"),
+    ("material", "material2.1.19"),
+    ("material2", "material2.1.19"),
+    ("material7", "material7.4.47"),
+];
 /// From one address to another.
 const REDIRECTS: usize = 10;
 /// Libraries of PlantUML, as it has them on the day of the copy of C4 (scripts/vendor-plantuml.sh).
@@ -164,14 +172,16 @@ impl Included {
         };
         // What is not there yet, and where it is named.
         let mut waiting: Vec<(u32, String, Needs)> = Vec::new();
+        let its = scan(first_diagram(text));
         // A variable that is still there gets its value from some file.
-        for path in built.iter().filter(|b| !b.contains('$')) {
+        // A library is there with small letters; as it is written, it comes below.
+        let is_written = |b: &str| its.paths.iter().any(|p| is_same_library(p, b));
+        for path in built.iter().filter(|b| !b.contains('$') && !is_written(b)) {
             let address = library(path).or_else(|| Address::built(path)).filter(|a| !is_c4(a.as_str()));
             if let Some(Err(Problem::Needs(n))) = address.map(|a| it.page(a)) {
                 waiting.push((0, path.clone(), n));
             }
         }
-        let its = scan(first_diagram(text));
         let mut names = vec![its.names];
         let mut too_much = None;
         let mut queue: VecDeque<(u32, String)> = its.paths.into_iter().map(|p| (0, p)).collect();
@@ -260,6 +270,9 @@ impl Included {
         if from as usize > self.items.len() || self.links.contains_key(&(from, path.to_string())) {
             return Err(Problem::Nonsense);
         }
+        // The engine writes names of libraries with small letters, and addresses have others.
+        let same = self.written.iter().find(|(_, p)| is_same_library(p, path)).map(|w| w.1.clone());
+        let path = same.as_deref().unwrap_or(path);
         // Before the disk is touched.
         if self.is_doubtful(from, path) && !(from == 0 && built.iter().any(|b| b == path)) {
             return Err(Problem::BuiltPath(path.into()));
@@ -394,7 +407,17 @@ fn library(path: &str) -> Option<Address> {
         return None;
     }
     let file = file.strip_suffix(".puml").unwrap_or(file);
+    let library = OTHER_NAMES.iter().find(|n| n.0.eq_ignore_ascii_case(library)).map_or(library, |n| n.1);
     Address::built(&format!("{LIBRARY}/{library}/{file}.puml"))
+}
+
+/// As the engine sees it.
+fn is_same_library(a: &str, b: &str) -> bool {
+    let name = |p: &str| {
+        let inside = p.strip_prefix('<')?.strip_suffix('>')?.to_ascii_lowercase();
+        Some(inside.strip_suffix(".puml").map(str::to_string).unwrap_or(inside))
+    };
+    name(a).is_some_and(|a| Some(a) == name(b))
 }
 
 /// `None`: it is too long.
@@ -767,6 +790,32 @@ mod tests {
         assert_eq!(find(&format!("{all}!include 1\n!include 2"), &access).err(), Some(Problem::TooMuch("2".into())));
         let mut it = find(&format!("!$f = \"2\"\n{all}!include 1"), &access).unwrap();
         assert_eq!(it.supply(0, "2", &["2".into()]), Err(Problem::TooMuch("2".into())));
+    }
+
+    #[test]
+    fn libraries() {
+        let root = Folder::new("include-libraries");
+        let mut access = access(&root);
+        for (path, address) in [
+            ("<awslib/AWSCommon>", "awslib14/AWSCommon"),
+            ("<AWSLIB/Compute/EC2.puml>", "awslib14/Compute/EC2"),
+            ("<material/access_point>", "material2.1.19/access_point"),
+            ("<material7/AccountUser/AccountAlert>", "material7.4.47/AccountUser/AccountAlert"),
+            ("<bootstrap/bootstrap>", "bootstrap1.13.1/bootstrap"),
+            ("<awslib20/AWSCommon>", "awslib20/AWSCommon"),
+        ] {
+            let want = format!("{LIBRARY}/{address}.puml");
+            assert_eq!(needs(&format!("!include {path}"), &access).1, [&*want], "{path}");
+            // The engine has seen the same line.
+            let built = [path.to_ascii_lowercase().replace(".puml", "")];
+            let text = format!("!include {path}\n!include $x");
+            let Err(Problem::Needs(n)) = Included::find(&text, &built, Arc::new(access.clone())) else { panic!() };
+            assert_eq!(n.addresses.iter().map(Address::as_str).collect::<Vec<_>>(), [&*want], "{path}");
+            // What is wrong with it is said about the right address.
+            access.pages.insert(Address::built(&want).unwrap(), Page::Failed);
+            let mut it = find(&text, &access).unwrap();
+            assert_eq!(it.supply(0, &built[0], &[]), Err(Problem::NotLoaded(want)), "{path}");
+        }
     }
 
     /// AC-D8: a loaded file may name more addresses, and the user is asked again.

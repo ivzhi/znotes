@@ -208,13 +208,23 @@
     const file = name.toLowerCase().replace(/\.puml$/, '');
     const text = library === 'c4' ? c4(file) : include(0, `<${library}/${file}>`);
     if (library === 'c4') usedC4 ||= text !== undefined;
-    return text === undefined || text === null ? undefined : linesOf(text);
+    return text === undefined || text === null ? undefined : library === 'c4' ? linesOf(text) : inside(text);
   }));
   /** The engine may ask for the same file line by line. */
   let split = new Map();
   function linesOf(text) {
     if (!split.has(text)) split.set(text, text.split(/\r\n|\r|\n/));
     return split.get(text);
+  }
+  /** Lines of a file between `@startuml` and `@enduml`: the engine takes these signs away itself only in other files. */
+  let unwrapped = new Map();
+  function inside(text) {
+    if (!unwrapped.has(text)) {
+      const lines = linesOf(text), start = lines.findIndex((l) => START.test(l));
+      const end = lines.findIndex((l, i) => i > start && END.test(l));
+      unwrapped.set(text, start < 0 ? lines : lines.slice(start + 1, end < 0 ? undefined : end));
+    }
+    return unwrapped.get(text);
   }
   // ---- What the engine is given and what it gives ----------------------------------------------------------------
 
