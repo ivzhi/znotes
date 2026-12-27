@@ -176,7 +176,7 @@ define_class!(
 );
 
 enum Order {
-    Load(u64, Retained<NSURL>),
+    Load(u64, String),
     Cancel(u64),
 }
 
@@ -199,21 +199,19 @@ impl Downloads {
         Downloads { done, session, orders: None, running: HashMap::new() }
     }
 
-    /// `false`: this is no address at all.
-    pub fn load(&mut self, key: u64, task: u64, url: &str) -> bool {
-        let Some(url) = NSURL::URLWithString(&NSString::from_str(url.trim())) else { return false };
+    /// The answer always comes, also when this is no address at all.
+    pub fn load(&mut self, key: u64, task: u64, url: &str) {
         self.running.insert(task, key);
         if self.orders.is_none() {
             let ((to, orders), done, session) = (channel(), self.done.clone(), self.session);
             let work = move || download(&orders, done, session);
             self.orders = std::thread::Builder::new().name("znotes-md-web".into()).spawn(work).ok().map(|_| to);
         }
-        if !self.orders.as_ref().is_some_and(|o| o.send(Order::Load(task, url)).is_ok()) {
+        if !self.orders.as_ref().is_some_and(|o| o.send(Order::Load(task, url.trim().to_string())).is_ok()) {
             // No thread. The answer comes later in this case too, and the next download tries again.
             self.orders = None;
             (self.done)(task, None);
         }
-        true
     }
 
     /// Whose download it was: `None` if nobody waits for it any more.
@@ -237,6 +235,10 @@ fn download(orders: &Receiver<Order>, done: Done, session: fn(&Delegate) -> Reta
     for order in orders {
         autoreleasepool(|_| match order {
             Order::Load(task, url) => {
+                let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) else {
+                    (delegate.ivars().done)(task, None);
+                    return;
+                };
                 let download = session.dataTaskWithURL(&url);
                 let answer = Answer { task, download: download.clone(), data: None, redirects: 0, failed: false };
                 delegate.ivars().answers().insert(download.taskIdentifier(), answer);
@@ -784,11 +786,13 @@ mod tests {
             ("endless", None),
             ("no", None),
         ] {
-            assert!(d.load(7, 70, &format!("http://127.0.0.1:{port}/{path}")), "{path}");
+            d.load(7, 70, &format!("http://127.0.0.1:{port}/{path}"));
             let (task, got) = rx.recv_timeout(LONG).unwrap();
             assert_eq!((task, got, d.finished(task)), (70, want, Some(7)), "{path}");
         }
-        assert!(!d.load(7, 70, "http://[::1"));
+        d.load(7, 70, "http://[::1");
+        assert_eq!(rx.recv_timeout(LONG), Ok((70, None)), "no address");
+        assert_eq!(d.finished(70), Some(7));
         assert!(d.running.is_empty());
     }
 
@@ -827,7 +831,7 @@ mod tests {
         // If the session were made here, this would never end.
         let busy = DISK.lock().unwrap();
         for task in 1..=3 {
-            assert!(d.load(task * 10, task, &format!("http://127.0.0.1:{port}/{task}")));
+            d.load(task * 10, task, &format!("http://127.0.0.1:{port}/{task}"));
         }
         d.forget(2);
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
