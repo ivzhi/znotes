@@ -4213,6 +4213,12 @@
         "en": "Over 2 million characters: no WYSIWYG, the preview is updated by hand",
         "text": ""
       },
+      "Over 2 million characters: nothing was changed": {
+        "ru": "Документ больше 2 млн символов: команда не выполнена",
+        "en": "Over 2 million characters: nothing was changed",
+        "note": "a short message: the command did nothing",
+        "text": ""
+      },
       "Over 2 million characters: the preview is updated by hand.": {
         "ru": "Документ больше 2 млн символов: рендер обновляется по кнопке.",
         "en": "Over 2 million characters: the preview is updated by hand.",
