@@ -153,6 +153,11 @@ public enum TextCodec {
                            lineEnding: ending, mixedLineEndings: mixed)
     }
 
+    /// The encodings `decode` can read these bytes in. The 8-bit ones read any.
+    public static func encodings(thatRead data: Data) -> [TextEncoding] {
+        TextEncoding.allCases.filter { $0.isSingleByte || (try? decode(data, forced: $0, preservingLineEndings: true)) != nil }
+    }
+
     // Foundation rejects undefined Windows-1251 byte 0x98. Reserve U+0098 for a lossless round trip.
     private static func decodePayload(_ data: Data, as encoding: TextEncoding) -> String? {
         if encoding.usesTable, let table = SingleByteTable.table(for: encoding) { return table.decode(data) }

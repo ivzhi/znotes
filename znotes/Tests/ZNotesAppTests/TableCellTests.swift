@@ -569,6 +569,73 @@ final class TableCellTests: TableTestCase {
         XCTAssertTrue(layer.needsDisplay(), "drawn again")
     }
 
+    private func rgb(_ color: NSColor) throws -> [Int] {
+        var c: NSColor?
+        tv.effectiveAppearance.performAsCurrentDrawingAppearance { c = color.usingColorSpace(.sRGB) }
+        return bytes(try XCTUnwrap(c))
+    }
+
+    private func bytes(_ c: NSColor) -> [Int] { [c.redComponent, c.greenComponent, c.blueComponent].map { Int(($0 * 255).rounded()) } }
+
+    /// What `view` shows at a point of its bounds. Not by `draw`: only the display makes the selection of an inactive window gray.
+    private func drawn(_ view: NSView, at p: NSPoint) throws -> [Int] {
+        let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds)?.retagging(with: .sRGB))
+        view.cacheDisplay(in: view.bounds, to: image)
+        let scale = CGFloat(image.pixelsWide) / view.bounds.width
+        // Its components are those of the image: no conversion.
+        return bytes(try XCTUnwrap(image.colorAt(x: Int(p.x * scale), y: Int(p.y * scale))))
+    }
+
+    /// A selected table and the text selected in a cell look like the rest of the selection.
+    func testSelectionHasTheColorOfTheText() throws {
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            try open(Self.text)
+            window.appearance = NSAppearance(named: appearance)
+            window.key = true
+            let inactive = try rgb(.unemphasizedSelectedTextBackgroundColor)
+            select(0, tv.text.length)
+            let grid = try XCTUnwrap(grid), layer = try XCTUnwrap(grid.layer)
+            XCTAssertTrue(grid.isTaken)
+            // Inside the padding of a cell under the header.
+            let r = grid.rect(of: 2), empty = NSPoint(x: r.minX + 3, y: r.midY)
+            XCTAssertEqual(try drawn(grid, at: empty), try rgb(tv.selectionColor), "table")
+
+            func redraws(_ what: String, _ change: () -> Void) {
+                layer.displayIfNeeded()
+                XCTAssertFalse(layer.needsDisplay(), what)
+                change()
+                XCTAssertTrue(layer.needsDisplay(), what)
+            }
+            redraws("inactive window") { window.key = false; window.resignKey() }
+            XCTAssertEqual(try drawn(grid, at: empty), inactive, "table in an inactive window")
+            redraws("active window") { window.key = true; window.becomeKey() }
+            redraws("focus elsewhere") { window.makeFirstResponder(nil) }
+            XCTAssertEqual(try drawn(grid, at: empty), inactive, "table without the focus")
+            redraws("focus") { window.makeFirstResponder(tv) }
+
+            var s = AppSettings()
+            s.colors.dark.editorBackground = HexColor(rgb: 0x101010)
+            let before = try rgb(tv.selectionColor)
+            redraws("another scheme") { editor.apply(settings: s) }
+            if appearance == .darkAqua { XCTAssertNotEqual(try rgb(tv.selectionColor), before) }
+            XCTAssertEqual(try drawn(grid, at: empty), try rgb(tv.selectionColor), "table with another scheme")
+
+            enter(after: "c")
+            let cell = try XCTUnwrap(cellEditor)
+            cell.setSelectedRange(NSRange(location: 0, length: 1))
+            // Left of the letter there is only its background.
+            let corner = NSPoint(x: 0, y: 1)
+            XCTAssertEqual(try drawn(cell, at: corner), try rgb(tv.selectionColor), "text in a cell")
+            window.key = false
+            window.resignKey()
+            XCTAssertEqual(try drawn(cell, at: corner), inactive, "text in a cell of an inactive window")
+            window.key = true
+            window.becomeKey()
+            editor.apply(settings: AppSettings())
+            XCTAssertEqual(try drawn(cell, at: corner), try rgb(tv.selectionColor), "text in a cell with another scheme")
+        }
+    }
+
     /// The color panel of the settings window sends its colors to the text with the focus too.
     func testPanelDoesNotColorTheCell() throws {
         try open(Self.text)

@@ -29,13 +29,17 @@ extension NSPasteboard.PasteboardType {
 final class ZTextView: PlainTextView {
     /// Files dropped onto the editor open as tabs instead of being inserted as text.
     var onDropFiles: (([URL]) -> Void)?
-    /// Background of the selected text in the active window: of the plain selection, the block and the extra selections.
+    /// Background of the selected text in the active window: of the plain selection, the block, the extra selections, and
+    /// tables with their cells.
     var selectionColor = NSColor.selectedTextBackgroundColor {
         didSet {
             selectedTextAttributes[.backgroundColor] = selectionColor
             needsDisplay = true
+            decorations?.selectionColorChanged()
         }
     }
+    /// Of the block and the extra selections as they are drawn now.
+    private var multiSelectionColor: NSColor { window?.isKeyWindow == true ? selectionColor : .unemphasizedSelectedTextBackgroundColor }
     /// Called when the block selection or the extra carets change (status bar, redraw).
     var onMultiSelectionChange: (() -> Void)?
 
@@ -165,17 +169,29 @@ final class ZTextView: PlainTextView {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         if isInTableCell { DispatchQueue.main.async { [weak self] in self?.decorations?.takeFocus() } }
+        decorations?.focusChanged()
         return true
     }
 
     override func resignFirstResponder() -> Bool {
         MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
+        decorations?.focusChanged()
         return super.resignFirstResponder()
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         MainActor.assumeIsolated { CompletionController.shared.close(for: self) }
         super.viewWillMove(toWindow: newWindow)
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            if let window { NotificationCenter.default.removeObserver(self, name: name, object: window) }
+            if let newWindow { NotificationCenter.default.addObserver(self, selector: #selector(windowKeyChanged), name: name, object: newWindow) }
+        }
+    }
+
+    /// The system draws only its own selection again.
+    @objc private func windowKeyChanged() {
+        if hasMultiSelection { needsDisplay = true }
+        decorations?.focusChanged()
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -1607,8 +1623,7 @@ final class ZTextView: PlainTextView {
     private func drawMultiSelection(in dirty: NSRect) {
         let visible = visibleRect.union(dirty)
         if let b = block {
-            let color = (window?.isKeyWindow == true ? selectionColor
-                                                     : NSColor.unemphasizedSelectedTextBackgroundColor)
+            let color = multiSelectionColor
             for line in b.lines where line < lineIndex.lineCount {
                 guard let a = columnRect(line: line, column: b.startColumn) else { continue }
                 if a.maxY < visible.minY { continue }
@@ -1625,7 +1640,7 @@ final class ZTextView: PlainTextView {
         }
         for r in extraRanges {
             if r.length > 0 {
-                (window?.isKeyWindow == true ? selectionColor : NSColor.selectedTextBackgroundColor).setFill()
+                multiSelectionColor.setFill()
                 guard let tlm = textLayoutManager, let tcm = tlm.textContentManager,
                       let s = tcm.location(tcm.documentRange.location, offsetBy: r.location),
                       let e = tcm.location(s, offsetBy: r.length), let tr = NSTextRange(location: s, end: e) else { continue }

@@ -155,6 +155,44 @@ final class EncodingRepairTests: XCTestCase {
         XCTAssertEqual(MojibakeRepair.suggest(for: wrong), MojibakeRepair.Pair(readAs: .windows1251, actual: .koi8r))
     }
 
+    // IVZH-203: capitals used to lose to a lowercase reading of the same bytes, Windows-1251 → ISO-8859-5.
+    func testUTF8CapitalsAreSuggested() throws {
+        for text in ["ПРИВЕТ МИР КАК ДЕЛА", "ЩУКА", "ДОГОВОР № 15 ОТ 12.03.2024 Г.", "ЦЕХ ФАРФОР", "СЪЕШЬ ЕЩЁ ЭТИХ МЯГКИХ БУЛОК"] {
+            for readAs in [TextEncoding.windows1251, .windows1252, .koi8r, .cp866, .macCyrillic] {
+                let wrong = try TextCodec.decode(Data(text.utf8), forced: readAs).text
+                XCTAssertEqual(MojibakeRepair.suggest(for: wrong), MojibakeRepair.Pair(readAs: readAs, actual: .utf8), "\(text) \(readAs)")
+            }
+        }
+    }
+
+    /// The byte 0x98 of «И» is often lost on the way. The right pair or none, but not a wrong one.
+    func testUTF8CapitalsWithLostBytesGetNoWrongSuggestion() throws {
+        let wrong = try TextCodec.decode(Data("ПРИВЕТ МИР КАК ДЕЛА".utf8), forced: .windows1251).text
+        for lost in ["?", "\u{FFFD}", ""] {
+            let pair = MojibakeRepair.suggest(for: wrong.replacingOccurrences(of: "\u{98}", with: lost))
+            XCTAssertTrue(pair == nil || pair == MojibakeRepair.Pair(readAs: .windows1251, actual: .utf8), "\(lost) \(String(describing: pair))")
+        }
+    }
+
+    func testSuggestionsForEveryCaseOfUsualText() throws {
+        let text = "Министерство внутренних дел, отчёт за год"
+        for actual in [TextEncoding.windows1251, .cp866, .koi8r, .macCyrillic, .iso88595] {
+            let data = try TextCodec.encode(text, encoding: actual, hasBOM: false, lineEnding: .lf)
+            let wrong = try TextCodec.decode(data, forced: .windows1252).text
+            let pair = try XCTUnwrap(MojibakeRepair.suggest(for: wrong), "\(actual)")
+            XCTAssertEqual(try MojibakeRepair.repair(wrong, readAs: pair.readAs, actual: pair.actual).text, text, "\(actual)")
+        }
+        for plain in [text, text.uppercased(), text.lowercased()] { XCTAssertNil(MojibakeRepair.suggest(for: plain), plain) }
+    }
+
+    func testEncodingsThatReadAFile() {
+        let single = TextEncoding.allCases.filter(\.isSingleByte)
+        XCTAssertEqual(TextCodec.encodings(thatRead: Data([0xFF, 0xFE, 0x41, 0x00, 0x42])), single)
+        XCTAssertEqual(TextCodec.encodings(thatRead: Data("ab".utf8)), TextEncoding.allCases)
+        XCTAssertEqual(TextCodec.encodings(thatRead: Data([0xEF, 0xBB, 0xBF, 0xC3, 0x28])), single)
+        for encoding in single { XCTAssertNoThrow(try TextCodec.decode(Data((0...255).map(UInt8.init)), forced: encoding)) }
+    }
+
     func testMissingCharacterSkipsWhatWindows1251CanStore() {
         let decomposed = "\u{438}\u{306}"
         let text = decomposed + " 😀"

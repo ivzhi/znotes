@@ -411,6 +411,11 @@
         },
         "text": ""
       },
+      "Choose another encoding to open the file. The file itself will not change.": {
+        "ru": "Выберите другую кодировку, чтобы открыть файл. Сам файл не изменится.",
+        "en": "Choose another encoding to open the file. The file itself will not change.",
+        "text": ""
+      },
       "Clear Menu": {
         "ru": "Очистить список",
         "en": "Clear Menu",
