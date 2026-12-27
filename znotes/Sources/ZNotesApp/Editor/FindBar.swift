@@ -328,6 +328,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private var jobs: [Job: Running] = [:]
     /// A replacement is searching in the background: the counter shows that instead of the count.
     var isReplacing: Bool { jobs[.replace] != nil }
+    /// The counter is still to be updated (tests await it).
+    var isCounting: Bool { refreshScheduled || jobs[.count] != nil }
     /// The latest background search (tests await it).
     private(set) var pendingSearch: Task<Void, Never>?
     /// The last problem shown to the user (too slow, text or request changed).
