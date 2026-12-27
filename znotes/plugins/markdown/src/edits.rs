@@ -153,6 +153,8 @@ const MAX_TICKS: usize = 80;
 fn code_in(text: &str) -> Vec<Bytes> {
     let ticks = |at: usize| text.as_bytes()[at..].iter().take_while(|b| **b == b'`').count();
     let (mut out, mut at) = (Vec::new(), 0);
+    // Lengths with no such run up to the end: there is none for the next ones either.
+    let mut alone = [false; MAX_TICKS + 1];
     while let Some(next) = text[at..].find('`') {
         let start = at + next;
         if escaped(&text[at..], next) {
@@ -161,13 +163,16 @@ fn code_in(text: &str) -> Vec<Bytes> {
         }
         let n = ticks(start);
         let mut end = start + n;
-        if n > MAX_TICKS {
+        if n > MAX_TICKS || alone[n] {
             at = end;
             continue;
         }
         // Up to the next run of the same length.
         at = loop {
-            let Some(next) = text[end..].find('`') else { break start + n };
+            let Some(next) = text[end..].find('`') else {
+                alone[n] = true;
+                break start + n;
+            };
             let run = ticks(end + next);
             end += next + run;
             if run == n {
@@ -2967,6 +2972,7 @@ mod tests {
         add("spaces in a paragraph", (format!("- a\n  b\n{}b\n", " ".repeat(SIZE)), half));
         add("a block of code in quotes", (format!("{0}```\n{0}b\n", ">".repeat(half)), half + 1));
         add("code and brackets", line("`a`[]"));
+        add("halves of code", line("\\``a"));
         add("runs of `", ((1..440).map(|n| "`".repeat(n) + " a ").collect(), half));
         out
     }
@@ -3012,7 +3018,14 @@ mod tests {
         });
         let want = ["nested images", "nested *", "many lines inside", "many nodes in a line", "a long word"];
         assert!(want.iter().all(|n| refused.contains(n)), "{refused:?}");
-        let simple = ["nested links", "spaces in a list", "spaces in a paragraph", "code and brackets", "runs of `"];
+        let simple = [
+            "nested links",
+            "spaces in a list",
+            "spaces in a paragraph",
+            "code and brackets",
+            "halves of code",
+            "runs of `",
+        ];
         assert!(!simple.iter().any(|n| refused.contains(n)), "{refused:?}");
     }
 
