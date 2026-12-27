@@ -67,6 +67,19 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
+    // `=` typed twice over a word goes around it both times: a highlight.
+    func testHighlightFromTheKeyboard() throws {
+        try open("one word here\nnext\n")
+        tv.setSelectedRange(range("word"))
+        for _ in 0..<2 { tv.insertText("=", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        settle()
+        XCTAssertEqual(tv.string, "one ==word== here\nnext\n")
+        XCTAssertEqual(tv.selectedRange(), range("word"))
+        select(range("next").location)
+        XCTAssertEqual(shownText, "one word here\nnext\n")
+        XCTAssertEqual(paragraph(at: 0)?.look?.backgrounds.map(\.range), [NSRange(location: 4, length: 8)])
+    }
+
     // 6, FR-W2: a block of code as a whole, every line of a block selection and of several cursors, the ends of a selection
     // (the current match of a search is one).
     func testWhatTheCaretReveals() throws {
