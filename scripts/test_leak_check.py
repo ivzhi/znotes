@@ -206,6 +206,7 @@ class LeakCheckTests(unittest.TestCase):
             "/Us" + "ers/<name> $HOME ~/.local/bin settings.local.json",
             "noreply@anthropic.com mail@example.com git@github.com:o/r.git icon@2x.png actions/checkout@v4",
             "key: cargo-macOS-" + "0123456789abcdef" * 4,
+            "this.lexed.tokens,a=this.probe=new t.tokens,o=r.length-1;",
         ]
         trailer = "Co-authored-by: login <1+login@users.noreply.github.com>"
         self.commit(f"Subject\n\n{trailer}", {"a.txt": "\n".join(allowed)})
