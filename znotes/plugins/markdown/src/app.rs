@@ -719,7 +719,7 @@ impl App {
     }
 
     /// A short message: on the page, or above the text if the tab shows only that.
-    fn tell(&mut self, key: u64, text: String) {
+    pub fn tell(&mut self, key: u64, text: String) {
         let id = self.id();
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         if tab.mode == Some(Mode::Split) && tab.fail.is_none() {
