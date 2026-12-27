@@ -61,12 +61,12 @@ final class ClosedWindowE2ETests: XCTestCase {
     func testClosedWindowComesBackAfterQuitAndKill() throws {
         for (name, wait) in [("quit", nil), ("killed", 0.0), ("killed later", 2.0)] as [(String, Double?)] {
             try? FileManager.default.removeItem(atPath: path("support/session"))
-            let steps = try threeTabs() + [["op": "wait", "ms": 1500], dump("before"), close]
+            let steps = try threeTabs() + [["op": "session-wait"], dump("before"), close]
             if let wait {
                 try? FileManager.default.removeItem(atPath: path("mark"))
                 let p = try launch(steps + [["op": "mark", "path": path("mark")]], answers: dontSave)
                 XCTAssertTrue(waitUntil { FileManager.default.fileExists(atPath: self.path("mark")) }, name)
-                Thread.sleep(forTimeInterval: wait)
+                Thread.sleep(forTimeInterval: wait) // longer than the usual delay of the session writer, which the kill must not hurt
                 kill(p.processIdentifier, SIGKILL)
                 p.waitUntilExit()
             } else {
@@ -209,14 +209,14 @@ final class ClosedWindowE2ETests: XCTestCase {
 
     /// Real sheets, no ready answers: another program changes a file while the question about closing is open.
     func testFileChangedDuringTheQuestion() throws {
-        let question = "closeWindowWithChangedFiles", wait: [String: Any] = ["op": "wait", "ms": 800] // the file watcher is done
+        let question = "closeWindowWithChangedFiles", wait: [String: Any] = ["op": "wait", "ms": 800] // the closed window stays away
         let answer = { (name: String) -> [String: Any] in ["op": "answer", "name": name] }
         let onScreen = { (name: String) in try XCTUnwrap(self.json(name)["windowsOnScreen"] as? Int, name) }
         func start(_ theirs: String) throws -> [[String: Any]] {
             try? FileManager.default.removeItem(atPath: path("support/session"))
             let a = try file("a.txt", "a"), b = try file("b.txt", "b")
-            return [["op": "open", "path": b], ["op": "open", "path": a], ["op": "type", "text": "edit "], close, wait,
-                    ["op": "write-file", "path": path(theirs), "text": "theirs"], wait, dump("asked")]
+            return [["op": "open", "path": b], ["op": "open", "path": a], ["op": "type", "text": "edit "], close, ["op": "alert-wait", "name": question],
+                    ["op": "write-file", "path": path(theirs), "text": "theirs"], ["op": "disk-wait", "path": path(theirs)], dump("asked")]
         }
 
         // Don't Save: the window goes away at once, the clean tab comes back with the new text.

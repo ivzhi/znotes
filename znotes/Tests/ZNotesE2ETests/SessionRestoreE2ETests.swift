@@ -156,7 +156,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         }
         let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript(steps)])
         XCTAssertTrue(waitFor(root.appendingPathComponent("chunk-2").path, timeout: 30))
-        Thread.sleep(forTimeInterval: 1.5)
+        Thread.sleep(forTimeInterval: 1.5) // the app is typing: the kill must come in the middle of it
         let killedAt = Date().timeIntervalSince1970
         killHard(app)
 
@@ -190,6 +190,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         defer { try? repair() }
         let shown = root.appendingPathComponent("shown").path, after = root.appendingPathComponent("after.json")
         let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript([
+            // The pause: the test repairs the file, and znotes, which looks for it every second, may read it before ⌘S.
             ["op": "mark", "path": shown], ["op": "wait", "ms": 1500], ["op": "save"],
             ["op": "dump", "path": after.path], ["op": "quit"],
         ])])
@@ -287,7 +288,7 @@ final class SessionRestoreE2ETests: XCTestCase {
             ["op": "wait", "ms": 300], ["op": "view-state", "path": before.path],
         ])
         try runToEnd([
-            ["op": "wait", "ms": 1000], ["op": "view-state", "path": after.path],
+            ["op": "place-wait"], ["op": "view-state", "path": after.path],
             ["op": "type", "text": "МЕТКА"], ["op": "wait", "ms": 300], ["op": "view-state", "path": typed.path],
         ])
         let start = try json(before)
@@ -317,7 +318,7 @@ final class SessionRestoreE2ETests: XCTestCase {
             ["op": "open", "path": file.path], ["op": "select", "range": [caret, 0]], ["op": "scroll", "at": 0.5],
             ["op": "wait", "ms": 300], ["op": "view-state", "path": before.path], ["op": "top-state", "path": top(0).path],
         ])
-        try runToEnd([["op": "wait", "ms": 1000], ["op": "view-state", "path": after.path], ["op": "top-state", "path": top(1).path]])
+        try runToEnd([["op": "place-wait"], ["op": "view-state", "path": after.path], ["op": "top-state", "path": top(1).path]])
         let start = try XCTUnwrap(json(before)["drawn"] as? [Int]), end = try XCTUnwrap(json(after)["drawn"] as? [Int])
         XCTAssertGreaterThan(try XCTUnwrap(start.first), caret + 100_000)
         let rows = try (0...1).map { try XCTUnwrap(json(top($0))["top"] as? [Double]) }
@@ -333,7 +334,7 @@ final class SessionRestoreE2ETests: XCTestCase {
             try runToEnd((wrap ? [] : [["op": "action", "name": "toggleWrapLines:"]]) + [
                 ["op": "open", "path": file.path], ["op": "scroll", "at": wrap ? 0.6 : 0.3], ["op": "wait", "ms": 300],
             ])
-            try runToEnd([["op": "wait", "ms": 500], ["op": "top-state", "path": run(0).path]] + (1...42).flatMap { n -> [[String: Any]] in
+            try runToEnd([["op": "place-wait"], ["op": "top-state", "path": run(0).path]] + (1...42).flatMap { n -> [[String: Any]] in
                 // Six steps from the restored place, then 36 jumps.
                 if n > 6 { return [["op": "scroll", "at": Double(n * 37 % 101) / 101], ["op": "top-state", "path": run(n).path]] }
                 return [["op": "command", "name": n % 2 == 0 ? "scrollPageDown:" : "scrollLineDown:"], ["op": "wait", "ms": 100],

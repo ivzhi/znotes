@@ -118,7 +118,7 @@ final class CrashGuardE2ETests: XCTestCase {
     // Criterion 12
     func testAbortInCommandOnMainThreadDisablesThePluginAndRestoresTabs() throws {
         let reason = try launch([["op": "type", "text": "первая вкладка"], ["op": "new"], ["op": "type", "text": "вторая"]]
-                                + install([a]) + [["op": "wait", "ms": 1500], command(a, "crash-abort")], quit: false)
+                                + install([a]) + [["op": "session-wait"], command(a, "crash-abort")], quit: false)
         XCTAssertEqual(reason, .uncaughtSignal, "abort() in the plugin ends the process")
         let after = try relaunch()
         assertDisabledAfterCrash(plugins(after)[a])
@@ -160,7 +160,7 @@ final class CrashGuardE2ETests: XCTestCase {
     }
 
     private func crashB(with cmd: String, file: StaticString = #filePath, line: UInt = #line) throws {
-        let reason = try launch(install([a, b]) + [command(b, cmd), ["op": "wait", "ms": 3000]], quit: false)
+        let reason = try launch(install([a, b]) + [command(b, cmd), ["op": "wait", "ms": 3000]], quit: false) // it crashes meanwhile
         XCTAssertEqual(reason, .uncaughtSignal, file: file, line: line)
         let after = try relaunch()
         assertDisabledAfterCrash(plugins(after)[b], file: file, line: line)

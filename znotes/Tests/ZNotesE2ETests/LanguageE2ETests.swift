@@ -156,7 +156,7 @@ final class LanguageE2ETests: LanguageE2ECase {
         let app = try launch(system: "en", [["op": "type", "text": "не сохранено"], ["op": "new"], ["op": "type", "text": "second"]] + console("1.json")
                                 + [["op": "language", "name": "ru"]],
                              restart: [["op": "console-send", "text": lang], ["op": "console-wait-for", "text": "UTF-8="],
-                                       ["op": "dump", "path": path("2.json")], ["op": "quit"], ["op": "wait", "ms": 60000]],
+                                       ["op": "dump", "path": path("2.json")], ["op": "quit"], ["op": "wait", "ms": 60000] /* cut short by the quit */],
                              env: ["ZNOTES_TEST_ALERT_ANSWER": "first"])
         let first = try dump("1.json")
         XCTAssertTrue(wait { !app.isRunning }, "the first copy ends")
@@ -184,7 +184,7 @@ final class LanguageE2ETests: LanguageE2ECase {
             try? FileManager.default.removeItem(at: root.appendingPathComponent("support/session"))
             try save(#"{"settingsVersion":1,"askToSaveOnQuit":true}"#)
             let app = try launch(system: "en", c.steps + [["op": "language", "name": "ru"], ["op": "wait", "ms": 300],
-                                                         ["op": "dump", "path": path("c\(i).json")], ["op": "wait", "ms": 60000]],
+                                                         ["op": "dump", "path": path("c\(i).json")], ["op": "wait", "ms": 60000] /* killed by the test */],
                                  restart: [["op": "dump", "path": path("again\(i).json")], ["op": "quit"]],
                                  env: ["ZNOTES_TEST_ALERT_ANSWER": "second,restartForLanguage=first"])
             let d = try dump("c\(i).json")
@@ -195,7 +195,7 @@ final class LanguageE2ETests: LanguageE2ECase {
             // An ordinary end later is not the restart that was cancelled.
             kill(app.processIdentifier, SIGTERM)
             XCTAssertTrue(wait { !app.isRunning })
-            Thread.sleep(forTimeInterval: 1)
+            Thread.sleep(forTimeInterval: 1) // no new copy starts: nothing to wait for
             XCTAssertFalse(FileManager.default.fileExists(atPath: path("again\(i).json")))
         }
     }

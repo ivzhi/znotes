@@ -53,6 +53,7 @@ final class TransferE2ETests: LanguageE2ECase {
     private func start(_ c: Case, _ steps: [[String: Any]], kill: Bool = false) throws -> Process {
         var env = ["ZNOTES_SUPPORT_DIR": c.support, "ZNOTES_TEST_TRASH": c.trash, "ZNOTES_TEST_ALERT_ANSWER": "fileNameTaken=third,first"]
         env["ZNOTES_TEST_KILL_AT"] = kill ? c.point : nil
+        env["ZNOTES_TEST_SESSION_DELAY"] = kill ? nil : "50"
         return try launch(system: "en", steps, env: env)
     }
 
@@ -69,16 +70,16 @@ final class TransferE2ETests: LanguageE2ECase {
     private func crash(_ cases: [Case], replaces: Bool = false, line: UInt = #line) throws {
         finish(try cases.map { c in
             var steps: [[String: Any]] = replaces ? [step("open", ["path": c.moved]), step("type", ["text": "edit "])] : []
-            steps += [step("open", ["path": c.a]), step("type", ["text": "edit "]), step("wait", ["ms": 1300]), step("tree-toggle"), step("tree-wait", ["path": c.a])]
+            steps += [step("open", ["path": c.a]), step("type", ["text": "edit "]), step("session-wait"), step("tree-toggle"), step("tree-wait", ["path": c.a])]
             if !c.to.hasPrefix(c.folder) { steps += [step("tree-expand", ["path": path("disk")])] }
-            steps += [step("tree-wait", ["path": c.to]), step("tree-cut", ["path": c.a]), step("tree-paste", ["path": c.to]), step("wait", ["ms": 20_000])]
+            steps += [step("tree-wait", ["path": c.to]), step("tree-cut", ["path": c.a]), step("tree-paste", ["path": c.to]), step("wait", ["ms": 20_000]) /* killed meanwhile */]
             return (c, try start(c, steps, kill: true))
         }, killed: true, line: line)
         for c in cases { // AC-35: the saved version, whole
             XCTAssertTrue([read(c.a), read(c.moved)].contains("text"), c.point, line: line)
         }
         finish(try cases.map { c in
-            (c, try start(c, [step("wait", ["ms": 1500]), step("dump", ["path": c.folder + "/dump.json"]), step("save"), step("wait", ["ms": 300]), step("quit")]))
+            (c, try start(c, [step("notice-wait"), step("session-wait"), step("dump", ["path": c.folder + "/dump.json"]), step("save"), step("wait", ["ms": 300]), step("quit")]))
         }, killed: false, line: line)
     }
 

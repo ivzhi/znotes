@@ -18,6 +18,27 @@ class MarkdownTestCase: XCTestCase {
 
     func open(_ url: URL) -> [String: Any] { ["op": "open", "path": url.path] }
     func pause(_ ms: Int) -> [String: Any] { ["op": "wait", "ms": ms] }
+    /// All changes so far are in the session on the disk.
+    var sessionWritten: [String: Any] { ["op": "session-wait"] }
+    /// The scroll position of a restored tab is not corrected any more.
+    var placeRestored: [String: Any] { ["op": "place-wait"] }
+    /// Waits until a part of `ui` contains one text, or does not contain another one any more.
+    func uiUntil(_ key: String, has text: String? = nil, hasNot pattern: String? = nil) -> [String: Any] {
+        var step: [String: Any] = ["op": "ui-wait", "name": key]
+        step["text"] = text
+        step["pattern"] = pattern
+        return step
+    }
+    /// The plugin is turned off and has taken its buttons away.
+    var pluginIsOff: [String: Any] { uiUntil("toolbar", hasNot: "\"id\":\"split\"") }
+    /// Nothing can come from the plugin that was turned off: its worker is over. The pause is for the page, whose last
+    /// answers have no event of their own.
+    var nobodyOwesAnswers: [[String: Any]] { [["op": "thread-wait", "name": "znotes-markdown"], pause(1000)] }
+    /// The window of a link, an image or a table: `want` is a part of `test-form-state`.
+    func formUntil(_ want: String) -> [String: Any] {
+        ["op": "pluginUntil", "name": "\(id)/test-form-state", "path": path("until-\(UUID().uuidString)"), "pattern": want]
+    }
+
     /// What the user sees → `<name>.ui`; what the plugin knows → `<name>.md`.
     func ui(_ name: String) -> [String: Any] { ["op": "pluginState", "path": path(name + ".ui")] }
     func md(_ name: String) -> [String: Any] { command("test-state", path(name + ".md.json")) }

@@ -57,7 +57,7 @@ final class ListE2ETests: XCTestCase {
         let marker = root.appendingPathComponent("done").path
         let app = try launch(["ZNOTES_TEST_SCRIPT": script([
             ["op": "new"], ["op": "type", "text": "milk\nbread"], ["op": "select", "range": [0, 10]],
-            ["op": "action", "name": "toggleChecklist:"], ["op": "wait", "ms": 2000], ["op": "mark", "path": marker],
+            ["op": "action", "name": "toggleChecklist:"], ["op": "session-wait"], ["op": "mark", "path": marker],
         ])])
         XCTAssertTrue(wait { FileManager.default.fileExists(atPath: marker) }, "script did not finish")
         kill(app.processIdentifier, SIGKILL)
@@ -74,7 +74,7 @@ final class ListE2ETests: XCTestCase {
         let app = try launch(["ZNOTES_TEST_SCRIPT": script([
             ["op": "new"], ["op": "type", "text": "8. a\n9. b\n   1. x\n10. c"], ["op": "select", "range": [4, 0]],
             key("insertNewline:"), ["op": "type", "text": "new"], key("insertNewline:"), key("insertTab:"), ["op": "type", "text": "deep"],
-            key("insertNewline:"), key("deleteBackward:"), ["op": "wait", "ms": 2000], ["op": "mark", "path": marker],
+            key("insertNewline:"), key("deleteBackward:"), ["op": "session-wait"], ["op": "mark", "path": marker],
         ])])
         XCTAssertTrue(wait { FileManager.default.fileExists(atPath: marker) }, "script did not finish")
         kill(app.processIdentifier, SIGKILL)

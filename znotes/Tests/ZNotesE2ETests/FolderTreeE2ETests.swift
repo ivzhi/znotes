@@ -47,7 +47,7 @@ final class FolderTreeE2ETests: LanguageE2ECase {
         let app = try launch(system: "en", [
             step("dump", ["path": path("first.json")]), step("open", ["path": open]), step("tree-toggle"), step("tree-wait", ["path": open, "name": "open"]),
             step("tree-expand", ["path": a]), step("tree-wait", ["path": b]), step("tree-expand", ["path": b]), step("tree-wait", ["path": x]),
-            step("tree-size", ["size": 333]), step("wait", ["ms": 2000]), step("mark", ["path": path("ready")]), step("wait", ["ms": 60_000]),
+            step("tree-size", ["size": 333]), step("session-wait"), step("mark", ["path": path("ready")]), step("wait", ["ms": 60_000]), // killed meanwhile
         ])
         XCTAssertTrue(wait(60) { FileManager.default.fileExists(atPath: self.path("ready")) })
         kill(app.processIdentifier, SIGKILL)

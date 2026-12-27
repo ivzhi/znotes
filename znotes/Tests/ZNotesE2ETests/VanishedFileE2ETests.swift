@@ -22,11 +22,11 @@ final class VanishedFileE2ETests: LanguageE2ECase {
         for name in ["a.txt", "b.txt", "c.txt"] { try write(name, name) }
         try run([open("a.txt"), open("b.txt"), open("c.txt")])
         for name in ["a.txt", "b.txt"] { try FileManager.default.removeItem(atPath: path(name)) }
-        try run([pause(1000), dumpStep("first")])
+        try run([["op": "notice-wait", "text": "a.txt"], dumpStep("first")])
         XCTAssertEqual(try notice("first"), "Files deleted or renamed: a.txt, b.txt. There were no unsaved changes.")
         XCTAssertEqual(try dump("first")["alerts"] as? [String], [])
         XCTAssertEqual(tabs(try dump("first")).map { $0["title"] as? String }, ["c.txt"])
-        try run([pause(1000), dumpStep("second")])
+        try run([pause(1000), dumpStep("second")]) // no message comes
         XCTAssertEqual(try notice("second"), "")
     }
 
@@ -36,7 +36,7 @@ final class VanishedFileE2ETests: LanguageE2ECase {
         let names = (1...5).map { "folder/\($0).txt" }
         for name in names { try write(name, "text") }
         try run(names.map(open))
-        try run([["op": "remove-file", "path": path("folder")], pause(1500), ["op": "select-tab", "index": 0], pause(800), dumpStep("shown")])
+        try run([["op": "remove-file", "path": path("folder")], ["op": "notice-wait", "text": "5.txt"], ["op": "select-tab", "index": 0], pause(800), dumpStep("shown")])
         let text = try notice("shown")
         for n in 1...5 { XCTAssertTrue(text.contains("\(n).txt"), text) }
         XCTAssertEqual(try dump("shown")["alerts"] as? [String], [])
@@ -46,7 +46,7 @@ final class VanishedFileE2ETests: LanguageE2ECase {
     func testKillAfterTheFileWasDeleted() throws {
         try write("a.txt", "text")
         let app = try launch(system: "en", [open("a.txt"), ["op": "type", "text": "edit "], ["op": "remove-file", "path": path("a.txt")],
-                                            pause(2500), ["op": "mark", "path": path("mark")]])
+                                            ["op": "notice-wait", "text": "a.txt"], ["op": "session-wait"], ["op": "mark", "path": path("mark")]])
         XCTAssertTrue(wait(60) { self.read("mark") != nil })
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
@@ -63,7 +63,7 @@ final class VanishedFileE2ETests: LanguageE2ECase {
     /// Killed right after a file without edits was deleted: only the session has its text.
     func testTextOfADeletedFileIsInTheSession() throws {
         try write("a.txt", "text")
-        try run([open("a.txt"), pause(300), ["op": "remove-file", "path": path("a.txt")], pause(1000), dumpStep("now")])
+        try run([open("a.txt"), pause(300), ["op": "remove-file", "path": path("a.txt")], ["op": "notice-wait", "text": "a.txt"], dumpStep("now")])
         XCTAssertEqual(try notice("now"), "File deleted or renamed: a.txt. The text is still in the tab.")
         try run([["op": "save"], pause(300), dumpStep("next")])
         XCTAssertEqual(read("a.txt"), "text", "no question: nothing is at its place")
@@ -73,7 +73,8 @@ final class VanishedFileE2ETests: LanguageE2ECase {
     func testReplacementByAnotherEditor() throws {
         try write("a.txt", "text")
         try write("a.tmp", "new version")
-        try run([open("a.txt"), pause(300), ["op": "move-file", "path": path("a.tmp"), "text": path("a.txt")], pause(1300), dumpStep("now")],
+        try run([open("a.txt"), pause(300), ["op": "move-file", "path": path("a.tmp"), "text": path("a.txt")],
+                 ["op": "text-wait", "text": "new version"], pause(700) /* no message about a missing file comes */, dumpStep("now")],
                 answers: "changedOnDisk=second")
         XCTAssertEqual(try notice("now"), "")
         XCTAssertEqual(tabs(try dump("now")).map { $0["text"] as? String }, ["new version"])
