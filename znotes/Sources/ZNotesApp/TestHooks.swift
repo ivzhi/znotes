@@ -1289,7 +1289,7 @@ enum TestHooks {
         }
         var json: [String: Any] = ["windows": windows,
                                    "windowsOnScreen": NSApp.windows.filter { $0 is MainWindow && $0.isVisible }.count,
-                                   "alerts": Alerts.shown, "alive": true,
+                                   "alerts": Alerts.shown, "alive": true, "spellChecker": NSSpellChecker.sharedSpellCheckerExists,
                                    "language": L10n.language.code, "languageSetting": app.settings.language,
                                    "footprintMB": LaunchMetrics.footprintMB()]
         if let r = LaunchMetrics.readyAt { json["windowReadyAt"] = r }

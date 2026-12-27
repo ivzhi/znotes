@@ -488,8 +488,9 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
                                       ["op": "measure-main-latency-start"], command("load-images"),
                                       state("a.svg\":\"image (80.0, 40.0)", timeout: 40)]
         for name in names.dropLast() { steps.append(state("\(name)\":\"frame ", timeout: 40)) }
-        steps += [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], md("s"), ui("s")]
+        steps += [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], md("s"), ui("s"), ["op": "dump", "path": path("dump")]]
         try launch(steps)
+        XCTAssertEqual(try json("dump")["spellChecker"] as? Bool, false, "macOS makes it on the main thread, and nothing is checked here")
         XCTAssertEqual(other.stop(), 0, "an image asks for nothing")
         _ = server.stop()
         XCTAssertLessThan(try XCTUnwrap(json("latency")["mainLatencyLongestTurnMs"] as? Double), 100)
