@@ -1,0 +1,135 @@
+name: quick-superseded
+
+# A pull request opened minutes after the push starts the full check while `znotes-quick` already holds or waits for a macOS
+# runner. This takes `znotes-quick` off the commit and re-runs it: the second attempt sees the full check and skips the job,
+# so no cancelled check stays in the pull request.
+# `workflow_run` works only from the default branch. A manual run only shows what would be done for a given run.
+on:
+  workflow_run:
+    workflows: [znotes]
+    types: [requested]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a znotes run (shows the actions, changes nothing)
+        required: true
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  supersede:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No checkout: nothing from the pull request is executed here.
+      - name: Skip the quick check of this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          DRY_RUN: ${{ github.event_name != 'workflow_run' }}
+        shell: python
+        run: |
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          FULL = ".github/workflows/znotes.yml"
+          QUICK_WORKFLOW = "znotes-quick.yml"
+          QUICK = "quick"
+          CHOICE = "quick-needed"  # skips QUICK when it sees the full check
+          PAUSE = 3  # seconds
+          POLLS = 100
+
+
+          def github(path, method="GET", **query):
+              url = os.environ.get("GITHUB_API_URL", "https://api.github.com") + "/repos/" + os.environ["GITHUB_REPOSITORY"] + path
+              if query:
+                  url += "?" + urllib.parse.urlencode(query)
+              request = urllib.request.Request(url, method=method, headers={
+                  "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+                  "Accept": "application/vnd.github+json",
+              })
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  body = response.read()
+              return json.loads(body) if body else None
+
+
+          def cancel(api, run_id):
+              """Returns False if the run ended by itself a moment ago."""
+              try:
+                  api(f"/actions/runs/{run_id}/cancel", method="POST")
+              except urllib.error.HTTPError as error:
+                  if error.code != 409:
+                      raise
+                  return False
+              return True
+
+
+          def newer_run(api, run):
+              runs = api(f"/actions/workflows/{QUICK_WORKFLOW}/runs", branch=run["head_branch"], per_page=100)["workflow_runs"]
+              return any(other["run_number"] > run["run_number"] for other in runs)
+
+
+          def supersede(api, run_id, dry_run, sleep):
+              """Waits until the quick run is over, cancels it if needed. Returns what was done."""
+              cancelled = False
+              for _ in range(POLLS):
+                  # The run before the jobs: if it is completed, the jobs are final.
+                  run = api(f"/actions/runs/{run_id}")
+                  jobs = {job["name"]: job for job in api(f"/actions/runs/{run_id}/jobs", filter="latest", per_page=100)["jobs"]}
+                  quick = jobs.get(QUICK)
+                  if quick and CHOICE not in jobs:
+                      return "left alone: this branch has an older znotes-quick, a re-run would not skip the job"
+                  if run["status"] == "completed":
+                      # A result of the tests stays, whatever it is.
+                      never_ran = bool(quick) and quick["conclusion"] not in ("success", "skipped") and not (
+                          quick.get("runner_id") or quick.get("runner_name") or quick.get("steps"))
+                      if not never_ran and not (cancelled and run["conclusion"] == "cancelled"):
+                          return f"nothing to do: it ended as {run['conclusion']}"
+                      if newer_run(api, run):
+                          # A re-run joins the concurrency group of the branch and would cancel the newer run.
+                          return "not re-run: the branch has a newer run"
+                      if dry_run:
+                          return "would be re-run to skip the job"
+                      api(f"/actions/runs/{run_id}/rerun", method="POST")
+                      return "re-run to skip the job"
+                  # Without QUICK the choice is not made yet, it may see the full check by itself.
+                  if quick and quick["status"] != "completed" and not cancelled:
+                      if dry_run:
+                          return "would be cancelled and re-run to skip the job"
+                      cancelled = cancel(api, run_id)
+                  sleep(PAUSE)
+              raise SystemExit(f"znotes-quick run {run_id} did not end in time")
+
+
+          def main(api=github, sleep=time.sleep):
+              run_id = int(os.environ["RUN_ID"])
+              dry_run = os.environ.get("DRY_RUN") != "false"
+              full = api(f"/actions/runs/{run_id}")
+              lines = [f"Run {run_id}"]
+              if (full["path"].split("@")[0] != FULL or full["event"] != "pull_request"
+                      or (full.get("head_repository") or {}).get("full_name") != os.environ["GITHUB_REPOSITORY"]):
+                  lines.append("- not a full check of a pull request from this repository")
+              else:
+                  runs = api(f"/actions/workflows/{QUICK_WORKFLOW}/runs", head_sha=full["head_sha"], per_page=100)["workflow_runs"]
+                  lines += [f"- znotes-quick run {run['id']}: {supersede(api, int(run['id']), dry_run, sleep)}" for run in runs]
+                  if not runs:
+                      lines.append("- no znotes-quick on this commit")
+              report = "\n".join(lines)
+              print(report, flush=True)
+              if os.environ.get("GITHUB_STEP_SUMMARY"):
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                      summary.write(report + "\n")
+
+
+          if __name__ == "__main__":
+              main()
