@@ -4,7 +4,7 @@
 //! AppKit calls the handlers directly, past the host: they only put the answer into the main queue.
 
 use crate::app::{folder_of, later, App};
-use crate::edits::{self, Button, Page};
+use crate::edits::{self, Button, Page, TooHard};
 use crate::strings::{self, Text};
 use crate::tab::quote;
 use crate::table;
@@ -258,7 +258,14 @@ impl App {
     pub fn open_form(&mut self, key: u64, button: Button) -> Result<()> {
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
         let (text, _, selection) = read(doc)?;
-        let Some(was) = Page::new(&text, &selection).form(button) else { return Ok(()) };
+        let was = match Page::new(&text, &selection).form(button) {
+            Ok(Some(form)) => form,
+            Ok(None) => return Ok(()),
+            Err(TooHard) => {
+                self.tell_too_hard(key);
+                return Ok(());
+            }
+        };
         let mtm = MainThreadMarker::new().ok_or(Error::PLUGIN)?;
         let window = document_window(mtm);
         if self.form.is_some() || window.as_ref().is_some_and(|w| w.attachedSheet().is_some()) {
@@ -378,33 +385,42 @@ impl App {
         self.saving.take_if(|s| s.key == key);
     }
 
-    fn insert(&self, key: u64, w: &Wanted) -> Result<()> {
+    fn insert(&mut self, key: u64, w: &Wanted) -> Result<()> {
         self.change(key, w, &undo_name(self.host, w.button), |page, text, selection| match w.button {
-            Button::Table => table::insert(text, selection, size(&w.text)?, size(&w.url)?),
+            Button::Table => {
+                Ok(size(&w.text).zip(size(&w.url)).and_then(|(c, r)| table::insert(text, selection, c, r)))
+            }
             _ => page.insert(w.button, &w.text, &w.url),
         })
     }
 
-    fn remove_link(&self, key: u64, w: &Wanted) -> Result<()> {
+    fn remove_link(&mut self, key: u64, w: &Wanted) -> Result<()> {
         self.change(key, w, &strings::REMOVE_LINK.get(self.host), |page, _, _| page.unlink())
     }
 
     fn change(
-        &self,
+        &mut self,
         key: u64,
         w: &Wanted,
         name: &str,
-        f: impl FnOnce(&Page, &str, &[Range16]) -> Option<edits::Change>,
+        f: impl FnOnce(&Page, &str, &[Range16]) -> core::result::Result<Option<edits::Change>, TooHard>,
     ) -> Result<()> {
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
         let (text, rev, selection) = read(doc)?;
         let page = Page::new(&text, &selection);
         // Another program may have changed the file meanwhile.
-        if page.form(w.button).as_ref() != Some(&w.was) {
+        let same = page.form(w.button).map(|form| form.as_ref() == Some(&w.was));
+        if same == Ok(false) {
             self.host.log(LogLevel::Warn, "nothing is inserted: the text has changed");
             return Ok(());
         }
-        f(&page, &text, &selection).map_or(Ok(()), |change| apply(doc, rev, change, name))
+        match same.and_then(|_| f(&page, &text, &selection)) {
+            Ok(change) => change.map_or(Ok(()), |c| apply(doc, rev, c, name)),
+            Err(TooHard) => {
+                self.tell_too_hard(key);
+                Ok(())
+            }
+        }
     }
 }
 

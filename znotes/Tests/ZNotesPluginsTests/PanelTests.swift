@@ -32,6 +32,14 @@ final class PanelTests: PluginTestCase {
 
     private func spin(_ seconds: TimeInterval = 0.03) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
+    /// Waits until everything queued on the main queue so far has run. `spin` may return before that: on a busy
+    /// machine its time can be over before the run loop gets to the queue.
+    private func drainMainQueue() {
+        let drained = expectation(description: "main queue")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 30)
+    }
+
     private func create(_ inst: PluginInstance, _ d: FakeDoc, id: String = "p", kind: UInt32 = 0, edge: UInt32 = 0, size: Double = 0,
                         structSize: Int = MemoryLayout<ZnPanelDesc>.size) -> (ZnStatus, ZnPanel) {
         var out: ZnPanel = 0
@@ -341,11 +349,11 @@ final class PanelTests: PluginTestCase {
         let panel = try XCTUnwrap(runtime.visiblePanel(for: d))
         _ = events()
         for w in [200.0, 210, 220] { runtime.panelLaidOut(panel, width: w) }
-        spin()
+        drainMainQueue() // PANEL_RESIZED is sent from the main queue
         XCTAssertEqual(events(), [resized])
         XCTAssertEqual(panel.reportedWidth, 220)
         runtime.panelLaidOut(panel, width: 220)
-        spin()
+        drainMainQueue()
         XCTAssertEqual(events(), [])
         runtime.panelCollapsedByUser(panel)
         XCTAssertEqual(events(), [visibility])

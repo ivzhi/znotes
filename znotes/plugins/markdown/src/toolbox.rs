@@ -2,10 +2,10 @@
 //! What they do is in `edits`; the windows of links and images are in `forms`.
 
 use crate::app::App;
-use crate::edits::{Button, Change, List, Page, Style};
+use crate::edits::{Button, Change, List, Page, Style, TooHard};
 use crate::modes::Mode;
 use crate::strings::{self, Text};
-use crate::table::{self, Action};
+use crate::table::{self, Action, Done, Shown, Table};
 use comrak::nodes::TableAlignment;
 use znotes_plugin::sys::{ZN_TABLE_ADD_ROW, ZN_TABLE_DELETE_ROW};
 use znotes_plugin::*;
@@ -130,21 +130,23 @@ pub struct Buttons {
 }
 
 impl Buttons {
-    /// Before the first answer: nothing is known, and a press looks at the text itself.
+    /// Before the first answer, and for a markup that is too hard: nothing is known, and a press looks at the text
+    /// itself.
     pub const UNKNOWN: Buttons = Buttons { pressed: 0, enabled: u16::MAX, level: None, headings: true, table: false };
 
     pub fn of(text: &str, selection: &[Range16]) -> Buttons {
         let page = Page::new(text, selection);
-        let bits = |has: &dyn Fn(Button) -> bool| {
-            ITEMS.iter().enumerate().filter(|(_, i)| has(i.button)).fold(0, |bits, (n, _)| bits | 1 << n)
-        };
-        Buttons {
-            pressed: bits(&|b| page.pressed(b)),
-            enabled: bits(&|b| page.enabled(b)),
-            level: (0..LEVELS as u8).find(|l| page.pressed(Button::Heading(*l))),
-            headings: page.enabled(Button::Heading(0)),
-            table: page.in_grid() && table::at(text, selection).is_some(),
+        let (mut pressed, mut enabled) = (0, 0);
+        for (n, i) in ITEMS.iter().enumerate() {
+            let state = page.state(i.button);
+            pressed |= u16::from(state.0) << n;
+            enabled |= u16::from(state.1) << n;
         }
+        let level = (0..LEVELS as u8).find(|l| page.pressed(Button::Heading(*l)));
+        let headings = page.enabled(Button::Heading(0));
+        let Ok(table) = page.done(page.in_grid()) else { return Buttons::UNKNOWN };
+        let table = table && table::at(text, selection).is_some();
+        Buttons { pressed, enabled, level, headings, table }
     }
 
     /// The titles have to outlive the items.
@@ -255,6 +257,16 @@ pub fn read(doc: Doc) -> Result<(String, u64, Vec<Range16>)> {
     Ok((doc.text_range(Range16::new(0, info.length))?, info.rev, doc.selection()?.ranges))
 }
 
+/// The same for an action with a table. Then the cursor is in the cell it went to: missing cells are all at one place.
+fn apply_to_table(doc: Doc, rev: u64, done: Done, name: &str) -> Result<()> {
+    apply(doc, rev, done.change, name)?;
+    match done.cell.map_or(Ok(()), |(row, column)| doc.set_table_cursor(row as u32, column as u32)) {
+        // An older znotes, or no place for a cursor.
+        Err(Error::UNSUPPORTED | Error::NOT_FOUND) => Ok(()),
+        set => set,
+    }
+}
+
 impl App {
     /// A button or its command, in any mode.
     pub fn press(&mut self, key: u64, button: Button) -> Result<()> {
@@ -275,10 +287,18 @@ impl App {
                 doc.run_host_command(rev, command, None)
             }
             _ => match page.press(button) {
-                Some(change) => apply(doc, rev, change, &undo_name(self.host, button)),
-                None => Ok(()),
+                Ok(Some(change)) => apply(doc, rev, change, &undo_name(self.host, button)),
+                Ok(None) => Ok(()),
+                Err(TooHard) => {
+                    self.tell_too_hard(key);
+                    Ok(())
+                }
             },
         }
+    }
+
+    pub fn tell_too_hard(&mut self, key: u64) {
+        self.tell(key, strings::TOO_HARD.get(self.host).into_owned());
     }
 
     /// An action with the table of the cursor, by its number in `TABLE_ACTIONS`. Works in any mode.
@@ -290,21 +310,60 @@ impl App {
             return Ok(());
         };
         let (text, rev, selection) = read(doc)?;
-        let change = table::at(&text, &selection).and_then(|(t, cell)| t.change_at(action, cell, selection[0]));
-        change.map_or(Ok(()), |c| apply(doc, rev, c, &title.get(self.host)))
+        let Some((table, cell)) = table::at(&text, &selection) else { return Ok(()) };
+        self.change_table(key, doc, rev, (&table, cell), action, selection[0], &title.get(self.host))
+    }
+
+    /// The action in the cell on the screen. `table`: with the cell of the selection.
+    #[allow(clippy::too_many_arguments)]
+    fn change_table(
+        &self,
+        key: u64,
+        doc: Doc,
+        rev: u64,
+        (table, cell): (&Table, (usize, usize)),
+        action: Action,
+        selection: Range16,
+        name: &str,
+    ) -> Result<()> {
+        let shown = self.shown_cell(key, doc, rev)?;
+        let Some(cell) = table.cell_for(action, shown, cell, selection.start) else {
+            self.host.log(LogLevel::Info, "no column is changed: it is not known which cell has the cursor");
+            return Ok(());
+        };
+        table.change(action, cell, selection).map_or(Ok(()), |done| apply_to_table(doc, rev, done, name))
+    }
+
+    /// Where znotes shows the cursor.
+    fn shown_cell(&self, key: u64, doc: Doc, rev: u64) -> Result<Shown> {
+        let size = |a: u32, b: u32| (a as usize, b as usize);
+        match doc.table_cursor() {
+            Ok(Some(c)) => Ok(Shown::Grid { cell: size(c.row, c.column), size: size(c.rows, c.columns) }),
+            // The text has just changed, and its grid is on the way.
+            Ok(None) if self.tabs.get(&key).and_then(|t| t.look.as_ref()).is_some_and(|l| !l.is_of(rev)) => {
+                Ok(Shown::Unknown)
+            }
+            Ok(None) => Ok(Shown::Source),
+            Err(Error::UNSUPPORTED) => Ok(Shown::Unknown),
+            Err(e) => Err(e),
+        }
     }
 
     /// znotes asks for a row, or to delete one.
     pub fn table_used(&mut self, doc: Doc, action: f64) {
         let done = read(doc).and_then(|(text, rev, selection)| {
-            let Some((table, (row, column))) = table::at(&text, &selection) else { return Ok(()) };
-            let (cell, title, action) = match action as u32 {
-                ZN_TABLE_ADD_ROW => ((table.rows.len() - 1, 0), strings::ROW_BELOW, Action::RowBelow),
-                ZN_TABLE_DELETE_ROW => ((row, column), strings::DELETE_ROW, Action::DeleteRow),
-                _ => return Ok(()),
-            };
-            let change = table.change(action, cell, selection[0]);
-            change.map_or(Ok(()), |c| apply(doc, rev, c, &title.get(self.host)))
+            let Some((table, cell)) = table::at(&text, &selection) else { return Ok(()) };
+            match action as u32 {
+                ZN_TABLE_ADD_ROW => {
+                    let done = table.change(Action::RowBelow, (table.rows.len() - 1, 0), selection[0]);
+                    done.map_or(Ok(()), |d| apply_to_table(doc, rev, d, &strings::ROW_BELOW.get(self.host)))
+                }
+                ZN_TABLE_DELETE_ROW => {
+                    let (at, name) = ((&table, cell), strings::DELETE_ROW.get(self.host));
+                    self.change_table(doc.handle(), doc, rev, at, Action::DeleteRow, selection[0], &name)
+                }
+                _ => Ok(()),
+            }
         });
         if let Err(e) = done {
             self.host.log(LogLevel::Warn, &format!("the table does not change: {e}"));

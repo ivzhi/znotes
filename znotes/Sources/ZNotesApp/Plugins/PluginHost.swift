@@ -39,6 +39,16 @@ extension Document: PluginDocument {
         if ranges.count == 1 { tv.setSelectedRange(ranges[0]); tv.scrollRangeToVisible(ranges[0]) } else { tv.setSelections(ranges) }
     }
 
+    func pluginTableCursor() -> PluginTableCursor? {
+        guard wasShown, let cell = editor?.textView.tableCell else { return nil }
+        return PluginTableCursor(table: cell.table, row: cell.row, column: cell.column, rows: cell.grid.rows, columns: cell.grid.columns)
+    }
+
+    func pluginSetTableCursor(row: Int, column: Int, plugin: String) -> Bool {
+        guard wasShown, let editor else { return false }
+        return editor.decorations.setCursor(row: row, column: column, of: plugin)
+    }
+
     func pluginVisibleRange() -> NSRange? {
         guard wasShown, let tv = editor?.textView else { return nil }
         guard tv.visibleRect.height > 0 else { return nil }

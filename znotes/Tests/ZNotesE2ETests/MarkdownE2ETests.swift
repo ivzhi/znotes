@@ -131,7 +131,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
                     // WYSIWYG is left out of the round and cannot be chosen.
                     command("mode-next"), command("mode-next"), md("next"), command("mode-wysiwyg"), ["op": "toolbarClick", "name": "wysiwyg"], md("no"),
                     ["op": "type", "text": "new\n\n"], pause(400), md("typed"),
-                    command("test-press", "refresh"), state("\"sections\":2", timeout: 40),
+                    command("test-press", "refresh"), state("\"sections\":251", timeout: 40), // "new" and pieces of 500 items
                     state("\"busy\":false", timeout: 40), md("shown"), until("document.querySelector('p').textContent", "new")])
         XCTAssertEqual(try json("opened.md")["mode"] as? String, "source", "though the last choice is the split")
         XCTAssertEqual(try json("opened.md")["last"] as? String, "split")
@@ -146,6 +146,23 @@ final class MarkdownE2ETests: MarkdownTestCase {
             XCTAssertEqual(s["refresh"] as? Bool, true)
             XCTAssertTrue((s["strip"] as? String ?? "").contains("больше 2 млн"), "\(s)")
         }
+    }
+
+    // A long list goes to the page in pieces of 500 items, which must look and work as one list.
+    func testLongListLooksLikeOne() throws {
+        let text = "before\n\n" + String(repeating: "3. [ ] item\n", count: 1200) + "\nafter"
+        let rect = { (i: Int) in "document.querySelectorAll('li')[\(i)].getBoundingClientRect()" }
+        try launch([open(try file("a.md", text)), command("mode-split"), until("document.body.textContent", "after"), md("s"),
+                    eval("[...document.querySelectorAll('ol')].map(l => l.start).join()", "starts"),
+                    eval("\(rect(500)).top - \(rect(499)).bottom", "gap"),
+                    eval("document.querySelectorAll('p')[1].getBoundingClientRect().top - \(rect(1199)).bottom > 5", "end"),
+                    eval("document.querySelectorAll('input')[1100].click()", "click"), pause(300), ui("clicked")])
+        XCTAssertEqual(try json("s.md")["sections"] as? Int, 5)
+        XCTAssertEqual(try value("starts"), "\"3,503,1003\"")
+        XCTAssertEqual(try XCTUnwrap(Double(value("gap"))), 0, accuracy: 0.1)
+        XCTAssertEqual(try value("end"), "true")
+        let lines = try XCTUnwrap(json("clicked.ui")["text"] as? String).components(separatedBy: "\n")
+        XCTAssertEqual(lines.indices.filter { lines[$0].contains("[x]") }, [1102])
     }
 
     // 21: the split does not make keys slower as the text grows. Opening the panel once laid out the whole text, and TextKit
@@ -559,6 +576,37 @@ final class MarkdownE2ETests: MarkdownTestCase {
                     eval("scrollY", "before"), ["op": "replace-in-place", "range": [0, 0], "text": "# Title\n\n"],
                     until("document.querySelectorAll('h1').length", "1"), onTop(41), sourceShows(41), md("s")])
         XCTAssertEqual(try json("s.md")["leader"] as? String, "Page")
+    }
+
+    // A long list goes to the page in several calls, and after the first one the page is shorter than before. An edit out of
+    // sight does not move the reader, with synchronized scrolling and without it; a scroll between the calls counts.
+    func testAnEditAboveInALongList() throws {
+        let text = (0..<20_000).map { "- item \($0), one of the many items of this list\n" }.joined()
+        let top = "[...document.querySelectorAll('li')].find((l) => l.getBoundingClientRect().bottom > 1).textContent.trim().split(',')[0]"
+        let scroll = { (n: Int) in "scrollBy(0, document.querySelectorAll('li')[\(n)].getBoundingClientRect().top)" }
+        let count = "document.querySelectorAll('li').length"
+        // The reader scrolls as soon as the first call has made the page shorter. `early`: the page tells about it at once, before
+        // the plugin knows that the call is over.
+        let reader = { (early: Bool) in """
+        (() => { new MutationObserver((_, o) => {
+          if (\(count) < 20000) { o.disconnect(); window.shorter = \(count); \(scroll(3001)); if (\(early)) dispatchEvent(new Event('scroll')); }
+        }).observe(document.querySelector('main'), { childList: true }); return 'on' })()
+        """ }
+        for (name, synced, scrolls, item) in [("synced", true, false, 15_000), ("apart", false, false, 15_000), ("reader", true, true, 3000),
+                                              ("early", true, true, 3000)] {
+            var steps = [open(try file(name + ".md", text)), command("mode-split"), until(count, "20000", timeout: 30),
+                         ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": \(synced)}"], pause(300),
+                         eval(scroll(15_000), "x"), until(top, "item 15000"), state("\"place\":\"Line(15000")]
+            if synced { steps.append(state("\"first\":\"- item 15000,")) }
+            if scrolls { steps.append(eval(reader(name == "early"), "x")) }
+            steps += [["op": "replace-in-place", "range": [(text as NSString).range(of: "- item 100,").location, 0], "text": "- new\n"],
+                      until(count, "20001", timeout: 30), state("\"busy\":false"), pause(500),
+                      eval(top, name + "-top"), eval("String(window.shorter)", name + "-shorter"), md(name)]
+            try launch(steps)
+            XCTAssertEqual(try value(name + "-top"), "\"item \(item)\"", name)
+            XCTAssertEqual(try value(name + "-shorter") != "\"undefined\"", scrolls, name)
+            if synced { XCTAssertEqual((try json(name + ".md")["first"] as? String)?.hasPrefix("- item \(item),"), true, name) }
+        }
     }
 
     // FR-S2, 28: ⌘F as a real key press while the preview has the focus; the match comes to the visible part of the page.

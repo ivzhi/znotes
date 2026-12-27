@@ -279,6 +279,24 @@ extension PluginRuntime {
         h.clear_decorations = { self_, d, layer in
             withDoc(self_, d, load: false) { inst, rt, doc in rt.clearDecorations(inst, doc, layer: layer) }
         }
+        h.table_cursor_get = { self_, d, out in
+            withDoc(self_, d) { inst, _, doc in
+                let minSize = MemoryLayout<ZnTableCursor>.offset(of: \ZnTableCursor.deco_id)! + MemoryLayout<UInt64>.size
+                guard let out, structSize(out) >= UInt32(minSize) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                guard let cursor = doc.pluginTableCursor(), cursor.table.layer.plugin == inst.id else { return ZnStatus(ZN_ERR_NOT_FOUND) }
+                var c = ZnTableCursor()
+                (c.row, c.column) = (UInt32(cursor.row), UInt32(cursor.column))
+                (c.rows, c.columns) = (UInt32(cursor.rows), UInt32(cursor.columns))
+                c.deco_id = cursor.table.id
+                writeSized(c, to: UnsafeMutableRawPointer(out))
+                return ZnStatus(ZN_OK)
+            }
+        }
+        h.table_cursor_set = { self_, d, row, column in
+            withDoc(self_, d) { inst, _, doc in
+                ZnStatus(doc.pluginSetTableCursor(row: Int(row), column: Int(column), plugin: inst.id) ? ZN_OK : ZN_ERR_NOT_FOUND)
+            }
+        }
         h.run_host_command = { self_, d, baseRev, id, target in
             withDoc(self_, d) { inst, rt, doc in rt.runHostCommand(inst, doc, baseRev: baseRev, id: id, target: target) }
         }
@@ -325,7 +343,8 @@ extension PluginRuntime {
         return t
     }()
 
-    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings", "decorations", "decorations.widget.table", "host.commands"]
+    nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings", "decorations", "decorations.widget.table",
+                                                               "decorations.widget.table.cursor", "host.commands"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in

@@ -116,6 +116,11 @@ impl Look {
         }
     }
 
+    /// znotes has the decorations of this text.
+    pub fn is_of(&self, rev: u64) -> bool {
+        self.job == 0 && self.rev == rev
+    }
+
     /// The user changed the text.
     pub fn edited(&mut self, rev: u64, range: Range16, length: u32) {
         if rev > self.rev {

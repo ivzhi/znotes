@@ -118,7 +118,7 @@ extension ZTextView {
 
     /// With `atEnd` nil the whole text of the cell is not selected, and the caret goes after it.
     private func go(to index: Int, of cell: TableCell, atEnd: Bool = true) {
-        decorations?.choose(index)
+        decorations?.choose(index, of: cell.grid)
         let r = cell.grid.cells[index].range
         setSelectedRange(NSRange(location: cell.range.location + (atEnd ? NSMaxRange(r) : r.location), length: 0))
         // Missing cells are all at one place of the text: another one, and the same selection.

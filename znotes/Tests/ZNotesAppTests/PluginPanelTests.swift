@@ -256,23 +256,57 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertEqual(wc.sideSplit.panel.frame.width, 300, accuracy: 1)
     }
 
+    /// Tells the events of `dragWithMouse` from those of the real mouse, which have running numbers counted from the start
+    /// of the session. A posted event keeps only 16 bits of its number.
+    private static let ownEventNumber = -0x5A4E
+
+    private func mouse(_ type: NSEvent.EventType, x: CGFloat, number: Int) -> NSEvent {
+        let split = wc.sideSplit
+        return NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: x, y: split.bounds.midY), to: nil), modifierFlags: [],
+                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: wc.window!.windowNumber, context: nil,
+                                  eventNumber: number, clickCount: 1, pressure: 1)!
+    }
+
+    private func takeMouseEvents() -> [NSEvent] {
+        var events: [NSEvent] = []
+        while let e = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) {
+            events.append(e)
+        }
+        return events
+    }
+
     /// Drags the divider with real mouse events, step by step, so that the panel gets about these widths: in some
     /// sessions macOS hands out posted events with a shifted location, so tests must not expect the exact numbers.
-    private func dragWithMouse(to widths: [CGFloat], file: StaticString = #filePath, line: UInt = #line) {
-        let split = wc.sideSplit, window = wc.window!, thickness = split.dividerThickness
+    /// The windows are on screen and the queue also gets the mouse of whoever sits at the computer. `queuedBehind`
+    /// is what arrives there after the events of the drag.
+    private func dragWithMouse(to widths: [CGFloat], queuedBehind: [NSEvent] = [], file: StaticString = #filePath, line: UInt = #line) {
+        let split = wc.sideSplit, thickness = split.dividerThickness
         func event(_ type: NSEvent.EventType, _ width: CGFloat) -> NSEvent {
             let x = split.panelFirst ? width + thickness / 2 : split.bounds.width - width - thickness / 2
-            return NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: x, y: split.bounds.midY), to: nil), modifierFlags: [],
-                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                                      eventNumber: 0, clickCount: 1, pressure: 1)!
+            return mouse(type, x: x, number: Self.ownEventNumber)
         }
         let start = event(.leftMouseDown, split.panel.frame.width)
+        // A button release already waiting in the queue would end the drag before its first step.
+        _ = takeMouseEvents()
         for w in widths { NSApp.postEvent(event(.leftMouseDragged, w), atStart: false) }
         NSApp.postEvent(event(.leftMouseUp, widths.last!), atStart: false)
+        for e in queuedBehind { NSApp.postEvent(e, atStart: false) }
         split.mouseDown(with: start)
-        XCTAssertNil(NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true),
-                     "the drag was tracked to the end", file: file, line: line)
+        XCTAssertTrue(takeMouseEvents().allSatisfy { $0.eventNumber != Self.ownEventNumber },
+                      "the drag was tracked to the end", file: file, line: line)
         layout()
+    }
+
+    func testDragWithTheMouseIgnoresTheMouseOfTheUser() {
+        run("panel-split-right")
+        let split = wc.sideSplit
+        NSApp.postEvent(mouse(.leftMouseUp, x: 10, number: 17), atStart: false)
+        dragWithMouse(to: [300], queuedBehind: [mouse(.leftMouseDragged, x: 20, number: 18), mouse(.leftMouseUp, x: 20, number: 19)])
+        XCTAssertLessThan(split.panel.frame.width, split.bounds.width / 2 - 20)
+        // An event of the drag itself that nobody took is still a failure.
+        XCTExpectFailure("the drag was not tracked to the end") {
+            dragWithMouse(to: [300], queuedBehind: [mouse(.leftMouseDragged, x: 20, number: Self.ownEventNumber)])
+        }
     }
 
     /// The widths on the way to the edge are not the user's choice: the panel comes back as wide as before the drag.
@@ -682,6 +716,58 @@ final class PluginPanelTests: XCTestCase {
         wc.toggleTree(nil)
         layout()
         XCTAssertEqual(widths[0], 300, accuracy: 1)
+    }
+
+    /// NSSplitView draws its divider in a layer of its own, which it moves only when it lays itself out: left alone it stays
+    /// over the text of a panel that is gone (IVZH-219).
+    func testNoDividerStaysWhenAPanelIsHidden() throws {
+        /// The divider lines on the screen, from the left edge of the split.
+        func dividers(_ split: PanelSplitView) throws -> [CGFloat] {
+            layout()
+            wc.window!.displayIfNeeded()
+            let panes = split.subviews.compactMap(\.layer)
+            return try XCTUnwrap(split.layer?.sublayers).filter { l in
+                !panes.contains { $0 === l } && !l.isHidden && (l.backgroundColor?.alpha ?? 0) > 0 && l.frame.intersects(split.bounds)
+            }.map(\.frame.minX)
+        }
+        let side = wc.sideSplit, tree = wc.treeSplit
+        XCTAssertEqual(try dividers(side), [])
+        for command in ["panel-split-right", "panel-split-left"] {
+            run(command)
+            let drawn = try dividers(side)
+            XCTAssertEqual(drawn, [min(side.primary.frame.maxX, side.panel.frame.maxX)], command)
+            // Dragged, then hidden and shown several times.
+            side.setPosition(300, ofDividerAt: 0)
+            let dragged = try dividers(side)
+            XCTAssertEqual(dragged, [min(side.primary.frame.maxX, side.panel.frame.maxX)], command)
+            let width = side.panel.frame.width
+            for _ in 0..<3 {
+                side.state.collapsed = true
+                XCTAssertEqual(try dividers(side), [], command)
+                XCTAssertEqual(side.primary.frame, side.bounds, command)
+                side.state.collapsed = false
+                XCTAssertEqual(try dividers(side), dragged, command)
+                XCTAssertEqual(side.panel.frame.width, width, accuracy: 0.5, command)
+            }
+            side.state.collapsed = true
+        }
+        wc.toggleTree(nil)
+        XCTAssertEqual(try dividers(tree), [tree.panel.frame.maxX])
+        wc.toggleTree(nil)
+        XCTAssertEqual(try dividers(tree), [])
+        XCTAssertEqual(tree.primary.frame, tree.bounds)
+
+        // The console: its line moves to the bottom edge with it, it does not stay across the text.
+        let bottom = wc.bottomSplit
+        func dividerTop() throws -> CGFloat {
+            _ = try dividers(bottom)
+            let panes = bottom.subviews.compactMap(\.layer)
+            return try XCTUnwrap(bottom.layer?.sublayers?.first { l in !panes.contains { $0 === l } }).frame.minY
+        }
+        bottom.state = PanelState(collapsed: false, size: 150)
+        XCTAssertEqual(try dividerTop(), bottom.primary.frame.maxY)
+        bottom.state.collapsed = true
+        XCTAssertEqual(try dividerTop(), bottom.bounds.height - bottom.dividerThickness)
     }
 
     // MARK: Attachments in the app (criterion 4)

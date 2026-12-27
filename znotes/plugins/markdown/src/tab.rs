@@ -106,15 +106,22 @@ pub struct Tab {
     queue: VecDeque<Vec<Splice>>,
     sent: Vec<Splice>,
     pub waiting: Option<Waiting>,
-    /// Hash and first line of every section of the page.
+    /// Hash of every section of the page and its first line in `text`.
     page: Vec<(u64, u32)>,
     /// The page has sections of two texts: some lines are wrong until the last portion.
     mixed: bool,
+    /// The first portion takes away sections that come back only with the next ones. The page is shorter until then, so its
+    /// place has to be remembered.
+    shrinks: bool,
     /// The text of the page.
     pub text: SourceText,
     pub sync: Sync,
     /// What the page shows at its top.
     pub place: Place,
+    /// How many times the page has answered that it was patched.
+    patches: u32,
+    /// What the page said about its place, and whether the user scrolled it, before the answer that belongs to it.
+    early: Option<(String, bool)>,
     /// Where to scroll a new page.
     restore: Option<Place>,
     /// Text the page has to show: selected, or the heading a link leads to.
@@ -170,9 +177,12 @@ impl Tab {
             waiting: None,
             page: Vec::new(),
             mixed: false,
+            shrinks: false,
             text: SourceText::default(),
             sync: Sync::new(),
             place: Place::Top,
+            patches: 0,
+            early: None,
             restore: None,
             reveal: None,
             reveal_at_top: false,
@@ -222,6 +232,8 @@ impl Tab {
         self.loaded = false;
         self.stop();
         self.waiting = None;
+        self.patches = 0;
+        self.early = None;
         self.page.clear();
         self.mixed = false;
         self.partial = false;
@@ -248,16 +260,38 @@ impl Tab {
         self.next_call()
     }
 
-    /// The web view has answered.
-    pub fn answered(&mut self) {
+    /// The web view has answered, and this is its place. `true`: the user has scrolled it since.
+    pub fn answered(&mut self, place: &str) -> bool {
         self.waiting = None;
+        self.patches += 1;
         for splice in std::mem::take(&mut self.sent) {
             let new = self.sections[splice.insert].iter().map(|s| (s.hash, s.line));
             self.page.splice(splice.at..splice.at + splice.remove, new);
         }
+        // Not earlier: until this answer the reader could scroll the whole page.
+        if std::mem::take(&mut self.shrinks) && self.restore.is_none() {
+            self.restore = Some(self.place);
+        }
         if self.next.is_none() && self.queue.is_empty() {
             self.complete();
         }
+        self.page_is_at(place, false);
+        let Some((place, by_user)) = self.early.take() else { return false };
+        self.page_is_at(&place, by_user);
+        by_user
+    }
+
+    /// A message of the page about its place: `<patches> <place>`. `true`: the user has scrolled it.
+    pub fn page_says(&mut self, message: &str, by_user: bool) -> bool {
+        let Some((patches, place)) = message.split_once(' ') else { return false };
+        if patches.parse().is_ok_and(|n: u32| n > self.patches) {
+            // Its sections are not in `page` yet.
+            let by_user = by_user || self.early.as_ref().is_some_and(|e| e.1);
+            self.early = Some((place.into(), by_user));
+            return false;
+        }
+        self.page_is_at(place, by_user);
+        by_user
     }
 
     fn complete(&mut self) {
@@ -279,8 +313,15 @@ impl Tab {
             let splices = diff(&page, &hashes(&sections));
             self.queue = portions(splices, PORTION_SECTIONS, PORTION_BYTES, |i| sections[i].html.len());
             self.sections = sections;
-            self.text = text;
+            let old = std::mem::replace(&mut self.text, text);
+            self.page.iter_mut().for_each(|p| p.1 = old.line_in(&self.text, f64::from(p.1)) as u32);
+            for place in [Some(&mut self.place), self.restore.as_mut()].into_iter().flatten() {
+                if let Place::Line(line) = place {
+                    *line = old.line_in(&self.text, *line);
+                }
+            }
             self.mixed = !self.page.is_empty();
+            self.shrinks = self.mixed && self.queue.len() > 1;
             self.partial = self.cut;
         }
         if !self.queue.is_empty() && self.started.elapsed() > LONGEST_SHOW {
@@ -360,7 +401,7 @@ impl Tab {
     }
 
     /// The page says what it has at its top: `top`, `end` or `<section> <line in it>`.
-    pub fn page_is_at(&mut self, place: &str, by_user: bool) {
+    fn page_is_at(&mut self, place: &str, by_user: bool) {
         if by_user {
             self.restore = None;
             self.reveal = None;

@@ -15,6 +15,7 @@ final class SnippetSession {
     private var observer: NSObjectProtocol?
 
     /// Puts `snippet` in place of `range` (the typed abbreviation) as one step of Undo and selects its first field.
+    /// In a cell of a table the snippet is of one line.
     static func insert(_ snippet: Snippet, replacing range: NSRange, typed: String, in view: ZTextView) {
         let text = view.text
         let lineStart = view.lineIndex.start(ofLine: view.lineIndex.line(at: range.location))
@@ -22,13 +23,25 @@ final class SnippetSession {
         while blank < range.location, text.character(at: blank) == 0x20 || text.character(at: blank) == 0x09 { blank += 1 }
         let capitals = view.options.language?.ignoresCase == true
             && typed.contains(where: \.isUppercase) && !typed.contains(where: \.isLowercase)
-        let expansion = snippet.expand(indent: text.substring(with: NSRange(location: lineStart, length: blank - lineStart)),
+        var expansion = snippet.expand(indent: text.substring(with: NSRange(location: lineStart, length: blank - lineStart)),
                                        unit: view.options.indent.unit, lineEnding: view.lineEnding.sequence, uppercase: capitals)
         view.snippet = nil
-        let fields = expansion.fields.map { NSRange(location: range.location + $0.location, length: $0.length) }
-        let end = range.location + expansion.end
-        guard view.apply([TextEdit(range, expansion.text)], selection: [fields.first ?? NSRange(location: end, length: 0)],
-                         actionName: L("Заготовка", "Snippet", context: "undo")) else { return }
+        let isInCell = view.isInTableCell, actionName = L("Заготовка", "Snippet", context: "undo")
+        var start = range.location
+        if isInCell {
+            expansion = expansion.inTableCell()
+            // By the rules of the cell, which may also add a `|` before it.
+            guard view.changeCell(range, to: expansion.text, actionName: actionName) else { return }
+            start = view.selectedRange().location - expansion.text.utf16.count
+        }
+        let fields = expansion.fields.map { NSRange(location: start + $0.location, length: $0.length) }
+        let end = start + expansion.end
+        let selection = fields.first ?? NSRange(location: end, length: 0)
+        if isInCell {
+            view.setSelectedRange(selection)
+        } else {
+            guard view.apply([TextEdit(range, expansion.text)], selection: [selection], actionName: actionName) else { return }
+        }
         if !fields.isEmpty { view.snippet = SnippetSession(view: view, fields: fields, end: end) }
     }
 

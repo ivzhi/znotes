@@ -205,7 +205,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     /// The snippets the word at `prefix` may turn into: not in a string or a comment, not after a dot, not in the middle
-    /// of a word; in HTML only between tags.
+    /// of a word; in HTML only between tags. A cell of a table is one line: only those of one line go there.
     private func snippets(in view: ZTextView, prefix: NSRange, collector: WordCollector) -> [Snippet] {
         guard let language = view.options.language else { return [] }
         let all = Snippet.all(for: language.id)
@@ -216,7 +216,7 @@ final class CompletionController: NSObject, NSTableViewDataSource, NSTableViewDe
         if caret > 0, scanner.tokens(in: text, range: NSRange(location: caret - 1, length: 1))
             .contains(where: { $0.kind == .string || $0.kind == .comment }) { return [] }
         if language.id == "html", !HTMLTags.isMarkup(in: text, at: start, scanner: scanner) { return [] }
-        return all
+        return view.isInTableCell ? all.filter { !$0.body.contains("\n") } : all
     }
 
     // MARK: The panel

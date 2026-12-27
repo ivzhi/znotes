@@ -978,6 +978,151 @@ final class TableCommandTests: TableTestCase {
         XCTAssertEqual(tv.string, "one\n\n| a | b |\n|---|---|\n\nend", "⇧⌘K")
     }
 
+    // MARK: Columns from any cell of a short row
+
+    private static let wide = "| a | b | c | d |\n|---|---|---|---|\n"
+    /// The same row of one cell in three styles. In the last one the text ends where the missing cells are.
+    private static let shortRows = ["| 1 |", "1 |", "1"]
+
+    /// Puts the cursor into the cell of the second row, with Tab or with the mouse.
+    private func enterShortRow(column: Int, byMouse: Bool) throws {
+        if byMouse {
+            try click(middle(4 + column))
+        } else {
+            enter(after: "1")
+            for _ in 0..<column { try key(tab) }
+        }
+        XCTAssertEqual(tv.tableCell?.index, 4 + column)
+        XCTAssertFalse(doc.isDirty)
+        doc.undoManager.removeAllActions() // the keys of the tests leave empty groups
+    }
+
+    /// The lines of the wide table after the command in a cell of its short row.
+    private func wide(_ command: String, _ row: String, column: Int) -> String {
+        var names = ["a", "b", "c", "d"], dashes = Array(repeating: "---", count: 4), row = row
+        switch command {
+        case "table-column-left", "table-column-right":
+            let at = command.hasSuffix("left") ? column : column + 1
+            names.insert("", at: at)
+            dashes.insert(" --- ", at: at)
+            if at == 0 { row = row.hasSuffix("|") ? "|  | 1 |" : "|  | 1" }
+        case "table-delete-column":
+            names.remove(at: column)
+            dashes.remove(at: column)
+            if column == 0 { row = "|  |" }
+        default:
+            dashes[column] = ["table-align-left": ":--", "table-align-center": ":-:", "table-align-right": "--:"][command]!
+        }
+        return "| " + names.joined(separator: " | ") + " |\n|" + dashes.joined(separator: "|") + "|\n" + row
+    }
+
+    // Missing cells are all at one place of the text: the command works in the one with the cursor.
+    func testColumnsFromMissingCells() throws {
+        for row in Self.shortRows {
+            let text = Self.wide + row + "\n\nend"
+            for byMouse in [false, true] {
+                for column in 0..<4 {
+                    for (command, next) in [("table-column-left", column), ("table-column-right", column + 1), ("table-delete-column", min(column, 2)),
+                                            ("table-align-left", column), ("table-align-center", column), ("table-align-right", column)] {
+                        let what = "\(command), \(row), column \(column), mouse: \(byMouse)"
+                        try open(text)
+                        try enterShortRow(column: column, byMouse: byMouse)
+                        run(command)
+                        XCTAssertEqual(tv.string, wide(command, row, column: column) + "\n\nend", what)
+                        XCTAssertEqual(tv.tableCell.map { [$0.row, $0.column] }, [1, next], what)
+                        XCTAssertEqual(grid?.active?.cell, tv.tableCell?.index, what)
+                        XCTAssertNotNil(cellEditor, what)
+                        undo()
+                        XCTAssertEqual(tv.string, text, what)
+                        XCTAssertFalse(doc.undoManager.canUndo, "\(what): one step")
+                    }
+                }
+            }
+        }
+    }
+
+    // The next command works in the cell the last one left the cursor in.
+    func testColumnCommandsOneAfterAnother() throws {
+        for row in Self.shortRows {
+            for (command, column, header) in [("table-delete-column", 3, "| a | b |"), ("table-column-right", 2, "| a | b | c |  |  | d |"),
+                                              ("table-column-left", 2, "| a | b |  |  | c | d |")] {
+                try open(Self.wide + row + "\n\nend")
+                try enterShortRow(column: column, byMouse: false)
+                run(command)
+                run(command)
+                XCTAssertTrue(tv.string.hasPrefix(header + "\n"), "\(command), \(row): \(tv.string)")
+                XCTAssertTrue(tv.string.hasSuffix("|\n\(row)\n\nend"), "\(command), \(row): \(tv.string)")
+                undo()
+                undo()
+                XCTAssertEqual(tv.string, Self.wide + row + "\n\nend")
+            }
+            // Rows keep the column.
+            try open(Self.wide + row + "\n2 |\n\nend")
+            try enterShortRow(column: 2, byMouse: false)
+            run("table-delete-row")
+            XCTAssertEqual(tv.string, Self.wide + "2 |\n\nend")
+            XCTAssertEqual(tv.tableCell?.index, 6, row)
+            run("table-column-left")
+            XCTAssertTrue(tv.string.hasPrefix("| a | b |  | c | d |\n"), tv.string)
+        }
+    }
+
+    // Until the next layer there is no grid, and nobody knows the cell: another column is not touched.
+    func testSecondColumnCommandBeforeTheNextLayer() throws {
+        for row in Self.shortRows {
+            for column in 0..<4 {
+                for command in ["table-delete-column", "table-column-right", "table-align-center"] {
+                    let what = "\(command), \(row), column \(column)"
+                    try open(Self.wide + row + "\n\nend")
+                    try enterShortRow(column: column, byMouse: false)
+                    run("test-slow:300")
+                    run(command)
+                    XCTAssertEqual(try state()["formatted"] as? Bool, false, what)
+                    let once = tv.string, first = tv.selectedRange()
+                    XCTAssertEqual(once, wide(command, row, column: column) + "\n\nend", what)
+                    run(command)
+                    if tv.string != once {
+                        // The cell was the only one at this place.
+                        XCTAssertEqual(column, 0, what)
+                        XCTAssertNotEqual(command, "table-column-right", what)
+                    }
+                    if tv.string == once { XCTAssertEqual(tv.selectedRange(), first, what) }
+                    try until { $0["formatted"] as? Bool == true }
+                    if tv.string == once {
+                        let next = command == "table-column-right" ? column + 1 : command == "table-delete-column" ? min(column, 2) : column
+                        XCTAssertEqual(tv.tableCell.map { [$0.row, $0.column] }, [1, next], "\(what): the cell is kept for the next layer")
+                    }
+                    run("test-slow:0")
+                }
+            }
+        }
+    }
+
+    // In the source there are only the cells of the text.
+    func testColumnsInTheSource() throws {
+        for show in ["mode-source", "mode-split", "table-source"] {
+            for row in Self.shortRows {
+                let text = Self.wide + row + "\n\nend"
+                for command in ["table-column-left", "table-column-right", "table-delete-column", "table-align-center"] {
+                    try open(text)
+                    if show != "table-source" { run(show) }
+                    select(NSMaxRange(range("1")))
+                    if show == "table-source" { run(show) }
+                    XCTAssertNil(tv.tableCell)
+                    run(command)
+                    XCTAssertEqual(tv.string, wide(command, row, column: 0) + "\n\nend", "\(show), \(command), \(row)")
+                    guard row.hasSuffix("|") else { continue }
+                    try open(text)
+                    if show != "table-source" { run(show) }
+                    select(NSMaxRange(range(row)))
+                    if show == "table-source" { run(show) }
+                    run(command)
+                    XCTAssertEqual(tv.string, text, "\(show), \(command), \(row): after the last `|`")
+                }
+            }
+        }
+    }
+
     // MARK: The source
 
     // 51, FR-T2, FR-T10: the source of this table only, until the cursor leaves it.
@@ -1111,5 +1256,106 @@ final class TableCommandTests: TableTestCase {
         settle()
         XCTAssertEqual(cellEditor?.accessibilityLabel(), TableGridView.name(row: 1, column: 1))
         XCTAssertTrue(grid.accessibilityChildren()?[3] as AnyObject === cellEditor)
+    }
+}
+
+/// Snippets with the cursor in a cell: a cell is one line.
+@MainActor
+final class TableSnippetTests: TableTestCase {
+    private func openCell(_ language: String) throws {
+        try openMarked("| a¦ | b |\n|---|---|\n|  | d |\n\nend\n")
+        doc.languageOverride = .language(language)
+        settle()
+        select(NSMaxRange(range("|---|---|\n| ")))
+        XCTAssertNotNil(cellEditor, "the cell has the focus")
+    }
+
+    override func tearDown() {
+        MainActor.assumeIsolated { CompletionController.shared.close() }
+        super.tearDown()
+    }
+
+    private var shape: [Int] { grid.map { [$0.grid.rows, $0.grid.columns] } ?? [] }
+    private var selected: String { tv.text.substring(with: tv.selectedRange()) }
+
+    func testNoSnippetOfSeveralLinesInACell() throws {
+        for (language, trigger) in [("python", "if"), ("sql", "select"), ("go", "iferr")] {
+            for selector in [#selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertNewline(_:))] {
+                try openCell(language)
+                try write(trigger)
+                XCTAssertEqual(CompletionController.shared.snippetRows, [], trigger)
+                try key(selector)
+                XCTAssertEqual(shape, [2, 2], trigger)
+                XCTAssertTrue(tv.string.hasPrefix("| a | b |\n|---|---|\n| \(trigger)"), tv.string)
+                XCTAssertNil(tv.snippet, trigger)
+            }
+        }
+    }
+
+    // IVZH-73: Tab goes through the fields before it goes to the next cell, Esc leaves them.
+    func testASnippetOfOneLineInACellAndItsFields() throws {
+        try openCell("sql")
+        try write("join")
+        XCTAssertEqual(CompletionController.shared.snippetRows.first, 0)
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertTrue(tv.string.contains("| join table_name on left_id = right_id | d |"), tv.string)
+        XCTAssertEqual(selected, "table_name")
+        try write("t")
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(selected, "left_id")
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(selected, "right_id")
+        // To the end of the snippet, and then to the next cell.
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertNil(tv.snippet)
+        XCTAssertTrue(marked.contains("right_id¦ | d |"), marked)
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertTrue(marked.contains("| d¦ |"), marked)
+        XCTAssertEqual(shape, [2, 2])
+    }
+
+    // IVZH-73: the list of completions takes Tab and Esc before the fields; Enter goes to the row below.
+    func testTheListEscAndEnterWithTheFieldsOfASnippetInACell() throws {
+        try openCell("sql")
+        try write("join")
+        try key(#selector(NSResponder.insertTab(_:)))
+        try write("jo")
+        // The word typed above and the snippet.
+        XCTAssertEqual(CompletionController.shared.items, ["join", "join"])
+        try key(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(CompletionController.shared.items, [])
+        XCTAssertNotNil(tv.snippet)
+        try key(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertNil(tv.snippet)
+        XCTAssertNotNil(cellEditor)
+
+        try openCell("sql")
+        try write("join")
+        try key(#selector(NSResponder.insertTab(_:)))
+        try key(#selector(NSResponder.insertNewline(_:)))
+        XCTAssertTrue(marked.contains("right_id | d |\n\nend¦") || marked.contains("right_id | d |\n¦"), marked)
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertNil(tv.snippet)
+        XCTAssertEqual(shape, [2, 2])
+    }
+
+    func testAPipeInASnippetDoesNotSplitTheCell() throws {
+        try openCell("sql")
+        try write("x")
+        CompletionController.shared.close()
+        let typed = NSRange(location: tv.selectedRange().location - 1, length: 1)
+        grouped { SnippetSession.insert(Snippet("x", "a |${1:b|c}| ${2:d}$0"), replacing: typed, typed: "x", in: tv) }
+        settle()
+        XCTAssertTrue(tv.string.contains("| a \\|b\\|c\\| d | d |"), tv.string)
+        XCTAssertEqual(shape, [2, 2])
+        XCTAssertEqual(selected, "b\\|c")
+        try key(#selector(NSResponder.insertTab(_:)))
+        XCTAssertEqual(selected, "d")
+        // One step of Undo takes all of it away. The Tab above made a step with nothing in it.
+        undo()
+        undo()
+        XCTAssertTrue(tv.string.contains("| x | d |"), tv.string)
+        redo()
+        XCTAssertTrue(tv.string.contains("| a \\|b\\|c\\| d | d |"), tv.string)
     }
 }

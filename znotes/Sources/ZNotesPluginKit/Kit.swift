@@ -574,6 +574,16 @@ public struct ZNotesDecoration: Equatable {
     }
 }
 
+/// The cell of a table that has the cursor on the screen.
+public struct ZNotesTableCursor: Equatable {
+    /// From 0; row 0 is the header.
+    public var row: Int, column: Int
+    /// Of the grid on the screen, the header included.
+    public var rows: Int, columns: Int
+    /// `ZNotesDecoration.id` of the table.
+    public var id: UInt64
+}
+
 // MARK: Commands of znotes
 
 /// A command of znotes a plugin can run with `ZNotesDoc.runHostCommand`.
@@ -608,6 +618,26 @@ public extension ZNotesDoc {
 
     func clearDecorations(layer: UInt32) throws {
         try ZNotesError.check(host.table.clear_decorations(host.me, handle, layer))
+    }
+
+    /// The cell with the cursor, also when several missing cells are at one place of the text. nil: the cursor is not in a grid of
+    /// this plugin, or the source of the table is shown. An older znotes throws `.unsupported`.
+    func tableCursor() throws -> ZNotesTableCursor? {
+        guard let get = host.table.table_cursor_get else { throw ZNotesError.unsupported }
+        var c = ZnTableCursor()
+        c.struct_size = UInt32(MemoryLayout<ZnTableCursor>.size)
+        let status = get(host.me, handle, &c)
+        if status == ZnStatus(ZN_ERR_NOT_FOUND) { return nil }
+        try ZNotesError.check(status)
+        return ZNotesTableCursor(row: Int(c.row), column: Int(c.column), rows: Int(c.rows), columns: Int(c.columns), id: c.deco_id)
+    }
+
+    /// Which of the cells at the cursor has it: call it right after setting the selection. The new layer may come later.
+    /// An older znotes throws `.unsupported`.
+    func setTableCursor(row: Int, column: Int) throws {
+        guard let set = host.table.table_cursor_set else { throw ZNotesError.unsupported }
+        guard let row = UInt32(exactly: row), let column = UInt32(exactly: column) else { throw ZNotesError.invalidArgument }
+        try ZNotesError.check(set(host.me, handle, row, column))
     }
 
     /// Runs a command of znotes on `target`, or on the current selection (`nil`; `baseRevision` is then not checked).

@@ -1,9 +1,13 @@
 import AppKit
 import ZNotesCore
 
+// The views of the rows have names for Objective-C, without a dot. When the outline first moves a view of a class, AppKit looks
+// for a class "_NSViewAnimator_" + its name, and for a name with a dot Swift goes through the types of all loaded libraries:
+// 80 – 600 ms of the main thread on a slow Mac when a folder is expanded for the first time.
+
 /// A file or a folder: icon and name. An open file is bold, one with unsaved changes has the stroke of a marker behind
 /// the name; VoiceOver hears both.
-final class TreeEntryView: NSTableCellView {
+@objc(ZNTreeEntryView) final class TreeEntryView: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("entry")
     private let icon = NSImageView()
     let label = NSTextField(labelWithString: "")
@@ -183,7 +187,7 @@ final class TreeEntryView: NSTableCellView {
 }
 
 /// "‹ › Files, 1 of 3" under the files of a big folder.
-final class TreePagerView: NSTableCellView {
+@objc(ZNTreePagerView) final class TreePagerView: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("pager")
     let previous = NSButton(), next = NSButton()
     let label = NSTextField(labelWithString: "")
@@ -238,7 +242,7 @@ final class TreePagerView: NSTableCellView {
 }
 
 /// "No access" and the like instead of the contents of a folder.
-final class TreeMessageView: NSTableCellView {
+@objc(ZNTreeMessageView) final class TreeMessageView: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("message")
     private let label = NSTextField(labelWithString: "")
 
