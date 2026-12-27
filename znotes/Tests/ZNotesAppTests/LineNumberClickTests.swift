@@ -169,7 +169,7 @@ final class LineNumberClickTests: DecorationTestCase {
             try clickNumber(ofLine: 1, flags: flags)
             XCTAssertEqual(tv.selectedRange(), NSRange(location: 1, length: 0))
         }
-        // The third click of a triple one keeps what the second selectedText.
+        // The third click of a triple one keeps what the second selected.
         try clickNumber(ofLine: 1, clicks: 3)
         XCTAssertEqual(selectedText, "two\n")
     }
@@ -224,6 +224,7 @@ final class LineNumberClickWysiwygTests: TableTestCase {
             select(0)
             try clickNumbers(y: y)
             XCTAssertEqual(selectedText, "| a | b |\n", "the number of a table is that of its first line")
+            XCTAssertNil(self.grid, "a selection wider than a cell shows the source of the table")
             XCTAssertTrue(window.firstResponder === tv)
         }
         try clickNumber(ofLine: 7)
