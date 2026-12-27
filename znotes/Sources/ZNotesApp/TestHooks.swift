@@ -37,6 +37,15 @@ import ZNotesPlugins
 ///   `ui-snapshots` (path: a folder for a picture of every window and of every section of the settings),
 ///   `file-panel` (name: `open` or `save`; path, text: accepts the panel with this file, writes what the panel shows into the file `text`;
 ///   goes on when the file is saved or opened, `timeout` seconds for each wait).
+/// Waiting for an event, `timeout` seconds at most (10): `session-wait` (all changes so far are in the session on the disk),
+///   `place-wait` (a restored tab has its text, and its scroll position is not corrected any more), `notice-wait` (text: the message
+///   about missing files has it; none: no message is on its way), `alert-wait` (name; count: that many of them, 1 without it),
+///   `text-wait` (text: the active tab has it), `disk-wait` (path: znotes has looked at the file since a step changed it),
+///   `regex-wait` (the regular expression editor shows the result for its fields), `thread-wait` (name: no thread has it any more),
+///   `ui-wait` (name: a key of `pluginState`; text: its JSON has it, `pattern`: does not have it).
+///   A plain `wait` is for what has no event: that nothing happens meanwhile, or that the app is killed during it.
+/// - `ZNOTES_TEST_SESSION_DELAY=<ms>`: with a script, the session is written this long after a change instead of 1 s. Not for
+///   tests of what `kill -9` may lose.
 /// - `ZNOTES_TEST_RESTART_SCRIPT=<json>`: the script of the run that znotes starts when it restarts itself; the first
 ///   script is not run again.
 /// - `ZNOTES_TEST_KILL_AT=<point>`: znotes kills itself while it renames or moves a file: `journal` (nothing is renamed yet),
@@ -60,6 +69,15 @@ enum TestHooks {
         if rename(url.path, place.path) != 0 { try FileManager.default.moveItem(at: url, to: place) } // from another disk
         return place
     }
+
+    static var sessionWriteDelay: TimeInterval? {
+        scriptPath == nil ? nil : env["ZNOTES_TEST_SESSION_DELAY"].flatMap(Double.init).map { $0 / 1000 }
+    }
+
+    /// Files that steps have changed and `AppController.checkDisk` has not looked at since.
+    private static var uncheckedFiles: Set<String> = []
+    private static func fileChanged(_ path: String) { uncheckedFiles.insert(URL(fileURLWithPath: path).standardizedFileURL.path) }
+    static func diskChecked(_ url: URL) { uncheckedFiles.remove(url.standardizedFileURL.path) }
 
     /// `kill -9` at a point of a renaming.
     static func reached(_ point: String) {
@@ -426,6 +444,30 @@ enum TestHooks {
             next(0.05)
         case "wait":
             next(Double(step.ms ?? 0) / 1000)
+        case "place-wait":
+            waitUntil(timeout: step.timeout ?? 20, app: app, what: "the end of restoring the scroll position") {
+                guard let doc = wc.activeDocument, let editor = doc.editor, !doc.needsLoadFromDisk else { return false }
+                return editor.textView.window != nil && editor.restored?.pending == nil
+            } done: { next(0.1) } // drawn after the last correction
+        case "notice-wait":
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "the message \(step.text ?? "about missing files"), now: \(wc.noticeBar.text)") {
+                guard let want = step.text else { return !app.hasUnreportedFiles }
+                return !wc.noticeBar.isHidden && wc.noticeBar.text.contains(want)
+            } done: { next(0) }
+        case "text-wait":
+            let want = step.text ?? ""
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "the text \(want.prefix(100))") {
+                wc.activeDocument?.text.contains(want) == true
+            } done: { next(0) }
+        case "ui-wait":
+            var last = ""
+            waitUntil(timeout: step.timeout ?? 10, app: app,
+                      what: "\(step.name ?? "") \(step.text.map { "with \($0)" } ?? "") \(step.pattern.map { "without \($0)" } ?? ""), now: \(last.prefix(500))") {
+                let value = pluginStateObject(app, wc)[step.name ?? ""]
+                last = value.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) }
+                    .map { String(decoding: $0, as: UTF8.self) } ?? ""
+                return (step.text.map(last.contains) ?? true) && !(step.pattern.map(last.contains) ?? false)
+            } done: { next(0) }
         case "mark":
             if let p = step.path { FileManager.default.createFile(atPath: p, contents: Data("\(Date().timeIntervalSince1970)".utf8)) }
             next(0)
@@ -454,7 +496,7 @@ enum TestHooks {
             next(0.05)
         case "ui-open":
             UITexts.openEverything(app, wc)
-            next(1) // the preview of the encodings is computed in the background
+            waitUntil(timeout: step.timeout ?? 20, app: app, what: "the contents of the windows") { UITexts.isEverythingShown(wc) } done: { next(0.2) }
         case "ui-texts":
             if let p = step.path, let data = try? JSONSerialization.data(withJSONObject: UITexts.all(), options: [.prettyPrinted, .sortedKeys]) {
                 FileManager.default.createFile(atPath: p, contents: data)
@@ -755,6 +797,10 @@ enum TestHooks {
             // name: selector sent along the responder chain of the regex editor (e.g. "undo:").
             if let n = step.name { _ = RegexWindowController.current?.window?.firstResponder?.tryToPerform(Selector(n), with: nil) }
             next(0.05)
+        case "regex-wait":
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "the result of the regular expression") {
+                RegexWindowController.current?.isUpToDate == true
+            } done: { next(0) }
         case "regex-dump":
             if let p = step.path, let rw = RegexWindowController.current {
                 let s = rw.state
@@ -783,15 +829,40 @@ enum TestHooks {
             _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: !app.windowControllers.isEmpty)
             next(0.3)
         case "write-file":
-            if let p = step.path { try? Data((step.text ?? "").utf8).write(to: URL(fileURLWithPath: p)) }
+            if let p = step.path {
+                fileChanged(p)
+                try? Data((step.text ?? "").utf8).write(to: URL(fileURLWithPath: p))
+            }
             next(0)
         case "remove-file":
-            if let p = step.path { try? FileManager.default.removeItem(atPath: p) }
+            if let p = step.path {
+                fileChanged(p)
+                try? FileManager.default.removeItem(atPath: p)
+            }
             next(0)
         case "move-file":
             // As `mv`: a file at the new place (text) is replaced in one step.
-            if let p = step.path, let to = step.text { rename(p, to) }
+            if let p = step.path, let to = step.text {
+                fileChanged(to)
+                rename(p, to)
+            }
             next(0)
+        case "session-wait":
+            // Not at once: a restored session is marked as changed a turn of the main loop later.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                waitUntil(timeout: step.timeout ?? 10, app: app, what: "the session to be written") { app.isSessionWritten } done: { next(0) }
+            }
+        case "alert-wait":
+            let name = step.name ?? ""
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "the alert \(name), shown: \(Alerts.shown)") {
+                Alerts.shown.filter { $0 == name }.count >= step.count ?? 1
+            } done: { next(0.05) }
+        case "thread-wait":
+            let name = step.name ?? ""
+            waitUntil(timeout: step.timeout ?? 30, app: app, what: "the end of the thread \(name)") { !hasThread(name) } done: { next(0) }
+        case "disk-wait":
+            let path = URL(fileURLWithPath: step.path ?? "").standardizedFileURL.path
+            waitUntil(timeout: step.timeout ?? 10, app: app, what: "a look at \(path)") { !uncheckedFiles.contains(path) } done: { next(0.05) }
         case "answer":
             let button = ["first", "second", "third"].firstIndex(of: step.name ?? "") ?? -1
             if !Alerts.click(button) { Alerts.note(id: "no sheet to answer") }
@@ -872,6 +943,20 @@ enum TestHooks {
         return { aimed.forEach { $0.target = nil } }
     }
 
+    private static func hasThread(_ name: String) -> Bool {
+        var threads: thread_act_array_t?, count = mach_msg_type_number_t(0)
+        guard task_threads(mach_task_self_, &threads, &count) == KERN_SUCCESS, let threads else { return false }
+        defer {
+            for i in 0..<Int(count) { mach_port_deallocate(mach_task_self_, threads[i]) }
+            vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: threads)), vm_size_t(Int(count) * MemoryLayout<thread_act_t>.stride))
+        }
+        return (0..<Int(count)).contains { i in
+            var buffer = [CChar](repeating: 0, count: 64)
+            guard let thread = pthread_from_mach_thread_np(threads[i]) else { return false }
+            return pthread_getname_np(thread, &buffer, buffer.count) == 0 && String(cString: buffer) == name
+        }
+    }
+
     private static func runPluginCommand(_ name: String?, argument: String?, _ app: AppController, _ wc: MainWindowController) {
         guard let name, let slash = name.lastIndex(of: "/"), let doc = wc.activeDocument else { return }
         let command = String(name[name.index(after: slash)...]) + (argument.map { ":" + $0 } ?? "")
@@ -943,7 +1028,14 @@ enum TestHooks {
 
     /// Plugins, their menu and toolbar as the user sees them, and the active tab's text.
     static func writePluginState(_ app: AppController, _ wc: MainWindowController, to path: String) {
-        guard let host = app.plugins else { return }
+        guard app.plugins != nil else { return }
+        if let data = try? JSONSerialization.data(withJSONObject: pluginStateObject(app, wc), options: [.prettyPrinted, .sortedKeys]) {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+
+    private static func pluginStateObject(_ app: AppController, _ wc: MainWindowController) -> [String: Any] {
+        guard let host = app.plugins else { return [:] }
         host.refreshLanguages() // as opening the manager does
         let rt = host.runtime
         let plugins: [[String: Any]] = rt.store.records.map { r in
@@ -1001,9 +1093,7 @@ enum TestHooks {
         }
         json["panel"] = wc.panelDump()
         json["languages"] = InterfaceLanguage.choices.map { [$0.code, InterfaceLanguage.name($0)] }
-        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            FileManager.default.createFile(atPath: path, contents: data)
-        }
+        return json
     }
 
     /// Paragraphs at the places where they are on the screen, from the views TextKit draws them into. Neither estimates

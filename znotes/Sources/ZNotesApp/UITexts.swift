@@ -3,6 +3,13 @@ import ZNotesCore
 
 /// For tests: every text znotes shows in its windows and menus, to find the ones that are not translated.
 enum UITexts {
+    private static var mojibake: MojibakeSession?
+
+    /// What `openEverything` leaves to be computed in the background is on the screen.
+    static func isEverythingShown(_ wc: MainWindowController) -> Bool {
+        MainActor.assumeIsolated { mojibake?.isSettled != false } && RegexWindowController.current?.isUpToDate == true && (wc.folderTree?.outline.numberOfRows ?? 0) > 0
+    }
+
     static func openEverything(_ app: AppController, _ wc: MainWindowController) {
         wc.showReplaceBar(nil)
         wc.noticeBar.missing = ["a", "b"].map { MissingFile(id: UUID(), name: "\($0).txt", path: "/\($0)", textIsInTab: true) }
@@ -16,7 +23,10 @@ enum UITexts {
         app.plugins?.showManager()
         MainActor.assumeIsolated {
             if let doc = wc.activeDocument, let tv = doc.editor?.textView, let window = wc.window,
-               let session = MojibakeSession(document: doc, view: tv) { MojibakePanel.present(session, in: window) }
+               let session = MojibakeSession(document: doc, view: tv) {
+                mojibake = session
+                MojibakePanel.present(session, in: window)
+            }
         }
     }
 

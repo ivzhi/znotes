@@ -64,7 +64,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// Tabs are on their way from closed windows to open ones: the last written session is right, a new one would not be.
     private var movingTabs = false
     /// Delay between the first unsaved change and its write: bounds data loss on a crash to ~1 s.
-    static let sessionWriteDelay: TimeInterval = 1.0
+    static let sessionWriteDelay: TimeInterval = TestHooks.sessionWriteDelay ?? 1.0
+    /// Writes given to `sessionQueue` that are not over yet.
+    private var sessionWritesUnderWay = 0
+    /// All changes so far are on the disk (end-to-end tests wait for it).
+    var isSessionWritten: Bool { sessionTimer == nil && sessionWritesUnderWay == 0 }
 
     var effectiveSettings: AppSettings {
         var s = settings
@@ -785,6 +789,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Compares the document with its file on disk and asks what to do if the file changed.
     func checkDisk(_ doc: Document, in wc: MainWindowController, restoredSession: Bool = false) {
+        if let url = doc.fileURL { TestHooks.diskChecked(url) }
         if doc.vanished != nil { relinkReturnedFile(doc); return }
         if doc.needsLoadFromDisk, doc.loadFailed { loadFromDisk(doc, in: wc); return }
         if doc.needsLoadFromDisk, !doc.isDirty, let url = doc.fileURL, FileFingerprint.of(url) == nil {
@@ -844,6 +849,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Files deleted together are noticed one after another: they are collected for a moment and named in one message.
     static let vanishedFilesDelay: TimeInterval = 0.5
+
+    /// Missing files the window does not name yet (end-to-end tests wait until there are none).
+    var hasUnreportedFiles: Bool { !vanishedFiles.isEmpty }
 
     private func report(_ file: MissingFile) {
         vanishedFiles.append(file)
@@ -1100,7 +1108,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 }
             }
         }
-        if synchronously { sessionQueue.sync(execute: work) } else { sessionQueue.async(execute: work) }
+        if synchronously {
+            sessionQueue.sync(execute: work)
+        } else {
+            sessionWritesUnderWay += 1
+            sessionQueue.async {
+                work()
+                // After the new attempt that a failed write asks for.
+                DispatchQueue.main.async { [weak self] in self?.sessionWritesUnderWay -= 1 }
+            }
+        }
     }
 
     /// Windows in front-to-back order is not stable across restarts; keep creation order instead.
