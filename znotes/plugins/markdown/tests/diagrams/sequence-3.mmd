@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant A
+    create participant C
+    A->>C: Hello
+    Note right of C: one<br/>two
+    critical connect
+        A->>C: try
+    option failed
+        A->>A: log
+    end
+    break stop
+        C->>A: bye
+    end
+    destroy C
+    A-xC: end
+    link A: Site @ https://example.com

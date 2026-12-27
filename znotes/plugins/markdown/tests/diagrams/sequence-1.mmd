@@ -1,0 +1,13 @@
+sequenceDiagram
+    title Вход в систему
+    autonumber
+    actor Аня
+    participant W as Сайт
+    participant S as Сервер
+    Аня->>W: Логин и пароль
+    activate W
+    W->>+S: POST /login
+    S-->>-W: 200 OK
+    deactivate W
+    Note over W,S: Ответ хранится час
+    W-->>Аня: Готово

@@ -22,7 +22,7 @@ codesign --force --sign - libhello.dylib
 codesign --force --options runtime --timestamp --sign "Developer ID Application: Имя (TEAMID)" libhello.dylib
 ```
 
-Если плагин запускает свою программу, она лежит рядом с библиотекой и подписывается так же, до подписи приложения. Во встроенном Markdown это `znotes-markdown-image`: `plugins/markdown/build.sh` подписывает оба файла с hardened runtime, `scripts/check-bundle-markdown.sh` проверяет подпись и показывает картинку в собранном приложении.
+Если плагин запускает свою программу, она лежит рядом с библиотекой и подписывается так же, до подписи приложения. Во встроенном Markdown это `znotes-markdown-image` и `znotes-diagram`: `plugins/markdown/build.sh` подписывает все файлы с hardened runtime, у `znotes-diagram` есть ещё право `allow-jit` (`diagram.entitlements`), `scripts/check-bundle-markdown.sh` проверяет подписи и показывает картинку и диаграмму в собранном приложении.
 
 ## Карантин
 

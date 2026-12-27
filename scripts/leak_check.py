@@ -45,10 +45,11 @@ HOME_PATH = re.compile(r"[\\/](Users|home)[\\/]+(\w[\w.-]*)")
 HOME_ALLOWED = {("Users", "runner"), ("Users", "u"), ("home", "u")}
 # The lookbehinds here and in LOCAL_HOST keep the search linear on long runs of letters: one attempt per run.
 EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+(?:\[bot\])?@((?:[\w-]+\.)+[^\W\d_]{2,})")
-# Service and documentation (RFC 2606) addresses, SSH remotes, image names such as icon@2x.png, and the author of the
-# WTFPL, whose copyright line is a part of LICENSE.
+# Service and documentation (RFC 2606) addresses, SSH remotes, image names such as icon@2x.png, and the authors in
+# copyright lines that their licenses require to keep: the WTFPL in LICENSE, arrayref and slotmap in the third-party ones.
 EMAIL_ALLOWED = re.compile(
-    r"(?:no-?reply@.+|.+@users\.noreply\.github\.com|git@github\.com|sam@hocevar\.net|.+@example\.(?:com|org|net)"
+    r"(?:no-?reply@.+|.+@users\.noreply\.github\.com|git@github\.com|sam@hocevar\.net"
+    r"|roundyd@physics\.oregonstate\.edu|orsonpeters@gmail\.com|.+@example\.(?:com|org|net)"
     r"|.+@[23]x\.(?:png|jpe?g|gif|svg|webp|pdf))",
     re.IGNORECASE,
 )

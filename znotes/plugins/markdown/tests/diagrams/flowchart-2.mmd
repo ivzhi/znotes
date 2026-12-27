@@ -1,0 +1,14 @@
+flowchart LR
+    subgraph one [First]
+        a1[(Database)] --> a2[[Sub]]
+    end
+    subgraph two
+        direction TB
+        b1{{Hex}} --o b2>Flag]
+        b2 --x b3[\Alt\]
+    end
+    one --> two
+    classDef hot fill:#f96,stroke:#333,stroke-width:4px,color:#000
+    class a1 hot
+    style b1 fill:#bbf,stroke-dasharray: 5 5
+    linkStyle 0 stroke:#ff3,stroke-width:4px

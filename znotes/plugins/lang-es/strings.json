@@ -2904,6 +2904,10 @@
         "ru": "Маркированный список",
         "text": "Lista con viñetas"
       },
+      "C4 diagram": {
+        "ru": "Диаграмма C4",
+        "text": "Diagrama C4"
+      },
       "Cancel": {
         "ru": "Отмена",
         "text": "Cancelar"
@@ -2915,6 +2919,10 @@
       "Choose…": {
         "ru": "Выбрать…",
         "text": "Elegir…"
+      },
+      "Class diagram": {
+        "ru": "Диаграмма классов",
+        "text": "Diagrama de clases"
       },
       "Clear Column Alignment": {
         "ru": "Убрать выравнивание колонки",
@@ -2948,9 +2956,17 @@
         "ru": "Описание",
         "text": "Descripción"
       },
+      "Diagram {}": {
+        "ru": "Диаграмма {}",
+        "text": "Diagrama {}"
+      },
       "Done": {
         "ru": "Готово",
         "text": "Listo"
+      },
+      "Entity relationship diagram": {
+        "ru": "Диаграмма «сущность — связь»",
+        "text": "Diagrama entidad-relación"
       },
       "File not found: {}": {
         "ru": "Файл не найден: {}",
@@ -2959,6 +2975,22 @@
       "File or address": {
         "ru": "Файл или адрес",
         "text": "Archivo o dirección"
+      },
+      "Flowchart": {
+        "ru": "Блок-схема",
+        "text": "Diagrama de flujo"
+      },
+      "Formulas are shown as text": {
+        "ru": "Формулы показаны текстом",
+        "text": "Las fórmulas se muestran como texto"
+      },
+      "Gantt chart": {
+        "ru": "Диаграмма Ганта",
+        "text": "Diagrama de Gantt"
+      },
+      "Git graph": {
+        "ru": "Граф Git",
+        "text": "Grafo de Git"
       },
       "Go to Preview": {
         "ru": "Перейти в рендер",
@@ -3016,6 +3048,10 @@
         "ru": "Курсив",
         "text": "Cursiva"
       },
+      "Line {} of the diagram": {
+        "ru": "Строка {} диаграммы",
+        "text": "Línea {} del diagrama"
+      },
       "Link": {
         "ru": "Ссылка",
         "text": "Enlace"
@@ -3035,6 +3071,10 @@
       "Markdown Preview": {
         "ru": "Рендер Markdown",
         "text": "Vista previa de Markdown"
+      },
+      "Mind map": {
+        "ru": "Интеллект-карта",
+        "text": "Mapa mental"
       },
       "Next Mode": {
         "ru": "Следующий режим",
@@ -3067,6 +3107,10 @@
       "Part of the document is shown.": {
         "ru": "Показана часть документа.",
         "text": "Se muestra una parte del documento."
+      },
+      "Pie chart": {
+        "ru": "Круговая диаграмма",
+        "text": "Gráfico circular"
       },
       "Plain Text": {
         "ru": "Обычный текст",
@@ -3112,9 +3156,21 @@
         "ru": "Раздел не найден: {}",
         "text": "Sección no encontrada: {}"
       },
+      "Sequence diagram": {
+        "ru": "Диаграмма последовательности",
+        "text": "Diagrama de secuencia"
+      },
       "Show Table Source": {
         "ru": "Показать исходник таблицы",
         "text": "Mostrar el código de la tabla"
+      },
+      "Showing {} of {}": {
+        "ru": "Показано {} из {}",
+        "text": "Se muestra {} de {}"
+      },
+      "Some icons are not drawn": {
+        "ru": "Некоторые значки не нарисованы",
+        "text": "Algunos iconos no se han dibujado"
       },
       "Source": {
         "ru": "Исходник",
@@ -3123,6 +3179,10 @@
       "Split": {
         "ru": "Сплит",
         "text": "Dividido"
+      },
+      "State diagram": {
+        "ru": "Диаграмма состояний",
+        "text": "Diagrama de estados"
       },
       "Stop": {
         "ru": "Остановить",
@@ -3156,6 +3216,18 @@
         "ru": "Курсор стоит не на ссылке",
         "text": "El cursor no está en un enlace"
       },
+      "The diagram could not be drawn": {
+        "ru": "Не удалось нарисовать диаграмму",
+        "text": "No se ha podido dibujar el diagrama"
+      },
+      "The diagram is too large": {
+        "ru": "Диаграмма слишком большая",
+        "text": "El diagrama es demasiado grande"
+      },
+      "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.": {
+        "ru": "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.",
+        "text": "El diagrama ha tardado más de 10 segundos y se ha detenido. Para volver a intentarlo, actualiza la vista previa."
+      },
       "The document could not be rendered.": {
         "ru": "Не удалось показать документ.",
         "text": "No se ha podido mostrar el documento."
@@ -3163,6 +3235,10 @@
       "The document is not saved yet": {
         "ru": "Документ ещё не сохранён",
         "text": "El documento aún no se ha guardado"
+      },
+      "The last correct version of the diagram is shown": {
+        "ru": "Показан последний верный вариант диаграммы",
+        "text": "Se muestra la última versión correcta del diagrama"
       },
       "The markup is too complex: nothing was changed": {
         "ru": "Слишком сложная разметка: команда не выполнена",
@@ -3176,9 +3252,33 @@
         "ru": "Рендер неожиданно завершился.",
         "text": "La vista previa se ha cerrado inesperadamente."
       },
+      "The program that draws diagrams did not start": {
+        "ru": "Программа для рисования диаграмм не запустилась",
+        "text": "El programa que dibuja diagramas no se ha iniciado"
+      },
+      "The program that draws diagrams gave no valid answer": {
+        "ru": "Программа для рисования диаграмм не дала верного ответа",
+        "text": "El programa que dibuja diagramas no ha dado una respuesta válida"
+      },
       "The rendered document next to its source, and editing in a formatted view: CommonMark and GFM.": {
         "ru": "Готовый вид документа рядом с исходником и правка в оформленном виде: CommonMark и GFM.",
         "text": "El documento con formato junto a su código, y edición en una vista con formato: CommonMark y GFM."
+      },
+      "There is no ELK layout: the usual one is used": {
+        "ru": "Раскладки ELK нет, взята обычная",
+        "text": "No hay disposición ELK: se usa la habitual"
+      },
+      "There is no such kind of diagram": {
+        "ru": "Нет такого вида диаграмм",
+        "text": "No existe ese tipo de diagrama"
+      },
+      "There is no such layout: the usual one is used": {
+        "ru": "Такой раскладки нет, взята обычная",
+        "text": "No existe esa disposición: se usa la habitual"
+      },
+      "Timeline": {
+        "ru": "Лента времени",
+        "text": "Línea de tiempo"
       },
       "Toggle Done": {
         "ru": "Отметить пункт",
@@ -3187,6 +3287,10 @@
       "Updating the preview…": {
         "ru": "Рендер обновляется…",
         "text": "Actualizando la vista previa…"
+      },
+      "User journey": {
+        "ru": "Путь пользователя",
+        "text": "Recorrido del usuario"
       },
       "WYSIWYG": {
         "ru": "WYSIWYG",

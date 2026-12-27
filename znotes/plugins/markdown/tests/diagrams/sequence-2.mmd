@@ -1,0 +1,23 @@
+sequenceDiagram
+    box rgb(230, 240, 255) Backend
+    participant A
+    participant B
+    end
+    loop Every minute
+        A->>B: ping
+        alt alive
+            B-->>A: pong
+        else dead
+            B--xA: timeout
+        end
+    end
+    par first
+        A-)B: event
+    and second
+        A->>A: think
+    end
+    opt maybe
+        rect rgb(255, 240, 200)
+            A->>B: colored
+        end
+    end

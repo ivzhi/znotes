@@ -6,9 +6,10 @@
 //! sections below. A block of several lines says how many (`data-n`): blank lines after it take no place on the page. The
 //! HTML may contain anything the author wrote: `page.js` lets only known tags and attributes through.
 
+use crate::diagram;
 use crate::nesting;
 use crate::parse::options;
-use comrak::nodes::{ListType, Node, NodeList, NodeValue, TableAlignment};
+use comrak::nodes::{ListType, Node, NodeCodeBlock, NodeList, NodeValue, TableAlignment};
 use comrak::{parse_document, Arena};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -281,6 +282,14 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
                     let _ = write!(out, "<zn-check{done} at=\"{line} {}\"></zn-check> ", at.column.saturating_sub(1));
                 }
             }
+            NodeValue::CodeBlock(c) if enter && is_diagram(c) => {
+                out.push_str("<zn-diagram lang=\"mermaid\"");
+                place((l, lines_of(node)), out);
+                out.push('>');
+                // The engines know one kind of line break.
+                escape(&c.literal.replace("\r\n", "\n").replace('\r', "\n"), out);
+                out.push_str("</zn-diagram>\n");
+            }
             NodeValue::CodeBlock(c) if enter => {
                 code(c.info.split_whitespace().next().unwrap_or(""), &c.literal, (l, lines_of(node)), out);
             }
@@ -336,6 +345,13 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
             _ => {}
         }
     }
+}
+
+/// A block that is shown as a picture (page.js). While it is being typed, before its last line is there, and when there is
+/// nothing in it, it is shown as code.
+fn is_diagram(block: &NodeCodeBlock) -> bool {
+    let name = block.info.split_whitespace().next().unwrap_or("");
+    block.fenced && block.closed && !block.literal.trim().is_empty() && diagram::language(name).is_some()
 }
 
 /// Elements that can be inside one another without end.
@@ -601,6 +617,35 @@ mod tests {
         let (old, new) = (render(&"- a\n".repeat(1200)), render(&("- b\n".to_string() + &"- a\n".repeat(1199))));
         assert_ne!(old[0].hash, new[0].hash);
         assert_eq!(old[1..], new[1..]);
+    }
+
+    #[test]
+    fn diagrams() {
+        let html = page("```mermaid x\ngraph TD; A-->B\n<b>&\n```\n");
+        let want = "<zn-diagram lang=\"mermaid\" data-l=\"0\" data-n=\"4\">graph TD; A--&gt;B\n&lt;b&gt;&amp;\n</zn-diagram>\n";
+        assert_eq!(html, want);
+        // In any place, with any line breaks and after the mark some editors put at the start of a file.
+        for text in [
+            "> ~~~ Mermaid\n> graph TD; A-->B\n> <b>&\n> ~~~\n",
+            "- x\n  ```mermaid\n  graph TD; A-->B\n  <b>&\n  ```\n",
+            "```mermaid\r\ngraph TD; A-->B\r\n<b>&\n```\r\n",
+            "```mermaid\rgraph TD; A-->B\r<b>&\r```\r",
+            "\u{feff}```mermaid\ngraph TD; A-->B\n<b>&\n```\n",
+        ] {
+            let html = page(text);
+            assert!(html.contains(">graph TD; A--&gt;B\n&lt;b&gt;&amp;\n</zn-diagram>"), "{text:?}: {html}");
+        }
+        // Not closed yet, empty, not fenced, in another language.
+        for text in [
+            "```mermaid\ngraph TD; A-->B\n",
+            "```mermaid\n\n```\n",
+            "    mermaid\n",
+            "```mermaids\nx\n```\n",
+            "> ```mermaid\n> x\n\n```\n",
+        ] {
+            let html = page(text);
+            assert!(!html.contains("zn-diagram") && html.contains("<pre"), "{text:?}: {html}");
+        }
     }
 
     #[test]

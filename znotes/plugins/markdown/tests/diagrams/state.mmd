@@ -1,0 +1,13 @@
+stateDiagram-v2
+    [*] --> Still
+    Still --> Moving: go
+    state Moving {
+        [*] --> Slow
+        Slow --> Fast
+        --
+        [*] --> Light
+    }
+    state fork <<fork>>
+    Moving --> fork
+    fork --> [*]
+    note right of Still: note

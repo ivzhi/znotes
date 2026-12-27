@@ -1,0 +1,5 @@
+graph TB
+    A["**Bold** and *italic*<br>two lines"] <--> B@{ shape: doc, label: "Document" }
+    B --- C@{ shape: cyl, label: "Store" }
+    C --> D & E
+    click A "https://example.com" "Open"
