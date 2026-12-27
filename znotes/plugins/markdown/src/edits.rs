@@ -495,6 +495,32 @@ impl Ops {
         }
     }
 
+    /// Where the marks of highlights will be in the new text: of `old` ones those that stay, and the new ones.
+    fn highlights(&mut self, old: Vec<usize>) -> Vec<usize> {
+        self.sort();
+        let gone = |at: &usize| {
+            let next = self.deleted.partition_point(|d| d.end <= *at);
+            self.deleted.get(next).is_some_and(|d| d.start <= *at)
+        };
+        let stay: Vec<usize> = old.into_iter().filter(|at| !gone(at)).collect();
+        let new: Vec<(usize, usize)> = (self.inserted.iter().enumerate())
+            // An empty pair is not a highlight yet.
+            .filter(|(_, (_, side, text))| !matches!(side, Side::Pair(_)) && text.contains(HIGHLIGHT))
+            .map(|(i, (at, ..))| (i, *at))
+            .collect();
+        let lengths: Vec<usize> = self.inserted.iter().map(|i| i.2.len()).collect();
+        let first: Vec<usize> = new.iter().map(|n| self.inserted.partition_point(|i| i.0 < n.1)).collect();
+        let map = self.map();
+        let mut out: Vec<usize> = stay.into_iter().map(|at| map(at, Some(Side::Open))).collect();
+        // After what else is inserted there before it.
+        let place = |((i, at), first): (&(usize, usize), usize)| {
+            map(*at, Some(Side::Close)) + lengths[first..*i].iter().sum::<usize>()
+        };
+        out.extend(new.iter().zip(first).map(place));
+        out.sort_unstable();
+        out
+    }
+
     /// `selection`: in the old text.
     fn finish(mut self, page: &Page, selection: &[Bytes]) -> Option<Change> {
         let map = self.map();
@@ -827,7 +853,7 @@ impl<'a> Page<'a> {
             return self.done(None);
         }
         let change = match button {
-            Button::Style(style) => self.style(style),
+            Button::Style(style) => self.style(style)?,
             Button::Heading(level) => self.heading(if self.pressed(button) { 0 } else { level }),
             Button::Quote => self.quote(),
             Button::CodeBlock if self.pressed(button) => self.remove_fences(),
@@ -1248,7 +1274,11 @@ impl<'a> Page<'a> {
     fn target(&self, style: Style, block: Option<usize>, r: Bytes) -> Target {
         let pair = || self.surrounding(block, &r).into_iter().find(|p| p.0 == style).map(|p| Target::Pair(p.1));
         if !r.is_empty() {
-            return if self.covered(style, block, &r) { Target::On(r) } else { pair().unwrap_or(Target::Off(r)) };
+            if self.covered(style, block, &r) {
+                return Target::On(r);
+            }
+            // `==` around a text may belong to two comparisons: `x==1 or y==2`.
+            return pair().filter(|_| style != Style::Highlight).unwrap_or(Target::Off(r));
         }
         if let Some(pair) = pair() {
             return pair;
@@ -1370,7 +1400,7 @@ impl<'a> Page<'a> {
         !escaped(self.text, at) && self.text[at + 1..].starts_with(char::is_whitespace)
     }
 
-    fn style(&self, style: Style) -> Option<Change> {
+    fn style(&self, style: Style) -> Result<Option<Change>, TooHard> {
         let targets = self.targets(style);
         let remove = targets.iter().all(|t| matches!(t.1, Target::On(_) | Target::Pair(_)));
         let mut selection = self.selection.clone();
@@ -1392,6 +1422,13 @@ impl<'a> Page<'a> {
         for (block, target) in targets {
             match target {
                 Target::Pair(marks) if remove => marks.into_iter().for_each(|m| ops.delete(m)),
+                // With one more `=` next to it nothing typed inside would be highlighted.
+                Target::Empty(at)
+                    if style == Style::Highlight
+                        && (self.text[..at].ends_with('=') || self.text[at..].starts_with('=')) =>
+                {
+                    return Err(TooHard);
+                }
                 Target::Empty(at) => {
                     // `-` and `#` need a space after them.
                     let line = self.line_at(at);
@@ -1415,21 +1452,43 @@ impl<'a> Page<'a> {
         }
         if !remove {
             ranges.iter().for_each(|(block, ranges)| self.add(style, *block, ranges.clone(), &mut ops));
-            return ops.finish(self, &selection);
+            return self.finish_style(style, ops, &selection);
         }
         for _ in 0..ROUNDS {
             let mut ops = ops.clone();
             ranges.iter().for_each(|(block, ranges)| self.remove(style, *block, ranges.clone(), &mut ops));
             // In `*a (*b*) c*` the marks around the rest would keep the style of `b`: it goes away from the whole node.
             if !self.widen(style, &mut ranges, &ops) {
-                return ops.finish(self, &selection);
+                return self.finish_style(style, ops, &selection);
             }
             if self.is_over() {
                 break;
             }
         }
-        self.left.set(0);
-        None
+        Err(TooHard)
+    }
+
+    /// `==` is also a comparison: around `x==1` the parser would highlight only `x`, and the next press would take `==` out
+    /// of the text. Nothing is changed when the marks of highlights would be others than the old ones that stay and the
+    /// new ones.
+    fn finish_style(&self, style: Style, mut ops: Ops, selection: &[Bytes]) -> Result<Option<Change>, TooHard> {
+        let want = (style == Style::Highlight).then(|| ops.highlights(self.highlights()));
+        let Some(change) = ops.finish(self, selection) else {
+            // Nothing but `=` and marks is selected.
+            return if style == Style::Highlight { Err(TooHard) } else { Ok(None) };
+        };
+        if want.is_some_and(|w| w != Page::with_steps(&self.applied(&change), &[], self.left.clone()).highlights()) {
+            return Err(TooHard);
+        }
+        Ok(Some(change))
+    }
+
+    /// Where the marks of highlights start.
+    fn highlights(&self) -> Vec<usize> {
+        let spans = self.blocks.iter().flat_map(|b| &b.spans).filter(|s| s.is(Style::Highlight));
+        let mut out: Vec<usize> = spans.flat_map(Span::marks).map(|m| m.start).collect();
+        out.sort_unstable();
+        out
     }
 
     /// Ranges that would still have the style after `ops` get all of their nodes. `false`: there are none.
@@ -2495,6 +2554,33 @@ mod tests {
         }
     }
 
+    /// The parser would highlight a part of it, and the next press would take `==` out of the text.
+    #[test]
+    fn highlight_of_a_comparison() {
+        for marked in [
+            "‹x==1›",
+            "‹a==b and c==d›",
+            "‹f(x)==1›",
+            "¦a==b",
+            "x==‹1 да y›==2",
+            "x=¦=1",
+            "f(x)¦==1",
+            "a ==¦ b",
+            "if ‹x==1 and y› z",
+            "а ‹б›\n\n‹x==1›",
+            "|‹x==1›|\n|-|",
+        ] {
+            let (text, selection) = read(marked);
+            let page = Page::new(&text, &selection);
+            assert!(page.press(HIGHLIGHTER).is_err(), "{marked}");
+            assert!(page.press(BOLD).is_ok(), "the other buttons work: {marked}");
+        }
+        // Here it is not read as a mark.
+        toggle(HIGHLIGHTER, "‹x == 1›", "==‹x == 1›==");
+        toggle(HIGHLIGHTER, "‹`x==1` да›", "==‹`x==1` да›==");
+        toggle(HIGHLIGHTER, "x==1 ‹да›", "x==1 ==‹да›==");
+    }
+
     /// `====` under a text is a heading with a line under it for the parser.
     #[test]
     fn empty_highlight_under_a_text() {
@@ -3534,6 +3620,10 @@ mod tests {
                     Some(f) => page.insert(button, &f.text, "z"),
                     None => page.press(button),
                 };
+                // Around some of `==` there would be another highlight, and in broken Markdown none.
+                if button == HIGHLIGHTER && change.is_err() {
+                    continue;
+                }
                 let change = change.unwrap();
                 assert!(button == Heading(0) || change.is_some() == page.enabled(button), "{button:?} {marked:?}");
                 let Some(change) = change else { continue };
@@ -3552,7 +3642,11 @@ mod tests {
     /// Correct Markdown: a press turns a style on or off for the parser too, and the other styles stay as they were.
     #[test]
     fn random_styles() {
-        const PIECES: [&str; 19] = [
+        const PIECES: [&str; 23] = [
+            "a==b",
+            "x==1",
+            "f(x)==1",
+            "a == b",
             "аб",
             "в г",
             "😀",
@@ -3573,6 +3667,7 @@ mod tests {
             "\n",
             "\n\n",
         ];
+        const COMPARED: [&str; 3] = ["a==b", "==1", "a == b"];
         const STARTS: [&str; 6] = ["", "", "- ", "> ", "## ", ": "];
         let mut random = random();
         for _ in 0..2_000 {
@@ -3589,8 +3684,25 @@ mod tests {
                 continue;
             }
             let page = Page::new(&text, &selection);
-            for (button, _) in STYLES {
-                let Some(change) = page.press(button).unwrap() else { continue };
+            // The text without the marks of highlights.
+            let plain = |text: &str| {
+                let mut out = text.to_string();
+                let marks = Page::new(text, &[]).highlights();
+                marks.iter().rev().for_each(|m| out.replace_range(*m..m + HIGHLIGHT.len(), ""));
+                out.replace("====", "")
+            };
+            // Two of them may be a highlight already: `f(x)==1 and y==2`.
+            let count = |text: &str| COMPARED.map(|c| text.matches(c).count());
+            if count(&plain(&text)) != count(&text) {
+                continue;
+            }
+            let compared = COMPARED.iter().any(|c| text.contains(c));
+            for (button, _) in STYLES.iter().filter(|b| !compared || b.0 == HIGHLIGHTER).copied() {
+                let change = page.press(button);
+                if compared && change.is_err() {
+                    continue;
+                }
+                let Some(change) = change.unwrap() else { continue };
                 let new = apply(&text, &change);
                 let after = Page::new(&new, &change.selection);
                 let marked = (write(&text, &selection), write(&new, &change.selection));
@@ -3601,8 +3713,12 @@ mod tests {
                         assert_eq!(after.pressed(*other), page.pressed(*other), "{button:?} {other:?} {marked:?}");
                     }
                 }
-                let again = after.press(button).unwrap().unwrap();
-                let back = Page::new(&apply(&new, &again), &again.selection).pressed(button);
+                let again = after.press(button).unwrap_or_else(|_| panic!("{button:?} twice {marked:?}")).unwrap();
+                let last = apply(&new, &again);
+                if button == HIGHLIGHTER {
+                    assert_eq!((plain(&new), plain(&last)), (plain(&text), plain(&text)), "{marked:?} {last:?}");
+                }
+                let back = Page::new(&last, &again.selection).pressed(button);
                 assert_eq!(back, page.pressed(button), "{button:?} twice {marked:?}");
             }
         }
