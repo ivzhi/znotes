@@ -7,7 +7,9 @@ import ZNotesCore
 extension ZTextView {
     /// False: there is nothing to surround, and `typed` is inserted as any text is.
     func surroundSelection(typing typed: String) -> Bool {
-        guard options.surroundSelection, isEditable, let document = (delegate as? EditorController)?.document else { return false }
+        // Ordinary typing has no selection, and this is all it pays.
+        guard selectedRange().length > 0 || block != nil || !extraRanges.isEmpty,
+              options.surroundSelection, isEditable, let document = (delegate as? EditorController)?.document else { return false }
         let kind = Surround.kind(language: document.language,
                                  fileExtension: ((document.fileURL?.lastPathComponent ?? document.suggestedName ?? "") as NSString).pathExtension)
         func closing(_ range: NSRange) -> String? { Surround.closing(for: typed, over: range, in: text, kind: kind) }
