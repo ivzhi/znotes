@@ -9,7 +9,7 @@ import unittest
 import clean_test_temp
 
 ID = "0EF56716-4444-4ABC-8DEF-0123456789AB"
-OF_TESTS = [f"znotes-bar-{ID}", f"!znotes-tree-{ID[:8]}", f"zn-l-{ID[:8]}", f"znotes-move-{ID[:8]}-new",
+OF_TESTS = [f"znotes-bar-{ID}", f"!znotes-tree-{ID[:8]}", f"zn-l-{ID[:8]}", f"!zn-l-{ID[:8]}", f"znotes-move-{ID[:8]}-new",
             f"znotes-markdown-e2e-{ID}", f"znotes-panel-fixture-{ID}.dylib", f"fixture-cache-{ID}.dylib",
             f"znotes-fixture-cache-{ID}"]
 OTHERS = ["znotes", "znotes-notes", f"znotes-bar-{ID}.txt", ID, f"other-{ID}", "zn-c-12345", f"my-znotes-{ID}"]
