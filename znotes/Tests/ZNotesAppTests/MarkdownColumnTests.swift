@@ -90,6 +90,24 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         XCTAssertEqual(images[0].height, (200 * column.width / 1200).rounded(.down), accuracy: 3)
     }
 
+    /// A column in characters is wider in a larger font, and so is an image that fills it: at once, without scrolling.
+    func testImagesFollowTheFont() throws {
+        try open(limited, width: 2560)
+        for size in [20.0, 9, 13] {
+            var s = limited
+            s.fontSize = size
+            // As the app does it: the editor first, then the plugins.
+            editor.apply(settings: s)
+            app.setSetting("fontSize", .number(size))
+            let width = try XCTUnwrap(tv.column).width - ParagraphLook.barStep
+            let deadline = Date().addingTimeInterval(8)
+            while abs((images().first?.width ?? 0) - min(width, 1200)) > 1, Date() < deadline { settle() }
+            let image = try XCTUnwrap(images().first)
+            XCTAssertEqual(image.width, min(width, 1200), accuracy: 1, "\(size)")
+            XCTAssertEqual(image.height, (200 * image.width / 1200).rounded(.down), accuracy: 3, "\(size)")
+        }
+    }
+
     /// The host puts everything back when the plugin goes, and every mode but this one shows the text on the whole width.
     func testModesAndThePlugin() throws {
         try open(limited, width: 1440, height: 600)

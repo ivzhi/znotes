@@ -258,7 +258,7 @@ impl App {
                         v.call(NO_ANSWER, &js);
                     }
                 }
-                if key == "host.text_margin" || is_column {
+                if is_column || matches!(key, "host.editor_font_size" | "host.text_margin") {
                     for key in self.tabs.keys().copied().collect::<Vec<_>>() {
                         self.fit_images(key);
                     }
