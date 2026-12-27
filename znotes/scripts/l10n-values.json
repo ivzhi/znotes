@@ -15,6 +15,9 @@
     "Authors: {0}": [
       "names, separated by commas"
     ],
+    "Built: {0} UTC": [
+      "date and time of the build, such as 2026-12-27 09:41"
+    ],
     "Cannot copy the plugin: {0}": [
       "what went wrong"
     ],

@@ -19,6 +19,9 @@ cp "$BIN" "$APP/Contents/MacOS/znotes"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 # CI on Intel checks an app of its own architecture (scripts/env.sh).
 if [ "$ARCH" != arm64 ]; then plutil -replace LSArchitecturePriority -json "[\"$ARCH\"]" "$APP/Contents/Info.plist"; fi
+# When the app was built, in UTC: the "About" window shows it (AboutPanel.swift).
+# A string, not a date: plutil of macOS 15 cannot extract JSON from a file that has a date (check-bundle-*.sh).
+plutil -insert ZNotesBuildDate -string "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Texts of Info.plist that macOS shows itself, such as why znotes asks for access to a folder.
 cp -R Resources/*.lproj "$APP/Contents/Resources/"

@@ -29,6 +29,7 @@ import ZNotesCore
     @objc optional func reinterpretEncoding(_ sender: Any?)
     @objc optional func convertEncoding(_ sender: Any?)
     @objc optional func toggleBOM(_ sender: Any?)
+    @objc optional func showAbout(_ sender: Any?)
     @objc optional func showSettings(_ sender: Any?)
     @objc optional func toggleMonospacedFont(_ sender: Any?)
     @objc optional func showKeyboardShortcuts(_ sender: Any?)
@@ -278,7 +279,7 @@ enum MenuBuilder {
     static func helpMenu() -> NSMenu {
         let m = NSMenu(title: L("Справка", "Help"))
         m.addItem(item(L("Сочетания клавиш", "Keyboard Shortcuts"), "showKeyboardShortcuts:", "/"))
-        m.addItem(item(L("О программе znotes", "About znotes"), "orderFrontStandardAboutPanel:"))
+        m.addItem(item(L("О программе znotes", "About znotes"), "showAbout:"))
         return m
     }
 
@@ -288,7 +289,7 @@ enum MenuBuilder {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let app = NSMenu(title: "znotes")
-        app.addItem(item(L("О программе znotes", "About znotes"), "orderFrontStandardAboutPanel:"))
+        app.addItem(item(L("О программе znotes", "About znotes"), "showAbout:"))
         app.addItem(.separator())
         app.addItem(item(L("Настройки…", "Settings…"), "showSettings:", ","))
         app.addItem(.separator())
