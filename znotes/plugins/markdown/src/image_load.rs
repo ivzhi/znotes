@@ -3,6 +3,7 @@
 //! Both belong to the main thread. What is finished comes back through a sink and has to be given to `finished`.
 //! What to load next is decided in `wysiwyg`.
 
+use crate::bytes::Bytes;
 use crate::images::LARGEST;
 use crate::raster::{Raster, PROGRAM};
 use block2::DynBlock;
@@ -57,11 +58,11 @@ pub fn address(url: &str) -> Address {
 // ---- Downloads -----------------------------------------------------------------------------------------------
 
 /// Called on a background thread with the number of a download; `false`: the plugin is gone.
-type Done = Arc<dyn Fn(usize, Option<Vec<u8>>) -> bool + Send + Sync>;
+type Done = Arc<dyn Fn(usize, Option<Bytes>) -> bool + Send + Sync>;
 
 #[derive(Default)]
 struct Answer {
-    data: Vec<u8>,
+    data: Option<Bytes>,
     redirects: usize,
     failed: bool,
 }
@@ -125,8 +126,9 @@ define_class!(
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 let id = task.taskIdentifier();
                 let answer = self.ivars().answers().remove(&id).unwrap_or_default();
-                let good = error.is_none() && !answer.failed && !answer.data.is_empty();
-                (self.ivars().done)(id, good.then_some(answer.data));
+                let good = error.is_none() && !answer.failed;
+                let data = answer.data.filter(|d| good && !d.is_empty()).map(Bytes::finished);
+                (self.ivars().done)(id, data);
             }));
         }
     }
@@ -154,12 +156,16 @@ define_class!(
         #[unsafe(method(URLSession:dataTask:didReceiveData:))]
         fn data(&self, _session: &NSURLSession, task: &NSURLSessionDataTask, data: &NSData) {
             self.ivars().change(task, |a| {
-                if a.failed || a.data.len() + data.length() > LARGEST as usize {
-                    a.data = Vec::new();
-                    return false;
+                if a.data.is_none() {
+                    a.data = Bytes::with_room(LARGEST as usize);
                 }
-                a.data.extend(data.to_vec());
-                true
+                // SAFETY: nobody changes the data while it is copied.
+                let part = unsafe { data.as_bytes_unchecked() };
+                let good = !a.failed && a.data.as_mut().is_some_and(|d| d.push(part));
+                if !good {
+                    a.data = None;
+                }
+                good
             });
         }
     }
@@ -247,7 +253,7 @@ pub struct Picture {
 unsafe impl Send for Picture {}
 
 impl Picture {
-    fn new(raster: &Raster) -> Option<Picture> {
+    fn new(raster: &Raster, data: &[u8]) -> Option<Picture> {
         let (w, h, row) = (raster.width as isize, raster.height as isize, raster.width as usize * 4);
         // SAFETY: with no planes given the bitmap has its own memory.
         let bitmap = unsafe {
@@ -256,15 +262,20 @@ impl Picture {
             )?
         };
         let to = bitmap.bitmapData();
-        if to.is_null() || bitmap.bytesPerRow() != row as isize || raster.pixels.len() != raster.length() {
+        if to.is_null() || bitmap.bytesPerRow() != row as isize || data.len() != raster.length() {
             return None;
         }
         // SAFETY: the bitmap has `h` rows of `row` bytes, that is `length`, and nobody else knows of it yet.
-        unsafe { std::ptr::copy_nonoverlapping(raster.pixels.as_ptr(), to, raster.pixels.len()) };
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), to, data.len()) };
         let space = if raster.wide { NSColorSpace::displayP3ColorSpace() } else { NSColorSpace::sRGBColorSpace() };
         let bitmap = bitmap.bitmapImageRepByRetaggingWithColorSpace(&space)?;
         let pixels = (raster.width, raster.height);
         Some(Picture { image: shown(&bitmap, raster.size), size: raster.size, pixels, whole: raster.whole })
+    }
+
+    /// Memory it takes once it has been on the screen: its view has a copy of the pixels, also while it is hidden.
+    pub fn bytes(&self) -> usize {
+        self.pixels.0 as usize * self.pixels.1 as usize * 4 * 2
     }
 }
 
@@ -283,7 +294,7 @@ type Decoded = Arc<dyn Fn(u64, Result<Picture, Trouble>) -> bool + Send + Sync>;
 struct Job {
     key: u64,
     task: u64,
-    data: Arc<Vec<u8>>,
+    data: Arc<Bytes>,
     largest: (u32, u32),
 }
 
@@ -302,7 +313,7 @@ impl Decoder {
     }
 
     /// `largest`: how many pixels wide and high it can be on the screen.
-    pub fn decode(&mut self, key: u64, task: u64, data: Arc<Vec<u8>>, largest: (u32, u32)) {
+    pub fn decode(&mut self, key: u64, task: u64, data: Arc<Bytes>, largest: (u32, u32)) {
         self.waiting.push_back(Job { key, task, data, largest });
         self.start();
     }
@@ -314,8 +325,9 @@ impl Decoder {
             self.running.insert(task, (key, stop.clone()));
             let work = move || {
                 let picture = catch_unwind(|| {
-                    let raster = ask(&program, &data, largest, &stop)?;
-                    autoreleasepool(|_| Picture::new(&raster)).ok_or(Trouble::NoPicture)
+                    let (raster, answer) = ask(&program, &data, largest, &stop)?;
+                    let pixels = &answer[Raster::HEADER..];
+                    autoreleasepool(|_| Picture::new(&raster, pixels)).ok_or(Trouble::NoPicture)
                 });
                 done(task, picture.unwrap_or(Err(Trouble::NoPicture)));
             };
@@ -401,8 +413,9 @@ impl Drop for Process {
     }
 }
 
-/// One image: the process gets the file and gives the pixels. When it returns, the process is gone.
-fn ask(program: &Path, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> Result<Raster, Trouble> {
+/// One image: the process gets the file and gives its answer, here with the header already read. When it returns, the
+/// process is gone.
+fn ask(program: &Path, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> Result<(Raster, Bytes), Trouble> {
     if stop.load(Ordering::Relaxed) {
         return Err(Trouble::NoPicture);
     }
@@ -418,7 +431,7 @@ fn ask(program: &Path, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> R
 }
 
 /// The pipes may be open in another process that was started at the same moment, so their end is not waited for alone.
-fn talk(process: &mut Process, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> Option<Raster> {
+fn talk(process: &mut Process, data: &[u8], largest: (u32, u32), stop: &AtomicBool) -> Option<(Raster, Bytes)> {
     let deadline = Instant::now() + DECODE_TIME;
     let (mut to, mut from) = (process.0.stdin.take(), process.0.stdout.take()?);
     // SAFETY: calls for open files of this function. znotes would end with the first write to a process that is gone.
@@ -432,7 +445,10 @@ fn talk(process: &mut Process, data: &[u8], largest: (u32, u32), stop: &AtomicBo
             return None;
         }
     }
-    let (mut left, mut answer, mut part) = (data, Vec::new(), vec![0; 1 << 16]);
+    let (mut left, mut part) = (data, vec![0; 1 << 16]);
+    let most = (largest.0 as usize).checked_mul(largest.1 as usize)?.checked_mul(4)?;
+    let mut answer = Bytes::with_room(most.checked_add(Raster::HEADER + part.len())?)?;
+    let whole = |answer: Bytes| Some((Raster::about_whole(&answer, largest)?, answer));
     // One byte more than expected is enough to see that the answer is wrong.
     let mut expected = Raster::HEADER;
     loop {
@@ -443,22 +459,22 @@ fn talk(process: &mut Process, data: &[u8], largest: (u32, u32), stop: &AtomicBo
         let gone = process.0.try_wait().ok()?.is_some();
         loop {
             match from.read(&mut part) {
-                Ok(0) => return Raster::read(answer, largest),
-                Ok(n) => answer.extend_from_slice(&part[..n]),
+                Ok(0) => return whole(answer),
+                Ok(n) if answer.push(&part[..n]) => {}
+                Ok(_) => return None,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(_) => return None,
             }
             if expected == Raster::HEADER && answer.len() >= expected {
                 expected += Raster::about(&answer, largest)?.length();
-                answer.reserve_exact(expected.saturating_sub(answer.len()) + part.len());
             }
             if answer.len() > expected {
                 return None;
             }
         }
         if gone {
-            return Raster::read(answer, largest);
+            return whole(answer);
         }
         while let Some(pipe) = to.as_mut() {
             match pipe.write(left) {
@@ -519,7 +535,7 @@ mod tests {
             program
         }
 
-        fn ask(&self, data: &[u8]) -> Result<Raster, Trouble> {
+        fn ask(&self, data: &[u8]) -> Result<(Raster, Bytes), Trouble> {
             ask(&self.1, data, (8, 8), &AtomicBool::new(false))
         }
     }
@@ -554,12 +570,13 @@ mod tests {
     fn wrong_answers() {
         let good = answer(4, 2);
         let program = Program::answering("good", &good);
-        let raster = program.ask(b"abc").unwrap();
-        assert_eq!((raster.width, raster.height, raster.pixels.len()), (4, 2, 32));
-        let picture = Picture::new(&raster).unwrap();
+        let (raster, whole) = program.ask(b"abc").unwrap();
+        let pixels = &whole[Raster::HEADER..];
+        assert_eq!((raster.width, raster.height, pixels), (4, 2, &[255; 32][..]));
+        let picture = Picture::new(&raster, pixels).unwrap();
         assert_eq!((picture.size, picture.pixels, picture.whole), ((4.0, 2.0), (4, 2), true));
         let space = |wide| {
-            let picture = Picture::new(&Raster { wide, ..raster.clone() }).unwrap();
+            let picture = Picture::new(&Raster { wide, ..raster.clone() }, pixels).unwrap();
             let bitmap = picture.image.representations().firstObject().unwrap().downcast::<NSBitmapImageRep>().unwrap();
             bitmap.colorSpace()
         };
@@ -586,7 +603,8 @@ mod tests {
             ("not a yes or no", with(28, 2)),
             ("no size", endless_size),
         ] {
-            assert_eq!(Program::answering("wrong", &bytes).ask(b"abc"), Err(Trouble::NoPicture), "{name}");
+            let answer = Program::answering("wrong", &bytes).ask(b"abc");
+            assert_eq!(answer.err(), Some(Trouble::NoPicture), "{name}");
         }
     }
 
@@ -610,7 +628,7 @@ mod tests {
         let large = vec![0; 20 << 20];
         // The first one takes no more, but its answer may still come: the plugin goes on writing.
         for script in ["exec 0<&-; sleep 0.5", "exit 0", "head -c 100000 >/dev/null; exit 1", "kill -9 $$"] {
-            assert_eq!(Program::new("early", script).ask(&large), Err(Trouble::NoPicture), "{script}");
+            assert_eq!(Program::new("early", script).ask(&large).err(), Some(Trouble::NoPicture), "{script}");
         }
         // It has all it needs before the end of the file.
         let program = Program::answering("half", &answer(4, 2));
@@ -618,6 +636,12 @@ mod tests {
         assert!(program.ask(&large).is_ok());
         let none = ask(Path::new("/no/such/program"), &large, (8, 8), &AtomicBool::new(false));
         assert!(matches!(none, Err(Trouble::NoProcess(why)) if why.contains("/no/such/program")));
+    }
+
+    fn bytes(data: &[u8]) -> Arc<Bytes> {
+        let mut bytes = Bytes::with_room(data.len()).unwrap();
+        assert!(bytes.push(data));
+        Arc::new(bytes)
     }
 
     type Answers = Receiver<(u64, bool)>;
@@ -649,7 +673,7 @@ mod tests {
     fn two_processes_at_once() {
         let program = Program::new("two", "echo $$ >>\"${0%program}pids\"; exec sleep 100");
         let (mut d, rx) = decoder(&program);
-        let data = Arc::new(b"abc".to_vec());
+        let data = bytes(b"abc");
         for task in 10..15 {
             d.decode(task % 2, task, data.clone(), (8, 8));
         }
@@ -678,7 +702,7 @@ mod tests {
         let program = Program::new("hangs", "echo $$ >>\"${0%program}pids\"; exec sleep 100");
         let (mut d, rx) = decoder(&program);
         let start = Instant::now();
-        d.decode(1, 10, Arc::new(vec![0; 1 << 20]), (8, 8));
+        d.decode(1, 10, bytes(&vec![0; 1 << 20]), (8, 8));
         assert_eq!(rx.recv_timeout(LONG), Ok((10, false)));
         assert!(start.elapsed() >= DECODE_TIME);
         assert_eq!(d.finished(10), Some(1));

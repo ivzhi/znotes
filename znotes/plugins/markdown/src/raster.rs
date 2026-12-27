@@ -48,14 +48,17 @@ impl Raster {
     }
 
     /// The whole answer of the process. `None`: it is not one, or not for a place of `largest` pixels.
+    #[allow(dead_code)] // for `tests/image_helper.rs`: the plugin leaves the pixels where they are
     pub fn read(answer: Vec<u8>, largest: (u32, u32)) -> Option<Raster> {
-        let raster = Raster::about(&answer, largest)?;
-        if answer.len() != Self::HEADER + raster.length() {
-            return None;
-        }
+        let raster = Raster::about_whole(&answer, largest)?;
         let mut pixels = answer;
         pixels.drain(..Self::HEADER);
         Some(Raster { pixels, ..raster })
+    }
+
+    /// The header of a whole answer: the pixels are after it.
+    pub fn about_whole(answer: &[u8], largest: (u32, u32)) -> Option<Raster> {
+        Raster::about(answer, largest).filter(|r| answer.len() == Self::HEADER + r.length())
     }
 
     /// The header alone.

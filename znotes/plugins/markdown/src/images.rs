@@ -1,5 +1,6 @@
 //! Local images: read in the background and only from ordinary files.
 
+use crate::bytes::Bytes;
 use crate::files::{find, Found};
 use std::fs::File;
 use std::io::Read;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 pub const LARGEST: u64 = 50 * 1024 * 1024;
 
 /// What the page gets: MIME type and contents.
-pub type Image = (&'static str, Vec<u8>);
+pub type Image = (&'static str, Bytes);
 
 /// Called on the reading thread; `false`: the plugin is gone.
 pub type Sink = Arc<dyn Fn(u64, u64, Option<Image>) -> bool + Send + Sync>;
@@ -61,10 +62,10 @@ fn load(path: &Path) -> Option<Image> {
     let ordinary = |m: std::fs::Metadata| m.is_file() && m.len() <= LARGEST;
     std::fs::metadata(path).ok().filter(|m| ordinary(m.clone()))?;
     let file = File::open(path).ok()?;
-    let mut data = Vec::new();
     // The file may be growing.
-    file.take(LARGEST + 1).read_to_end(&mut data).ok()?;
-    (data.len() as u64 <= LARGEST).then(|| (mime(path), data))
+    let mut data = Bytes::with_room(LARGEST as usize + 1)?;
+    data.fill(&mut file.take(LARGEST + 1)).ok()?;
+    (data.len() as u64 <= LARGEST).then(|| (mime(path), data.finished()))
 }
 
 /// WebKit finds out the format from the contents. Only SVG, which is text, has to be named.
