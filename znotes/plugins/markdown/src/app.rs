@@ -1090,8 +1090,9 @@ impl App {
                         return self.lost_page(key, Fail::Crashed);
                     }
                 };
-                tab.answered();
-                tab.page_is_at(&place, false);
+                if tab.answered(&place) {
+                    self.move_source(key);
+                }
                 self.move_page(key);
                 let Some(tab) = self.tabs.get_mut(&key) else { return };
                 if let Some(v) = &mut tab.view {
@@ -1104,9 +1105,7 @@ impl App {
             Msg::Script(m) => match m.split_once(' ') {
                 Some(("scroll", m)) => {
                     let Some((who, place)) = m.split_once(' ') else { return };
-                    let by_user = who == "user";
-                    tab.page_is_at(place, by_user);
-                    if by_user {
+                    if tab.page_says(place, who == "user") {
                         self.move_source(key);
                     }
                 }

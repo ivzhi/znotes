@@ -118,6 +118,10 @@ pub struct Tab {
     pub sync: Sync,
     /// What the page shows at its top.
     pub place: Place,
+    /// How many times the page has answered that it was patched.
+    patches: u32,
+    /// What the page said about its place, and whether the user scrolled it, before the answer that belongs to it.
+    early: Option<(String, bool)>,
     /// Where to scroll a new page.
     restore: Option<Place>,
     /// Text the page has to show: selected, or the heading a link leads to.
@@ -177,6 +181,8 @@ impl Tab {
             text: SourceText::default(),
             sync: Sync::new(),
             place: Place::Top,
+            patches: 0,
+            early: None,
             restore: None,
             reveal: None,
             reveal_at_top: false,
@@ -226,6 +232,8 @@ impl Tab {
         self.loaded = false;
         self.stop();
         self.waiting = None;
+        self.patches = 0;
+        self.early = None;
         self.page.clear();
         self.mixed = false;
         self.partial = false;
@@ -252,9 +260,10 @@ impl Tab {
         self.next_call()
     }
 
-    /// The web view has answered.
-    pub fn answered(&mut self) {
+    /// The web view has answered, and this is its place. `true`: the user has scrolled it since.
+    pub fn answered(&mut self, place: &str) -> bool {
         self.waiting = None;
+        self.patches += 1;
         for splice in std::mem::take(&mut self.sent) {
             let new = self.sections[splice.insert].iter().map(|s| (s.hash, s.line));
             self.page.splice(splice.at..splice.at + splice.remove, new);
@@ -266,6 +275,23 @@ impl Tab {
         if self.next.is_none() && self.queue.is_empty() {
             self.complete();
         }
+        self.page_is_at(place, false);
+        let Some((place, by_user)) = self.early.take() else { return false };
+        self.page_is_at(&place, by_user);
+        by_user
+    }
+
+    /// A message of the page about its place: `<patches> <place>`. `true`: the user has scrolled it.
+    pub fn page_says(&mut self, message: &str, by_user: bool) -> bool {
+        let Some((patches, place)) = message.split_once(' ') else { return false };
+        if patches.parse().is_ok_and(|n: u32| n > self.patches) {
+            // Its sections are not in `page` yet.
+            let by_user = by_user || self.early.as_ref().is_some_and(|e| e.1);
+            self.early = Some((place.into(), by_user));
+            return false;
+        }
+        self.page_is_at(place, by_user);
+        by_user
     }
 
     fn complete(&mut self) {
@@ -375,7 +401,7 @@ impl Tab {
     }
 
     /// The page says what it has at its top: `top`, `end` or `<section> <line in it>`.
-    pub fn page_is_at(&mut self, place: &str, by_user: bool) {
+    fn page_is_at(&mut self, place: &str, by_user: bool) {
         if by_user {
             self.restore = None;
             self.reveal = None;

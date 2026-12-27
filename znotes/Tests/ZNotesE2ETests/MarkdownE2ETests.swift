@@ -585,18 +585,20 @@ final class MarkdownE2ETests: MarkdownTestCase {
         let top = "[...document.querySelectorAll('li')].find((l) => l.getBoundingClientRect().bottom > 1).textContent.trim().split(',')[0]"
         let scroll = { (n: Int) in "scrollBy(0, document.querySelectorAll('li')[\(n)].getBoundingClientRect().top)" }
         let count = "document.querySelectorAll('li').length"
-        // The reader scrolls as soon as the first call has made the page shorter.
-        let reader = """
+        // The reader scrolls as soon as the first call has made the page shorter. `early`: the page tells about it at once, before
+        // the plugin knows that the call is over.
+        let reader = { (early: Bool) in """
         (() => { new MutationObserver((_, o) => {
-          if (\(count) < 20000) { o.disconnect(); window.shorter = \(count); \(scroll(3001)); }
+          if (\(count) < 20000) { o.disconnect(); window.shorter = \(count); \(scroll(3001)); if (\(early)) dispatchEvent(new Event('scroll')); }
         }).observe(document.querySelector('main'), { childList: true }); return 'on' })()
-        """
-        for (name, synced, scrolls, item) in [("synced", true, false, 15_000), ("apart", false, false, 15_000), ("reader", true, true, 3000)] {
+        """ }
+        for (name, synced, scrolls, item) in [("synced", true, false, 15_000), ("apart", false, false, 15_000), ("reader", true, true, 3000),
+                                              ("early", true, true, 3000)] {
             var steps = [open(try file(name + ".md", text)), command("mode-split"), until(count, "20000", timeout: 30),
                          ["op": "pluginSettings", "name": id, "text": "{\"sync_scroll\": \(synced)}"], pause(300),
                          eval(scroll(15_000), "x"), until(top, "item 15000"), state("\"place\":\"Line(15000")]
             if synced { steps.append(state("\"first\":\"- item 15000,")) }
-            if scrolls { steps.append(eval(reader, "x")) }
+            if scrolls { steps.append(eval(reader(name == "early"), "x")) }
             steps += [["op": "replace-in-place", "range": [(text as NSString).range(of: "- item 100,").location, 0], "text": "- new\n"],
                       until(count, "20001", timeout: 30), state("\"busy\":false"), pause(500),
                       eval(top, name + "-top"), eval("String(window.shorter)", name + "-shorter"), md(name)]
