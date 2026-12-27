@@ -198,6 +198,10 @@
         "ru": "Встроенный плагин",
         "text": "Plugin integrado"
       },
+      "Built: {0} UTC": {
+        "ru": "Сборка: {0} UTC",
+        "text": "Compilação: {0} UTC"
+      },
       "Bulleted List": {
         "ru": "Маркированный список",
         "text": "Lista com marcas"

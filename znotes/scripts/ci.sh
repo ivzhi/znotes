@@ -55,6 +55,7 @@ ZNOTES_E2E_REQUIRED=1 ZNOTES_RUST_REQUIRED=1 python3 -B scripts/retry_tests.py "
 SCRATCH_PATH="$RELEASE_BUILD" scripts/bundle.sh release
 plutil -lint build/znotes.app/Contents/Info.plist
 test "$(plutil -extract CFBundleIconFile raw build/znotes.app/Contents/Info.plist)" = AppIcon
+plutil -extract ZNotesBuildDate raw -expect date build/znotes.app/Contents/Info.plist
 cmp Resources/AppIcon.icns build/znotes.app/Contents/Resources/AppIcon.icns
 codesign --verify build/znotes.app
 # Signed bundle (hardened runtime + disable-library-validation) loads the ad-hoc signed Rust example.

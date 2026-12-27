@@ -19,6 +19,8 @@ cp "$BIN" "$APP/Contents/MacOS/znotes"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 # CI on Intel checks an app of its own architecture (scripts/env.sh).
 if [ "$ARCH" != arm64 ]; then plutil -replace LSArchitecturePriority -json "[\"$ARCH\"]" "$APP/Contents/Info.plist"; fi
+# When the app was built, in UTC: the "About" window shows it (AboutPanel.swift).
+plutil -insert ZNotesBuildDate -date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Texts of Info.plist that macOS shows itself, such as why znotes asks for access to a folder.
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
