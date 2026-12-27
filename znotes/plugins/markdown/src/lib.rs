@@ -21,6 +21,7 @@ mod nesting;
 mod parse;
 mod raster;
 mod read;
+mod spawn;
 mod strings;
 mod svg_clean;
 mod sync;

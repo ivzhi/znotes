@@ -3,14 +3,20 @@
 #[path = "../src/raster.rs"]
 #[allow(dead_code)]
 mod raster;
+#[path = "../src/spawn.rs"]
+mod spawn;
 
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use raster::Raster;
+use std::ffi::{c_char, c_int, c_void};
 use std::io::Write;
 use std::net::TcpListener;
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -18,8 +24,25 @@ use std::time::{Duration, Instant};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_znotes-markdown-image");
 
+extern "C" {
+    fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
+    fn proc_pidinfo(pid: c_int, what: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+    fn sandbox_check(pid: c_int, operation: *const c_char, kind: c_int, ...) -> c_int;
+}
+
+/// What started the tests may have left files open, as the runner of GitHub does: the program would refuse to work.
+fn without_other_files(command: &mut Command) -> &mut Command {
+    // SAFETY: between `fork` and `exec` it only sets a flag of files: FD_CLOEXEC.
+    unsafe {
+        command.pre_exec(|| {
+            (3..256).for_each(|fd| _ = fcntl(fd, 2, 1));
+            Ok(())
+        })
+    }
+}
+
 fn run(data: &[u8], (width, height): (u32, u32)) -> Output {
-    let mut child = Command::new(PROGRAM)
+    let mut child = without_other_files(&mut Command::new(PROGRAM))
         .args([width.to_string(), height.to_string()])
         .env_clear()
         .stdin(Stdio::piped())
@@ -222,7 +245,8 @@ fn limits() {
 fn ends_with_its_parent() {
     // The shell starts it with an input that never ends, says its number and goes away.
     let script = "sleep 30 | \"$0\" 10 10 >/dev/null & sleep 1; pgrep -P $$ -f \"$0\"";
-    let output = Command::new("/bin/sh").args(["-c", script, PROGRAM]).stderr(Stdio::null()).output().unwrap();
+    let mut shell = Command::new("/bin/sh");
+    let output = without_other_files(&mut shell).args(["-c", script, PROGRAM]).stderr(Stdio::null()).output().unwrap();
     let pid = String::from_utf8(output.stdout).unwrap().lines().last().unwrap_or_default().to_string();
     assert!(!pid.is_empty(), "it has started");
     let alive = || Command::new("/bin/kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success();
@@ -231,4 +255,99 @@ fn ends_with_its_parent() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!alive());
+}
+
+/// Red on the left, blue on the right: formats that are decoded with hardware of the machine, and an effect of an SVG
+/// that the GPU makes. In the sandbox each of them needs something of its own.
+#[test]
+fn formats_that_need_more() {
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"40\">\
+        <filter id=\"b\"><feGaussianBlur stdDeviation=\"1\"/></filter><g filter=\"url(#b)\">\
+        <rect width=\"32\" height=\"40\" fill=\"#f00\"/><rect x=\"32\" width=\"32\" height=\"40\" fill=\"#00f\"/></g></svg>";
+    for (name, data) in [
+        ("HEIC", &include_bytes!("images/halves.heic")[..]),
+        ("AVIF", include_bytes!("images/halves.avif")),
+        ("WebP", include_bytes!("images/halves.webp")),
+        ("SVG", svg),
+    ] {
+        let r = decode(data, (1000, 1000)).unwrap_or_else(|| panic!("{name}: {:?}", run(data, (1000, 1000))));
+        assert_eq!(r.size, (64.0, 40.0), "{name}");
+        let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 40);
+        assert!(near(color(&r, 0.25, 0.5), [255, 0, 0, 255]), "{name}: {:?}", color(&r, 0.25, 0.5));
+        assert!(near(color(&r, 0.75, 0.5), [0, 0, 255, 255]), "{name}: {:?}", color(&r, 0.75, 0.5));
+    }
+}
+
+/// Numbers of the files a process has open.
+fn open_files(pid: c_int) -> Vec<i32> {
+    let mut files = [[-1i32; 2]; 256];
+    // SAFETY: the buffer is as long as said: a list of `proc_fdinfo`.
+    let used = unsafe { proc_pidinfo(pid, 1, 0, files.as_mut_ptr().cast(), size_of_val(&files) as c_int) };
+    let mut out: Vec<i32> = files[..used.max(0) as usize / 8].iter().map(|f| f[0]).collect();
+    out.sort_unstable();
+    out
+}
+
+fn wait(mut what: impl FnMut() -> bool) -> bool {
+    (0..1000).any(|_| what() || (std::thread::sleep(Duration::from_millis(10)), false).1)
+}
+
+/// Started as the plugin starts it, while it waits for the image: three open files and a sandbox that refuses all the
+/// rest. znotes has files open; the program must get none of them, whatever is wrong with their flags.
+#[test]
+fn what_the_program_is_given() {
+    let file = std::fs::File::open("/etc/hosts").unwrap();
+    // SAFETY: the flag that closes the file in new processes is taken away.
+    assert_eq!(unsafe { fcntl(file.as_raw_fd(), 2, 0) }, 0);
+    let (mut child, to, _from) = spawn::start(Path::new(PROGRAM), &[c"10", c"10"], &[]).unwrap();
+    let found = Command::new("/usr/bin/pgrep")
+        .args(["-P", &std::process::id().to_string(), "-f", "znotes-markdown-image 10 10$"])
+        .output()
+        .unwrap();
+    let pid: c_int = String::from_utf8(found.stdout).unwrap().trim().parse().unwrap();
+    // SAFETY: no operation: whether there is a sandbox at all.
+    assert!(wait(|| unsafe { sandbox_check(pid, std::ptr::null(), 0) } == 1), "no sandbox");
+    assert!(wait(|| open_files(pid) == [0, 1, 2]), "{:?}", open_files(pid));
+
+    // SAFETY: names that end with a zero. 1: a path, 2: a service.
+    let allowed = |operation: &std::ffi::CStr, kind: c_int, what: &std::ffi::CStr| unsafe {
+        sandbox_check(pid, operation.as_ptr(), kind, what.as_ptr()) == 0
+    };
+    let mut wrong = Vec::new();
+    for operation in [
+        c"network-outbound",
+        c"network-bind",
+        c"process-exec",
+        c"process-fork",
+        c"signal",
+        c"appleevent-send",
+        c"lsopen",
+        c"file-write-create",
+        c"file-write-data",
+        c"mach-register",
+        c"user-preference-read",
+        c"user-preference-write",
+    ] {
+        if allowed(operation, 0, c"") {
+            wrong.push(format!("{operation:?}"));
+        }
+    }
+    for path in [c"/etc/hosts", c"/private/etc/passwd", c"/private/var/db"] {
+        if allowed(c"file-read-data", 1, path) {
+            wrong.push(format!("reading {path:?}"));
+        }
+    }
+    for service in [c"com.apple.pasteboard.1", c"com.apple.coreservices.launchservicesd", c"com.apple.SecurityServer"] {
+        if allowed(c"mach-lookup", 2, service) {
+            wrong.push(format!("{service:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(child.gone() == Some(false), "it waits for the image");
+    drop(to);
+    assert!(wait(|| child.gone() == Some(true)));
+
+    // With something more it refuses to start: here the shell does not close a file.
+    let output = Command::new("/bin/sh").args(["-c", "exec \"$0\" 5 5 5</etc/hosts", PROGRAM]).output().unwrap();
+    assert_eq!((output.status.code(), output.stdout.len()), (Some(2), 0), "{output:?}");
 }
