@@ -113,6 +113,14 @@ final class CheckboxRow: SettingsRow {
     init(_ app: AppController, _ id: String, _ title: String, note: String? = nil) {
         box = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         super.init(app, id, title, view: box, controls: [box], hasCaption: false, note: note)
+        // A title longer than the column goes on in the next line.
+        if box.intrinsicContentSize.width > Self.controlWidth, let cell = box.cell {
+            cell.wraps = true
+            cell.lineBreakMode = .byWordWrapping
+            let height = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: Self.controlWidth, height: 1000)).height
+            box.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
+            box.heightAnchor.constraint(equalToConstant: height.rounded(.up)).isActive = true
+        }
         box.target = self
         box.action = #selector(clicked(_:))
     }
