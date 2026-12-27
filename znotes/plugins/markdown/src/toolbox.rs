@@ -3,7 +3,7 @@
 
 use crate::app::App;
 use crate::edits::{Button, Change, List, Page, Style, TooHard};
-use crate::modes::Mode;
+use crate::modes::{self, Mode};
 use crate::strings::{self, Text};
 use crate::table::{self, Action, Done, Shown, Table};
 use comrak::nodes::TableAlignment;
@@ -268,9 +268,22 @@ fn apply_to_table(doc: Doc, rev: u64, done: Done, name: &str) -> Result<()> {
 }
 
 impl App {
+    /// A command does nothing in a document over `modes::BIG`, and says why. Ask before the text is read: to read and
+    /// parse that much would stop the window.
+    pub fn refuses_big(&mut self, key: u64, doc: Doc) -> Result<bool> {
+        let big = doc.info()?.length > modes::BIG;
+        if big {
+            self.tell(key, strings::TOO_BIG.get(self.host).into_owned());
+        }
+        Ok(big)
+    }
+
     /// A button or its command, in any mode.
     pub fn press(&mut self, key: u64, button: Button) -> Result<()> {
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
+        if self.refuses_big(key, doc)? {
+            return Ok(());
+        }
         if matches!(button, Button::Link | Button::Image | Button::Table) {
             return self.open_form(key, button);
         }
@@ -305,6 +318,9 @@ impl App {
     pub fn press_table(&mut self, key: u64, number: usize) -> Result<()> {
         let (_, title, action) = &TABLE_ACTIONS[number];
         let Some(doc) = self.tabs.get(&key).map(|t| t.doc) else { return Ok(()) };
+        if self.refuses_big(key, doc)? {
+            return Ok(());
+        }
         let Some(action) = *action else {
             self.show_table_source(key);
             return Ok(());

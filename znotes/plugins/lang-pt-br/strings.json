@@ -3048,6 +3048,10 @@
         "ru": "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке",
         "text": "Mais de 2 milhões de caracteres: sem WYSIWYG, a prévia é atualizada manualmente"
       },
+      "Over 2 million characters: nothing was changed": {
+        "ru": "Документ больше 2 млн символов: команда не выполнена",
+        "text": "Mais de 2 milhões de caracteres: nada foi alterado"
+      },
       "Over 2 million characters: the preview is updated by hand.": {
         "ru": "Документ больше 2 млн символов: рендер обновляется по кнопке.",
         "text": "Mais de 2 milhões de caracteres: a prévia é atualizada manualmente."

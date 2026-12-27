@@ -729,7 +729,8 @@ impl App {
     pub fn tell(&mut self, key: u64, text: String) {
         let id = self.id();
         let Some(tab) = self.tabs.get_mut(&key) else { return };
-        if tab.mode == Some(Mode::Split) && tab.fail.is_none() {
+        // The page of a big document is made only by hand: until then a message would not be seen there.
+        if tab.mode == Some(Mode::Split) && tab.fail.is_none() && (tab.loaded || !tab.big) {
             tab.note = Some(text);
             self.pass_note(key);
         } else {
