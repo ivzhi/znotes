@@ -1,0 +1,3 @@
+@startregex
+[a-z]+(foo|bar)?\d{2,3}
+@endregex

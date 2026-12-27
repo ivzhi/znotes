@@ -151,7 +151,7 @@ impl App {
             files: Reader::new(Arc::new(move |key, task, image| {
                 later(host, move |a| a.image_came(key, task, image.map(|i| i.1)))
             })),
-            downloads: Downloads::new(Arc::new(move |id, data| later(host, move |a| a.downloaded(id, data)))),
+            downloads: Downloads::new(Arc::new(move |task, data| later(host, move |a| a.downloaded(task, data)))),
             decoder: Decoder::new(
                 image_load::program(),
                 Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p))),
@@ -751,9 +751,10 @@ impl App {
         let (head, text) = message.split_once('\n')?;
         let mut head = head.split(' ');
         let mut number = || head.next()?.parse::<u32>().ok();
-        let place = diagram::Place { tab, generation, holder: number()?, turn: number()? };
-        let dark = number()? == 1;
-        let source = Source { language: diagram::language(head.next()?)?, dark, text: text.into() };
+        let (holder, turn, dark) = (number()?, number()?, number()? == 1);
+        let language = diagram::language(head.next()?)?;
+        let place = diagram::Place { tab, generation, holder, turn, language };
+        let source = Source { language, dark, text: text.into() };
         if let Some(answer) = self.diagrams.ask(place, source) {
             self.tell_diagram(place, &answer);
         }

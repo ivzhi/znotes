@@ -8,7 +8,7 @@ use crate::{spawn, svg_clean};
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKWebpagePreferences;
 use std::collections::VecDeque;
-use std::ffi::{c_int, c_short};
+use std::ffi::{c_int, c_short, CString};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -24,6 +24,8 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const PROCESSES: usize = 2;
 /// A process without work ends.
 const IDLE: Duration = Duration::from_secs(60);
+/// A process that has more memory after a drawing ends too, in bytes: the engine does not give all of it back.
+const MOST_MEMORY: u64 = 256 << 20;
 /// How soon a thread sees that the plugin is gone.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -50,12 +52,15 @@ pub enum Trouble {
 /// Called on a background thread with the number of the job; `false`: the plugin is gone.
 type Drawn = Arc<dyn Fn(u64, Result<Drawing, Trouble>) -> bool + Send + Sync>;
 
+/// A queue and processes for each language: a file with one of them does not pay for the engine of the other.
 pub struct Drawer {
-    shared: Arc<Shared>,
+    queues: [Arc<Shared>; Language::ALL.len()],
+    lockdown: fn() -> bool,
 }
 
 struct Shared {
     program: PathBuf,
+    language: Language,
     done: Drawn,
     idle: Duration,
     state: Mutex<State>,
@@ -81,49 +86,60 @@ impl Shared {
 
 impl Drawer {
     pub fn new(program: PathBuf, done: Drawn) -> Drawer {
-        Drawer::with_idle(program, done, IDLE)
+        Drawer::with(program, done, IDLE, lockdown)
     }
 
-    pub fn with_idle(program: PathBuf, done: Drawn, idle: Duration) -> Drawer {
-        Drawer { shared: Arc::new(Shared { program, done, idle, state: Mutex::default(), change: Condvar::new() }) }
+    /// `idle`: how long a process without work lives. `lockdown`: is macOS in Lockdown Mode?
+    pub fn with(program: PathBuf, done: Drawn, idle: Duration, lockdown: fn() -> bool) -> Drawer {
+        let queue = |language| {
+            let (program, done) = (program.clone(), done.clone());
+            Arc::new(Shared { program, language, done, idle, state: Mutex::default(), change: Condvar::new() })
+        };
+        Drawer { queues: Language::ALL.map(queue), lockdown }
     }
 
-    /// The answer comes later, also when nothing can be started.
+    /// On the main thread. The answer comes later, also when nothing can be started.
     pub fn draw(&self, job: u64, source: Source) {
-        let mut state = self.shared.state();
+        let shared = &self.queues[source.language as usize];
+        let mut state = shared.state();
         if state.threads == 0 {
-            state.lockdown = lockdown();
+            state.lockdown = (self.lockdown)();
         }
         state.jobs.push_back((job, source));
         if state.threads == 0 {
-            start(&self.shared, &mut state);
+            start(shared, &mut state);
         }
-        self.shared.change.notify_one();
+        shared.change.notify_one();
     }
 
     /// `true`: it was still waiting, and there will be no answer.
     pub fn forget(&self, job: u64) -> bool {
-        let mut state = self.shared.state();
-        let before = state.jobs.len();
-        state.jobs.retain(|j| j.0 != job);
-        state.jobs.len() < before
+        self.queues.iter().any(|shared| {
+            let mut state = shared.state();
+            let before = state.jobs.len();
+            state.jobs.retain(|j| j.0 != job);
+            state.jobs.len() < before
+        })
     }
 }
 
 impl Drop for Drawer {
     fn drop(&mut self) {
-        let mut state = self.shared.state();
-        state.stopped = true;
-        state.jobs.clear();
-        self.shared.change.notify_all();
+        for shared in &self.queues {
+            let mut state = shared.state();
+            state.stopped = true;
+            state.jobs.clear();
+            shared.change.notify_all();
+        }
     }
 }
 
 /// Lockdown Mode of macOS forbids code made while a program runs. New web views take the mode of the system, and this is
-/// the only place where macOS tells it to programs.
-fn lockdown() -> bool {
+/// the only place where macOS tells it to programs. It answers only on the main thread. On another one the answer is
+/// yes: that is slower, and right in both modes.
+pub fn lockdown() -> bool {
     // SAFETY: a plain object of WebKit, made on the main thread.
-    MainThreadMarker::new().is_some_and(|mtm| unsafe { WKWebpagePreferences::new(mtm).isLockdownModeEnabled() })
+    MainThreadMarker::new().is_none_or(|mtm| unsafe { WKWebpagePreferences::new(mtm).isLockdownModeEnabled() })
 }
 
 fn start(shared: &Arc<Shared>, state: &mut State) {
@@ -181,8 +197,8 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
-    let Source { language, dark, text } = source;
-    let request = Request::Draw { language, dark, font: String::new(), text: text.to_string() }.bytes();
+    let Source { dark, text, .. } = source;
+    let request = Request::Draw { dark, font: String::new(), text: text.to_string() }.bytes();
     let started = Instant::now();
     if process.as_mut().is_some_and(|p| p.silence().is_err()) {
         *process = None;
@@ -193,11 +209,15 @@ fn draw(
         let it = match process {
             Some(p) => p,
             None => process.insert(
-                Process::start(&shared.program, lockdown)
+                Process::start(&shared.program, shared.language, lockdown)
                     .map_err(|e| Trouble::NoProcess(format!("{}: {e}", shared.program.display())))?,
             ),
         };
-        let error = match it.ask(&request, started + LONGEST, shared) {
+        let answer = it.ask(&request, started + LONGEST, shared);
+        if it.child.memory() > MOST_MEMORY {
+            *process = None;
+        }
+        let error = match answer {
             Ok(Ok(drawing)) => {
                 if let Some(svg) = svg_clean::clean(&drawing.svg, drawing.size) {
                     return Ok(Drawing { svg, ..drawing });
@@ -235,19 +255,20 @@ extern "C" {
 
 struct Process {
     /// Stops the program when it is dropped.
-    _child: spawn::Child,
+    child: spawn::Child,
     to: File,
     from: File,
 }
 
 impl Process {
     /// The process gets three open files, two or three variables, and nothing else from znotes.
-    fn start(program: &Path, lockdown: bool) -> Result<Process, Error> {
+    fn start(program: &Path, language: Language, lockdown: bool) -> Result<Process, Error> {
+        let language = CString::new(language.name())?;
         // JavaScriptCore with less memory: a diagram is drawn in milliseconds anyway.
         let mut environment = vec![c"JSC_forceMiniVMMode=1", c"JSC_useFTLJIT=0"];
         environment.extend(lockdown.then_some(c"JSC_useJIT=0"));
-        let (child, to, from) = spawn::start(program, &[], &environment)?;
-        Ok(Process { _child: child, to, from })
+        let (child, to, from) = spawn::start(program, &[&language], &environment)?;
+        Ok(Process { child, to, from })
     }
 
     fn ask(

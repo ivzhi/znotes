@@ -1,0 +1,13 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+Person(user, "User")
+System_Boundary(shop, "Shop") {
+  Container(web, "Web", "Rust", "Pages")
+  ContainerDb(db, "Database", "PostgreSQL", "Orders")
+  ContainerQueue(queue, "Queue", "NATS", "Events")
+}
+Rel(user, web, "Uses", "HTTPS")
+Rel(web, db, "Reads and writes", "SQL")
+Rel_D(web, queue, "Puts")
+SHOW_LEGEND()
+@enduml

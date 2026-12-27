@@ -646,7 +646,7 @@ impl App {
                 *free = free.saturating_sub(1);
             }
         }
-        let (mut moved, mut failed) = (Vec::new(), Vec::new());
+        let mut moved = Vec::new();
         for (key, tab) in &mut self.tabs {
             let Some(look) = &mut tab.look else { continue };
             if look.wanted().is_empty() {
@@ -668,19 +668,9 @@ impl App {
                     None if !image.web => {
                         self.files.read(*key, image.task, url.trim().to_string(), look.folder.clone());
                     }
-                    None if self.downloads.load(*key, image.task, &url) => {}
-                    None => {
-                        (image.task, image.load) = (0, Load::Failed);
-                        failed.push(*key);
-                        continue;
-                    }
+                    None => self.downloads.load(*key, image.task, &url),
                 }
                 *free -= 1;
-            }
-        }
-        for key in failed {
-            if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
-                look.show(self.host);
             }
         }
         for key in moved {
@@ -711,8 +701,8 @@ impl App {
         }
     }
 
-    pub fn downloaded(&mut self, id: usize, data: Option<Bytes>) {
-        if let Some((key, task)) = self.downloads.finished(id) {
+    pub fn downloaded(&mut self, task: u64, data: Option<Bytes>) {
+        if let Some(key) = self.downloads.finished(task) {
             self.image_came(key, task, data);
         }
     }

@@ -7,10 +7,12 @@
 //! HTML may contain anything the author wrote: `page.js` lets only known tags and attributes through.
 
 use crate::diagram;
+use crate::diagram_wire::Language;
 use crate::nesting;
 use crate::parse::parse;
 use comrak::nodes::{ListType, Node, NodeCodeBlock, NodeValue, TableAlignment};
 use comrak::Arena;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::hash::{Hash, Hasher};
@@ -286,8 +288,9 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
             NodeValue::DescriptionItem(_) => next_piece(node, enter, &mut items, out),
             NodeValue::DescriptionTerm => tag("dt", l, lines_of(node), enter, out),
             NodeValue::DescriptionDetails => tag("dd", l, item_lines(node), enter, out),
-            NodeValue::CodeBlock(c) if enter && is_diagram(c) => {
-                out.push_str("<zn-diagram lang=\"mermaid\"");
+            NodeValue::CodeBlock(c) if enter && diagram_language(c).is_some() => {
+                let language = diagram_language(c).map_or("", |l| l.name());
+                let _ = write!(out, "<zn-diagram lang=\"{language}\"");
                 place((l, lines_of(node)), out);
                 out.push('>');
                 // The engines know one kind of line break.
@@ -298,7 +301,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
                 code(c.info.split_whitespace().next().unwrap_or(""), &c.literal, (l, lines_of(node)), out);
             }
             NodeValue::FrontMatter(s) if enter => code("yaml", s.trim_end(), (l, lines_of(node)), out),
-            NodeValue::HtmlBlock(h) if enter => out.push_str(&h.literal),
+            NodeValue::HtmlBlock(h) if enter => out.push_str(&foreign(&h.literal)),
             NodeValue::ThematicBreak(_) if enter => {
                 let _ = writeln!(out, "<hr data-l=\"{l}\">");
             }
@@ -323,7 +326,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
                 escape(&c.literal, out);
                 out.push_str("</code>");
             }
-            NodeValue::HtmlInline(s) | NodeValue::Raw(s) if enter => out.push_str(s),
+            NodeValue::HtmlInline(s) | NodeValue::Raw(s) if enter => out.push_str(&foreign(s)),
             NodeValue::SoftBreak if enter => out.push('\n'),
             NodeValue::LineBreak if enter => out.push_str("<br>\n"),
             NodeValue::Emph(_) => out.push_str(if enter { "<em>" } else { "</em>" }),
@@ -354,9 +357,25 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
 
 /// A block that is shown as a picture (page.js). While it is being typed, before its last line is there, and when there is
 /// nothing in it, it is shown as code.
-fn is_diagram(block: &NodeCodeBlock) -> bool {
+fn diagram_language(block: &NodeCodeBlock) -> Option<Language> {
     let name = block.info.split_whitespace().next().unwrap_or("");
-    block.fenced && block.closed && !block.literal.trim().is_empty() && diagram::language(name).is_some()
+    let whole = block.fenced && block.closed && !block.literal.trim().is_empty();
+    diagram::language(name).filter(|_| whole)
+}
+
+/// HTML of the author. Elements `zn-…` are made only here: page.js leaves out the unknown one that they become, and shows
+/// what is inside.
+fn foreign(html: &str) -> Cow<'_, str> {
+    let own = |i: usize| html.as_bytes()[i..].get(1..4).is_some_and(|n| n.eq_ignore_ascii_case(b"zn-"));
+    let mut out = Cow::Borrowed("");
+    let mut from = 0;
+    for (i, _) in html.match_indices('<').filter(|(i, _)| own(*i)) {
+        out += &html[from..i];
+        out += "<x-";
+        from = i + 1;
+    }
+    out += &html[from..];
+    out
 }
 
 /// Elements that can be inside one another without end.
@@ -664,6 +683,10 @@ mod tests {
             let html = page(text);
             assert!(html.contains(">graph TD; A--&gt;B\n&lt;b&gt;&amp;\n</zn-diagram>"), "{text:?}: {html}");
         }
+        for name in ["plantuml", "PlantUML", "puml"] {
+            let html = page(&format!("```{name}\n@startuml\nA -> B\n@enduml\n```\n"));
+            assert!(html.starts_with("<zn-diagram lang=\"plantuml\" data-l=\"0\" data-n=\"5\">@startuml\n"), "{html}");
+        }
         // Not closed yet, empty, not fenced, in another language.
         for text in [
             "```mermaid\ngraph TD; A-->B\n",
@@ -675,6 +698,22 @@ mod tests {
             let html = page(text);
             assert!(!html.contains("zn-diagram") && html.contains("<pre"), "{text:?}: {html}");
         }
+    }
+
+    /// Elements for page.js are only those made here: the author writes diagrams as blocks of code.
+    #[test]
+    fn elements_of_the_page_are_not_taken_from_the_author() {
+        for text in [
+            "<zn-diagram lang=\"mermaid\">graph TD; A-->B</zn-diagram>\n",
+            "a <zn-diagram lang=\"mermaid\">graph</zn-diagram> b\n",
+            "<div><ZN-Diagram lang=plantuml>A -> B</ZN-Diagram></div>\n",
+            "<div>\n<b><zn-check at=\"0 1\"></zn-check><zn-diagram>x\n",
+            "<!-- --><p><zn-diagram\nlang=\"mermaid\">x</zn-diagram></p>\n",
+        ] {
+            let html = page(text).to_lowercase();
+            assert!(!html.contains("<zn-") && html.contains("<x-zn-"), "{text:?}: {html}");
+        }
+        assert_eq!(foreign("a <b> <zn"), "a <b> <zn");
     }
 
     #[test]

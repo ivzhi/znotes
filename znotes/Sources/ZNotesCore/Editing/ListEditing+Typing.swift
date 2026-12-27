@@ -173,7 +173,7 @@ extension ListEditing {
             for k in moved.indices { moved[k].isMoved = true }
             let upper = command == .moveUp ? moved : [passed]
             var lower = command == .moveUp ? [passed] : moved
-            hold(&lower, under: upper, at: first)
+            hold(&lower, under: upper, after: region.rows[..<first])
             new = upper + lower
         case .indent, .outdent:
             new = old
@@ -196,23 +196,33 @@ extension ListEditing {
         }
         var rows = region.rows
         rows.replaceSubrange(first..<first + touched.count, with: new)
+        if command == .moveUp || command == .moveDown {
+            // A line without a marker has no parent also when it is only too far left for the last item: it moves along.
+            for k in rows.indices where rows[k].line.kind != nil && rows[k].parent == nil && !rows[k].isMoved {
+                rows[k].staysPut = true
+            }
+        }
         let changes = renumber(rows, of: region, origin)
         guard !changes.numbers.isEmpty || changes.padding.contains(where: { $0 > 0 }) else { return nil }
         return finish(result.edit, rows: rows, changes, selection: result.selection)
     }
 
-    /// Two parts changed places; `upper` starts at row `start`. A nested line that now follows an item from further out
-    /// stays nested under it, also when the marker of that item is too wide for the line: the layout moves it right then.
-    private func hold(_ lower: inout [ListRow], under upper: [ListRow], at start: Int) {
+    /// Two parts changed places; `upper` follows the rows of `above` now. A nested line of `lower` whose item is above
+    /// both stays as deep as it was: it goes under the item that is now last at the level of that one, also when the line
+    /// starts left of it or its marker is too wide for the line — the layout moves the line right then.
+    private func hold(_ lower: inout [ListRow], under upper: [ListRow], after above: ArraySlice<ListRow>) {
+        // After an empty line the lists above are over: the lines below it have nothing to do with their items.
+        if upper.contains(where: \.line.isBlank) { return }
+        var nesting = ListNesting()
+        for (i, row) in above.enumerated() { _ = nesting.add(row, at: i, digits: row.line.digits) }
+        let depths = lower.map { row in row.parent.flatMap { $0.row < above.count ? nesting.depth(ofRow: $0.row) : nil } }
+        for (i, row) in upper.enumerated() { _ = nesting.add(row, at: above.count + i, digits: row.line.digits) }
         for k in lower.indices {
             if lower[k].line.isBlank { return }
-            let column = lower[k].line.indentColumns
-            guard let parent = lower[k].parent,
-                  let i = upper.lastIndex(where: {
-                      $0.line.isBlank || ($0.line.kind != nil && $0.line.indentColumns < column)
-                  }),
-                  let list = upper[i].list, parent.row < start, upper[i].line.indentColumns < parent.column else { continue }
-            lower[k].parent = .init(list: list, column: upper[i].line.indentColumns, row: start + i)
+            guard let depth = depths[k], let row = nesting.row(atDepth: depth) else { continue }
+            let item = row < above.count ? above[row] : upper[row - above.count]
+            guard let list = item.list else { continue }
+            lower[k].parent = .init(list: list, column: item.line.indentColumns, row: row, isExact: true)
         }
     }
 

@@ -1,0 +1,14 @@
+@startuml
+node "Host 1" <<Linux>> as h1 {
+  component App
+  storage Disk
+}
+frame Network {
+  agent Agent
+  stack Stack
+  hexagon Hex
+}
+App --> Agent : TCP
+Agent ..> Stack
+Stack -- Hex
+@enduml

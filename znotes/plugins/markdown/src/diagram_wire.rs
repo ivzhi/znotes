@@ -9,10 +9,11 @@ use std::io::{self, Error, ErrorKind, Read, Write};
 
 /// The file of the program, next to the library of the plugin.
 pub const PROGRAM: &str = "znotes-diagram";
-/// The version of the engine of Mermaid.
+/// Versions of the engines.
 pub const MERMAID: &str = include_str!("../assets/mermaid.version");
+pub const PLANTUML: &str = include_str!("../assets/plantuml.version");
 
-/// In bytes. The engine itself takes 50 000 characters.
+/// In bytes. Mermaid itself takes 50 000 characters.
 pub const LARGEST_TEXT: usize = 256 << 10;
 pub const LARGEST_SVG: usize = 4 << 20;
 /// A name of a font, a kind, a title, a warning, an error.
@@ -21,7 +22,7 @@ pub const MOST_WARNINGS: usize = 16;
 /// Of a diagram, in points.
 pub const LARGEST_SIDE: f64 = 100_000.0;
 
-const DRAW: &[u8; 4] = b"ZND1";
+const DRAW: &[u8; 4] = b"ZND2";
 const RASTER: &[u8; 4] = b"ZNP1";
 const DRAWN: &[u8; 4] = b"ZNS1";
 const FAILED: &[u8; 4] = b"ZNE1";
@@ -29,12 +30,25 @@ const FAILED: &[u8; 4] = b"ZNE1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Mermaid,
+    PlantUml,
+}
+
+impl Language {
+    pub const ALL: [Language; 2] = [Language::Mermaid, Language::PlantUml];
+
+    /// The only argument of the program: a process has one engine.
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::Mermaid => "mermaid",
+            Language::PlantUml => "plantuml",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
+    /// In the language of the process.
     Draw {
-        language: Language,
         dark: bool,
         /// A list of families as in CSS. Empty: the one of the engine.
         font: String,
@@ -108,6 +122,8 @@ pub enum Fault {
     Limit,
     /// The engine failed.
     Engine,
+    /// It includes something that is not in znotes; the message is its address.
+    Missing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,12 +179,11 @@ impl Request {
         from.read_exact(&mut sign[1..])?;
         Ok(Some(match &sign {
             DRAW => {
-                let [language, dark] = array(from)?;
-                if language != 0 || dark > 1 {
-                    return Err(wrong("unknown language or theme"));
+                let [dark] = array(from)?;
+                if dark > 1 {
+                    return Err(wrong("unknown theme"));
                 }
-                let font = text(from, LARGEST_NOTE)?;
-                Request::Draw { language: Language::Mermaid, dark: dark == 1, font, text: text(from, LARGEST_TEXT)? }
+                Request::Draw { dark: dark == 1, font: text(from, LARGEST_NOTE)?, text: text(from, LARGEST_TEXT)? }
             }
             RASTER => {
                 let scale = decimal(from)?;
@@ -222,6 +237,7 @@ fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
         [1] => Fault::Kind,
         [2] => Fault::Limit,
         [3] => Fault::Engine,
+        [4] => Fault::Missing,
         _ => return Err(wrong("unknown fault")),
     };
     Ok(Failure { fault, line: number(from)?, message: text(from, LARGEST_NOTE)? })
@@ -251,9 +267,9 @@ impl Request {
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Request::Draw { language: Language::Mermaid, dark, font, text } => {
+            Request::Draw { dark, font, text } => {
                 out.extend(DRAW);
-                out.extend([0, u8::from(*dark)]);
+                out.push(u8::from(*dark));
                 put_note(&mut out, font);
                 put(&mut out, text);
             }
@@ -301,6 +317,7 @@ impl Failure {
             Fault::Kind => 1,
             Fault::Limit => 2,
             Fault::Engine => 3,
+            Fault::Missing => 4,
         });
         out.extend(self.line.to_le_bytes());
         put_note(&mut out, &self.message);

@@ -22,6 +22,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -58,17 +59,19 @@ pub fn address(url: &str) -> Address {
 
 // ---- Downloads -----------------------------------------------------------------------------------------------
 
-/// Called on a background thread with the number of a download; `false`: the plugin is gone.
-type Done = Arc<dyn Fn(usize, Option<Bytes>) -> bool + Send + Sync>;
+/// Called on a background thread with the task of a download; `false`: the plugin is gone.
+type Done = Arc<dyn Fn(u64, Option<Bytes>) -> bool + Send + Sync>;
 
-#[derive(Default)]
 struct Answer {
+    task: u64,
+    download: Retained<NSURLSessionDataTask>,
     data: Option<Bytes>,
     redirects: usize,
     failed: bool,
 }
 
 struct Ivars {
+    /// By the number macOS gave the download: from before its start until it has ended.
     answers: Mutex<HashMap<usize, Answer>>,
     done: Done,
 }
@@ -82,7 +85,7 @@ impl Ivars {
     fn change(&self, task: &NSURLSessionTask, f: impl FnOnce(&mut Answer) -> bool) -> bool {
         let good = catch_unwind(AssertUnwindSafe(|| {
             let mut answers = self.answers();
-            let answer = answers.entry(task.taskIdentifier()).or_default();
+            let Some(answer) = answers.get_mut(&task.taskIdentifier()) else { return false };
             answer.failed |= !f(answer);
             !answer.failed
         }));
@@ -125,11 +128,11 @@ define_class!(
         #[unsafe(method(URLSession:task:didCompleteWithError:))]
         fn completed(&self, _session: &NSURLSession, task: &NSURLSessionTask, error: Option<&NSError>) {
             let _ = catch_unwind(AssertUnwindSafe(|| {
-                let id = task.taskIdentifier();
-                let answer = self.ivars().answers().remove(&id).unwrap_or_default();
+                let answer = self.ivars().answers().remove(&task.taskIdentifier());
+                let Some(answer) = answer else { return };
                 let good = error.is_none() && !answer.failed;
                 let data = answer.data.filter(|d| good && !d.is_empty()).map(Bytes::finished);
-                (self.ivars().done)(id, data);
+                (self.ivars().done)(answer.task, data);
             }));
         }
     }
@@ -172,69 +175,99 @@ define_class!(
     }
 );
 
+enum Order {
+    Load(u64, String),
+    Cancel(u64),
+}
+
 /// Images from the web. Nothing is written to the disk, and there are no cookies and no passwords.
+///
+/// Everything macOS does for a download is asked for on a thread of its own: it reads the disk when the first one starts,
+/// and the window must not wait for that.
 pub struct Downloads {
     done: Done,
-    /// It keeps its delegate until it is invalidated.
-    session: Option<Retained<NSURLSession>>,
-    /// Whose they are, and their tasks.
-    running: HashMap<usize, (u64, u64, Retained<NSURLSessionDataTask>)>,
+    /// Makes the session.
+    session: fn(&Delegate) -> Retained<NSURLSession>,
+    /// To the thread, which starts with the first download and ends when this is dropped.
+    orders: Option<Sender<Order>>,
+    /// Whose they are, by task.
+    running: HashMap<u64, u64>,
 }
 
 impl Downloads {
     pub fn new(done: Done) -> Downloads {
-        Downloads { done, session: None, running: HashMap::new() }
+        Downloads { done, session, orders: None, running: HashMap::new() }
     }
 
-    /// `false`: this is no address at all.
-    pub fn load(&mut self, key: u64, task: u64, url: &str) -> bool {
-        let Some(url) = NSURL::URLWithString(&NSString::from_str(url.trim())) else { return false };
-        let session = self.session.get_or_insert_with(|| session(self.done.clone()));
-        let download = session.dataTaskWithURL(&url);
-        self.running.insert(download.taskIdentifier(), (key, task, download.clone()));
-        download.resume();
-        true
+    /// The answer always comes, also when this is no address at all.
+    pub fn load(&mut self, key: u64, task: u64, url: &str) {
+        self.running.insert(task, key);
+        if self.orders.is_none() {
+            let ((to, orders), done, session) = (channel(), self.done.clone(), self.session);
+            let work = move || download(&orders, done, session);
+            self.orders = std::thread::Builder::new().name("znotes-md-web".into()).spawn(work).ok().map(|_| to);
+        }
+        if !self.orders.as_ref().is_some_and(|o| o.send(Order::Load(task, url.trim().to_string())).is_ok()) {
+            // No thread. The answer comes later in this case too, and the next download tries again.
+            self.orders = None;
+            (self.done)(task, None);
+        }
     }
 
     /// Whose download it was: `None` if nobody waits for it any more.
-    pub fn finished(&mut self, id: usize) -> Option<(u64, u64)> {
-        self.running.remove(&id).map(|r| (r.0, r.1))
+    pub fn finished(&mut self, task: u64) -> Option<u64> {
+        self.running.remove(&task)
     }
 
     pub fn forget(&mut self, task: u64) {
-        self.running.retain(|_, r| {
-            if r.1 == task {
-                r.2.cancel();
-            }
-            r.1 != task
-        });
-    }
-}
-
-impl Drop for Downloads {
-    fn drop(&mut self) {
-        if let Some(s) = &self.session {
-            s.invalidateAndCancel();
+        if let (Some(_), Some(orders)) = (self.running.remove(&task), &self.orders) {
+            let _ = orders.send(Order::Cancel(task));
         }
     }
 }
 
-fn session(done: Done) -> Retained<NSURLSession> {
+/// The thread of the downloads. Their answers come on threads of macOS.
+fn download(orders: &Receiver<Order>, done: Done, session: fn(&Delegate) -> Retained<NSURLSession>) {
     let delegate = Delegate::alloc().set_ivars(Ivars { answers: Mutex::default(), done });
-    // SAFETY: the init of NSObject. The delegate may be called on any thread: its state is behind a lock.
-    unsafe {
-        let delegate: Retained<Delegate> = msg_send![super(delegate), init];
-        let config = NSURLSessionConfiguration::ephemeralSessionConfiguration();
-        config.setURLCache(None);
-        config.setHTTPCookieStorage(None);
-        config.setHTTPShouldSetCookies(false);
-        config.setURLCredentialStorage(None);
-        config.setRequestCachePolicy(NSURLRequestCachePolicy::ReloadIgnoringLocalCacheData);
-        config.setTimeoutIntervalForRequest(DOWNLOAD_TIME);
-        config.setTimeoutIntervalForResource(DOWNLOAD_TIME);
-        let delegate = ProtocolObject::from_ref(&*delegate);
-        NSURLSession::sessionWithConfiguration_delegate_delegateQueue(&config, Some(delegate), None)
+    // SAFETY: the init of NSObject.
+    let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
+    let session = autoreleasepool(|_| session(&delegate));
+    for order in orders {
+        autoreleasepool(|_| match order {
+            Order::Load(task, url) => {
+                let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) else {
+                    (delegate.ivars().done)(task, None);
+                    return;
+                };
+                let download = session.dataTaskWithURL(&url);
+                let answer = Answer { task, download: download.clone(), data: None, redirects: 0, failed: false };
+                delegate.ivars().answers().insert(download.taskIdentifier(), answer);
+                download.resume();
+            }
+            Order::Cancel(task) => {
+                let download = delegate.ivars().answers().values().find(|a| a.task == task).map(|a| a.download.clone());
+                if let Some(download) = download {
+                    download.cancel();
+                }
+            }
+        });
     }
+    // It keeps its delegate until then.
+    session.invalidateAndCancel();
+}
+
+fn session(delegate: &Delegate) -> Retained<NSURLSession> {
+    let config = NSURLSessionConfiguration::ephemeralSessionConfiguration();
+    config.setURLCache(None);
+    config.setHTTPCookieStorage(None);
+    config.setHTTPShouldSetCookies(false);
+    config.setURLCredentialStorage(None);
+    config.setRequestCachePolicy(NSURLRequestCachePolicy::ReloadIgnoringLocalCacheData);
+    config.setTimeoutIntervalForRequest(DOWNLOAD_TIME);
+    config.setTimeoutIntervalForResource(DOWNLOAD_TIME);
+    let delegate = ProtocolObject::from_ref(delegate);
+    // SAFETY: the delegate may be called on any thread: its state is behind a lock.
+    unsafe { NSURLSession::sessionWithConfiguration_delegate_delegateQueue(&config, Some(delegate), None) }
 }
 
 // ---- Decoding ------------------------------------------------------------------------------------------------
@@ -491,7 +524,6 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
     use std::sync::atomic::AtomicUsize;
-    use std::sync::mpsc::{channel, Receiver};
 
     const LONG: Duration = Duration::from_secs(20);
 
@@ -718,10 +750,10 @@ mod tests {
         (port, count)
     }
 
-    fn downloads() -> (Downloads, Receiver<(usize, Option<usize>)>) {
+    fn downloads() -> (Downloads, Receiver<(u64, Option<usize>)>) {
         let (tx, rx) = channel();
         let tx = Mutex::new(tx);
-        let done: Done = Arc::new(move |id, data| tx.lock().unwrap().send((id, data.map(|d| d.len()))).is_ok());
+        let done: Done = Arc::new(move |task, data| tx.lock().unwrap().send((task, data.map(|d| d.len()))).is_ok());
         (Downloads::new(done), rx)
     }
 
@@ -754,11 +786,13 @@ mod tests {
             ("endless", None),
             ("no", None),
         ] {
-            assert!(d.load(7, 70, &format!("http://127.0.0.1:{port}/{path}")), "{path}");
-            let (id, got) = rx.recv_timeout(LONG).unwrap();
-            assert_eq!((got, d.finished(id)), (want, Some((7, 70))), "{path}");
+            d.load(7, 70, &format!("http://127.0.0.1:{port}/{path}"));
+            let (task, got) = rx.recv_timeout(LONG).unwrap();
+            assert_eq!((task, got, d.finished(task)), (70, want, Some(7)), "{path}");
         }
-        assert!(!d.load(7, 70, "http://[::1"));
+        d.load(7, 70, "http://[::1");
+        assert_eq!(rx.recv_timeout(LONG), Ok((70, None)), "no address");
+        assert_eq!(d.finished(70), Some(7));
         assert!(d.running.is_empty());
     }
 
@@ -777,8 +811,46 @@ mod tests {
         (1..4).for_each(|i| d.forget(i));
         assert!(d.running.is_empty());
         for _ in 0..4 {
-            let (id, data) = rx.recv_timeout(LONG).unwrap();
-            assert_eq!((d.finished(id), data), (None, None));
+            let (task, data) = rx.recv_timeout(LONG).unwrap();
+            assert_eq!((d.finished(task), data), (None, None));
         }
+    }
+
+    /// The first download makes macOS read the disk. Nobody waits for that, and what was asked for meanwhile is done.
+    #[test]
+    fn session_is_made_in_the_background() {
+        static DISK: Mutex<()> = Mutex::new(());
+        let (port, count) = serve(|_, s| {
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc");
+        });
+        let (mut d, rx) = downloads();
+        d.session = |delegate| {
+            drop(DISK.lock());
+            session(delegate)
+        };
+        // If the session were made here, this would never end.
+        let busy = DISK.lock().unwrap();
+        for task in 1..=3 {
+            d.load(task * 10, task, &format!("http://127.0.0.1:{port}/{task}"));
+        }
+        d.forget(2);
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        drop(busy);
+        let mut got: Vec<_> = (0..3).map(|_| rx.recv_timeout(LONG).unwrap()).map(|(t, _)| (t, d.finished(t))).collect();
+        got.sort();
+        assert_eq!(got, [(1, Some(10)), (2, None), (3, Some(30))]);
+    }
+
+    #[test]
+    fn downloads_end_with_the_plugin() {
+        let (port, count) = serve(|_, _| std::thread::sleep(LONG));
+        let (mut d, rx) = downloads();
+        d.load(1, 5, &format!("http://127.0.0.1:{port}/"));
+        let asked =
+            (0..500).any(|_| (count.load(Ordering::Relaxed) >= 1, std::thread::sleep(Duration::from_millis(10))).0);
+        assert!(asked);
+        drop(d);
+        assert_eq!(rx.recv_timeout(LONG / 2), Ok((5, None)));
     }
 }

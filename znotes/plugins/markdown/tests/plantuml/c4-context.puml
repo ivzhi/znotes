@@ -1,0 +1,11 @@
+@startuml
+!include <C4/C4_Context>
+LAYOUT_WITH_LEGEND()
+title Банк
+Person(customer, "Клиент", "Держатель счёта")
+System(bank, "Интернет-банк", "Показывает счета")
+System_Ext(mail, "Почта", "Отправляет письма")
+Rel(customer, bank, "Смотрит счета")
+Rel_Neighbor(bank, mail, "Отправляет письма", "SMTP")
+Rel_Back(customer, mail, "Письма")
+@enduml

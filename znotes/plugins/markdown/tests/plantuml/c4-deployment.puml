@@ -1,0 +1,13 @@
+@startuml
+!include <C4/C4_Deployment>
+AddElementTag("fallback", $bgColor="#c0c0c0")
+Deployment_Node(dc, "Data center", "Linux") {
+  Deployment_Node(host, "Host", "Docker") {
+    Container(app, "App", "Go", "Works", $tags="fallback")
+  }
+}
+Deployment_Node(phone, "Phone", "iOS") {
+  Container(mobile, "Mobile app", "Swift")
+}
+Rel(mobile, app, "Calls", "HTTPS")
+@enduml

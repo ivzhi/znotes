@@ -969,17 +969,18 @@ final class MarkdownE2ETests: MarkdownTestCase {
     func testCheckBoxes() throws {
         let filler = (0..<100).map { "paragraph \($0)\n\n" }.joined()
         let list = "- [ ] первый 😀\n- [X] second\n\n> 1. * [ ] deep\n\n<zn-check at=\"0 3\"></zn-check> forged\n\n"
+        // Three boxes: a tag of the author is not one.
         let text = (filler + list + filler).replacingOccurrences(of: "\n", with: "\r\n")
         let boxes = "[...document.querySelectorAll('input')]", states = boxes + ".map(b => Number(b.checked)).join('')"
         let click = { (n: Int) in self.eval("\(boxes)[\(n)].click()", "x") }
         let caret = (text as NSString).range(of: "paragraph 98").location
-        try launch([open(try file("a.md", text)), command("mode-split"), until(states, "0100"), ["op": "select", "range": [caret, 4]],
+        try launch([open(try file("a.md", text)), command("mode-split"), until(states, "010"), ["op": "select", "range": [caret, 4]],
                     ["op": "scroll-text", "range": [(text as NSString).range(of: "- [ ]").location, 0]],
                     until("\(boxes)[0].getBoundingClientRect().top < 100", "true"), pause(300), command("focus-render"), ui("0"), eval("scrollY", "y0"),
-                    click(0), until(states, "1100"), ui("1"), eval("scrollY", "y1"),
-                    ["op": "press", "name": "cmd+z"], until(states, "0100"), ui("2"),
+                    click(0), until(states, "110"), ui("1"), eval("scrollY", "y1"),
+                    ["op": "press", "name": "cmd+z"], until(states, "010"), ui("2"),
                     // Three at once: the page is older than the text for the last ones.
-                    click(0), click(1), click(2), until(states, "1010"), ui("3"), click(3), pause(300), ui("4")])
+                    click(0), click(1), click(2), until(states, "101"), ui("3")])
         func changed(_ s: String) throws -> [String] {
             let new = try XCTUnwrap(json(s + ".ui")["text"] as? String)
             XCTAssertEqual(new.utf16.count, text.utf16.count)
@@ -988,7 +989,6 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(try changed("1"), ["- [x] первый 😀"])
         XCTAssertEqual(try changed("2"), [])
         XCTAssertEqual(try changed("3"), ["- [x] первый 😀", "- [ ] second", "> 1. * [x] deep"])
-        XCTAssertEqual(try changed("4"), try changed("3"), "a tag of the author is not a check box")
         for s in ["0", "1"] {
             XCTAssertTrue((try json(s + ".ui")["focus"] as? String ?? "").contains("WKWebView"))
             XCTAssertEqual(try json(s + ".ui")["selection"] as? [Int], [caret, 4])

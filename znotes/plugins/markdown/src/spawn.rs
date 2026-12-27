@@ -28,6 +28,7 @@ extern "C" {
     fn pipe(fds: *mut RawFd) -> c_int;
     fn kill(pid: c_int, signal: c_int) -> c_int;
     fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn proc_pid_rusage(pid: c_int, version: c_int, to: *mut u64) -> c_int;
     fn posix_spawn(
         pid: *mut c_int,
         path: *const c_char,
@@ -73,6 +74,20 @@ impl Child {
             }
         }
         Some(self.reaped)
+    }
+
+    /// Its memory in bytes, as Activity Monitor counts it. Zero: it is not known.
+    #[allow(dead_code)] // the program that decodes images looks after its own
+    pub fn memory(&self) -> u64 {
+        // `rusage_info_v0`: 16 bytes of a name and ten numbers, of which this is the eighth.
+        let mut all = [0; 12];
+        // SAFETY: the structure has this size.
+        let known = !self.reaped && unsafe { proc_pid_rusage(self.pid, 0, all.as_mut_ptr()) } == 0;
+        if known {
+            all[9]
+        } else {
+            0
+        }
     }
 }
 

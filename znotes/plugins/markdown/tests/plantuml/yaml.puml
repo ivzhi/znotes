@@ -1,0 +1,6 @@
+@startyaml
+name: Anna
+tags:
+  - a
+  - b
+@endyaml

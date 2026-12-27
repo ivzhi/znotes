@@ -1,7 +1,7 @@
 import AppKit
 import XCTest
 
-/// Diagrams of Mermaid in the preview (IVZH-256).
+/// Diagrams of Mermaid (IVZH-256) and PlantUML (IVZH-257) in the preview.
 final class MarkdownDiagramE2ETests: MarkdownTestCase {
     /// For every diagram: what is shown and with what words.
     private let shown = """
@@ -227,6 +227,98 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         XCTAssertEqual(server.stop(), 0, "\(server.paths)")
         XCTAssertEqual(try value("bad"), "0")
         XCTAssertTrue(try value("labels").contains("<img src="), "HTML in a title is a text")
+    }
+
+    // AC-D1, AC-D2, AC-D3, FR-D3, FR-D5, FR-D25: PlantUML and C4 from inside of znotes, without `@startuml` too.
+    func testPlantUMLInADocument() throws {
+        let home = "https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML"
+        let person = "\nPerson(u, \"User\")\nContainer(w, \"Web\", \"Rust\")\nRel(u, w, \"Uses\")"
+        let text = [
+            block("@startuml\ntitle Вход\nАня -> Bob : Привет\n@enduml", "plantuml"),
+            block("Bob -> Alice : hello", "PUML"),
+            block("@startuml\nclass A\n@enduml\n@startuml\nclass B\n@enduml", "puml"),
+            block("!include <C4/C4_Container>" + person, "plantuml"),
+            block("!define V v2.9.0\n!include \(home)/V/C4_Container.puml" + person, "plantuml"),
+            block("graph TD; A-->B"),
+        ].joined(separator: "\n")
+        for (name, body) in [("lf.md", text), ("crlf.md", "\u{feff}" + text.replacingOccurrences(of: "\n", with: "\r\n"))] {
+            let url = try file(name, body), before = try Data(contentsOf: url)
+            try launch([open(url), command("mode-split"), eval("(scrollTo(0, 0), 1)", "x"),
+                        // Only those near the screen are drawn.
+                        until("(\(shown).join() === Array(6).fill('image').join()) || (scrollTo(0, scrollY > 99 ? 0 : 1e5), false)", "true", timeout: 40),
+                        eval("[...document.querySelectorAll('.diagram img')].map(i => i.alt)", "labels"),
+                        eval("[...document.querySelectorAll('.diagram img')].map(i => i.title)", "engines"),
+                        eval("[...document.querySelectorAll('.diagram')].map(d => d.querySelector('.sheet').className)", "sheets"),
+                        eval("[...document.querySelectorAll('.diagram figcaption')].map(c => c.innerText)", "notes"),
+                        ["op": "save"], pause(300)])
+            XCTAssertEqual(try value("labels"), #"["Диаграмма последовательности: Вход","Диаграмма последовательности","Диаграмма классов","Диаграмма C4","Диаграмма C4","Блок-схема"]"#)
+            XCTAssertEqual(try value("engines"), "[" + (Array(repeating: "\"PlantUML 1.2026.10\"", count: 5) + ["\"Mermaid 13.0.0\""]).joined(separator: ",") + "]")
+            XCTAssertEqual(try value("sheets"), #"["sheet","sheet","sheet","sheet light","sheet light","sheet"]"#)
+            XCTAssertEqual(try value("notes"), "[\"Показано 1 из 2\"]")
+            XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+    }
+
+    // AC-D5, AC-D6, FR-D11, FR-D22: an error of PlantUML is a text of znotes, never a picture of the engine.
+    func testPlantUMLWithErrors() throws {
+        let text = block("Bob -> Alice : one", "plantuml") + "\n" + block("@startuml\nBob -> Alice\nfoo <b>bar</b>\n@enduml", "plantuml") + "\n"
+            + block("@startfoo\nx\n@endfoo", "plantuml") + "\n" + block("Alice -> Bob : two", "plantuml")
+        let at = (text as NSString).range(of: "one").location + 3
+        func diagram(_ n: Int) -> String { "document.querySelectorAll('.diagram')[\(n)]" }
+        try launch([open(try file("a.md", text)), command("mode-split"), until(shown, #"["image","source+error","source+error","image"]"#, timeout: 20),
+                    eval("\(diagram(1)).innerText", "text"), eval("\(diagram(2)).innerText", "kind"),
+                    ["op": "select", "range": [at, 0]], ["op": "type", "text": "\nwrong words "],
+                    until(shown, #"["image+error","source+error","source+error","image"]"#), eval("\(diagram(0)).innerText", "wrong"),
+                    ["op": "action", "name": "undo:"], until(shown, #"["image","source+error","source+error","image"]"#)])
+        let reason = try value("text")
+        XCTAssertTrue(reason.contains("Строка 3 диаграммы: Syntax Error?") && reason.contains("PlantUML 1.2026.10") && reason.contains("foo <b>bar</b>"), reason)
+        let kind = try value("kind")
+        XCTAssertTrue(kind.contains("Нет такого вида диаграмм"), kind)
+        let wrong = try value("wrong")
+        XCTAssertTrue(wrong.contains("Показан последний верный вариант диаграммы") && wrong.contains("Строка 2 диаграммы"), wrong)
+    }
+
+    // AC-D2, AC-D11, FR-D5, NFR-D5: nothing is asked of the network, and what is not in znotes is named.
+    func testPlantUMLGoesNowhere() throws {
+        let server = try CountingServer()
+        let web = "http://127.0.0.1:\(server.port)"
+        let missing = [
+            "!include \(web)/a.puml\nA -> B", "!includeurl \(web)/b.puml\nA -> B", "!include_many \(web)/c.puml\nA -> B", "!includesub \(web)/d.puml!X\nA -> B",
+            "!theme x from \(web)/themes\nA -> B", "!include ../../secret.txt\nA -> B",
+            "!include https://raw.githubusercontent.com.evil.example/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml\nA -> B",
+        ]
+        let drawn = [
+            "A -> B : <img:\(web)/e.png>", "A -> B : [[javascript:alert(1) go]] [[\(web)/link there]]",
+            "sprite x <svg viewBox=\"0 0 9 9\"><image href=\"\(web)/f.png\"/></svg>\nA -> B : <$x>", "!$x = %getenv(\"HOME\")\nA -> B : [$x]",
+        ]
+        let text = (missing + drawn).map { block($0, "plantuml") }.joined(separator: "\n") + "\n<zn-diagram lang=\"plantuml\">A -> B : raw</zn-diagram>\n"
+        let done = "document.querySelector('.diagram') !== null && [...document.querySelectorAll('.diagram')].every(d => d.querySelector('img, .bad')) || (scrollTo(0, (globalThis.y = ((globalThis.y ?? 0) + 400) % document.body.scrollHeight)), false)"
+        try launch([open(try file("a.md", text)), command("mode-split"), until(done, "true", timeout: 40), pause(500),
+                    eval("[...document.querySelectorAll('.diagram .bad')].map(d => d.innerText).join('\\n')", "bad"),
+                    eval("[document.querySelectorAll('.diagram').length, document.querySelectorAll('zn-diagram').length]", "count"),
+                    eval("document.querySelectorAll('.diagram script, .diagram a, .diagram svg').length", "elements")])
+        XCTAssertEqual(server.stop(), 0, "\(server.paths)")
+        let bad = try value("bad")
+        for address in ["\(web)/a.puml", "\(web)/b.puml", "\(web)/c.puml", "\(web)/d.puml", "\(web)/themes", "../../secret.txt", "https://raw.githubusercontent.com.evil.example/"] {
+            XCTAssertTrue(bad.contains("Не загружено: \(address)"), "\(address): \(bad)")
+        }
+        XCTAssertEqual(try value("count"), "[\(missing.count + drawn.count),0]", "a diagram is a block of code, not an element of the author")
+        XCTAssertEqual(try value("elements"), "0")
+    }
+
+    // AC-D12, FR-D18: themes of the author on a sheet, light or dark as the theme is.
+    func testPlantUMLThemes() throws {
+        let text = ["A -> B : x", "!theme cyborg\nA -> B : x", "!theme materia\nA -> B : x"].map { block($0, "puml") }.joined(separator: "\n")
+        let sheets = "[...document.querySelectorAll('.diagram .sheet')].map(s => getComputedStyle(s).backgroundColor)"
+        let sources = "[...document.querySelectorAll('.diagram img')].map(i => i.src)"
+        let dark = "matchMedia('(prefers-color-scheme: dark)').matches"
+        try launch([open(try file("a.md", text)), command("mode-split"), ["op": "theme", "index": 1], until(dark, "false"),
+                    until("\(shown).join()", "image,image,image", timeout: 20), pause(500), eval(sheets, "light"),
+                    eval("globalThis.before = \(sources), 1", "x"),
+                    ["op": "theme", "index": 2], until("\(dark) && \(sources)[0] !== before[0]", "true"), pause(500), eval(sheets, "dark")])
+        let want = #"["rgba(0, 0, 0, 0)","rgb(30, 30, 30)","rgb(255, 255, 255)"]"#
+        XCTAssertEqual(try value("light"), want)
+        XCTAssertEqual(try value("dark"), want)
     }
 
     // NFR-D2, NFR-D4: a program that breaks, lies or hangs leaves znotes as it was.

@@ -1,0 +1,12 @@
+@startuml
+left to right direction
+actor Гость as g
+actor :Admin: as a
+rectangle Магазин {
+  usecase "Купить" as UC1
+  usecase (Вернуть) as UC2
+}
+g --> UC1
+a --> UC2
+UC2 .> UC1 : <<extend>>
+@enduml

@@ -1,0 +1,15 @@
+@startuml
+package "Front" {
+  [Web] as W
+}
+cloud Internet
+node Server {
+  database "SQL" as D
+  folder Files
+  artifact report.pdf
+}
+interface HTTP
+W - HTTP
+W ..> Internet
+Internet --> D : port 5432
+@enduml

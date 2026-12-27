@@ -1,0 +1,5 @@
+@startuml
+!theme cyborg
+Alice -> Bob : hello
+note right of Bob : themed
+@enduml

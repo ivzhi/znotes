@@ -1,0 +1,333 @@
+// Runs in znotes-diagram before any text of a document, and loads PlantUML there. engine.rs calls what it returns.
+'use strict';
+(({ width, metrics, ink, png, load }) => {
+  const g = globalThis;
+  const SVG = 'http://www.w3.org/2000/svg';
+
+  // ---- Instead of a page -------------------------------------------------------------------------------------
+
+  const escape = (text) => String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+  /** As much of an element as the engine uses. */
+  class Element {
+    constructor(name) { this.tagName = name; this.attributes = new Map(); this.children = []; this.style = {}; }
+    get ownerDocument() { return page; }
+    get firstChild() { return this.children[0] ?? null; }
+    get textContent() { return this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); }
+    set textContent(text) { this.children = [String(text)]; }
+    setAttribute(name, value) { this.attributes.set(String(name), String(value)); }
+    setAttributeNS(_, name, value) { this.setAttribute(name, value); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    appendChild(child) { this.children.push(child); return child; }
+    removeChild(child) { this.children = this.children.filter((c) => c !== child); return child; }
+    /** Of a line of text: this is how the engine finds its height. */
+    getBBox() {
+      const [family, size] = [this.getAttribute('font-family'), parseFloat(this.getAttribute('font-size'))];
+      // WebKit measures at the scale of the screen and counts in parts of 1/64.
+      const m = metrics(family, 2 * size, 400);
+      return { x: 0, y: -m.ascent / 2, width: width(this.textContent, family, size, 400, 0), height: m.lineHeight / 2 + 1 / 64 };
+    }
+    write(out) {
+      out.push('<', this.tagName);
+      for (const [name, value] of this.attributes) out.push(' ', name, '="', escape(value), '"');
+      out.push('>');
+      for (const c of this.children) if (typeof c === 'string') out.push(escape(c)); else c.write(out);
+      out.push('</', this.tagName, '>');
+    }
+  }
+
+  class Canvas {
+    getContext() {
+      let picture = null;
+      this.toDataURL = () => png(this.width, this.height, picture);
+      return {
+        createImageData: (w, h) => ({ data: new Uint8ClampedArray(4 * w * h) }),
+        putImageData(image) { picture = image.data; },
+        /** `font`: `bold 14px sans-serif`. */
+        measureText(text) {
+          const [, style, size, family] = /^(.*?) ?([\d.]+)px (.*)$/.exec(this.font);
+          const font = [family, Number(size), /bold|[6-9]00/.test(style) ? 700 : 400];
+          const slant = /italic/.test(style) ? 2 : 0;
+          const line = metrics(...font), box = ink(text, ...font, slant);
+          return {
+            width: width(text, ...font, slant),
+            actualBoundingBoxAscent: box.ascent, actualBoundingBoxDescent: box.descent,
+            fontBoundingBoxAscent: line.ascent, fontBoundingBoxDescent: line.descent,
+          };
+        },
+      };
+    }
+  }
+
+  const page = {
+    body: new Element('body'), head: new Element('head'),
+    createElement: (name) => (name === 'canvas' ? new Canvas() : new Element(name)),
+    createElementNS: (_, name) => new Element(name),
+    createProcessingInstruction: () => '',
+    getElementById: () => null,
+    importNode: (node) => node,
+  };
+
+  /** Reads what the engine has written itself: emoji, icons and sprites in SVG. */
+  class Parser {
+    parseFromString(text) {
+      const root = new Element('root'), open = [root];
+      const plain = (s) => s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[\da-f]+);/gi, (_, n) => (
+        n[0] !== '#' ? { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[n.toLowerCase()]
+          : String.fromCodePoint(Math.min(/^#x/i.test(n) ? parseInt(n.slice(2), 16) : Number(n.slice(1)), 0x10ffff))));
+      for (const [, close, name, attributes, empty, words] of text.matchAll(/<(\/?)([a-z][\w:.-]*)((?:"[^"]*"|'[^']*'|[^"'>])*?)(\/?)>|<[!?][^>]*>|([^<]+)/gi)) {
+        const to = open.at(-1);
+        if (words) to.appendChild(plain(words));
+        else if (close) { if (open.length > 1) open.pop(); }
+        else if (name) {
+          // Names of other languages are known only to the author's editor.
+          const node = new Element(name.replace(/^svg:/, ''));
+          if (!node.tagName.includes(':')) to.appendChild(node);
+          for (const [, n, a, b] of attributes.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) if (!n.includes(':') || n === 'xlink:href') node.setAttribute(n, plain(a ?? b));
+          if (!empty) open.push(node);
+        }
+      }
+      return { documentElement: root.children.find((c) => c.tagName) ?? null };
+    }
+  }
+
+  class Serializer {
+    serializeToString(root) {
+      last = root;
+      root.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+      const out = [];
+      root.write(out);
+      return out.join('');
+    }
+  }
+  /** The root element of the last drawing. */
+  let last = null;
+
+  /** Of a function and nothing else. They are run by `step`, one after another: time does not matter here. */
+  let timers = [], timer = 0;
+  const later = (f, ms) => {
+    if (typeof f !== 'function') throw new TypeError('a timer takes a function');
+    timers.push([++timer, f, Number(ms) || 0]);
+    return timer;
+  };
+  const never = (id) => { timers = timers.filter((t) => t[0] !== id); };
+  const quiet = { log() {}, info() {}, warn() {}, error() {} };
+
+  // ---- The engines -------------------------------------------------------------------------------------------
+
+  // Graphviz is WebAssembly in a string. Its script looks for all this only when it starts.
+  const own = {
+    location: { href: '' }, console: quiet,
+    atob(text) {
+      const digit = new Uint8Array(128);
+      [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'].forEach((c, i) => { digit[c.charCodeAt(0)] = i; });
+      const at = (i) => digit[text.charCodeAt(i)];
+      const out = [], part = [];
+      for (let i = 0; i < text.length; i += 4) {
+        const n = (at(i) << 18) | (at(i + 1) << 12) | (at(i + 2) << 6) | at(i + 3);
+        part.push(n >> 16, (n >> 8) & 255, n & 255);
+        if (part.length >= 6000) out.push(String.fromCharCode(...part.splice(0)));
+      }
+      out.push(String.fromCharCode(...part));
+      return out.join('').slice(0, (text.length / 4) * 3 - (/=*$/.exec(text)[0].length));
+    },
+  };
+  Object.assign(g, own);
+  // For its /dev/random, which nobody reads. The same text must give the same picture.
+  g.crypto = { getRandomValues: (to) => to.fill(4) };
+  const { WebAssembly } = g;
+  // At once: there is nobody to wait for a background thread.
+  WebAssembly.instantiate = async (bytes, imports) => ({ instance: new WebAssembly.Instance(new WebAssembly.Module(bytes), imports) });
+  load('viz');
+  g.Viz.instance().then((viz) => { g.__plantumlVizInstance = viz; for (const name of Object.keys(own)) delete g[name]; });
+  const renderToString = load('plantuml')({ document: page }, page, quiet, later, never, Serializer, Parser);
+
+  let answer = null;
+  // ---- What a diagram may include ------------------------------------------------------------------------------
+
+  /** The copy of C4-PlantUML: the text of a file by its name in small letters, without `.puml`. */
+  let copy = null;
+  function c4(name) {
+    copy ??= new Map(load('c4').split('\0').map((f) => { const end = f.indexOf('\n'); return [f.slice(0, end).toLowerCase(), f.slice(end + 1)]; }));
+    return copy.get(name.toLowerCase());
+  }
+  let usedC4 = false;
+  /** Its files on GitHub, in any branch or tag. The engine has put the address together already. */
+  const HOME = /^https?:\/\/(?:raw\.githubusercontent\.com\/plantuml-stdlib\/C4-PlantUML|github\.com\/plantuml-stdlib\/C4-PlantUML\/(?:raw|blob))(\/[^\s?#\\]+)\/(C4\w*)\.puml(?:\?raw=true)?$/i;
+  /** The name of the file, if the address does not go up from the repository, plainly or as `%2e%2e`. */
+  function atHome(path) {
+    const [, branch, name] = HOME.exec(path) ?? [];
+    try { return name && !/\/\.{1,2}(\/|$)/.test(decodeURIComponent(branch).replace(/\\/g, '/')) ? name : null; } catch { return null; }
+  }
+  /** An address for one file of the copy in another. Nobody has it. */
+  const INSIDE = 'https://c4.znotes.invalid/';
+  g.PLANTUML_FILE_LOADER = (path, from, ok, err) => {
+    const name = path.startsWith(INSIDE) ? path.slice(INSIDE.length, -'.puml'.length) : atHome(path);
+    const text = name && c4(name);
+    // One includes another by its name in the library, and `!define C4 https://…` would change that name.
+    if (text) { usedC4 = true; ok(path, text.replace(/^(\s*!include\w*\s+)<C4\/(\w+)>/gm, (_, start, name) => `${start}${INSIDE}${name.toLowerCase()}.puml`)); return; }
+    err('it is not in znotes');
+  };
+  const TABLES = { 'themes.js': 'themes', 'emoji.js': 'emoji', 'openiconic.js': 'openiconic' };
+  g.PLANTUML_STDLIB_LOADER = (name, ok, err) => {
+    if (Object.hasOwn(TABLES, name)) load(TABLES[name]);
+    else if (name === 'c4.min.js') {
+      c4('c4');
+      const files = Object.fromEntries([...copy].flatMap(([file, text]) => {
+        const lines = text.split(/\r?\n/);
+        return [[file, lines], [`${file}.puml`, lines]]; // PlantUML for computers takes both names
+      }));
+      g.PLANTUML_STDLIB = { get c4() { usedC4 = true; return files; } };
+    } else { err('it is not in znotes'); return; }
+    ok();
+  };
+  // ---- What the engine is given and what it gives ----------------------------------------------------------------
+
+  const START = /^\s*[@\\]start([a-z]+)/i, END = /^\s*[@\\]end[a-z]+/i;
+
+  /** The first diagram of a text, with all lines before it: numbers of lines stay as they are. */
+  function first(text) {
+    const lines = text.split(/\r\n|\r|\n/);
+    const starts = lines.flatMap((l, i) => (START.test(l) ? [i] : []));
+    const end = lines.findIndex((l, i) => i > (starts[0] ?? 0) && END.test(l));
+    const total = starts.filter((s) => s === starts[0] || (end >= 0 && s > end)).length;
+    return { lines: total > 1 ? lines.slice(0, end + 1) : lines, total: Math.max(total, 1), word: START.exec(lines[starts[0]] ?? '')?.[1].toLowerCase() ?? 'uml' };
+  }
+
+  /** Words that give a diagram colors of its own, whatever the theme of znotes. C4 has its own always. */
+  const COLORS = [
+    /^\s*!theme\s+(?!_none_)\S/im, /^\s*skinparam\s+(\w*color\b|monochrome|handwritten)/im, /^\s*skinparam\b[^\n{]*\{[^}]*color/im,
+    /<(style|color|back)\b/i, /#[\da-f]{6}\b/i, /\[[^\]\n]*#\w+/, /^\s*\S[^\n]*[ \t]#[a-z]\w*/im, /^\s*#\w+:.*[;|<>\/\]]\s*$/m,
+    /\bC4(-PlantUML|_\w+|\/)/, /^\s*sprite\s/m,
+  ];
+
+  /** Red, green, blue as the engine writes them, or null for what cannot be seen. */
+  function rgb(color) {
+    const [, digits, alpha] = /^#([\da-f]{6})([\da-f]{2})?$/i.exec(color ?? '') ?? [];
+    return digits && alpha !== '00' ? [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16)) : null;
+  }
+  const light = ([r, g, b]) => r * 0.3 + g * 0.59 + b * 0.11 > 128;
+
+  function* all(node) {
+    yield node;
+    for (const c of node.children) if (typeof c !== 'string') yield* all(c);
+  }
+
+  /** Does the picture need a dark sheet? By its own background, or by the letters that stand on nothing. */
+  function isDark(root) {
+    const own = rgb(/background-color:(#\w+)/.exec(root.getAttribute('style'))?.[1]);
+    if (own) return !light(own);
+    const boxes = [];
+    let balance = 0;
+    for (const node of all(root)) {
+      const number = (name) => Number(node.getAttribute(name));
+      const color = rgb(node.getAttribute('fill'));
+      if (!color) continue;
+      if (node.tagName === 'rect') boxes.push([number('x'), number('y'), number('x') + number('width'), number('y') + number('height')]);
+      else if (node.tagName === 'circle') boxes.push([number('cx') - number('r'), number('cy') - number('r'), number('cx') + number('r'), number('cy') + number('r')]);
+      else if (node.tagName === 'ellipse') boxes.push([number('cx') - number('rx'), number('cy') - number('ry'), number('cx') + number('rx'), number('cy') + number('ry')]);
+      else if (node.tagName === 'polygon' || node.tagName === 'path') {
+        const at = (node.getAttribute('points') ?? node.getAttribute('d') ?? '').match(/-?[\d.]+/g)?.map(Number) ?? [];
+        // An arc has other numbers in it, and its box may come out larger. It is about most letters, not about each.
+        const [x, y] = [at.filter((_, i) => i % 2 === 0), at.filter((_, i) => i % 2)];
+        const least = (list) => list.reduce((a, b) => Math.min(a, b), Infinity), most = (list) => list.reduce((a, b) => Math.max(a, b), -Infinity);
+        boxes.push([least(x), least(y), most(x), most(y)]);
+      } else if (node.tagName === 'text') {
+        const [x, y] = [number('x') + 1, number('y') - 1];
+        if (!boxes.slice(-2000).some((b) => b[0] <= x && x <= b[2] && b[1] <= y && y <= b[3])) balance += light(color) ? 1 : -1;
+      }
+    }
+    return balance > 0;
+  }
+
+  /** The background that the engine puts under everything. */
+  function withoutBackground(root) {
+    const color = /background-color:(#\w+)/.exec(root.getAttribute('style'))?.[1];
+    if (!color) return;
+    root.attributes.delete('style');
+    const under = root.children.find((c) => c.tagName === 'rect');
+    if (under?.getAttribute('fill') === color) root.removeChild(under);
+  }
+
+  /** The kind in the words of Mermaid where it has the same one: diagram.rs has names for them. */
+  const KINDS = { gantt: 'gantt', mindmap: 'mindmap', wbs: 'WBS', json: 'JSON', yaml: 'YAML', salt: 'Salt', regex: 'Regex', ebnf: 'EBNF', chen: 'er', chart: 'Chart', nwdiag: 'nwdiag', files: 'Files', git: 'gitGraph' };
+  const UML = [
+    ['stateDiagram', /^\s*(state\s+["\p{L}_]|\[\*\]\s*[-<])/mu], ['er', /^\s*entity\b[^\n]*\{/m], ['classDiagram', /^\s*((abstract|final|static)\s+)?((class|enum|annotation|abstract)\s+["\p{L}_]|interface\s[^\n]*\{)/mu],
+    ['flowchart-v2', /^\s*(start\s*$|:[^\n]*;\s*$)/m],
+  ];
+  function kind(word, text, root) {
+    if (word !== 'uml') return KINDS[word] ?? word;
+    if (usedC4) return 'c4';
+    for (const node of all(root)) if (node.getAttribute('class')?.startsWith('participant')) return 'sequence';
+    return UML.find((k) => k[1].test(text))?.[0] ?? 'PlantUML';
+  }
+
+  /**
+   * Errors come as pictures. `null`: it is not one. The author may write the same words, so one line is not enough to
+   * know an error by. Its lines are right in the picture, and most of what the author writes is in groups. A title, which
+   * is a group too, may stand before them.
+   */
+  function mistake(root, word) {
+    const parts = root.children.find((c) => c.tagName === 'g')?.children.filter((c) => c.tagName && c.tagName !== 'g') ?? [];
+    const texts = parts.filter((n) => n.tagName === 'text').map((n) => ({ text: n.textContent.replace(/\u00a0/g, ' ').trim(), color: n.getAttribute('fill') }));
+    const start = texts[0]?.text ?? '';
+    const has = (line) => texts.some((t) => line.test(t.text));
+    if (/^Diagram not supported by this release/.test(start) && has(/^Sorry, but the following directive/)) return ['UNSUPPORTED_DIAGRAM', 0, start];
+    // Real data are in a frame.
+    if (/^(json|yaml)$/.test(word) && parts.length === 1 && /^Your data does not sound like /.test(start)) return ['SYNTAX', 0, start];
+    // What has been drawn before a crash may stay there.
+    const crash = texts.findIndex((t, i) => /^An error has occurred/.test(t.text) && /^PlantUML \(.*\) has crashed\.$/.test(texts[i + 2]?.text ?? ''));
+    if (crash >= 0) return ['INTERNAL', 0, texts[crash].text];
+    if (!start.startsWith('PlantUML version ') || texts[0].color !== '#33FF02' || !has(/^\[From /)) return null;
+    const line = texts.map((t) => /^\[From textarea \(line (\d+)\)/.exec(t.text)?.[1]).filter(Boolean).at(-1) ?? 0;
+    const reason = texts.filter((t) => t.color === '#FF0000' && t.text).map((t) => t.text).join(' ');
+    const address = /^cannot include (.+)$/i.exec(reason)?.[1] ?? /^Cannot load theme \S+ in (.+)$/.exec(reason)?.[1];
+    return address ? ['MISSING', line, address] : ['SYNTAX', line, reason];
+  }
+
+  /** What the engine says when it draws nothing. */
+  function refusal(message) {
+    if (/Unsupported diagram type/.test(message)) return ['UNSUPPORTED_DIAGRAM', 0, message];
+    if (/Diagram too large/.test(message)) return ['LIMIT', 0, message];
+    return ['INTERNAL', 0, message];
+  }
+
+  /** `dark` is for a diagram without colors of its own. */
+  function draw(text, dark) {
+    const { lines, total, word } = first(text);
+    const its = lines.join('\n');
+    const own = COLORS.some((c) => c.test(its));
+    const render = (own) => {
+      usedC4 = false;
+      timers = [];
+      renderToString(lines, (svg) => {
+        const root = last;
+        const failed = mistake(root, word);
+        if (failed) { answer = ['failed', ...failed]; return; }
+        // Its name was put together from parts.
+        if (usedC4 && !own) { render(true); return; }
+        const backing = own ? (isDark(root) ? 2 : 1) : 0;
+        if (!own) { withoutBackground(root); svg = new Serializer().serializeToString(root); }
+        const title = [...all(root)].find((n) => n.getAttribute('class') === 'title');
+        const words = title ? [...all(title)].filter((n) => n.tagName === 'text').map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '';
+        answer = ['drawn', root.getAttribute('width'), root.getAttribute('height'), backing, total, kind(word, its, root), words, svg];
+      }, (message) => { answer = ['failed', ...refusal(String(message))]; }, { dark: dark && !own, maxSvgSize: MOST });
+    };
+    render(own);
+  }
+  /** Of a side of a picture, in points: more than `LARGEST_SIDE` of diagram_wire.rs is not shown anyway. */
+  const MOST = 100_000;
+
+  return {
+    draw(text, dark) { answer = null; draw(text, dark); },
+    /** Does the next part of the work. Zero: there is none. */
+    step() {
+      // A minute and more is how long the engine waits for what does not come.
+      const next = timers.findIndex((t) => t[2] < 60_000);
+      if (answer || next < 0) { timers = []; return 0; }
+      timers.splice(next, 1)[0][1]();
+      return 1;
+    },
+    take: () => answer?.map(String) ?? [],
+  };
+})
