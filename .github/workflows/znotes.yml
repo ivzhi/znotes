@@ -37,7 +37,34 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/supersede_main.py
 
+  # early-intel.yml took the previous attempt off the queue for macos-15: this one goes to Intel at once.
+  arm-needed:
+    if: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 && github.triggering_actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      arm: ${{ steps.decide.outputs.arm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Did the previous attempt wait too long
+        id: decide
+        # Without an answer the commit waits for macos-15 as usual.
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: python3 scripts/early_intel.py choose
+
   build-and-test:
+    needs: arm-needed
+    if: ${{ !cancelled() && needs.arm-needed.outputs.arm != 'false' }}
     # Apple Silicon runner: znotes is arm64-only, macOS 14+.
     runs-on: macos-15
     timeout-minutes: 75
@@ -112,14 +139,14 @@ jobs:
           retention-days: 7
 
   # Temporary: GitHub often has no free macos-15 runner, then the same commit is checked on Intel.
-  # GitHub keeps macos-15-intel until August 2027. To remove: these two jobs, scripts/intel_fallback.py with its test,
-  # the Intel rules in rerun-unacquired.yml, ZNOTES_ARCH in znotes/scripts, ZNOTES_OPTIMIZED_TESTS in ci.sh and the x86_64
-  # branch in crashguard.c.
+  # GitHub keeps macos-15-intel until August 2027. To remove: these two jobs and `arm-needed`, early-intel.yml,
+  # scripts/early_intel.py and scripts/intel_fallback.py with their tests, the Intel rules in rerun-unacquired.yml,
+  # ZNOTES_ARCH in znotes/scripts, ZNOTES_OPTIMIZED_TESTS in ci.sh and the x86_64 branch in crashguard.c.
   intel-needed:
     needs: build-and-test
     # Not `result == 'cancelled'`: the API shows that for a job without a runner, but here it does not hold.
     # So failed tests get here too, and the script tells them apart.
-    if: ${{ !cancelled() && needs.build-and-test.result != 'success' }}
+    if: ${{ !cancelled() && needs.build-and-test.result != 'success' && needs.build-and-test.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -144,8 +171,8 @@ jobs:
         run: python3 scripts/intel_fallback.py
 
   build-and-test-intel:
-    needs: intel-needed
-    if: ${{ !cancelled() && needs.intel-needed.outputs.intel == 'true' }}
+    needs: [arm-needed, intel-needed]
+    if: ${{ !cancelled() && (needs.intel-needed.outputs.intel == 'true' || needs.arm-needed.outputs.arm == 'false') }}
     runs-on: macos-15-intel
     timeout-minutes: 120
     defaults:

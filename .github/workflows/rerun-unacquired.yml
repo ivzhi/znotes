@@ -44,7 +44,7 @@ jobs:
           BENCH = ".github/workflows/znotes-bench.yml"
           MARKER = "was not acquired by Runner"
           INTEL = "build-and-test-intel"  # checks the commit when macos-15 gives no runner (znotes.yml)
-          HELPERS = ("intel-needed", "supersede-older")  # they do not check the commit
+          HELPERS = ("arm-needed", "intel-needed", "supersede-older")  # they do not check the commit
           MAX_ATTEMPTS = 4  # manual re-runs count too
 
 
