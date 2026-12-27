@@ -87,6 +87,7 @@ do {
 - `runHostCommand` без `target` работает с текущим выделением. Если вызов не бросил ошибку, команда принята, и после `.saveFile` ровно один раз придёт `.hostCommandDone(doc, command:done:)`. Если бросил, события не будет.
 - Действие с виджетом приходит как `.widget(doc, id:action:payload:)`, `id` — из `ZNotesDecoration`. Для `.checkbox` `action` — 1, если отметить, 0 — снять; текст меняет плагин.
 - `.table(ZNotesTable)` — таблица с правкой в ячейках ([правила](api.md#декорации)). Текст ячеек меняет znotes, строки — плагин: `action` — `ZN_TABLE_ADD_ROW` или `ZN_TABLE_DELETE_ROW`.
+- `doc.tableCursor()` возвращает ячейку с курсором, `nil` — курсор не в сетке. `doc.setTableCursor(row:column:)` после установки выделения выбирает одну из ячеек, которые стоят в одном месте текста. Старый znotes бросает `.unsupported`.
 - Вид для `.custom` возвращает `makeWidgetView(id:doc:)`. Перед тем как znotes отпустит вид, вызывается `willReleaseWidgetView(_:)`.
 
 Выбранный пункт списка задаёт `host.setToolbarItemState(id:selected:)`; без него на кнопке название элемента. Вызов заменяет состояние целиком, `on` и `disabled` тоже.

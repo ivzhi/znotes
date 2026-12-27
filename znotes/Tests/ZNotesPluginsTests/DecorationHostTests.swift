@@ -152,6 +152,59 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertEqual(answers, [ZnStatus](repeating: ZnStatus(ZN_ERR_WRONG_THREAD), count: 3))
     }
 
+    // MARK: The cell with the cursor
+
+    func testTableCursor() throws {
+        XCTAssertTrue(znstr("decorations.widget.table.cursor") { host.has_capability!($0) })
+        let smallest = 32
+        func get(_ plugin: UInt64? = nil, _ doc: UInt64? = nil, size: Int = 32) -> (ZnStatus, [UInt64]) {
+            // More room than any size here: what the host must not write stays as it was.
+            let p = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 8)
+            defer { p.deallocate() }
+            memset(p, 0xAB, 64)
+            p.storeBytes(of: UInt32(size), as: UInt32.self)
+            let code = host.table_cursor_get!(plugin ?? inst.handle, doc ?? h, p.assumingMemoryBound(to: ZnTableCursor.self))
+            XCTAssertEqual((p + smallest).load(as: UInt32.self), 0xABAB_ABAB, "\(size)")
+            let c = p.load(as: ZnTableCursor.self)
+            return (code, code == ZnStatus(ZN_OK) ? [UInt64(c.struct_size), UInt64(c.row), UInt64(c.column), UInt64(c.rows), UInt64(c.columns), UInt64(c.reserved), c.deco_id] : [])
+        }
+        func set(_ plugin: UInt64? = nil, _ doc: UInt64? = nil) -> ZnStatus { host.table_cursor_set!(plugin ?? inst.handle, doc ?? h, 2, 3) }
+        XCTAssertEqual(MemoryLayout<ZnTableCursor>.size, smallest)
+        XCTAssertEqual(get().0, ZnStatus(ZN_ERR_NOT_FOUND))
+        XCTAssertEqual(set(), ZnStatus(ZN_OK), "the grid may come later")
+        d.tableCursor = PluginTableCursor(table: .init(layer: .init(plugin: inst.id, layer: 4), id: 9), row: 1, column: 2, rows: 3, columns: 5)
+        for size in [smallest, smallest + 24] {
+            let (code, fields) = get(size: size)
+            XCTAssertEqual(code, ZnStatus(ZN_OK))
+            XCTAssertEqual(fields, [32, 1, 2, 3, 5, 0, 9])
+        }
+        for size in [0, 4, smallest - 1] { XCTAssertEqual(get(size: size).0, ZnStatus(ZN_ERR_INVALID_ARG), "\(size)") }
+        XCTAssertEqual(host.table_cursor_get!(inst.handle, h, nil), ZnStatus(ZN_ERR_INVALID_ARG))
+        XCTAssertEqual(set(), ZnStatus(ZN_OK))
+        XCTAssertEqual(d.tableCursorsSet, [[2, 3], [2, 3]])
+
+        // The table of another plugin.
+        let (other, _) = try enableFixture(id: "dev.znotes.other")
+        XCTAssertEqual(get(other.handle).0, ZnStatus(ZN_ERR_NOT_FOUND))
+        XCTAssertEqual(set(other.handle), ZnStatus(ZN_ERR_NOT_FOUND))
+
+        let table = host, plugin = inst.handle, doc = h
+        nonisolated(unsafe) var answers: [ZnStatus] = []
+        let done = expectation(description: "thread")
+        Thread.detachNewThread {
+            var c = ZnTableCursor()
+            c.struct_size = 32
+            answers = [table.table_cursor_get!(plugin, doc, &c), table.table_cursor_set!(plugin, doc, 0, 0)]
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(answers, [ZnStatus](repeating: ZnStatus(ZN_ERR_WRONG_THREAD), count: 2))
+
+        runtime.documentClosed(d)
+        XCTAssertEqual([get(nil, doc).0, set(nil, doc)], [ZnStatus](repeating: ZnStatus(ZN_ERR_STALE), count: 2))
+        XCTAssertEqual(d.tableCursorsSet.count, 2)
+    }
+
     /// Layers go before DOC_DETACHED and `deinit`; a plugin that is not attached cannot leave one.
     func testLayersGoWithThePlugin() {
         XCTAssertEqual(send([raw(ZN_DECO_HIDE, 0, 2)]), ZnStatus(ZN_OK))

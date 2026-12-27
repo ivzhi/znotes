@@ -560,6 +560,35 @@ impl Doc {
         ))
     }
 
+    /// The cell with the cursor, also when several missing cells are at one place of the text. `None`: the cursor is not in a
+    /// grid of this plugin, or the source of the table is shown. An older znotes answers [`Error::UNSUPPORTED`].
+    pub fn table_cursor(&self) -> Result<Option<TableCursor>> {
+        const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, table_cursor_get) + core::mem::size_of::<usize>();
+        if (self.host.api.struct_size as usize) < END {
+            return Err(Error::UNSUPPORTED);
+        }
+        // SAFETY: integers only.
+        let mut c: sys::ZnTableCursor = unsafe { core::mem::zeroed() };
+        c.struct_size = core::mem::size_of::<sys::ZnTableCursor>() as u32;
+        match Error::check(call!(self.host.api, table_cursor_get(self.host.me, self.handle, &mut c))) {
+            Ok(()) => {
+                Ok(Some(TableCursor { row: c.row, column: c.column, rows: c.rows, columns: c.columns, id: c.deco_id }))
+            }
+            Err(Error::NOT_FOUND) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Which of the cells at the cursor has it: call it right after [`Doc::set_selection`]. The new layer may come later.
+    /// An older znotes answers [`Error::UNSUPPORTED`].
+    pub fn set_table_cursor(&self, row: u32, column: u32) -> Result<()> {
+        const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, table_cursor_set) + core::mem::size_of::<usize>();
+        if (self.host.api.struct_size as usize) < END {
+            return Err(Error::UNSUPPORTED);
+        }
+        Error::check(call!(self.host.api, table_cursor_set(self.host.me, self.handle, row, column)))
+    }
+
     /// Sets the selection: one range or several (multi-selection).
     pub fn set_selection(&self, ranges: &[Range16]) -> Result<()> {
         let raw: Vec<sys::ZnRange> = ranges.iter().map(|r| r.raw()).collect();
@@ -801,6 +830,19 @@ pub struct TableCell {
     pub range: Range16,
     /// The row is too short and has no such cell: what the first typed text needs before and after it.
     pub missing: Option<[String; 2]>,
+}
+
+/// The cell of a [`Table`] that has the cursor on the screen: [`Doc::table_cursor`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableCursor {
+    /// From 0; row 0 is the header.
+    pub row: u32,
+    pub column: u32,
+    /// Of the grid on the screen, the header included.
+    pub rows: u32,
+    pub columns: u32,
+    /// [`Decoration::id`] of the table.
+    pub id: u64,
 }
 
 /// A table in the types of the ABI. It borrows the texts of the [`Table`].
@@ -1313,11 +1355,52 @@ mod tests {
         sys::ZN_OK
     }
 
+    /// Document 2 has the cursor in a table, 3 has not, 4 is closed.
+    fn answer(doc: sys::ZnDoc) -> sys::ZnStatus {
+        [sys::ZN_OK, sys::ZN_ERR_NOT_FOUND, sys::ZN_ERR_STALE][doc as usize - 2]
+    }
+
+    unsafe extern "C" fn table_cursor_get(
+        _: sys::ZnPlugin,
+        doc: sys::ZnDoc,
+        out: *mut sys::ZnTableCursor,
+    ) -> sys::ZnStatus {
+        // SAFETY: the SDK passes a struct of this size.
+        let out = unsafe { &mut *out };
+        assert_eq!(out.struct_size, 32);
+        if doc == 2 {
+            (out.row, out.column, out.rows, out.columns, out.deco_id) = (1, 2, 3, 4, 9);
+        }
+        answer(doc)
+    }
+
+    unsafe extern "C" fn table_cursor_set(_: sys::ZnPlugin, doc: sys::ZnDoc, row: u32, column: u32) -> sys::ZnStatus {
+        assert_eq!((row, column), (1, 2));
+        answer(doc)
+    }
+
+    #[test]
+    fn the_cell_with_the_cursor() {
+        let new = host(core::mem::size_of::<sys::ZnHostApiV1>());
+        let cursor = TableCursor { row: 1, column: 2, rows: 3, columns: 4, id: 9 };
+        assert_eq!(new.doc(2).table_cursor(), Ok(Some(cursor)));
+        assert_eq!(new.doc(3).table_cursor(), Ok(None));
+        assert_eq!(new.doc(4).table_cursor(), Err(Error::STALE));
+        assert_eq!(new.doc(2).set_table_cursor(1, 2), Ok(()));
+        assert_eq!(new.doc(3).set_table_cursor(1, 2), Err(Error::NOT_FOUND));
+        // The table of an older znotes ends before the functions.
+        let old = host(core::mem::offset_of!(sys::ZnHostApiV1, table_cursor_get)).doc(2);
+        assert_eq!(old.table_cursor(), Err(Error::UNSUPPORTED));
+        assert_eq!(old.set_table_cursor(1, 2), Err(Error::UNSUPPORTED));
+    }
+
     fn host(struct_size: usize) -> Host {
         // SAFETY: a table of integers and optional functions.
         let mut t: sys::ZnHostApiV1 = unsafe { core::mem::zeroed() };
         t.struct_size = struct_size as u32;
         t.run_host_command = Some(run_host_command);
+        t.table_cursor_get = Some(table_cursor_get);
+        t.table_cursor_set = Some(table_cursor_set);
         Host { api: Box::leak(Box::new(t)), me: 1 }
     }
 

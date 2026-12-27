@@ -13,9 +13,10 @@ ENDS_WITH(ZnToolbarItem, options);
 ENDS_WITH(ZnPanelDesc, title);
 ENDS_WITH(ZnTableCell, after);
 ENDS_WITH(ZnTable, cells);
+ENDS_WITH(ZnTableCursor, deco_id);
 ENDS_WITH(ZnDecoration, reserved);
 ENDS_WITH(ZnEvent, key);
-ENDS_WITH(ZnHostApiV1, run_host_command);
+ENDS_WITH(ZnHostApiV1, table_cursor_set);
 ENDS_WITH(ZnPluginApiV1, will_release_widget_view);
 
 #define ROW(T, F) { #T "." #F, offsetof(T, F) }
@@ -34,10 +35,12 @@ static const ZnLayoutRow rows[] = {
     ROW(ZnDecoration, reveal_range), ROW(ZnDecoration, widget_height), ROW(ZnDecoration, reserved),
     { "ZnTableCell", sizeof(ZnTableCell) }, ROW(ZnTableCell, range), ROW(ZnTableCell, before), ROW(ZnTableCell, after),
     { "ZnTable", sizeof(ZnTable) }, ROW(ZnTable, aligns), ROW(ZnTable, cells),
+    { "ZnTableCursor", sizeof(ZnTableCursor) }, ROW(ZnTableCursor, row), ROW(ZnTableCursor, columns), ROW(ZnTableCursor, deco_id),
     { "ZnEvent", sizeof(ZnEvent) }, ROW(ZnEvent, doc), ROW(ZnEvent, range), ROW(ZnEvent, text), ROW(ZnEvent, deco_id), ROW(ZnEvent, key),
     { "ZnHostApiV1", sizeof(ZnHostApiV1) }, ROW(ZnHostApiV1, log), ROW(ZnHostApiV1, apply_edits), ROW(ZnHostApiV1, register_command),
     ROW(ZnHostApiV1, panel_create), ROW(ZnHostApiV1, set_decorations), ROW(ZnHostApiV1, setting_string),
     ROW(ZnHostApiV1, translate), ROW(ZnHostApiV1, run_host_command),
+    ROW(ZnHostApiV1, table_cursor_get), ROW(ZnHostApiV1, table_cursor_set),
     { "ZnPluginApiV1", sizeof(ZnPluginApiV1) }, ROW(ZnPluginApiV1, ctx), ROW(ZnPluginApiV1, on_command),
     ROW(ZnPluginApiV1, will_release_widget_view),
     { "ZN_PLUGIN_API_V1_MIN_SIZE", ZN_PLUGIN_API_V1_MIN_SIZE }, { "ZN_TOOLBAR_ITEM_MIN_SIZE", ZN_TOOLBAR_ITEM_MIN_SIZE },
