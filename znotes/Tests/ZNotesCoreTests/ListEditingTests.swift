@@ -658,6 +658,56 @@ final class ListTypingTests: XCTestCase {
         }
     }
 
+    /// "x" passed by "p" and "n" stays under "p", the item that is now at the level of its own one: it is not pushed
+    /// under "n", which only starts in the column of "c" (IVZH-252).
+    func testAPassedLineIsNotPushedUnderAMovedNestedItem() {
+        let source = "  - c\n\t- x\n- p\n  1. n"
+        XCTAssertNil(counted(source) { $0.perform(.moveUp, on: span(source, 2...3), lineEnding: .lf) },
+                     "the plain move is enough: \"  - c\\n- p\\n  1. n\\n\\t- x\"")
+    }
+
+    /// The moved "1." was under "2."; "3. 3" goes above it at that level and takes it in (IVZH-252).
+    func testAMovedLineStaysNestedUnderTheItemThatItNowFollows() {
+        let source = "1. \n2. \n   1. \n3. 4\n  n\n  4. n\n  w1\n  6. 3\n     1. 2"
+        XCTAssertEqual(counted(source) { $0.perform(.moveDown, on: span(source, 2...6), lineEnding: .lf) },
+                       "1. \n2. \n  3. 3\n     1. \n4. 4\n  n\n  5. n\n  w1\n     1. 2")
+    }
+
+    /// The line right above the passed "b4" is further in than the others of its level, and "b4" moves right to stay
+    /// nested under it (IVZH-252).
+    func testAPassedLineStaysNestedUnderAnItemThatIsFurtherIn() {
+        let source = "- b1\n  - b4\n99. \n100. n3\n   101. n2"
+        XCTAssertEqual(counted(source) { $0.perform(.moveUp, on: span(source, 2...4), lineEnding: .lf) },
+                       "- b1\n99. \n100. n3\n   101. n2\n        - b4")
+    }
+
+    /// The moved lines end with one without a marker that ends the lists: there is no item for the passed line to stay
+    /// under, so the plain move is all.
+    func testAPassedLineBelowALineThatEndsTheListsIsLeftAsItIs() {
+        let source = "2. 1\n   1. \n   2. n\n      1. \n  3. n\n    4. 3\n    w0"
+        XCTAssertNil(counted(source) { $0.perform(.moveUp, on: span(source, 4...6), lineEnding: .lf) })
+    }
+
+    /// "101." was under no item. The moved "n1" takes it in, and the padding that "n3" needs under "n1" does not push
+    /// it a level further (IVZH-252).
+    func testALineUnderNoItemIsNotPaddedByAMove() {
+        let source = "b\n- 0\n   1. 2\n99. n1\n    1. n3\n  100. n\n     101. \n"
+        XCTAssertEqual(counted(source) { $0.perform(.moveDown, on: span(source, 1...4), lineEnding: .lf) },
+                       "b\n  99. n\n- 0\n   1. 2\n100. n1\n     1. n3\n     2. \n")
+        // The same after a move of one line: "n5" keeps its column.
+        let one = "  99. n1\n\t- p\n\t  n0\n\t  1. \n\tc2\n\t  2. n5\n\t  w3\n  102. n4"
+        XCTAssertEqual(counted(one) { $0.perform(.moveDown, on: span(one, 0...0), lineEnding: .lf) },
+                       "\t- p\n  102. n1\n\t   n0\n\t   1. \n\t c2\n\t  103. n5\n\t   w3\n  104. n4")
+    }
+
+    /// With "1. n3" the line "-" is under it and "n4" is in a list of its own; counted so, "n3" would not take that
+    /// number. The numbers cannot settle, and the list of "n4", which did not move, keeps its own (IVZH-252).
+    func testAListThatDidNotMoveKeepsItsNumberWhenTheNumbersDoNotSettle() {
+        let source = "99. n0\r        - b2\r        - \r\r    100. n3\r         1. n4\r         n5\r    w1"
+        XCTAssertEqual(counted(source) { $0.perform(.moveUp, on: span(source, 3...4), lineEnding: .cr) },
+                       "99. n0\r        - b2\r\r    1. n3\r        - \r         1. n4\r         n5\r    w1")
+    }
+
     /// The steps at which earlier versions of the random test failed (IVZH-244, IVZH-245). Its seeds give other runs
     /// now, so the texts are written out. Lines are counted from 0.
     func testTheStepsThatTheRandomTestOnceFailedOn() {
@@ -973,8 +1023,6 @@ final class ListTypingTests: XCTestCase {
         for n in old.indices where !touched.contains(n) {
             guard let before = old[n], before.isFirst, let after = new[place(n)], after.isFirst,
                   after.above == before.above.map(place), after.number != before.number else { continue }
-            // A known fault (IVZH-252): after a move of several lines up, a list from 1 may start with a later number.
-            if name == "move up", touched.count > 1, before.number == 1 { continue }
             return "line \(n + 1) had the first number \(before.number ?? 0), now \(after.number ?? 0)"
         }
         return nil
@@ -1024,8 +1072,8 @@ final class ListTypingTests: XCTestCase {
                 if (line - 1..<block.upperBound).contains(where: { new[$0].map { $0.column == after.column && $0.above == after.above } == true }) {
                     continue
                 }
-                // A known fault (IVZH-252): the line right above it now has no marker or is further in, and it loses its item.
-                if new[block.upperBound - 1].map({ $0.column > after.column }) ?? true { continue }
+                // The last moved line has no marker and ends the lists: no item is left above this one to hold it.
+                if after.above.isEmpty, old[block.upperBound] == nil { continue }
             }
             // An item that goes above a nested one takes it in, from whatever level it was at.
             let isPassedBy = name == "move up" && n == line - 1 || isDown && block.contains(n)
@@ -1037,12 +1085,6 @@ final class ListTypingTests: XCTestCase {
             let isMovedTogether = item.flatMap { m in
                 old[m].map { before.column - $0.column == after.column - new[after.above[0]]!.column }
             } ?? false
-            // A known fault (IVZH-252): a move of several lines may push a line right, under an item it was not under.
-            if isMove, block.count > 1, after.depth > before.depth, after.column > before.column { continue }
-            // A known fault (IVZH-252): the passed line, indented a little more than the item of a moved one, goes above
-            // that one, which does not reach its text and drops out.
-            if isDown, block.count > 1, block.contains(n), let top = new[line], let parent = before.above.first.flatMap({ old[$0] }),
-               parent.column < top.column, top.column < before.column { continue }
             if after.depth < least || (isDeeper && !isMovedTogether && !isKeptUnderWiderMarker) {
                 return "line \(n + 1) changed its level"
             }
