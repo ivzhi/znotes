@@ -237,7 +237,9 @@ fn draw(
         };
         match (failure.fault, included.take()) {
             (Fault::Asked, Some(mut it)) => {
-                let supply = move || it.supply(failure.file, &failure.message).map(|()| it);
+                let own = failure.file == 0 && it.is_doubtful(0, &failure.message);
+                let built = if own { work.collect(&text)? } else { Arc::default() };
+                let supply = move || it.supply(failure.file, &failure.message, &built).map(|()| it);
                 match work.within(supply)? {
                     Ok(it) => included = Some(it),
                     Err(Problem::Nonsense) => {

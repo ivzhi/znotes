@@ -669,6 +669,33 @@ fn files_from_the_web() {
     tab.page("https://a.b/x.puml?raw=true", "class Raw");
     assert_eq!(tab.texts(&d, "!include https://a.b/x.puml?raw=true"), ["Raw"]);
 
+    // The engine says that the block asks, whoever has written the procedure.
+    std::fs::write(tab.root.join("secret.puml"), "class Secret").unwrap();
+    tab.write("puml-theme-mine.puml", "class T");
+    for (line, path) in [
+        ("!include near.puml", "near.puml"),
+        ("!include none.puml", "none.puml"),
+        ("!include ../secret.puml", "../secret.puml"),
+        ("!theme mine from .", "./puml-theme-mine.puml"),
+    ] {
+        tab.page("https://a.b/lib", &format!("!procedure $inc()\n{line}\n!endprocedure\nclass Lib"));
+        for asked in [
+            "https://a.b/near.puml",
+            "https://a.b/none.puml",
+            "https://a.b/secret.puml",
+            "https://a.b/puml-theme-mine.puml",
+        ] {
+            tab.page(asked, "class Other");
+        }
+        let refused = include(Problem::BuiltPath(path.into()));
+        assert_eq!(tab.draw(&d, "!include https://a.b/lib\n$inc()"), refused, "{line}");
+    }
+    // What the user has written works as before, also when only the engine can read it.
+    tab.page("https://a.b/lib", "class Lib");
+    assert_eq!(tab.texts(&d, "!include https://a.b/lib\n!include near.puml"), ["Lib", "Local"]);
+    let built = "!include https://a.b/lib\n!$n = \"near\" + \".puml\"\n!include $n";
+    assert_eq!(tab.texts(&d, built), ["Lib", "Local"]);
+
     // The library of PlantUML, in any case of letters.
     let library = tab.addresses(&d, "!include <Office/Servers/Web_Server>\nclass A");
     assert!(library.len() == 1 && library[0].ends_with("/stdlib/Office/Servers/Web_Server.puml"), "{library:?}");

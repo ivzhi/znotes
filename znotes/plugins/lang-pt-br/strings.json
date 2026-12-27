@@ -3252,6 +3252,10 @@
         "ru": "Не удалось нарисовать диаграмму",
         "text": "Não foi possível desenhar o diagrama"
       },
+      "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": {
+        "ru": "В диаграмме есть файлы из интернета, поэтому файл с диска подключается, только если его путь написан в ней самой: {}",
+        "text": "O diagrama tem arquivos da internet, por isso um arquivo do disco só é incluído se o caminho dele estiver escrito no próprio diagrama: {}"
+      },
       "The diagram includes files from outside the folder of the document:": {
         "ru": "Диаграмма подключает файлы не из папки документа:",
         "text": "O diagrama inclui arquivos de fora da pasta do documento:"

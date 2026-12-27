@@ -10,6 +10,10 @@ use std::collections::{HashMap, HashSet};
 const MOST_VALUES: usize = 16;
 /// Of names inside of values of other names.
 const DEEPEST: usize = 8;
+/// Of a path, in bytes: macOS opens no longer ones, and addresses are shorter.
+const LONGEST: usize = 1024;
+/// So many bytes of paths and values are read for one text. Values may name each other many times over.
+const MOST_READ: usize = 256 << 10;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Scan {
@@ -21,9 +25,9 @@ pub struct Scan {
     pub names: HashSet<String>,
 }
 
-/// Is one of the words in this path? Only whole words count, as in the engine.
-pub fn has_name(path: &str, names: &HashSet<String>) -> bool {
-    path.split(|c| !is_name(c)).any(|word| names.contains(word))
+/// Of a path, whole ones: the engine puts values only in their places.
+pub fn words(path: &str) -> impl Iterator<Item = &str> {
+    path.split(|c| !is_name(c)).filter(|w| !w.is_empty())
 }
 
 /// Is there anything to look for?
@@ -63,6 +67,8 @@ struct Reader {
     body: bool,
     comment: bool,
     seen: HashSet<String>,
+    /// Of `MOST_READ`.
+    read: usize,
     out: Scan,
 }
 
@@ -171,7 +177,10 @@ impl Reader {
     }
 
     fn path(&mut self, path: &str) {
-        let Some(paths) = self.expand(path, 0) else {
+        let mut read = self.read;
+        let paths = self.expand(path, 0, &mut read);
+        self.read = read;
+        let Some(paths) = paths else {
             self.out.uncertain = true;
             return;
         };
@@ -183,9 +192,11 @@ impl Reader {
         }
     }
 
-    /// With values in the places of names. `None`: it is not certain.
-    fn expand(&self, text: &str, depth: usize) -> Option<Vec<String>> {
-        if depth > DEEPEST || text.contains("##") || has_call(text) {
+    /// With values in the places of names. `None`: it is not certain, or too much.
+    fn expand(&self, text: &str, depth: usize, read: &mut usize) -> Option<Vec<String>> {
+        // An empty value is work too.
+        *read += text.len() + 1;
+        if depth > DEEPEST || text.len() > LONGEST || *read > MOST_READ || text.contains("##") || has_call(text) {
             return None;
         }
         let mut out = vec![String::new()];
@@ -195,22 +206,27 @@ impl Reader {
             let end = rest[sign..].find(|c: char| !is_name(c)).map_or(rest.len(), |i| i + sign);
             let token = &rest[..end.max(first.len_utf8())];
             rest = &rest[token.len()..];
-            let values = match self.names.get(token) {
+            match self.names.get(token) {
                 Some(Value::Unknown) => return None,
                 Some(Value::Known(values)) if !(self.body && sign == 1) => {
                     let mut all = Vec::new();
                     for value in values {
-                        all.extend(self.expand(value, depth + 1)?);
+                        all.extend(self.expand(value, depth + 1, read)?);
                     }
-                    all
+                    if out.len() * all.len() > MOST_VALUES {
+                        return None;
+                    }
+                    match &all[..] {
+                        [one] => out.iter_mut().for_each(|o| o.push_str(one)),
+                        _ => out = out.iter().flat_map(|o| all.iter().map(move |v| format!("{o}{v}"))).collect(),
+                    }
                 }
                 _ if sign == 1 => return None,
-                _ => vec![token.to_string()],
-            };
-            if out.len() * values.len() > MOST_VALUES {
+                _ => out.iter_mut().for_each(|o| o.push_str(token)),
+            }
+            if out.iter().any(|o| o.len() > LONGEST) {
                 return None;
             }
-            out = out.iter().flat_map(|o| values.iter().map(move |v| format!("{o}{v}"))).collect();
         }
         Some(out)
     }
@@ -331,14 +347,43 @@ mod tests {
         check("!procedure $p()\n!include a\n!endprocedure\n!$x = \"b\"\n!include $x", &["a", "b"], false);
     }
 
+    /// A short text must not become a long one, or long work.
+    #[test]
+    fn there_is_a_limit() {
+        let nested = |last: &str, count: usize| {
+            let levels: String =
+                (1..=DEEPEST).map(|i| format!("!define N{i} {}\n", format!("N{} ", i - 1).repeat(count))).collect();
+            format!("!define N0 {last}\n{levels}")
+        };
+        let start = std::time::Instant::now();
+        for (last, count) in [("x", 7), ("x", 30), ("", 30), ("", 1000)] {
+            let text = nested(last, count);
+            check(&format!("{text}!include N{}", DEEPEST - 1), &[], true);
+            check(&format!("{text}{}", format!("!include N{}\n", DEEPEST - 1).repeat(10_000)), &[], true);
+        }
+        let slashes = "/".repeat(1 << 20);
+        check(&format!("!include {slashes}"), &[], true);
+        check(&format!("!define S {slashes}\n{}", "!include S\n".repeat(10_000)), &[], true);
+        let longest = "/".repeat(LONGEST);
+        check(&format!("!include {longest}"), &[&longest], false);
+        check(&format!("!include {longest}x"), &[], true);
+        // As many as a large library has.
+        let many: String = (0..2000).map(|i| format!("!include D/{i}.puml\n")).collect();
+        let got = scan(&format!("!define D https://a.b/{}\n{many}", "x".repeat(80)));
+        assert_eq!((got.paths.len(), got.uncertain), (2000, false));
+        // Milliseconds; the rest is for a busy machine and a build without optimization.
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+    }
+
     #[test]
     fn words_with_a_value() {
         let names =
             scan("!define KEY x\n!define EMPTY\n!define F(x) y\n!$v = \"a\"\n!W = %f()\n!definelong L\n!enddefinelong")
                 .names;
         assert_eq!(names, ["KEY", "EMPTY", "W", "L"].map(String::from).into());
-        assert!(has_name("https://a.b/x-KEY.puml", &names) && has_name("KEY", &names));
-        assert!(!has_name("https://a.b/xKEY/KEY_/key/F", &names));
+        let has_name = |path| words(path).any(|w| names.contains(w));
+        assert!(has_name("https://a.b/x-KEY.puml") && has_name("KEY"));
+        assert!(!has_name("https://a.b/xKEY/KEY_/key/F"));
     }
 
     #[test]

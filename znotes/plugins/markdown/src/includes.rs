@@ -8,8 +8,8 @@
 
 use crate::address::{has_scheme, is_c4, Address};
 use crate::diagram_wire::{Link, LARGEST_FILE, LARGEST_FILES, MOST_FILES, MOST_LINKS};
-use crate::include_scan::{first_diagram, has_name, scan};
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use crate::include_scan::{first_diagram, scan, words};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, c_int, OsStr};
 use std::fs::File;
 use std::hash::{Hash, Hasher};
@@ -88,6 +88,8 @@ pub enum Problem {
     BadAddress(String),
     /// The engine has put it together after it had seen a file.
     BuiltAddress(String),
+    /// A path that is not in the text, when something of the web is in the diagram.
+    BuiltPath(String),
     NotLoaded(String),
     /// It includes itself.
     Circle(String),
@@ -110,15 +112,33 @@ struct Item {
     base: Base,
 }
 
+/// How much there is of files, or of pages.
+#[derive(Debug, Clone, Copy, Default)]
+struct Count {
+    items: usize,
+    size: usize,
+    links: usize,
+}
+
+impl Count {
+    fn is_too_much(&self) -> bool {
+        self.items > MOST_FILES || self.size > LARGEST_FILES || self.links > MOST_LINKS
+    }
+}
+
 /// What the engine is given.
 pub struct Included {
     access: Arc<Access>,
     items: Vec<Item>,
-    size: usize,
+    /// Apart, so that no file changes which addresses are offered.
+    of_files: Count,
+    of_pages: Count,
     /// By real path, by address.
     files: BTreeMap<PathBuf, u32>,
     pages: BTreeMap<Address, u32>,
     links: BTreeMap<(u32, String), u32>,
+    /// All that is written in the texts, also what cannot be included.
+    written: HashSet<(u32, String)>,
 }
 
 enum Target {
@@ -135,10 +155,12 @@ impl Included {
         let mut it = Included {
             access,
             items: Vec::new(),
-            size: 0,
+            of_files: Count::default(),
+            of_pages: Count::default(),
             files: BTreeMap::new(),
             pages: BTreeMap::new(),
             links: BTreeMap::new(),
+            written: HashSet::new(),
         };
         // What is not there yet, and where it is named.
         let mut waiting: Vec<(u32, String, Needs)> = Vec::new();
@@ -151,7 +173,7 @@ impl Included {
         }
         let its = scan(first_diagram(text));
         let mut names = vec![its.names];
-        let mut seen = HashSet::new();
+        let mut too_much = None;
         let mut queue: VecDeque<(u32, String)> = its.paths.into_iter().map(|p| (0, p)).collect();
         loop {
             // Those that have come since the last look.
@@ -162,46 +184,88 @@ impl Included {
                 names.push(its.names);
             }
             let Some((from, path)) = queue.pop_front() else { break };
-            if !seen.insert((from, path.clone())) {
+            if !it.written.insert((from, path.clone())) {
                 continue;
             }
-            match it.include(from, &path) {
+            let target = it.target(from, &path);
+            let is_file = matches!(target, Ok(Target::File(_)));
+            if is_file && too_much.is_some() {
+                continue;
+            }
+            match target.and_then(|t| it.include(from, &path, t)) {
                 Err(Problem::Needs(n)) => waiting.push((from, path, n)),
+                // Addresses are looked for further: what is offered must not tell how many files there are.
+                Err(e @ Problem::TooMuch(_)) if is_file => too_much = Some(e),
                 Err(e @ Problem::TooMuch(_)) => return Err(e),
                 // If there is something wrong with it, the engine may never come to this line. If it does, it asks.
                 _ => {}
             }
         }
+        let mut givers: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, words) in names.iter().enumerate() {
+            words.iter().for_each(|w| givers.entry(w).or_default().push(i));
+        }
         let mut needs = Needs::default();
         for (from, path, n) in waiting {
             // Such a word has another meaning when the engine comes to it: this is not the address it will ask for.
-            let foreign = names.iter().enumerate().any(|(i, n)| i != from as usize && has_name(&path, n));
+            let foreign =
+                words(&path).any(|w| givers.get(w).is_some_and(|all| all.iter().any(|i| *i != from as usize)));
             if !foreign {
                 needs.addresses.extend(n.addresses);
             }
             needs.files.extend(n.files);
         }
-        if needs == Needs::default() {
-            return Ok(it);
+        // More could not be drawn anyway. Files are not counted before all addresses are there.
+        if needs.addresses.len() > MOST_FILES {
+            return Err(Problem::TooMuch(needs.addresses.last().map(Address::to_string).unwrap_or_default()));
         }
-        // More could not be drawn anyway.
-        if it.items.len() + needs.files.len() + needs.addresses.len() > MOST_FILES {
-            let last = needs.addresses.last().map(Address::to_string);
-            return Err(Problem::TooMuch(
-                last.or_else(|| Some(needs.files.last()?.display().to_string())).unwrap_or_default(),
-            ));
+        if !needs.addresses.is_empty() {
+            return Err(Problem::Needs(needs));
         }
-        Err(Problem::Needs(needs))
+        if let Some(problem) = too_much {
+            return Err(problem);
+        }
+        it.check_all()?;
+        if it.items.len() + needs.files.len() > MOST_FILES {
+            return Err(Problem::TooMuch(needs.files.last().map(|f| f.display().to_string()).unwrap_or_default()));
+        }
+        if needs.files.is_empty() {
+            Ok(it)
+        } else {
+            Err(Problem::Needs(needs))
+        }
+    }
+
+    /// Files and pages together.
+    fn check_all(&self) -> Result<(), Problem> {
+        let (a, b) = (self.of_files, self.of_pages);
+        let all = Count { items: a.items + b.items, size: a.size + b.size, links: a.links + b.links };
+        if all.is_too_much() {
+            return Err(Problem::TooMuch(self.name(self.items.len() as u32)));
+        }
+        Ok(())
+    }
+
+    /// Is it a file that a page may want? The engine does not say whose procedure asks, so with a page in the diagram
+    /// only files that are written in the texts of the user are given, and those that the block alone puts together.
+    pub fn is_doubtful(&self, from: u32, path: &str) -> bool {
+        self.of_pages.items > 0
+            && !self.written.contains(&(from, path.to_string()))
+            && matches!(self.target(from, path), Ok(Target::File(_)))
     }
 
     /// The engine asks for something that `find` has not given it. Only files are given: which address it asks for may
-    /// depend on what it has read.
-    pub fn supply(&mut self, from: u32, path: &str) -> Result<(), Problem> {
+    /// depend on what it has read. `built`: as for `find`, needed for what `is_doubtful`.
+    pub fn supply(&mut self, from: u32, path: &str, built: &[String]) -> Result<(), Problem> {
         if from as usize > self.items.len() || self.links.contains_key(&(from, path.to_string())) {
             return Err(Problem::Nonsense);
         }
-        match self.include(from, path) {
-            Ok(Some(_)) => Ok(()),
+        // Before the disk is touched.
+        if self.is_doubtful(from, path) && !(from == 0 && built.iter().any(|b| b == path)) {
+            return Err(Problem::BuiltPath(path.into()));
+        }
+        match self.target(from, path).and_then(|t| self.include(from, path, t)) {
+            Ok(Some(_)) => self.check_all(),
             Ok(None) => Err(Problem::Nonsense),
             Err(Problem::Needs(n)) if !n.addresses.is_empty() => {
                 Err(Problem::BuiltAddress(n.addresses.first().map(Address::to_string).unwrap_or_default()))
@@ -225,13 +289,14 @@ impl Included {
     }
 
     /// `None`: the engine has it already.
-    fn include(&mut self, from: u32, path: &str) -> Result<Option<u32>, Problem> {
-        let to = match self.target(from, path)? {
+    fn include(&mut self, from: u32, path: &str, target: Target) -> Result<Option<u32>, Problem> {
+        let (to, count) = match target {
             Target::Own => return Ok(None),
-            Target::Web(address) => self.page(address)?,
-            Target::File(file) => self.file(&file, path)?,
+            Target::Web(address) => (self.page(address)?, &mut self.of_pages),
+            Target::File(file) => (self.file(&file, path)?, &mut self.of_files),
         };
-        if self.links.len() >= MOST_LINKS {
+        count.links += 1;
+        if count.is_too_much() {
             return Err(Problem::TooMuch(path.into()));
         }
         // The engine does not say who asks for a file of a library.
@@ -309,10 +374,12 @@ impl Included {
     }
 
     fn add(&mut self, name: String, text: Arc<str>, base: Base) -> Result<u32, Problem> {
-        if self.items.len() >= MOST_FILES || self.size + text.len() > LARGEST_FILES {
+        let count = if matches!(base, Base::Web(_)) { &mut self.of_pages } else { &mut self.of_files };
+        let more = Count { items: count.items + 1, size: count.size + text.len(), ..*count };
+        if more.is_too_much() {
             return Err(Problem::TooMuch(name));
         }
-        self.size += text.len();
+        *count = more;
         self.items.push(Item { name, text, base });
         Ok(self.items.len() as u32)
     }
@@ -486,7 +553,7 @@ mod tests {
             ("<../x>", Problem::NotLoaded("<../x>".into())),
         ] {
             let mut it = find(&format!("!include {path}"), &access).unwrap();
-            assert_eq!(it.supply(0, path), Err(want), "{path}");
+            assert_eq!(it.supply(0, path, &[]), Err(want), "{path}");
         }
         // A permission is for a file, wherever a name leads later.
         access.files.insert(secret.clone());
@@ -497,8 +564,8 @@ mod tests {
         assert_eq!(needs("!include out.puml", &access).0, ["other.txt"]);
         // Without a file there is no folder.
         let mut it = find("!include a.puml", &Access::default()).unwrap();
-        assert_eq!(it.supply(0, "a.puml"), Err(Problem::NotSaved));
-        assert_eq!(it.supply(0, "/etc/hosts"), Err(Problem::NotSaved));
+        assert_eq!(it.supply(0, "a.puml", &[]), Err(Problem::NotSaved));
+        assert_eq!(it.supply(0, "/etc/hosts", &[]), Err(Problem::NotSaved));
     }
 
     #[test]
@@ -513,7 +580,7 @@ mod tests {
         let access = access(&root);
         for path in ["pipe", "zero", "/dev/zero", "/dev/tty", "fd", &fd, "/dev/stdin", "/"] {
             let mut it = find("", &access).unwrap();
-            let got = it.supply(0, path);
+            let got = it.supply(0, path, &[]);
             assert!(matches!(got, Err(Problem::NotAFile(_) | Problem::NoFile(_))), "{path}: {got:?}");
         }
         let sized = |name: &str, size: usize| std::fs::write(doc.join(name), "x".repeat(size)).unwrap();
@@ -522,7 +589,7 @@ mod tests {
         std::fs::write(doc.join("bytes"), b"\xef\xbb\xbfa\xffb").unwrap();
         let mut it = find("!include largest\n!include larger\n!include bytes", &access).unwrap();
         assert_eq!(it.items.len(), 2);
-        assert_eq!(it.supply(0, "larger"), Err(Problem::TooLarge("larger".into())));
+        assert_eq!(it.supply(0, "larger", &[]), Err(Problem::TooLarge("larger".into())));
         assert_eq!(given(&it, 0, "bytes").as_deref(), Some("a\u{fffd}b"));
     }
 
@@ -548,10 +615,10 @@ mod tests {
         assert!(matches!(find(&names, &access).err(), Some(Problem::TooMuch(_))));
         // The engine asks for files that are not in the text.
         let mut it = find("", &access).unwrap();
-        let got = (0..10_000).map(|i| it.supply(0, &i.to_string())).position(|r| r.is_err());
+        let got = (0..10_000).map(|i| it.supply(0, &i.to_string(), &[])).position(|r| r.is_err());
         assert_eq!(got, Some(MOST_FILES));
-        assert_eq!(it.supply(0, "5"), Err(Problem::Nonsense), "it has that");
-        assert_eq!(it.supply(1000, "x"), Err(Problem::Nonsense));
+        assert_eq!(it.supply(0, "5", &[]), Err(Problem::Nonsense), "it has that");
+        assert_eq!(it.supply(1000, "x", &[]), Err(Problem::Nonsense));
     }
 
     /// An address does not depend on what is in files and answers, and neither does the choice of it.
@@ -571,7 +638,7 @@ mod tests {
         ] {
             let mut it = find(text, &access).unwrap();
             assert_eq!(
-                it.supply(u32::from(asked.contains("tail")), asked),
+                it.supply(u32::from(asked.contains("tail")), asked, &[]),
                 Err(Problem::BuiltAddress(asked.into())),
                 "{text}"
             );
@@ -597,8 +664,8 @@ mod tests {
         assert_eq!(needs(files, &access).1, ["https://a.b/one", "https://a.b/two"]);
         // A file chosen by its name is read, and its addresses are not offered.
         let mut it = find("!include key.puml\n!include $key", &access).unwrap();
-        it.supply(0, "one.puml").unwrap();
-        assert_eq!(it.supply(2, "https://a.b/one"), Err(Problem::BuiltAddress("https://a.b/one".into())));
+        it.supply(0, "one.puml", &[]).unwrap();
+        assert_eq!(it.supply(2, "https://a.b/one", &[]), Err(Problem::BuiltAddress("https://a.b/one".into())));
         // Outside of the folder all files are asked for at once too.
         write(&root, "x1", "");
         write(&root, "x2", "");
@@ -612,14 +679,14 @@ mod tests {
         write(&root, "doc/a", "");
         let mut it = find("!include a", &access(&root)).unwrap();
         for address in ["https://evil.example/x", "https://evil.example/x?key=1"] {
-            assert_eq!(it.supply(0, address), Err(Problem::BuiltAddress(address.into())));
+            assert_eq!(it.supply(0, address, &[]), Err(Problem::BuiltAddress(address.into())));
         }
         for address in
             ["https://localhost/x", "https://[::1]/", "https://2130706433/", "http://a.b/", "https://u:p@a.b/"]
         {
-            assert_eq!(it.supply(1, address), Err(Problem::BadAddress(address.into())));
+            assert_eq!(it.supply(1, address, &[]), Err(Problem::BadAddress(address.into())));
         }
-        let got = it.supply(0, "/etc/passwd");
+        let got = it.supply(0, "/etc/passwd", &[]);
         assert_eq!(
             got,
             Err(Problem::Needs(Needs { files: ["/private/etc/passwd".into()].into(), ..Needs::default() }))
@@ -649,6 +716,59 @@ mod tests {
         assert_eq!(got, ["https://a.b/1", &format!("{LIBRARY}/x/y.puml")]);
     }
 
+    /// With a page in the diagram the engine gets only files that are in the texts of the user.
+    #[test]
+    fn no_file_for_a_page() {
+        let root = Folder::new("include-guard");
+        write(&root, "doc/near.puml", "near");
+        write(&root, "doc/own.puml", "!include near.puml\n!include none.puml");
+        write(&root, "secret.puml", "secret");
+        let mut access = access(&root);
+        page(&mut access, "https://a.b/lib", Page::Text("class Lib".into()));
+        let block = "!include own.puml\n!include https://a.b/lib";
+        let mut it = find(block, &access).unwrap();
+        let own = it.links[&(0, "own.puml".into())];
+        assert!(given(&it, own, "near.puml").is_some());
+        // There or not, in the folder or not: the answer is one.
+        for path in ["near.puml", "none.puml", "../secret.puml", "/etc/hosts"] {
+            assert_eq!(it.supply(0, path, &[]), Err(Problem::BuiltPath(path.into())));
+        }
+        let built = ["near.puml".to_string()];
+        assert_eq!(it.supply(own, "../secret.puml", &built), Err(Problem::BuiltPath("../secret.puml".into())));
+        assert_eq!(it.supply(own, "own.puml", &["own.puml".into()]), Err(Problem::BuiltPath("own.puml".into())));
+        assert_eq!(it.supply(own, "none.puml", &[]), Err(Problem::NoFile("none.puml".into())), "it is written there");
+        assert_eq!(it.supply(0, "near.puml", &built), Ok(()), "the block has put it together");
+        // Without a page all is as before.
+        assert_eq!(find("", &access).unwrap().supply(0, "near.puml", &[]), Ok(()));
+    }
+
+    /// Which addresses are offered does not depend on how many files there are, or how large they are.
+    #[test]
+    fn files_do_not_count_for_addresses() {
+        let root = Folder::new("include-count");
+        write(&root, "outside", "");
+        let mut access = access(&root);
+        page(&mut access, "https://a.b/lib", Page::Text("!include https://a.b/next".into()));
+        let all: String = (0..MOST_FILES - 1).map(|i| format!("!include https://a.b/{i}\n")).collect();
+        let files: String = (0..=MOST_FILES).map(|i| format!("!include {i}\n")).collect();
+        let big: String = (0..11).map(|i| format!("!include big{i}\n")).collect();
+        let text = format!("!include ../outside\n{files}{big}!include https://a.b/lib\n{all}");
+        let before = needs(&text, &access).1;
+        assert_eq!(before.len(), MOST_FILES);
+        (0..=MOST_FILES).for_each(|i| _ = write(&root, &format!("doc/{i}"), ""));
+        assert_eq!(needs(&text, &access).1, before);
+        (0..11).for_each(|i| _ = write(&root, &format!("doc/big{i}"), &"x".repeat(LARGEST_FILE)));
+        assert_eq!(needs(&text, &access).1, before);
+        assert_eq!(needs(&text.replace(&files, ""), &access).1, before);
+        // When all have come, files and pages count together.
+        (0..MOST_FILES).for_each(|i| page(&mut access, &format!("https://a.b/{i}"), Page::Text("".into())));
+        page(&mut access, "https://a.b/next", Page::Text("".into()));
+        assert!(find(&format!("{all}!include 1"), &access).is_ok());
+        assert_eq!(find(&format!("{all}!include 1\n!include 2"), &access).err(), Some(Problem::TooMuch("2".into())));
+        let mut it = find(&format!("!$f = \"2\"\n{all}!include 1"), &access).unwrap();
+        assert_eq!(it.supply(0, "2", &["2".into()]), Err(Problem::TooMuch("2".into())));
+    }
+
     /// AC-D8: a loaded file may name more addresses, and the user is asked again.
     #[test]
     fn loaded_files() {
@@ -674,10 +794,10 @@ mod tests {
         page(&mut access, "https://e.f/y", Page::TooLarge);
         let mut it = find(text, &access).unwrap();
         assert_eq!(given(&it, 1, "near.puml").as_deref(), Some("of the server"));
-        assert_eq!(it.supply(1, "/etc/hosts"), Err(Problem::NotLoaded("https://a.b/etc/hosts".into())));
-        assert_eq!(it.supply(1, "~/x"), Err(Problem::BuiltAddress("https://a.b/x/~/x".into())));
+        assert_eq!(it.supply(1, "/etc/hosts", &[]), Err(Problem::NotLoaded("https://a.b/etc/hosts".into())));
+        assert_eq!(it.supply(1, "~/x", &[]), Err(Problem::BuiltAddress("https://a.b/x/~/x".into())));
         let moved = it.links[&(1, "https://c.d/z".into())];
-        assert_eq!(it.supply(moved, "../y"), Err(Problem::TooLarge("https://e.f/y".into())));
+        assert_eq!(it.supply(moved, "../y", &[]), Err(Problem::TooLarge("https://e.f/y".into())));
         // The same for an address that the engine has put together.
         let built = ["https://a.b/x/a.puml".to_string()];
         let fresh = Access {
@@ -693,9 +813,8 @@ mod tests {
         assert_eq!((n.files.len(), n.addresses.len()), (0, 3));
         // From one address to another and back.
         page(&mut access, "https://e.f/z", Page::Moved(Address::written("https://c.d/z").unwrap()));
-        assert!(
-            find(text, &access).is_ok_and(|mut it| matches!(it.supply(1, "https://c.d/z"), Err(Problem::NotLoaded(_))))
-        );
+        assert!(find(text, &access)
+            .is_ok_and(|mut it| matches!(it.supply(1, "https://c.d/z", &[]), Err(Problem::NotLoaded(_)))));
     }
 
     #[test]

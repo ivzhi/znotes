@@ -557,6 +557,9 @@
     "The address is put together from an included file, so znotes does not load it: {}": [
       "address"
     ],
+    "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": [
+      "path of the file"
+    ],
     "The diagram includes more than 100 files or 10 MB. The first one too many: {}": [
       "path or address of the file"
     ],

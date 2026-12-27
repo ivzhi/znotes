@@ -292,6 +292,7 @@ fn included(host: Host, problem: &Problem) -> String {
         Problem::TooMuch(name) => (&strings::MANY_FILES, &**name),
         Problem::BadAddress(address) => (&strings::BAD_ADDRESS, &**address),
         Problem::BuiltAddress(address) => (&strings::BUILT_ADDRESS, &**address),
+        Problem::BuiltPath(path) => (&strings::BUILT_PATH, &**path),
         Problem::NotLoaded(address) => (&strings::NO_ANSWER_FROM, &**address),
         Problem::Circle(name) => (&strings::CIRCLE, &**name),
         Problem::Nonsense => (&strings::NO_DIAGRAM_ANSWER, ""),

@@ -190,6 +190,8 @@ texts! {
     BAD_ADDRESS: "znotes загружает только адреса https с именем сервера: {}", "znotes loads only https addresses with the name of a server: {}";
     // note: an address in a diagram was put together with the text of another file, so it is not safe to load it
     BUILT_ADDRESS: "Адрес собран из подключённого файла, znotes его не загружает: {}", "The address is put together from an included file, so znotes does not load it: {}";
+    // note: a diagram has files from the internet, and a path of a file on the disk is not written in it but computed; {} is that path
+    BUILT_PATH: "В диаграмме есть файлы из интернета, поэтому файл с диска подключается, только если его путь написан в ней самой: {}", "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}";
     // note: "refresh the preview" is a command; {} is an address
     NO_ANSWER_FROM: "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.", "Could not load {}. To try again, refresh the preview.";
     // note: a file that includes itself, directly or through other files

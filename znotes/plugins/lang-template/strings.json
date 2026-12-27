@@ -4528,6 +4528,15 @@
         "en": "The diagram could not be drawn",
         "text": ""
       },
+      "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": {
+        "ru": "В диаграмме есть файлы из интернета, поэтому файл с диска подключается, только если его путь написан в ней самой: {}",
+        "en": "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}",
+        "note": "a diagram has files from the internet, and a path of a file on the disk is not written in it but computed; {} is that path",
+        "values": {
+          "{}": "path of the file"
+        },
+        "text": ""
+      },
       "The diagram includes files from outside the folder of the document:": {
         "ru": "Диаграмма подключает файлы не из папки документа:",
         "en": "The diagram includes files from outside the folder of the document:",
