@@ -4277,6 +4277,15 @@
         "en": "Next Mode",
         "text": ""
       },
+      "Not loaded: {}": {
+        "ru": "Не загружено: {}",
+        "en": "Not loaded: {}",
+        "note": "a diagram includes a file or an address that znotes does not load; {} is that address",
+        "values": {
+          "{}": "address or path that the diagram includes"
+        },
+        "text": ""
+      },
       "Numbered List": {
         "ru": "Нумерованный список",
         "en": "Numbered List",

@@ -536,6 +536,9 @@
     "Line {} of the diagram": [
       "number of the line, from 1"
     ],
+    "Not loaded: {}": [
+      "address or path that the diagram includes"
+    ],
     "Section not found: {}": [
       "name of the section"
     ],

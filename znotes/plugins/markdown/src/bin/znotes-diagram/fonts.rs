@@ -65,11 +65,36 @@ impl Fonts {
         (ascent + more, descent)
     }
 
+    /// Above and below the line, as `actualBoundingBoxAscent` and `actualBoundingBoxDescent` of a canvas.
+    pub fn ink(&mut self, text: &str, family: &str, size: f64, weight: f64, style: u32) -> (f64, f64) {
+        let font = self.font(&key(family, size, weight >= 600.0 || style & BOLD != 0, style & ITALIC != 0));
+        let Some(line) = line(&font, text) else { return (0.0, 0.0) };
+        // SAFETY: the line is alive.
+        let bounds = unsafe { line.bounds_with_options(CTLineBoundsOptions::UseGlyphPathBounds) };
+        let (low, high) = (bounds.origin.y, bounds.origin.y + bounds.size.height);
+        if low.is_finite() && high.is_finite() {
+            (high, -low)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
     fn font(&mut self, key: &Key) -> CFRetained<CTFont> {
         if self.fonts.len() >= MOST {
             self.fonts.clear();
         }
         self.fonts.entry(key.clone()).or_insert_with(|| find(key)).clone()
+    }
+}
+
+/// Measures a text in the fonts of most diagrams, so that macOS finds them.
+pub fn warm_up() {
+    let mut fonts = Fonts::default();
+    for family in ["sans-serif", "monospace", "Arial"] {
+        for weight in [400.0, 700.0] {
+            fonts.metrics(family, 14.0, weight);
+            fonts.ink("Aя", family, 14.0, weight, 0);
+        }
     }
 }
 
@@ -115,16 +140,22 @@ fn find((families, size, bold, italic): &Key) -> CFRetained<CTFont> {
 }
 
 fn width(font: &CTFont, text: &str) -> f64 {
+    // SAFETY: the line is alive, and nothing but the width is asked for.
+    line(font, text).map_or(0.0, |line| unsafe {
+        line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+    })
+}
+
+/// `None`: there is nothing in it.
+fn line(font: &CTFont, text: &str) -> Option<CFRetained<CTLine>> {
     if text.is_empty() {
-        return 0.0;
+        return None;
     }
     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     // SAFETY: the dictionary has one attribute, of the type CoreText expects.
     unsafe {
         let attributes = CFDictionary::from_slices(&[kCTFontAttributeName], &[font]);
-        let text = CFAttributedString::new(None, Some(&CFString::from_str(&text)), Some(attributes.as_opaque()));
-        let Some(text) = text else { return 0.0 };
-        let line = CTLine::with_attributed_string(&text);
-        line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+        let text = CFAttributedString::new(None, Some(&CFString::from_str(&text)), Some(attributes.as_opaque()))?;
+        Some(CTLine::with_attributed_string(&text))
     }
 }

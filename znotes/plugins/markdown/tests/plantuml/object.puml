@@ -1,0 +1,11 @@
+@startuml
+object user {
+  name = "Anna"
+  id = 7
+}
+map Countries {
+  RU => Россия
+  FR => Франция
+}
+user --> Countries
+@enduml

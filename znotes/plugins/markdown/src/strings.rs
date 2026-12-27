@@ -171,6 +171,8 @@ texts! {
     LARGE_DIAGRAM: "Диаграмма слишком большая", "The diagram is too large";
     // note: "refresh the preview" is a command
     SLOW_DIAGRAM: "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.", "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.";
+    // note: a diagram includes a file or an address that znotes does not load; {} is that address
+    NOT_LOADED: "Не загружено: {}", "Not loaded: {}";
     NO_DIAGRAM_PROGRAM: "Программа для рисования диаграмм не запустилась", "The program that draws diagrams did not start";
     NO_DIAGRAM_ANSWER: "Программа для рисования диаграмм не дала верного ответа", "The program that draws diagrams gave no valid answer";
 }

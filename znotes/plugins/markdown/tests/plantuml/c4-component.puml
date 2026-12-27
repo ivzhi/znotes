@@ -1,0 +1,11 @@
+@startuml
+!define C4 https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/v2.9.0
+!include C4/C4_Component.puml
+Container_Boundary(api, "API") {
+  Component(sign, "Sign in", "Controller", "Lets people in")
+  Component(mail, "Mail", "Service", "Sends letters")
+  ComponentDb(log, "Log", "SQLite")
+}
+Rel(sign, mail, "Uses")
+Rel(sign, log, "Writes")
+@enduml

@@ -1,0 +1,15 @@
+@startuml
+start
+:Прочитать заявку;
+if (Всё заполнено?) then (да)
+  :Проверить;
+else (нет)
+  :Вернуть автору;
+  stop
+endif
+repeat
+  :Обработать строку;
+repeat while (есть ещё?) is (да) not (нет)
+:Записать;
+stop
+@enduml

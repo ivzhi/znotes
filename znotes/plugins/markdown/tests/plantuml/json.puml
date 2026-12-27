@@ -1,0 +1,3 @@
+@startjson
+{"name": "Анна", "tags": ["a", "b"], "address": {"city": "Tver", "zip": null}, "ok": true}
+@endjson

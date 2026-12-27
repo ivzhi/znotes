@@ -9,3 +9,7 @@ regexes = ['''^cargo-(macOS|Linux)-[0-9a-f]{64}$''']
 [[allowlists]]
 description = "Code of the minified mermaid.min.js, not secrets"
 regexes = ['''^a=this\.probe=new$''', '''^o=r\.length-1$''']
+
+[[allowlists]]
+description = "A name of a function of Graphviz in plantuml.js: there they are hashes"
+regexes = ['''^7t3fvwp9cv90qu5bdjdglcgtk$''']

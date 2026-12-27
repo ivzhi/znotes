@@ -1,0 +1,15 @@
+@startuml
+skinparam sequenceMessageAlign center
+box "Inside" #LightBlue
+  participant A
+  participant B
+end box
+participant C <<external>>
+A -[#red]> B : <b>bold</b> and <color:blue>blue</color>
+hnote over B : state
+group Transaction [every time]
+  B -> C : first\nsecond
+  ref over A, C : another diagram
+end
+destroy C
+@enduml

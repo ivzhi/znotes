@@ -1,0 +1,14 @@
+@startuml
+abstract class Shape {
+  +{abstract} area(): double
+  #name: String
+  -id: int
+}
+class Circle extends Shape {
+  -radius: double
+  +area(): double
+}
+interface Drawable
+Circle ..|> Drawable
+Shape "1" *-- "many" Point : has >
+@enduml

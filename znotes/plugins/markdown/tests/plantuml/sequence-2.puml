@@ -1,0 +1,17 @@
+autonumber
+boundary Browser
+control API
+queue Tasks
+collections Workers
+Browser ->> API : POST /tasks
+API -\ Tasks : put
+note right of Tasks : kept for a day
+Tasks o-> Workers : take
+loop until done
+  Workers -> Workers : work
+end
+... later ...
+Workers -->x API : result
+== Second part ==
+Browser -> API : GET /tasks/1
+return done

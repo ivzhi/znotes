@@ -1,21 +1,27 @@
-//! The engine of Mermaid in JavaScriptCore, by its C interface. The script around it is assets/diagram.js.
+//! An engine of diagrams in JavaScriptCore, by its C interface. The scripts around the engines are assets/*-glue.js.
 
 use crate::diagram_wire::*;
 use crate::fonts::Fonts;
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 
-/// As `COMPRESSION_LZFSE` of macOS; build.rs packs the engine.
-const LZFSE: i32 = 0x801;
-static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mermaid.lzfse"));
-const LENGTH: &str = env!("MERMAID_LENGTH");
-const GLUE: &str = include_str!("../../../assets/diagram.js");
+/// `COMPRESSION_LZMA` of macOS.
+const LZMA: i32 = 0x306;
+/// Name, length and packed text: build.rs makes them.
+static PACKED: &[(&str, usize, &[u8])] = &include!(concat!(env!("OUT_DIR"), "/packed.rs"));
+/// Each loads its engine and gives the functions that draw.
+const MERMAID_GLUE: &str = include_str!("../../../assets/mermaid-glue.js");
+const PLANTUML_GLUE: &str = include_str!("../../../assets/plantuml-glue.js");
+const LOCK: &str = include_str!("../../../assets/diagram-lock.js");
 
 type Context = *mut c_void;
 type Object = *mut c_void;
 type Value = *const c_void;
 type Text = *mut c_void;
 type Native = unsafe extern "C" fn(Context, Object, Object, usize, *const Value, *mut Value) -> Value;
+
+/// `kJSTypedArrayTypeUint8ClampedArray`.
+const CLAMPED: i32 = 4;
 
 #[link(name = "compression")]
 extern "C" {
@@ -46,6 +52,10 @@ extern "C" {
     fn JSValueToNumber(ctx: Context, value: Value, exception: *mut Value) -> f64;
     fn JSValueToStringCopy(ctx: Context, value: Value, exception: *mut Value) -> Text;
     fn JSValueProtect(ctx: Context, value: Value);
+    fn JSValueToObject(ctx: Context, value: Value, exception: *mut Value) -> Object;
+    fn JSValueGetTypedArrayType(ctx: Context, value: Value, exception: *mut Value) -> i32;
+    fn JSObjectGetTypedArrayBytesPtr(ctx: Context, object: Object, exception: *mut Value) -> *mut c_void;
+    fn JSObjectGetTypedArrayByteLength(ctx: Context, object: Object, exception: *mut Value) -> usize;
     fn JSObjectMake(ctx: Context, class: *mut c_void, data: *mut c_void) -> Object;
     fn JSObjectMakeFunctionWithCallback(ctx: Context, name: Text, call: Native) -> Object;
     fn JSObjectGetProperty(ctx: Context, object: Object, name: Text, exception: *mut Value) -> Value;
@@ -75,27 +85,32 @@ thread_local! {
 /// Lives as long as the process.
 pub struct Engine {
     ctx: Context,
-    /// What assets/diagram.js returns.
+    /// What the glue returns.
     glue: Object,
 }
 
 impl Engine {
-    /// Loads the engine. When it returns, no string can become code (assets/diagram.js).
-    pub fn load() -> Result<Engine, String> {
-        let engine = unpack().ok_or("the engine cannot be unpacked")?;
+    /// Loads the engine. When it returns, no string can become code (assets/diagram-lock.js).
+    pub fn load(language: Language) -> Result<Engine, String> {
         // SAFETY: a context with the usual global object; it is never released.
         let ctx = unsafe { JSGlobalContextCreate(null_mut()) };
         let mut it = Engine { ctx, glue: null_mut() };
-        it.run(&engine)?;
-        let glue = it.run(GLUE)?;
+        let glue = it.run(match language {
+            Language::Mermaid => MERMAID_GLUE,
+            Language::PlantUml => PLANTUML_GLUE,
+        })?;
         // SAFETY: the values belong to this context, and the one kept is protected from collection.
         unsafe {
             let native = JSObjectMake(ctx, null_mut(), null_mut());
-            it.set(native, "width", JSObjectMakeFunctionWithCallback(ctx, null_mut(), width));
-            it.set(native, "metrics", JSObjectMakeFunctionWithCallback(ctx, null_mut(), metrics));
+            let functions: [(&str, Native); 5] =
+                [("width", width), ("metrics", metrics), ("ink", ink), ("png", png), ("load", load)];
+            for (name, function) in functions {
+                it.set(native, name, JSObjectMakeFunctionWithCallback(ctx, null_mut(), function));
+            }
             it.glue = it.call(glue, &[native])?.cast_mut();
             JSValueProtect(ctx, it.glue);
         }
+        it.run(LOCK)?;
         Ok(it)
     }
 
@@ -106,10 +121,11 @@ impl Engine {
         let answer = unsafe {
             let arguments = [self.string(text), JSValueMakeBoolean(self.ctx, dark), self.string(font)];
             self.call(self.get(self.glue, "draw"), &arguments).map_err(broken)?;
+            while self.number(self.call(self.get(self.glue, "step"), &[]).map_err(broken)?) != 0.0 {}
             self.call(self.get(self.glue, "take"), &[]).map_err(broken)?.cast_mut()
         };
         let length = self.number(self.get(answer, "length")) as u32;
-        // SAFETY: an array of strings that assets/diagram.js has made.
+        // SAFETY: an array of strings that the glue has made.
         let part = |i: u32| unsafe { self.text(JSObjectGetPropertyAtIndex(self.ctx, answer, i, null_mut())) };
         let number = |i: u32| part(i).parse::<f64>().unwrap_or(0.0);
         match part(0).as_str() {
@@ -138,6 +154,7 @@ impl Engine {
                     "SYNTAX" | "SEMANTIC" => Fault::Text,
                     "UNSUPPORTED_DIAGRAM" => Fault::Kind,
                     "LIMIT" => Fault::Limit,
+                    "MISSING" => Fault::Missing,
                     _ => Fault::Engine,
                 },
                 line: number(2) as u32,
@@ -149,13 +166,8 @@ impl Engine {
 
     fn run(&self, script: &str) -> Result<Value, String> {
         let mut error = null();
-        // SAFETY: a script and a place for the error.
-        let value = unsafe {
-            let script = string(script);
-            let value = JSEvaluateScript(self.ctx, script, null_mut(), null_mut(), 1, &raw mut error);
-            JSStringRelease(script);
-            value
-        };
+        // SAFETY: a context and a place for the error.
+        let value = unsafe { run(self.ctx, script, &raw mut error) };
         self.or(value, error)
     }
 
@@ -176,13 +188,8 @@ impl Engine {
     }
 
     fn string(&self, text: &str) -> Value {
-        let text = string(text);
-        // SAFETY: the value takes a reference of its own.
-        unsafe {
-            let value = JSValueMakeString(self.ctx, text);
-            JSStringRelease(text);
-            value
-        }
+        // SAFETY: a context.
+        unsafe { make(self.ctx, text) }
     }
 
     fn text(&self, value: Value) -> String {
@@ -217,11 +224,19 @@ impl Engine {
     }
 }
 
-fn unpack() -> Option<String> {
-    let mut to = vec![0; LENGTH.parse().ok()?];
+unsafe fn run(ctx: Context, script: &str, error: *mut Value) -> Value {
+    let script = string(script);
+    let value = JSEvaluateScript(ctx, script, null_mut(), null_mut(), 1, error);
+    JSStringRelease(script);
+    value
+}
+
+fn unpack(name: &str) -> Option<String> {
+    let (_, length, packed) = PACKED.iter().find(|p| p.0 == name)?;
+    let mut to = vec![0; *length];
     // SAFETY: both buffers are as long as said.
     let length = unsafe {
-        compression_decode_buffer(to.as_mut_ptr(), to.len(), PACKED.as_ptr(), PACKED.len(), null_mut(), LZFSE)
+        compression_decode_buffer(to.as_mut_ptr(), to.len(), packed.as_ptr(), packed.len(), null_mut(), LZMA)
     };
     (length == to.len()).then(|| String::from_utf8(to).ok()).flatten()
 }
@@ -230,6 +245,14 @@ fn string(text: &str) -> Text {
     let text: Vec<u16> = text.encode_utf16().collect();
     // SAFETY: the characters are copied.
     unsafe { JSStringCreateWithCharacters(text.as_ptr(), text.len()) }
+}
+
+unsafe fn make(ctx: Context, text: &str) -> Value {
+    let text = string(text);
+    // The value takes a reference of its own.
+    let value = JSValueMakeString(ctx, text);
+    JSStringRelease(text);
+    value
 }
 
 fn text(ctx: Context, value: Value) -> String {
@@ -294,6 +317,10 @@ unsafe extern "C" fn metrics(
         objc2::rc::autoreleasepool(|_| FONTS.with_borrow_mut(|f| f.metrics(&family, size, weight)))
     })
     .unwrap_or((size, 0.0));
+    sides(ctx, ascent, descent)
+}
+
+unsafe fn sides(ctx: Context, ascent: f64, descent: f64) -> Value {
     let out = JSObjectMake(ctx, null_mut(), null_mut());
     for (name, n) in [(c"ascent", ascent), (c"descent", descent), (c"lineHeight", ascent + descent)] {
         let name = JSStringCreateWithUTF8CString(name.as_ptr());
@@ -301,4 +328,76 @@ unsafe extern "C" fn metrics(
         JSStringRelease(name);
     }
     out
+}
+
+/// `ink(text, family, size, weight, style)`: how far the letters themselves go above and below the line.
+unsafe extern "C" fn ink(
+    ctx: Context,
+    _: Object,
+    _: Object,
+    count: usize,
+    first: *const Value,
+    _: *mut Value,
+) -> Value {
+    let &[what, family, size, weight, style] = arguments(count, first) else { return JSValueMakeUndefined(ctx) };
+    let number = |v| JSValueToNumber(ctx, v, null_mut());
+    let (what, family) = (text(ctx, what), text(ctx, family));
+    let (size, weight, style) = (number(size), number(weight), number(style) as u32);
+    let (ascent, descent) = std::panic::catch_unwind(|| {
+        objc2::rc::autoreleasepool(|_| FONTS.with_borrow_mut(|f| f.ink(&what, &family, size, weight, style)))
+    })
+    .unwrap_or_default();
+    sides(ctx, ascent, descent)
+}
+
+/// `png(width, height, pixels)`: the address of a picture, with the picture in it. `pixels`: red, green, blue and alpha.
+unsafe extern "C" fn png(
+    ctx: Context,
+    _: Object,
+    _: Object,
+    count: usize,
+    first: *const Value,
+    _: *mut Value,
+) -> Value {
+    let &[width, height, pixels] = arguments(count, first) else { return JSValueMakeUndefined(ctx) };
+    let side = |v| JSValueToNumber(ctx, v, null_mut()) as u32;
+    let (width, height) = (side(width), side(height));
+    let mut error = null();
+    let array = JSValueToObject(ctx, pixels, &raw mut error);
+    if array.is_null() || JSValueGetTypedArrayType(ctx, pixels, null_mut()) != CLAMPED {
+        return JSValueMakeUndefined(ctx);
+    }
+    let length = JSObjectGetTypedArrayByteLength(ctx, array, null_mut());
+    let start = JSObjectGetTypedArrayBytesPtr(ctx, array, null_mut());
+    if start.is_null() || length != 4 * width as usize * height as usize {
+        return JSValueMakeUndefined(ctx);
+    }
+    let bytes = std::slice::from_raw_parts(start.cast::<u8>(), length).to_vec();
+    let address = std::panic::catch_unwind(|| crate::render::png(width, height, &bytes)).ok().flatten();
+    make(ctx, &address.unwrap_or_default())
+}
+
+/// `load(name)`: what is built into the program. A script is run, and this is its value; C4 is a text.
+unsafe extern "C" fn load(
+    ctx: Context,
+    _: Object,
+    _: Object,
+    count: usize,
+    first: *const Value,
+    error: *mut Value,
+) -> Value {
+    let &[name] = arguments(count, first) else { return JSValueMakeUndefined(ctx) };
+    let name = text(ctx, name);
+    match unpack(&name) {
+        Some(text) if name == "c4" => make(ctx, &text),
+        Some(script) => {
+            let value = run(ctx, &script, error);
+            if value.is_null() {
+                JSValueMakeUndefined(ctx)
+            } else {
+                value
+            }
+        }
+        None => JSValueMakeUndefined(ctx),
+    }
 }

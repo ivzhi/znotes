@@ -1,6 +1,6 @@
 #!/bin/sh
 # On the signed build/znotes.app with a clean profile: the built-in Markdown plugin is there and on, its web view works
-# under the hardened runtime, a diagram is drawn, and images are shown: a local one, and after "Load" one from a web server without encryption,
+# under the hardened runtime, diagrams of both languages are drawn, and images are shown: a local one, and after "Load" one from a web server without encryption,
 # which gets no request before that. The same in WYSIWYG, where the plugin itself loads images; the permission is for both
 # modes and ends with the tab and with znotes.
 # Usage: scripts/check-bundle-markdown.sh   (after `make app`)
@@ -53,7 +53,7 @@ server=$!
 i=0
 while [ ! -f "$TMP/port" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 [ -f "$TMP/port" ] || { cat "$TMP/server.log" >&2; fail "no local web server"; }
-printf '# Signed\n\n**it works**\n\n![local](Мои%%20заметки/a%%20b.png)\n\n![web](http://127.0.0.1:%s/b.png)\n\n```mermaid\ngraph TD; A-->B\n```\n' "$(cat "$TMP/port")" > "$TMP/a.md"
+printf '# Signed\n\n**it works**\n\n![local](Мои%%20заметки/a%%20b.png)\n\n![web](http://127.0.0.1:%s/b.png)\n\n```mermaid\ngraph TD; A-->B\n```\n\n```plantuml\n!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml\nPerson(u, "User")\n```\n' "$(cat "$TMP/port")" > "$TMP/a.md"
 printf 'top\n\n![local](Мои%%20заметки/a%%20b.png)\n\n![web](http://127.0.0.1:%s/c.png)\n' "$(cat "$TMP/port")" > "$TMP/w.md"
 P=dev.znotes.markdown
 state() { printf '{"op": "pluginUntil", "name": "%s/test-state", "path": "%s/s.json", "pattern": "%s", "timeout": 20}' "$P" "$TMP" "$1"; }
@@ -78,7 +78,7 @@ cat > "$TMP/script.json" <<JSON
  {"op": "pluginUntil", "name": "$P/test-eval", "path": "$TMP/image.json", "pattern": "64",
   "text": "document.querySelector('.pic img[alt=local]').naturalWidth"},
  {"op": "pluginUntil", "name": "$P/test-eval", "path": "$TMP/diagram.json", "pattern": "true", "timeout": 20,
-  "text": "document.querySelector('.diagram img').naturalWidth > 50"},
+  "text": "[...document.querySelectorAll('.diagram img')].filter(i => i.naturalWidth > 50).length === 2"},
  {"op": "wait", "ms": 500},
  {"op": "pluginCommand", "name": "$P/load-images"},
  {"op": "pluginUntil", "name": "$P/test-eval", "path": "$TMP/web.json", "pattern": "32",
@@ -118,4 +118,4 @@ cat > "$TMP/again.json" <<JSON
 JSON
 run "$TMP/again.json"
 [ "$(requests c.png)" = "$count" ] || fail "a request without the permission: $(cat "$TMP/requests")"
-echo "check-bundle-markdown: signed app shows Markdown, a diagram, a local image and one from the web in both modes OK"
+echo "check-bundle-markdown: signed app shows Markdown, diagrams, a local image and one from the web in both modes OK"

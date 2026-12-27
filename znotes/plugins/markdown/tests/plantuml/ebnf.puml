@@ -1,0 +1,4 @@
+@startebnf
+number = ["-"], digit, {digit};
+digit = "0" | "1" | "2";
+@endebnf

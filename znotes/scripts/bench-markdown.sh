@@ -194,13 +194,17 @@ def tables(name, text, cell, runs):
     report(f"{name}: typing p95 above the table", around)
 
 
-def diagrams(runs):
+def diagrams(runs, c4=False):
     """Goals: typing p95 of 16 ms, the first diagram in 2 s after the opening, the next in 500 ms."""
     def block(n):
+        if c4:
+            return (f"```plantuml\n!include <C4/C4_Container>\nPerson(u, \"User {n}\")\nSystem_Boundary(s, \"Start\") {{\n"
+                    f"  Container(w, \"Web\", \"Rust\")\n  ContainerDb(d, \"Data\", \"SQL\")\n}}\nRel(u, w, \"Uses\")\nRel(w, d, \"Reads\")\n```\n")
         return (f"```mermaid\nsequenceDiagram\n    A{n}->>B: Hello\n    B->>C: Hello\n    C-->>A{n}: Bye\n```\n" if n % 2 else
                 f"```mermaid\nflowchart TD\n    A{n}[Start] --> B{{Ready?}}\n    B -->|yes| C\n    B -->|no| D --> A{n}\n```\n")
 
-    text = "".join(f"## Part {n}\n\n{block(n)}\nSome words after it.\n\n" for n in range(20))
+    count, name = (3, "3 C4") if c4 else (20, "20 diagrams")
+    text = "".join(f"## Part {n}\n\n{block(n)}\nSome words after it.\n\n" for n in range(count))
     first, following, p95, longest = [], [], [], []
     for _ in range(runs):
         r = Run(text)
@@ -214,15 +218,16 @@ def diagrams(runs):
         b = r.read("bench.json")
         p95.append(b["latencyP95Ms"])
         longest.append(b["latencyMaxMs"])
-    report("20 diagrams: split to the first one (within 50 ms)", first)
-    report("20 diagrams: last key to the new picture", following)
-    report("20 diagrams: typing p95 in a diagram", p95)
-    report("20 diagrams: typing max in a diagram", longest)
+    report(f"{name}: split to the first one (within 50 ms)", first)
+    report(f"{name}: last key to the new picture", following)
+    report(f"{name}: typing p95 in a diagram", p95)
+    report(f"{name}: typing max in a diagram", longest)
 
 
 part = os.environ.get("PART", "all")
 if part in ("all", "diagrams"):
     diagrams(min(RUNS, 3))
+    diagrams(min(RUNS, 3), c4=True)
 if part in ("all", "tables"):
     lines = document(lines=5000 - 20 * 12).replace("| Name | Value |\n|------|------:|\n", "").split("\n## ")
     step = len(lines) // 20

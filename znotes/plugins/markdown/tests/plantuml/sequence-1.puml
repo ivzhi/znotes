@@ -1,0 +1,16 @@
+@startuml
+title Вход в систему
+actor Пользователь as U
+participant "Веб-сервер" as W
+database База as D
+U -> W : логин и пароль
+activate W
+W -> D ++ : найти пользователя
+D --> W -- : запись
+alt пароль верный
+  W --> U : страница
+else неверный
+  W --> U : отказ
+end
+deactivate W
+@enduml

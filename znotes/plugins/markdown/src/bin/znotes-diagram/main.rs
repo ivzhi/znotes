@@ -15,6 +15,9 @@ mod jail;
 mod raster;
 mod render;
 #[cfg(test)]
+#[path = "../../svg_clean.rs"]
+mod svg_clean;
+#[cfg(test)]
 mod tests;
 
 use diagram_wire::*;
@@ -37,10 +40,21 @@ fn main() -> ExitCode {
         eprintln!("{PROGRAM}: something is open besides the standard input and output");
         return ExitCode::from(2);
     }
+    let argument = std::env::args_os().nth(1);
+    let Some(language) = Language::ALL.into_iter().find(|l| argument.as_ref().is_some_and(|a| a == l.name())) else {
+        eprintln!("{PROGRAM}: the argument is the language: mermaid or plantuml");
+        return ExitCode::from(2);
+    };
     if !jail::watch(MEMORY, Duration::from_millis(50), 3) {
         return ExitCode::from(2);
     }
-    let engine = match engine::Engine::load().and_then(|e| jail::enter(PROFILE).map(|()| e)) {
+    // CoreText needs a while for the first text of a process, and the engine for its loading: both at once.
+    let warm = std::thread::spawn(|| objc2::rc::autoreleasepool(|_| fonts::warm_up()));
+    let engine = engine::Engine::load(language).and_then(|engine| {
+        let _ = warm.join();
+        jail::enter(PROFILE).map(|()| engine)
+    });
+    let engine = match engine {
         Ok(engine) => engine,
         Err(e) => {
             eprintln!("{PROGRAM}: {e}");
@@ -59,7 +73,7 @@ fn main() -> ExitCode {
             }
         };
         let sent = objc2::rc::autoreleasepool(|_| match request {
-            Request::Draw { language: Language::Mermaid, dark, font, text } => {
+            Request::Draw { dark, font, text } => {
                 send(&mut to, &engine.draw(&text, dark, &font).map_or_else(|f| f.bytes(), |d| d.bytes()))
             }
             Request::Raster(part) => match render.raster(&part) {

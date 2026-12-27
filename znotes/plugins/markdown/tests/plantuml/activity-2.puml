@@ -1,0 +1,20 @@
+@startuml
+|Client|
+start
+:Send;
+|#AntiqueWhite|Server|
+fork
+  :Save;
+fork again
+  :Log;
+end fork
+switch (kind)
+case (a)
+  :A;
+case (b)
+  :B;
+endswitch
+|Client|
+:Show;
+end
+@enduml

@@ -1,0 +1,35 @@
+# The files of this folder drawn by the untouched engine in a WKWebView: size, elements, texts.
+# For a new version of the engine it is made anew: tests/diagram_program.rs compares with it.
+activity-1	237x468	circle:5 g:1 line:17 polygon:15 rect:5 svg:1 text:11	Прочитать заявку	Всё заполнено?	да	нет	Проверить	Вернуть автору	Обработать строку	нет	есть ещё?	да	Записать
+activity-2	237x472	circle:2 g:1 line:26 polygon:15 rect:10 svg:1 text:11	Send	Show	Save	Log	kind	A	B	a	b	Client	Server
+activity-3	223x261	circle:1 g:1 line:12 path:2 polygon:7 rect:3 svg:1 text:8	read	a note with	a list	check	yes	data?	no	Last
+c4-component	278x376	g:7 path:4 polygon:2 rect:3 svg:1 text:25	API	[container]	«component»	Sign	 	in	[Controller]	 	Lets	 	people	 	in	«component»	Mail	[Service]	 	Sends	 	letters	«component»	Log	[SQLite]	Uses	Writes
+c4-container	250x620	g:10 image:2 line:7 path:7 polygon:3 rect:7 svg:1 text:38	Shop	[system]	Web	[Rust]	 	Pages	Database	[PostgreSQL]	 	Orders	Queue	[NATS]	 	Events	User	Uses	[HTTPS]	Reads	 	and	 	writes	[SQL]	Puts	Legend 	 	 ▯	 	  person 	 	 ▯	 	 container 	 	 ▯	 	 system boundary 	 
+c4-context	463x440	g:9 image:1 line:8 path:3 polygon:3 rect:7 svg:1 text:30	Банк	Клиент	 	Держатель	 	счёта	Интернет-банк	 	Показывает	 	счета	Почта	 	Отправляет	 	письма	Смотрит	 	счета	Отправляет	 	письма	[SMTP]	Письма	Legend	 	 person 	 system	 external person 	 external system 
+c4-deployment	179x516	g:7 path:1 polygon:1 rect:5 svg:1 text:24	«node»	Data	 	center	[Linux]	«node»	Host	[Docker]	«node»	Phone	[iOS]	«fallback»	«container»	App	[Go]	 	Works	«container»	Mobile	 	app	[Swift]	Calls	[HTTPS]
+c4-dynamic	142x233	g:5 path:4 polygon:2 rect:1 svg:1 text:12	«container»	Database	[SQL]	«container»	Web	[JavaScript]	1:	 	Asks	2:	 	Answers
+c4-sequence	163x170	g:9 image:1 line:3 polygon:1 rect:4 svg:1 text:7	«person»	User	«container»	Web	[Rust]	Opens	[HTTPS]
+class-1	229x379	circle:6 g:13 line:8 path:3 polygon:5 rect:6 svg:1 text:16	A	Shape	name: String	id: int	area(): double	C	Circle	radius: double	area(): double	I	Drawable	C	Point	has	1	many
+class-2	278x213	circle:3 g:8 line:7 path:5 polygon:2 rect:3 svg:1 text:13	Заказы	C	Заказ	номер: int	сумма()	E	Статус	Новый	Оплачен	C	Строка	главное здесь	1..*
+class-3	287x262	circle:6 g:11 path:5 polygon:3 rect:7 svg:1 text:15	C	«generic»	List	T	C	Node	T	@	Entity	X	Broken	C	Link	next	throws
+component	345x389	circle:1 g:12 line:7 path:8 polygon:4 rect:5 svg:1 text:9	Front	Server	Web	SQL	Files	report.pdf	Internet	HTTP	port 5432
+deployment	216x453	g:11 line:3 path:5 polygon:4 rect:8 svg:1 text:9	«Linux»	Host 1	Network	App	Disk	Agent	Stack	Hex	TCP
+ebnf	313x242	circle:4 g:1 line:20 path:19 rect:6 svg:1 text:8	number	-	digit	digit	digit	0	1	2
+er	195x237	circle:6 g:7 line:10 path:1 rect:2 svg:1 text:8	E	User	id : number «generated»	name : text	E	Order	id : number	user_id : number «FK»
+gantt	415x129	g:1 line:25 path:1 polygon:2 rect:4 svg:1 text:77	Start	End	Duration	Jan 5	Jan 9	5 days	Jan 10	Jan 19	10 days	Jan 19	Jan 19	1 day	January 2026	Mo	Tu	We	Th	Fr	Sa	Su	Mo	Tu	We	Th	Fr	Sa	Su	Mo	5	6	7	8	9	10	11	12	13	14	15	16	17	18	19	Plan	Build	Done	Mo	Tu	We	Th	Fr	Sa	Su	Mo	Tu	We	Th	Fr	Sa	Su	Mo	5	6	7	8	9	10	11	12	13	14	15	16	17	18	19	January 2026
+json	224x100	circle:2 g:1 line:11 path:4 rect:6 svg:1 text:14	name	Анна	tags	   	address	   	ok	☑ true	a	b	city	Tver	zip	␀
+mindmap	406x113	g:1 path:5 rect:5 svg:1 text:5	Root	One	 Icon	Two	Left :smile:
+nwdiag	167x256	g:1 path:3 rect:4 svg:1 text:7	dmz	210.x.x.x/24	internal	210.x.x.1	172.x.x.1	web01	db01
+object	122x201	g:4 line:5 path:1 polygon:1 rect:2 svg:1 text:8	user	name = "Anna"	id = 7	Countries	RU	Россия	FR	Франция
+regex	288x123	g:1 line:21 path:21 rect:4 svg:1 text:5	a-z	foo	bar	\d	{2,3}
+salt	139x82	circle:2 g:1 line:19 polygon:1 rect:3 svg:1 text:8	Login	name	Password	****	Cancel	OK	Kind	One
+sequence-1	354x426	circle:2 g:26 line:9 path:7 polygon:5 rect:9 svg:1 text:15	Вход в систему	Пользователь	Веб-сервер	База	Пользователь	Веб-сервер	База	логин и пароль	найти пользователя	запись	alt	[пароль верный]	страница	[неверный]	отказ
+sequence-2	432x504	circle:5 g:35 line:27 path:9 polygon:7 rect:16 svg:1 text:27	Browser	API	Tasks	Workers	Browser	API	Tasks	Workers	1	POST /tasks	2	put	kept for a day	3	take	loop	[until done]	4	work	 later 	5	result	Second part 	6	GET /tasks/1	7	done
+sequence-3	302x366	g:17 line:7 path:2 polygon:3 rect:13 svg:1 text:19	Inside	A	B	«external»	C	A	B	«external»	C	bold	 and 	blue	state	Transaction 	[every time]	first	second	ref	another diagram
+state	258x610	circle:5 g:19 line:6 path:9 polygon:9 rect:5 svg:1 text:10	Working	Reading	Writing	read	Waiting	Idle	waits for work	start	[again]	[done]
+style	89x195	circle:3 g:4 image:1 line:4 path:8 polygon:1 rect:2 svg:1 text:5	C	 One	C	 Two	 
+theme	317x203	g:11 line:3 path:2 polygon:1 rect:6 svg:1 text:6	Alice	Bob	Alice	Bob	hello	themed
+timing	290x174	g:1 line:24 path:1 polygon:2 svg:1 text:10	Browser	Idle	Processing	Waiting	User	Idle	Waiting	0	100	300
+usecase	215x201	circle:2 ellipse:2 g:9 path:5 polygon:3 rect:1 svg:1 text:6	Магазин	Купить	Вернуть	Гость	Admin	«extend»
+wbs	232x178	g:1 line:7 rect:5 svg:1 text:5	Left	Plan	Dates	Work	Project
+yaml	145x52	circle:1 g:1 line:4 path:2 rect:4 svg:1 text:6	name	Anna	tags	   	a	b
