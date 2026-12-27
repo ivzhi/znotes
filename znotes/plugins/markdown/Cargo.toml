@@ -10,6 +10,11 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+# Decodes the images of the formatted text (src/decode.rs). build.sh puts it next to the library.
+[[bin]]
+name = "znotes-markdown-image"
+path = "src/bin/znotes-markdown-image.rs"
+
 [workspace]
 
 [dependencies]

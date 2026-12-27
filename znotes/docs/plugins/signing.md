@@ -22,6 +22,8 @@ codesign --force --sign - libhello.dylib
 codesign --force --options runtime --timestamp --sign "Developer ID Application: Имя (TEAMID)" libhello.dylib
 ```
 
+Если плагин запускает свою программу, она лежит рядом с библиотекой и подписывается так же, до подписи приложения. Во встроенном Markdown это `znotes-markdown-image`: `plugins/markdown/build.sh` подписывает оба файла с hardened runtime, `scripts/check-bundle-markdown.sh` проверяет подпись и показывает картинку в собранном приложении.
+
 ## Карантин
 
 Папка, скачанная браузером или полученная по AirDrop, несёт атрибут `com.apple.quarantine`. znotes показывает при установке дополнительное предупреждение: плагин из интернета будет выполняться с правами пользователя. После подтверждения атрибут снимается с **установленной копии** в `Application Support`, а исходная папка не меняется.

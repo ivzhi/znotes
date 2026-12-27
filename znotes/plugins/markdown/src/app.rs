@@ -1,6 +1,6 @@
 //! The plugin: tabs, their modes, events of the host.
 
-use crate::image_load::{Decoder, Downloads};
+use crate::image_load::{self, Decoder, Downloads};
 use crate::images::{Image, Reader};
 use crate::modes::{self, Mode, Opening};
 use crate::read;
@@ -96,6 +96,8 @@ pub struct App {
     pub files: Reader,
     pub downloads: Downloads,
     pub decoder: Decoder,
+    /// The journal has been told that images cannot be decoded.
+    pub told: bool,
     /// A file that is being opened by a link, and the heading to show in it.
     pub goal: Option<(PathBuf, String)>,
     /// The window of a link or an image.
@@ -143,7 +145,11 @@ impl App {
                 later(host, move |a| a.image_came(key, task, image.map(|i| i.1)))
             })),
             downloads: Downloads::new(Arc::new(move |id, data| later(host, move |a| a.downloaded(id, data)))),
-            decoder: Decoder::new(Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p)))),
+            decoder: Decoder::new(
+                image_load::program(),
+                Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p))),
+            ),
+            told: false,
             goal: None,
             form: None,
             saving: None,
@@ -168,6 +174,7 @@ impl App {
                 self.forget_images(doc.handle());
                 self.forget_form(doc.handle());
                 self.tabs.remove(&doc.handle());
+                self.next_images();
             }
             Event::ActiveDocChanged(doc) => {
                 if let Some(doc) = doc {
@@ -1001,10 +1008,7 @@ impl App {
                     return;
                 }
                 let on_screen = tab.on_screen;
-                let Some(w) = tab.waiting.as_mut().filter(|w| w.id == tag) else {
-                    // Then it can only be an image that takes too long.
-                    return self.image_decoded(tag, None);
-                };
+                let Some(w) = tab.waiting.as_mut().filter(|w| w.id == tag) else { return };
                 if w.watch(on_screen) {
                     self.lost_page(key, Fail::Hung);
                 } else {
