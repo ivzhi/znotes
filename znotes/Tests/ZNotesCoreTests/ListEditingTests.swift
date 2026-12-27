@@ -553,6 +553,19 @@ final class ListTypingTests: XCTestCase {
         XCTAssertEqual(type(.tab, "52. z\n53. |a\n       1. b", .spaces(4)), "52. z\n    1. |a\n       1. b")
     }
 
+    /// "n" goes under "p" without moving, and its number gets two digits longer: "x" under it moves by the one column that
+    /// is missing. The random test took that for a change of level (seed 926702202420).
+    func testALineStaysUnderAnItemThatGoesDeeperAndGetsAWiderNumber() {
+        let before = "- p\n  98. a\n1. b\n  2. c\n   3. n\n       1. x"
+        let after = "- p\n  98. a\n  99. c\n   100. n\n        1. x"
+        XCTAssertEqual(perform(.delete, "- p\n  98. a\n|1. b\n  2. c\n   3. n\n       1. x"),
+                       "- p\n  98. a\n|  99. c\n   100. n\n        1. x")
+        XCTAssertNil(changedLevel(before as NSString, after as NSString, line: 2, "delete"))
+        // Further to the right than the wider number asks for.
+        let tooFar = after.replacingOccurrences(of: "        1. x", with: "          1. x")
+        XCTAssertEqual(changedLevel(before as NSString, tooFar as NSString, line: 2, "delete"), "line 6 changed its level")
+    }
+
     // MARK: Long lists: AC-24, AC-25
 
     private func long(_ count: Int) -> NSMutableString {
@@ -817,6 +830,13 @@ final class ListTypingTests: XCTestCase {
             guard let after = new[place(n)] else { return "line \(n + 1) is not an item" }
             // What was under the item of the command stays where it is when that item leaves; other tests are for it.
             if before.above.contains(line) { continue }
+            // Under the same item as before, and further from its marker by no more than that marker got wider: the
+            // line had to move to stay under it, also when the item itself got deeper without a move.
+            let isKeptUnderWiderMarker = before.above.first.map { m in
+                guard let was = old[m], after.above.first == place(m), let now = new[place(m)] else { return false }
+                let moved = (after.column - now.column) - (before.column - was.column)
+                return moved >= 0 && moved <= max(0, now.markerWidth - was.markerWidth)
+            } ?? false
             // An item that goes above a nested one takes it in, from whatever level it was at.
             let least = name == "move up" && n == line - 1 ? min(1, before.depth) : before.depth
             // A line that did not move may get deeper: a shorter number or an item that is not next to it any more lets
@@ -826,7 +846,7 @@ final class ListTypingTests: XCTestCase {
             let isMovedTogether = item.flatMap { m in
                 old[m].map { before.column - $0.column == after.column - new[after.above[0]]!.column }
             } ?? false
-            if after.depth < least || (isDeeper && !isMovedTogether) {
+            if after.depth < least || (isDeeper && !isMovedTogether && !isKeptUnderWiderMarker) {
                 return "line \(n + 1) changed its level"
             }
         }
@@ -838,6 +858,8 @@ final class ListTypingTests: XCTestCase {
         var above: [Int]
         var depth: Int { above.count }
         var column: Int
+        /// From the marker to where Markdown sees the text.
+        var markerWidth: Int
         var number: Int?
         /// The first numbered item of its list.
         var isFirst: Bool
@@ -859,7 +881,7 @@ final class ListTypingTests: XCTestCase {
                 above.append(last[o]!)
                 outer = nesting.parents[o]
             }
-            return Level(above: above, column: l.indentColumns, number: l.number,
+            return Level(above: above, column: l.indentColumns, markerWidth: l.textColumn - l.indentColumns, number: l.number,
                          isFirst: l.number != nil && numbered.insert(list).inserted)
         }
     }
