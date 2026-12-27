@@ -872,7 +872,7 @@ final class ListTypingTests: XCTestCase {
         let first = environment["ZNOTES_LIST_SEED"].flatMap(UInt64.init) ?? UInt64.random(in: 0..<1 << 40)
         for seed in first..<first + (environment["ZNOTES_LIST_RUNS"].flatMap(UInt64.init) ?? 400) {
             if let failure = randomRun(seed: seed, breaks: breaks[Int(seed % 4)], style: styles[Int(seed / 4 % 4)]) {
-                print("FAIL seed \(seed): \(failure)\nENDFAIL")
+                return XCTFail("seed \(seed): \(failure)")
             }
         }
     }
@@ -1072,8 +1072,8 @@ final class ListTypingTests: XCTestCase {
                 if (line - 1..<block.upperBound).contains(where: { new[$0].map { $0.column == after.column && $0.above == after.above } == true }) {
                     continue
                 }
-                // A moved line without a marker ends the lists, and no item is left above this one to hold it.
-                if after.above.isEmpty, block.contains(where: { old[$0] == nil }) { continue }
+                // The last moved line has no marker and ends the lists: no item is left above this one to hold it.
+                if after.above.isEmpty, old[block.upperBound] == nil { continue }
             }
             // An item that goes above a nested one takes it in, from whatever level it was at.
             let isPassedBy = name == "move up" && n == line - 1 || isDown && block.contains(n)
