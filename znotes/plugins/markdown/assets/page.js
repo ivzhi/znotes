@@ -321,6 +321,7 @@
      */
     patch(splices) {
       look();
+      patches++;
       const at_top = pin();
       for (const [at, remove, added] of splices) {
         const gone = sections.slice(at, at + remove);
@@ -395,8 +396,13 @@
   const words = (p) => (typeof p === 'string' ? p : p.join(' '));
   let coloring = 0;
 
-  /** `scroll user|self top|end|<section> <line>`. The source follows only what the user did. */
-  const report = (who) => post(`scroll ${who} ${words(kept)}`);
+  /** How many times the page was patched. */
+  let patches = 0;
+  /**
+   * `scroll user|self <patches> top|end|<section> <line>`. The source follows only what the user did. The message may come
+   * before the answer of the last patch, and the number tells which sections it means.
+   */
+  const report = (who) => post(`scroll ${who} ${patches} ${words(kept)}`);
 
   /** Has the user scrolled? The event, one in a frame, may still be on its way when a call comes. */
   function look() {
