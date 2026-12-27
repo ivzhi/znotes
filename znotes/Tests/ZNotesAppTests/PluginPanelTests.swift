@@ -677,7 +677,10 @@ final class PluginPanelTests: XCTestCase {
             }
             // Whoever tracks the mouse takes these from the queue.
             for e in [try event(.leftMouseDragged, end), try event(.leftMouseUp, end)] { NSApp.postEvent(e, atStart: false) }
-            window.sendEvent(try event(.leftMouseDown, x))
+            // The press goes to the view under it, not through the window: within a few points of its edge the window may take
+            // it to resize, and then the app never sees it.
+            let down = try event(.leftMouseDown, x)
+            try XCTUnwrap(window.contentView?.hitTest(down.locationInWindow)).mouseDown(with: down)
             while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil {}
             layout()
         }
