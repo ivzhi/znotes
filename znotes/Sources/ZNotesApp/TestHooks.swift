@@ -9,7 +9,7 @@ import ZNotesPlugins
 ///   `regex-action` (name: selector) acts as its menu command, `regex-dump` writes its state).
 /// Console steps: `console-toggle`, `console-new`, `console-select` (index), `console-send` (text; `\n` and `\e` expand),
 ///   `console-wait-for` (text, timeout), `console-wait-cwd` (path, timeout), `panel-size` (size), `dump` (path),
-///   `console-wait-busy` (a foreground process runs), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
+///   `console-wait-busy` (a foreground process runs), `console-wait-shell` (the active tab has started its shell: a restored console does it after the launch, and text sent before is lost), `terminal-shell` (path; as the Shell menu), `measure-main-latency-start` / `-stop`. A wait that times out writes the dump next to the script and exits with code 3.
 /// Plugins: `attachPlugin` (name), `toolbarClick` (name: item id; index: of an option of a list), `toolbarMore` (the same in the menu of `»`), `reload` (text), `theme` (index), `pluginCommand` (name, text), `pluginUntil` (name, text, path, pattern, timeout: asks a plugin's test command until
 ///   the answer fits), `pluginState` (path).
 /// Folder tree: `tree-toggle`, `tree-wait` (path: a row; name: its state `open`, `unsaved` or `closed`; text `gone`: no such row), `tree-expand` and `tree-collapse` (path),
@@ -712,6 +712,11 @@ enum TestHooks {
             // Same code path as View › Terminal › Shell: merge-writes terminal.shell into settings.json.
             app.writeTerminalSetting(["shell": step.path])
             next(0.1)
+        case "console-wait-shell":
+            waitUntil(timeout: step.timeout ?? 20, app: app, what: "the shell of the console") {
+                guard let p = wc.console else { return false }
+                return p.tabInfos.indices.contains(p.activeIndex) && p.tabInfos[p.activeIndex].shellStartedAt != nil
+            } done: { next(0) }
         case "console-wait-busy":
             waitUntil(timeout: step.timeout ?? 10, app: app, what: "a foreground process in the console") {
                 guard let p = wc.console else { return false }

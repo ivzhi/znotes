@@ -155,7 +155,7 @@ final class LanguageE2ETests: LanguageE2ECase {
         }
         let app = try launch(system: "en", [["op": "type", "text": "не сохранено"], ["op": "new"], ["op": "type", "text": "second"]] + console("1.json")
                                 + [["op": "language", "name": "ru"]],
-                             restart: [["op": "console-send", "text": lang], ["op": "console-wait-for", "text": "UTF-8="],
+                             restart: [["op": "console-wait-shell"], ["op": "console-send", "text": lang], ["op": "console-wait-for", "text": "UTF-8="],
                                        ["op": "dump", "path": path("2.json")], ["op": "quit"], ["op": "wait", "ms": 60000] /* cut short by the quit */],
                              env: ["ZNOTES_TEST_ALERT_ANSWER": "first"])
         let first = try dump("1.json")

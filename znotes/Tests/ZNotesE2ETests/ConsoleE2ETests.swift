@@ -282,7 +282,7 @@ final class ConsoleE2ETests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(c["panelHeight"] as? Double), 300, accuracy: 1, "the real frame, not only the stored state")
 
         let d2 = path("restored2.json")
-        app = try launch(script: [["op": "console-send", "text": "\(ok(1))\n"], ["op": "console-wait-for", "text": marker(1)], ["op": "dump", "path": d2], ["op": "quit"]])
+        app = try launch(script: [["op": "console-wait-shell"], ["op": "dump", "path": d2], ["op": "quit"]])
         XCTAssertTrue(waitExit(app))
         let dump = try readDump(d2)
         let started = try XCTUnwrap(tabsOf(consoleOf(dump)).first?["shellStartedAt"] as? Double, "the restored console starts its shell")
