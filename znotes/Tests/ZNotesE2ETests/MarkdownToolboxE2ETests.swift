@@ -118,6 +118,33 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("k.form")["open"] as? Bool, true)
     }
 
+    // A markup with too much work: in every mode a command says so and changes nothing, and no window opens.
+    func testMarkupThatIsTooHard() throws {
+        let long = String(repeating: "a", count: 50_000) + " " + String(repeating: "*a* ", count: 25_000)
+        let message = "Слишком сложная разметка: команда не выполнена"
+        let undo: [String: Any] = ["op": "action", "name": "undo:"]
+        var steps: [[String: Any]] = [open(try file("a.md", long + "\n\nend\n")), command("mode-wysiwyg"), state(ready), select(0),
+                                      state(ready), click("bold"), ui("wysiwyg-bold"), click("link"), pause(300), ui("wysiwyg-link"),
+                                      form("wysiwyg"), undo, ui("wysiwyg-undo")]
+        steps += [command("mode-source"), select(0), command("bold"), ui("source-bold"), command("link"), pause(300), ui("source-link"),
+                  form("source"), undo, ui("source-undo")]
+        steps += [command("mode-split"), state("\"fresh\":true", timeout: 30), select(0), command("bold"),
+                  until("document.querySelector('#note')?.textContent", message), ui("split-bold"), command("link"), pause(300),
+                  form("split"), undo, ui("split-undo")]
+        // Next to it everything works.
+        steps += [command("mode-wysiwyg"), state(ready), select(long.count + 2, 3), state(ready), click("bold"), state(ready), ui("end")]
+        try launch(steps)
+        for name in ["wysiwyg-bold", "wysiwyg-link", "wysiwyg-undo", "source-bold", "source-link", "source-undo", "split-bold", "split-undo"] {
+            XCTAssertTrue(try text(name) == long + "\n\nend\n", name)
+            XCTAssertEqual(try json(name + ".ui")["selection"] as? [Int], [0, 0], name)
+        }
+        for name in ["wysiwyg-bold", "wysiwyg-link", "source-bold", "source-link"] {
+            XCTAssertEqual(try item("note", name)["title"] as? String, message, name)
+        }
+        for name in ["wysiwyg", "source", "split"] { XCTAssertEqual(try json(name + ".form")["open"] as? Bool, false, name) }
+        XCTAssertTrue(try text("end") == long + "\n\n**end**\n")
+    }
+
     // FR-W14: a new link, its change, "Remove link", "Cancel". The address must not be empty.
     func testLinkWindow() throws {
         var steps: [[String: Any]] = [open(try file("a.md", "one two")), command("mode-wysiwyg"), state(ready), select(0, 3),

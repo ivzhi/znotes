@@ -365,6 +365,23 @@ mod tests {
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Buttons { key: 1, buttons }) if bold(buttons)));
     }
 
+    /// The buttons of a tab with a hard markup do not keep the preview of another one waiting.
+    #[test]
+    fn buttons_do_not_hold_the_thread() {
+        let (mut w, rx) = worker();
+        let text = "a".repeat(50_000) + " " + &"*a* ".repeat(25_000);
+        let start = Instant::now();
+        w.buttons(1, Arc::new(text), vec![Range16::new(0, 0)]);
+        while !w.shared.lock().buttons.is_empty() {
+            assert!(start.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        w.parse(2, 1, "a".into());
+        let first = rx.recv_timeout(LONG);
+        assert!(matches!(first, Ok(Out::Buttons { key: 1, buttons: Some(Buttons::UNKNOWN) })), "{first:?}");
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { key: 2, job: 1, page: Some(_) })));
+    }
+
     #[test]
     fn the_thread_ends_and_starts_again() {
         let running = |w: &Worker| w.shared.lock().running;

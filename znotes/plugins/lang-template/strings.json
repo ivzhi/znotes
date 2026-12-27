@@ -4250,6 +4250,12 @@
         "en": "The document is not saved yet",
         "text": ""
       },
+      "The markup is too complex: nothing was changed": {
+        "ru": "Слишком сложная разметка: команда не выполнена",
+        "en": "The markup is too complex: nothing was changed",
+        "note": "a short message: the command did nothing",
+        "text": ""
+      },
       "The preview is not responding.": {
         "ru": "Рендер не отвечает.",
         "en": "The preview is not responding.",

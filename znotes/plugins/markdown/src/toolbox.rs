@@ -2,7 +2,7 @@
 //! What they do is in `edits`; the windows of links and images are in `forms`.
 
 use crate::app::App;
-use crate::edits::{Button, Change, List, Page, Style};
+use crate::edits::{Button, Change, List, Page, Style, TooHard};
 use crate::modes::Mode;
 use crate::strings::{self, Text};
 use crate::table::{self, Action};
@@ -130,21 +130,23 @@ pub struct Buttons {
 }
 
 impl Buttons {
-    /// Before the first answer: nothing is known, and a press looks at the text itself.
+    /// Before the first answer, and for a markup that is too hard: nothing is known, and a press looks at the text
+    /// itself.
     pub const UNKNOWN: Buttons = Buttons { pressed: 0, enabled: u16::MAX, level: None, headings: true, table: false };
 
     pub fn of(text: &str, selection: &[Range16]) -> Buttons {
         let page = Page::new(text, selection);
-        let bits = |has: &dyn Fn(Button) -> bool| {
-            ITEMS.iter().enumerate().filter(|(_, i)| has(i.button)).fold(0, |bits, (n, _)| bits | 1 << n)
-        };
-        Buttons {
-            pressed: bits(&|b| page.pressed(b)),
-            enabled: bits(&|b| page.enabled(b)),
-            level: (0..LEVELS as u8).find(|l| page.pressed(Button::Heading(*l))),
-            headings: page.enabled(Button::Heading(0)),
-            table: page.in_grid() && table::at(text, selection).is_some(),
+        let (mut pressed, mut enabled) = (0, 0);
+        for (n, i) in ITEMS.iter().enumerate() {
+            let state = page.state(i.button);
+            pressed |= u16::from(state.0) << n;
+            enabled |= u16::from(state.1) << n;
         }
+        let level = (0..LEVELS as u8).find(|l| page.pressed(Button::Heading(*l)));
+        let headings = page.enabled(Button::Heading(0));
+        let Ok(table) = page.done(page.in_grid()) else { return Buttons::UNKNOWN };
+        let table = table && table::at(text, selection).is_some();
+        Buttons { pressed, enabled, level, headings, table }
     }
 
     /// The titles have to outlive the items.
@@ -275,10 +277,18 @@ impl App {
                 doc.run_host_command(rev, command, None)
             }
             _ => match page.press(button) {
-                Some(change) => apply(doc, rev, change, &undo_name(self.host, button)),
-                None => Ok(()),
+                Ok(Some(change)) => apply(doc, rev, change, &undo_name(self.host, button)),
+                Ok(None) => Ok(()),
+                Err(TooHard) => {
+                    self.tell_too_hard(key);
+                    Ok(())
+                }
             },
         }
+    }
+
+    pub fn tell_too_hard(&mut self, key: u64) {
+        self.tell(key, strings::TOO_HARD.get(self.host).into_owned());
     }
 
     /// An action with the table of the cursor, by its number in `TABLE_ACTIONS`. Works in any mode.

@@ -3080,6 +3080,10 @@
         "ru": "Документ ещё не сохранён",
         "text": "O documento ainda não foi salvo"
       },
+      "The markup is too complex: nothing was changed": {
+        "ru": "Слишком сложная разметка: команда не выполнена",
+        "text": "A marcação é complexa demais: nada foi alterado"
+      },
       "The preview is not responding.": {
         "ru": "Рендер не отвечает.",
         "text": "A prévia não está respondendo."

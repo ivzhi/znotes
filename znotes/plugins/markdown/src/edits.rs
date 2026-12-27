@@ -5,8 +5,10 @@
 use crate::parse::{options, SourceMap};
 use comrak::nodes::{NodeHeading, NodeValue};
 use comrak::{parse_document, Arena};
+use core::cell::Cell;
 use core::ops::Range;
 use std::path::{Component, Path};
+use std::rc::Rc;
 use znotes_plugin::{Edit, Range16};
 
 type Bytes = Range<usize>;
@@ -50,6 +52,19 @@ pub struct Change {
     pub selection: Vec<Range16>,
 }
 
+/// The markup takes too much work to be looked through: nothing is known about it, and nothing changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooHard;
+
+/// How many steps one `Page` may make: at least so many, and so many more for every byte of the text. A step is one
+/// look at a node or a character that may be looked at again. Steps do not depend on the speed of the machine.
+const STEPS: usize = 5_000_000;
+const STEPS_PER_BYTE: usize = 40;
+/// Steps to go to the node around: they are far from each other in memory.
+const STEPS_UP: usize = 8;
+/// How many times the ranges that lose a style may grow. Random texts need up to four.
+const ROUNDS: usize = 8;
+
 /// Columns and rows without the header.
 const NEW_TABLE: [usize; 2] = [3, 2];
 
@@ -92,13 +107,14 @@ fn encode(name: &str) -> String {
 /// An address in the parentheses of a link, so that it is read back as it was typed.
 fn destination(url: &str) -> String {
     let nested = balanced(url, '(', ')', &[]);
+    let last = url.rfind(';').unwrap_or(0);
     let mut out = String::new();
     for (i, c) in url.char_indices() {
         match c {
             '(' | ')' if !nested => out.extend(['\\', c]),
             '\\' => out.push_str("\\\\"),
             // `&copy;` would become ©.
-            '&' if url[i..].contains(';') => out.push_str("&amp;"),
+            '&' if i < last => out.push_str("&amp;"),
             '<' | '>' | '`' => out.push_str(&format!("%{:02X}", c as u32)),
             c if c.is_whitespace() || c.is_control() => {
                 c.encode_utf8(&mut [0; 4]).bytes().for_each(|b| out.push_str(&format!("%{b:02X}")));
@@ -118,7 +134,7 @@ fn label(text: &str) -> String {
         out.push_str(&text);
     } else {
         for (i, c) in text.char_indices() {
-            if matches!(c, '[' | ']') && !escaped(&text, i) && !code.iter().any(|r| r.contains(&i)) {
+            if matches!(c, '[' | ']') && !escaped(&text, i) && !in_ranges(&code, i) {
                 out.push('\\');
             }
             out.push(c);
@@ -129,6 +145,9 @@ fn label(text: &str) -> String {
     }
     out
 }
+
+/// The parser takes no longer runs of backticks for marks of code.
+const MAX_TICKS: usize = 80;
 
 /// Pieces of code in the text of a link: brackets there are plain characters, and so are backslashes.
 fn code_in(text: &str) -> Vec<Bytes> {
@@ -142,6 +161,10 @@ fn code_in(text: &str) -> Vec<Bytes> {
         }
         let n = ticks(start);
         let mut end = start + n;
+        if n > MAX_TICKS {
+            at = end;
+            continue;
+        }
         // Up to the next run of the same length.
         at = loop {
             let Some(next) = text[end..].find('`') else { break start + n };
@@ -156,11 +179,16 @@ fn code_in(text: &str) -> Vec<Bytes> {
     out
 }
 
+/// `ranges`: in order.
+fn in_ranges(ranges: &[Bytes], at: usize) -> bool {
+    ranges.get(ranges.partition_point(|r| r.end <= at)).is_some_and(|r| r.start <= at)
+}
+
 /// `code`: where the characters do not count.
 fn balanced(text: &str, open: char, close: char, code: &[Bytes]) -> bool {
     let mut depth = 0i32;
     for (i, c) in text.char_indices().filter(|c| c.1 == open || c.1 == close) {
-        if !escaped(text, i) && !code.iter().any(|r| r.contains(&i)) {
+        if !escaped(text, i) && !in_ranges(code, i) {
             depth += if c == open { 1 } else { -1 };
         }
         // The parser reads up to 32 nested parentheses.
@@ -211,7 +239,25 @@ fn backticks(text: &str) -> usize {
 
 /// Columns of a line up to `text.len()`: a tab goes to the next multiple of four.
 fn columns(text: &str) -> usize {
-    text.chars().fold(0, |n, c| if c == '\t' { n + 4 - n % 4 } else { n + 1 })
+    text.chars().fold(0, next_column)
+}
+
+fn next_column(n: usize, c: char) -> usize {
+    if c == '\t' {
+        n + 4 - n % 4
+    } else {
+        n + 1
+    }
+}
+
+/// Length of the longest start of `text` that takes no more than `width` columns.
+fn within(text: &str, width: usize) -> usize {
+    let mut n = 0;
+    let wide = |c| {
+        n = next_column(n, c);
+        n > width
+    };
+    text.find(wide).unwrap_or(text.len())
 }
 
 /// Length of a list marker at the start of `text`, without the space after it.
@@ -534,13 +580,19 @@ pub struct Page<'a> {
     /// Blocks of the document itself: the first and the last line, and whether a line after them would still be inside.
     tops: Vec<(usize, usize, bool)>,
     selection: Vec<Bytes>,
+    /// Steps that may still be made, also by the pages of changed texts. At 0 whatever was found is not true: see `done`.
+    left: Rc<Cell<usize>>,
     /// How many nodes were looked at.
     #[cfg(test)]
-    looked: core::cell::Cell<usize>,
+    looked: Cell<usize>,
 }
 
 impl<'a> Page<'a> {
     pub fn new(text: &'a str, selection: &[Range16]) -> Page<'a> {
+        Page::with_steps(text, selection, Rc::new(Cell::new(STEPS + STEPS_PER_BYTE * text.len())))
+    }
+
+    fn with_steps(text: &'a str, selection: &[Range16], left: Rc<Cell<usize>>) -> Page<'a> {
         let map = SourceMap::new(text);
         let ends = map.lines.iter().skip(1).copied().chain([text.len()]);
         let lines = map.lines.iter().zip(ends).enumerate().map(|(i, (&start, end))| {
@@ -559,6 +611,7 @@ impl<'a> Page<'a> {
             items: Vec::new(),
             tops: Vec::new(),
             selection,
+            left,
             #[cfg(test)]
             looked: Default::default(),
         };
@@ -684,10 +737,7 @@ impl<'a> Page<'a> {
     /// FR-W12: the whole selection is already like this.
     pub fn pressed(&self, button: Button) -> bool {
         match button {
-            Button::Style(style) => {
-                let targets = self.targets(style);
-                !targets.is_empty() && targets.iter().all(|t| matches!(t.1, Target::On(_) | Target::Pair(_)))
-            }
+            Button::Style(_) | Button::Link | Button::Image => self.state(button).0,
             Button::Heading(level) => {
                 let lines = self.heading_lines();
                 !lines.is_empty() && lines.iter().all(|l| self.level(*l) == level)
@@ -703,22 +753,36 @@ impl<'a> Page<'a> {
                 let mut lines = self.touched().filter(|l| !self.blank(*l)).peekable();
                 lines.peek().is_some() && lines.all(|l| self.list(l) == Some(list))
             }
-            Button::Link | Button::Image => self.spot(button).is_some_and(|s| s.span.is_some()),
         }
     }
 
     /// FR-W16.
     pub fn enabled(&self, button: Button) -> bool {
         match button {
-            Button::Style(style) => !self.targets(style).is_empty(),
+            Button::Style(_) | Button::Link | Button::Image => self.state(button).1,
             Button::Heading(_) => !self.heading_lines().is_empty(),
             Button::Quote | Button::List(_) => self.blocks_allowed(),
             Button::CodeBlock => self.all_in(Block::code) || self.blocks_allowed(),
             Button::Rule => self.blocks_allowed() && self.rule_line().is_some(),
-            Button::Link | Button::Image => self.spot(button).is_some(),
             Button::Table => {
                 self.selection.len() == 1 && !self.touched().any(|l| self.block(l).is_some_and(Block::closed_to_blocks))
             }
+        }
+    }
+
+    /// Pressed and enabled: together they take as long as one of them.
+    pub fn state(&self, button: Button) -> (bool, bool) {
+        match button {
+            Button::Style(style) => {
+                let targets = self.targets(style);
+                let on = targets.iter().all(|t| matches!(t.1, Target::On(_) | Target::Pair(_)));
+                (on && !targets.is_empty(), !targets.is_empty())
+            }
+            Button::Link | Button::Image => {
+                let spot = self.spot(button);
+                (spot.as_ref().is_some_and(|s| s.span.is_some()), spot.is_some())
+            }
+            _ => (self.pressed(button), self.enabled(button)),
         }
     }
 
@@ -728,11 +792,11 @@ impl<'a> Page<'a> {
     }
 
     /// `None`: nothing to change. Links and images go through `insert`, lists through the host.
-    pub fn press(&self, button: Button) -> Option<Change> {
+    pub fn press(&self, button: Button) -> Result<Option<Change>, TooHard> {
         if !self.enabled(button) {
-            return None;
+            return self.done(None);
         }
-        match button {
+        let change = match button {
             Button::Style(style) => self.style(style),
             Button::Heading(level) => self.heading(if self.pressed(button) { 0 } else { level }),
             Button::Quote => self.quote(),
@@ -740,6 +804,28 @@ impl<'a> Page<'a> {
             Button::CodeBlock => self.add_fences(),
             Button::Rule => self.rule(),
             Button::List(_) | Button::Link | Button::Image | Button::Table => None,
+        };
+        self.done(change)
+    }
+
+    // ---- The limit of work ---------------------------------------------------------------------------------
+
+    /// Counts work that may grow faster than the text. `false`: there was too much of it, and it is time to stop.
+    fn spend(&self, steps: usize) -> bool {
+        self.left.set(self.left.get().saturating_sub(steps + 1));
+        !self.is_over()
+    }
+
+    fn is_over(&self) -> bool {
+        self.left.get() == 0
+    }
+
+    /// The only way out for what was found: an answer after the limit is made of a part of the text.
+    pub fn done<T>(&self, found: T) -> Result<T, TooHard> {
+        if self.is_over() {
+            Err(TooHard)
+        } else {
+            Ok(found)
         }
     }
 
@@ -842,8 +928,12 @@ impl<'a> Page<'a> {
             i
         };
         let (mut quotes, mut items) = (l.quotes, l.items);
-        let mut p = Prefix { tail: l.text.start, ..Prefix::default() };
-        let (mut i, mut marked) = (l.text.start, false);
+        let start = l.text.start;
+        let mut p = Prefix { tail: start, hashes: start, content: start, ..Prefix::default() };
+        if self.is_over() {
+            return p;
+        }
+        let (mut i, mut marked) = (start, false);
         loop {
             i = skip(i);
             if quotes > 0 && i < end && bytes[i] == b'>' {
@@ -856,7 +946,7 @@ impl<'a> Page<'a> {
                 p.tail = after;
                 p.marker = false;
                 i = after;
-            } else if let Some(n) = marker(&self.text[i..end]).filter(|_| items > 0) {
+            } else if let Some(n) = (items > 0).then(|| marker(&self.text[i..end])).flatten() {
                 items -= 1;
                 marked = true;
                 p.marker = true;
@@ -873,6 +963,7 @@ impl<'a> Page<'a> {
             i = skip(i + self.text[i..end].bytes().take_while(|b| *b == b'#').count());
         }
         p.content = i;
+        self.spend(i - start);
         p
     }
 
@@ -916,6 +1007,9 @@ impl<'a> Page<'a> {
         for s in self.selection.iter().filter(|s| !s.is_empty()) {
             let (first, last) = self.span_lines(s);
             for line in first..=last {
+                if self.is_over() {
+                    return Vec::new();
+                }
                 for part in self.contents(line) {
                     let part = part.start.max(s.start)..part.end.min(s.end);
                     if part.start >= part.end || self.text[part.clone()].trim().is_empty() {
@@ -1010,6 +1104,9 @@ impl<'a> Page<'a> {
         let (mut start, mut end) = (r.start, r.end);
         let mut out = Vec::new();
         loop {
+            if !self.spend(spans.len()) {
+                return Vec::new();
+            }
             // Past the marks that the parser knows.
             if let Some(s) = spans.iter().find(|s| s.inner == (start..end) && s.outer != s.inner) {
                 (start, end) = (s.outer.start, s.outer.end);
@@ -1018,10 +1115,14 @@ impl<'a> Page<'a> {
             let last = self.text[line.start.min(start)..start].chars().next_back();
             let Some(c) = last.filter(|c| "*~`".contains(*c)) else { break };
             let before = &self.text[line.start..start];
-            let left = before.len() - before.trim_end_matches(c).len();
-            let left = left - usize::from(escaped(before, before.len() - left));
+            let text = before.trim_end_matches(c);
+            let slashes = text.len() - text.trim_end_matches('\\').len();
+            let left = before.len() - text.len() - slashes % 2;
             let after = &self.text[end.min(line.end)..line.end];
             let right = after.len() - after.trim_start_matches(c).len();
+            if !self.spend(left + right + slashes) {
+                return Vec::new();
+            }
             let mut n = left.min(right);
             let marks = |n: usize| [start - n..start, end..end + n];
             let known = |m: &Bytes| spans.iter().any(|s| s.marks().iter().any(|k| overlap(k, m)));
@@ -1071,6 +1172,9 @@ impl<'a> Page<'a> {
         let Some(block) = block.map(|b| &self.blocks[b]) else {
             return Vec::new();
         };
+        if self.is_over() {
+            return Vec::new();
+        }
         let look = |_n: usize| {
             #[cfg(test)]
             self.looked.set(self.looked.get() + _n);
@@ -1083,7 +1187,11 @@ impl<'a> Page<'a> {
         let first = block.spans.partition_point(|s| before(s, start));
         let last = first + block.spans[first..].partition_point(|s| before(s, end));
         let around = core::iter::successors(first.checked_sub(1), |i| block.spans[*i].parent);
-        let mut out: Vec<&Span> = around.map(|i| &block.spans[i]).filter(|s| s.outer.end > start).collect();
+        let around = around.take_while(|_| self.spend(STEPS_UP)).map(|i| &block.spans[i]);
+        let mut out: Vec<&Span> = around.filter(|s| s.outer.end > start).collect();
+        if !self.spend(last - first) {
+            return Vec::new();
+        }
         out.reverse();
         out.extend(&block.spans[first..last]);
         look(out.len());
@@ -1141,7 +1249,8 @@ impl<'a> Page<'a> {
         let edges: [Edge; 2] = [|s| (s.outer.start, s.inner.start), |s| (s.outer.end, s.inner.end)];
         for edge in edges {
             let mut near = at;
-            let next = |near| spans.iter().find(|s| !s.inner.is_empty() && edge(s).0 == near && edge(s).1 != near);
+            let inner = |near| spans.iter().find(|s| !s.inner.is_empty() && edge(s).0 == near && edge(s).1 != near);
+            let next = |near| if self.spend(spans.len()) { inner(near) } else { None };
             while let Some(s) = next(near) {
                 if s.is(Style::Code) {
                     return s.outer.clone();
@@ -1159,7 +1268,8 @@ impl<'a> Page<'a> {
     fn bare_word(&self, block: Option<usize>, at: usize) -> Bytes {
         let spans = self.near(block, &(at..at));
         let free = |i: usize| {
-            !spans.iter().any(|s| s.marks().iter().any(|m| m.contains(&i)) || s.atom() && s.outer.contains(&i))
+            let taken = |s: &&Span| s.marks().iter().any(|m| m.contains(&i)) || s.atom() && s.outer.contains(&i);
+            self.spend(spans.len()) && !spans.iter().any(taken)
         };
         let line = &self.lines[self.line_at(at)].text;
         let word = |(i, c): &(usize, char)| in_word(*c) && free(*i);
@@ -1187,6 +1297,9 @@ impl<'a> Page<'a> {
         let mut at = r.start;
         let mut found = false;
         while at < r.end {
+            if !self.spend(spans.len()) {
+                return false;
+            }
             let inside = spans.iter().filter(|s| s.is(style) && s.inner.contains(&at)).map(|s| s.inner.end).max();
             let mark = || spans.iter().flat_map(|s| s.marks()).find(|m| m.contains(&at)).map(|m| m.end);
             let c = self.text[at..].chars().next().unwrap_or(' ');
@@ -1259,14 +1372,19 @@ impl<'a> Page<'a> {
             ranges.iter().for_each(|(block, ranges)| self.add(style, *block, ranges.clone(), &mut ops));
             return ops.finish(self, &selection);
         }
-        loop {
+        for _ in 0..ROUNDS {
             let mut ops = ops.clone();
             ranges.iter().for_each(|(block, ranges)| self.remove(style, *block, ranges.clone(), &mut ops));
             // In `*a (*b*) c*` the marks around the rest would keep the style of `b`: it goes away from the whole node.
             if !self.widen(style, &mut ranges, &ops) {
                 return ops.finish(self, &selection);
             }
+            if self.is_over() {
+                break;
+            }
         }
+        self.left.set(0);
+        None
     }
 
     /// Ranges that would still have the style after `ops` get all of their nodes. `false`: there are none.
@@ -1290,7 +1408,7 @@ impl<'a> Page<'a> {
         let mut left = vec![true; parts.len()];
         if let Some(change) = ops.clone().finish(self, &old) {
             let text = self.applied(&change);
-            let new = Page::new(&text, &change.selection);
+            let new = Page::with_steps(&text, &change.selection, self.left.clone());
             for (left, r) in left.iter_mut().zip(&new.selection) {
                 let block = new.lines[new.line_at(r.start)].block;
                 *left = new.near(block, r).iter().any(|s| s.is(style) && overlap(&s.inner, r));
@@ -1405,7 +1523,8 @@ impl<'a> Page<'a> {
             return false;
         }
         let [open, close] = s.marks();
-        let mark = |at: usize| spans.iter().any(|s| s.marks().iter().any(|m| m.contains(&at)));
+        let known = |at: usize| spans.iter().any(|s| s.marks().iter().any(|m| m.contains(&at)));
+        let mark = |at: usize| !self.spend(spans.len()) || known(at);
         let text = |c: Option<(usize, char)>| c.is_some_and(|(i, c)| !c.is_whitespace() && !mark(i));
         let after = |at: usize| self.text[at..].char_indices().next().map(|(i, c)| (at + i, c));
         contains(r, &open) && r.start < open.start && text(self.text[..open.start].char_indices().next_back())
@@ -1418,7 +1537,7 @@ impl<'a> Page<'a> {
         // What is left of a code after its part before `r`: a backslash there was a plain character.
         let literal = in_code(r.start);
         let gone: Vec<Bytes> = gone.iter().flat_map(|s| s.marks()).filter(|m| !m.is_empty()).collect();
-        let cut = |s: &&Span| s.crosses(&r) && !gone.contains(&s.marks()[0]);
+        let cut = |s: &&Span| s.crosses(&r) && self.spend(gone.len()) && !gone.contains(&s.marks()[0]);
         let mut cuts: Vec<Bytes> =
             spans.iter().copied().filter(cut).flat_map(Span::marks).filter(|m| overlap(m, &r)).collect();
         cuts.sort_by_key(|c| c.start);
@@ -1436,6 +1555,9 @@ impl<'a> Page<'a> {
     fn wrap_piece(&self, style: Style, gone: &[Bytes], piece: Bytes, literal: bool, ops: &mut Ops) {
         let mut r = piece.clone();
         loop {
+            if !self.spend(gone.len()) {
+                return;
+            }
             let mut next = self.trim(r.clone());
             for m in gone {
                 if m.contains(&next.start) {
@@ -1482,10 +1604,14 @@ impl<'a> Page<'a> {
             }
         }
         // The new marks replace the old ones there, and the selection goes inside.
-        while let Some(m) = gone.iter().find(|m| m.end == r.start && piece.start <= m.start) {
+        let find = |fits: &dyn Fn(&Bytes) -> bool| {
+            let m = if self.spend(gone.len()) { gone.iter().find(|m| fits(m)) } else { None };
+            m.cloned()
+        };
+        while let Some(m) = find(&|m| m.end == r.start && piece.start <= m.start) {
             r.start = m.start;
         }
-        while let Some(m) = gone.iter().find(|m| m.start == r.end && m.end <= piece.end) {
+        while let Some(m) = find(&|m| m.start == r.end && m.end <= piece.end) {
             r.end = m.end;
         }
         ops.insert(r.start, Side::Open, format!("{mark}{before}"));
@@ -1583,7 +1709,7 @@ impl<'a> Page<'a> {
         let old: Vec<Bytes> = lines.iter().map(|l| at(l)..at(l)).collect();
         let Some(change) = ops.clone().finish(self, &old) else { return };
         let text = self.applied(&change);
-        let new = Page::new(&text, &change.selection);
+        let new = Page::with_steps(&text, &change.selection, self.left.clone());
         let places: Vec<usize> = new.selection.iter().map(|s| new.line_at(s.start)).collect();
         let heading = |i: usize| new.block(*places.get(i)?).filter(|b| b.setext());
         for (i, line) in lines.iter().enumerate() {
@@ -1655,10 +1781,7 @@ impl<'a> Page<'a> {
         let mut common: Option<&str> = None;
         for l in (first..=last).filter(|l| !self.blank(*l) || first == last) {
             let source = self.source(l);
-            let mut n = source.len() - source.trim_start_matches([' ', '\t']).len();
-            while columns(&source[..n]) > width {
-                n -= 1;
-            }
+            let n = within(&source[..source.len() - source.trim_start_matches([' ', '\t']).len()], width);
             let same = common.map_or(n, |c| c.bytes().zip(source[..n].bytes()).take_while(|(a, b)| a == b).count());
             common = Some(&source[..same]);
         }
@@ -1740,8 +1863,13 @@ impl<'a> Page<'a> {
             // Where the code starts in a line: after the marks of the quotes and items around.
             let code = |l: usize, width: usize| {
                 let source = self.source(l);
-                let inside = |i: usize, c: char| columns(&source[..i]) < width && " \t>".contains(c);
-                line(l).start + source.char_indices().find(|(i, c)| !inside(*i, *c)).map_or(source.len(), |c| c.0)
+                let mut column = 0;
+                let outside = |c: char| {
+                    let out = column >= width || !" \t>".contains(c);
+                    column = next_column(column, c);
+                    out
+                };
+                line(l).start + source.find(outside).unwrap_or(source.len())
             };
             if !fenced {
                 for l in b.first..=b.last {
@@ -1851,7 +1979,8 @@ impl<'a> Page<'a> {
             return Some(Spot { block, span: Some(span), range: span.outer.clone(), selected });
         }
         // Brackets take whole nodes.
-        while let Some(s) = spans.iter().find(|s| !range.is_empty() && s.crosses(&range)) {
+        let crossed = |r: &Bytes| spans.iter().find(|s| self.spend(0) && !r.is_empty() && s.crosses(r));
+        while let Some(s) = crossed(&range) {
             range = range.start.min(s.outer.start)..range.end.max(s.outer.end);
         }
         Some(Spot { block, span: None, range, selected })
@@ -1868,7 +1997,11 @@ impl<'a> Page<'a> {
     }
 
     /// `None`: the button is not available.
-    pub fn form(&self, button: Button) -> Option<Form> {
+    pub fn form(&self, button: Button) -> Result<Option<Form>, TooHard> {
+        self.done(self.form_now(button))
+    }
+
+    fn form_now(&self, button: Button) -> Option<Form> {
         if button == Button::Table {
             let [text, url] = NEW_TABLE.map(|n| n.to_string());
             return self.enabled(button).then_some(Form { text, url, existing: false, removable: false });
@@ -1905,8 +2038,12 @@ impl<'a> Page<'a> {
     }
 
     /// Puts a link or an image in the document, or changes the one that is there. `None`: no address, or nothing new.
-    pub fn insert(&self, button: Button, text: &str, url: &str) -> Option<Change> {
-        let form = self.form(button)?;
+    pub fn insert(&self, button: Button, text: &str, url: &str) -> Result<Option<Change>, TooHard> {
+        self.done(self.insert_now(button, text, url))
+    }
+
+    fn insert_now(&self, button: Button, text: &str, url: &str) -> Option<Change> {
+        let form = self.form_now(button)?;
         let spot = self.spot(button)?;
         let url = url.trim();
         if url.is_empty() {
@@ -1985,8 +2122,12 @@ impl<'a> Page<'a> {
     }
 
     /// "Remove link": only its text stays.
-    pub fn unlink(&self) -> Option<Change> {
-        self.form(Button::Link).filter(|f| f.removable)?;
+    pub fn unlink(&self) -> Result<Option<Change>, TooHard> {
+        self.done(self.unlink_now())
+    }
+
+    fn unlink_now(&self) -> Option<Change> {
+        self.form_now(Button::Link).filter(|f| f.removable)?;
         let spot = self.spot(Button::Link)?;
         let mut ops = Ops::default();
         spot.span?.marks().into_iter().for_each(|m| ops.delete(m));
@@ -1998,6 +2139,7 @@ impl<'a> Page<'a> {
 mod tests {
     use super::Style::*;
     use super::*;
+    use std::time::{Duration, Instant};
     use Button::{CodeBlock, Heading, Image, Link, Quote, Rule};
 
     const BOLD: Button = Button::Style(Bold);
@@ -2055,14 +2197,14 @@ mod tests {
         String::from_utf16(&units).unwrap()
     }
 
-    fn changed(marked: &str, action: impl Fn(&Page) -> Option<Change>) -> Option<String> {
+    fn changed(marked: &str, action: impl Fn(&Page) -> Result<Option<Change>, TooHard>) -> Option<String> {
         let (text, selection) = read(marked);
-        let change = action(&Page::new(&text, &selection))?;
+        let change = action(&Page::new(&text, &selection)).unwrap()?;
         Some(write(&apply(&text, &change), &change.selection))
     }
 
     /// The same with every kind of line break.
-    fn check(action: impl Fn(&Page) -> Option<Change>, before: &str, after: &str) {
+    fn check(action: impl Fn(&Page) -> Result<Option<Change>, TooHard>, before: &str, after: &str) {
         for eol in ["\n", "\r", "\r\n"] {
             let got = changed(&before.replace('\n', eol), &action);
             // A single line has nothing to take the line break from.
@@ -2300,17 +2442,17 @@ mod tests {
 
     // ---- FR-W14, the row of links --------------------------------------------------------------------------
 
-    fn link(text: &'static str, url: &'static str) -> impl Fn(&Page) -> Option<Change> {
+    fn link(text: &'static str, url: &'static str) -> impl Fn(&Page) -> Result<Option<Change>, TooHard> {
         move |p| p.insert(Link, text, url)
     }
 
-    fn image(text: &'static str, url: &'static str) -> impl Fn(&Page) -> Option<Change> {
+    fn image(text: &'static str, url: &'static str) -> impl Fn(&Page) -> Result<Option<Change>, TooHard> {
         move |p| p.insert(Image, text, url)
     }
 
     fn form(button: Button, marked: &str) -> Option<(String, String, bool, bool)> {
         let (text, selection) = read(marked);
-        Page::new(&text, &selection).form(button).map(|f| (f.text, f.url, f.existing, f.removable))
+        Page::new(&text, &selection).form(button).unwrap().map(|f| (f.text, f.url, f.existing, f.removable))
     }
 
     fn new(text: &str) -> Option<(String, String, bool, bool)> {
@@ -2778,11 +2920,139 @@ mod tests {
                 let steps = page.looked.get();
                 assert!((LINES..LINES * 400).contains(&steps), "{button:?}: {steps}");
                 page.looked.set(0);
-                assert!(page.press(button).is_some());
+                assert!(page.press(button).unwrap().is_some());
                 let steps = page.looked.get();
                 assert!((LINES..LINES * 800).contains(&steps), "{button:?}, the action: {steps}");
             }
         }
+    }
+
+    /// Texts of one shape and `SIZE` bytes, and a cursor in the middle of each.
+    fn hard_texts() -> Vec<(&'static str, String, usize)> {
+        const SIZE: usize = 100_000;
+        let nested = |open: &str, close: &str| {
+            let n = SIZE / (open.len() + close.len());
+            (open.repeat(n) + "a" + &close.repeat(n), n * open.len())
+        };
+        let line = |piece: &str| (piece.repeat(SIZE / piece.len()), SIZE / piece.len() / 2 * piece.len() + 1);
+        let (half, quarter) = (SIZE / 2, SIZE / 4);
+        let mut out = Vec::new();
+        let mut add = |name, (text, at)| out.push((name, text, at));
+        add("nested images", nested("![", "](u)"));
+        add("nested links", nested("[", "](u)"));
+        add("nested *", nested("*", "*"));
+        add("nested _", nested("_a ", " a_"));
+        let lines = "![".repeat(quarter / 3) + &"b\n".repeat(half / 2) + &"](u)".repeat(quarter / 3);
+        add("many lines inside", (lines, half));
+        add("many nodes in a line", line("*a* "));
+        add("a long word", ("a".repeat(half) + " " + &"*a* ".repeat(half / 4), quarter));
+        add("marks without a text", ("~".repeat(SIZE), half));
+        add("backslashes before marks", ("\\".repeat(SIZE - 4_000) + &"~".repeat(4_000), SIZE - 2_000));
+        add("lines without their >", (">".repeat(half) + "a\n" + &"b\n".repeat(quarter), half));
+        add("a long first line", (format!("> {}\n{}", "1".repeat(half), "b\n".repeat(quarter)), quarter));
+        add("spaces in a list", (format!("- a\n\n{}b", " ".repeat(SIZE)), half));
+        add("spaces in a paragraph", (format!("- a\n  b\n{}b\n", " ".repeat(SIZE)), half));
+        add("a block of code in quotes", (format!("{0}```\n{0}b\n", ">".repeat(half)), half + 1));
+        add("code and brackets", line("`a`[]"));
+        add("runs of `", ((1..440).map(|n| "`".repeat(n) + " a ").collect(), half));
+        out
+    }
+
+    /// What all the buttons do with a text, one after another. The time is with a reserve: it is a debug build.
+    #[test]
+    fn the_limit_of_work() {
+        const LONGEST: Duration = Duration::from_secs(4);
+        // `true`: something was refused.
+        let refuses = |name: &str, text: &str, middle: usize| {
+            let end = text.len() as u32;
+            let mut refused = false;
+            for (start, len) in [(0, 0), (middle as u32, 0), (end, 0), (0, end)] {
+                let page = Page::new(text, &[Range16::new(start, len)]);
+                let steps = page.left.get();
+                let mut act = |what: &str, f: &dyn Fn()| {
+                    page.left.set(steps);
+                    let now = Instant::now();
+                    f();
+                    let took = now.elapsed();
+                    assert!(took < LONGEST, "{name}, {start} {len}, {what}: {took:?}");
+                    refused |= page.is_over();
+                };
+                act("the state", &|| {
+                    let _ = ALL.map(|b| page.state(b));
+                });
+                for b in ALL {
+                    act(&format!("{b:?}"), &|| match page.form(b) {
+                        Ok(Some(f)) => drop(page.insert(b, &f.text, "z")),
+                        Ok(None) => drop(page.press(b)),
+                        Err(TooHard) => {}
+                    });
+                }
+            }
+            refused
+        };
+        let refused: Vec<&str> = std::thread::scope(|s| {
+            let texts = hard_texts()
+                .into_iter()
+                .map(|(name, text, middle)| (name, s.spawn(move || refuses(name, &text, middle))));
+            let texts: Vec<_> = texts.collect();
+            texts.into_iter().filter_map(|(name, t)| t.join().unwrap().then_some(name)).collect()
+        });
+        let want = ["nested images", "nested *", "many lines inside", "many nodes in a line", "a long word"];
+        assert!(want.iter().all(|n| refused.contains(n)), "{refused:?}");
+        let simple = ["nested links", "spaces in a list", "spaces in a paragraph", "code and brackets", "runs of `"];
+        assert!(!simple.iter().any(|n| refused.contains(n)), "{refused:?}");
+    }
+
+    /// After the limit nothing of what was found goes out.
+    #[test]
+    fn nothing_after_the_limit() {
+        let text = "a **b** [c](u) d";
+        for at in [0, 5, 9] {
+            let page = Page::new(text, &[Range16::new(at, 0)]);
+            for b in ALL {
+                page.left.set(0);
+                assert_eq!((page.press(b), page.form(b)), (Err(TooHard), Err(TooHard)), "{b:?}");
+                assert_eq!((page.insert(b, "x", "y"), page.unlink()), (Err(TooHard), Err(TooHard)), "{b:?}");
+            }
+        }
+        // At any step before the end.
+        let text = "*a **b** c* d ~~e~~ [f](u)";
+        for b in ALL {
+            let all = [Range16::new(0, text.len() as u32)];
+            let act = |page: &Page| match b {
+                Link | Image => page.insert(b, "x", "y"),
+                _ => page.press(b),
+            };
+            let page = Page::new(text, &all);
+            let (before, want) = (page.left.get(), act(&page));
+            let steps = before - page.left.get();
+            assert!(want.is_ok());
+            for left in 0..=steps {
+                page.left.set(left);
+                assert_eq!(act(&page), Err(TooHard), "{b:?}: {left} of {steps}");
+            }
+            page.left.set(steps + 1);
+            assert_eq!(act(&page), want, "{b:?}");
+        }
+    }
+
+    /// An ordinary document of the largest size, all of it selected, is far from the limit.
+    #[test]
+    fn ordinary_documents_have_no_limit() {
+        let part = "## A **heading**\n\nSome *words* of a [paragraph](http://a.example) with `code`, ~~marks~~ and\n\
+                    **another *line* of it**, up to the end.\n\n- an item\n- **one more** item\n  - inside\n\n> A quote\n\n\
+                    ```\ncode\n```\n\n|a|b|\n|-|-|\n|*c*|d|\n\n";
+        let text = part.repeat(crate::modes::BIG as usize / part.len());
+        let page = Page::new(&text, &[Range16::new(0, text.len() as u32)]);
+        let before = page.left.get();
+        for b in ALL {
+            page.left.set(before);
+            page.state(b);
+            assert!(before - page.left.get() < before / 10, "{b:?}: {} of {before}", before - page.left.get());
+        }
+        page.left.set(before);
+        assert!(page.press(BOLD).unwrap().is_some());
+        assert!(before - page.left.get() < before / 5, "{} of {before}", before - page.left.get());
     }
 
     /// Other nodes stay whole.
@@ -2911,11 +3181,12 @@ mod tests {
             let page = Page::new(&text, &selection);
             for button in ALL {
                 let marked = write(&text, &selection);
-                let form = page.form(button);
+                let form = page.form(button).unwrap();
                 let change = match &form {
                     Some(f) => page.insert(button, &f.text, "z"),
                     None => page.press(button),
                 };
+                let change = change.unwrap();
                 assert!(button == Heading(0) || change.is_some() == page.enabled(button), "{button:?} {marked:?}");
                 let Some(change) = change else { continue };
                 let new = apply(&text, &change);
@@ -2968,7 +3239,7 @@ mod tests {
             }
             let page = Page::new(&text, &selection);
             for (button, _) in STYLES {
-                let Some(change) = page.press(button) else { continue };
+                let Some(change) = page.press(button).unwrap() else { continue };
                 let new = apply(&text, &change);
                 let after = Page::new(&new, &change.selection);
                 let marked = (write(&text, &selection), write(&new, &change.selection));
@@ -2979,7 +3250,7 @@ mod tests {
                         assert_eq!(after.pressed(*other), page.pressed(*other), "{button:?} {other:?} {marked:?}");
                     }
                 }
-                let again = after.press(button).unwrap();
+                let again = after.press(button).unwrap().unwrap();
                 let back = Page::new(&apply(&new, &again), &again.selection).pressed(button);
                 assert_eq!(back, page.pressed(button), "{button:?} twice {marked:?}");
             }
@@ -3019,7 +3290,7 @@ mod tests {
                 if page.pressed(button) || selection.len() > 1 || !(selection[0].is_empty() || letter) {
                     continue;
                 }
-                let Some(change) = page.press(button) else { continue };
+                let Some(change) = page.press(button).unwrap() else { continue };
                 let new = apply(&text, &change);
                 let after = Page::new(&new, &change.selection);
                 let marked = (write(&text, &selection), write(&new, &change.selection));
@@ -3030,7 +3301,7 @@ mod tests {
                     "{marked:?}"
                 );
                 if button == CodeBlock || button == Quote && !text.contains('>') {
-                    let again = after.press(button).unwrap();
+                    let again = after.press(button).unwrap().unwrap();
                     assert_eq!((&apply(&new, &again), &again.selection), (&text, &selection), "{button:?} {marked:?}");
                 }
             }
