@@ -19,13 +19,18 @@ pub const FRAME: f32 = 44.0;
 #[derive(Clone, PartialEq)]
 pub enum Shown {
     Image(Retained<NSImage>),
-    Frame { note: String, button: bool },
+    Frame {
+        note: String,
+        button: bool,
+    },
+    /// An empty place: the image was here and comes again.
+    Nothing,
 }
 
 struct Ivars {
     host: Host,
     load: Rc<dyn Fn()>,
-    seen: Rc<dyn Fn()>,
+    moved: Rc<dyn Fn()>,
     framed: Cell<bool>,
     button: RefCell<Option<Retained<NSButton>>>,
 }
@@ -57,16 +62,20 @@ define_class!(
         #[unsafe(method(viewDidUnhide))]
         fn unhidden(&self) {
             let _: () = unsafe { msg_send![super(self), viewDidUnhide] };
-            guarded(self.ivars().host, || (self.ivars().seen)());
+            guarded(self.ivars().host, || (self.ivars().moved)());
         }
 
-        /// The first time, and when its tab is shown again.
+        #[unsafe(method(viewDidHide))]
+        fn hidden(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidHide] };
+            guarded(self.ivars().host, || (self.ivars().moved)());
+        }
+
+        /// The first time, and when its tab is shown or left.
         #[unsafe(method(viewDidMoveToWindow))]
-        fn moved(&self) {
+        fn window_changed(&self) {
             let _: () = unsafe { msg_send![super(self), viewDidMoveToWindow] };
-            if self.window().is_some() {
-                guarded(self.ivars().host, || (self.ivars().seen)());
-            }
+            guarded(self.ivars().host, || (self.ivars().moved)());
         }
 
         #[unsafe(method(drawRect:))]
@@ -94,11 +103,11 @@ pub struct ImageView {
 }
 
 impl ImageView {
-    /// `load`: the button was pressed. `seen`: the view may have come to the screen; it is called in the middle of a
-    /// layout, and nothing may be changed then.
-    pub fn new(host: Host, load: Rc<dyn Fn()>, seen: Rc<dyn Fn()>) -> Option<ImageView> {
+    /// `load`: the button was pressed. `moved`: the view may have come to the screen or left it; it is called in the
+    /// middle of a layout, and nothing may be changed then.
+    pub fn new(host: Host, load: Rc<dyn Fn()>, moved: Rc<dyn Fn()>) -> Option<ImageView> {
         let mtm = MainThreadMarker::new()?;
-        let ivars = Ivars { host, load, seen, framed: Cell::new(false), button: RefCell::default() };
+        let ivars = Ivars { host, load, moved, framed: Cell::new(false), button: RefCell::default() };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
 
@@ -154,6 +163,10 @@ impl ImageView {
         match &what {
             Shown::Image(image) => {
                 self.image.setImage(Some(image));
+                self.image.setAccessibilityLabel(Some(&text));
+            }
+            Shown::Nothing => {
+                self.image.setImage(None);
                 self.image.setAccessibilityLabel(Some(&text));
             }
             Shown::Frame { note, button } => {

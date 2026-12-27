@@ -548,6 +548,8 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let before = samples.filter { $0.time < closed }, after = samples.filter { $0.time > closed + 1 && $0.time < closed + 4 }
         XCTAssertEqual(before.map(\.processes).max(), 2)
         XCTAssertEqual(samples.map(\.threads).max(), 0, "threads that decode")
+        let working = before.filter { $0.processes > 0 }
+        XCTAssertLessThan(try XCTUnwrap(working.last).work - XCTUnwrap(working.first).work, 2, "seconds of work in znotes while others decode")
         XCTAssertGreaterThan(before.suffix(20).map(\.processes).max() ?? 0, 0, "closed in the middle of the work")
         XCTAssertGreaterThan(after.count, 20)
         XCTAssertEqual(after.map(\.processes).max(), 0)
@@ -606,6 +608,43 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         try launch(steps)
         XCTAssertNil(try images("first")["img/29.png"], "not on the screen yet")
         XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
+    }
+
+    // Memory for images that are not on the screen has a limit. Those unloaded keep their places and come again without a question.
+    func testImagesOffTheScreenAreUnloaded() throws {
+        let count = 60, noise = try png("x.png", 1600, 900, noise: true)
+        let server = try CountingServer(answer: noise)
+        let urls = ["local": "x.png", "web": "http://127.0.0.1:\(server.port)/x.png"]
+        var peak: [String: Double] = [:]
+        for name in ["none", "local", "web"] {
+            let url = urls[name]
+            let text = "x\n\n" + (1...count).map { i in url.map { "![](\($0)?\(i))" } ?? "text" }.joined(separator: "\n\n") + "\n\nend"
+            var steps: [[String: Any]] = [["op": "window-width", "size": 1300], ["op": "window-grow", "size": 300], open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted]
+            if let url {
+                if name == "web" { steps += [state("frame+"), command("load-images")] }
+                for i in 1...count { steps += see("\(url)?\(i)", in: text) }
+                steps += [pause(300), md("end"), ui("end")] + see("\(url)?1", in: text) + [md("start")]
+            }
+            try launch(steps + [["op": "memory", "path": path("memory")]])
+            peak[name] = try XCTUnwrap(Double(String(contentsOfFile: path("memory"), encoding: .utf8)))
+            guard let url else { continue }
+            let end = try images("end"), start = try images("start"), pixels = try XCTUnwrap(json("end.md")["pixels"] as? [String: [Int]])
+            let size = try XCTUnwrap(end["\(url)?\(count)"]).dropFirst("image ".count)
+            let kept = (1...count).filter { end["\(url)?\($0)"] == "image \(size)" }, gone = (1...count).filter { end["\(url)?\($0)"] == "unloaded \(size)" }
+            XCTAssertEqual(gone + kept, Array(1...count), "\(name): the first seen go first, and all have the same place: \(end)")
+            XCTAssertFalse(gone.isEmpty, name)
+            XCTAssertEqual(pixels.count, kept.count)
+            // With the copy that the view has.
+            let bytes = pixels.values.map { $0[0] * $0[1] * 4 * 2 }.reduce(0, +), one = bytes / max(1, kept.count)
+            // As many as fit, and those on the screen: three at most.
+            XCTAssertLessThanOrEqual(bytes, 128 << 20 + 3 * one, name)
+            XCTAssertGreaterThan(bytes, 128 << 20 - one, name)
+            XCTAssertEqual(start["\(url)?1"], "image \(size)", name)
+        }
+        _ = server.stop()
+        for name in ["local", "web"] {
+            XCTAssertLessThan(try XCTUnwrap(peak[name]) - XCTUnwrap(peak["none"]), name == "web" ? 400 : 250, "MB, \(name): \(peak)")
+        }
     }
 
     // MARK: Limits
