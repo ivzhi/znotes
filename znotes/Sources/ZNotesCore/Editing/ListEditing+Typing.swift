@@ -377,9 +377,11 @@ extension ListEditing {
         }
         var continued = Set<Int>()
         var numbers: [Int: Int] = [:]
-        // The list goes on in the part that is above: the order is that of the lines, not of the lists.
+        // The list goes on in the part that is above: the order is that of the lines, not of the lists. After Tab and
+        // ⇧Tab the shifted lines do not tell where a part is.
         let order = lists.indices.filter { !lists[$0].isEmpty }
-            .map { id in (id: id, row: lists[id].first { !rows[$0].isMoved } ?? lists[id][0]) }
+            .map { id in (id: id, row: origin == .lines ? lists[id][0]
+                                                        : lists[id].first { !rows[$0].isMoved } ?? lists[id][0]) }
             .sorted { $0.row < $1.row }
         for id in order.map(\.id) {
             let list = lists[id]
@@ -389,17 +391,20 @@ extension ListEditing {
             // A shifted list outside of other lists keeps its number, also when a line that was under it is next to it now.
             let isLed = origin == .levels && !isNested && rows[list[0]].isMoved && places[list[0]] == 0
             let own = rows[isLed ? list[0] : stayed.first ?? list[0]].list
-            // A line that moved to the top of a list has the first number, also when the rest is under it now.
-            let isFirstPart = own.map { (!stayed.isEmpty || origin == .lines) && continued.insert($0).inserted } ?? false
+            let above = layout.above[list[0]]
+            // A shorter number above let the items in: they were next to the item that they are under now.
+            let isDeeper = own != nil && above >= 0 && rows[above].list == own
+            // A line that moved to the top of a list has the first number, also when the rest is under it now. A new level
+            // starts with 1: it leaves the number to the list around it.
+            let isFirstPart = own.map {
+                !isDeeper && (!stayed.isEmpty || origin == .lines) && continued.insert($0).inserted
+            } ?? false
 
             // The same items in the same order?
             let from = rows[list[0]].source.map { places[$0] } ?? 0
             let isWhole = own != nil && list.enumerated().allSatisfy { k, i in
                 rows[i].list == own && rows[i].source.map { places[$0] == from + k } ?? false
             }
-            let above = layout.above[list[0]]
-            // A shorter number above let the items in: they were next to the item that they are under now.
-            let isDeeper = own != nil && above >= 0 && rows[above].list == own
             let isCutOff = !stayed.isEmpty && !isDeeper && (origin == .items || (origin == .lines && !isFirstPart))
             // Items that all went under another item are a new level, even with the numbers of a whole list.
             let isNewLevel = isDeeper || (origin == .levels && stayed.isEmpty && isNested)

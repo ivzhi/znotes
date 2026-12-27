@@ -583,6 +583,20 @@ final class ListTypingTests: XCTestCase {
                        "- p\n  8. a\n   9. c\n 1. d\n  2. e")
     }
 
+    /// The new level under "a" starts with 1 and does not take the first number from the list around it.
+    func testANewLevelLeavesTheFirstNumberToTheListAroundIt() {
+        let source = "- b\n1. a\n  2. c\n3. d"
+        XCTAssertEqual(counted(source) { $0.perform(.moveUp, on: span(source, 1...1), lineEnding: .lf) },
+                       "1. a\n- b\n  1. c\n2. d")
+    }
+
+    /// "a" stays the top of its list, also when "b" that did not move is in a list of its own.
+    func testALineMovedToTheTopOfAListKeepsTheFirstNumber() {
+        let source = "1. a\n\n   1. b\n2. c"
+        XCTAssertNil(counted(source) { $0.perform(.moveDown, on: span(source, 0...0), lineEnding: .lf) },
+                     "the plain move is enough: \"\\n1. a\\n   1. b\\n2. c\"")
+    }
+
     func testCommandsOnOrdinaryTextAreLeftToTheEditor() {
         XCTAssertNil(perform(.indent(unit: "  "), "|a\nb|"))
         XCTAssertEqual(perform(.indent(unit: "   "), "1. a\n|b|\n1. c"), "1. a\n|   b|\n2. c", "the lists around become one")

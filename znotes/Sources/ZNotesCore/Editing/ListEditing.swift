@@ -422,8 +422,8 @@ struct ListLayout {
             let current = list.map { numbers[$0] ?? rows[$0].line.number ?? 1 }
             // "1. 1. 1." of the user; two items that only got the same number here are counted.
             if current.allSatisfy({ $0 == current[0] }) {
-                var had = Set<Int?>()
-                if list.contains(where: { rows[$0].line.number == current[0] && !had.insert(rows[$0].list).inserted }) { continue }
+                var seen = Set<Int?>()
+                if list.contains(where: { rows[$0].line.number == current[0] && !seen.insert(rows[$0].list).inserted }) { continue }
             }
             for (k, i) in list.enumerated() where current[k] != current[0] + k {
                 numbers[i] = current[0] + k == rows[i].line.number ? nil : current[0] + k
