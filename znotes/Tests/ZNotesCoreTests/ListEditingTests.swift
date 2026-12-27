@@ -637,6 +637,16 @@ final class ListTypingTests: XCTestCase {
         XCTAssertEqual(perform(.moveUp, "99. a\n    1. b\n       c\n   100. d|"), "99. a\n    1. b\n   100. d|\n        c")
     }
 
+    /// "b" moves down together with what is under it: "- x" stays under "b", whose number gets wider, and is not
+    /// taken by "c" that went above them.
+    func testLinesUnderAMovedItemStayUnderIt() {
+        for x in ["- x", "x"] {
+            let source = "1. a\n   1. b\n      \(x)\n2. c\n   10. d"
+            XCTAssertEqual(counted(source) { $0.perform(.moveDown, on: span(source, 1...2), lineEnding: .lf) },
+                           "1. a\n2. c\n   10. b\n       \(x)\n   11. d")
+        }
+    }
+
     // MARK: Long lists: AC-24, AC-25
 
     private func long(_ count: Int) -> NSMutableString {

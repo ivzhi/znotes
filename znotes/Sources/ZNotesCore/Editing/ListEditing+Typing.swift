@@ -211,7 +211,7 @@ extension ListEditing {
                   let i = upper.lastIndex(where: {
                       $0.line.isBlank || ($0.line.kind != nil && $0.line.indentColumns < column)
                   }),
-                  let list = upper[i].list, upper[i].line.indentColumns < parent.column else { continue }
+                  let list = upper[i].list, parent.row < start, upper[i].line.indentColumns < parent.column else { continue }
             lower[k].parent = .init(list: list, column: upper[i].line.indentColumns, row: start + i)
         }
     }
