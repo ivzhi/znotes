@@ -5,3 +5,7 @@ useDefault = true
 [[allowlists]]
 description = "Cargo cache key of GitHub Actions: a file hash, not a secret"
 regexes = ['''^cargo-(macOS|Linux)-[0-9a-f]{64}$''']
+
+[[allowlists]]
+description = "Code of the minified mermaid.min.js, not secrets"
+regexes = ['''^a=this\.probe=new$''', '''^o=r\.length-1$''']

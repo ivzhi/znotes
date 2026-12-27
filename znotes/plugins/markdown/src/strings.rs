@@ -126,6 +126,53 @@ texts! {
     CRASHED: "Рендер неожиданно завершился.", "The preview quit unexpectedly.";
     HUNG: "Рендер не отвечает.", "The preview is not responding.";
     FAILED: "Не удалось показать документ.", "The document could not be rendered.";
+    // note: name of a kind of diagram; read aloud, with the title of the diagram after it
+    SEQUENCE_DIAGRAM: "Диаграмма последовательности", "Sequence diagram";
+    // note: name of a kind of diagram
+    FLOWCHART: "Блок-схема", "Flowchart";
+    // note: name of a kind of diagram, in UML
+    CLASS_DIAGRAM: "Диаграмма классов", "Class diagram";
+    // note: name of a kind of diagram, in UML
+    STATE_DIAGRAM: "Диаграмма состояний", "State diagram";
+    // note: name of a kind of diagram: entities and relationships of a database
+    ER_DIAGRAM: "Диаграмма «сущность — связь»", "Entity relationship diagram";
+    // note: name of a kind of diagram: the C4 model of software architecture
+    C4_DIAGRAM: "Диаграмма C4", "C4 diagram";
+    // note: name of a kind of diagram
+    GANTT_CHART: "Диаграмма Ганта", "Gantt chart";
+    // note: name of a kind of diagram
+    PIE_CHART: "Круговая диаграмма", "Pie chart";
+    // note: name of a kind of diagram
+    MIND_MAP: "Интеллект-карта", "Mind map";
+    // note: name of a kind of diagram
+    TIMELINE: "Лента времени", "Timeline";
+    // note: name of a kind of diagram: steps of a user and how they feel about each
+    USER_JOURNEY: "Путь пользователя", "User journey";
+    // note: name of a kind of diagram: commits and branches of Git
+    GIT_GRAPH: "Граф Git", "Git graph";
+    // note: another kind of diagram; {} is its name in the engine, in English
+    OTHER_DIAGRAM: "Диаграмма {}", "Diagram {}";
+    // note: under a diagram, when a block has several of them: "Showing 1 of 3"
+    SHOWN_OF: "Показано {} из {}", "Showing {} of {}";
+    // note: under a diagram; ELK is a way to lay it out
+    NO_ELK: "Раскладки ELK нет, взята обычная", "There is no ELK layout: the usual one is used";
+    // note: under a diagram
+    NO_ICON: "Некоторые значки не нарисованы", "Some icons are not drawn";
+    // note: under a diagram; formulas are mathematical
+    NO_MATH: "Формулы показаны текстом", "Formulas are shown as text";
+    // note: under a diagram; a layout is a way to place its parts
+    NO_LAYOUT: "Такой раскладки нет, взята обычная", "There is no such layout: the usual one is used";
+    // note: next to a diagram whose new text has an error
+    OLD_DIAGRAM: "Показан последний верный вариант диаграммы", "The last correct version of the diagram is shown";
+    // note: before the text of an error; the line is counted from the start of the diagram
+    DIAGRAM_LINE: "Строка {} диаграммы", "Line {} of the diagram";
+    ENGINE_FAILED: "Не удалось нарисовать диаграмму", "The diagram could not be drawn";
+    UNKNOWN_DIAGRAM: "Нет такого вида диаграмм", "There is no such kind of diagram";
+    LARGE_DIAGRAM: "Диаграмма слишком большая", "The diagram is too large";
+    // note: "refresh the preview" is a command
+    SLOW_DIAGRAM: "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.", "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.";
+    NO_DIAGRAM_PROGRAM: "Программа для рисования диаграмм не запустилась", "The program that draws diagrams did not start";
+    NO_DIAGRAM_ANSWER: "Программа для рисования диаграмм не дала верного ответа", "The program that draws diagrams gave no valid answer";
 }
 
 #[cfg(test)]

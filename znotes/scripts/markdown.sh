@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 log=$(mktemp)
 plugins/markdown/build.sh >"$log" 2>&1 & build=$!
 checks() {
-  (cd plugins/markdown && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked) &&
-    (cd plugins/markdown/assets && shasum -a 256 -c highlight.sha256) &&
+  (cd plugins/markdown && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked --no-fail-fast) &&
+    (cd plugins/markdown/assets && shasum -a 256 -c highlight.sha256 mermaid.sha256) &&
     scripts/licenses.py --check
 }
 failed=0
