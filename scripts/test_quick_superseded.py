@@ -1,11 +1,13 @@
 """Tests of the script embedded in .github/workflows/quick-superseded.yml."""
 import contextlib
 import io
+import json
 import os
 import pathlib
 import textwrap
 import unittest
 import urllib.error
+import urllib.parse
 from unittest import mock
 
 WORKFLOWS = pathlib.Path(__file__).resolve().parent.parent / ".github/workflows"
@@ -48,7 +50,7 @@ class FakeGitHub:
     def __init__(self, *states):
         self.full = {"path": ".github/workflows/znotes.yml", "event": "pull_request", "head_sha": "aaa",
                      "head_repository": {"full_name": "owner/repo"}}
-        self.quick = {"id": 6, "run_number": 7, "head_branch": "agent/a"}
+        self.quick = {"id": 6, "run_number": 7, "run_attempt": 1, "head_branch": "agent/a"}
         self.runs = [self.quick]
         self.states = list(states)  # one per poll, the last one repeats
         self.state = None
@@ -112,6 +114,60 @@ class QuickSupersededTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             self.posts(WAITING, cancel_error=403)
 
+    def over_http(self, github, failures):
+        """Runs the script with its real requests; `failures` maps a request to the errors of its first tries.
+
+        An error with `done` set comes after GitHub did the work: only the answer is lost.
+        """
+        def urlopen(request, timeout):
+            url = urllib.parse.urlsplit(request.full_url)
+            path = url.path.removeprefix("/repos/owner/repo")
+            key = f"{request.method} {path}"
+            if github.posts and failures.get(key):
+                code, done = failures[key].pop(0)
+                if done:
+                    github(path, request.method)
+                raise urllib.error.HTTPError(path, code, "error", None, None)
+            answer = github(path, request.method, **dict(urllib.parse.parse_qsl(url.query)))
+            return contextlib.nullcontext(io.BytesIO(json.dumps(answer).encode() if answer else b""))
+
+        env = {"RUN_ID": "5", "DRY_RUN": "false", "GITHUB_STEP_SUMMARY": "", "GITHUB_REPOSITORY": "owner/repo",
+               "GITHUB_TOKEN": "t", "GITHUB_API_URL": "https://api.github.com"}
+        with mock.patch.dict(os.environ, env), mock.patch("urllib.request.urlopen", urlopen), \
+                mock.patch("time.sleep"), contextlib.redirect_stdout(io.StringIO()):
+            SCRIPT["main"](sleep=lambda _: None)
+        return github.posts
+
+    def test_failure_of_github_after_the_cancel(self):
+        for request in ("GET /actions/runs/6", "GET /actions/runs/6/jobs",
+                        "GET /actions/workflows/znotes-quick.yml/runs", "POST " + RERUN):
+            with self.subTest(request=request):
+                posts = self.over_http(FakeGitHub(WAITING, CANCELLED), {request: [(502, False), (503, False)]})
+                self.assertEqual(posts, [CANCEL, RERUN])
+
+    def test_failure_that_does_not_pass(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.over_http(FakeGitHub(WAITING, CANCELLED), {"GET /actions/runs/6": [(502, False)] * 3})
+
+    def test_refusal_is_not_repeated(self):
+        failures = {"POST " + RERUN: [(403, False), (403, False)]}
+        with self.assertRaises(urllib.error.HTTPError):
+            self.over_http(FakeGitHub(WAITING, CANCELLED), failures)
+        self.assertEqual(len(failures["POST " + RERUN]), 1)
+
+    def test_rerun_whose_answer_was_lost(self):
+        class Restarted(FakeGitHub):
+            def __call__(self, path, method="GET", **query):
+                if path == RERUN:
+                    self.quick["run_attempt"] = 2
+                return super().__call__(path, method, **query)
+
+        posts = self.over_http(Restarted(WAITING, CANCELLED), {"POST " + RERUN: [(502, True), (403, False)]})
+        self.assertEqual(posts, [CANCEL, RERUN])
+
+    def test_cancel_whose_answer_was_lost(self):
+        self.assertEqual(self.posts(RUNNING, CANCELLED_AT_WORK, cancel_error=409), [CANCEL, RERUN])
+
     def test_newer_push_is_not_cancelled(self):
         runs = [{"id": 8, "run_number": 8, "head_branch": "agent/a"}]
         self.assertEqual(self.posts(WAITING, CANCELLED, runs=runs), [CANCEL])
@@ -144,7 +200,7 @@ class QuickSupersededTests(unittest.TestCase):
             self.assertIn(f"\n  {name}:\n", quick)
         own = WORKFLOW.read_text()
         self.assertNotIn("uses:", own)  # it has a write token, so it downloads no code
-        self.assertIn("permissions:\n  actions: write\n  checks: read\n\n", own)
+        self.assertIn("permissions:\n  actions: write\n\n", own)
 
 
 if __name__ == "__main__":

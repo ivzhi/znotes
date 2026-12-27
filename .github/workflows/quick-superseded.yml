@@ -16,7 +16,6 @@ on:
 
 permissions:
   actions: write
-  checks: read
 
 jobs:
   supersede:
@@ -58,20 +57,33 @@ jobs:
                   "Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
                   "Accept": "application/vnd.github+json",
               })
-              with urllib.request.urlopen(request, timeout=30) as response:
-                  body = response.read()
-              return json.loads(body) if body else None
+              # A failure between the cancel and the re-run would leave a cancelled check in the pull request.
+              for pause in (2, 10, None):
+                  try:
+                      with urllib.request.urlopen(request, timeout=30) as response:
+                          body = response.read()
+                      return json.loads(body) if body else None
+                  except OSError as error:  # an answer of GitHub other than 200, no network
+                      if pause is None or getattr(error, "code", 500) < 500:
+                          raise
+                  time.sleep(pause)
 
 
           def cancel(api, run_id):
-              """Returns False if the run ended by itself a moment ago."""
               try:
                   api(f"/actions/runs/{run_id}/cancel", method="POST")
               except urllib.error.HTTPError as error:
-                  if error.code != 409:
+                  if error.code != 409:  # the run is already over: by itself, or by a cancel whose answer was lost
                       raise
-                  return False
-              return True
+
+
+          def rerun(api, run):
+              try:
+                  api(f"/actions/runs/{run['id']}/rerun", method="POST")
+              except urllib.error.HTTPError:
+                  # The first request may have worked although its answer was lost.
+                  if api(f"/actions/runs/{run['id']}")["run_attempt"] == run["run_attempt"]:
+                      raise
 
 
           def newer_run(api, run):
@@ -100,13 +112,14 @@ jobs:
                           return "not re-run: the branch has a newer run"
                       if dry_run:
                           return "would be re-run to skip the job"
-                      api(f"/actions/runs/{run_id}/rerun", method="POST")
+                      rerun(api, run)
                       return "re-run to skip the job"
                   # Without QUICK the choice is not made yet, it may see the full check by itself.
                   if quick and quick["status"] != "completed" and not cancelled:
                       if dry_run:
                           return "would be cancelled and re-run to skip the job"
-                      cancelled = cancel(api, run_id)
+                      cancel(api, run_id)
+                      cancelled = True
                   sleep(PAUSE)
               raise SystemExit(f"znotes-quick run {run_id} did not end in time")
 
