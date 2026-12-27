@@ -94,6 +94,7 @@ public enum MojibakeRepair {
         let sample = String(text.prefix(20_000))
         if looksLikeUppercaseRussian(sample) { return nil }
         let baseline = TextCodec.russianScore(sample)
+        let sampleLikelihood = mayBeNormalCapitals(sample) ? letterLikelihood(sample) : nil
         var best: (pair: Pair, score: Int)?
         for read in readCandidates {
             for actual in actualCandidates where actual != read {
@@ -101,7 +102,11 @@ public enum MojibakeRepair {
                     continue
                 }
                 let score = score(of: result, as: actual)
-                if score > (best?.score ?? baseline + 3) { best = (Pair(readAs: read, actual: actual), score) }
+                guard score > (best?.score ?? baseline + 3) else { continue }
+                // Valid UTF-8 is evidence enough; an 8-bit reading of capitals has to look more Russian than they do.
+                if actual != .utf8, let sampleLikelihood,
+                   !wordsHaveVowels(result.text) || letterLikelihood(result.text) <= sampleLikelihood { continue }
+                best = (Pair(readAs: read, actual: actual), score)
             }
         }
         return best?.pair
@@ -121,11 +126,63 @@ public enum MojibakeRepair {
         return TextCodec.russianScore(result.text) + (actual == .utf8 ? 3 * capitals : 0) - 10 * (result.unrecoverable + controls)
     }
 
+    private static let vowels = Set("АЕЁИОУЫЭЮЯ")
+
+    /// «ОАО «РЖД»», «ТВ, ПК, СМС»: mostly Russian capitals, and the words too long for an abbreviation have vowels.
+    /// Lowercase KOI8-R read as Windows-1251 gives capitals too, but its long words rarely look like that.
+    private static func mayBeNormalCapitals(_ text: String) -> Bool {
+        var capitals = 0, others = 0
+        for scalar in text.unicodeScalars where scalar.value >= 0x80 && scalar.properties.isAlphabetic {
+            if (0x0410...0x042F).contains(scalar.value) || scalar.value == 0x0401 { capitals += 1 } else { others += 1 }
+        }
+        guard capitals > others else { return false }
+        var words = 0, withVowel = 0, letters = 0, vowelCount = 0
+        for word in text.split(whereSeparator: { !$0.isLetter }) {
+            // «лПОЕГ» is «Конец» with the case turned over, as KOI8-R and Windows-1251 do to each other.
+            if word.count > 2, word.first?.isLowercase == true, word.dropFirst().allSatisfy(\.isUppercase) { return false }
+            guard word.count > 5 else { continue }
+            words += 1
+            letters += word.count
+            let found = word.filter(vowels.contains).count
+            vowelCount += found
+            if found > 0 { withVowel += 1 }
+        }
+        return withVowel * 10 >= words * 9 && vowelCount * 10 >= letters * 3
+    }
+
+    /// At least nine words in ten have a vowel; one-letter words («в», «к», «с») do not count.
+    private static func wordsHaveVowels(_ text: String) -> Bool {
+        var words = 0, withVowel = 0
+        for word in text.uppercased().split(whereSeparator: { !$0.isLetter }) where word.count > 1 {
+            words += 1
+            if word.contains(where: vowels.contains) { withVowel += 1 }
+        }
+        return words > 0 && withVowel * 10 >= words * 9
+    }
+
+    /// How often each letter occurs in Russian text, in hundredths of a percent.
+    private static let letterFrequency: [Character: Double] = Dictionary(uniqueKeysWithValues: zip(
+        "ОЕАИНТСРВЛКМДПУЯЫЬГЗБЧЙХЖШЮЦЩЭФЪЁ",
+        [1097, 845, 801, 735, 670, 626, 547, 473, 454, 440, 349, 321, 298, 281, 262, 201, 190, 174, 170, 165, 159, 144,
+         121, 97, 94, 73, 64, 48, 36, 32, 26, 4, 4]))
+    private static let usualPunctuation = Set("«»—–№…“”„’ \u{A0}")
+
+    /// Sum of the logarithms of the letter frequencies, whatever the case: the higher, the more the text looks Russian.
+    /// Symbols that Russian text does not use are rarer than any letter.
+    private static func letterLikelihood(_ text: String) -> Double {
+        var sum = 0.0
+        for character in text where !character.isASCII && !usualPunctuation.contains(character) {
+            let upper = character.uppercased()
+            let frequency = upper.count == 1 ? letterFrequency[Character(upper)] : nil
+            sum += log((frequency ?? 1) / 10_000)
+        }
+        return sum
+    }
+
     /// Capitals score nothing in `russianScore`, so any lowercase reading would beat a normal «ПРИВЕТ МИР».
     /// Text without lowercase letters whose words have vowels is left alone.
     private static func looksLikeUppercaseRussian(_ text: String) -> Bool {
         if text.contains(where: \.isLowercase) { return false }
-        let vowels = Set("АЕЁИОУЫЭЮЯ")
         var words = 0, withVowel = 0, letters = 0, vowelCount = 0
         for word in text.split(whereSeparator: { !$0.isLetter }) where word.count > 2 {
             words += 1
