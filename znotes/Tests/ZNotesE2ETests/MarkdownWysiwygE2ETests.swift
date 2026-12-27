@@ -540,6 +540,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let text = "x\n\n" + (1...40).map { "![](\($0 % 3 == 1 ? "y" : "x").svg?\($0))" }.joined(separator: "\n\n")
         struct Sample { var time: Double, processes: Int, threads: Int, work: Double }
         var samples: [Sample] = []
+        // The pauses: the processes are counted while the images are decoded, and for 4 s after the tab is closed.
         try launch([open(try file("b.md", "last")), open(try file("a.md", text)), command("mode-wysiwyg"), state("\"waiting"), pause(6000), md("s"),
                     action("closeTab"), ["op": "mark", "path": path("closed")], pause(4500), ui("s")], during: { pid in
             samples.append(Sample(time: Date().timeIntervalSince1970, processes: ProcessInspector.children(of: pid, named: self.program).count,
@@ -562,7 +563,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         _ = try file("y.svg", layers)
         var processes: [pid_t] = []
         try launch([open(try file("a.md", "x\n\n![](y.svg?1)\n\n![](y.svg?2)")), command("mode-wysiwyg"), state("\"waiting"), pause(1000),
-                    ["op": "mark", "path": path("now")], pause(60_000)], killWhen: "now",
+                    ["op": "mark", "path": path("now")], pause(60_000) /* killed meanwhile */], killWhen: "now",
                    during: { processes = ProcessInspector.children(of: $0, named: self.program) })
         XCTAssertEqual(processes.count, 2)
         let deadline = Date().addingTimeInterval(10)
