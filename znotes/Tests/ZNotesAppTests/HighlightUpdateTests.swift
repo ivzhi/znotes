@@ -325,6 +325,69 @@ final class HighlightUpdateTests: XCTestCase {
         }
     }
 
+    // MARK: The colors are drawn
+
+    /// What is in TextKit is not yet on the screen: a paragraph drawn before it got its colors has to be drawn again.
+    private func checkDrawnAgain(_ what: String, lines: [Int]? = nil, file: StaticString = #filePath, line: UInt = #line, _ action: () -> Void) {
+        window.displayIfNeeded()
+        CATransaction.flush() // the frame is drawn now, and not after the next turn of the run loop
+        let before = paragraphsOnScreen().filter { $0.drawings > 0 }.map { ($0, $0.drawings) }
+        XCTAssertGreaterThan(before.count, 2, "\(what): paragraphs are drawn", file: file, line: line)
+        action()
+        let deadline = Date().addingTimeInterval(5)
+        func left() -> [Int] {
+            before.compactMap { f, n in
+                // Another paragraph took its place: that one is drawn anew.
+                guard f.drawings == n, let at = f.characterRange?.location, paragraphsOnScreen().contains(where: { $0 === f }) else { return nil }
+                let l = editor.lineIndex.line(at: at)
+                return editor.lineIndex.contentRange(ofLine: l).length > 0 && lines?.contains(l) ?? true ? l : nil
+            }
+        }
+        repeat { settle() } while !left().isEmpty && Date() < deadline
+        XCTAssertEqual(left(), [], "\(what): lines drawn with the old colors", file: file, line: line)
+    }
+
+    /// IVZH-304: the window is drawn before the colors are found, and nothing is scrolled, clicked or typed after that.
+    func testColorsOfAnOpenedFileAreDrawnWithoutScrolling() {
+        let small = "<html>\n<style>\nb { margin: 0 }\n</style>\n<script>\nlet a = 1;\n</script>\n<b id=\"x\">b</b>\n</html>\n"
+        for (name, text) in [("small.html", small), ("big.html", Self.html), ("a.js", Self.code)] {
+            _ = NSApplication.shared
+            window?.close()
+            doc = Document(text: text, fileURL: URL(fileURLWithPath: "/tmp/\(name)"), untitledNumber: nil)
+            editor = doc.makeEditorIfNeeded(settings: AppSettings())
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = editor.scrollView
+            editor.willShow()
+            window.layoutIfNeeded()
+            checkDrawnAgain(name) {}
+            check(name)
+        }
+    }
+
+    func testColorsChangedFromOutsideOfALineAreDrawn() {
+        make(Self.code)
+        checkDrawnAgain("a comment opened above") { replace(NSRange(location: 0, length: 0), "/*") }
+        checkDrawnAgain("closed") { doc.undoManager.undo() }
+        checkDrawnAgain("no language") { doc.languageOverride = .plainText }
+        checkDrawnAgain("the language of the file") { doc.languageOverride = nil }
+    }
+
+    func testBracketPairIsDrawn() {
+        make("f(a,\nb,\nc,\nd);\ne;\n")
+        checkDrawnAgain("a pair", lines: [0, 3]) { tv.setSelectedRange(NSRange(location: 2, length: 0)) }
+        checkDrawnAgain("no pair", lines: [0, 3]) { tv.setSelectedRange(NSRange(location: tv.text.length, length: 0)) }
+    }
+
+    /// Only the lines whose colors change are drawn again.
+    func testNothingElseIsDrawnAgain() {
+        make("f(a,\nb,\nc,\nd);\ne;\n")
+        let before = paragraphsOnScreen().map { ($0, $0.drawings) }
+        tv.setSelectedRange(NSRange(location: 2, length: 0))
+        settle()
+        XCTAssertEqual(before.filter { [1, 2].contains(editor.lineIndex.line(at: $0.0.characterRange!.location)) }.map { $0.0.drawings - $0.1 }, [0, 0])
+    }
+
     // MARK: Brackets and matches
 
     func testBracketPairMovesWithTheCaretAndEdits() {
