@@ -144,8 +144,8 @@ final class TableCellTests: TableTestCase {
 
     // A text in place of the source, with the look of the cell under its own.
     func testTextWidgetInACell() throws {
-        try open("| a :x: b |\n|--:|\n| c |\n\nend", caret: 26)
-        var d = widget(.text, range(":x:"), reveal: .onItsLines)
+        try open("| a @x@ b |\n|--:|\n| c |\n\nend", caret: 26)
+        var d = widget(.text, range("@x@"), reveal: .onItsLines)
         d.text = "крест"
         d.foreground = Decoration.Color.success.rawValue
         set([d])
@@ -155,8 +155,15 @@ final class TableCellTests: TableTestCase {
         XCTAssertNotEqual(text.attribute(.foregroundColor, at: 8, effectiveRange: nil) as? NSColor, .systemGreen)
         XCTAssertEqual((text.attribute(.font, at: 3, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold), true, "of the header")
         XCTAssertEqual((text.attribute(.paragraphStyle, at: 3, effectiveRange: nil) as? NSParagraphStyle)?.alignment, .right)
-        enter(after: "a :x")
-        XCTAssertEqual(cellEditor?.string, "a :x: b")
+        enter(after: "a @x")
+        XCTAssertEqual(cellEditor?.string, "a @x@ b")
+    }
+
+    func testEmojiInACell() throws {
+        try open("| a :tent: b |\n|---|\n| c |\n\nend", caret: 26)
+        XCTAssertEqual(try XCTUnwrap(grid).attributedText(of: 0).string, "a ⛺ b")
+        enter(after: "a :te")
+        XCTAssertEqual(cellEditor?.string, "a :tent: b")
     }
 
     // FR-T9, AC-T7, 52: no cell is hidden; a missing one is shown empty.

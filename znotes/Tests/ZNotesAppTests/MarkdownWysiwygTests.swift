@@ -92,6 +92,30 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
+    // Emoji by name: in the font of its line, the line is as high with the cursor in it as without, copying gives the name.
+    func testEmojiByName() throws {
+        let text = "# :tent: A\n\n:tent:\n\nx :cat: a:b:c\n\nplain"
+        try open(text, caret: (text as NSString).range(of: "plain").location)
+        XCTAssertEqual(shownText, "▢ A\n\n▢\n\nx ▢ a:b:c\n\nplain")
+        let size = { (line: Int) in
+            let shown = self.paragraph(at: self.editor.lineIndex.start(ofLine: line))?.look?.widgets.first?.text
+            return (shown?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize ?? 0
+        }
+        XCTAssertGreaterThan(size(0), size(2), "large in a heading")
+        let rows = (0..<7).map { y(ofLine: $0) }
+        for line in [0, 2, 4] {
+            select(editor.lineIndex.start(ofLine: line))
+            for (l, row) in rows.enumerated() { XCTAssertEqual(y(ofLine: l), row, accuracy: 1, "caret in \(line), line \(l)") }
+        }
+        select(range("plain").location)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        tv.setSelectedRange(NSRange(location: 0, length: tv.text.length))
+        XCTAssertTrue(tv.writeSelection(to: board, types: tv.writablePasteboardTypes))
+        XCTAssertEqual(board.string(forType: .string), text)
+        XCTAssertFalse(doc.isDirty)
+    }
+
     // Indexes: hidden marks, and the line is as high with the cursor in it as without. One `~` does not strike out.
     func testIndexes() throws {
         for eol in ["\n", "\r\n"] {
