@@ -592,6 +592,7 @@ impl Doc {
 
     /// The plugin shows formatted text in this tab: znotes may keep it in a column of the width in the settings
     /// (`host.text_column_unit`, `host.text_column`). `false` gives the text the whole width again.
+    /// Formatted text also has its own choice of the font, at first the main one: call it with no limit in the settings, too.
     /// An older znotes answers [`Error::UNSUPPORTED`]; ask `has_capability("editor.text_column")`.
     pub fn set_text_column(&self, on: bool) -> Result<()> {
         const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, set_text_column) + core::mem::size_of::<usize>();

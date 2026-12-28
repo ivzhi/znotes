@@ -7,9 +7,11 @@ final class FontSettingsTests: XCTestCase {
         let old = #"{"id":"6E1F0B2A-1111-4222-8333-944444444444","isDirty":false,"hasContent":false,"encoding":"utf8","hasBOM":false,"lineEnding":"lf","selection":[0,0],"scrollY":0}"#
         var tab = try JSONDecoder().decode(TabState.self, from: Data(old.utf8))
         XCTAssertNil(tab.monospaced, "nil is read as on")
-        tab.monospaced = false
+        XCTAssertNil(tab.formattedMonospaced, "nil is read as off")
+        (tab.monospaced, tab.formattedMonospaced) = (false, true)
         let again = try JSONDecoder().decode(TabState.self, from: JSONEncoder().encode(tab))
         XCTAssertEqual(again.monospaced, false)
+        XCTAssertEqual(again.formattedMonospaced, true)
         XCTAssertEqual(SessionState.currentVersion, 1, "the session version did not change")
     }
 

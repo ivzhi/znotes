@@ -405,7 +405,8 @@ typedef struct ZnHostApiV1 {
 
     /* Capability "editor.text_column". `on`: the plugin shows formatted text in this tab, and znotes may keep it in a column
      * of the width in the settings ("host.text_column_unit", "host.text_column"). false: the text takes the whole width again.
-     * With no limit in the settings it changes nothing. Detaching and disabling the plugin take it back. */
+     * Formatted text also has its own choice of the font, at first the main one and not the monospaced one: call it with no
+     * limit in the settings, too. Detaching and disabling the plugin take it back. */
     ZnStatus (*set_text_column)(ZnPlugin self, ZnDoc doc, bool on);
 } ZnHostApiV1;
 

@@ -743,7 +743,7 @@ final class TableCommandTests: TableTestCase {
 
     // 45: ↑ and ↓ go by the lines of the cell first.
     func testArrowsInALongCell() throws {
-        let long = String(repeating: "word ", count: 40) + "last"
+        let long = String(repeating: "word ", count: 60) + "last"
         try open("one\n\n| a | b |\n|---|---|\n| c | \(long) |\n| e | f |\n", caret: 0)
         enter(after: "last")
         let cell = try XCTUnwrap(cellEditor), lines = Int((cell.frame.height / cell.caretRect(at: cell.place.location).height).rounded())
