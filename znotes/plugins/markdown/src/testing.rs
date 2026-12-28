@@ -27,6 +27,10 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     if name == "test-panic" {
         panic!("test");
     }
+    if name == "test-hidden-room" {
+        app.hidden_room = arg.parse().map_err(|_| Error::INVALID_ARG)?;
+        return Ok(());
+    }
     if name == "test-hold-images" {
         app.held = Some(Vec::new());
         return Ok(());
@@ -186,7 +190,13 @@ fn state(app: &App, key: u64) -> String {
                 quote(url, &mut out);
                 let _ = write!(out, ":[{width},{height}]");
             }
-            let _ = write!(out, "}},\"drawn\":{},\"diagrams\":[{}]", l.drawn_diagrams(), l.diagram_state());
+            let _ = write!(
+                out,
+                "}},\"drawn\":{},\"waiting\":{}",
+                l.drawn_diagrams(),
+                l.diagrams.len() - l.drawn_diagrams()
+            );
+            let _ = write!(out, ",\"diagrams\":[{}]", l.diagram_state());
         }
         let first = t.doc.visible_range().and_then(|v| t.doc.text_range(v)).unwrap_or_default();
         out.push_str(",\"first\":");

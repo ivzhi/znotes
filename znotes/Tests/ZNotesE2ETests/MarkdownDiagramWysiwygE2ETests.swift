@@ -270,25 +270,27 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
 
     // NFR-D3: pixels that are not on the screen are limited, together in all tabs. The places stay as they are.
     func testDiagramsOffTheScreenAreUnloaded() throws {
-        let count = 24
-        // About 9 MB each with the copy that the view has.
+        let count = 24, room = 16 << 20
+        // Nothing that has been on the screen waits for its picture or for its pixels.
+        let settled = [pause(150), state("\"waiting\":0,", timeout: 40)]
+        // About 9 MB each with the copy that the view has, and a quarter of that on a screen that is not Retina.
         func text(_ tab: Int) -> String {
             "x\n\n" + (0..<count).map { n in "## Part \(n)\n\n" + block("sequenceDiagram\n" + (0..<7).map { "  P\($0)->>P\($0 + 1): tab \(tab) message \(n)" }.joined(separator: "\n")) }.joined(separator: "\n") + "\nend\n"
         }
         var steps: [[String: Any]] = [["op": "window-width", "size": 1500], ["op": "window-grow", "size": 300]]
         for tab in 0..<2 {
-            steps += [open(try file("\(tab).md", text(tab))), command("mode-wysiwyg"), formatted]
-            for n in 0..<count { steps += [["op": "scroll-text", "range": [at("## Part \(n)\n", text(tab)), 0]], pause(350)] }
-            steps += [pause(700), md("\(tab)"), ["op": "dump", "path": path("tabs-\(tab)")]]
+            steps += [open(try file("\(tab).md", text(tab))), command("mode-wysiwyg"), formatted, command("test-hidden-room", "\(room)")]
+            for n in 0..<count { steps += [["op": "scroll-text", "range": [at("## Part \(n)\n", text(tab)), 0]]] + settled }
+            steps += [drawn(count), md("\(tab)"), ["op": "dump", "path": path("tabs-\(tab)")]]
         }
-        steps += [["op": "select-tab", "index": 0], pause(500), ["op": "scroll-text", "range": [0, 0]], pause(1500), md("back")]
+        steps += [["op": "select-tab", "index": 0], pause(500), ["op": "scroll-text", "range": [0, 0]]] + settled + [md("back")]
         try launch(steps)
         for name in ["0", "1", "back"] {
             let all = try diagrams(name)
             XCTAssertEqual(all.count, count)
             XCTAssertEqual(Set(all.compactMap { ($0["frame"] as? [Double])?[1] }).count, 1, "the same places, \(name)")
             let hidden = all.filter { !isVisible($0) }.compactMap { $0["bytes"] as? Int }.reduce(0, +)
-            XCTAssertLessThanOrEqual(hidden, 128 << 20, name)
+            XCTAssertLessThanOrEqual(hidden, room, name)
             for d in all where isVisible(d) { XCTAssertGreaterThan(try XCTUnwrap(d["bytes"] as? Int), 0, name) }
         }
         XCTAssertTrue(try diagrams("1").contains { $0["bytes"] as? Int == 0 }, "the case is about more than the limit")

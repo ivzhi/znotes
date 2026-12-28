@@ -638,9 +638,8 @@ mod tests {
     #[test]
     fn many_open_and_close_tags_are_linear() {
         let text = "<div>\n\n</p>\n\n".repeat(20_000);
-        let t = std::time::Instant::now();
-        assert_eq!(render(&text).len(), 40_000);
-        assert!(t.elapsed().as_secs() < 5);
+        let took = crate::clock::took(|| assert_eq!(render(&text).len(), 40_000));
+        assert!(took.as_secs() < 5, "{took:?}");
     }
 
     #[test]

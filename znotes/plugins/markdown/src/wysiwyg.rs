@@ -32,7 +32,7 @@ const SOME_AREA: Area = Area { width: 600.0, column: 600.0, height: 400.0, scale
 const LOCAL_AT_ONCE: usize = 2;
 const WEB_AT_ONCE: usize = 4;
 /// Memory for images that are not on the screen, in all tabs together. Those seen last stay.
-const HIDDEN_IMAGES: usize = 128 << 20;
+pub const HIDDEN_IMAGES: usize = 128 << 20;
 /// Files from the web kept to decode them again, in all tabs together. The rest is not kept.
 const KEPT_FILES: usize = 100 << 20;
 /// Every level of headings has its size.
@@ -663,7 +663,7 @@ impl App {
         let now = self.ids;
         let looks = self.tabs.values_mut().filter_map(|t| t.look.as_mut());
         let mut bytes: usize = looks.map(|l| l.note_seen(now) + l.note_diagrams(now)).sum();
-        if bytes <= HIDDEN_IMAGES {
+        if bytes <= self.hidden_room {
             return;
         }
         let looks = self.tabs.iter().filter_map(|(key, t)| Some((*key, t.look.as_ref()?)));
@@ -677,7 +677,7 @@ impl App {
         hidden.sort_unstable();
         let mut changed = HashSet::new();
         for (_, key, what, size) in hidden {
-            if bytes <= HIDDEN_IMAGES {
+            if bytes <= self.hidden_room {
                 break;
             }
             if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {

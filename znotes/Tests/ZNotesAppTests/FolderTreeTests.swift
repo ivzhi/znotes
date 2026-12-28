@@ -19,11 +19,7 @@ final class FolderTreeTests: XCTestCase {
         _ = NSApplication.shared
         // macOS delays the timers of an app that nobody sees, as with a locked screen. The tests time what the user sees.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "FolderTreeTests")
-        // The tree goes here through the temporary folder, where other programs make folders all the time, and it shows a
-        // hundred of them on a page. With "!" the name sorts before theirs and stays on the first one.
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-tree-\(UUID().uuidString.prefix(8))")
-        // A late save of the settings writes the folder again after tearDown.
-        removeAtExit(support)
+        support = treeTestFolder("znotes-tree")
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         root = files.standardizedFileURL.path
@@ -40,6 +36,7 @@ final class FolderTreeTests: XCTestCase {
             w.window?.makeFirstResponder(nil)
             w.window?.close()
         }
+        app.flushSettings(reportingErrors: false) // a write put off would make the folder again after its removal
         PluginHost.shared = nil
         Document.onPluginTextChange = nil
         Document.diskLoader = nil

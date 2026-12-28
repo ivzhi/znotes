@@ -130,6 +130,8 @@ pub struct App {
     /// Tests: the web, by address, and what has been asked for there.
     pub web: HashMap<String, Box<dyn Fn() -> Loaded>>,
     pub requests: Vec<String>,
+    /// `HIDDEN_IMAGES`; tests set another one: how many pixels a picture has depends on the screen.
+    pub hidden_room: usize,
 }
 
 impl App {
@@ -198,6 +200,7 @@ impl App {
             held: None,
             web: HashMap::new(),
             requests: Vec::new(),
+            hidden_room: crate::wysiwyg::HIDDEN_IMAGES,
         })
     }
 

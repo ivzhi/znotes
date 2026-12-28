@@ -151,8 +151,7 @@ mod tests {
     fn long_documents_are_compared_quickly() {
         let old: Vec<u64> = (0..200_000).collect();
         let new: Vec<u64> = (0..200_000).rev().collect();
-        let t = std::time::Instant::now();
-        assert_eq!(apply(&old, &new, &diff(&old, &new)[..0]), old);
-        assert!(t.elapsed().as_secs() < 5);
+        let took = crate::clock::took(|| assert_eq!(apply(&old, &new, &diff(&old, &new)[..0]), old));
+        assert!(took.as_secs() < 5, "{took:?}");
     }
 }
