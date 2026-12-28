@@ -280,12 +280,15 @@ texts! {
     COPY_PICTURE: "Копировать картинку", "Copy Picture";
     // note: a button that opens the window to save a diagram as an image
     SAVE_PNG: "Сохранить PNG…", "Save PNG…";
+    // note: a button that opens the window to save a diagram as a vector image
+    SAVE_SVG: "Сохранить SVG…", "Save SVG…";
     DIAGRAM_BIGGER: "Диаграмма: крупнее", "Diagram: Zoom In";
     DIAGRAM_SMALLER: "Диаграмма: мельче", "Diagram: Zoom Out";
     DIAGRAM_FIT: "Диаграмма: вписать", "Diagram: Fit";
     DIAGRAM_OPEN: "Диаграмма: открыть крупно", "Diagram: Open Large";
     DIAGRAM_COPY: "Диаграмма: копировать картинку", "Diagram: Copy Picture";
     DIAGRAM_SAVE: "Диаграмма: сохранить PNG…", "Diagram: Save PNG…";
+    DIAGRAM_SAVE_SVG: "Диаграмма: сохранить SVG…", "Diagram: Save SVG…";
     // note: a short message: the command did nothing; "Split" is a view mode
     NO_DIAGRAM: "Нет диаграммы: команды для диаграмм работают в «Сплите» и WYSIWYG", "No diagram: the commands for diagrams work in Split and WYSIWYG";
     // note: a short message: the diagram at the cursor is still being drawn or has an error

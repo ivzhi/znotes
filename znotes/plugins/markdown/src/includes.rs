@@ -8,7 +8,7 @@
 
 use crate::address::{has_scheme, is_c4, Address};
 use crate::diagram_wire::{Link, LARGEST_FILE, LARGEST_FILES, MOST_FILES, MOST_LINKS};
-use crate::include_scan::{first_diagram, scan, words};
+use crate::include_scan::{scan, scan_all, words};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, c_int, OsStr};
 use std::fs::File;
@@ -172,7 +172,7 @@ impl Included {
         };
         // What is not there yet, and where it is named.
         let mut waiting: Vec<(u32, String, Needs)> = Vec::new();
-        let its = scan(first_diagram(text));
+        let its = scan_all(text);
         // A variable that is still there gets its value from some file.
         // A library is there with small letters; as it is written, it comes below.
         let is_written = |b: &str| its.paths.iter().any(|p| is_same_library(p, b));

@@ -269,11 +269,6 @@ fn answers_of_plantuml() {
     assert_eq!((&*titled.title, &*titled.kind, titled.shown), ("a b", "sequence", (1, 1)));
     assert!(titled.size.0 > 50.0 && titled.svg.contains(&format!("height=\"{}\"", titled.size.1)));
 
-    // Several in one block: the first is drawn, and an error in another one is not seen.
-    let three = "@startuml\nclass A\n@enduml\n\n@startjson\n{}\n@endjson\n@startuml\nfoo bar\n@enduml\n";
-    let first = draw(&engine, three);
-    assert_eq!((first.shown, &*first.kind), ((1, 3), "classDiagram"));
-    assert_eq!(first.svg, draw(&engine, "@startuml\nclass A\n@enduml").svg);
     // The version is that of the program, not a word of a template.
     assert!(draw(&engine, "@startuml\nversion\n@enduml").svg.contains(PLANTUML.trim()));
 
@@ -299,6 +294,85 @@ fn answers_of_plantuml() {
     // This version takes the words and draws no shadow. When it does, svg_clean.rs has to learn its filters.
     let shadow = draw(&engine, "skinparam shadowing true\nclass A\nA --> B").svg;
     assert!(!shadow.contains("filter"), "{shadow}");
+}
+
+/// Several in one block are one picture. Each is drawn as if it were alone.
+#[test]
+fn all_diagrams_of_a_block() {
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    let (one, two) = ("@startuml\ntitle T\nclass A\nA --> B\n@enduml", "@startuml\nA -> B : hello\n@enduml");
+    let alone = [one, two].map(|t| draw(&engine, t));
+    let both = draw(&engine, &format!("{one}\nbetween\n{two}\n"));
+    assert_eq!((both.shown, &*both.kind, &*both.title), ((2, 2), "classDiagram", "T"));
+    assert_eq!(both.size.0, alone[0].size.0.max(alone[1].size.0));
+    assert_eq!(both.size.1, alone[0].size.1 + 16.0 + alone[1].size.1);
+    let count = |svg: &str| roxmltree::Document::parse(svg).unwrap().descendants().filter(|n| n.is_element()).count();
+    assert_eq!(count(&both.svg), 1 + alone.iter().map(|d| count(&d.svg)).sum::<usize>());
+    let words = |svg: &str| {
+        let document = roxmltree::Document::parse(svg).unwrap();
+        document.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(words(&both.svg), format!("{} {}", words(&alone[0].svg), words(&alone[1].svg)));
+
+    // An error in any is an error, with its line in the block.
+    let failure = engine.draw(&format!("{one}\n\n@startuml\nA -> B\nfoo bar\n@enduml"), false, "").unwrap_err();
+    assert_eq!((failure.fault, failure.line), (Fault::Text, 9));
+    let asked = engine.draw(&format!("{one}\n@startuml\n!include b.puml\n@enduml"), false, "").unwrap_err();
+    assert_eq!((asked.fault, &*asked.message), (Fault::Asked, "b.puml"));
+    // The paths are those of all, also after one that is wrong without its file.
+    let text = "@startuml\n!include a.puml\nfoo bar\n@enduml\n@startuml\n!$x = \"b\"\n!include $x.puml\n@enduml";
+    assert_eq!(engine.collect(text).unwrap(), ["a.puml", "b.puml"]);
+    // Values stay in their own diagram.
+    let text = "@startuml\n!$x = \"known\"\nA -> B : $x\n@enduml\n@startuml\nA -> B : $x\n@enduml";
+    assert_eq!(draw(&engine, text).svg.matches("known").count(), 1);
+
+    // Too many: the first ones, and a count.
+    let many = draw(&engine, &format!("{two}\n").repeat(30));
+    assert!(many.shown.1 == 30 && (1..=20).contains(&many.shown.0), "{:?}", many.shown);
+}
+
+/// The colors of one diagram do not come from another, and all stand on one sheet.
+#[test]
+fn colors_of_several_diagrams() {
+    let engine = engine::Engine::load(Language::PlantUml).unwrap();
+    let uml = |text: &str| format!("@startuml\n{text}\n@enduml\n");
+    let (plain, light, dark) = (uml("A -> B : x"), uml("A -[#red]> B"), uml("!theme cyborg\nA -> B : x"));
+    let clear = uml("skinparam backgroundColor transparent\nskinparam defaultFontColor white\nskinparam sequenceArrowColor white\nA -> B : x");
+    for (text, backing) in [
+        (plain.repeat(2), Backing::App),
+        (format!("{plain}{light}"), Backing::Light),
+        (dark.repeat(2), Backing::Dark),
+        (format!("{plain}{dark}"), Backing::Light),
+        // Known only after the first is drawn: C4 has colors of its own.
+        (format!("{plain}{}", uml("!$c = \"C4\"\n!include <$c/C4_Context>\nPerson(a, \"A\")")), Backing::Light),
+    ] {
+        let both = [false, true].map(|dark| engine.draw(&text, dark, "").unwrap());
+        assert_eq!(both[0].backing, backing, "{text}");
+        assert_eq!(both[0].svg == both[1].svg, backing != Backing::App, "{text}");
+    }
+    assert!(!draw(&engine, &format!("{light}{light}")).svg.contains("#1e1e1e"));
+    if draw(&engine, &clear).backing == Backing::Dark {
+        assert!(draw(&engine, &format!("{light}{clear}")).svg.contains("#1e1e1e"));
+    } else {
+        panic!("the case is about light letters on nothing");
+    }
+
+    // Names of gradients, and what refers to them, are different.
+    let gradient = |from| {
+        let paint = format!(
+            "<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"{from}\"/></linearGradient></defs>"
+        );
+        let shape = "<rect width=\"9\" height=\"9\" fill=\"url(#g)\"/>";
+        uml(&format!("sprite x <svg viewBox=\"0 0 9 9\">{paint}{shape}</svg>\nA -> B : <$x>"))
+    };
+    let svg = draw(&engine, &format!("{}{}", gradient("red"), gradient("green"))).svg;
+    let clean = svg_clean::clean(&svg, (100.0, 100.0)).unwrap();
+    let document = roxmltree::Document::parse(&clean).unwrap();
+    let ids: Vec<&str> = document.descendants().filter_map(|n| n.attribute("id")).collect();
+    assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len());
+    let used: Vec<&str> =
+        document.descendants().filter_map(|n| n.attribute("fill")?.strip_prefix("url(#")?.strip_suffix(')')).collect();
+    assert!(used.len() >= 2 && used.iter().all(|u| ids.contains(u)) && used.first() != used.last(), "{used:?} {ids:?}");
 }
 
 /// What one block looks like does not depend on others: `A -> B` is right in several kinds, and the engine would take that

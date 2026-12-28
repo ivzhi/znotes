@@ -6,7 +6,7 @@
 
 use crate::bytes::Bytes;
 use crate::diagram_wire::{read_drawing, read_failure, read_paths, Drawing, Failure, Fault, Language, Part, Request};
-use crate::include_scan::{first_diagram, scan};
+use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
 use crate::raster::Raster;
 use crate::{spawn, svg_clean};
@@ -271,7 +271,7 @@ fn draw(
     let mut included = match includes {
         Some(access) => {
             let block = text.clone();
-            let uncertain = work.within(move || scan(first_diagram(&block)).uncertain)?;
+            let uncertain = work.within(move || scan_all(&block).uncertain)?;
             let built = if uncertain { work.collect(&text)? } else { Arc::default() };
             let text = text.clone();
             Some(work.within(move || Included::find(&text, &built, access))?.map_err(Trouble::Include)?)

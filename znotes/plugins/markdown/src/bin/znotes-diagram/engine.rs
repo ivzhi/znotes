@@ -166,12 +166,12 @@ impl Engine {
         let mut part = |i: usize| answer.get_mut(i).map(std::mem::take).unwrap_or_default();
         let number = |text: String| text.parse::<f64>().unwrap_or(0.0);
         match part(0).as_str() {
-            "drawn" if length >= 8 => {
-                let svg = part(7);
+            "drawn" if length >= 9 => {
+                let svg = part(8);
                 if svg.len() > LARGEST_SVG {
                     return Err(Failure::new(Fault::Limit, 0, ""));
                 }
-                let warnings = (8..length.min(8 + 2 * MOST_WARNINGS)).step_by(2);
+                let warnings = (9..length.min(9 + 2 * MOST_WARNINGS)).step_by(2);
                 Ok(Drawing {
                     svg,
                     size: (number(part(1)).clamp(1.0, LARGEST_SIDE), number(part(2)).clamp(1.0, LARGEST_SIDE)),
@@ -180,9 +180,9 @@ impl Engine {
                         1 => Backing::Light,
                         _ => Backing::Dark,
                     },
-                    shown: (1, (number(part(4)) as u32).max(1)),
-                    kind: part(5),
-                    title: part(6),
+                    shown: (number(part(4)) as u32, number(part(5)) as u32),
+                    kind: part(6),
+                    title: part(7),
                     warnings: warnings.map(|i| Warning { code: part(i), text: part(i + 1) }).collect(),
                 })
             }

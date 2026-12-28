@@ -118,7 +118,7 @@ impl LargeView {
         bar.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
         );
-        for act in [Act::Out, Act::In, Act::Fit, Act::Copy, Act::Save] {
+        for act in [Act::Out, Act::In, Act::Fit, Act::Copy, Act::Save, Act::SaveSvg] {
             let target: &AnyObject = sheet.canvas();
             let title = NSString::from_str(&act.title().get(host));
             // SAFETY: the canvas takes these actions and lives as long as the window.

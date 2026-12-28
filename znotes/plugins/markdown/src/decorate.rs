@@ -5,6 +5,7 @@
 //! else stays as it is in the source.
 
 use crate::diagram_wire::Language;
+use crate::directives;
 use crate::html::{diagram_language, diagram_text};
 use crate::parse::{
     heading_name, is_note, note_address, note_back_address, note_label, parse, SourceMap, HIGHLIGHT, SUBSCRIPT,
@@ -518,7 +519,9 @@ impl<'a> Page<'a> {
         let (first, last) = (self.line_at(r.start), self.line_at(r.end));
         if c.fenced {
             let end = self.content(last);
-            let fence = self.text[end.clone()].bytes().all(|b| b == c.fence_char) && end.len() >= c.fence_length;
+            let marks = &self.text[end.clone()];
+            let fence = marks.bytes().all(|b| b == c.fence_char) || directives::is_end(marks);
+            let fence = fence && end.len() >= c.fence_length;
             // Without the closing line this is not finished: shown as it is.
             if !c.closed || last == first || !fence {
                 return;
@@ -1408,12 +1411,15 @@ pub mod tests {
         let is_drawn =
             |text: &str| decorations(text).iter().any(|d| matches!(d.what, What::Widget(Widget::Diagram { .. })));
         assert!(is_drawn("  ~~~~ puml x\na\n~~~~") && is_drawn("```PlantUML\na\n```"));
+        assert!(is_drawn("```c4plantuml\na\n```") && is_drawn("~~~ UML\na\n~~~") && is_drawn("::: mermaid\na\n:::"));
         let long = |n: usize| format!("```mermaid\n{}\n```", "я".repeat(n));
         assert!(is_drawn(&long(10_000)) && !is_drawn(&long(10_001)), "znotes has no decorations in such a line");
         for code in [
             "```mermaid\na",
             "```mermaid\n \n```",
             "```js\na\n```",
+            "::: mermaid\na",
+            "> ::: mermaid\n> a\n> :::",
             "> ```mermaid\n> a\n> ```",
             "- ```mermaid\n  a\n  ```",
         ] {

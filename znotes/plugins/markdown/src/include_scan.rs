@@ -35,21 +35,44 @@ pub fn includes(text: &str) -> bool {
     text.contains("!include") || (text.contains("!theme") && text.contains(" from "))
 }
 
-/// The lines the engine draws of a block with several diagrams: up to the end of the first.
-pub fn first_diagram(text: &str) -> &str {
+/// Of one text. The rest is not drawn: the same number is in assets/plantuml-glue.js.
+const MOST_DIAGRAMS: usize = 20;
+
+/// Diagrams of a text, as the engine is given them: each up to its end, the first with what is before it.
+fn diagrams(text: &str) -> impl Iterator<Item = &str> {
     let sign = |line: &str, word: &str| {
         let line = line.trim_start();
         line.starts_with(['@', '\\']) && line.get(1..=word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word))
     };
-    let (mut at, mut started) = (0, false);
-    for line in text.split_inclusive(['\n', '\r']) {
-        at += line.len();
-        started |= sign(line, "start");
-        if started && sign(line, "end") {
-            return &text[..at];
+    let (mut at, mut from, mut lines) = (0, Some(0), text.split_inclusive(['\n', '\r']));
+    let next = move || {
+        let mut started = false;
+        for line in lines.by_ref() {
+            let start = at;
+            at += line.len();
+            if !started && sign(line, "start") {
+                started = true;
+                from = from.or(Some(start));
+            } else if started && sign(line, "end") {
+                return from.take().map(|f| &text[f..at]);
+            }
         }
+        // One without an end, or a text without any sign.
+        from.take().map(|f| &text[f..])
+    };
+    std::iter::from_fn(next).take(MOST_DIAGRAMS)
+}
+
+/// What all diagrams of a text include. Values of one are not known in another.
+pub fn scan_all(text: &str) -> Scan {
+    let mut out = Scan::default();
+    let mut seen = HashSet::new();
+    for its in diagrams(text).map(scan) {
+        out.paths.extend(its.paths.into_iter().filter(|p| seen.insert(p.clone())));
+        out.uncertain |= its.uncertain;
+        out.names.extend(its.names);
     }
-    text
+    out
 }
 
 enum Value {
@@ -400,11 +423,27 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_diagram() {
-        let text = "@startuml\n!include a\n@enduml\n@startuml\n!include b\n@enduml";
-        assert_eq!(first_diagram(text), "@startuml\n!include a\n@enduml\n");
-        assert_eq!(first_diagram("!include a\n!include b"), "!include a\n!include b");
-        assert_eq!(first_diagram("  @StartUml\r\nя\r\n@endUML"), "  @StartUml\r\nя\r\n@endUML");
+    fn all_diagrams_of_a_text() {
+        fn all(text: &str) -> Vec<&str> {
+            diagrams(text).collect()
+        }
+        let (one, two) = ("x\n@startuml\n!include a\n@enduml\n", "@startuml\n!include b\n@enduml");
+        assert_eq!(all(&format!("{one}!include between\n{two}\n!include after")), [one, &format!("{two}\n")]);
+        assert_eq!(all("!include a\n!include b"), ["!include a\n!include b"]);
+        assert_eq!(all("  @StartUml\r\nя\r\n@endUML"), ["  @StartUml\r\nя\r\n@endUML"]);
+        assert_eq!(all("@startuml\na\n@enduml\n@startuml\nb"), ["@startuml\na\n@enduml\n", "@startuml\nb"]);
+        assert_eq!(all(&"@startuml\n@enduml\n".repeat(50)).len(), MOST_DIAGRAMS);
         assert!(includes("!include a") && includes("!theme a from b") && !includes("!theme a\n!define x"));
+    }
+
+    /// The engine forgets values after `@enduml`.
+    #[test]
+    fn a_value_is_for_its_own_diagram() {
+        let its = scan_all(
+            "@startuml\n!define X a\n!include X\n@enduml\n@startuml\n!include X\n!include X/c\n!include a\n@enduml",
+        );
+        assert_eq!(its.paths, ["a", "X", "X/c"]);
+        assert!(!its.uncertain && its.names.contains("X"));
+        assert!(scan_all("@startuml\n@enduml\n@startuml\n!include %f()\n@enduml").uncertain);
     }
 }

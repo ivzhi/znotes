@@ -248,14 +248,32 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
                         until("(\(shown).join() === Array(6).fill('image').join()) || (scrollTo(0, scrollY > 99 ? 0 : 1e5), false)", "true", timeout: 40),
                         eval("[...document.querySelectorAll('.diagram img')].map(i => i.alt)", "labels"),
                         eval("[...document.querySelectorAll('.diagram img')].map(i => i.title)", "engines"),
+                        eval("(i => i.getAttribute('height') > 2 * i.getAttribute('width'))(document.querySelectorAll('.diagram img')[2])", "both"),
                         eval("[...document.querySelectorAll('.diagram')].map(d => d.querySelector('.sheet').className)", "sheets"),
                         eval("[...document.querySelectorAll('.diagram figcaption')].map(c => c.innerText)", "notes"),
                         ["op": "save"], pause(300)])
             XCTAssertEqual(try value("labels"), #"["Диаграмма последовательности: Вход","Диаграмма последовательности","Диаграмма классов","Диаграмма C4","Диаграмма C4","Блок-схема"]"#)
             XCTAssertEqual(try value("engines"), "[" + (Array(repeating: "\"PlantUML 1.2026.10\"", count: 5) + ["\"Mermaid 13.0.0\""]).joined(separator: ",") + "]")
             XCTAssertEqual(try value("sheets"), #"["sheet","sheet","sheet","sheet light","sheet light","sheet"]"#)
-            XCTAssertEqual(try value("notes"), "[\"Показано 1 из 2\"]")
+            XCTAssertEqual(try value("notes"), "[]")
+            XCTAssertEqual(try value("both"), "true", "all diagrams of a block, one under another")
             XCTAssertEqual(try Data(contentsOf: url), before)
+        }
+    }
+
+    // FR-D2, AC-D3: other names of the blocks and the marks of Azure DevOps. Without an end it is a text, and the file stays as it is.
+    func testOtherNamesOfBlocks() throws {
+        let text = "::: mermaid\ngraph TD; A-->B\n\n\nB-->C\n:::\n\n" + block("Bob -> Alice : hello", "uml") + "\n"
+            + block("!include <C4/C4_Context>\nPerson(u, \"User\")", "c4plantuml") + "\n> - ::: mermaid\n>   graph TD; D-->E\n>   :::\n\n::: mermaid\ngraph TD; X-->Y\n"
+        for (name, body) in [("lf.md", text), ("crlf.md", "\u{feff}" + text.replacingOccurrences(of: "\n", with: "\r\n"))] {
+            let url = try file(name, body), before = try Data(contentsOf: url)
+            try launch([open(url), command("mode-split"),
+                        until("(\(shown).join() === Array(4).fill('image').join()) || (scrollTo(0, scrollY > 99 ? 0 : 1e5), false)", "true", timeout: 40),
+                        eval("[...document.querySelectorAll('.diagram img')].map(i => i.alt)", "labels"), eval("document.body.innerText", "text"),
+                        ["op": "save"], pause(300)])
+            XCTAssertEqual(try value("labels"), #"["Блок-схема","Диаграмма последовательности","Диаграмма C4","Блок-схема"]"#, name)
+            XCTAssertTrue(try value("text").contains("::: mermaid\\ngraph TD; X-->Y"), try value("text"))
+            XCTAssertEqual(try Data(contentsOf: url), before, name)
         }
     }
 

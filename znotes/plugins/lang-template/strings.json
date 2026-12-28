@@ -4225,6 +4225,11 @@
         "en": "Diagram: Save PNG…",
         "text": ""
       },
+      "Diagram: Save SVG…": {
+        "ru": "Диаграмма: сохранить SVG…",
+        "en": "Diagram: Save SVG…",
+        "text": ""
+      },
       "Diagram: Zoom In": {
         "ru": "Диаграмма: крупнее",
         "en": "Diagram: Zoom In",
@@ -4601,6 +4606,12 @@
         "ru": "Сохранить PNG…",
         "en": "Save PNG…",
         "note": "a button that opens the window to save a diagram as an image",
+        "text": ""
+      },
+      "Save SVG…": {
+        "ru": "Сохранить SVG…",
+        "en": "Save SVG…",
+        "note": "a button that opens the window to save a diagram as a vector image",
         "text": ""
       },
       "Save the file so that the diagram can include other files": {

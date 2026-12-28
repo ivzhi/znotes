@@ -17,8 +17,12 @@ const OVERHEAD: usize = 1 << 10;
 
 /// The language of a block of code, by the first word after the fence.
 pub fn language(name: &str) -> Option<Language> {
-    let names = [("mermaid", Language::Mermaid), ("plantuml", Language::PlantUml), ("puml", Language::PlantUml)];
-    names.iter().find(|n| n.0.eq_ignore_ascii_case(name)).map(|n| n.1)
+    let is = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+    match () {
+        () if is(&["mermaid"]) => Some(Language::Mermaid),
+        () if is(&["plantuml", "puml", "c4plantuml", "uml"]) => Some(Language::PlantUml),
+        () => None,
+    }
 }
 
 pub fn engine(language: Language) -> String {
@@ -381,8 +385,10 @@ mod tests {
     #[test]
     fn languages() {
         assert!(["mermaid", "Mermaid"].iter().all(|n| language(n) == Some(Language::Mermaid)));
-        assert!(["plantuml", "PlantUML", "puml"].iter().all(|n| language(n) == Some(Language::PlantUml)));
-        assert!(["", "mermaid2", "js", "uml"].iter().all(|n| language(n).is_none()));
+        assert!(["plantuml", "PlantUML", "puml", "c4plantuml", "UML"]
+            .iter()
+            .all(|n| language(n) == Some(Language::PlantUml)));
+        assert!(["", "mermaid2", "js", "umlx", "c4"].iter().all(|n| language(n).is_none()));
     }
 
     #[test]

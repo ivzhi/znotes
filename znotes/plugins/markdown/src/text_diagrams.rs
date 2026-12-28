@@ -305,7 +305,7 @@ impl App {
             Act::In => Zoom::In,
             Act::Out => Zoom::Out,
             Act::Fit => Zoom::Fit,
-            Act::Open | Act::Copy | Act::Save => {
+            Act::Open | Act::Copy | Act::Save | Act::SaveSvg => {
                 let source = self.source_of(key, language, text);
                 return self.want_diagram(key, act, source);
             }

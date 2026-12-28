@@ -137,6 +137,30 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try texts("mended"), [])
     }
 
+    // FR-D2, FR-D3, FR-D11, FR-D19: `::: mermaid` and a block with two diagrams, an error in the second one, and both in a file.
+    func testOtherNamesAndSeveralDiagrams() throws {
+        let one = "@startuml\nBob -> Alice : one\n@enduml\n", two = "@startuml\nBob -> Alice : two\n@enduml"
+        let text = "x\n\n" + block(one + two, "uml") + "\n::: mermaid\n\(small)\n:::\n\nend\n", saved = path("saved.svg")
+        let end = at(": two", text) + 5, url = try file("a.md", text)
+        try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), formatted, drawn(2), pause(500), md("0"), ui("0"),
+                    click(at("::: mermaid", text)), pause(300), ui("open"), select(0), pause(200),
+                    command("test-save-to", saved), command("diagram-svg"), uiUntil("toolbar", has: "Картинка сохранена"),
+                    click(at("```uml", text)), pause(200), select(end), type("\nfoo bar"), formatted, select(0), state("последний верный", timeout: 20), pause(300), md("bad")])
+        let both = try diagrams("0")
+        XCTAssertEqual(both.map { $0["label"] as? String }, ["Диаграмма последовательности", "Блок-схема"])
+        XCTAssertEqual(both.map { $0["texts"] as? [String] }, [[], []], "nothing about one of two")
+        XCTAssertFalse(try shown("0").contains(":::"))
+        XCTAssertEqual(try selection("open"), [at("graph TD", text), 0])
+        XCTAssertTrue(try shown("open").contains("::: mermaid\n\(small)\n:::"))
+        let svg = try String(contentsOf: URL(fileURLWithPath: saved), encoding: .utf8)
+        XCTAssertTrue(svg.contains(">one<") && svg.contains(">two<"), svg)
+        let bad = try diagram("bad")
+        XCTAssertEqual(bad["picture"] as? Bool, true)
+        XCTAssertEqual(bad["size"] as? [Double], both[0]["size"] as? [Double], "the old picture")
+        XCTAssertTrue(try texts("bad").contains { $0.hasPrefix("Строка 7") }, "\(try texts("bad"))")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
     // FR-D23, FR-D24, AC-D7, AC-D8: the same questions as in the split, and nothing is asked for before the answer.
     func testPermissions() throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
