@@ -181,6 +181,9 @@
     "Not saved. Variable “{0}” is given twice.": [
       "name of the environment variable"
     ],
+    "Open the link in “{0}”?": [
+      "name of the application"
+    ],
     "Permissions: {0}": [
       "what the plugin may do, separated by commas"
     ],

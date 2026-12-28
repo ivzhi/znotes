@@ -2,7 +2,7 @@ import AppKit
 import SwiftTerm
 
 /// The terminal delegate of `ZConsoleView`. It decides what programs in the terminal may do with the clipboard and
-/// passes everything else to the view. It is a separate object because SwiftTerm's clipboard methods of
+/// passes everything else to the view, links too (`ZConsoleView.requestOpenLink`). It is a separate object because SwiftTerm's clipboard methods of
 /// `LocalProcessTerminalView` cannot be overridden.
 ///
 /// When updating SwiftTerm, check `TerminalViewDelegate` for new methods: one with a default implementation would not
