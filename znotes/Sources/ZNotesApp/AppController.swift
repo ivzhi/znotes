@@ -33,6 +33,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     lazy var lastFontSize = effectiveSettings.fontSize
     /// The same for the margins of the text.
     lazy var lastTextMargin = settings.textMargin
+    lazy var lastMarkdownWidth = settings.markdownWidth
     var recent = RecentFiles()
     private(set) var windowControllers: [MainWindowController] = []
     private var closed = ClosedItems()
@@ -95,7 +96,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         Theme.apply(settings.theme)
         recent = RecentFiles.load(limit: settings.recentFilesLimit)
         favorites = Favorites.load()
-        _ = (lastFontSize, lastTextMargin)
+        _ = (lastFontSize, lastTextMargin, lastMarkdownWidth)
         openFiles.onChange = { [weak self] in
             guard let self else { return }
             for wc in self.windowControllers { wc.folderTree?.setOpen(self.openFiles.files) }
@@ -1275,6 +1276,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
         if let valid = validateIndentItem(item) ?? validateLanguageItem(item) { return valid }
         let s = settings
+        if item.action == #selector(toggleMarkdownWidthLimit(_:)) {
+            item.state = s.limitMarkdownWidth ? .on : .off
+            return keyWindowController?.activeDocument?.isMarkdown == true
+        }
         let toggles: [Selector: Bool] = [
             #selector(toggleInvisibles(_:)): s.showInvisibles, #selector(toggleToolbar(_:)): s.showToolbar, #selector(toggleWrapLines(_:)): s.wrapLines,
             #selector(toggleLineNumbers(_:)): s.showLineNumbers, #selector(toggleCurrentLineHighlight(_:)): s.highlightCurrentLine,

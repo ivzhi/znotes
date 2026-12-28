@@ -146,6 +146,7 @@ pub const ZN_DECO_BLOCK: ZnDecorationKind = 2;
 pub const ZN_DECO_WIDGET: ZnDecorationKind = 3;
 pub type ZnDecorationKind = ::core::ffi::c_uint;
 pub const ZN_DECO_REVEAL_ON_CARET_LINE: _bindgen_ty_4 = 1;
+pub const ZN_DECO_WIDE: _bindgen_ty_4 = 2;
 pub type _bindgen_ty_4 = ::core::ffi::c_uint;
 pub const ZN_STYLE_BOLD: _bindgen_ty_5 = 1;
 pub const ZN_STYLE_ITALIC: _bindgen_ty_5 = 2;
@@ -433,6 +434,9 @@ pub struct ZnHostApiV1 {
             row: u32,
             column: u32,
         ) -> ZnStatus,
+    >,
+    pub set_text_column: ::core::option::Option<
+        unsafe extern "C" fn(self_: ZnPlugin, doc: ZnDoc, on: bool) -> ZnStatus,
     >,
 }
 #[repr(C)]

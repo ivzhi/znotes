@@ -25,7 +25,7 @@ const LAYER: u32 = 0;
 const SHORT: u32 = 300_000;
 const QUICK: Duration = Duration::from_millis(4);
 /// Before a view is in the text its width is not known.
-const SOME_AREA: Area = Area { width: 600.0, height: 400.0, scale: 2.0 };
+const SOME_AREA: Area = Area { width: 600.0, column: 600.0, height: 400.0, scale: 2.0 };
 /// Images that are read, downloaded or decoded at once, in all tabs together: from the disk and from the web.
 const LOCAL_AT_ONCE: usize = 2;
 const WEB_AT_ONCE: usize = 4;
@@ -223,22 +223,24 @@ impl Look {
                         let (widget, (width, height)) = match w {
                             Widget::CheckBox { checked } => (WidgetKind::Checkbox { checked: *checked }, (0.0, 0.0)),
                             Widget::Rule => (WidgetKind::Rule, (0.0, 0.0)),
-                            Widget::Image { url, .. } => (WidgetKind::Custom, self.size(url)),
+                            Widget::Image { url, .. } => (WidgetKind::Custom, self.size(url, m.wide)),
                             Widget::Table(_) => unreachable!("above"),
                         };
                         let id = ids.next().copied().unwrap_or_default();
                         (id, DecorationKind::Widget { widget, reveal, width, height })
                     }
                 };
+                let kind = if m.wide { DecorationKind::Wide(Box::new(kind)) } else { kind };
                 Some(Decoration { id, range: m.range, kind })
             })
             .collect()
     }
 
-    fn size(&self, url: &str) -> (f32, f32) {
+    fn size(&self, url: &str, wide: bool) -> (f32, f32) {
+        let area = if wide { self.area } else { self.area.of_column() };
         match self.images.get(url).map(|i| &i.load) {
-            Some(Load::Ready(p)) => self.area.fit(p.size),
-            Some(Load::Unloaded(size)) => self.area.fit(*size),
+            Some(Load::Ready(p)) => area.fit(p.size),
+            Some(Load::Unloaded(size)) => area.fit(*size),
             _ => (0.0, FRAME),
         }
     }
@@ -782,6 +784,14 @@ mod tests {
         look
     }
 
+    /// Without the mark of a wide block.
+    fn plain(kind: &DecorationKind) -> &DecorationKind {
+        match kind {
+            DecorationKind::Wide(kind) => kind,
+            kind => kind,
+        }
+    }
+
     /// FR-W4: headings of six levels differ, and every construction has its look.
     #[test]
     fn a_layer_has_all_constructions() {
@@ -789,7 +799,7 @@ mod tests {
         let layer = look(text).layer();
         let styles: Vec<u32> = layer
             .iter()
-            .filter_map(|d| match d.kind {
+            .filter_map(|d| match *plain(&d.kind) {
                 DecorationKind::Style { flags, .. } => Some(flags),
                 _ => None,
             })
@@ -800,7 +810,7 @@ mod tests {
         );
         let widgets: Vec<(u64, WidgetKind, f32)> = layer
             .iter()
-            .filter_map(|d| match d.kind {
+            .filter_map(|d| match *plain(&d.kind) {
                 DecorationKind::Widget { ref widget, reveal, height, .. } => {
                     assert_eq!(reveal, Reveal::OnCaretLine);
                     Some((d.id, widget.clone(), height))
@@ -814,10 +824,13 @@ mod tests {
             (3, WidgetKind::Custom, FRAME),
         ];
         assert_eq!(widgets, want);
-        let blocks = layer.iter().filter(|d| matches!(d.kind, DecorationKind::Block { .. })).count();
+        let blocks = layer.iter().filter(|d| matches!(plain(&d.kind), DecorationKind::Block { .. })).count();
         assert_eq!(blocks, 2);
+        // The code and the image.
+        assert_eq!(layer.iter().filter(|d| matches!(d.kind, DecorationKind::Wide(_))).count(), 2);
         // The whole block of code shows its fences together.
-        let inside = layer.iter().filter(|d| matches!(d.kind, DecorationKind::Hide { reveal: Reveal::Inside(_) }));
+        let inside =
+            layer.iter().filter(|d| matches!(plain(&d.kind), DecorationKind::Hide { reveal: Reveal::Inside(_) }));
         assert_eq!(inside.count(), 2);
         assert!(HEADINGS.windows(2).all(|w| w[0] > w[1]));
     }
@@ -838,7 +851,8 @@ mod tests {
         let shown = l.layer();
         let id = |m: &decorate::Decoration| match &m.what {
             What::Widget(Widget::Table(_)) => Some(shown.iter().any(|d| {
-                d.range == m.range && matches!(d.kind, DecorationKind::Widget { widget: WidgetKind::Table(_), .. })
+                d.range == m.range
+                    && matches!(plain(&d.kind), DecorationKind::Widget { widget: WidgetKind::Table(_), .. })
             })),
             _ => None,
         };
@@ -875,7 +889,7 @@ mod tests {
         assert_eq!(grids(&l), [] as [bool; 0]);
         edited(&mut l, 2, Range16::new(9, 1), 1, TABLE, 10);
         assert_eq!(grids(&l), [false]);
-        assert!(!l.layer().iter().any(|d| matches!(d.kind, DecorationKind::Hide { .. })));
+        assert!(!l.layer().iter().any(|d| matches!(plain(&d.kind), DecorationKind::Hide { .. })));
         assert!(!l.left(&cursor(15)), "the end of the table");
         assert!(l.left(&cursor(16)) && !l.left(&cursor(16)));
         assert_eq!(grids(&l), [true]);
@@ -920,7 +934,7 @@ mod tests {
         let before = l.layer();
         l.unload("b");
         assert_eq!(l.layer(), before);
-        assert_eq!(l.size("b"), (600.0, 150.0));
+        assert_eq!(l.size("b", true), (600.0, 150.0));
         assert!(l.images["b"].is_wanted(l.area) && !l.images["a"].is_wanted(l.area));
         assert_eq!(l.hidden(3).count(), 1);
     }

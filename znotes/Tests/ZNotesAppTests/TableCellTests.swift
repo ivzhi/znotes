@@ -167,7 +167,7 @@ final class TableCellTests: TableTestCase {
         try open(Self.text)
         let grid = try XCTUnwrap(grid), lines = editor.ruler.visibleLines()
         XCTAssertEqual(lines.map(\.line), [0, 1, 2, 6, 7])
-        let row = try XCTUnwrap(lines.first { $0.line == 2 }).row, top = editor.ruler.convert(NSPoint(x: 0, y: grid.bounds.minY), from: grid).y
+        let row = try XCTUnwrap(lines.first { $0.line == 2 }).row, top = tv.convert(NSPoint(x: 0, y: grid.bounds.minY), from: grid).y
         XCTAssertEqual(row.minY, top, accuracy: 2)
         XCTAssertLessThan(row.height, grid.frame.height / 2)
         XCTAssertEqual(row.height, grid.headerHeight, accuracy: 0.5)

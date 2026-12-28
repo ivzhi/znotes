@@ -286,6 +286,10 @@
         "ru": "Изменены: {0}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
         "text": "Alterados: {0}. Se não guardar, os ficheiros ficam como estão e as suas alterações continuam nos separadores."
       },
+      "Characters per Line in Markdown": {
+        "ru": "Знаков в строке Markdown",
+        "text": "Caracteres por linha em Markdown"
+      },
       "Cheat Sheet": {
         "ru": "Шпаргалка",
         "text": "Referência"
@@ -814,6 +818,14 @@
         "ru": "В выделении",
         "text": "Na seleção"
       },
+      "In characters": {
+        "ru": "В знаках",
+        "text": "Em caracteres"
+      },
+      "In percent of the window width": {
+        "ru": "В процентах от ширины окна",
+        "text": "Em percentagem da largura da janela"
+      },
       "In the range [x-y], x is greater than y.": {
         "ru": "В диапазоне [x-y] x больше y.",
         "text": "No intervalo [x-y], x é maior do que y."
@@ -965,6 +977,10 @@
       "Light theme": {
         "ru": "Светлая тема",
         "text": "Tema claro"
+      },
+      "Limit Text Width in Markdown": {
+        "ru": "Ограничивать ширину текста в Markdown",
+        "text": "Limitar a largura do texto em Markdown"
       },
       "Line 1–{0}. A column may follow: 120:5": {
         "ru": "Строка 1–{0}. Можно указать колонку: 120:5",
@@ -1873,6 +1889,14 @@
       "Test text": {
         "ru": "Тестовый текст",
         "text": "Texto de teste"
+      },
+      "Text Width in Markdown": {
+        "ru": "Ширина текста в Markdown",
+        "text": "Largura do texto em Markdown"
+      },
+      "Text Width in Markdown, %": {
+        "ru": "Ширина текста в Markdown, %",
+        "text": "Largura do texto em Markdown, %"
       },
       "Text changed. Result discarded.": {
         "ru": "Текст изменился. Результат не применён.",

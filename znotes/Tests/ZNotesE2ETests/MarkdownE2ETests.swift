@@ -410,6 +410,105 @@ final class MarkdownE2ETests: MarkdownTestCase {
         try launch([until(padding, "60px")])
     }
 
+    // The column of the editor is in the page too: the text in the middle, and wide blocks around it.
+    func testColumnOfThePage() throws {
+        let russian = "Заметки часто растут сами собой: сначала это одна строка, потом список, а через месяц целая страница, которую хочется "
+            + "прочитать спокойно и до конца. Длинные строки мешают: глаз теряет начало следующей, и приходится водить пальцем по экрану. "
+        let english = "Notes tend to grow on their own: first there is a single line, then a list, and a month later a whole page that one "
+            + "would like to read calmly to the end. Long lines get in the way: the eye loses the start of the next one all the time. "
+        _ = try png("wide.png", 1000, 40)
+        let code = String(repeating: "c", count: 110), cell = " a cell with quite a lot of text in it |"
+        let nodes = (0..<14).map { "N\($0)[some words \($0)]" }.joined(separator: "-->")
+        let text = """
+            \(String(repeating: russian, count: 4))
+
+            \(String(repeating: english, count: 4))
+
+            ```
+            \(code)
+            ```
+
+            |\(String(repeating: cell, count: 3))
+            |-|-|-|
+            |\(String(repeating: cell, count: 3))
+
+            ![](wide.png)
+
+            ```mermaid
+            graph LR; \(nodes)
+            ```
+
+            | a |
+            |---|
+
+            - item
+
+              ```
+              \(code)
+              ```
+
+              ![](wide.png)
+
+            > ![](wide.png)
+            """
+        func settings(_ keys: String) -> [String: Any] {
+            ["op": "write-file", "path": path("support/settings.json"), "text": #"{"settingsVersion":1,"colors":{}\#(keys)}"#]
+        }
+        // [left, width] of the first paragraph; the characters in its full rows, on the average.
+        let place = "(() => { const p = document.querySelector('main > div > p').getBoundingClientRect(); return [p.left, p.width, document.documentElement.clientWidth].join(' ') })()"
+        let rows = """
+            [...document.querySelectorAll('main > div > p')].slice(0, 2).map((p) => {
+              const t = p.firstChild, r = document.createRange(), rows = [];
+              let top = -99;
+              for (let i = 0; i < t.length; i++) {
+                r.setStart(t, i); r.setEnd(t, i + 1);
+                const y = r.getBoundingClientRect().top;
+                if (Math.abs(y - top) > 5) { rows.push(0); top = y; }
+                rows[rows.length - 1]++;
+              }
+              rows.pop();
+              return rows.reduce((a, b) => a + b) / rows.length;
+            }).join(' ')
+            """
+        // Distance of the middles from that of the page, and what is wider than the column.
+        let blocks = """
+            (() => { const all = document.documentElement, column = document.querySelector('main > div > p').getBoundingClientRect();
+              return ['main > div > pre', 'main > div > table', 'main > div > .lone', 'main > div > .diagram', 'main > div:nth-of-type(7) table',
+                'li pre', 'li img', 'blockquote img'].map((s) => {
+                const e = document.querySelector(s), b = e.getBoundingClientRect(), off = Math.abs(b.left + b.right - all.clientWidth) / 2;
+                return [b.width > column.width + 1 ? 'wide' : b.left >= column.left - 1 && b.right <= column.right + 1 ? 'in' : 'out',
+                  off < 2 ? 'middle' : 'side', e.scrollWidth > e.clientWidth + 1 ? 'scrolls' : 'whole'].join(',');
+              }).join(' ') + (all.scrollWidth > all.clientWidth ? ' page scrolls' : '') })()
+            """
+        let column = #","limitMarkdownWidth":true,"markdownWidthUnit":"#, isColumn = "document.documentElement.className"
+        try launch([["op": "window-width", "size": 2560], open(try file("a.md", text)), command("mode-split"), until("document.body.textContent", "item"),
+                    until("[...document.images].filter((i) => i.naturalWidth > 900).length >= 4", "true", timeout: 60), eval(place, "default"),
+                    settings(column + #""percent""#), until(isColumn, "column"), eval(place, "percent"),
+                    settings(column + #""characters""#), until("getComputedStyle(document.documentElement).getPropertyValue('--column')", "80"),
+                    eval(rows, "rows"), eval(blocks, "blocks"),
+                    ["op": "window-width", "size": 900], pause(500), eval(place, "narrow"), eval(blocks, "narrow-blocks"),
+                    ["op": "window-width", "size": 2560], settings(""), until("document.documentElement.className === ''", "true"), pause(300), eval(place, "again")])
+        func numbers(_ name: String) throws -> [Double] {
+            try value(name).trimmingCharacters(in: ["\""]).split(separator: " ").compactMap { Double($0) }
+        }
+        let percent = try numbers("percent")
+        XCTAssertEqual(percent[1], 0.6 * percent[2], accuracy: 1)
+        XCTAssertEqual(percent[0], 0.2 * percent[2], accuracy: 1)
+        let average = try numbers("rows")
+        XCTAssertEqual(average.count, 2)
+        for n in average { XCTAssertTrue((64...96).contains(n), "\(average)") }
+        let all = try value("blocks").trimmingCharacters(in: ["\""]).split(separator: " ").map(String.init)
+        XCTAssertEqual(all.prefix(3), ["wide,middle,whole", "wide,middle,whole", "wide,middle,whole"], "\(all)")
+        XCTAssertTrue(all.count == 8 && all[3].hasPrefix("wide,middle"), "\(all)")
+        XCTAssertTrue(all.dropFirst(4).allSatisfy { $0.hasPrefix("in,") }, "\(all)")
+        let narrow = try numbers("narrow")
+        XCTAssertEqual(narrow[0], 20, accuracy: 1)
+        XCTAssertEqual(narrow[1], narrow[2] - 40, accuracy: 1)
+        XCTAssertFalse(try value("narrow-blocks").contains("page scrolls"))
+        XCTAssertFalse(try value("narrow-blocks").contains("wide"))
+        XCTAssertEqual(try value("again"), try value("default"))
+    }
+
     // FR-S2, 13, 25: the preview can be selected and copied but not edited; the keyboard goes there and back.
     func testSelectionCopyAndFocus() throws {
         // Not the clipboard: it belongs to the whole machine.

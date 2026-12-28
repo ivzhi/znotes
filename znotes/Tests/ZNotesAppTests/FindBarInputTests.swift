@@ -56,12 +56,19 @@ final class FindBarInputTests: XCTestCase {
             await task.value
             finished.fulfill()
         }
-        wait(for: [finished], timeout: 10)
+        // Only against a search that never ends: the wait is over as soon as the search is.
+        wait(for: [finished], timeout: 60)
     }
 
+    /// The counter once the counting that the last change has started is over. No clock: a count in the background takes
+    /// several turns of a busy machine, and the next input would cancel it. A change that starts no counting fails at once.
     private func assertStatus(_ expected: String, _ bar: FindBar, _ note: String, line: UInt) {
-        let deadline = Date().addingTimeInterval(2)
-        while bar.statusText != expected, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        finish(Task {
+            while bar.isCounting {
+                await bar.pendingSearch?.value
+                await Task.yield()
+            }
+        }, note, line: line)
         XCTAssertEqual(bar.statusText, expected, note, line: line)
     }
 

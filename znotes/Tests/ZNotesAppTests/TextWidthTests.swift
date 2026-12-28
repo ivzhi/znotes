@@ -258,6 +258,7 @@ final class TextWidthTests: XCTestCase {
             let name = "\(count) lines, wrap \(wrap), \(what)"
             check(e, offset, name, file: file, line: line, after: change)
             XCTAssertEqual(e.lineIndex.lineCount, lines, name, file: file, line: line)
+            if wrap { XCTAssertEqual(tv.frame.width, tv.visibleWidth, "\(name): the text reaches the right edge", file: file, line: line) }
             if lines > 1_000 || thickness > 40 { XCTAssertNotEqual(e.ruler.ruleThickness, thickness, name, file: file, line: line) }
             let caret = tv.selectedRange().location
             XCTAssertTrue(tv.visibleRows().contains { NSLocationInRange(caret, $0.range) || caret == NSMaxRange($0.range) },
