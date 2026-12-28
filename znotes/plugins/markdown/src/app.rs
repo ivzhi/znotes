@@ -8,6 +8,7 @@ use crate::figures::{self, Figures};
 use crate::image_load::{self, Decoder, Downloads, Loaded, Rules};
 use crate::images::{Image, Reader, LARGEST};
 use crate::modes::{self, Mode, Opening};
+use crate::picture::{self, IN_PICTURE};
 use crate::read;
 use crate::strings;
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
@@ -113,6 +114,8 @@ pub struct App {
     pub diagrams: Diagrams,
     /// What is done with diagrams that are drawn: the large window, copies and files.
     pub figures: Figures,
+    /// Images that are diagrams and are being drawn.
+    pub pictures: picture::Jobs,
     /// The journal has been told that images cannot be decoded.
     pub told: bool,
     /// A file that is being opened by a link, and the heading to show in it.
@@ -190,6 +193,7 @@ impl App {
                 Arc::new(move |job, drawn| later(host, move |a| a.diagram_drawn(job, drawn))),
             )),
             figures: Figures::default(),
+            pictures: picture::Jobs::default(),
             told: false,
             goal: None,
             form: None,
@@ -233,6 +237,7 @@ impl App {
             }
             // "Save As" may have moved the document to another folder.
             Event::DidSave(doc) => {
+                self.measure(doc.handle());
                 self.set_up_page(doc.handle(), false);
                 self.folder_changed(doc.handle());
             }
@@ -308,13 +313,21 @@ impl App {
             return testing::command(self, id, doc);
         }
         let Some(key) = doc.map(|d| d.handle()).filter(|k| self.tabs.contains_key(k)) else { return Ok(()) };
+        // None of the rules of Markdown apply to the file of a diagram.
+        let changes_text = toolbox::button(id).is_some()
+            || toolbox::table_action(id).is_some()
+            || id.starts_with(templates::COMMAND)
+            || id == "open-link";
+        if changes_text && self.tabs[&key].diagram.is_some() {
+            return Ok(());
+        }
         match id {
             "mode-source" => self.choose(key, Mode::Source),
             "mode-split" => self.choose(key, Mode::Split),
             "mode-wysiwyg" => self.choose(key, Mode::Wysiwyg),
             "mode-next" => {
                 let tab = &self.tabs[&key];
-                self.choose(key, tab.mode.unwrap_or(Mode::Source).next(tab.big))
+                self.choose(key, tab.mode.unwrap_or(Mode::Source).next(tab.big, tab.diagram.is_some()))
             }
             "refresh" => {
                 self.refresh(key);
@@ -340,7 +353,9 @@ impl App {
             }
             _ if figures::Act::command(id).is_some() => {
                 if let Some(act) = figures::Act::command(id) {
-                    self.figure_command(key, act);
+                    if !self.picture_command(key, act) {
+                        self.figure_command(key, act);
+                    }
                 }
                 Ok(())
             }
@@ -371,6 +386,7 @@ impl App {
         if !was_active {
             let saved = modes::decode(&doc.state()?);
             tab.mode = saved.or((self.last.mode == Mode::Source).then_some(Mode::Source));
+            tab.assumed = saved.is_none();
         }
         let mode = tab.mode;
         self.tabs.insert(doc.handle(), tab);
@@ -387,10 +403,18 @@ impl App {
     /// The tab is read from the disk by now: its name and length are known.
     fn decide(&mut self, doc: Doc, was_active: bool) -> Result<()> {
         let info = doc.info()?;
+        let diagram = modes::diagram_file(info.path.as_deref());
+        let mut assumed = false;
+        if let Some(tab) = self.tabs.get_mut(&doc.handle()) {
+            assumed = std::mem::replace(&mut tab.assumed, false);
+            tab.diagram = diagram;
+        }
         let mode = modes::opening_mode(Opening {
             was_active,
             markdown_name: modes::is_markdown(info.path.as_deref()),
-            saved: modes::decode(&doc.state()?),
+            diagram_name: diagram.is_some(),
+            // A mode that was only assumed has been written by the plugin itself, nobody has chosen it.
+            saved: if assumed { None } else { modes::decode(&doc.state()?) },
             big: info.length > modes::BIG,
             last_chosen: self.last.mode,
         });
@@ -399,11 +423,13 @@ impl App {
 
     /// The user's choice: files opened later start with it.
     fn choose(&mut self, key: u64, mode: Mode) -> Result<()> {
-        if !mode.allows(self.tabs[&key].big) {
-            return Ok(()); // the reason is next to the buttons
+        let diagram = self.tabs[&key].diagram.is_some();
+        if !mode.allows(self.tabs[&key].big, diagram) {
+            return Ok(()); // for a big document the reason is next to the buttons
         }
         self.seen.insert(key); // also in a window that was not the active one when the plugin started
-        if self.last.mode != mode {
+                               // The file of a diagram has its own start, and what is chosen there does not say how documents are wanted.
+        if !diagram && self.last.mode != mode {
             if let Err(e) = self.last.set(mode) {
                 self.host.log(LogLevel::Warn, &format!("the last mode is not saved: {e}"));
             }
@@ -459,6 +485,12 @@ impl App {
         self.seen.insert(doc.handle());
         if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
             self.decide(doc, false)?;
+        } else if self.tabs.get(&doc.handle()).is_some_and(|t| t.assumed) {
+            // The name is known only now.
+            if modes::diagram_file(doc.info()?.path.as_deref()).is_some() {
+                self.decide(doc, false)?;
+            }
+            self.tabs.entry(doc.handle()).and_modify(|t| t.assumed = false);
         }
         self.measure(doc.handle());
         self.look_again(doc.handle());
@@ -479,7 +511,9 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         let mode = tab.mode.unwrap_or(Mode::Source);
         let buttons = (mode == Mode::Wysiwyg).then_some(tab.toolbox.shown);
-        let now = (mode, tab.big, tab.note_above.as_ref().map(|n| n.1.clone()), buttons, self.last_diagram.language);
+        let diagram = tab.diagram.is_some();
+        let language = (!diagram).then_some(self.last_diagram.language);
+        let now = (mode, tab.big, tab.note_above.as_ref().map(|n| n.1.clone()), buttons, language);
         if tab.toolbar.as_ref() == Some(&now) {
             return Ok(());
         }
@@ -490,7 +524,7 @@ impl App {
             ToolbarItem::toggle("source", &source, "mode-source", now.0 == Mode::Source),
             ToolbarItem::toggle("split", &split, "mode-split", now.0 == Mode::Split),
             ToolbarItem {
-                disabled: tab.big,
+                disabled: tab.big || diagram,
                 ..ToolbarItem::toggle("wysiwyg", &wysiwyg, "mode-wysiwyg", now.0 == Mode::Wysiwyg)
             },
         ];
@@ -505,8 +539,11 @@ impl App {
             items.extend(buttons.items(titles));
         }
         // In every mode, and the last: in a narrow window the other buttons stay where they were.
-        let diagrams = toolbox::DiagramTitles::new(self.host, now.4);
-        items.extend(diagrams.items());
+        // Its templates are blocks of Markdown.
+        let diagrams = now.4.map(|language| toolbox::DiagramTitles::new(self.host, language));
+        if let Some(diagrams) = &diagrams {
+            items.extend(diagrams.items());
+        }
         self.host.set_toolbar(Some(tab.doc), &items)
     }
 
@@ -523,18 +560,29 @@ impl App {
         self.set_toolbar(key)
     }
 
-    /// Is the document big? Only for tabs that are read already.
+    /// Is the document big, and is it the file of a diagram? Only for tabs that are read already.
     fn measure(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
-        let big = tab.doc.info().is_ok_and(|i| i.length > modes::BIG);
-        if tab.big != big {
+        let Ok(info) = tab.doc.info() else { return };
+        let (big, diagram) = (info.length > modes::BIG, modes::diagram_file(info.path.as_deref()));
+        // "Save As" may give the file another kind.
+        let renamed = std::mem::replace(&mut tab.diagram, diagram) != diagram;
+        if tab.big != big || renamed {
             tab.big = big;
+            tab.stale |= renamed;
             let mode = tab.mode.unwrap_or(Mode::Source);
             self.set_strip(key);
             // Not the user's choice: other files still open in the mode chosen last.
-            if !mode.allows(big) {
+            if !mode.allows(big, diagram.is_some()) {
                 if let Err(e) = self.set_mode(key, Mode::Source) {
                     self.host.log(LogLevel::Warn, &format!("the mode does not change: {e}"));
+                }
+            } else if renamed {
+                if let Err(e) = self.set_toolbar(key) {
+                    self.host.log(LogLevel::Warn, &format!("no buttons: {e}"));
+                }
+                if !big && mode == Mode::Split {
+                    self.update(key);
                 }
             }
         }
@@ -782,7 +830,9 @@ impl App {
             quote(&text.get(host), &mut js);
             js += ", ";
         }
-        js += "})";
+        js += "sends: ";
+        quote(&strings::SENDS_TEXT.get(host), &mut js);
+        js += " })";
         if let Some(v) = &tab.view {
             v.call(NO_ANSWER, &js);
         }
@@ -823,7 +873,9 @@ impl App {
         let (holder, turn, dark) = (number()?, number()?, number()? == 1);
         let language = diagram::language(head.next()?)?;
         let place = diagram::Place { tab, generation, holder, turn, language };
-        let includes = if language == Language::PlantUml { self.access(tab, text) } else { None };
+        // The file of a picture: its relative paths start in its folder.
+        let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
+        let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
         let source = Source { language, dark, text: text.into(), includes };
         if let Some(answer) = self.diagrams.ask(place, source) {
             self.tell_diagram(place, &answer);
@@ -841,10 +893,13 @@ impl App {
         }
     }
 
-    fn tell_diagram(&mut self, place: diagram::Place, answer: &diagram::Answer) {
+    pub fn tell_diagram(&mut self, place: diagram::Place, answer: &diagram::Answer) {
         // Not for a page: no page has this generation.
         if place.generation == figures::NO_PAGE {
             return self.figure_drawn(place.holder, answer);
+        }
+        if place.generation == IN_PICTURE {
+            return self.picture_drawn(place.holder, answer);
         }
         if place.generation == IN_TEXT {
             return self.text_diagram_drawn(place, answer);
@@ -1095,7 +1150,7 @@ impl App {
             }
             Ok(Some(text)) => {
                 tab.ahead = SourceText::at(tab.reading.take().map_or(0, |r| r.rev));
-                self.worker.parse(key, job, text);
+                self.worker.parse(key, job, text, tab.diagram);
             }
             Err(e) => {
                 tab.stop();
@@ -1254,6 +1309,9 @@ impl App {
                 Some(("link", href)) => self.follow(key, href),
                 Some(("check", m)) => {
                     self.check(key, m);
+                }
+                Some(("picture", m)) => {
+                    self.picture_asked(key, generation, m);
                 }
                 Some(("diagram", m)) => {
                     self.draw_diagram(key, generation, m);

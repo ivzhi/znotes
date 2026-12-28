@@ -1,5 +1,6 @@
 //! Modes of a tab: which one it opens in, how it is remembered.
 
+use crate::diagram_wire::Language;
 use std::path::{Path, PathBuf};
 
 /// Longer documents (UTF-16 units) open as source, their preview is updated only by hand, and there is no WYSIWYG.
@@ -17,13 +18,14 @@ impl Mode {
     const ALL: [Mode; 3] = [Mode::Source, Mode::Split, Mode::Wysiwyg];
 
     /// Whether a document can be shown in this mode.
-    pub fn allows(self, big: bool) -> bool {
-        !(big && self == Mode::Wysiwyg)
+    /// `diagram`: the file of a diagram, which has no formatted text.
+    pub fn allows(self, big: bool, diagram: bool) -> bool {
+        !((big || diagram) && self == Mode::Wysiwyg)
     }
 
-    pub fn next(self, big: bool) -> Mode {
+    pub fn next(self, big: bool, diagram: bool) -> Mode {
         let mut after = Mode::ALL.into_iter().cycle().skip_while(|m| *m != self).skip(1);
-        after.find(|m| m.allows(big)).unwrap_or(Mode::Source)
+        after.find(|m| m.allows(big, diagram)).unwrap_or(Mode::Source)
     }
 
     pub fn name(self) -> &'static str {
@@ -56,19 +58,23 @@ pub struct Opening {
     /// The user saw this tab before without the plugin.
     pub was_active: bool,
     pub markdown_name: bool,
+    /// The name of a file of a diagram.
+    pub diagram_name: bool,
     pub saved: Option<Mode>,
     pub big: bool,
     pub last_chosen: Mode,
 }
 
 pub fn opening_mode(o: Opening) -> Mode {
-    if o.was_active && o.markdown_name {
+    if o.was_active && (o.markdown_name || o.diagram_name) {
         return Mode::Source; // "Save As": the view must not change in the middle of the work
     }
     match o.saved {
-        Some(m) if m.allows(o.big) => m,
+        Some(m) if m.allows(o.big, o.diagram_name) => m,
         Some(_) => Mode::Source,
         None if o.big => Mode::Source,
+        // Whatever was chosen for documents: a diagram is what such a file is opened for.
+        None if o.diagram_name => Mode::Split,
         None => o.last_chosen,
     }
 }
@@ -76,6 +82,16 @@ pub fn opening_mode(o: Opening) -> Mode {
 pub fn is_markdown(path: Option<&str>) -> bool {
     let ext = path.and_then(|p| Path::new(p).extension()).and_then(|e| e.to_str()).unwrap_or("");
     ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+}
+
+/// The language of a file of a diagram, by its name.
+pub fn diagram_file(path: Option<&str>) -> Option<Language> {
+    let ext = path.and_then(|p| Path::new(p).extension()).and_then(|e| e.to_str())?.to_ascii_lowercase();
+    match ext.as_str() {
+        "puml" | "plantuml" | "pu" => Some(Language::PlantUml),
+        "mmd" | "mermaid" => Some(Language::Mermaid),
+        _ => None,
+    }
 }
 
 /// The mode the user chose last in any tab. Kept in a file: it outlives the tabs.
@@ -123,11 +139,47 @@ mod tests {
             (true, false, None, true, Source),
         ];
         for (was_active, markdown_name, saved, big, want) in table {
-            let o = Opening { was_active, markdown_name, saved, big, last_chosen: Split };
+            let o = Opening { was_active, markdown_name, diagram_name: false, saved, big, last_chosen: Split };
             assert_eq!(opening_mode(o), want, "{o:?}");
         }
-        let first = Opening { was_active: false, markdown_name: true, saved: None, big: false, last_chosen: Source };
+        let first = Opening {
+            was_active: false,
+            markdown_name: true,
+            diagram_name: false,
+            saved: None,
+            big: false,
+            last_chosen: Source,
+        };
         assert_eq!(opening_mode(first), Source);
+    }
+
+    #[test]
+    fn opening_a_diagram() {
+        // was_active, saved, big → mode of a file of a diagram
+        for (was_active, saved, big, want) in [
+            (false, None, false, Split),
+            (false, Some(Source), false, Source),
+            (false, Some(Wysiwyg), false, Source),
+            (false, None, true, Source),
+            (true, None, false, Source),
+        ] {
+            let o = Opening { was_active, markdown_name: false, diagram_name: true, saved, big, last_chosen: Wysiwyg };
+            assert_eq!(opening_mode(o), want, "{o:?}");
+        }
+    }
+
+    #[test]
+    fn files_of_diagrams() {
+        for name in ["a.puml", "b.PlantUML", "/c/d.pu"] {
+            assert_eq!(diagram_file(Some(name)), Some(Language::PlantUml), "{name}");
+        }
+        for name in ["a.mmd", "b.MERMAID"] {
+            assert_eq!(diagram_file(Some(name)), Some(Language::Mermaid), "{name}");
+        }
+        for name in ["a.md", "puml", "/x.mmd/y", "a.puml.txt"] {
+            assert_eq!(diagram_file(Some(name)), None, "{name}");
+        }
+        assert_eq!(diagram_file(None), None);
     }
 
     #[test]
@@ -138,8 +190,9 @@ mod tests {
         for unknown in [&[][..], &[1], &[1, 3], &[2, 1]] {
             assert_eq!(decode(unknown), None);
         }
-        assert_eq!(Mode::ALL.map(|m| m.next(false)), [Split, Wysiwyg, Source]);
-        assert_eq!(Mode::ALL.map(|m| m.next(true)), [Split, Source, Source], "no WYSIWYG for a big document");
+        assert_eq!(Mode::ALL.map(|m| m.next(false, false)), [Split, Wysiwyg, Source]);
+        assert_eq!(Mode::ALL.map(|m| m.next(true, false)), [Split, Source, Source], "no WYSIWYG for a big document");
+        assert_eq!(Mode::ALL.map(|m| m.next(false, true)), [Split, Source, Source], "nor for a diagram");
     }
 
     #[test]

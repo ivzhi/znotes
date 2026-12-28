@@ -223,7 +223,12 @@ pub fn explain(host: Host, trouble: &Trouble) -> Explained {
         let files = needs.files.iter().map(|f| visible(&f.to_string_lossy())).collect();
         let addresses = needs.addresses.iter().map(|a| visible(&a.to_string())).collect();
         let all: [(_, _, _, Vec<String>); 2] = [
-            ("files", &strings::OTHER_FILES, &strings::ALLOW, files),
+            (
+                "files",
+                if needs.picture { &strings::PICTURE_OUTSIDE } else { &strings::OTHER_FILES },
+                &strings::ALLOW,
+                files,
+            ),
             ("web", &strings::WEB_FILES, &strings::LOAD, addresses),
         ];
         let needs = all.into_iter().filter(|n| !n.3.is_empty()).map(|(what, text, button, list)| Need {
@@ -328,6 +333,7 @@ pub fn reason(host: Host, trouble: &Trouble) -> String {
         },
         Trouble::Include(problem) => return included(host, problem),
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
+        Trouble::BadLink => &strings::BAD_DIAGRAM_ADDRESS,
         Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
         Trouble::NoAnswer => &strings::NO_DIAGRAM_ANSWER,
     };
@@ -337,6 +343,7 @@ pub fn reason(host: Host, trouble: &Trouble) -> String {
 fn included(host: Host, problem: &Problem) -> String {
     let (text, name) = match problem {
         Problem::Needs(needs) if needs.files.is_empty() => (&strings::WEB_FILES, ""),
+        Problem::Needs(needs) if needs.picture => (&strings::PICTURE_OUTSIDE, ""),
         Problem::Needs(_) => (&strings::OTHER_FILES, ""),
         Problem::NotSaved => (&strings::SAVE_TO_INCLUDE, ""),
         Problem::NoFile(name) => (&strings::NO_FILE, &**name),

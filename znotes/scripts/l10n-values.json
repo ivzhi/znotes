@@ -539,6 +539,9 @@
     "Line {} of the diagram": [
       "number of the line, from 1"
     ],
+    "Loading will send the text of the diagram to {}": [
+      "server, such as mermaid.ink"
+    ],
     "No access to the file: {}": [
       "path of the file"
     ],

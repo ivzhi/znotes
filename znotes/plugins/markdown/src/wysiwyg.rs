@@ -6,11 +6,16 @@
 use crate::app::App;
 use crate::bytes::Bytes;
 use crate::decorate::{self, Block, Style, What, Widget};
+use crate::diagram_load::{Source, Trouble as DiagramTrouble};
+use crate::diagram_sheet::is_app_dark;
 use crate::diagram_wire::Language;
+use crate::figures::Act;
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
-use crate::image_view::{Area, ImageView, Shown, FRAME};
+use crate::image_view::{Area, ImageView, Shown, CAPTION, FRAME};
+use crate::includes::{Needs, Problem};
 use crate::modes::Mode;
+use crate::picture::{self, IN_PICTURE};
 use crate::strings;
 use crate::text_diagrams::{TextDiagram, IN_TEXT};
 use std::borrow::Cow;
@@ -49,6 +54,8 @@ enum Load {
     /// A relative path in a tab without a file.
     NoFolder,
     Failed,
+    /// A diagram that cannot be drawn, or not yet.
+    Undrawn(DiagramTrouble),
     Ready(Picture),
     /// It was ready, but has not been on the screen for long: only its size in points is left.
     Unloaded((f64, f64)),
@@ -66,11 +73,18 @@ struct Loaded {
     place: (u32, u32),
     /// When it was on the screen last. Those seen together have the same number.
     seen: u64,
+    /// What the pixels of a diagram have been made of last.
+    diagram: Option<Source>,
 }
 
 impl Loaded {
     fn new(load: Load, web: bool) -> Loaded {
-        Loaded { load, web, task: 0, data: None, place: (0, 0), seen: 0 }
+        Loaded { load, web, task: 0, data: None, place: (0, 0), seen: 0, diagram: None }
+    }
+
+    /// The theme is another one than the diagram was drawn for.
+    fn is_of_another_theme(&self) -> bool {
+        self.diagram.as_ref().is_some_and(|s| s.dark != is_app_dark())
     }
 
     /// There is something to do for it, once it is on the screen.
@@ -79,12 +93,13 @@ impl Loaded {
             && match &self.load {
                 Load::Waiting | Load::Unloaded(_) => true,
                 Load::Ready(p) => {
-                    !p.whole
+                    let sharper = !p.whole
                         && (!self.web || self.data.is_some())
                         && self.place != area.pixels()
-                        && area.needs_more(p.size, p.pixels)
+                        && area.needs_more(p.size, p.pixels);
+                    sharper || self.is_of_another_theme()
                 }
-                Load::Blocked | Load::NoFolder | Load::Failed => false,
+                Load::Blocked | Load::NoFolder | Load::Failed | Load::Undrawn(_) => false,
             }
     }
 }
@@ -285,9 +300,23 @@ impl Look {
 
     fn size(&self, url: &str, wide: bool) -> (f32, f32) {
         let area = if wide { self.area } else { self.area.of_column() };
+        let under = if picture::kind(url) == Some(picture::Kind::Encoded) { CAPTION } else { 0.0 };
+        let picture = |size| {
+            let (width, height) = area.fit(size);
+            (width, height + under)
+        };
         match self.images.get(url).map(|i| &i.load) {
-            Some(Load::Ready(p)) => area.fit(p.size),
-            Some(Load::Unloaded(size)) => area.fit(*size),
+            Some(Load::Ready(p)) => picture(p.size),
+            Some(Load::Unloaded(size)) => picture(*size),
+            // All that is to be allowed is seen: about so many lines of the small font.
+            Some(Load::Undrawn(DiagramTrouble::Include(Problem::Needs(n)))) => {
+                let files = n.files.iter().map(|f| f.as_os_str().len());
+                let addresses = n.addresses.iter().map(|a| a.as_str().len());
+                let in_line = (area.width / 8.0).max(20.0) as usize;
+                let lines: usize = files.chain(addresses).map(|l| l.div_ceil(in_line)).sum();
+                (0.0, FRAME + 16.0 * lines as f32)
+            }
+            Some(Load::Blocked) if picture::sends_text(url).is_some() => (0.0, FRAME + 16.0),
             _ => (0.0, FRAME),
         }
     }
@@ -299,16 +328,39 @@ impl Look {
             let what = match self.images.get(url).map(|i| &i.load) {
                 Some(Load::Ready(p)) => Shown::Image(p.image.clone()),
                 Some(Load::Unloaded(_)) => Shown::Nothing,
+                Some(Load::Undrawn(trouble)) => {
+                    let (reason, button) = picture::explain(host, trouble);
+                    let whole = button.is_some();
+                    let note = if whole { reason } else { format!("{reason}\n{url}") };
+                    Shown::Frame { note, button, whole }
+                }
                 load => {
+                    let blocked = matches!(load, Some(Load::Blocked));
+                    let sends = blocked.then(|| picture::sends_text(url)).flatten();
                     let note = match load {
                         Some(Load::NoFolder) => strings::SAVE_TO_SEE.get(host).into_owned(),
+                        _ if sends.is_some() => {
+                            format!("{}\n{url}", strings::SENDS_TEXT.with(host, sends.unwrap_or_default()))
+                        }
                         _ if alt.is_empty() => url.to_string(),
                         _ => format!("{alt}\n{url}"),
                     };
-                    Shown::Frame { note, button: matches!(load, Some(Load::Blocked)) }
+                    let button = blocked.then(|| strings::LOAD.get(host).into_owned());
+                    Shown::Frame { note, button, whole: false }
                 }
             };
-            view.show(if alt.is_empty() { url } else { alt }, what);
+            let name = if alt.is_empty() { url } else { alt };
+            view.show(name, what);
+            match picture::kind(url) {
+                Some(kind) => {
+                    let note = kind == picture::Kind::Encoded;
+                    let note = if note { strings::DRAWN_HERE.get(host) } else { "".into() };
+                    // There is no zoom in place: the large window has it.
+                    let acts = Act::ALL.into_iter().filter(|a| !matches!(a, Act::In | Act::Out | Act::Fit));
+                    view.about(&note, acts.map(|a| (a, a.title().get(host).into_owned())).collect());
+                }
+                None => view.about("", Vec::new()),
+            }
         }
         self.views = views;
     }
@@ -388,9 +440,13 @@ impl Look {
                 (Shown::Image(_), _) => "image".to_string(),
                 (_, Some(Load::Waiting)) => "waiting".to_string(),
                 (Shown::Nothing, _) => "unloaded".to_string(),
-                (Shown::Frame { note, button }, _) => format!("frame{} {note}", if *button { "+" } else { "" }),
+                (Shown::Frame { note, button, .. }, _) => {
+                    format!("frame{} {note}", if button.is_some() { "+" } else { "" })
+                }
             };
-            Some((url.to_string(), format!("{what} {:?}", view.size())))
+            let (caption, menu) = view.texts();
+            let about = if menu.is_empty() { String::new() } else { format!(" [{}] {caption}", menu.join(", ")) };
+            Some((url.to_string(), format!("{what} {:?}{about}", view.size())))
         };
         self.pictures().filter_map(|(id, url, _)| of(id, url)).collect()
     }
@@ -398,9 +454,63 @@ impl Look {
     pub fn press(&self) {
         self.views
             .values()
-            .filter(|v| matches!(v.shown(), Some(Shown::Frame { button: true, .. })))
+            .filter(|v| matches!(v.shown(), Some(Shown::Frame { button: Some(_), .. })))
             .take(1)
             .for_each(ImageView::press);
+    }
+}
+
+/// Images that are diagrams: what is done with them is in picture.rs.
+impl Look {
+    /// Is this the number of a task of an image that is still there?
+    pub fn waits_for(&self, task: u64) -> bool {
+        self.images.values().any(|i| i.task == task)
+    }
+
+    /// `false`: nobody waits for these pixels.
+    pub fn picture_ready(&mut self, task: u64, picture: Picture, source: Source) -> bool {
+        let Some(image) = self.task(task) else { return false };
+        (image.task, image.load, image.diagram) = (0, Load::Ready(picture), Some(source));
+        true
+    }
+
+    pub fn picture_failed(&mut self, task: u64, trouble: DiagramTrouble) -> bool {
+        let Some(image) = self.task(task) else { return false };
+        (image.task, image.load, image.diagram) = (0, Load::Undrawn(trouble), None);
+        true
+    }
+
+    /// Those that waited for a permission are wanted again.
+    pub fn retry_pictures(&mut self) -> bool {
+        let waits = |i: &&mut Loaded| matches!(i.load, Load::Undrawn(DiagramTrouble::Include(_)));
+        self.images.values_mut().filter(waits).map(|i| i.load = Load::Waiting).count() > 0
+    }
+
+    fn image_of(&self, id: u64) -> Option<&Loaded> {
+        self.pictures().find(|p| p.0 == id).and_then(|p| self.images.get(p.1))
+    }
+
+    /// What this widget has to be allowed before it can be drawn.
+    pub fn needs_of(&self, id: u64) -> Option<Needs> {
+        match &self.image_of(id)?.load {
+            Load::Undrawn(DiagramTrouble::Include(Problem::Needs(needs))) => Some(needs.clone()),
+            _ => None,
+        }
+    }
+
+    /// What the picture of this widget is a drawing of.
+    pub fn source_of_picture(&self, id: u64) -> Option<Source> {
+        self.image_of(id)?.diagram.clone()
+    }
+
+    /// The image that is a diagram and has the cursor.
+    pub fn diagram_picture_at(&self, selection: &[Range16]) -> Option<u64> {
+        let widgets = self.marks.iter().filter(|m| matches!(m.what, What::Widget(_))).zip(&self.ids);
+        let mut diagrams = widgets.filter(|(m, _)| match &m.what {
+            What::Widget(Widget::Image { url, .. }) => picture::kind(url).is_some(),
+            _ => false,
+        });
+        diagrams.find(|(m, _)| touches(m.range, selection)).map(|d| *d.1)
     }
 }
 
@@ -614,6 +724,9 @@ impl App {
         for task in tasks {
             self.downloads.forget(task);
             self.decoder.forget(task);
+            if let Some((key, holder)) = self.pictures.forget(task) {
+                self.diagrams.forget_places(key, IN_PICTURE, |h| h != holder);
+            }
         }
     }
 
@@ -627,12 +740,15 @@ impl App {
         }
         look.pictures().find(|p| p.0 == id)?;
         let load = Rc::new(move || {
-            crate::app::later(host, move |a| a.load_images(key));
+            crate::app::later(host, move |a| a.picture_button(key, id));
+        });
+        let act = Rc::new(move |act| {
+            crate::app::later(host, move |a| a.picture_act(key, id, act));
         });
         let moved = Rc::new(move || {
             crate::app::later(host, App::next_images);
         });
-        let view = ImageView::new(host, load, moved)?;
+        let view = ImageView::new(host, load, act, moved)?;
         let given = view.view();
         look.views.insert(id, view);
         self.want_images(key);
@@ -663,7 +779,11 @@ impl App {
             .collect();
         for url in missing {
             let of = address(&url);
+            // plantuml.com is never asked: the text is in the address.
+            let drawn_here = picture::kind(&url) == Some(picture::Kind::Encoded);
+            let of = if drawn_here { Address::Local } else { of };
             let load = match of {
+                _ if drawn_here => Load::Waiting,
                 Address::Web if !web => Load::Blocked,
                 Address::Local if look.folder.is_none() && !url.trim().starts_with('/') => Load::NoFolder,
                 Address::Web | Address::Local => Load::Waiting,
@@ -721,13 +841,14 @@ impl App {
     pub fn next_images(&mut self) {
         self.unload_images();
         let mut free = [LOCAL_AT_ONCE, WEB_AT_ONCE];
-        for i in self.tabs.values().filter_map(|t| t.look.as_ref()).flat_map(|l| l.images.values()) {
-            if i.task != 0 {
+        for (url, i) in self.tabs.values().filter_map(|t| t.look.as_ref()).flat_map(|l| l.images.iter()) {
+            // A diagram is drawn by the processes of its own, which have their queue.
+            if i.task != 0 && picture::kind(url).is_none() {
                 let free = &mut free[usize::from(i.web)];
                 *free = free.saturating_sub(1);
             }
         }
-        let mut moved = Vec::new();
+        let (mut moved, mut drawn) = (Vec::new(), Vec::new());
         for (key, tab) in &mut self.tabs {
             let Some(look) = &mut tab.look else { continue };
             if look.wanted().is_empty() {
@@ -738,6 +859,12 @@ impl App {
             }
             for url in look.wanted() {
                 let Some(image) = look.images.get_mut(&url) else { continue };
+                if picture::kind(&url).is_some() {
+                    self.ids += 1;
+                    (image.task, image.place) = (self.ids, look.area.pixels());
+                    drawn.push((*key, image.task, url));
+                    continue;
+                }
                 let free = &mut free[usize::from(image.web)];
                 if *free == 0 {
                     continue;
@@ -756,6 +883,9 @@ impl App {
         }
         for key in moved {
             self.send_layer(key);
+        }
+        for (key, task, url) in drawn {
+            self.read_picture(key, task, &url);
         }
         self.next_diagrams();
     }

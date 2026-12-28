@@ -73,8 +73,8 @@ impl Waiting {
 }
 
 /// What the toolbar shows: the mode, whether the document is big, a message, the state of the buttons and the language
-/// that is the first in the list of diagrams.
-type ToolbarNow = (Mode, bool, Option<String>, Option<Buttons>, Language);
+/// that is the first in the list of diagrams. `None`: there is no list.
+type ToolbarNow = (Mode, bool, Option<String>, Option<Buttons>, Option<Language>);
 
 pub struct Tab {
     pub doc: Doc,
@@ -137,6 +137,10 @@ pub struct Tab {
 
     /// The reader allowed images from the web. Never saved: the next time the tab is opened it asks again.
     pub web_images: bool,
+    /// The file is one of a diagram, in this language: its name says so.
+    pub diagram: Option<Language>,
+    /// The mode was taken for granted before the name of the file was known.
+    pub assumed: bool,
     /// What diagrams may include.
     pub includes: Includes,
     /// The folder paths start from, as the page knows it.
@@ -195,6 +199,8 @@ impl Tab {
             reveal: None,
             reveal_at_top: false,
             web_images: false,
+            diagram: None,
+            assumed: false,
             includes: Includes::default(),
             folder: None,
             images: 0,
