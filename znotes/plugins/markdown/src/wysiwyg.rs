@@ -37,6 +37,8 @@ const HIDDEN_IMAGES: usize = 128 << 20;
 const KEPT_FILES: usize = 100 << 20;
 /// Every level of headings has its size.
 const HEADINGS: [f32; 6] = [1.7, 1.45, 1.3, 1.2, 1.1, 1.0];
+/// Text above or below the line, in znotes that cannot move it there.
+const SCRIPT: f32 = 0.7;
 
 /// State of an image, common for all its places in the document.
 enum Load {
@@ -117,10 +119,12 @@ pub struct Look {
     sources: HashSet<u64>,
     /// Known since the first parsing: the question reads the tab from the disk.
     folder: Option<PathBuf>,
+    /// znotes can put text above and below the line. An older one shows it only smaller.
+    scripts: bool,
 }
 
 impl Look {
-    pub fn new(font: f64) -> Look {
+    pub fn new(font: f64, scripts: bool) -> Look {
         Look {
             rev: 0,
             marks: Vec::new(),
@@ -136,6 +140,7 @@ impl Look {
             font,
             sources: HashSet::new(),
             folder: None,
+            scripts,
         }
     }
 
@@ -231,7 +236,7 @@ impl Look {
                 }
                 let reveal = m.reveal.map_or(Reveal::OnCaretLine, Reveal::Inside);
                 let (id, kind) = match &m.what {
-                    What::Style(s) => (0, style(*s)),
+                    What::Style(s) => (0, style(*s, self.scripts)),
                     What::Block(Block::Quote) => (0, block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR)),
                     What::Block(Block::Code) => (0, block(ZN_COLOR_CODE_BG, ZN_COLOR_NONE)),
                     What::Hide => (0, DecorationKind::Hide { reveal }),
@@ -402,12 +407,16 @@ fn block(bg: ColorToken, bar: ColorToken) -> DecorationKind {
     DecorationKind::Block { bg, bar }
 }
 
-fn style(s: Style) -> DecorationKind {
+fn style(s: Style, scripts: bool) -> DecorationKind {
     let (flags, font_scale, fg, bg) = match s {
         Style::Bold => (ZN_STYLE_BOLD, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Italic => (ZN_STYLE_ITALIC, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Strike => (ZN_STYLE_STRIKE, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Highlight => (0, 0.0, ZN_COLOR_NONE, ZN_COLOR_HIGHLIGHT),
+        // Without the capability only the size is left of them.
+        Style::Superscript | Style::Subscript if !scripts => (0, SCRIPT, ZN_COLOR_NONE, ZN_COLOR_NONE),
+        Style::Superscript => (ZN_STYLE_SUPERSCRIPT, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
+        Style::Subscript => (ZN_STYLE_SUBSCRIPT, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Code => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_CODE_BG),
         Style::Mono => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Link => (0, 0.0, ZN_COLOR_LINK, ZN_COLOR_NONE),
@@ -826,7 +835,7 @@ mod tests {
     use super::*;
 
     fn look(text: &str) -> Look {
-        let mut look = Look::new(13.0);
+        let mut look = Look::new(13.0, true);
         look.take(1, decorate::decorations(text), &[]);
         look
     }
@@ -837,6 +846,22 @@ mod tests {
             DecorationKind::Wide(kind) => kind,
             kind => kind,
         }
+    }
+
+    /// An older znotes does not know the flags: there the text is only smaller.
+    #[test]
+    fn scripts_with_and_without_the_capability() {
+        let mut look = look("x^2^ H~2~O");
+        let styles = |look: &Look| -> Vec<(u32, f32)> {
+            let of = |d: &Decoration| match d.kind {
+                DecorationKind::Style { flags, font_scale, .. } => Some((flags, font_scale)),
+                _ => None,
+            };
+            look.layer().iter().filter_map(of).collect()
+        };
+        assert_eq!(styles(&look), [(ZN_STYLE_SUPERSCRIPT, 0.0), (ZN_STYLE_SUBSCRIPT, 0.0)]);
+        look.scripts = false;
+        assert_eq!(styles(&look), [(0, SCRIPT); 2]);
     }
 
     /// FR-W4: headings of six levels differ, and every construction has its look.
@@ -936,7 +961,7 @@ mod tests {
             l.take(rev, decorate::decorations(text), &cursor(at));
         };
         // An opened file, wherever the cursor is.
-        let mut l = Look::new(13.0);
+        let mut l = Look::new(13.0, true);
         l.take(1, decorate::decorations(TABLE), &cursor(2));
         assert_eq!(grids(&l), [true]);
 
@@ -951,7 +976,7 @@ mod tests {
         assert_eq!(grids(&l), [true, true]);
 
         // The delimiter row becomes right: the source until the cursor leaves it. Nothing is hidden in it.
-        let mut l = Look::new(13.0);
+        let mut l = Look::new(13.0, true);
         l.take(1, decorate::decorations("|**a**|\n|*|\n|1|\n"), &cursor(10));
         assert_eq!(grids(&l), [] as [bool; 0]);
         edited(&mut l, 2, Range16::new(9, 1), 1, TABLE, 10);
@@ -962,13 +987,13 @@ mod tests {
         assert_eq!(grids(&l), [true]);
 
         // The cursor is somewhere else.
-        let mut l = Look::new(13.0);
+        let mut l = Look::new(13.0, true);
         l.take(1, decorate::decorations("```\n|a|\n|-|\n"), &cursor(1));
         edited(&mut l, 2, Range16::new(0, 4), 0, "\n|a|\n|-|\n", 0);
         assert_eq!(grids(&l), [true]);
 
         // The command opens only its own table, also after an edit in it.
-        let mut l = Look::new(13.0);
+        let mut l = Look::new(13.0, true);
         l.take(1, decorate::decorations(&two), &cursor(2));
         assert!(
             l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length))

@@ -123,6 +123,21 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         XCTAssertEqual(images().count, 1)
     }
 
+    /// An index in a paragraph of the column and in a cell of a table that is wider than the column.
+    func testIndexesInAColumn() throws {
+        let cells = "| x^2^ | \(Self.cell) | \(Self.cell) | \(Self.cell) |"
+        try open("H~2~O and x^2^\n\n\(cells)\n|-|-|-|-|\n\(cells)\n\nend", caret: 10, size: NSSize(width: 2560, height: 600))
+        editor.apply(settings: limited)
+        app.setSetting("limitMarkdownWidth", .bool(true))
+        settle()
+        select(tv.text.length)
+        let column = try XCTUnwrap(tv.column), table = try XCTUnwrap(widgets(.table).first)
+        XCTAssertEqual(x("H~2~O"), column.x, accuracy: 0.5)
+        XCTAssertGreaterThan(table.width, column.width)
+        XCTAssertEqual(table.midX, tv.visibleWidth / 2, accuracy: 1.5)
+        XCTAssertGreaterThan(try XCTUnwrap(attribute(.baselineOffset, at: range("^2^").location + 1, as: CGFloat.self)), 0)
+    }
+
     /// A column in characters is wider in a larger font, and so is an image that fills it: at once, without scrolling.
     func testImagesFollowTheFont() throws {
         try open(limited, width: 2560)

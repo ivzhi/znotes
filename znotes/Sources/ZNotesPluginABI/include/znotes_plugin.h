@@ -189,7 +189,10 @@ enum {
 
 enum {
     ZN_STYLE_BOLD = 1u << 0, ZN_STYLE_ITALIC = 1u << 1, ZN_STYLE_MONO = 1u << 2,
-    ZN_STYLE_STRIKE = 1u << 3, ZN_STYLE_UNDERLINE = 1u << 4
+    ZN_STYLE_STRIKE = 1u << 3, ZN_STYLE_UNDERLINE = 1u << 4,
+    /* Capability "decorations.style.script". Smaller text above or below the line; the host chooses the size and the shift,
+     * and font_scale is on top of that. Both at once: only smaller. Older hosts ignore them. */
+    ZN_STYLE_SUPERSCRIPT = 1u << 5, ZN_STYLE_SUBSCRIPT = 1u << 6
 };
 
 typedef enum ZnWidgetKind {

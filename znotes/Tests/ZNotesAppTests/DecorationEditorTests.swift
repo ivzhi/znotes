@@ -368,6 +368,41 @@ final class DecorationEditorTests: DecorationTestCase {
         XCTAssertEqual(attribute(.font, at: 0, as: NSFont.self), plain)
     }
 
+    /// Above and below the line, and the line does not grow, in any font. Both at once: only smaller.
+    func testScripts() throws {
+        func style(_ part: String, _ styles: Decoration.Styles, scale: Float = 0) -> Decoration {
+            var d = Decoration(.style, range(part))
+            d.styleFlags = styles.rawValue
+            d.fontScale = scale
+            return d
+        }
+        func height() throws -> CGFloat {
+            let tlm = try XCTUnwrap(tv.textLayoutManager)
+            tlm.ensureLayout(for: tlm.documentRange)
+            return try XCTUnwrap(tlm.textLayoutFragment(for: tlm.documentRange.location)).layoutFragmentFrame.height
+        }
+        for family in ["", "Menlo", "Monaco", "Helvetica", "Times New Roman"] {
+            var settings = AppSettings()
+            if !family.isEmpty { settings.fontName = family }
+            make("Hg up down both\n", settings: settings)
+            let plain = try XCTUnwrap(attribute(.font, at: 0, as: NSFont.self)), line = try height()
+            set([style("up", .superscript), style("down", .subscript), style("both", [.superscript, .subscript])])
+            for part in ["up", "down", "both"] {
+                XCTAssertEqual(attribute(.font, at: range(part).location, as: NSFont.self)?.pointSize ?? 0, 0.7 * plain.pointSize, accuracy: 0.01, part)
+            }
+            XCTAssertEqual(try XCTUnwrap(attribute(.baselineOffset, at: range("up").location, as: CGFloat.self)), 0.3 * plain.ascender, accuracy: 0.01)
+            XCTAssertEqual(try XCTUnwrap(attribute(.baselineOffset, at: range("down").location, as: CGFloat.self)), 0.3 * plain.descender, accuracy: 0.01)
+            XCTAssertNil(attribute(.baselineOffset, at: range("both").location, as: CGFloat.self))
+            XCTAssertEqual(try height(), line, accuracy: 0.01, family)
+        }
+        // An index of an index, in larger text: counted from the outer one.
+        let plain = try XCTUnwrap(attribute(.font, at: 0, as: NSFont.self))
+        set([style("up down", [], scale: 2), style("up down", .superscript), style("down", .subscript)])
+        let up = try XCTUnwrap(attribute(.baselineOffset, at: range("up").location, as: CGFloat.self))
+        XCTAssertEqual(up, 0.6 * plain.ascender, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(attribute(.baselineOffset, at: range("down").location, as: CGFloat.self)), up + 0.42 * plain.descender, accuracy: 0.05)
+    }
+
     // MARK: Criterion 16. The source is untouched
 
     /// No step of Undo, no unsaved change, no edit for plugins, no write of the session.

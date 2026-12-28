@@ -51,6 +51,8 @@ dd { margin: 0 0 0.4em 1.8em; }
 hr { border: 0; border-top: 2px solid var(--line); margin: 1.5em 0; }
 blockquote { padding: 0 1em; color: var(--dim); border-left: 3px solid var(--line); }
 blockquote > :last-child, li > :last-child, dd > :last-child { margin-bottom: 0; }
+/* The lines keep their distance. */
+sup, sub { line-height: 0; }
 mark { background: var(--mark); color: inherit; }
 summary { cursor: default; }
 

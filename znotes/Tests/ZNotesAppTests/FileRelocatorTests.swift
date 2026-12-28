@@ -99,10 +99,9 @@ final class FileRelocatorTests: XCTestCase {
         return answer ?? nil
     }
 
-    private func showRoot() {
+    private func showRoot(line: UInt = #line) {
         if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
-        tree.reveal(root, expandsLast: true)
-        waitUntil("the folder") { tree.model.listing(of: root) != nil && !tree.model.isRevealing }
+        revealAndWait(root, in: tree, line: line)
     }
 
     private func rows() -> [String] {
@@ -355,7 +354,8 @@ final class FileRelocatorTests: XCTestCase {
         let tab = try open(a), inWindow = try open(b, in: other)
         try type("edit ", in: inWindow)
         other.toggleTree(nil)
-        waitUntil("the tree") { other.folderTree?.model.isExpanded(x) == true }
+        let otherTree = try XCTUnwrap(other.folderTree)
+        waitForTree(otherTree, "the tree") { otherTree.model.isExpanded(x) }
         app.changeFavorites { $0.add(x) }
         wc.removeTab(at: try XCTUnwrap(wc.index(of: tab)))
         setenv("ZNOTES_TEST_ALERT_ANSWER", "closeWindowWithChangedFiles=third", 1)
@@ -628,7 +628,7 @@ final class FileRelocatorTests: XCTestCase {
         showRoot()
         for w in [wc!, other] {
             if !w.treeSplit.isPanelShown { w.toggleTree(nil) }
-            w.folderTree?.reveal(x, expandsLast: true)
+            revealAndWait(x, in: try XCTUnwrap(w.folderTree))
             waitUntil("expanded") { w.folderTree?.testRow(x + "/a.txt") != nil }
         }
         let field = try startField(root + "/x")

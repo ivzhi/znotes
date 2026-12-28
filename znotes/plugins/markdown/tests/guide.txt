@@ -601,6 +601,28 @@ Style(Strike) "~~старое~~"
 это самое важное слово
 @> styles
 Style(Highlight) "==самое важное=="
+@@ Subscript
+H~2~O и C~6~H~12~O~6~
+@> html
+<p data-l="0">H<sub>2</sub>O и C<sub>6</sub>H<sub>12</sub>O<sub>6</sub></p>
+@> look
+H2O и C6H12O6
+@> styles
+Style(Subscript) "~2~"
+Style(Subscript) "~6~"
+Style(Subscript) "~12~"
+Style(Subscript) "~6~"
+@@ Superscript
+x^2^ + y^2^, a^*b*^
+@> html
+<p data-l="0">x<sup>2</sup> + y<sup>2</sup>, a<sup><em>b</em></sup></p>
+@> look
+x2 + y2, ab
+@> styles
+Style(Superscript) "^2^"
+Style(Superscript) "^2^"
+Style(Superscript) "^*b*^"
+Style(Italic) "*b*"
 @@ Address by itself
 смотри https://example.com сегодня
 @> html

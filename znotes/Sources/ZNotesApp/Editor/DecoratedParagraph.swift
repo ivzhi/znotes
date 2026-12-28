@@ -88,6 +88,10 @@ struct DecorationStyler {
     /// Room at the end of every row for the label of a line break.
     var labelWidth: CGFloat = 0
 
+    /// The size of an index next to the text around it. Moved by what it is smaller, it reaches exactly as high or as low as
+    /// that text: the line does not grow.
+    private static let scriptScale: CGFloat = 0.7
+
     private static let hiddenFont = NSFont.systemFont(ofSize: 0.01)
 
     /// `s` is the paragraph at `range`; `content` is the same without the line break.
@@ -216,13 +220,15 @@ struct DecorationStyler {
     private func hide(_ r: NSRange, _ s: NSMutableAttributedString, _ look: inout ParagraphLook) {
         // A widget there keeps its place.
         s.addAttributes([.font: Self.hiddenFont, .foregroundColor: NSColor.clear], range: r)
-        for key in [NSAttributedString.Key.underlineStyle, .strikethroughStyle, .obliqueness] { s.removeAttribute(key, range: r) }
+        for key in [NSAttributedString.Key.underlineStyle, .strikethroughStyle, .obliqueness, .baselineOffset] { s.removeAttribute(key, range: r) }
         look.hidden.append(r)
     }
 
     private func style(_ d: Decoration, _ r: NSRange, _ s: NSMutableAttributedString, _ look: inout ParagraphLook) {
         let bold = d.styles.contains(.bold), italic = d.styles.contains(.italic), isMono = d.styles.contains(.mono)
-        let scale = d.fontScale > 0 ? CGFloat(d.fontScale) : 1
+        let isUp = d.styles.contains(.superscript), isDown = d.styles.contains(.subscript)
+        let own = d.fontScale > 0 ? CGFloat(d.fontScale) : 1
+        let scale = isUp || isDown ? own * Self.scriptScale : own
         if bold || italic || isMono || scale != 1 {
             var fonts: [(NSRange, NSFont)] = []
             s.enumerateAttribute(.font, in: r) { value, part, _ in
@@ -231,6 +237,13 @@ struct DecorationStyler {
             for (part, old) in fonts {
                 let font = Self.font(old, mono: isMono ? mono : nil, bold: bold, italic: italic, scale: scale)
                 s.addAttribute(.font, value: font, range: part)
+                if isUp != isDown {
+                    // An index of an index starts from the place of the outer one.
+                    s.enumerateAttribute(.baselineOffset, in: part) { value, piece, _ in
+                        let shift = (isUp ? old.ascender : old.descender) * own * (1 - Self.scriptScale)
+                        s.addAttribute(.baselineOffset, value: (value as? CGFloat ?? 0) + shift, range: piece)
+                    }
+                }
                 // A family without an italic.
                 if italic, !font.fontDescriptor.symbolicTraits.contains(.italic) { s.addAttribute(.obliqueness, value: 0.2, range: part) }
             }
