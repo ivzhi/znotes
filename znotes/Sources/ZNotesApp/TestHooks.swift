@@ -1363,7 +1363,12 @@ enum MainLatency {
     /// Which turn that was: the step of the script (two, if the next one began in it) and the time since `start()`.
     private(set) static var longestTurnPlace = "none"
     /// The step the script is at. A step that waits stays the current one.
-    static var step: String?
+    static var step: String? { didSet { stepNumber += 1 } }
+    private static var stepNumber = 0
+    /// The longest turn of every step since `start()`, whose own step is the first. A turn in which steps change counts for each of them.
+    /// The same script has the same steps in every launch, so launches can be compared step by step.
+    private static var longestTurnsOfSteps: [Double] = []
+    private static var firstStepNumber = 0
 
     /// What the current turn spent in `withoutCounting`.
     private static var notCounted = (wall: 0.0, cpu: 0.0)
@@ -1389,6 +1394,7 @@ enum MainLatency {
         maxMs = 0
         (squares, ticks, reference, longestTurnMs) = (0, 0, 0, 0)
         (longestTurnCPU, fastestWork, longestTurnPlace) = (0, .infinity, "none")
+        (longestTurnsOfSteps, firstStepNumber) = ([], stepNumber)
         started = now()
         stopped = started
         running = true
@@ -1406,7 +1412,7 @@ enum MainLatency {
     /// Work happens between two calls of the run loop's observers; AppKit draws in the observers, between ours.
     private static func measureTurns() {
         observers.forEach(CFRunLoopObserverInvalidate)
-        var turnStart = now(), cpuStart = cpuTime(), asleep = false, firstStep = step
+        var turnStart = now(), cpuStart = cpuTime(), asleep = false, firstStep = step, number = stepNumber
         let all = CFRunLoopActivity.allActivities.rawValue
         observers = [
             CFRunLoopObserverCreateWithHandler(nil, all, true, CFIndex.min) { _, _ in
@@ -1414,6 +1420,9 @@ enum MainLatency {
                 let turn = now() - turnStart - notCounted.wall
                 squares += turn * turn
                 longestTurnMs = max(longestTurnMs, turn)
+                let last = stepNumber - firstStepNumber
+                while longestTurnsOfSteps.count <= last { longestTurnsOfSteps.append(0) }
+                for i in number - firstStepNumber...last { longestTurnsOfSteps[i] = max(longestTurnsOfSteps[i], turn) }
                 let cpu = cpuTime() - cpuStart - notCounted.cpu
                 guard cpu > longestTurnCPU else { return }
                 longestTurnCPU = cpu
@@ -1425,6 +1434,7 @@ enum MainLatency {
                 turnStart = now()
                 cpuStart = cpuTime()
                 firstStep = step
+                number = stepNumber
                 asleep = activity == .beforeWaiting
             },
         ]
@@ -1462,6 +1472,7 @@ enum MainLatency {
         json["mainLatencyMeanWaitMs"] = meanWaitMs
         json["mainLatencyReferenceMs"] = referenceMs
         json["mainLatencyLongestTurnMs"] = longestTurnMs
+        json["mainLatencyLongestTurnsOfStepsMs"] = longestTurnsOfSteps
         json["mainLatencyLongestTurnWork"] = longestTurnWork
         json["mainLatencyLongestTurnPlace"] = longestTurnPlace
     }
