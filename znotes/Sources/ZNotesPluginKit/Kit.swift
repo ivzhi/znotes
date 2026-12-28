@@ -647,6 +647,7 @@ public extension ZNotesDoc {
 
     /// The plugin shows formatted text in this tab: znotes may keep it in a column of the width in the settings
     /// (`host.text_column_unit`, `host.text_column`). `false` gives the text the whole width again.
+    /// Formatted text also has its own choice of the font, at first the main one: call it with no limit in the settings, too.
     /// An older znotes throws `.unsupported`; ask `hasCapability("editor.text_column")`.
     func setTextColumn(_ on: Bool) throws {
         guard let set = host.table.set_text_column else { throw ZNotesError.unsupported }

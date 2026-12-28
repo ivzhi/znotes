@@ -67,13 +67,19 @@ final class Document {
     private var initialLoad = false
     let undoManager = EditorUndoManager()
 
-    /// Which of the two fonts the tab is shown in ("Monospaced Font"); kept in the session, never changes the text.
-    var monospaced = true {
-        didSet {
-            guard oldValue != monospaced else { return }
-            editor?.fontChoiceChanged()
-            notifyChange()
-        }
+    /// "Monospaced Font" of the source; kept in the session, never changes the text.
+    var monospaced = true { didSet { if oldValue != monospaced { fontChoiceChanged() } } }
+    /// The same while a plugin shows formatted text here (`hasTextColumn`).
+    var formattedMonospaced = false { didSet { if oldValue != formattedMonospaced { fontChoiceChanged() } } }
+    /// Which of the two fonts the tab is shown in now: every mode has a choice of its own.
+    var showsMonospaced: Bool {
+        get { hasTextColumn ? formattedMonospaced : monospaced }
+        set { if hasTextColumn { formattedMonospaced = newValue } else { monospaced = newValue } }
+    }
+
+    private func fontChoiceChanged() {
+        editor?.fontChoiceChanged()
+        notifyChange()
     }
 
     /// Indent the user chose for this tab (status bar, menu, session); nil follows the file and the default.
@@ -204,7 +210,8 @@ final class Document {
         setTextColumn(false, plugin: plugin)
     }
 
-    /// Plugins that show formatted text here: it may stand in a column (`limitMarkdownWidth` of the settings).
+    /// Plugins that show formatted text here: it has its own choice of the font (`showsMonospaced`) and may stand in a column
+    /// (`limitMarkdownWidth` of the settings).
     private var columnPlugins: Set<String> = []
     var hasTextColumn: Bool { !columnPlugins.isEmpty }
 
