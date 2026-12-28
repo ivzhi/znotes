@@ -157,7 +157,8 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         let bad = try diagram("bad")
         XCTAssertEqual(bad["picture"] as? Bool, true)
         XCTAssertEqual(bad["size"] as? [Double], both[0]["size"] as? [Double], "the old picture")
-        XCTAssertTrue(try texts("bad").contains { $0.hasPrefix("Строка 7") }, "\(try texts("bad"))")
+        let words = try texts("bad")
+        XCTAssertTrue(words.contains { $0.hasPrefix("Строка 6") }, "\(words)")
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }
 

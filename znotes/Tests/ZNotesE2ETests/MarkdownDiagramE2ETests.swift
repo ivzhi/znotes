@@ -272,7 +272,8 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
                         eval("[...document.querySelectorAll('.diagram img')].map(i => i.alt)", "labels"), eval("document.body.innerText", "text"),
                         ["op": "save"], pause(300)])
             XCTAssertEqual(try value("labels"), #"["Блок-схема","Диаграмма последовательности","Диаграмма C4","Блок-схема"]"#, name)
-            XCTAssertTrue(try value("text").contains("::: mermaid\\ngraph TD; X-->Y"), try value("text"))
+            let words = try value("text")
+            XCTAssertTrue(words.contains("::: mermaid graph TD; X-->Y"), words)
             XCTAssertEqual(try Data(contentsOf: url), before, name)
         }
     }

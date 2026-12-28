@@ -646,6 +646,12 @@ fn files_that_include_themselves() {
     tab.write("c.puml", "!include d.puml\nclass Second");
     tab.write("d.puml", "class D");
     assert_eq!(tab.texts(&d, "!include d.puml\n!include c.puml\n!include_many c.puml"), ["D", "Second"]);
+    // In any diagram of a block, also a path that only the engine can put together.
+    let next = "class First\n@enduml\n@startuml\n";
+    assert_eq!(tab.texts(&d, &format!("{next}!include c.puml")), ["D", "First", "Second"]);
+    assert_eq!(tab.texts(&d, &format!("{next}!$f = \"d\" + \".puml\"\n!include $f")), ["D", "First"]);
+    let web = format!("{next}!include https://a.b/x.puml");
+    assert_eq!(tab.addresses(&d, &web), ["https://a.b/x.puml"]);
 }
 
 /// Nothing of a file or of an answer gets into an address that is offered, and no address is chosen by them.

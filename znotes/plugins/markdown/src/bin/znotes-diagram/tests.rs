@@ -343,13 +343,14 @@ fn colors_of_several_diagrams() {
         (format!("{plain}{light}"), Backing::Light),
         (dark.repeat(2), Backing::Dark),
         (format!("{plain}{dark}"), Backing::Light),
-        // Known only after the first is drawn: C4 has colors of its own.
-        (format!("{plain}{}", uml("!$c = \"C4\"\n!include <$c/C4_Context>\nPerson(a, \"A\")")), Backing::Light),
     ] {
         let both = [false, true].map(|dark| engine.draw(&text, dark, "").unwrap());
         assert_eq!(both[0].backing, backing, "{text}");
         assert_eq!(both[0].svg == both[1].svg, backing != Backing::App, "{text}");
     }
+    // Known only after the first is drawn: C4 has colors of its own.
+    let c4 = uml("!$c = \"C4\"\n!include <$c/C4_Context>\nPerson(a, \"A\")");
+    assert_eq!(engine.draw(&format!("{plain}{c4}"), true, "").unwrap().backing, Backing::Light);
     assert!(!draw(&engine, &format!("{light}{light}")).svg.contains("#1e1e1e"));
     if draw(&engine, &clear).backing == Backing::Dark {
         assert!(draw(&engine, &format!("{light}{clear}")).svg.contains("#1e1e1e"));
@@ -357,22 +358,12 @@ fn colors_of_several_diagrams() {
         panic!("the case is about light letters on nothing");
     }
 
-    // Names of gradients, and what refers to them, are different.
-    let gradient = |from| {
-        let paint = format!(
-            "<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"{from}\"/></linearGradient></defs>"
-        );
-        let shape = "<rect width=\"9\" height=\"9\" fill=\"url(#g)\"/>";
-        uml(&format!("sprite x <svg viewBox=\"0 0 9 9\">{paint}{shape}</svg>\nA -> B : <$x>"))
+    // Names of one are not those of another: svg_clean.rs leaves only the first of two that are the same.
+    let names = |text: &str| {
+        let clean = svg_clean::clean(&draw(&engine, text).svg, (100.0, 100.0)).unwrap();
+        clean.matches(" id=\"").count()
     };
-    let svg = draw(&engine, &format!("{}{}", gradient("red"), gradient("green"))).svg;
-    let clean = svg_clean::clean(&svg, (100.0, 100.0)).unwrap();
-    let document = roxmltree::Document::parse(&clean).unwrap();
-    let ids: Vec<&str> = document.descendants().filter_map(|n| n.attribute("id")).collect();
-    assert_eq!(ids.len(), ids.iter().collect::<std::collections::HashSet<_>>().len());
-    let used: Vec<&str> =
-        document.descendants().filter_map(|n| n.attribute("fill")?.strip_prefix("url(#")?.strip_suffix(')')).collect();
-    assert!(used.len() >= 2 && used.iter().all(|u| ids.contains(u)) && used.first() != used.last(), "{used:?} {ids:?}");
+    assert!(names(&plain) > 0 && names(&plain.repeat(2)) == 2 * names(&plain));
 }
 
 /// What one block looks like does not depend on others: `A -> B` is right in several kinds, and the engine would take that

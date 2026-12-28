@@ -410,7 +410,7 @@
     let y = 0;
     list.forEach(({ root, isDark, width, height }, i) => {
       if (i) y += GAP;
-      // Each has the same names of gradients and the like.
+      // Names of elements are the same in each. This version of the engine refers to none of them; a reference follows its name.
       for (const node of all(root)) {
         for (const [name, value] of node.attributes) {
           if (name === 'id') node.setAttribute(name, `d${i}-${value}`);
