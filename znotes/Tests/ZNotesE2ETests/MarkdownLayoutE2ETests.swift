@@ -157,4 +157,17 @@ final class MarkdownLayoutE2ETests: MarkdownTestCase {
             }
         }
     }
+
+    /// Only the look changes: not a byte of the file, with any line breaks, after the caret has been everywhere.
+    func testFileStaysAsItIs() throws {
+        for (name, eol) in [("lf", "\n"), ("crlf", "\r\n"), ("cr", "\r")] {
+            let text = documents.joined(separator: "\n").replacingOccurrences(of: "\n", with: eol), url = try file("\(name).md", text)
+            var steps: [[String: Any]] = [open(url), command("mode-wysiwyg"), state("\"formatted\":true")]
+            for _ in 0..<text.components(separatedBy: eol).count { steps.append(["op": "command", "name": "moveDown:"]) }
+            steps += [command("mode-split"), pause(100), command("mode-wysiwyg"), state("\"formatted\":true"), command("mode-source"), ui(name), ["op": "save"], pause(100)]
+            try launch(steps)
+            XCTAssertEqual(try json(name + ".ui")["dirty"] as? Bool, false, name)
+            XCTAssertEqual(try Data(contentsOf: url), Data(text.utf8), name)
+        }
+    }
 }
