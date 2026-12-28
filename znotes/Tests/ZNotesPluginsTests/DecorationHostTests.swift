@@ -164,6 +164,66 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertEqual(self.send([x]), ZnStatus(ZN_ERR_INVALID_ARG), "no data")
     }
 
+    /// Many wide tables with a short row; the texts of their missing cells are ends of one text.
+    func testMissingCellsShareTheirText() throws {
+        let columns = 1000, tables = 72
+        d = doc(String(repeating: "a", count: columns))
+        let fill = Array((String(repeating: "  |", count: columns) + " ").utf8CString), bar = Array(" |".utf8CString)
+        let aligns = [UInt32](repeating: 0, count: columns)
+        try fill.withUnsafeBufferPointer { fill in
+            try bar.withUnsafeBufferPointer { bar in
+                let cells = (0..<2 * columns).map { i in
+                    var c = ZnTableCell()
+                    c.place = ZnRange(start: UInt32(min(i, columns)), len: 0)
+                    c.range = c.place
+                    guard i > columns else { return c }
+                    let length = 3 * (i - columns - 1) + 1
+                    c.flags = UInt32(ZN_TABLE_CELL_MISSING)
+                    c.before = ZnStr(ptr: fill.baseAddress! + (3 * columns + 1 - length), len: length)
+                    c.after = ZnStr(ptr: bar.baseAddress!, len: 2)
+                    return c
+                }
+                try aligns.withUnsafeBytes { a in
+                    try cells.withUnsafeBytes { c in
+                        var table = ZnTable()
+                        table.struct_size = UInt32(MemoryLayout<ZnTable>.size)
+                        table.aligns = ZnArray(ptr: a.baseAddress, n: columns, elem_size: 4)
+                        table.cells = ZnArray(ptr: c.baseAddress, n: cells.count, elem_size: MemoryLayout<ZnTableCell>.stride)
+                        try withUnsafePointer(to: table) { p in
+                            let list = (1...tables).map { id in
+                                var x = raw(ZN_DECO_WIDGET, 0, columns, id: UInt64(id))
+                                x.widget_kind = ZN_WIDGET_TABLE.rawValue
+                                x.widget_data = UnsafeRawPointer(p)
+                                return x
+                            }
+                            let before = try footprint()
+                            XCTAssertEqual(send(list), ZnStatus(ZN_OK))
+                            XCTAssertLessThan(try footprint() - before, 64)
+                        }
+                    }
+                }
+            }
+        }
+        let grids = try XCTUnwrap(layer()).compactMap(\.table)
+        XCTAssertEqual(grids.count, tables)
+        for i in [1, 2, 500, 999] {
+            let missing = try XCTUnwrap(grids.last?.cells[columns + i].missing)
+            XCTAssertEqual(missing.before, String(repeating: "  |", count: i - 1) + " ")
+            XCTAssertEqual(missing.after, " |")
+        }
+    }
+
+    /// Memory of this process, MB.
+    private func footprint() throws -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        XCTAssertEqual(result, KERN_SUCCESS)
+        return Double(info.phys_footprint) / 1_048_576
+    }
+
     func testOnlyOnTheMainThread() {
         let (host, plugin, doc) = (self.host, inst.handle, h)
         var answers: [ZnStatus] = []

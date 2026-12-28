@@ -843,7 +843,7 @@ pub struct TableCell {
     /// The text without spaces and tabs around it, or where to type it.
     pub range: Range16,
     /// The row is too short and has no such cell: what the first typed text needs before and after it.
-    pub missing: Option<[String; 2]>,
+    pub missing: Option<[Cow<'static, str>; 2]>,
 }
 
 /// The cell of a [`Table`] that has the cursor on the screen: [`Doc::table_cursor`].
@@ -868,7 +868,7 @@ struct RawTable {
 impl Table {
     fn raw(&self) -> Box<RawTable> {
         let cell = |c: &TableCell| {
-            let [before, after] = c.missing.as_ref().map_or(["", ""], |m| [&m[0], &m[1]]);
+            let [before, after] = c.missing.as_ref().map_or(["", ""], |m| [&*m[0], &*m[1]]);
             sys::ZnTableCell {
                 place: c.place.raw(),
                 range: c.range.raw(),
@@ -1331,7 +1331,7 @@ mod tests {
     fn a_table_goes_with_its_cells() {
         let cell =
             |start, missing| TableCell { place: Range16::new(start, 3), range: Range16::new(start + 1, 1), missing };
-        let missing = Some([" | ".to_string(), " |".to_string()]);
+        let missing = Some([" | ".into(), " |".into()]);
         let table = Table { aligns: vec![0, sys::ZN_TABLE_ALIGN_RIGHT], cells: vec![cell(1, None), cell(5, missing)] };
         let widget = WidgetKind::Table(Arc::new(table));
         let kind = DecorationKind::Widget { widget, reveal: Reveal::Never, width: 0.0, height: 0.0 };
