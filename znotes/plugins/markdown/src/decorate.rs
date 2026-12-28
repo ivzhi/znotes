@@ -4,11 +4,11 @@
 //! Only what the parser recognized is hidden, and only when its marks are in the text where they should be. Everything
 //! else stays as it is in the source.
 
-use crate::parse::{options, SourceMap};
+use crate::parse::{parse, SourceMap, HIGHLIGHT};
 use crate::table::{self, Table};
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue, TableAlignment};
-use comrak::{parse_document, Arena};
+use comrak::Arena;
 use core::cmp::Reverse;
 use core::ops::Range;
 use std::sync::Arc;
@@ -46,6 +46,7 @@ pub enum Style {
     Bold,
     Italic,
     Strike,
+    Highlight,
     /// Code in a line.
     Code,
     /// Text of a block of code.
@@ -53,6 +54,8 @@ pub enum Style {
     /// The text of a link, without its address.
     Link,
     Heading(u8),
+    /// `:` before a definition.
+    Marker,
 }
 
 /// Whole lines.
@@ -96,7 +99,7 @@ fn grid(table: Table) -> znotes_plugin::Table {
 /// Decorations in the order of the text, outer ones first.
 pub fn decorations(text: &str) -> Vec<Decoration> {
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &options());
+    let root = parse(&arena, text);
     let mut page = Page::new(text);
     page.containers(root);
     page.nodes(root);
@@ -107,7 +110,7 @@ pub fn decorations(text: &str) -> Vec<Decoration> {
 /// The address of the link at an offset of the text, its ends included.
 pub fn link_at(text: &str, offset: u32) -> Option<String> {
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &options());
+    let root = parse(&arena, text);
     let map = SourceMap::new(text);
     let mut found = None;
     for n in root.descendants() {
@@ -130,11 +133,11 @@ struct Line {
     text: Bytes,
     /// After the marks of quotes and lists.
     content: usize,
-    /// A list item starts here.
+    /// A list item or a definition starts here.
     item: bool,
 }
 
-/// A quote or a list item, open at the current line.
+/// A quote, a list item or a definition, open at the current line.
 struct Container {
     last: usize,
     /// Columns before the text of an item. `None`: a quote.
@@ -188,7 +191,7 @@ impl Cursor<'_> {
         start..self.at
     }
 
-    /// The marker of a list item and the spaces after it. Returns the width of both.
+    /// The marker of a list item or a definition and the spaces after it. Returns the width of both.
     fn item(&mut self) -> usize {
         let digits = self.bytes[self.at..].iter().take_while(|b| b.is_ascii_digit()).count();
         self.skip(digits + 1);
@@ -289,7 +292,7 @@ impl<'a> Page<'a> {
             let data = n.data.borrow();
             let quote = match data.value {
                 NodeValue::BlockQuote => true,
-                NodeValue::Item(_) | NodeValue::TaskItem(_) => false,
+                NodeValue::Item(_) | NodeValue::TaskItem(_) | NodeValue::DescriptionDetails => false,
                 _ => continue,
             };
             let at = data.sourcepos;
@@ -374,9 +377,14 @@ impl<'a> Page<'a> {
                         self.add(r, What::Widget(Widget::CheckBox { checked: t.symbol.is_some() }), None);
                     }
                 }
+                NodeValue::DescriptionTerm => self.style(r, Style::Bold),
+                NodeValue::DescriptionDetails if self.text[r.clone()].starts_with(':') => {
+                    self.style(r.start..r.start + 1, Style::Marker);
+                }
                 NodeValue::Strong(_) => self.framed(r, &["**", "__"], Style::Bold),
                 NodeValue::Emph(_) => self.framed(r, &["*", "_"], Style::Italic),
                 NodeValue::Strikethrough(_) => self.framed(r, &["~~", "~"], Style::Strike),
+                NodeValue::Highlight => self.framed(r, &[HIGHLIGHT], Style::Highlight),
                 NodeValue::Code(c) => self.framed(r, &[&"`".repeat(c.num_backticks)], Style::Code),
                 NodeValue::Link(l) => self.link(r, l, node),
                 NodeValue::Image(_) | NodeValue::Table(_) => {
@@ -555,7 +563,7 @@ fn blank<'a>(link: &'a AstNode<'a>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const EOLS: [&str; 3] = ["\n", "\r", "\r\n"];
@@ -574,7 +582,7 @@ mod tests {
     }
 
     /// The text as it is seen when the cursor is somewhere else. Widgets: `☐`, `☑`, `―` and `{address}`.
-    fn seen(text: &str) -> String {
+    pub fn seen(text: &str) -> String {
         let mut out = text.to_string();
         let index = znotes_plugin::TextIndex::new(text);
         for d in decorations(text).iter().rev().filter(|d| replaces(d)) {
@@ -590,7 +598,7 @@ mod tests {
     }
 
     /// Styles and blocks with their source.
-    fn styled(text: &str) -> Vec<(What, String)> {
+    pub fn styled(text: &str) -> Vec<(What, String)> {
         decorations(text)
             .into_iter()
             .filter(|d| !replaces(d) && !is_table(d))
@@ -618,6 +626,8 @@ mod tests {
     const BOLD: What = What::Style(Style::Bold);
     const ITALIC: What = What::Style(Style::Italic);
     const STRIKE: What = What::Style(Style::Strike);
+    const HIGHLIGHTED: What = What::Style(Style::Highlight);
+    const MARKER: What = What::Style(Style::Marker);
     const CODE: What = What::Style(Style::Code);
     const MONO: What = What::Style(Style::Mono);
     const LINK: What = What::Style(Style::Link);
@@ -671,6 +681,54 @@ mod tests {
             "a\nb\nc",
             &[(QUOTE, "> **a\n> *b\n> c***"), (BOLD, "**a\n> *b\n> c***"), (ITALIC, "*b\n> c*")],
         );
+    }
+
+    #[test]
+    fn highlights() {
+        check("я ==б **в**== 😀", "я б в 😀", &[(HIGHLIGHTED, "==б **в**=="), (BOLD, "**в**")]);
+        check("> ==a\n> b==", "a\nb", &[(QUOTE, "> ==a\n> b=="), (HIGHLIGHTED, "==a\n> b==")]);
+        check(
+            "## ==a== [==b==](u)",
+            "a b",
+            &[(heading(2), "## ==a== [==b==](u)"), (HIGHLIGHTED, "==a=="), (LINK, "==b=="), (HIGHLIGHTED, "==b==")],
+        );
+        check("сл==о==во |==а==|", "слово |а|", &[(HIGHLIGHTED, "==о=="), (HIGHLIGHTED, "==а==")]);
+        check("|==а==|\n|-|", "|а|\n|-|", &[(HIGHLIGHTED, "==а==")]);
+        stays("a==b and c==d, x == y, ====\n\n\\==a==", &[]);
+    }
+
+    #[test]
+    fn definitions() {
+        let quote = |s| (QUOTE, s);
+        check(
+            "я **б**\n: в\n:   г",
+            "я б\n: в\n:   г",
+            &[(BOLD, "я **б**"), (BOLD, "**б**"), (MARKER, ":"), (MARKER, ":")],
+        );
+        // What is inside, with the indent of the definition.
+        let code = "```\n  e\n  ```";
+        check(
+            &format!("a\n\n: > b\n  > c\n\n  - [ ] d\n\n  {code}"),
+            "a\n\n: b\n  c\n\n  - ☐ d\n\n  \n  e\n  ",
+            &[(BOLD, "a"), (MARKER, ":"), quote("> b\n  > c"), (CODE_BLOCK, code), (MONO, code)],
+        );
+        check(
+            "b\n:   > c\n    > d\n\n    > e",
+            "b\n:   c\n    d\n\n    e",
+            &[(BOLD, "b"), (MARKER, ":"), quote("> c\n    > d"), quote("> e")],
+        );
+        check(
+            "> a\n> : > b\n>   > c",
+            "a\n: b\n  c",
+            &[quote("> a\n> : > b\n>   > c"), (BOLD, "a"), (MARKER, ":"), quote("> b\n>   > c")],
+        );
+        check(
+            "- a\n  : - > b\n      > c",
+            "- a\n  : - b\n      c",
+            &[(BOLD, "a"), (MARKER, ":"), quote("> b\n      > c")],
+        );
+        check("a\n: ![b](u)\n\n  ![c](u)", "a\n: ![b](u)\n\n  {u}", &[(BOLD, "a"), (MARKER, ":")]);
+        stays("Дистанция\n~ 5 км\n\nb: c", &[]);
     }
 
     /// The space before the closing mark is a part of the quote or of the indent, not of the code.
@@ -972,7 +1030,7 @@ mod tests {
     /// is exactly what the parser reads as text: not a character more is hidden and not a mark less.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 50] = [
+        const PIECES: [&str; 55] = [
             "а",
             "б в",
             "c",
@@ -998,6 +1056,11 @@ mod tests {
             "```\n",
             "```",
             "~~~",
+            "==",
+            "==",
+            ": ",
+            "\n: ",
+            "~ ",
             "- ",
             "1. ",
             "- [ ] ",
@@ -1052,7 +1115,7 @@ mod tests {
                 gone[r].fill(!matches!(d.what, What::Widget(Widget::Image { .. })));
             }
             let arena = Arena::new();
-            let root = parse_document(&arena, &text, &options());
+            let root = parse(&arena, &text);
             let mut rest = gone.clone();
             for n in root.descendants() {
                 let data = n.data.borrow();

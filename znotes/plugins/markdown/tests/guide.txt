@@ -1,0 +1,619 @@
+@@ Heading
+# Садовый план
+@> html
+<h1 data-l="0">Садовый план</h1>
+@> look
+Садовый план
+@> styles
+Style(Heading(1)) "# Садовый план"
+@@ Heading of level 6
+###### Мелочи
+@> html
+<h6 data-l="0">Мелочи</h6>
+@> look
+Мелочи
+@> styles
+Style(Heading(6)) "###### Мелочи"
+@@ Heading with an underline
+План на год
+===
+
+Весна
+---
+@> html
+<h1 data-l="0" data-n="2">План на год</h1>
+<h2 data-l="0" data-n="2">Весна</h2>
+@> look
+План на год
+
+
+Весна
+
+@> styles
+Style(Heading(1)) "План на год\n==="
+Style(Heading(2)) "Весна\n---"
+@@ Paragraphs
+Первый абзац.
+
+Второй абзац.
+@> html
+<p data-l="0">Первый абзац.</p>
+<p data-l="0">Второй абзац.</p>
+@> look
+Первый абзац.
+
+Второй абзац.
+@> styles
+@@ Line break with two spaces
+строка  
+другая
+@> html
+<p data-l="0" data-n="2">строка<br>
+другая</p>
+@> look
+строка  
+другая
+@> styles
+@@ Line break with a tag
+строка<br>другая
+@> html
+<p data-l="0">строка<br>другая</p>
+@> look
+строка<br>другая
+@> styles
+@@ Bold
+слово **важно** и __тоже__
+@> html
+<p data-l="0">слово <strong>важно</strong> и <strong>тоже</strong></p>
+@> look
+слово важно и тоже
+@> styles
+Style(Bold) "**важно**"
+Style(Bold) "__тоже__"
+@@ Italic
+слово *тихо* и _тоже_
+@> html
+<p data-l="0">слово <em>тихо</em> и <em>тоже</em></p>
+@> look
+слово тихо и тоже
+@> styles
+Style(Italic) "*тихо*"
+Style(Italic) "_тоже_"
+@@ Bold and italic
+***очень*** и **_очень_**
+@> html
+<p data-l="0"><em><strong>очень</strong></em> и <strong><em>очень</em></strong></p>
+@> look
+очень и очень
+@> styles
+Style(Italic) "***очень***"
+Style(Bold) "**очень**"
+Style(Bold) "**_очень_**"
+Style(Italic) "_очень_"
+@@ Quote
+> Мысль дня
+@> html
+<blockquote data-l="0"><p data-l="0">Мысль дня</p>
+</blockquote>
+@> look
+Мысль дня
+@> styles
+Block(Quote) "> Мысль дня"
+@@ Quote with paragraphs
+> Одна
+>
+> Другая
+@> html
+<blockquote data-l="0"><p data-l="0">Одна</p>
+<p data-l="2">Другая</p>
+</blockquote>
+@> look
+Одна
+
+Другая
+@> styles
+Block(Quote) "> Одна\n>\n> Другая"
+@@ Quote in a quote
+> Снаружи
+>
+> > Внутри
+@> html
+<blockquote data-l="0"><p data-l="0">Снаружи</p>
+<blockquote data-l="2"><p data-l="2">Внутри</p>
+</blockquote>
+</blockquote>
+@> look
+Снаружи
+
+Внутри
+@> styles
+Block(Quote) "> Снаружи\n>\n> > Внутри"
+Block(Quote) "> Внутри"
+@@ Quote with other elements
+> ### Итог
+>
+> - **Рост** есть
+> - Долгов нет
+@> html
+<blockquote data-l="0"><h3 data-l="0">Итог</h3>
+<ul>
+<li data-l="2"><strong>Рост</strong> есть</li>
+<li data-l="3">Долгов нет</li>
+</ul>
+</blockquote>
+@> look
+Итог
+
+- Рост есть
+- Долгов нет
+@> styles
+Block(Quote) "> ### Итог\n>\n> - **Рост** есть\n> - Долгов нет"
+Style(Heading(3)) "### Итог"
+Style(Bold) "**Рост**"
+@@ Ordered list
+1. Вода
+2. Мука
+   1. Ржаная
+3. Соль
+@> html
+<ol>
+<li data-l="0">Вода</li>
+<li data-l="1">Мука
+<ol>
+<li data-l="2">Ржаная</li>
+</ol>
+</li>
+<li data-l="3">Соль</li>
+</ol>
+@> look
+1. Вода
+2. Мука
+   1. Ржаная
+3. Соль
+@> styles
+@@ Unordered list
+- Чай
+* Кофе
++ Морс
+@> html
+<ul>
+<li data-l="0">Чай</li>
+</ul>
+<ul>
+<li data-l="0">Кофе</li>
+</ul>
+<ul>
+<li data-l="0">Морс</li>
+</ul>
+@> look
+- Чай
+* Кофе
++ Морс
+@> styles
+@@ Paragraph in a list
+- Чай
+
+  С лимоном.
+
+- Кофе
+@> html
+<ul>
+<li data-l="0"><p data-l="0">Чай</p>
+<p data-l="2">С лимоном.</p>
+</li>
+<li data-l="4"><p data-l="4">Кофе</p>
+</li>
+</ul>
+@> look
+- Чай
+
+  С лимоном.
+
+- Кофе
+@> styles
+@@ Quote in a list
+- Чай
+
+  > Зелёный
+
+- Кофе
+@> html
+<ul>
+<li data-l="0"><p data-l="0">Чай</p>
+<blockquote data-l="2"><p data-l="2">Зелёный</p>
+</blockquote>
+</li>
+<li data-l="4"><p data-l="4">Кофе</p>
+</li>
+</ul>
+@> look
+- Чай
+
+  Зелёный
+
+- Кофе
+@> styles
+Block(Quote) "> Зелёный"
+@@ Code in a list
+1. Запусти:
+
+       make
+
+2. Проверь
+@> html
+<ol>
+<li data-l="0"><p data-l="0">Запусти:</p>
+<pre data-l="2"><code>make
+</code></pre>
+</li>
+<li data-l="4"><p data-l="4">Проверь</p>
+</li>
+</ol>
+@> look
+1. Запусти:
+
+       make
+
+2. Проверь
+@> styles
+Block(Code) "make"
+Style(Mono) "make"
+@@ Image in a list
+1. Смотри:
+
+   ![Кот](cat.png)
+
+2. Дальше
+@> html
+<ol>
+<li data-l="0"><p data-l="0">Смотри:</p>
+<p data-l="2"><img src="cat.png" alt="Кот"></p>
+</li>
+<li data-l="4"><p data-l="4">Дальше</p>
+</li>
+</ol>
+@> look
+1. Смотри:
+
+   {cat.png}
+
+2. Дальше
+@> styles
+@@ Code in a line
+набери `ls`
+@> html
+<p data-l="0">набери <code>ls</code></p>
+@> look
+набери ls
+@> styles
+Style(Code) "`ls`"
+@@ Backtick in a code
+``код с ` внутри``
+@> html
+<p data-l="0"><code>код с ` внутри</code></p>
+@> look
+код с ` внутри
+@> styles
+Style(Code) "``код с ` внутри``"
+@@ Block of code with an indent
+    let a = 1;
+    let b = 2;
+@> html
+<pre data-l="0" data-n="2"><code>let a = 1;
+let b = 2;
+</code></pre>
+@> look
+    let a = 1;
+    let b = 2;
+@> styles
+Block(Code) "let a = 1;\n    let b = 2;"
+Style(Mono) "let a = 1;\n    let b = 2;"
+@@ Rule
+сверху
+
+***
+
+снизу
+
+---
+
+___
+@> html
+<p data-l="0">сверху</p>
+<hr data-l="0">
+<p data-l="0">снизу</p>
+<hr data-l="0">
+<hr data-l="0">
+@> look
+сверху
+
+―
+
+снизу
+
+―
+
+―
+@> styles
+@@ Link
+[карта](https://example.com/map)
+@> html
+<p data-l="0"><a href="https://example.com/map">карта</a></p>
+@> look
+карта
+@> styles
+Style(Link) "карта"
+@@ Link with a title
+[карта](https://example.com/map "Как дойти")
+@> html
+<p data-l="0"><a href="https://example.com/map" title="Как дойти">карта</a></p>
+@> look
+карта
+@> styles
+Style(Link) "карта"
+@@ Address and mail
+<https://example.com> <a@example.com>
+@> html
+<p data-l="0"><a href="https://example.com">https://example.com</a> <a href="mailto:a@example.com">a@example.com</a></p>
+@> look
+https://example.com a@example.com
+@> styles
+Style(Link) "https://example.com"
+Style(Link) "a@example.com"
+@@ Styled links
+**[карта](u)** *[план](v)* [`код`](w)
+@> html
+<p data-l="0"><strong><a href="u">карта</a></strong> <em><a href="v">план</a></em> <a href="w"><code>код</code></a></p>
+@> look
+карта план код
+@> styles
+Style(Bold) "**[карта](u)**"
+Style(Link) "карта"
+Style(Italic) "*[план](v)*"
+Style(Link) "план"
+Style(Link) "`код`"
+Style(Code) "`код`"
+@@ Link by reference
+[карта][1]
+
+[1]: https://example.com "Как дойти"
+@> html
+<p data-l="0"><a href="https://example.com" title="Как дойти">карта</a></p>
+@> look
+карта
+
+[1]: https://example.com "Как дойти"
+@> styles
+Style(Link) "карта"
+@@ Image
+![Кот](cat.png "Рыжий")
+@> html
+<p data-l="0"><img src="cat.png" alt="Кот" title="Рыжий"></p>
+@> look
+{cat.png}
+@> styles
+@@ Image in a link
+[![Кот](cat.png)](https://example.com)
+@> html
+<p data-l="0"><a href="https://example.com"><img src="cat.png" alt="Кот"></a></p>
+@> look
+![Кот](cat.png)
+@> styles
+Style(Link) "![Кот](cat.png)"
+@@ Escaped marks
+\* не список \_ \` \# \=
+@> html
+<p data-l="0">* не список _ ` # =</p>
+@> look
+\* не список \_ \` \# \=
+@> styles
+@@ HTML
+Текст с <em>тегом</em>.
+@> html
+<p data-l="0">Текст с <em>тегом</em>.</p>
+@> look
+Текст с <em>тегом</em>.
+@> styles
+@@ Table
+| Имя | Счёт |
+| --- | ---: |
+| Ася | 3 |
+| Бор | 12 |
+@> html
+<table>
+<thead><tr data-l="0"><th>Имя</th><th align="right">Счёт</th></tr>
+</thead><tbody>
+<tr data-l="2"><td>Ася</td><td align="right">3</td></tr>
+<tr data-l="3"><td>Бор</td><td align="right">12</td></tr>
+</tbody></table>
+@> look
+| Имя | Счёт |
+| --- | ---: |
+| Ася | 3 |
+| Бор | 12 |
+@> styles
+@@ Styles in a table
+| Что | Как |
+|:-:|:--|
+| **a** ==b== | `c` [d](u) |
+@> html
+<table>
+<thead><tr data-l="0"><th align="center">Что</th><th align="left">Как</th></tr>
+</thead><tbody>
+<tr data-l="2"><td align="center"><strong>a</strong> <mark>b</mark></td><td align="left"><code>c</code> <a href="u">d</a></td></tr>
+</tbody></table>
+@> look
+| Что | Как |
+|:-:|:--|
+| a b | c d |
+@> styles
+Style(Bold) "**a**"
+Style(Highlight) "==b=="
+Style(Code) "`c`"
+Style(Link) "d"
+@@ Pipe in a table
+| a |
+|---|
+| b \| c |
+@> html
+<table>
+<thead><tr data-l="0"><th>a</th></tr>
+</thead><tbody>
+<tr data-l="2"><td>b | c</td></tr>
+</tbody></table>
+@> look
+| a |
+|---|
+| b | c |
+@> styles
+@@ Block of code
+```
+{ "a": 1 }
+```
+@> html
+<pre data-l="0" data-n="3"><code>{ &quot;a&quot;: 1 }
+</code></pre>
+@> look
+
+{ "a": 1 }
+
+@> styles
+Block(Code) "```\n{ \"a\": 1 }\n```"
+Style(Mono) "```\n{ \"a\": 1 }\n```"
+@@ Block of code with tildes
+~~~
+текст
+~~~
+@> html
+<pre data-l="0" data-n="3"><code>текст
+</code></pre>
+@> look
+
+текст
+
+@> styles
+Block(Code) "~~~\nтекст\n~~~"
+Style(Mono) "~~~\nтекст\n~~~"
+@@ Block of code with a language
+```json
+{ "a": 1 }
+```
+@> html
+<pre data-l="0" data-n="3"><code class="language-json">{ &quot;a&quot;: 1 }
+</code></pre>
+@> look
+
+{ "a": 1 }
+
+@> styles
+Block(Code) "```json\n{ \"a\": 1 }\n```"
+Style(Mono) "```json\n{ \"a\": 1 }\n```"
+@@ Definition list
+Чай
+: Горячий напиток
+
+Кофе
+: Бодрит
+: Бывает **без** сахара
+@> html
+<dl>
+<dt data-l="0">Чай</dt>
+<dd data-l="1">Горячий напиток</dd>
+<dt data-l="3">Кофе</dt>
+<dd data-l="4">Бодрит</dd>
+<dd data-l="5">Бывает <strong>без</strong> сахара</dd>
+</dl>
+@> look
+Чай
+: Горячий напиток
+
+Кофе
+: Бодрит
+: Бывает без сахара
+@> styles
+Style(Bold) "Чай"
+Style(Marker) ":"
+Style(Bold) "Кофе"
+Style(Marker) ":"
+Style(Marker) ":"
+Style(Bold) "**без**"
+@@ Definition with blocks
+Чай
+
+: Первый абзац
+
+  Второй абзац
+
+  - [ ] купить
+@> html
+<dl>
+<dt data-l="0">Чай</dt>
+<dd data-l="2"><p data-l="2">Первый абзац</p>
+<p data-l="4">Второй абзац</p>
+<ul>
+<li data-l="6"><zn-check at="6 5"></zn-check> купить</li>
+</ul>
+</dd>
+</dl>
+@> look
+Чай
+
+: Первый абзац
+
+  Второй абзац
+
+  - ☐ купить
+@> styles
+Style(Bold) "Чай"
+Style(Marker) ":"
+@@ Strikethrough
+~~старое~~ новое
+@> html
+<p data-l="0"><del>старое</del> новое</p>
+@> look
+старое новое
+@> styles
+Style(Strike) "~~старое~~"
+@@ Task list
+- [x] Готово
+- [ ] Осталось
+@> html
+<ul>
+<li data-l="0"><zn-check done at="0 3"></zn-check> Готово</li>
+<li data-l="1"><zn-check at="1 3"></zn-check> Осталось</li>
+</ul>
+@> look
+- ☑ Готово
+- ☐ Осталось
+@> styles
+@@ Emoji as a character
+Поход ⛺ удался 😂
+@> html
+<p data-l="0">Поход ⛺ удался 😂</p>
+@> look
+Поход ⛺ удался 😂
+@> styles
+@@ Highlight
+это ==самое важное== слово
+@> html
+<p data-l="0">это <mark>самое важное</mark> слово</p>
+@> look
+это самое важное слово
+@> styles
+Style(Highlight) "==самое важное=="
+@@ Address by itself
+смотри https://example.com сегодня
+@> html
+<p data-l="0">смотри <a href="https://example.com">https://example.com</a> сегодня</p>
+@> look
+смотри https://example.com сегодня
+@> styles
+Style(Link) "https://example.com"
+@@ Address without a link
+смотри `https://example.com` сегодня
+@> html
+<p data-l="0">смотри <code>https://example.com</code> сегодня</p>
+@> look
+смотри https://example.com сегодня
+@> styles
+Style(Code) "`https://example.com`"

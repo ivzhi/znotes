@@ -3068,6 +3068,10 @@
         "ru": "Заголовок {}",
         "text": "Título {}"
       },
+      "Highlight": {
+        "ru": "Выделение цветом",
+        "text": "Realce"
+      },
       "Horizontal Line": {
         "ru": "Линия",
         "text": "Linha horizontal"

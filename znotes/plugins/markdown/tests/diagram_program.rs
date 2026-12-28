@@ -32,7 +32,7 @@ mod svg_clean;
 mod templates;
 
 use address::Address;
-use diagram_load::{Drawer, Source, Trouble};
+use diagram_load::{Drawer, Source, Trouble, LONGEST};
 use diagram_wire::*;
 use includes::{Access, Needs, Page, Problem};
 use raster::Raster;
@@ -64,19 +64,24 @@ static PROGRAM: LazyLock<String> = LazyLock::new(|| {
     }
     signed.into()
 });
-const LONG: Duration = Duration::from_secs(30);
+/// For what has to happen, however slow the machine is.
+const LONG: Duration = Duration::from_secs(120);
+/// Longer than anything is waited for: a program that ends must have been stopped, not be tired of waiting for work.
+const NEVER_IDLE: Duration = Duration::from_secs(10 * LONG.as_secs());
+/// The time of a drawing where the time is not what is tested: on a busy machine 10 seconds may be too few.
+const PATIENT: Duration = Duration::from_secs(60);
 
 type Answers = Receiver<(u64, Result<Drawing, Trouble>)>;
 
 fn drawer(program: &Path) -> (Drawer, Answers) {
-    idle_drawer(program, LONG)
+    drawer_with(program, PATIENT, NEVER_IDLE)
 }
 
-fn idle_drawer(program: &Path, idle: Duration) -> (Drawer, Answers) {
+fn drawer_with(program: &Path, longest: Duration, idle: Duration) -> (Drawer, Answers) {
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let done = Arc::new(move |job, drawn| tx.lock().unwrap().send((job, drawn)).is_ok());
-    (Drawer::with(program.into(), done, idle, || false), rx)
+    (Drawer::with(program.into(), done, longest, idle, || false), rx)
 }
 
 fn source(text: &str) -> Source {
@@ -104,7 +109,16 @@ fn children(name: &str) -> Vec<c_int> {
 }
 
 fn wait(mut what: impl FnMut() -> bool) -> bool {
-    (0..1000).any(|_| what() || (std::thread::sleep(Duration::from_millis(10)), false).1)
+    let start = Instant::now();
+    loop {
+        if what() {
+            return true;
+        }
+        if start.elapsed() > LONG {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// A process that is asked without the plugin: what it says is not cleaned.
@@ -443,7 +457,7 @@ fn lockdown_mode() {
     let done = Arc::new(move |job, drawn| tx.lock().unwrap().send((job, drawn)).is_ok());
     let copy = std::env::temp_dir().join(format!("znotes-lockdown-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
-    let d = Drawer::with(copy.clone(), done, LONG, || true);
+    let d = Drawer::with(copy.clone(), done, PATIENT, NEVER_IDLE, || true);
     d.draw(1, plantuml("A -> B"));
     d.draw(2, source("graph TD; A-->B"));
     for _ in 0..2 {
@@ -915,7 +929,7 @@ fn a_program_that_hangs() {
         "if [ $(wc -l <pids) != 1 ]; then head -c 1 >/dev/null; cat answer; fi; while :; do sleep 0.2; done",
     );
     std::fs::write(fake.folder.join("answer"), good().bytes()).unwrap();
-    let (d, rx) = drawer(&fake.path);
+    let (d, rx) = drawer_with(&fake.path, LONGEST, NEVER_IDLE);
     let start = Instant::now();
     d.draw(1, source("1"));
     assert!(wait(|| fake.started() == 1));
@@ -963,7 +977,7 @@ fn an_idle_program_ends() {
     let copy = std::env::temp_dir().join(format!("znotes-idle-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
     let name = copy.file_name().unwrap().to_str().unwrap();
-    let (d, rx) = idle_drawer(&copy, Duration::from_millis(500));
+    let (d, rx) = drawer_with(&copy, PATIENT, Duration::from_millis(500));
     assert_eq!(children(name).len(), 0, "nothing runs before it is needed");
     for i in 1..=2 {
         d.draw(i, source("graph TD; A-->B"));

@@ -1,9 +1,9 @@
 //! Where a new block goes: after the one with the selection, with empty lines around. No AppKit and no host here.
 
 use crate::edits::Change;
-use crate::parse::{options, SourceMap};
+use crate::parse::{parse, SourceMap};
 use comrak::nodes::NodeValue;
-use comrak::{parse_document, Arena};
+use comrak::Arena;
 use znotes_plugin::{utf16_len, Edit, Range16};
 
 /// A place for a new block and what stands around it there.
@@ -34,7 +34,7 @@ pub fn gap<'a>(text: &'a str, map: &SourceMap, selected: Range16, closed: fn(&No
     }
 
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &options());
+    let root = parse(&arena, text);
     let mut tops = Vec::new();
     for n in root.descendants().skip(1) {
         let data = n.data.borrow();
@@ -77,7 +77,7 @@ pub fn insert_code(text: &str, selection: &[Range16], language: &str, code: &str
     let whole = format!("{}{new}{}", &text[..at], &text[at..]);
     let start = SourceMap::new(&whole).lines.partition_point(|l| *l <= at + before.len());
     let arena = Arena::new();
-    let root = parse_document(&arena, &whole, &options());
+    let root = parse(&arena, &whole);
     let one = |s: &str| s.replace("\r\n", "\n").replace('\r', "\n");
     let found = root.children().any(|n| {
         let data = n.data.borrow();

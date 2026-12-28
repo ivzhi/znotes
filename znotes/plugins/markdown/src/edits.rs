@@ -2,9 +2,9 @@
 //!
 //! Lists are commands of the host: here is only whether their buttons are pressed.
 
-use crate::parse::{options, SourceMap};
+use crate::parse::{highlights, parse, SourceMap, HIGHLIGHT};
 use comrak::nodes::{NodeHeading, NodeValue};
-use comrak::{parse_document, Arena};
+use comrak::Arena;
 use core::cell::Cell;
 use core::ops::Range;
 use std::path::{Component, Path};
@@ -18,6 +18,7 @@ pub enum Style {
     Bold,
     Italic,
     Strike,
+    Highlight,
     Code,
 }
 
@@ -273,6 +274,11 @@ fn marker(text: &str) -> Option<usize> {
     (fits && matches!(text.as_bytes().get(digits + 1), None | Some(b' ' | b'\t'))).then_some(digits + 1)
 }
 
+/// The same for the `:` of a definition.
+fn definition(text: &str) -> Option<usize> {
+    (text.strip_prefix(':')?.is_empty() || text[1..].starts_with([' ', '\t'])).then_some(1)
+}
+
 /// Where a backslash goes in the text of a heading that loses its `#`, if the text would be read as a list, a quote or
 /// another block. `item`: a list marker stands before it. `after`: a line with text is above it.
 fn block_start(text: &str, item: bool, after: bool) -> Option<usize> {
@@ -283,12 +289,16 @@ fn block_start(text: &str, item: bool, after: bool) -> Option<usize> {
     if item && task.is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t'])) {
         return Some(0);
     }
+    // The line above may be read as its term.
+    if definition(text).is_some() {
+        return Some(0);
+    }
     // The line of a heading with `===` or `---`.
     if after && ["=", "-"].iter().any(|c| text.trim_start_matches(c).is_empty()) {
         return Some(0);
     }
     let arena = Arena::new();
-    let Some(first) = parse_document(&arena, text, &options()).first_child() else {
+    let Some(first) = parse(&arena, text).first_child() else {
         // A definition of a link.
         return Some(0);
     };
@@ -328,7 +338,8 @@ impl Span {
 
     /// Nothing can be formatted inside.
     fn atom(&self) -> bool {
-        !matches!(self.kind, SpanKind::Style(Style::Bold | Style::Italic | Style::Strike) | SpanKind::Link(_, _, false))
+        let open = [Style::Bold, Style::Italic, Style::Strike, Style::Highlight].iter().any(|s| self.is(*s));
+        !(open || matches!(self.kind, SpanKind::Link(_, _, false)))
     }
 
     fn marks(&self) -> [Bytes; 2] {
@@ -365,6 +376,8 @@ struct Block {
     last: usize,
     start: usize,
     spans: Vec<Span>,
+    /// The next lines are its definitions.
+    term: bool,
 }
 
 impl Block {
@@ -393,7 +406,7 @@ struct Line {
     text: Bytes,
     block: Option<usize>,
     quotes: usize,
-    /// List items that start here.
+    /// List items and definitions that start here.
     items: usize,
     task: bool,
 }
@@ -407,8 +420,10 @@ struct Prefix {
     leading: bool,
     /// After the last `>`.
     tail: usize,
-    /// There is a list marker after the last `>`.
+    /// There is a marker of a list or a definition after the last `>`.
     marker: bool,
+    /// The last marker is `:`.
+    definition: bool,
     /// `#` of a heading start here.
     hashes: usize,
     content: usize,
@@ -478,6 +493,32 @@ impl Ops {
                 });
             at - gone + new[before] + here.sum::<usize>()
         }
+    }
+
+    /// Where the marks of highlights will be in the new text: of `old` ones those that stay, and the new ones.
+    fn highlights(&mut self, old: Vec<usize>) -> Vec<usize> {
+        self.sort();
+        let gone = |at: &usize| {
+            let next = self.deleted.partition_point(|d| d.end <= *at);
+            self.deleted.get(next).is_some_and(|d| d.start <= *at)
+        };
+        let stay: Vec<usize> = old.into_iter().filter(|at| !gone(at)).collect();
+        let new: Vec<(usize, usize)> = (self.inserted.iter().enumerate())
+            // An empty pair is not a highlight yet.
+            .filter(|(_, (_, side, text))| !matches!(side, Side::Pair(_)) && text.contains(HIGHLIGHT))
+            .map(|(i, (at, ..))| (i, *at))
+            .collect();
+        let lengths: Vec<usize> = self.inserted.iter().map(|i| i.2.len()).collect();
+        let first: Vec<usize> = new.iter().map(|n| self.inserted.partition_point(|i| i.0 < n.1)).collect();
+        let map = self.map();
+        let mut out: Vec<usize> = stay.into_iter().map(|at| map(at, Some(Side::Open))).collect();
+        // After what else is inserted there before it.
+        let place = |((i, at), first): (&(usize, usize), usize)| {
+            map(*at, Some(Side::Close)) + lengths[first..*i].iter().sum::<usize>()
+        };
+        out.extend(new.iter().zip(first).map(place));
+        out.sort_unstable();
+        out
     }
 
     /// `selection`: in the old text.
@@ -580,7 +621,7 @@ pub struct Page<'a> {
     map: SourceMap,
     lines: Vec<Line>,
     blocks: Vec<Block>,
-    /// List items: the first and the last line, and where the marker is.
+    /// List items and definitions: the first and the last line, and where the marker is.
     items: Vec<(usize, usize, usize)>,
     /// Blocks of the document itself: the first and the last line, and whether a line after them would still be inside.
     tops: Vec<(usize, usize, bool)>,
@@ -631,7 +672,7 @@ impl<'a> Page<'a> {
 
     fn parse(&mut self) {
         let arena = Arena::new();
-        let root = parse_document(&arena, self.text, &options());
+        let root = parse(&arena, self.text);
         let count = self.lines.len();
         // How many quotes start and end at every line: nested ones may be many.
         let mut quotes = vec![0isize; count + 1];
@@ -652,7 +693,7 @@ impl<'a> Page<'a> {
                     quotes[last + 1] -= 1;
                     continue;
                 }
-                NodeValue::Item(_) | NodeValue::TaskItem(_) => {
+                NodeValue::Item(_) | NodeValue::TaskItem(_) | NodeValue::DescriptionDetails => {
                     self.lines[first].items += 1;
                     self.lines[first].task |= matches!(data.value, NodeValue::TaskItem(_));
                     self.items.push((first, last, bytes.start));
@@ -689,7 +730,8 @@ impl<'a> Page<'a> {
             for line in &mut self.lines[first..=last] {
                 line.block = Some(self.blocks.len());
             }
-            self.blocks.push(Block { kind, first, last, start: bytes.start, spans: Vec::new() });
+            let term = n.parent().is_some_and(|p| matches!(p.data.borrow().value, NodeValue::DescriptionTerm));
+            self.blocks.push(Block { kind, first, last, start: bytes.start, spans: Vec::new(), term });
         }
         let mut depth = 0;
         for (line, change) in self.lines.iter_mut().zip(quotes) {
@@ -719,6 +761,7 @@ impl<'a> Page<'a> {
             NodeValue::Strong(_) => (SpanKind::Style(Style::Bold), framed(&["**", "__"])?),
             NodeValue::Emph(_) => (SpanKind::Style(Style::Italic), framed(&["*", "_"])?),
             NodeValue::Strikethrough(_) => (SpanKind::Style(Style::Strike), framed(&["~~", "~"])?),
+            NodeValue::Highlight => (SpanKind::Style(Style::Highlight), framed(&[HIGHLIGHT])?),
             NodeValue::Code(c) => {
                 let mut inner = framed(&[&"`".repeat(c.num_backticks)])?;
                 // One space on both sides belongs to the marks.
@@ -810,7 +853,7 @@ impl<'a> Page<'a> {
             return self.done(None);
         }
         let change = match button {
-            Button::Style(style) => self.style(style),
+            Button::Style(style) => self.style(style)?,
             Button::Heading(level) => self.heading(if self.pressed(button) { 0 } else { level }),
             Button::Quote => self.quote(),
             Button::CodeBlock if self.pressed(button) => self.remove_fences(),
@@ -963,11 +1006,14 @@ impl<'a> Page<'a> {
                 }
                 p.tail = after;
                 p.marker = false;
+                p.definition = false;
                 i = after;
-            } else if let Some(n) = (items > 0).then(|| marker(&self.text[i..end])).flatten() {
+            } else if let Some(n) = marker(&self.text[i..end]).or(definition(&self.text[i..end])).filter(|_| items > 0)
+            {
                 items -= 1;
                 marked = true;
                 p.marker = true;
+                p.definition = bytes[i] == b':';
                 i += n;
             } else {
                 break;
@@ -1013,7 +1059,7 @@ impl<'a> Page<'a> {
         start..(r.start + text.trim_end().len()).max(start)
     }
 
-    // ---- Bold, italic, strikethrough, code -----------------------------------------------------------------
+    // ---- Bold, italic, strikethrough, highlight, code -----------------------------------------------------------------
 
     /// Pieces of the selected text, or cursors when nothing is selected, with their blocks.
     fn places(&self, style: Style) -> Vec<(Option<usize>, Bytes)> {
@@ -1101,6 +1147,8 @@ impl<'a> Page<'a> {
         // Whatever follows `~~~~` in its line, all of it is a start of a code block.
         let whole = match self.block(line) {
             Some(Block { kind: BlockKind::Rule, .. }) => true,
+            // `====` under a text.
+            Some(b) if b.underline(line) => true,
             Some(Block { kind: BlockKind::Code { fenced: true, closed: false, .. }, first, .. }) if *first == line => {
                 false
             }
@@ -1110,7 +1158,7 @@ impl<'a> Page<'a> {
             return false;
         };
         let text = &self.lines[line].text;
-        let markers = |c: char| c.is_ascii_digit() || " \t>-+*.)".contains(c);
+        let markers = |c: char| c.is_ascii_digit() || " \t>-+*.):".contains(c);
         let before = self.text[text.start..marks[0].start].chars().all(markers);
         before && (!whole || self.text[marks[1].end..text.end].trim().is_empty())
     }
@@ -1131,7 +1179,7 @@ impl<'a> Page<'a> {
                 continue;
             }
             let last = self.text[line.start.min(start)..start].chars().next_back();
-            let Some(c) = last.filter(|c| "*~`".contains(*c)) else { break };
+            let Some(c) = last.filter(|c| "*~`=".contains(*c)) else { break };
             let before = &self.text[line.start..start];
             let text = before.trim_end_matches(c);
             let slashes = text.len() - text.trim_end_matches('\\').len();
@@ -1149,6 +1197,9 @@ impl<'a> Page<'a> {
             }
             match c {
                 '`' => out.push((Style::Code, marks(n))),
+                // Not a part of a longer line.
+                '=' if (left, right) != (2, 2) => break,
+                '=' => out.push((Style::Highlight, marks(n))),
                 '~' => {
                     n = n.min(2);
                     out.push((Style::Strike, marks(n)));
@@ -1223,7 +1274,11 @@ impl<'a> Page<'a> {
     fn target(&self, style: Style, block: Option<usize>, r: Bytes) -> Target {
         let pair = || self.surrounding(block, &r).into_iter().find(|p| p.0 == style).map(|p| Target::Pair(p.1));
         if !r.is_empty() {
-            return if self.covered(style, block, &r) { Target::On(r) } else { pair().unwrap_or(Target::Off(r)) };
+            if self.covered(style, block, &r) {
+                return Target::On(r);
+            }
+            // `==` around a text may belong to two comparisons: `x==1 or y==2`.
+            return pair().filter(|_| style != Style::Highlight).unwrap_or(Target::Off(r));
         }
         if let Some(pair) = pair() {
             return pair;
@@ -1329,6 +1384,8 @@ impl<'a> Page<'a> {
                 None if c.is_whitespace() => at + c.len_utf8(),
                 // A backslash before a space gets no marks either.
                 None if c == '\\' && style != Style::Code && self.lone_backslash(at) => at + 1,
+                // Nor does `=` without a word next to it.
+                None if c == '=' && style == Style::Highlight => at + 1,
                 None => match mark() {
                     Some(end) => end,
                     None => return false,
@@ -1343,7 +1400,7 @@ impl<'a> Page<'a> {
         !escaped(self.text, at) && self.text[at + 1..].starts_with(char::is_whitespace)
     }
 
-    fn style(&self, style: Style) -> Option<Change> {
+    fn style(&self, style: Style) -> Result<Option<Change>, TooHard> {
         let targets = self.targets(style);
         let remove = targets.iter().all(|t| matches!(t.1, Target::On(_) | Target::Pair(_)));
         let mut selection = self.selection.clone();
@@ -1365,6 +1422,13 @@ impl<'a> Page<'a> {
         for (block, target) in targets {
             match target {
                 Target::Pair(marks) if remove => marks.into_iter().for_each(|m| ops.delete(m)),
+                // With one more `=` next to it nothing typed inside would be highlighted.
+                Target::Empty(at)
+                    if style == Style::Highlight
+                        && (self.text[..at].ends_with('=') || self.text[at..].starts_with('=')) =>
+                {
+                    return Err(TooHard);
+                }
                 Target::Empty(at) => {
                     // `-` and `#` need a space after them.
                     let line = self.line_at(at);
@@ -1388,21 +1452,43 @@ impl<'a> Page<'a> {
         }
         if !remove {
             ranges.iter().for_each(|(block, ranges)| self.add(style, *block, ranges.clone(), &mut ops));
-            return ops.finish(self, &selection);
+            return self.finish_style(style, ops, &selection);
         }
         for _ in 0..ROUNDS {
             let mut ops = ops.clone();
             ranges.iter().for_each(|(block, ranges)| self.remove(style, *block, ranges.clone(), &mut ops));
             // In `*a (*b*) c*` the marks around the rest would keep the style of `b`: it goes away from the whole node.
             if !self.widen(style, &mut ranges, &ops) {
-                return ops.finish(self, &selection);
+                return self.finish_style(style, ops, &selection);
             }
             if self.is_over() {
                 break;
             }
         }
-        self.left.set(0);
-        None
+        Err(TooHard)
+    }
+
+    /// `==` is also a comparison: around `x==1` the parser would highlight only `x`, and the next press would take `==` out
+    /// of the text. Nothing is changed when the marks of highlights would be others than the old ones that stay and the
+    /// new ones.
+    fn finish_style(&self, style: Style, mut ops: Ops, selection: &[Bytes]) -> Result<Option<Change>, TooHard> {
+        let want = (style == Style::Highlight).then(|| ops.highlights(self.highlights()));
+        let Some(change) = ops.finish(self, selection) else {
+            // Nothing but `=` and marks is selected.
+            return if style == Style::Highlight { Err(TooHard) } else { Ok(None) };
+        };
+        if want.is_some_and(|w| w != Page::with_steps(&self.applied(&change), &[], self.left.clone()).highlights()) {
+            return Err(TooHard);
+        }
+        Ok(Some(change))
+    }
+
+    /// Where the marks of highlights start.
+    fn highlights(&self) -> Vec<usize> {
+        let spans = self.blocks.iter().flat_map(|b| &b.spans).filter(|s| s.is(Style::Highlight));
+        let mut out: Vec<usize> = spans.flat_map(Span::marks).map(|m| m.start).collect();
+        out.sort_unstable();
+        out
     }
 
     /// Ranges that would still have the style after `ops` get all of their nodes. `false`: there are none.
@@ -1455,6 +1541,7 @@ impl<'a> Page<'a> {
             Style::Bold => "**",
             Style::Italic => "*",
             Style::Strike => "~~",
+            Style::Highlight => HIGHLIGHT,
             Style::Code => "`",
         }
     }
@@ -1472,7 +1559,10 @@ impl<'a> Page<'a> {
                         next = next.start.min(s.outer.start)..next.end.max(s.outer.end);
                     }
                 }
-                if next == r {
+                if style == Style::Highlight {
+                    next = self.whole_words(block, next);
+                }
+                if next == r || !self.spend(0) {
                     break;
                 }
                 r = next;
@@ -1491,8 +1581,12 @@ impl<'a> Page<'a> {
     }
 
     fn remove(&self, style: Style, block: Option<usize>, ranges: Vec<Bytes>, ops: &mut Ops) {
-        // Code may be removed from a part of its text.
-        let whole = |r: Bytes| if style == Style::Code { r } else { self.whole_atoms(&self.near(block, &r), r) };
+        let whole = |r: Bytes| match style {
+            // Code may be removed from a part of its text.
+            Style::Code => r,
+            Style::Highlight => self.whole_words(block, self.whole_atoms(&self.near(block, &r), r)),
+            _ => self.whole_atoms(&self.near(block, &r), r),
+        };
         let ranges: Vec<Bytes> = ranges.into_iter().map(whole).collect();
         let hit = |r: &Bytes| {
             let mut spans = self.near(block, r);
@@ -1523,6 +1617,46 @@ impl<'a> Page<'a> {
                 from = from.max(r.end);
             }
             left(from..s.inner.end);
+        }
+    }
+
+    /// The parser reads `==` between letters only around a part of one word, and never next to one more `=`: such a range
+    /// takes the words at its ends.
+    fn whole_words(&self, block: Option<usize>, range: Bytes) -> Bytes {
+        let spans = self.near(block, &range);
+        // Not a part of a mark, and not after a backslash.
+        let equals = |at: usize| {
+            let plain = self.text.as_bytes().get(at) == Some(&b'=') && !escaped(self.text, at);
+            plain && self.spend(spans.len()) && !spans.iter().any(|s| s.marks().iter().any(|m| m.contains(&at)))
+        };
+        let mut r = range.clone();
+        if equals(r.start) || r.start > 0 && equals(r.start - 1) {
+            while r.start > 0 && equals(r.start - 1) {
+                r.start -= 1;
+            }
+            r.start = self.bare_word(block, r.start).start;
+        }
+        if equals(r.end) || r.end > 0 && equals(r.end - 1) {
+            while equals(r.end) {
+                r.end += 1;
+            }
+            r.end = self.bare_word(block, r.end).end;
+        }
+        if !highlights(self.text, &r) {
+            r = self.bare_word(block, r.start).start..self.bare_word(block, r.end).end;
+        }
+        // There is no word next to `=`.
+        while r.start < r.end && equals(r.start) {
+            r.start += 1;
+        }
+        while r.start < r.end && equals(r.end - 1) {
+            r.end -= 1;
+        }
+        r = self.trim(r);
+        if r.is_empty() {
+            range
+        } else {
+            r
         }
     }
 
@@ -1593,6 +1727,12 @@ impl<'a> Page<'a> {
             }
             r = next;
         }
+        // A part of a word that would not be highlighted together with the rest.
+        if style == Style::Highlight && self.glued_highlight(gone, &r) {
+            let word = |c: char| !crate::parse::is_word(c);
+            r.end = r.start + self.text[r.clone()].rfind(word).map_or(0, |i| i + 1);
+            r = self.trim(r);
+        }
         if r.is_empty() {
             return;
         }
@@ -1634,6 +1774,18 @@ impl<'a> Page<'a> {
         }
         ops.insert(r.start, Side::Open, format!("{mark}{before}"));
         ops.insert(r.end, Side::Close, format!("{after}{mark}"));
+    }
+
+    /// `==` around a range that is left of a highlight would be between letters, with not only letters between them.
+    fn glued_highlight(&self, gone: &[Bytes], r: &Bytes) -> bool {
+        let is_gone = |at: usize| self.spend(gone.len()) && gone.iter().any(|m| m.contains(&at));
+        let line = &self.lines[self.line_at(r.start)].text;
+        let mut before = self.text[line.start..r.start].char_indices().rev().map(|(i, c)| (line.start + i, c));
+        let mut after = self.text[r.end..].char_indices().map(|(i, c)| (r.end + i, c));
+        let word = |c: Option<(usize, char)>| c.is_some_and(|(_, c)| crate::parse::is_word(c));
+        word(before.find(|c| !is_gone(c.0)))
+            && word(after.find(|c| !is_gone(c.0)))
+            && !self.text[r.clone()].chars().all(crate::parse::is_word)
     }
 
     // ---- Headings ------------------------------------------------------------------------------------------
@@ -1688,7 +1840,7 @@ impl<'a> Page<'a> {
                 ops.delete(p.hashes..p.content);
                 if p.hashes < p.content {
                     let text = &self.text[self.content(line, &p)];
-                    let start = block_start(text, p.marker, line > 0 && !self.blank(line - 1));
+                    let start = block_start(text, p.marker && !p.definition, line > 0 && !self.blank(line - 1));
                     start.into_iter().for_each(|n| ops.insert(p.content + n, Side::Close, "\\"));
                 }
             }
@@ -1716,7 +1868,8 @@ impl<'a> Page<'a> {
     }
 
     /// An empty line after a former heading if `---` or `===` below would make it a heading again, or if it would take
-    /// in a heading with `===` below. `lines`: those that become plain text after `ops`.
+    /// in a heading with `===` below. And a backslash before `:` below, or it would make the text a term.
+    /// `lines`: those that become plain text after `ops`.
     fn keep_apart(&self, lines: &[usize], ops: &mut Ops) {
         // The last line of the text and of all the heading.
         let ends = |line: usize| match self.block(line) {
@@ -1736,6 +1889,7 @@ impl<'a> Page<'a> {
         old.extend(below.iter().flatten().map(|l| at(*l)));
         // The lines that have an empty line after them.
         let mut gaps = vec![false; self.lines.len()];
+        let mut escaped = gaps.clone();
         // An empty line changes what is below: a line under a heading becomes text, which may have its own `===` next.
         loop {
             let Some(change) = ops.clone().finish(self, &old) else { return };
@@ -1744,7 +1898,28 @@ impl<'a> Page<'a> {
             let places: Vec<usize> = new.selection.iter().map(|s| new.line_at(s.start)).collect();
             let heading = |i: usize| new.block(*places.get(i)?).filter(|b| b.setext());
             let mut below_places = places.iter().skip(lines.len());
+            // The text has become a term, on its own or with the lines below.
+            let term = |(i, line): (usize, &usize)| {
+                let is = |b: Option<&Block>| b.is_some_and(|b| b.term);
+                (!is(self.block(*line)) && is(new.block(*places.get(i)?))).then_some(ends(*line).1)
+            };
+            let terms: Vec<Option<usize>> = lines.iter().enumerate().map(term).collect();
             let mut added = false;
+            for last in terms.iter().flatten() {
+                let Some(next) = (last + 1..self.lines.len()).find(|l| !self.blank(*l)) else { continue };
+                let at = self.prefix(next).content;
+                let colon = definition(&self.text[at..self.lines[next].text.end]).is_some();
+                if colon && !std::mem::replace(&mut escaped[next], true) {
+                    ops.insert(at, Side::Close, "\\");
+                    added = true;
+                }
+            }
+            if added {
+                if !self.spend(text.len()) {
+                    return;
+                }
+                continue;
+            }
             for (i, line) in lines.iter().enumerate() {
                 let taken = below[i]
                     .and_then(|_| below_places.next())
@@ -1758,7 +1933,7 @@ impl<'a> Page<'a> {
                         _ => Some(ends(*line).1),
                     }
                 });
-                let Some(last) = again.or_else(|| taken.then(|| ends(*line).1)) else { continue };
+                let Some(last) = again.or_else(|| taken.then(|| ends(*line).1)).or(terms[i]) else { continue };
                 if last + 1 < self.lines.len() && !std::mem::replace(&mut gaps[last], true) {
                     // The quotes around go on.
                     let quotes = &self.text[self.lines[last + 1].text.start..self.prefix(last + 1).tail];
@@ -2189,6 +2364,7 @@ mod tests {
     const BOLD: Button = Button::Style(Bold);
     const ITALIC: Button = Button::Style(Italic);
     const STRIKE: Button = Button::Style(Strike);
+    const HIGHLIGHTER: Button = Button::Style(Highlight);
     const CODE: Button = Button::Style(Code);
 
     /// `¦` is a cursor, `‹` and `›` are the ends of a selected text.
@@ -2278,7 +2454,7 @@ mod tests {
         Page::new(&text, &selection).enabled(button)
     }
 
-    const STYLES: [(Button, &str); 4] = [(BOLD, "**"), (ITALIC, "*"), (STRIKE, "~~"), (CODE, "`")];
+    const STYLES: [(Button, &str); 5] = [(BOLD, "**"), (ITALIC, "*"), (STRIKE, "~~"), (HIGHLIGHTER, "=="), (CODE, "`")];
 
     // ---- FR-W14, the row of bold, italic, strikethrough and code -------------------------------------------
 
@@ -2357,6 +2533,115 @@ mod tests {
         // What has no text to format stays.
         press(BOLD, "‹а\n\n---\n\n```\nб\n```\n\nв\n===›", "**‹а**\n\n---\n\n```\nб\n```\n\n**в**\n===›");
         press(BOLD, "‹|а|б в|\n|-|-|\n|1||›", "‹|**а**|**б в**|\n|-|-|\n|**1**||›");
+    }
+
+    // ---- Highlight ---------------------------------------------------------------------------------------------
+
+    /// `==` between letters is read only around a part of one word.
+    #[test]
+    fn highlight_of_parts_of_words() {
+        press(HIGHLIGHTER, "сл‹ово дру›гое", "==сл‹ово дру›гое==");
+        press(HIGHLIGHTER, "==сл‹ово дру›гое==", "сл‹ово дру›гое");
+        press(HIGHLIGHTER, "сл‹ово, ›другое", "сл==‹ово,== ›другое");
+        press(HIGHLIGHTER, "а ‹б в›г", "а ==‹б в›==г");
+        toggle(HIGHLIGHTER, "сл‹ов›о", "сл==‹ов›==о");
+        // The rest of a highlight keeps only what can be read.
+        press(HIGHLIGHTER, "==а, б‹в›==", "==а, б==‹в›");
+        press(HIGHLIGHTER, "г==а, б‹в›==", "г==а,== б‹в›");
+        for before in ["а ‹б›=в", "а=‹б›", "‹а=›б", "а‹=б›", "‹а› б==в"] {
+            let after = changed(before, |p| p.press(HIGHLIGHTER)).unwrap();
+            assert!(is_pressed(HIGHLIGHTER, &after), "{before} {after}");
+        }
+    }
+
+    /// The parser would highlight a part of it, and the next press would take `==` out of the text.
+    #[test]
+    fn highlight_of_a_comparison() {
+        for marked in [
+            "‹x==1›",
+            "‹a==b and c==d›",
+            "‹f(x)==1›",
+            "¦a==b",
+            "x==‹1 да y›==2",
+            "x=¦=1",
+            "f(x)¦==1",
+            "a ==¦ b",
+            "if ‹x==1 and y› z",
+            "а ‹б›\n\n‹x==1›",
+            "|‹x==1›|\n|-|",
+        ] {
+            let (text, selection) = read(marked);
+            let page = Page::new(&text, &selection);
+            assert!(page.press(HIGHLIGHTER).is_err(), "{marked}");
+            assert!(page.press(BOLD).is_ok(), "the other buttons work: {marked}");
+        }
+        // Here it is not read as a mark.
+        toggle(HIGHLIGHTER, "‹x == 1›", "==‹x == 1›==");
+        toggle(HIGHLIGHTER, "‹`x==1` да›", "==‹`x==1` да›==");
+        toggle(HIGHLIGHTER, "x==1 ‹да›", "x==1 ==‹да›==");
+    }
+
+    /// `====` under a text is a heading with a line under it for the parser.
+    #[test]
+    fn empty_highlight_under_a_text() {
+        toggle(HIGHLIGHTER, "а\n¦", "а\n==¦==");
+        toggle(HIGHLIGHTER, "> а\n> ¦", "> а\n> ==¦==");
+        for text in ["а\n===¦===", "а\n=¦===", "а\n¦====", "а\n=¦="] {
+            assert!(!is_pressed(HIGHLIGHTER, text) && !is_enabled(HIGHLIGHTER, text), "{text}");
+        }
+    }
+
+    #[test]
+    fn highlight_everywhere() {
+        press(HIGHLIGHTER, "|‹а б›|\n|-|", "|==‹а б›==|\n|-|");
+        press(HIGHLIGHTER, "# ‹а б›", "# ==‹а б›==");
+        press(HIGHLIGHTER, "[‹а› б](u)", "[==‹а›== б](u)");
+        press(HIGHLIGHTER, "‹а **б› в**", "==‹а== **==б›== в**");
+        press(BOLD, "==‹а›==", "==**‹а›**==");
+        // Comparisons are not touched.
+        press(HIGHLIGHTER, "a==b and c==d ‹е›", "a==b and c==d ==‹е›==");
+    }
+
+    // ---- Definition lists --------------------------------------------------------------------------------------
+
+    /// Marks go around the text, not around the marker.
+    #[test]
+    fn styles_in_a_definition() {
+        for (button, m) in STYLES {
+            press(button, "‹а\n: б\n\n  в\n:   г›", &format!("{m}‹а{m}\n: {m}б{m}\n\n  {m}в{m}\n:   {m}г›{m}"));
+            press(button, "а\n¦: б", &format!("а\n¦: {m}б{m}"));
+            press(button, "а\n:¦", &format!("а\n: {m}¦{m}"));
+            press(button, "а\n: - ‹б›", &format!("а\n: - {m}‹б›{m}"));
+        }
+        press(Heading(2), "а\n: б¦", "а\n## б¦");
+        press(Quote, "а\n: б\n\n  в¦", "а\n: б\n\n  > в¦");
+        press(CodeBlock, "а\n: б\n\n  в¦", "а\n: б\n\n  ```\n  в¦\n  ```");
+    }
+
+    /// The text of a former heading does not become a term.
+    #[test]
+    fn heading_above_a_definition() {
+        for (on, off) in [
+            ("## а¦\n: б", "а¦\n\\: б"),
+            ("## а¦\n\n: б", "а¦\n\n\\: б"),
+            ("а¦\n---\n: б\nв", "а¦\n\\: б\nв"),
+            // The line below is a term itself, and stays one.
+            ("## а¦\n: б\n: в", "а¦\n\n\\: б\n: в"),
+            ("## а¦\n: б\n\n: в", "а¦\n\n\\: б\n\n: в"),
+            ("> ## а¦\n> :\tб", "> а¦\n> \\:\tб"),
+            ("- ## а¦\n  : б", "- а¦\n  \\: б"),
+            ("‹## а\n## б›\n: в", "‹а\nб›\n\\: в"),
+            ("‹## а\n## : б›", "‹а\n\\: б›"),
+            // The term below keeps its definition.
+            ("## а¦\nб\n: в", "а¦\n\nб\n: в"),
+        ] {
+            press(Heading(0), on, off);
+            assert!(is_pressed(Heading(0), off), "{off}");
+            assert_eq!(changed(off, |p| p.press(Heading(0))), None, "{off}");
+        }
+        for text in ["а¦\n: б", "‹а\n: б›"] {
+            assert_eq!(changed(text, |p| p.press(Heading(0))), None, "{text}");
+        }
     }
 
     // ---- FR-W14, the row of headings -----------------------------------------------------------------------
@@ -2630,7 +2915,8 @@ mod tests {
 
     // ---- States and other rules ----------------------------------------------------------------------------
 
-    const ALL: [Button; 11] = [BOLD, ITALIC, STRIKE, CODE, Heading(0), Heading(2), Quote, CodeBlock, Rule, Link, Image];
+    const ALL: [Button; 12] =
+        [BOLD, ITALIC, STRIKE, HIGHLIGHTER, CODE, Heading(0), Heading(2), Quote, CodeBlock, Rule, Link, Image];
 
     /// FR-W12.
     #[test]
@@ -2991,7 +3277,7 @@ mod tests {
     #[test]
     fn long_paragraph() {
         const LINES: usize = 5_000;
-        let line = "а **б** *в* `г` ~~д~~ [е](u)";
+        let line = "а **б** *в* `г` ~~д~~ ==ж== [е](u)";
         // On their own, and all of them inside one more node.
         for (open, close) in [("", ""), ("__", " ж__")] {
             let text = format!("{open}{}{close}", [line; LINES].join("\n"));
@@ -3039,6 +3325,7 @@ mod tests {
         add("a block of code in quotes", (format!("{0}```\n{0}b\n", ">".repeat(half)), half + 1));
         add("code and brackets", line("`a`[]"));
         add("halves of code", line("\\``a"));
+        add("many comparisons", line("a==b "));
         add("runs of `", ((1..440).map(|n| "`".repeat(n) + " a ").collect(), half));
         out
     }
@@ -3316,10 +3603,10 @@ mod tests {
     /// Any text and any selection, mostly broken Markdown: all the letters stay, and so do the selected ones.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 40] = [
+        const PIECES: [&str; 45] = [
             "а", "б в", "c", "😀", " ", " ", "\n", "\n", "\n\n", "\r", "\r\n", "**", "**", "*", "*", "_", "__", "~~",
             "~", "`", "``", "```\n", "~~~", "- ", "1. ", "- [ ] ", "> ", ">", "# ", "## ", "===", "---", "[", "](u)",
-            "![", "|", "|-|", "    ", "\\", "<b>",
+            "![", "|", "|-|", "    ", "\\", "<b>", "==", "==", ": ", "\n: ", "~ ",
         ];
         let mut random = random();
         for _ in 0..2_000 {
@@ -3333,6 +3620,10 @@ mod tests {
                     Some(f) => page.insert(button, &f.text, "z"),
                     None => page.press(button),
                 };
+                // Around some of `==` there would be another highlight, and in broken Markdown none.
+                if button == HIGHLIGHTER && change.is_err() {
+                    continue;
+                }
                 let change = change.unwrap();
                 assert!(button == Heading(0) || change.is_some() == page.enabled(button), "{button:?} {marked:?}");
                 let Some(change) = change else { continue };
@@ -3351,7 +3642,11 @@ mod tests {
     /// Correct Markdown: a press turns a style on or off for the parser too, and the other styles stay as they were.
     #[test]
     fn random_styles() {
-        const PIECES: [&str; 16] = [
+        const PIECES: [&str; 23] = [
+            "a==b",
+            "x==1",
+            "f(x)==1",
+            "a == b",
             "аб",
             "в г",
             "😀",
@@ -3365,11 +3660,15 @@ mod tests {
             "[**ц** ч](u)",
             "~~ш *щ*~~",
             "__э__",
+            "==ъ ы==",
+            "==ь **ю**==",
+            "~~я ==а==~~",
             "_ю_",
             "\n",
             "\n\n",
         ];
-        const STARTS: [&str; 5] = ["", "", "- ", "> ", "## "];
+        const COMPARED: [&str; 3] = ["a==b", "==1", "a == b"];
+        const STARTS: [&str; 6] = ["", "", "- ", "> ", "## ", ": "];
         let mut random = random();
         for _ in 0..2_000 {
             let mut text = STARTS[random(STARTS.len())].to_string();
@@ -3385,8 +3684,25 @@ mod tests {
                 continue;
             }
             let page = Page::new(&text, &selection);
-            for (button, _) in STYLES {
-                let Some(change) = page.press(button).unwrap() else { continue };
+            // The text without the marks of highlights.
+            let plain = |text: &str| {
+                let mut out = text.to_string();
+                let marks = Page::new(text, &[]).highlights();
+                marks.iter().rev().for_each(|m| out.replace_range(*m..m + HIGHLIGHT.len(), ""));
+                out.replace("====", "")
+            };
+            // Two of them may be a highlight already: `f(x)==1 and y==2`.
+            let count = |text: &str| COMPARED.map(|c| text.matches(c).count());
+            if count(&plain(&text)) != count(&text) {
+                continue;
+            }
+            let compared = COMPARED.iter().any(|c| text.contains(c));
+            for (button, _) in STYLES.iter().filter(|b| !compared || b.0 == HIGHLIGHTER).copied() {
+                let change = page.press(button);
+                if compared && change.is_err() {
+                    continue;
+                }
+                let Some(change) = change.unwrap() else { continue };
                 let new = apply(&text, &change);
                 let after = Page::new(&new, &change.selection);
                 let marked = (write(&text, &selection), write(&new, &change.selection));
@@ -3397,8 +3713,12 @@ mod tests {
                         assert_eq!(after.pressed(*other), page.pressed(*other), "{button:?} {other:?} {marked:?}");
                     }
                 }
-                let again = after.press(button).unwrap().unwrap();
-                let back = Page::new(&apply(&new, &again), &again.selection).pressed(button);
+                let again = after.press(button).unwrap_or_else(|_| panic!("{button:?} twice {marked:?}")).unwrap();
+                let last = apply(&new, &again);
+                if button == HIGHLIGHTER {
+                    assert_eq!((plain(&new), plain(&last)), (plain(&text), plain(&text)), "{marked:?} {last:?}");
+                }
+                let back = Page::new(&last, &again.selection).pressed(button);
                 assert_eq!(back, page.pressed(button), "{button:?} twice {marked:?}");
             }
         }
@@ -3407,7 +3727,7 @@ mod tests {
     /// Correct Markdown: blocks are on after a press for the parser too, and the second press returns the text.
     #[test]
     fn random_blocks() {
-        const PIECES: [&str; 14] = [
+        const PIECES: [&str; 15] = [
             "абв\n",
             "абв\nгд\n",
             "\n",
@@ -3422,6 +3742,7 @@ mod tests {
             "\n|я|а|\n|-|-|\n|б||\n\n",
             "\n---\n\n",
             "- [ ] вг\n",
+            "\nде\n: жз\n\n  ик\n",
         ];
         let mut random = random();
         for _ in 0..2_000 {

@@ -159,6 +159,15 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         XCTAssertEqual(try value("dark"), want)
     }
 
+    // IVZH-282: a diagram inside a definition and next to one.
+    func testDiagramsInDefinitions() throws {
+        let inside = "term\n: words\n\n  ```mermaid\n  graph TD; A-->B\n  ```\n\n"
+        try launch([open(try file("a.md", inside + "# next\n\n" + block("graph TD; C-->D") + "\nother\n: last\n")), command("mode-split"),
+                    until("JSON.stringify(\(shown))", "[\\\"image\\\",\\\"image\\\"]", timeout: 20),
+                    eval("document.querySelectorAll('dd .diagram').length + ' ' + document.querySelectorAll('dd').length", "where")])
+        XCTAssertEqual(try value("where"), "\"1 2\"")
+    }
+
     // FR-D12, FR-D17: a diagram is one block for scrolling together, and its appearing does not move the reader.
     func testScrollingWithDiagrams() throws {
         let wide = "graph LR; " + (0..<30).map { "n\($0)[node number \($0)]-->n\($0 + 1)" }.joined(separator: "; ")

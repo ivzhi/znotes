@@ -3068,6 +3068,10 @@
         "ru": "Заголовок {}",
         "text": "Encabezado {}"
       },
+      "Highlight": {
+        "ru": "Выделение цветом",
+        "text": "Resaltado"
+      },
       "Horizontal Line": {
         "ru": "Линия",
         "text": "Línea horizontal"
