@@ -7,7 +7,7 @@ use std::io::Error;
 use std::process::Command;
 
 fn draw(engine: &engine::Engine, text: &str) -> Drawing {
-    engine.draw(text, false, "").unwrap_or_else(|e| panic!("{e:?}: {text}"))
+    engine.draw(text, false, "", Bounds::NONE).unwrap_or_else(|e| panic!("{e:?}: {text}"))
 }
 
 /// The sandbox cannot be left, so a test that enters it goes on in a process of its own. `true`: this is that process.
@@ -119,7 +119,7 @@ fn a_text_cannot_change_the_engine() {
 #[test]
 fn answers() {
     let engine = engine::Engine::load(Language::Mermaid).unwrap();
-    let fault = |text: &str| engine.draw(text, false, "").map_err(|f| (f.fault, f.line)).map(|d| d.kind);
+    let fault = |text: &str| engine.draw(text, false, "", Bounds::NONE).map_err(|f| (f.fault, f.line)).map(|d| d.kind);
     assert_eq!(fault("sequenceDiagram\n  A->>B: x\n  foo bar"), Err((Fault::Text, 3)));
     assert_eq!(fault("nothing known").unwrap_err().0, Fault::Kind);
     assert_eq!(fault(&format!("graph TD\n{}", "A-->B\n".repeat(20_000))).unwrap_err().0, Fault::Limit);
@@ -156,7 +156,7 @@ fn answers() {
         ),
         ("graph TD; A-->B\nstyle A fill:#f00", Backing::Light, Backing::Light),
     ] {
-        let both = [false, true].map(|dark| engine.draw(text, dark, "").unwrap());
+        let both = [false, true].map(|dark| engine.draw(text, dark, "", Bounds::NONE).unwrap());
         assert_eq!([both[0].backing, both[1].backing], [light, dark], "{text}");
         assert_eq!(both[0].svg == both[1].svg, light != Backing::App, "{text}");
     }
@@ -205,7 +205,7 @@ fn mistakes_in_plantuml() {
         ("@startfoo\nx\n@endfoo".into(), Fault::Kind, 0, "Unsupported diagram type"),
         (uml(&format!("A -> B : {long}")), Fault::Limit, 0, "Diagram too large"),
     ] {
-        let failure = engine.draw(&text, false, "").map(|d| d.svg).expect_err(&text[..text.len().min(99)]);
+        let failure = engine.draw(&text, false, "", Bounds::NONE).map(|d| d.svg).expect_err(&text[..text.len().min(99)]);
         assert_eq!((failure.fault, failure.line), (fault, line), "{failure:?}");
         assert!(failure.message.contains(message), "{failure:?}");
     }
@@ -257,7 +257,7 @@ fn a_crash_is_not_a_diagram() {
     let engine = engine::Engine::load(Language::PlantUml).unwrap();
     engine.try_script("__plantumlVizInstance.renderString = () => ''").unwrap();
     for text in ["class A\nA --> B", "title T\nclass A\nA --> B", "title An error has occurred\nstate x\nx --> y"] {
-        let failure = engine.draw(text, false, "").map(|d| d.svg).expect_err(text);
+        let failure = engine.draw(text, false, "", Bounds::NONE).map(|d| d.svg).expect_err(text);
         assert_eq!((failure.fault, &*failure.message), (Fault::Engine, "An error has occurred!"), "{text}");
     }
 }
@@ -285,7 +285,7 @@ fn answers_of_plantuml() {
         ("A -[#red]> B", Backing::Light, Backing::Light),
         ("class A #pink", Backing::Light, Backing::Light),
     ] {
-        let both = [false, true].map(|dark| engine.draw(text, dark, "").unwrap());
+        let both = [false, true].map(|dark| engine.draw(text, dark, "", Bounds::NONE).unwrap());
         assert_eq!([both[0].backing, both[1].backing], [light, dark], "{text}");
         assert_eq!(both[0].svg == both[1].svg, light != Backing::App, "{text}");
         assert!(light != Backing::App || !both[1].svg.contains("background-color"), "{text}");
@@ -315,20 +315,30 @@ fn all_diagrams_of_a_block() {
     assert_eq!(words(&both.svg), format!("{} {}", words(&alone[0].svg), words(&alone[1].svg)));
 
     // An error in any is an error, with its line in the block.
-    let failure = engine.draw(&format!("{one}\n\n@startuml\nA -> B\nfoo bar\n@enduml"), false, "").unwrap_err();
+    let failure =
+        engine.draw(&format!("{one}\n\n@startuml\nA -> B\nfoo bar\n@enduml"), false, "", Bounds::NONE).unwrap_err();
     assert_eq!((failure.fault, failure.line), (Fault::Text, 9));
-    let asked = engine.draw(&format!("{one}\n@startuml\n!include b.puml\n@enduml"), false, "").unwrap_err();
+    let asked =
+        engine.draw(&format!("{one}\n@startuml\n!include b.puml\n@enduml"), false, "", Bounds::NONE).unwrap_err();
     assert_eq!((asked.fault, &*asked.message), (Fault::Asked, "b.puml"));
     // The paths are those of all, also after one that is wrong without its file.
     let text = "@startuml\n!include a.puml\nfoo bar\n@enduml\n@startuml\n!$x = \"b\"\n!include $x.puml\n@enduml";
-    assert_eq!(engine.collect(text).unwrap(), ["a.puml", "b.puml"]);
+    let paths = |until| engine.collect(text, until).map(|p| (p.all, p.most)).unwrap();
+    assert_eq!(paths(f64::MAX), (vec!["a.puml".into(), "b.puml".into()], ALL));
+    // Without time only the first one is looked at, and it says so.
+    assert_eq!(paths(0.0), (vec!["a.puml".into()], 1));
     // Values stay in their own diagram.
     let text = "@startuml\n!$x = \"known\"\nA -> B : $x\n@enduml\n@startuml\nA -> B : $x\n@enduml";
     assert_eq!(draw(&engine, text).svg.matches("known").count(), 1);
 
+    // No more of them than there are paths for, and no more than there is time for.
+    let three = format!("{one}\n{two}\n{two}");
+    let shown = |until, most| engine.draw(&three, false, "", Bounds { until, most }).unwrap().shown;
+    assert_eq!((shown(f64::MAX, 2), shown(0.0, ALL), shown(f64::MAX, ALL)), ((2, 3), (1, 3), (3, 3)));
+
     // Too many: the first ones, and a count.
     let many = draw(&engine, &format!("{two}\n").repeat(30));
-    assert!(many.shown.1 == 30 && (1..=20).contains(&many.shown.0), "{:?}", many.shown);
+    assert!(many.shown == (20, 30), "{:?}", many.shown);
 }
 
 /// The colors of one diagram do not come from another, and all stand on one sheet.
@@ -344,13 +354,13 @@ fn colors_of_several_diagrams() {
         (dark.repeat(2), Backing::Dark),
         (format!("{plain}{dark}"), Backing::Light),
     ] {
-        let both = [false, true].map(|dark| engine.draw(&text, dark, "").unwrap());
+        let both = [false, true].map(|dark| engine.draw(&text, dark, "", Bounds::NONE).unwrap());
         assert_eq!(both[0].backing, backing, "{text}");
         assert_eq!(both[0].svg == both[1].svg, backing != Backing::App, "{text}");
     }
     // Known only after the first is drawn: C4 has colors of its own.
     let c4 = uml("!$c = \"C4\"\n!include <$c/C4_Context>\nPerson(a, \"A\")");
-    assert_eq!(engine.draw(&format!("{plain}{c4}"), true, "").unwrap().backing, Backing::Light);
+    assert_eq!(engine.draw(&format!("{plain}{c4}"), true, "", Bounds::NONE).unwrap().backing, Backing::Light);
     assert!(!draw(&engine, &format!("{light}{light}")).svg.contains("#1e1e1e"));
     if draw(&engine, &clear).backing == Backing::Dark {
         assert!(draw(&engine, &format!("{light}{clear}")).svg.contains("#1e1e1e"));
@@ -399,7 +409,7 @@ fn a_text_of_plantuml_reaches_nothing() {
         "sprite x <svg viewBox=\"0 0 9 9\"><script>alert(1)</script><image href=\"https://example.com/a.png\"/></svg>\nA -> B : <$x>",
         "A -> B : \"><script>alert(1)</script>",
     ] {
-        let text = match engine.draw(line, false, "") {
+        let text = match engine.draw(line, false, "", Bounds::NONE) {
             Ok(drawing) => svg_clean::clean(&drawing.svg, drawing.size).unwrap_or_else(|| panic!("{line}")),
             Err(failure) => {
                 assert!([Fault::Text, Fault::Missing, Fault::Asked].contains(&failure.fault), "{line}: {failure:?}");

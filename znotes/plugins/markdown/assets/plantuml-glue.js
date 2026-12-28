@@ -168,8 +168,8 @@
   let parents = new Map();
   /** What is not given, or includes itself: the answer, whatever the engine says. */
   let refused = null;
-  /** Instead of all that: paths, when every file is empty. */
-  let collected = null;
+  /** Instead of all that: paths, when every file is empty, and in how many diagrams they have been looked for. */
+  let collected = null, through = 0;
 
   /** Is the file one that includes `from`, or `from` itself? */
   function above(file, from, seen = new Set()) {
@@ -346,10 +346,20 @@
     return ['INTERNAL', 0, message];
   }
 
-  /** `dark` is for a diagram without colors of its own. In a text with several all of them are, or none. */
-  function draw(text, dark) {
+  /**
+   * `dark` is for a diagram without colors of its own. In a text with several all of them are, or none. The first diagram
+   * is always drawn; another one only while there are fewer than `most`, and if it would be ready before `until` even
+   * though it took as long as the slowest of them.
+   */
+  function draw(text, dark, until, most) {
     const diagrams = diagramsOf(text), whole = [text, ...files].join('\n');
-    const until = Date.now() + LONGEST;
+    const count = Math.min(diagrams.length, MOST_DIAGRAMS, most);
+    let began = 0, slowest = 0;
+    const more = () => {
+      const now = Date.now();
+      slowest = Math.max(slowest, now - began);
+      return done.length < count && now + slowest <= until;
+    };
     let own = COLORS.some((c) => c.test(whole)), done = [];
     const finish = () => { answer = ['drawn', ...together(done, own), done.length, diagrams.length, done[0].kind, done.find((d) => d.title)?.title ?? '', done.svg]; };
     const next = () => {
@@ -357,9 +367,14 @@
       const its = [...lines, ...files].join('\n');
       const failed = (failure) => {
         // Only paths are wanted: the others may have more of them.
-        if (collected && done.push(null) < Math.min(diagrams.length, MOST_DIAGRAMS)) next();
-        else answer = ['failed', ...failure];
+        if (collected) {
+          done.push(null);
+          if (more()) { next(); return; }
+          through = done.length < count ? done.length : ALL;
+        }
+        answer = ['failed', ...failure];
       };
+      began = Date.now();
       usedC4 = false;
       parents = new Map();
       timers = [];
@@ -376,7 +391,7 @@
         const it = { root, svg, title, kind: kind(word, its, root), isDark: own && isDark(root), width: Number(root.getAttribute('width')), height: Number(root.getAttribute('height')) };
         if (done.length && !fits([...done, it])) { finish(); return; }
         done.push(it);
-        if (done.length < Math.min(diagrams.length, MOST_DIAGRAMS) && Date.now() < until) next(); else finish();
+        if (more()) next(); else finish();
       }, (message) => failed(refusal(String(message))), { dark: dark && !own, maxSvgSize: MOST });
     };
     next();
@@ -384,8 +399,8 @@
 
   /** The same number is in include_scan.rs: files of the others are not asked for. */
   const MOST_DIAGRAMS = 20;
-  /** In milliseconds: no more diagrams are begun after that. znotes waits for 10 seconds (diagram_load.rs). */
-  const LONGEST = 6000;
+  /** As in diagram_wire.rs. */
+  const ALL = 0xffffffff;
   /** Between two diagrams, in points. */
   const GAP = 16;
 
@@ -441,9 +456,9 @@
     /** Before `draw`: a file that the text includes, and where it is named. */
     give(text) { files.push(text); },
     link(from, path, to) { links.set(`${from}\n${path.startsWith('<') ? path.toLowerCase().replace(/\.puml>$/, '>') : path}`, to); },
-    draw(text, dark) { answer = null; draw(text, dark); },
-    /** What the text includes, if every file is empty. */
-    collect(text) { answer = null; collected = new Set(); draw(text, false); },
+    draw(text, dark, font, until, most) { answer = null; draw(text, dark, until, most); },
+    /** What the text includes, if every file is empty. The answer starts with the number of diagrams it is about. */
+    collect(text, until) { answer = null; collected = new Set(); through = 0; draw(text, false, until, ALL); },
     /** Does the next part of the work. Zero: there is none. */
     step() {
       // A minute and more is how long the engine waits for what does not come.
@@ -453,7 +468,7 @@
       return 1;
     },
     take() {
-      const out = collected ? [...collected] : refused ? ['failed', ...refused] : answer ?? [];
+      const out = collected ? [through, ...collected] : refused ? ['failed', ...refused] : answer ?? [];
       files = [];
       links = new Map();
       split = new Map();

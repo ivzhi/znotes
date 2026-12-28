@@ -5,7 +5,9 @@
 //! The same processes make pixels of a clean drawing.
 
 use crate::bytes::Bytes;
-use crate::diagram_wire::{read_drawing, read_failure, read_paths, Drawing, Failure, Fault, Language, Part, Request};
+use crate::diagram_wire::{
+    read_drawing, read_failure, read_paths, Bounds, Drawing, Failure, Fault, Language, Part, Paths, Request, ALL,
+};
 use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
 use crate::raster::Raster;
@@ -21,7 +23,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A drawing that takes longer is stopped.
 pub const LONGEST: Duration = Duration::from_secs(10);
@@ -32,6 +34,10 @@ const PROCESSES: usize = 2;
 const IDLE: Duration = Duration::from_secs(60);
 /// A process that has more memory after a drawing ends too, in bytes: the engine does not give all of it back.
 const MOST_MEMORY: u64 = 256 << 20;
+/// Of the time that is left: how much of it the program may take for diagrams of one text, when it looks for what they
+/// include and when it draws them. The rest is for one that is slower than those before it, and for what comes after.
+const TO_COLLECT: f64 = 0.3;
+const TO_DRAW: f64 = 0.6;
 /// Texts whose addresses the engine has put together: the last ones are remembered.
 const COLLECTED: usize = 16;
 /// How soon a thread sees that the plugin is gone.
@@ -97,7 +103,7 @@ struct Shared {
 }
 
 /// A text and its paths.
-type Collected = (Arc<str>, Arc<[String]>);
+type Collected = (Arc<str>, Arc<Paths>);
 
 #[derive(Default)]
 struct State {
@@ -267,20 +273,26 @@ fn draw(
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
     let Source { dark, text, includes, .. } = source;
-    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest };
+    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
+    // Paths of the others are not known.
+    let mut most = ALL;
     let mut included = match includes {
         Some(access) => {
             let block = text.clone();
             let uncertain = work.within(move || scan_all(&block).uncertain)?;
             let built = if uncertain { work.collect(&text)? } else { Arc::default() };
+            if uncertain {
+                most = built.most;
+            }
             let text = text.clone();
-            Some(work.within(move || Included::find(&text, &built, access))?.map_err(Trouble::Include)?)
+            Some(work.within(move || Included::find(&text, &built.all, access))?.map_err(Trouble::Include)?)
         }
         None => None,
     };
     loop {
         let (files, links) = included.as_ref().map(|i| (i.files(), i.links())).unwrap_or_default();
-        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links };
+        let bounds = Bounds { until: work.until(TO_DRAW), most };
+        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links, bounds };
         let failure = match work.ask(&request.bytes(), |talk| read_drawing(talk))? {
             Ok(drawing) => {
                 let Some(svg) = svg_clean::clean(&drawing.svg, drawing.size) else {
@@ -295,7 +307,13 @@ fn draw(
             (Fault::Asked, Some(mut it)) => {
                 let own = failure.file == 0 && it.is_doubtful(0, &failure.message);
                 let built = if own { work.collect(&text)? } else { Arc::default() };
-                let supply = move || it.supply(failure.file, &failure.message, &built).map(|()| it);
+                if own && built.most < most {
+                    // It may have been one of those that will not be drawn now.
+                    most = built.most;
+                    included = Some(it);
+                    continue;
+                }
+                let supply = move || it.supply(failure.file, &failure.message, &built.all).map(|()| it);
                 match work.within(supply)? {
                     Ok(it) => included = Some(it),
                     Err(Problem::Nonsense) => {
@@ -315,7 +333,7 @@ fn draw(
 fn raster(shared: &Arc<Shared>, process: &mut Option<Process>, part: Part, lockdown: bool) -> Result<Pixels, Trouble> {
     let pixels = part.pixels().ok_or(Trouble::NoAnswer)?;
     let request = Request::Raster(part).bytes();
-    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest };
+    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
     work.ask(&request, |talk| read_raster(talk, pixels))?.map_err(Trouble::Failed)
 }
 
@@ -343,12 +361,23 @@ struct Asking<'a> {
     process: &'a mut Option<Process>,
     lockdown: bool,
     deadline: Instant,
+    collected: Option<Arc<Paths>>,
 }
 
 impl Asking<'_> {
+    /// A part of the time that is left, for the program: its start counts too.
+    fn until(&self, part: f64) -> f64 {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        (now + left.mul_f64(part)).as_secs_f64() * 1000.0
+    }
+
     /// What the text includes, by the engine. A process that has seen anything else, such as a file, is not asked: it
     /// may put that into an address.
-    fn collect(&mut self, text: &Arc<str>) -> Result<Arc<[String]>, Trouble> {
+    fn collect(&mut self, text: &Arc<str>) -> Result<Arc<Paths>, Trouble> {
+        if let Some(paths) = &self.collected {
+            return Ok(paths.clone());
+        }
         let shared = self.shared;
         let known = shared.collected.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, paths)) = known.iter().find(|k| k.0 == *text) {
@@ -356,8 +385,13 @@ impl Asking<'_> {
         }
         drop(known);
         *self.process = None;
-        let paths: Arc<[String]> =
-            self.ask(&Request::Collect { text: text.to_string() }.bytes(), |talk| read_paths(talk))?.into();
+        let request = Request::Collect { text: text.to_string(), until: self.until(TO_COLLECT) };
+        let paths = Arc::new(self.ask(&request.bytes(), |talk| read_paths(talk))?);
+        self.collected = Some(paths.clone());
+        // Next time there may be enough time for all.
+        if paths.most < ALL {
+            return Ok(paths);
+        }
         let mut known = shared.collected.lock().unwrap_or_else(|e| e.into_inner());
         known.push_back((text.clone(), paths.clone()));
         if known.len() > COLLECTED {
