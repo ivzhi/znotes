@@ -20,8 +20,7 @@ final class FinderMenuTests: XCTestCase {
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
-        // "!" keeps the folder on the first page of the temporary folder, as in FolderTreeTests.
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-finder-\(UUID().uuidString.prefix(8))")
+        support = treeTestFolder("znotes-finder")
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files.appendingPathComponent("folder"), withIntermediateDirectories: true)
         for name in ["a.txt", "b.txt"] { try Data("text".utf8).write(to: files.appendingPathComponent(name)) }
@@ -53,6 +52,7 @@ final class FinderMenuTests: XCTestCase {
             w.window?.makeFirstResponder(nil)
             w.window?.close()
         }
+        app.flushSettings(reportingErrors: false) // a write put off would make the folder again after its removal
         PluginHost.shared = nil
         Document.onPluginTextChange = nil
         Document.diskLoader = nil
