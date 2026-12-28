@@ -76,7 +76,13 @@ impl App {
         let turn: u32 = words.next()?.parse().ok()?;
         let tab = self.tabs.get_mut(&key)?;
         let needs = tab.includes.offered.get(&holder).filter(|o| o.0 == turn).map(|o| o.1.clone())?;
-        match words.next()? {
+        self.grant(key, needs, words.next()?);
+        Some(())
+    }
+
+    /// The user allows it: `files` or `web`.
+    pub fn grant(&mut self, key: u64, needs: Needs, what: &str) {
+        match what {
             "files" => {
                 self.change_access(key, |a| a.files.extend(needs.files));
                 self.draw_again(key);
@@ -88,7 +94,6 @@ impl App {
             }
             _ => {}
         }
-        Some(())
     }
 
     fn load_include(&mut self, key: u64, address: Address) {
@@ -133,10 +138,11 @@ impl App {
         }
     }
 
-    fn draw_again(&self, key: u64) {
+    fn draw_again(&mut self, key: u64) {
         if let Some(v) = self.tabs.get(&key).filter(|t| t.loaded).and_then(|t| t.view.as_ref()) {
             v.call(0, "zn.again()");
         }
+        self.next_diagrams();
     }
 
     /// The tab is closed.

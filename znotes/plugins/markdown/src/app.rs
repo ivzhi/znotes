@@ -12,6 +12,7 @@ use crate::strings;
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
 use crate::tab::{quote, Fail, Reading, Tab, Waiting, WATCH};
 use crate::templates::LastLanguage;
+use crate::text_diagrams::IN_TEXT;
 use crate::toolbox::{self, Buttons};
 use crate::view::{self, Msg, View};
 use crate::worker::{Goal, Out, Worker};
@@ -93,7 +94,7 @@ pub struct App {
     render_left: bool,
     /// Both sides of the split scroll together.
     synced: bool,
-    font: f64,
+    pub font: f64,
     /// Margins of the text, left and right.
     margin: f64,
     column: Column,
@@ -288,6 +289,7 @@ impl App {
                 }
                 if is_column || matches!(key, "host.editor_font_size" | "host.text_margin") {
                     for key in self.tabs.keys().copied().collect::<Vec<_>>() {
+                        self.set_font(key);
                         self.fit_images(key);
                     }
                 }
@@ -427,7 +429,7 @@ impl App {
             }
         }
         if mode == Mode::Wysiwyg {
-            tab.look = Some(Look::new());
+            tab.look = Some(Look::new(self.font));
             // A tab restored from the session may not have been read from the disk yet, and any question about its text
             // reads it: its turn comes when it is shown.
             if self.seen.contains(&key) {
@@ -740,6 +742,7 @@ impl App {
         self.reload_images(key, false);
         self.diagrams.forget_troubles();
         self.refresh_includes(key);
+        self.try_diagrams(key);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
         tab.fail = None;
         self.set_up_page(key, true);
@@ -833,6 +836,9 @@ impl App {
         // Not for a page: no page has this generation.
         if place.generation == figures::NO_PAGE {
             return self.figure_drawn(place.holder, answer);
+        }
+        if place.generation == IN_TEXT {
+            return self.text_diagram_drawn(place, answer);
         }
         self.offer(place, answer);
         let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);

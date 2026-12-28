@@ -87,6 +87,12 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?.press();
         return Ok(());
     }
+    // A button of the error of the first diagram in the text that has one.
+    if name == "test-press-diagram" {
+        let look = app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?;
+        look.press_diagram(arg.parse().unwrap_or(0));
+        return Ok(());
+    }
     let next = app.id();
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
     let view = tab.view.as_ref().ok_or(Error::PLUGIN)?;
@@ -181,7 +187,7 @@ fn state(app: &App, key: u64) -> String {
                 quote(url, &mut out);
                 let _ = write!(out, ":[{width},{height}]");
             }
-            out.push('}');
+            let _ = write!(out, "}},\"drawn\":{},\"diagrams\":[{}]", l.drawn_diagrams(), l.diagram_state());
         }
         let first = t.doc.visible_range().and_then(|v| t.doc.text_range(v)).unwrap_or_default();
         out.push_str(",\"first\":");

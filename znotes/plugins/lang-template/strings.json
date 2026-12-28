@@ -4429,9 +4429,9 @@
         },
         "text": ""
       },
-      "No diagram: the commands for diagrams work in Split": {
-        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите»",
-        "en": "No diagram: the commands for diagrams work in Split",
+      "No diagram: the commands for diagrams work in Split and WYSIWYG": {
+        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите» и WYSIWYG",
+        "en": "No diagram: the commands for diagrams work in Split and WYSIWYG",
         "note": "a short message: the command did nothing; \"Split\" is a view mode",
         "text": ""
       },

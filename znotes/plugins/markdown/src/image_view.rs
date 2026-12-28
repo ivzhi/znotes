@@ -213,24 +213,6 @@ impl ImageView {
     pub fn press(&self) {
         unsafe { self.button.performClick(None) };
     }
-
-    /// The text the view stands in: width and height of its visible part, and pixels in a point. `None`: not there yet.
-    pub fn area(&self) -> Option<Area> {
-        // SAFETY: called on the main thread, the view is retained at once.
-        let text = unsafe { self.root.superview() }?.downcast::<NSTextView>().ok()?;
-        let clip = text.enclosingScrollView()?.contentView();
-        let (size, insets) = (clip.bounds().size, clip.contentInsets());
-        let padding = unsafe { text.textContainer() }.map_or(0.0, |c| c.lineFragmentPadding());
-        let around = 2.0 * (text.textContainerInset().width + padding);
-        let scale = text.window().map_or(2.0, |w| w.backingScaleFactor());
-        let (width, height) =
-            (size.width - insets.left - insets.right - around, size.height - insets.top - insets.bottom);
-        // Text in a column (`Doc::set_text_column`) has it between equal indents of its paragraphs.
-        let indent = text.defaultParagraphStyle().map_or(0.0, |s| s.headIndent());
-        let container = unsafe { text.textContainer() }.map_or(0.0, |c| c.size().width);
-        let column = if indent > 0.0 { (container - 2.0 * indent).clamp(1.0, width.max(1.0)) } else { width };
-        (width >= 1.0 && height >= 1.0).then_some(Area { width, column, height, scale })
-    }
 }
 
 /// The view for the pixels, with none yet.
@@ -265,6 +247,24 @@ pub struct Area {
 }
 
 impl Area {
+    /// The text a widget stands in: width and height of its visible part, and pixels in a point. `None`: not there yet.
+    pub fn around(widget: &NSView) -> Option<Area> {
+        // SAFETY: called on the main thread, the view is retained at once.
+        let text = unsafe { widget.superview() }?.downcast::<NSTextView>().ok()?;
+        let clip = text.enclosingScrollView()?.contentView();
+        let (size, insets) = (clip.bounds().size, clip.contentInsets());
+        let padding = unsafe { text.textContainer() }.map_or(0.0, |c| c.lineFragmentPadding());
+        let around = 2.0 * (text.textContainerInset().width + padding);
+        let scale = text.window().map_or(2.0, |w| w.backingScaleFactor());
+        let (width, height) =
+            (size.width - insets.left - insets.right - around, size.height - insets.top - insets.bottom);
+        // Text in a column (`Doc::set_text_column`) has it between equal indents of its paragraphs.
+        let indent = text.defaultParagraphStyle().map_or(0.0, |s| s.headIndent());
+        let container = unsafe { text.textContainer() }.map_or(0.0, |c| c.size().width);
+        let column = if indent > 0.0 { (container - 2.0 * indent).clamp(1.0, width.max(1.0)) } else { width };
+        (width >= 1.0 && height >= 1.0).then_some(Area { width, column, height, scale })
+    }
+
     /// For an image that has to stay in the column.
     pub fn of_column(&self) -> Self {
         Area { width: self.column, ..*self }
