@@ -8,6 +8,7 @@
 
 use crate::address::{has_scheme, is_c4, Address};
 use crate::diagram_wire::{Link, LARGEST_FILE, LARGEST_FILES, MOST_FILES, MOST_LINKS};
+use crate::files::{self, Found};
 use crate::include_scan::{first_diagram, scan, words};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{c_char, c_int, OsStr};
@@ -52,6 +53,9 @@ pub struct Access {
     pub epoch: u64,
     /// Of the document. `None`: it is not saved.
     pub folder: Option<PathBuf>,
+    /// Where relative paths of the diagram start, if not in `folder`: the folder of the file of a picture. What may be
+    /// read without asking stays the same.
+    pub base: Option<PathBuf>,
     /// Files outside of the folder: their real paths.
     pub files: BTreeSet<PathBuf>,
     pub pages: BTreeMap<Address, Page>,
@@ -59,7 +63,7 @@ pub struct Access {
 
 impl PartialEq for Access {
     fn eq(&self, other: &Access) -> bool {
-        (self.tab, self.epoch) == (other.tab, other.epoch)
+        (self.tab, self.epoch, &self.base) == (other.tab, other.epoch, &other.base)
     }
 }
 
@@ -67,7 +71,7 @@ impl Eq for Access {}
 
 impl Hash for Access {
     fn hash<H: Hasher>(&self, to: &mut H) {
-        (self.tab, self.epoch).hash(to);
+        (self.tab, self.epoch, &self.base).hash(to);
     }
 }
 
@@ -332,7 +336,7 @@ impl Included {
             }
             return Address::written(path).map(Target::Web).ok_or_else(bad);
         }
-        let folder = Base::Folder(self.access.folder.clone().unwrap_or_default());
+        let folder = Base::Folder(self.access.base.clone().or_else(|| self.access.folder.clone()).unwrap_or_default());
         let base = match (from as usize).checked_sub(1) {
             Some(i) => &self.items[i].base,
             None if self.access.folder.is_none() => &Base::Nowhere,
@@ -418,6 +422,25 @@ fn is_same_library(a: &str, b: &str) -> bool {
         Some(inside.strip_suffix(".puml").map(str::to_string).unwrap_or(inside))
     };
     name(a).is_some_and(|a| Some(a) == name(b))
+}
+
+/// The file of a diagram that stands in a document as a picture, by the rules of files that are included: one of the
+/// folder of the document is read at once, any other one when the user has allowed it. With its text comes its folder.
+pub fn picture(path: &str, access: &Access) -> Result<(Arc<str>, PathBuf), Problem> {
+    let found = match files::find(path, access.folder.as_deref()) {
+        Found::File(found) => found,
+        Found::Missing => return Err(Problem::NoFile(path.into())),
+        Found::NoFolder => return Err(Problem::NotSaved),
+    };
+    let (file, real) = open(&found, path)?;
+    let inside = access.folder.as_deref().and_then(real_path).is_some_and(|f| real.starts_with(f));
+    if !inside && !access.files.contains(&real) {
+        return Err(Problem::Needs(Needs { files: [real].into(), ..Needs::default() }));
+    }
+    let mut bytes = Vec::new();
+    file.take(LARGEST_FILE as u64 + 1).read_to_end(&mut bytes).map_err(|_| Problem::Closed(path.into()))?;
+    let text = text(&bytes).ok_or_else(|| Problem::TooLarge(path.into()))?;
+    Ok((text, found.parent().unwrap_or(Path::new("/")).to_path_buf()))
 }
 
 /// `None`: it is too long.

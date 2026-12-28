@@ -324,6 +324,7 @@ pub fn reason(host: Host, trouble: &Trouble) -> String {
         },
         Trouble::Include(problem) => return included(host, problem),
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
+        Trouble::BadLink => &strings::BAD_DIAGRAM_ADDRESS,
         Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
         Trouble::NoAnswer => &strings::NO_DIAGRAM_ANSWER,
     };

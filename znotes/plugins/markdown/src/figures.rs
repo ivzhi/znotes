@@ -117,7 +117,7 @@ pub struct Figures {
 }
 
 impl App {
-    /// `<act> <dark: 0 or 1> <language>`, and the text from the next line on; or `none`, or `unready`: the diagram has
+    /// `<act> <dark: 0 or 1> <language> [folder of the file of a picture]`, and the text from the next line on; or `none`, or `unready`: the diagram has
     /// no picture.
     pub fn figure_asked(&mut self, tab: u64, message: &str) -> Option<()> {
         let missing = match message {
@@ -135,7 +135,8 @@ impl App {
         let dark = head.next()? == "1";
         let language = diagram::language(head.next()?)?;
         // A copy of a diagram without colors of its own is light.
-        let includes = if language == Language::PlantUml { self.access(tab, text) } else { None };
+        let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
+        let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
         let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes };
         self.want(Wanted { tab, act, source, large: false, quiet: false });
         Some(())
@@ -161,7 +162,9 @@ impl App {
     pub fn go_to_diagram(&mut self, tab: u64, message: &str) -> Option<()> {
         let (section, line) = message.split_once(' ')?;
         let t = self.tabs.get(&tab)?;
-        let start = t.line_start(section.parse().ok()?, line.parse::<u32>().ok()?.checked_add(1)?)?;
+        // In a document the code starts under the fence; the file of a diagram has none.
+        let fence = u32::from(t.diagram.is_none());
+        let start = t.line_start(section.parse().ok()?, line.parse::<u32>().ok()?.checked_add(fence)?)?;
         let at = self.go_to_code(t.doc, start);
         if let Err(e) = t.doc.scroll_to(at, false) {
             self.host.log(LogLevel::Warn, &format!("the source does not follow: {e}"));

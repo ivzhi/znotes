@@ -1,6 +1,7 @@
 //! An image in the formatted text, or the frame instead of it: with its text and path, a note, or the button that loads
-//! images from the web.
+//! images from the web. An image that is a diagram has its menu, and a line about it under the picture if there is one.
 
+use crate::figures::Act;
 use crate::strings;
 use crate::view::guarded;
 use objc2::rc::Retained;
@@ -14,6 +15,8 @@ use znotes_plugin::Host;
 
 /// Height of a frame in points.
 pub const FRAME: f32 = 44.0;
+/// Height of the line under a picture.
+pub const CAPTION: f32 = 18.0;
 
 /// What stands in place of an image.
 #[derive(Clone, PartialEq)]
@@ -21,7 +24,10 @@ pub enum Shown {
     Image(Retained<NSImage>),
     Frame {
         note: String,
-        button: bool,
+        /// Its title.
+        button: Option<String>,
+        /// All of the note has to be seen: it goes on to as many lines as it needs.
+        whole: bool,
     },
     /// An empty place: the image was here and comes again.
     Nothing,
@@ -31,6 +37,7 @@ struct Ivars {
     host: Host,
     load: Rc<dyn Fn()>,
     moved: Rc<dyn Fn()>,
+    act: Rc<dyn Fn(Act)>,
     framed: Cell<bool>,
     button: RefCell<Option<Retained<NSButton>>>,
 }
@@ -50,12 +57,31 @@ define_class!(
             guarded(self.ivars().host, || (self.ivars().load)());
         }
 
-        /// Only the button is for the mouse. A click elsewhere is one on the text: it puts the cursor there.
+        #[unsafe(method(picture:))]
+        fn picture(&self, sender: &NSMenuItem) {
+            if let Some(act) = Act::ALL.get(sender.tag().unsigned_abs()) {
+                guarded(self.ivars().host, || (self.ivars().act)(*act));
+            }
+        }
+
+        /// The first time it is shown, and when the theme changes.
+        #[unsafe(method(viewDidChangeEffectiveAppearance))]
+        fn appearance(&self) {
+            guarded(self.ivars().host, || (self.ivars().moved)());
+        }
+
+        /// Only the button is for the mouse, and the menu of a diagram. A click elsewhere is one on the text: it puts the
+        /// cursor there.
         #[unsafe(method_id(hitTest:))]
         fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
             let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
             let button = self.ivars().button.borrow();
-            hit.filter(|v| button.as_ref().is_some_and(|b| v.isDescendantOf(b)))
+            let me: &NSView = self;
+            let menu = me.menu().is_some() && asks_for_a_menu(self.mtm());
+            hit.and_then(|v| match button.as_ref().is_some_and(|b| v.isDescendantOf(b)) {
+                true => Some(v),
+                false => menu.then(|| me.retain()),
+            })
         }
 
         /// znotes hides a view that is not on the screen.
@@ -100,14 +126,17 @@ pub struct ImageView {
     label: Retained<NSTextField>,
     button: Retained<NSButton>,
     shown: Option<(String, Shown)>,
+    caption: Retained<NSTextField>,
+    /// What is under the picture now, and in the menu.
+    about: (String, Vec<(Act, String)>),
 }
 
 impl ImageView {
-    /// `load`: the button was pressed. `moved`: the view may have come to the screen or left it; it is called in the
+    /// `load`: the button was pressed. `act`: an item of the menu of a diagram. `moved`: the view may have come to the screen or left it; it is called in the
     /// middle of a layout, and nothing may be changed then.
-    pub fn new(host: Host, load: Rc<dyn Fn()>, moved: Rc<dyn Fn()>) -> Option<ImageView> {
+    pub fn new(host: Host, load: Rc<dyn Fn()>, act: Rc<dyn Fn(Act)>, moved: Rc<dyn Fn()>) -> Option<ImageView> {
         let mtm = MainThreadMarker::new()?;
-        let ivars = Ivars { host, load, moved, framed: Cell::new(false), button: RefCell::default() };
+        let ivars = Ivars { host, load, moved, act, framed: Cell::new(false), button: RefCell::default() };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
 
@@ -140,7 +169,61 @@ impl ImageView {
 
         fill(&root, &row);
         let image = picture(&root);
-        Some(ImageView { root, image, row, label, button, shown: None })
+        let caption = NSTextField::labelWithString(ns_string!(""), mtm);
+        caption.setFont(Some(&small));
+        caption.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        caption.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        caption.setContentCompressionResistancePriority_forOrientation(200.0, across);
+        caption.setHidden(true);
+        caption.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(root.bounds().size.width, CAPTION.into())));
+        caption.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        root.addSubview(&caption);
+        Some(ImageView { root, image, row, label, button, shown: None, caption, about: Default::default() })
+    }
+
+    /// The line under the picture, empty for none, and the menu of a diagram.
+    pub fn about(&mut self, caption: &str, menu: Vec<(Act, String)>) {
+        if self.about.0 == caption && self.about.1 == menu {
+            return;
+        }
+        let mtm = self.root.mtm();
+        let items = (!menu.is_empty()).then(|| NSMenu::new(mtm));
+        let target: &AnyObject = &self.root;
+        for (act, title) in &menu {
+            // SAFETY: the view takes this action and keeps the menu, which does not outlive it.
+            let item = unsafe {
+                let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(title),
+                    Some(sel!(picture:)),
+                    ns_string!(""),
+                );
+                item.setTarget(Some(target));
+                item
+            };
+            item.setTag(*act as isize);
+            if let Some(items) = &items {
+                items.addItem(&item);
+            }
+        }
+        unsafe { self.root.setMenu(items.as_deref()) };
+        let text = NSString::from_str(caption);
+        self.caption.setStringValue(&text);
+        self.caption.setToolTip(Some(&text));
+        self.about = (caption.to_string(), menu);
+        self.place_picture();
+    }
+
+    /// The picture is above the line under it.
+    fn place_picture(&self) {
+        let under = !self.about.0.is_empty() && !self.root.ivars().framed.get();
+        self.caption.setHidden(!under);
+        let mut frame = self.root.bounds();
+        if under {
+            frame.origin.y += f64::from(CAPTION);
+            frame.size.height = (frame.size.height - f64::from(CAPTION)).max(0.0);
+        }
+        self.image.setFrame(frame);
     }
 
     /// `name`: the text of the image, or its path when there is none.
@@ -158,20 +241,29 @@ impl ImageView {
                 self.clear();
                 self.image.setAccessibilityLabel(Some(&text));
             }
-            Shown::Frame { note, button } => {
+            Shown::Frame { note, button, whole } => {
                 self.clear();
                 let note = NSString::from_str(note);
+                let (breaks, lines) = match whole {
+                    true => (NSLineBreakMode::ByCharWrapping, 0),
+                    false => (NSLineBreakMode::ByTruncatingMiddle, 2),
+                };
+                self.label.setLineBreakMode(breaks);
+                self.label.setMaximumNumberOfLines(lines);
                 self.label.setStringValue(&note);
                 self.label.setToolTip(Some(&note));
-                self.button.setHidden(!button);
+                self.button.setHidden(button.is_none());
                 let load = strings::LOAD.get(self.root.ivars().host);
-                self.button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{load}: {name}"))));
+                let title = button.as_deref().unwrap_or(&load);
+                self.button.setTitle(&NSString::from_str(title));
+                self.button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}: {name}"))));
             }
         }
         let framed = matches!(what, Shown::Frame { .. });
         self.image.setHidden(framed);
         self.row.setHidden(!framed);
         self.root.ivars().framed.set(framed);
+        self.place_picture();
         self.root.setNeedsDisplay(true);
         self.shown = Some((name.to_string(), what));
     }
@@ -209,10 +301,24 @@ impl ImageView {
         (s.width, s.height)
     }
 
+    /// Tests: the line under the picture and the titles of the menu.
+    pub fn texts(&self) -> (&str, Vec<&str>) {
+        (&self.about.0, self.about.1.iter().map(|m| m.1.as_str()).collect())
+    }
+
     /// Tests: as if the button were pressed.
     pub fn press(&self) {
         unsafe { self.button.performClick(None) };
     }
+}
+
+/// Is the click being handled one for a menu?
+fn asks_for_a_menu(mtm: MainThreadMarker) -> bool {
+    NSApplication::sharedApplication(mtm).currentEvent().is_some_and(|e| {
+        let control =
+            e.r#type() == NSEventType::LeftMouseDown && e.modifierFlags().contains(NSEventModifierFlags::Control);
+        control || e.r#type() == NSEventType::RightMouseDown
+    })
 }
 
 /// The view for the pixels, with none yet.

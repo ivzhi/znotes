@@ -76,6 +76,23 @@ pub fn render(text: &str) -> Vec<Section> {
     out
 }
 
+/// The file of a diagram: all of it is one picture, and none of the rules of Markdown apply to it.
+pub fn render_file(text: &str, language: Language) -> Vec<Section> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n").replace('\r', "\n");
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let lines = text.lines().count().max(1) as u32;
+    let mut html = format!("<zn-diagram lang=\"{}\"", language.name());
+    place((0, lines as usize), &mut html);
+    html.push('>');
+    escape(&text, &mut html);
+    html.push_str("</zn-diagram>\n");
+    let mut h = std::hash::DefaultHasher::new();
+    (&html, lines).hash(&mut h);
+    vec![Section { hash: h.finish(), html, line: 0, lines }]
+}
+
 /// `line`: the first one of the section; `last`: its last block.
 fn section(html: String, line: usize, last: Node) -> Section {
     let html = nesting::limit(html, nesting::DEEPEST);

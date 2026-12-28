@@ -10,7 +10,7 @@
   },
   "authors": ["znotes"],
   "permissions": ["editor.read", "editor.write", "ui", "files.read", "network"],
-  "activation": { "extensions": ["md", "markdown"] },
+  "activation": { "extensions": ["md", "markdown", "puml", "plantuml", "pu", "mmd", "mermaid"] },
   "settings": [
     {
       "key": "render_left",

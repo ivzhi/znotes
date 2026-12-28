@@ -8,6 +8,7 @@ use crate::image_load::Loaded;
 use crate::include_scan;
 use crate::includes::{self, Access, Needs, Page, Problem};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -138,10 +139,34 @@ impl App {
         }
     }
 
+    /// As `access`, for the text of a picture: its relative paths start in the folder of its file.
+    pub fn access_from(&mut self, key: u64, text: &str, base: Option<PathBuf>) -> Option<Arc<Access>> {
+        let access = self.access(key, text)?;
+        match base {
+            Some(base) if access.folder.as_ref() != Some(&base) => {
+                let mut access = (*access).clone();
+                access.base = Some(base);
+                Some(Arc::new(access))
+            }
+            _ => Some(access),
+        }
+    }
+
+    /// What the tab may read now.
+    pub fn access_now(&mut self, key: u64) -> Arc<Access> {
+        let Some(tab) = self.tabs.get(&key) else { return Arc::default() };
+        let folder = folder_of(tab.doc);
+        if tab.includes.access.epoch == 0 || tab.includes.access.folder != folder {
+            self.change_access(key, |a| a.folder = folder);
+        }
+        self.tabs.get(&key).map(|t| t.includes.access.clone()).unwrap_or_default()
+    }
+
     fn draw_again(&mut self, key: u64) {
         if let Some(v) = self.tabs.get(&key).filter(|t| t.loaded).and_then(|t| t.view.as_ref()) {
             v.call(0, "zn.again()");
         }
+        self.retry_pictures(key);
         self.next_diagrams();
     }
 

@@ -3172,6 +3172,10 @@
         "ru": "Загрузить картинки",
         "text": "Carregar Imagens"
       },
+      "Loading will send the text of the diagram to {}": {
+        "ru": "Загрузка отправит текст схемы на {}",
+        "text": "O carregamento enviará o texto do diagrama para {}"
+      },
       "Markdown Preview": {
         "ru": "Рендер Markdown",
         "text": "Prévia do Markdown"
@@ -3400,6 +3404,10 @@
         "ru": "Адрес собран из подключённого файла, znotes его не загружает: {}",
         "text": "O endereço foi montado a partir de um arquivo incluído e o znotes não o carrega: {}"
       },
+      "The address of the image has the text of the diagram. Drawn here, without a request to plantuml.com": {
+        "ru": "Адрес картинки содержит текст схемы. Нарисовано здесь, без запроса к plantuml.com",
+        "text": "O endereço da imagem contém o texto do diagrama. Desenhado aqui, sem solicitação ao plantuml.com"
+      },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
         "text": "O cursor não está em um link"
@@ -3479,6 +3487,10 @@
       "The picture is saved": {
         "ru": "Картинка сохранена",
         "text": "Imagem salva"
+      },
+      "The plantuml.com address is damaged: the diagram cannot be read": {
+        "ru": "Адрес plantuml.com повреждён: схему не прочитать",
+        "text": "O endereço do plantuml.com está danificado: não é possível ler o diagrama"
       },
       "The preview is not responding.": {
         "ru": "Рендер не отвечает.",

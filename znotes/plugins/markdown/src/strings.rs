@@ -241,6 +241,11 @@ texts! {
     LARGE_DIAGRAM: "Диаграмма слишком большая", "The diagram is too large";
     // note: "refresh the preview" is a command
     SLOW_DIAGRAM: "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.", "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.";
+    // note: on the frame of a picture from the web whose address has the whole text of a diagram; {} is the server
+    SENDS_TEXT: "Загрузка отправит текст схемы на {}", "Loading will send the text of the diagram to {}";
+    // note: under a diagram drawn from the address of a picture; the server is not asked
+    DRAWN_HERE: "Адрес картинки содержит текст схемы. Нарисовано здесь, без запроса к plantuml.com", "The address of the image has the text of the diagram. Drawn here, without a request to plantuml.com";
+    BAD_DIAGRAM_ADDRESS: "Адрес plantuml.com повреждён: схему не прочитать", "The plantuml.com address is damaged: the diagram cannot be read";
     // note: a diagram includes a file or an address that znotes does not load; {} is that address
     NOT_LOADED: "Не загружено: {}", "Not loaded: {}";
     // note: before a list of files that a diagram includes; under it is the button "Allow"
