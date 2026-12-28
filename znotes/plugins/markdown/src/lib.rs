@@ -5,6 +5,8 @@ mod allow;
 mod app;
 mod blocks;
 mod bytes;
+#[cfg(test)]
+mod clock;
 mod decorate;
 mod diagram;
 mod diagram_load;
