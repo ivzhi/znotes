@@ -210,7 +210,7 @@ final class LineNumberClickWysiwygTests: TableTestCase {
     func testScrolledTextStaysInPlace() throws {
         try open(String(repeating: "## **Title**\n\nSome *text* here.\n\n", count: 300))
         scroll(to: 4_000)
-        let l = try XCTUnwrap(editor.ruler.visibleLines().first { editor.lineIndex.contentRange(ofLine: $0.line).length > 0 && $0.row.minY > 50 }).line
+        let l = try XCTUnwrap(editor.ruler.visibleLines().first { editor.lineIndex.contentRange(ofLine: $0.line).length > 0 && $0.row.minY > tv.visibleRect.minY + 50 }).line
         let before = y(ofLine: l)
         try clickNumber(ofLine: l)
         XCTAssertEqual(tv.selectedRange().location, editor.lineIndex.start(ofLine: l))

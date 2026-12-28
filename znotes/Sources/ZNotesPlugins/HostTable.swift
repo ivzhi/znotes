@@ -297,6 +297,14 @@ extension PluginRuntime {
                 ZnStatus(doc.pluginSetTableCursor(row: Int(row), column: Int(column), plugin: inst.id) ? ZN_OK : ZN_ERR_NOT_FOUND)
             }
         }
+        h.set_text_column = { self_, d, on in
+            withDoc(self_, d, load: false) { inst, rt, doc in
+                // Nothing would ever take it back from a plugin that is not attached.
+                guard rt.isTold(inst, doc), !inst.stopping else { return ZnStatus(ZN_ERR_STALE) }
+                doc.pluginSetTextColumn(on, plugin: inst.id)
+                return ZnStatus(ZN_OK)
+            }
+        }
         h.run_host_command = { self_, d, baseRev, id, target in
             withDoc(self_, d) { inst, rt, doc in rt.runHostCommand(inst, doc, baseRev: baseRev, id: id, target: target) }
         }
@@ -344,7 +352,7 @@ extension PluginRuntime {
     }()
 
     nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings", "decorations", "decorations.widget.table",
-                                                               "decorations.widget.table.cursor", "host.commands"]
+                                                               "decorations.widget.table.cursor", "host.commands", "editor.text_column"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in
@@ -375,6 +383,9 @@ extension PluginRuntime {
         switch key {
         case "host.editor_font_size": return ui.map { (.double, .number($0.pluginEditorFontSize())) }
         case "host.text_margin": return ui.map { (.double, .number($0.pluginTextMargin())) }
+        case "host.text_column_unit": return ui.map { (.string, .string($0.pluginTextColumn()?.unit ?? "none")) }
+        // Without a limit there is no number: 0.
+        case "host.text_column": return ui.map { (.double, .number($0.pluginTextColumn()?.value ?? 0)) }
         case "host.language": return (.string, .string(language.code))
         case "host.data_dir": return store.makeDataDirectory(inst.id).map { (.string, .string($0.path)) }
         default: return nil

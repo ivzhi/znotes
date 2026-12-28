@@ -285,6 +285,7 @@ private extension AppSettings {
         (s.terminal.fontName, s.terminal.fontSize) = ("Monaco", 14)
         (s.showHiddenFiles, s.treePageSize, s.treeSort, s.treeColumns, s.treeDateFormat) = (true, 50, .size, [.created], "YYYY-MM-DD")
         (s.wrapLines, s.showLineNumbers, s.showInvisibles, s.highlightCurrentLine) = (false, false, true, false)
+        (s.limitMarkdownWidth, s.markdownWidthUnit, s.markdownWidthCharacters, s.markdownWidthPercent) = (true, .percent, 100, 50)
         (s.highlightBrackets, s.syntaxHighlighting, s.indentWithSpaces, s.tabWidth, s.textMargin) = (false, false, false, 2, 60)
         (s.defaultEncoding, s.defaultLineEnding, s.searchSpecialCharacters) = (.cp866, .crlf, true)
         (s.continueLists, s.validateJSON, s.autoComplete, s.closeHTMLTags, s.surroundSelection) = (false, false, false, false, false)

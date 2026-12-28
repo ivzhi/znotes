@@ -147,10 +147,25 @@
     img.src = web ? path : `znotes-md://page/image/${images.version}?${encodeURIComponent(path)}`;
   }
 
+  /**
+   * An image alone in a paragraph may be wider than the column of text (page.css): the paragraph gets its width. Not one
+   * the author measured in the width of the text.
+   */
+  function widen(holder) {
+    const p = holder.parentNode, img = holder.firstChild;
+    if (p?.localName !== 'p' || !holder.image) return;
+    const others = [...p.childNodes].some((n) => n !== holder && (n.nodeType !== Node.TEXT_NODE || n.data.trim()));
+    const { width, height } = holder.image, lone = img instanceof HTMLImageElement && !others && !width.includes('%');
+    p.classList.toggle('lone', lone);
+    if (!lone) return;
+    const limits = [img.naturalWidth, parseInt(width), height.includes('%') ? NaN : parseInt(height) * img.naturalWidth / img.naturalHeight];
+    p.style.setProperty('--wide', Math.min(...limits.filter((n) => n > 0)) + 'px');
+  }
+
   /** What has to appear in holders on the page. Together: every time the page is laid out again. */
   let ready = [], putting = 0;
   function put(holder, node) {
-    if (!holder.isConnected) { holder.replaceChildren(node); return; }
+    if (!holder.isConnected) { holder.replaceChildren(node); widen(holder); return; }
     ready.push([holder, node]);
     putting ||= setTimeout(putAll, 10);
   }
@@ -160,7 +175,7 @@
     putting = 0;
     look();
     const to = aim ?? (typeof kept === 'string' ? kept : null), at_top = stay ?? pin();
-    for (const [holder, node] of ready) holder.replaceChildren(node);
+    for (const [holder, node] of ready) { holder.replaceChildren(node); widen(holder); }
     ready = [];
     if (to) go(to); else if (at_top) { restore(at_top); remember(); stay = at_top; }
     color();
@@ -177,7 +192,7 @@
     }
     for (const holder of made.flatMap((s) => [...s.querySelectorAll('.pic')])) {
       const same = old.get(key(holder))?.shift();
-      if (same) holder.replaceWith(same); else draw(holder);
+      if (same) { holder.replaceWith(same); widen(same); } else draw(holder);
     }
   }
 
@@ -200,13 +215,14 @@
       source: { language: source.getAttribute('lang') ?? '', text: source.textContent },
       number: ++lastHolder, turn: 0, seen: 0, good: null, bad: null, asked: null, tries: 0,
       zoom: null, // pixels of the page in a point of the picture; null: fitted
+      sources: new Map(), // the source of each request that has no answer yet
     });
     holder.append(...parts(holder));
     return holder;
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ source, good, bad, zoom, number }) {
+  function parts({ number, source, good, bad, zoom }) {
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -218,7 +234,18 @@
     if (bad) {
       const box = add('div', 'bad');
       if (good) add('p', 'old', bad.old, box);
-      add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
+      if (!bad.needs) add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
+      for (const need of bad.needs ?? []) {
+        add('p', '', need.text, box);
+        const list = add('ul', '', '', box);
+        for (const name of need.list) add('code', '', name, add('li', '', '', list));
+        const button = add('button', '', need.button, box);
+        button.type = 'button';
+        button.tabIndex = 0;
+        button.disabled = Boolean(need.sent);
+        // It says which list the reader has seen: another one may be on its way.
+        button.press = () => { need.sent = button.disabled = true; post(`include ${number} ${bad.turn} ${need.what}`); };
+      }
       add('p', 'engine', bad.engine, box);
     }
     if (good) {
@@ -281,7 +308,8 @@
   /** `holder`: its number. Without a diagram the plugin says so. */
   function act(name, holder) {
     const it = typeof holder === 'number' ? holders.get(holder)?.deref() : holder;
-    if (!it?.good) post('figure none');
+    if (!it) post('figure none');
+    else if (!it.good) post('figure unready');
     else if (name === 'in' || name === 'out' || name === 'fit') zoomed(it, name);
     else {
       const { language, text } = it.good.source;
@@ -292,8 +320,9 @@
   const holderOf = (node) => (node instanceof Element ? node.closest('.diagram') : null);
 
   /** For a command of the menu: the diagram with the keyboard, the one at the cursor, or the first one on the screen. */
-  function chosen(at) {
-    const focused = holderOf(document.activeElement);
+  function chosen(at, keyboard) {
+    // The element stays active when the keyboard leaves the page.
+    const focused = keyboard && holderOf(document.activeElement);
     if (focused) return focused;
     if (at && sections[at[0]]) {
       for (const holder of sections[at[0]].getElementsByClassName('diagram')) {
@@ -327,13 +356,18 @@
     }
   }
 
+  const INCLUDES = /^\s*!(include|theme)/m;
+  function askAgain(which) {
+    for (const holder of document.getElementsByClassName('diagram')) if (which(holder)) holder.asked = null;
+    askNear();
+  }
+
   function ask(holder) {
     holder.asked = night.matches;
     holders.set(holder.number, new WeakRef(holder));
-    holder.before = holder.sent;
-    holder.sent = holder.source;
     const { language, text } = holder.source;
-    post(`diagram ${holder.number} ${++holder.turn} ${Number(night.matches)} ${language}\n${text}`);
+    holder.sources.set(++holder.turn, holder.source);
+    post(`diagram ${holder.number} ${holder.turn} ${Number(night.matches)} ${language}\n${text}`);
   }
   night.addEventListener('change', askNear);
 
@@ -341,12 +375,13 @@
   function drawn(number, turn, answer) {
     const holder = holders.get(number)?.deref();
     if (!holder) { holders.delete(number); return; }
-    // The text of this answer, unless the holder has asked again since.
-    const asked = turn === holder.turn ? holder.sent : holder.before ?? holder.sent;
+    // Before the next answer arrives, the holder may have asked many times.
+    const asked = holder.sources.get(turn);
     if (turn <= holder.seen || (answer.error && turn < holder.turn)) return;
     holder.seen = turn;
+    for (const old of holder.sources.keys()) if (old <= turn) holder.sources.delete(old);
     if (answer.error) {
-      holder.bad = answer;
+      holder.bad = { ...answer, turn };
       redraw(holder);
       return;
     }
@@ -382,8 +417,8 @@
       const before = old.shift();
       if (!before) break;
       // It is the same place for the plugin too: requests for the old text are not needed any more.
-      const { number, turn, seen, good, bad, zoom, sent } = before;
-      Object.assign(holder, { number, turn, seen, good, bad, zoom, sent });
+      const { number, turn, seen, good, bad, zoom, sources } = before;
+      Object.assign(holder, { number, turn, seen, good, bad, zoom, sources });
       holder.replaceChildren(...parts(holder));
       // Now, with its new text: the reader is looking at it, or the picture is on its way there anyway.
       if (before.asked !== null) ask(holder);
@@ -557,13 +592,14 @@
     setup(settings) {
       images = settings;
       document.querySelectorAll('.pic').forEach(draw);
-      for (const holder of document.getElementsByClassName('diagram')) if (holder.bad) holder.asked = null;
-      askNear();
+      askAgain((holder) => holder.bad || INCLUDES.test(holder.source.text));
     },
-    /** A short message at the bottom of the panel. */
+    /** Something that diagrams waited for is there. */
+    again() { askAgain((holder) => holder.bad); },
     act,
-    /** A command of the menu; `at`: where the cursor is, or null. */
-    command: (name, at) => act(name, chosen(at)),
+    /** A command of the menu; `at`: where the cursor is, or null; `keyboard`: the page has it. */
+    command: (name, at, keyboard) => act(name, chosen(at, keyboard)),
+    /** A short message at the bottom of the panel. */
     say(text) {
       const note = document.getElementById('note');
       note.textContent = text;
@@ -585,9 +621,12 @@
       report('self');
     },
     drawn,
-    /** Size of the font and the margins, as in the editor. */
-    sizes(font, margin) {
+    /** Size of the font and the margins, as in the editor; the width of the text, in 'characters', 'percent' or 'none'. */
+    sizes(font, margin, unit = 'none', width = 0) {
       look();
+      document.documentElement.classList.toggle('column', unit !== 'none');
+      // An average character of a text is narrower than a digit, which is what `ch` means.
+      document.documentElement.style.setProperty('--column', unit === 'percent' ? `${width}cqi` : `calc(${width} * 0.78ch)`);
       document.documentElement.style.setProperty('--size', font + 'px');
       document.documentElement.style.setProperty('--margin', margin + 'px');
       go(kept);
@@ -653,11 +692,12 @@
         return;
       }
       const holder = holderOf(e.target);
-      if (holder) {
-        // A click on the picture goes to its code; one on a button does only what the button says.
-        const button = e.target.closest('button[data-act]');
+      const button = holder && e.target.closest('button[data-act]');
+      // A click on the picture goes to its code; one on a button does only what the button says. Other things in
+      // a diagram, such as «Allow», are like anywhere else.
+      if (holder && (button || e.target.closest('.sheet'))) {
         if (type === 'click' && button) act(button.dataset.act, holder);
-        else if (type === 'click' && e.target.closest('.sheet')) {
+        else if (type === 'click') {
           const section = sections.findIndex((s) => s.contains(holder));
           post(`source ${section} ${Number(holder.dataset.l) || 0}`);
         }
@@ -666,7 +706,7 @@
       }
       // An image may be in a link.
       if (e.target instanceof HTMLButtonElement) {
-        if (type === 'click') post('load');
+        if (type === 'click') { if (e.target.press) e.target.press(); else post('load'); }
         e.preventDefault();
         return;
       }

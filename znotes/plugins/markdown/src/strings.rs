@@ -239,6 +239,29 @@ texts! {
     SLOW_DIAGRAM: "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.", "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.";
     // note: a diagram includes a file or an address that znotes does not load; {} is that address
     NOT_LOADED: "Не загружено: {}", "Not loaded: {}";
+    // note: before a list of files that a diagram includes; under it is the button "Allow"
+    OTHER_FILES: "Диаграмма подключает файлы не из папки документа:", "The diagram includes files from outside the folder of the document:";
+    // note: button: let the diagram read the files in the list
+    ALLOW: "Разрешить", "Allow";
+    // note: before a list of addresses that a diagram includes; under it is the button "Load"
+    WEB_FILES: "Диаграмма подключает файлы из интернета:", "The diagram includes files from the internet:";
+    SAVE_TO_INCLUDE: "Сохраните файл, чтобы диаграмма могла подключать другие файлы", "Save the file so that the diagram can include other files";
+    // note: a folder or a device instead of a file; {} is its path
+    NOT_A_FILE: "Это не обычный файл: {}", "Not an ordinary file: {}";
+    // note: macOS does not let the app read the file; {} is its path
+    CLOSED_FILE: "Нет доступа к файлу: {}", "No access to the file: {}";
+    LARGE_FILE: "Файл больше 1 МБ: {}", "The file is larger than 1 MB: {}";
+    // note: {} is the first file that is too much
+    MANY_FILES: "Диаграмма подключает больше 100 файлов или 10 МБ. Лишний файл: {}", "The diagram includes more than 100 files or 10 MB. The first one too many: {}";
+    BAD_ADDRESS: "znotes загружает только адреса https с именем сервера: {}", "znotes loads only https addresses with the name of a server: {}";
+    // note: an address in a diagram was put together with the text of another file, so it is not safe to load it
+    BUILT_ADDRESS: "Адрес собран из подключённого файла, znotes его не загружает: {}", "The address is put together from an included file, so znotes does not load it: {}";
+    // note: a diagram has files from the internet, and a path of a file on the disk is not written in it but computed; {} is that path
+    BUILT_PATH: "В диаграмме есть файлы из интернета, поэтому файл с диска подключается, только если его путь написан в ней самой: {}", "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}";
+    // note: "refresh the preview" is a command; {} is an address
+    NO_ANSWER_FROM: "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.", "Could not load {}. To try again, refresh the preview.";
+    // note: a file that includes itself, directly or through other files
+    CIRCLE: "Файл подключает сам себя: {}", "The file includes itself: {}";
     NO_DIAGRAM_PROGRAM: "Программа для рисования диаграмм не запустилась", "The program that draws diagrams did not start";
     NO_DIAGRAM_ANSWER: "Программа для рисования диаграмм не дала верного ответа", "The program that draws diagrams gave no valid answer";
     // note: a button on a diagram and in its menu
@@ -261,6 +284,8 @@ texts! {
     DIAGRAM_SAVE: "Диаграмма: сохранить PNG…", "Diagram: Save PNG…";
     // note: a short message: the command did nothing; "Split" is a view mode
     NO_DIAGRAM: "Нет диаграммы: команды для диаграмм работают в «Сплите»", "No diagram: the commands for diagrams work in Split";
+    // note: a short message: the diagram at the cursor is still being drawn or has an error
+    NO_PICTURE: "У этой диаграммы ещё нет картинки", "This diagram has no picture yet";
     COPIED: "Картинка скопирована", "The picture is copied";
     COPIED_SMALLER: "Диаграмма слишком большая: картинка скопирована уменьшенной", "The diagram is too large: a smaller picture is copied";
     SAVED: "Картинка сохранена", "The picture is saved";

@@ -467,10 +467,8 @@ impl View {
     }
 
     pub fn close_page(&mut self) {
+        self.refocus |= self.has_keyboard();
         let Some(w) = self.web.take() else { return };
-        let focused = w.web.window().and_then(|w| w.firstResponder());
-        let focused = focused.as_ref().and_then(|r| r.downcast_ref::<NSView>());
-        self.refocus |= focused.is_some_and(|v| v.isDescendantOf(&w.web));
         w.bridge.ivars().tasks.borrow_mut().clear();
         unsafe {
             w.web.setNavigationDelegate(None);
@@ -502,6 +500,14 @@ impl View {
                 Some(&done),
             )
         }
+    }
+
+    /// The page, or a part of it, is the first responder of its window.
+    pub fn has_keyboard(&self) -> bool {
+        let Some(w) = &self.web else { return false };
+        let focused = w.web.window().and_then(|w| w.firstResponder());
+        let focused = focused.as_ref().and_then(|r| r.downcast_ref::<NSView>());
+        focused.is_some_and(|v| v.isDescendantOf(&w.web))
     }
 
     pub fn focus_page(&self) {

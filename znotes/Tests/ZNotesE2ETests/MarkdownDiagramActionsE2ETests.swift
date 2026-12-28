@@ -148,7 +148,82 @@ final class MarkdownDiagramActionsE2ETests: MarkdownTestCase {
     }
 
     func testACommandWithoutADiagram() throws {
+        let note = "document.getElementById('note').textContent"
         try launch([open(try file("a.md", "# plain\n")), command("mode-split"), until("document.body.innerText", "plain"),
-                    command("diagram-copy"), until("document.getElementById('note').textContent", "Нет диаграммы")])
+                    command("diagram-copy"), until(note, "Нет диаграммы"),
+                    // There is a diagram at the cursor, but no picture of it.
+                    open(try file("b.md", block("graph TD; A-->"))), command("mode-split"),
+                    until("document.querySelectorAll('.diagram .bad').length", "1", timeout: 20), ["op": "select", "range": [12, 0]],
+                    command("diagram-copy"), until(note, "ещё нет картинки")])
+    }
+
+    // A command of the menu is for the diagram with the keyboard only while the keyboard is on the page.
+    func testACommandGoesWhereTheKeyboardIs() throws {
+        let text = block("graph TD; A-->B") + "\n" + block("graph TD; C-->D")
+        let second = (text as NSString).range(of: "C-->D").location
+        let zoomed = "[...document.querySelectorAll('.diagram img')].map(i => i.style.width ? 1 : 0).join('')"
+        let first = "document.querySelector('.diagram img').style.width"
+        try launch([open(try file("a.md", text)), command("mode-split"), until(drawn, "2", timeout: 20),
+                    command("focus-render"), eval("document.querySelector('.diagram .sheet').focus(), 1", "x"),
+                    ["op": "select", "range": [second, 0]], command("diagram-in"), until(zoomed, "10"), eval(first, "before"),
+                    // A click takes the keyboard to the text, and the element of the page stays active.
+                    eval("document.querySelector('.diagram img').click(), 1", "x"), pause(500), ["op": "select", "range": [second, 0]],
+                    command("diagram-in"), until(zoomed, "11"), eval(first, "after"),
+                    eval("document.activeElement === document.querySelector('.diagram .sheet')", "active")])
+        XCTAssertEqual(try value("after"), try value("before"))
+        XCTAssertEqual(try value("active"), "true", "the case is about an element that stays active")
+    }
+
+    // The picture on the screen keeps its own text, however many times the text has changed while it was drawn.
+    func testACopyIsOfThePictureOnTheScreen() throws {
+        let board = "dev.znotes.test.\(UUID().uuidString)"
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name(board))
+        defer { pasteboard.releaseGlobally() }
+        let text = block("graph TD; A-->B")
+        let end = (text as NSString).range(of: "A-->B").upperBound
+        // The answers wait until the test lets them in.
+        let hold = "(window.real = zn.drawn, window.held = [], zn.drawn = (...a) => window.held.push(a), window.first = document.querySelector('.diagram img'), 1)"
+        let held = "window.held.length"
+        func answer(_ n: Int) -> [String: Any] { eval("(window.real(...window.held[\(n)]), 1)", "x") }
+        try launch([open(try file("a.md", text)), command("mode-split"), until(drawn, "1", timeout: 20), eval(hold, "x"),
+                    // A right text, then two wrong ones.
+                    ["op": "select", "range": [end - 1, 1]], ["op": "type", "text": "C"], until(held, "1", timeout: 20),
+                    ["op": "type", "text": "-->"], until(held, "2", timeout: 20),
+                    ["op": "type", "text": "-->"], until(held, "3", timeout: 20),
+                    answer(0), until("document.querySelector('.diagram img') !== window.first", "true"),
+                    answer(1), answer(2), until("document.querySelectorAll('.diagram .bad').length", "1"),
+                    eval("\(press("copy")), 1", "x"), until("document.getElementById('note').textContent", "Картинка скопирована", timeout: 20)],
+                   env: ["ZNOTES_TEST_PASTEBOARD": board])
+        XCTAssertNotNil(pasteboard.data(forType: .png))
+    }
+
+    // AC-D7 with AC-D9 and AC-D22: a diagram with a file that had to be allowed opens large and is copied.
+    func testADiagramWithAnAllowedFile() throws {
+        let board = "dev.znotes.test.\(UUID().uuidString)"
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name(board))
+        defer { pasteboard.releaseGlobally() }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        _ = try file("outside.puml", "class Outside")
+        let note = "document.getElementById('note').textContent"
+        try launch([open(try file("doc/a.md", block("!include ../outside.puml", "plantuml"))), command("mode-split"),
+                    until("document.querySelectorAll('.diagram .bad button').length", "1", timeout: 40),
+                    eval("document.querySelector('.diagram .bad button').click(), 1", "x"), until(drawn, "1", timeout: 40),
+                    eval(width, "fitted"), eval("\(press("in")), 1", "x"), eval(width, "bigger"),
+                    eval("\(press("open")), 1", "x"), large("\"open\":true"), sharp, largeKey("escape"), large("\"open\":false"),
+                    eval("\(press("copy")), 1", "x"), until(note, "Картинка скопирована", timeout: 20)],
+                   env: ["ZNOTES_TEST_PASTEBOARD": board])
+        XCTAssertGreaterThan(try XCTUnwrap(Double(try value("bigger"))), try XCTUnwrap(Double(try value("fitted"))))
+        XCTAssertNotNil(pasteboard.data(forType: .png))
+    }
+
+    // The large window draws itself anew in another theme, and does not come forward for that.
+    func testAThemeDoesNotBringTheLargeWindowForward() throws {
+        try launch([open(try file("a.md", block("graph TD; A-->B"))), command("mode-split"), until(drawn, "1", timeout: 20),
+                    eval("\(press("open")), 1", "x"), large("\"open\":true"), sharp, largeState("light"),
+                    ["op": "theme", "index": 2], large("\"back\":30,"), sharp, largeState("dark"),
+                    largeKey("cmd w"), large("\"open\":false"), ["op": "theme", "index": 0], pause(1500), largeState("closed")])
+        XCTAssertEqual(try json("light.large.json")["raised"] as? Int, 1)
+        XCTAssertEqual(try json("dark.large.json")["raised"] as? Int, 1)
+        XCTAssertEqual(try json("closed.large.json")["open"] as? Bool, false)
     }
 }

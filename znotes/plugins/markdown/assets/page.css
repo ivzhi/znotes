@@ -1,4 +1,5 @@
-/* All colors are here. --size and --margin: font size and margins of the editor, set by page.js. */
+/* All colors are here. --size and --margin: font size and margins of the editor, set by page.js. So are the class "column"
+   and --column, when the width of the text is limited. */
 :root {
   color-scheme: light dark;
   --size: 13px;
@@ -20,6 +21,16 @@ body { margin: 0; font: var(--size)/1.55 -apple-system, sans-serif; color: var(-
 main { padding: 12px 0 24px; container-type: inline-size; }
 /* Wide margins shrink so that the text keeps 160px, as in the editor. */
 main > div { padding: 0 max(20px, min(var(--margin), (100cqi - 160px) / 2)); }
+
+/* --column has units of the font of the text: only for the section itself. Never narrower than 160px, as in the editor. */
+.column main > div { --edge: max(20px, min(var(--margin), (100cqi - 160px) / 2));
+  padding: 0 max(var(--edge), (100cqi - max(160px, var(--column))) / 2); }
+/* A block wider than the column stands in the middle, up to the margins. Not one inside a list or a quote. */
+.column main > div > :is(pre, table, .diagram, .lone) { box-sizing: border-box; width: max-content; min-width: 100%;
+  max-width: calc(100cqi - 2 * var(--edge)); position: relative; left: 50%; translate: -50%; }
+.column main > div > .lone { width: var(--wide); }
+/* The text next to a picture does not make its block wider. */
+.column .diagram > .bad, .column .diagram figcaption { box-sizing: border-box; width: 0; min-width: 100%; }
 
 h1, h2, h3, h4, h5, h6 { margin: 1.2em 0 0.6em; line-height: 1.25; font-weight: 600; }
 h1 { font-size: 2em; } h2 { font-size: 1.5em; } h3 { font-size: 1.25em; } h4 { font-size: 1em; }
@@ -76,6 +87,9 @@ pre code { background: none; padding: 0; font-size: 1em; }
 .diagram figcaption { color: var(--dim); font-size: 0.92em; }
 .diagram .bad { border: 1px dashed var(--line); border-radius: 4px; padding: 0.3em 0.7em; margin-bottom: 0.6em; }
 .diagram .bad p { margin: 0; }
+.diagram .bad ul { margin: 0.2em 0 0.4em; }
+.diagram .bad code { overflow-wrap: anywhere; white-space: pre-wrap; }
+.diagram .bad button { margin-bottom: 0.4em; }
 .diagram .bad .old { font-weight: 600; }
 .diagram .bad .engine { color: var(--dim); font-size: 0.92em; }
 

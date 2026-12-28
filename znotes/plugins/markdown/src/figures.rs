@@ -91,6 +91,8 @@ struct Wanted {
     source: Source,
     /// Asked for by the large window: its answers go there too.
     large: bool,
+    /// The large window draws itself anew, not asked by the user: it stays where it is, open or closed.
+    quiet: bool,
 }
 
 /// A PNG that is ready.
@@ -115,10 +117,16 @@ pub struct Figures {
 }
 
 impl App {
-    /// `<act> <dark: 0 or 1> <language>`, and the text from the next line on; or `none`.
+    /// `<act> <dark: 0 or 1> <language>`, and the text from the next line on; or `none`, or `unready`: the diagram has
+    /// no picture.
     pub fn figure_asked(&mut self, tab: u64, message: &str) -> Option<()> {
-        if message == "none" {
-            self.tell(tab, strings::NO_DIAGRAM.get(self.host).into_owned());
+        let missing = match message {
+            "none" => Some(&strings::NO_DIAGRAM),
+            "unready" => Some(&strings::NO_PICTURE),
+            _ => None,
+        };
+        if let Some(text) = missing {
+            self.tell(tab, text.get(self.host).into_owned());
             return Some(());
         }
         let (head, text) = message.split_once('\n')?;
@@ -127,8 +135,9 @@ impl App {
         let dark = head.next()? == "1";
         let language = diagram::language(head.next()?)?;
         // A copy of a diagram without colors of its own is light.
-        let source = Source { language, dark: dark && act == Act::Open, text: text.into() };
-        self.want(Wanted { tab, act, source, large: false });
+        let includes = if language == Language::PlantUml { self.access(tab, text) } else { None };
+        let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes };
+        self.want(Wanted { tab, act, source, large: false, quiet: false });
         Some(())
     }
 
@@ -141,7 +150,8 @@ impl App {
         };
         let cursor = t.doc.selection().ok().and_then(|s| s.ranges.last().map(|r| r.start));
         let at = cursor.and_then(|c| t.page_place(c)).unwrap_or_else(|| "null".into());
-        page.call(0, &format!("zn.command('{}', {at})", act.name()));
+        let keyboard = page.has_keyboard();
+        page.call(0, &format!("zn.command('{}', {at}, {keyboard})", act.name()));
     }
 
     /// `<section> <line in it>` of the fence of a diagram that was clicked: the cursor goes to the first line of its code.
@@ -166,8 +176,11 @@ impl App {
         let figures = &mut self.figures;
         figures.last = figures.last.wrapping_add(1);
         let id = figures.last;
-        // The newest wish of a window is the only one.
+        // The newest wish of a window is the only one, but what the user asked for is not lost to a redraw.
         if wanted.act == Act::Open {
+            if wanted.quiet && figures.wanted.values().any(|w| w.act == Act::Open && !w.quiet) {
+                return;
+            }
             figures.wanted.retain(|_, w| w.act != Act::Open);
         }
         let place =
@@ -187,7 +200,7 @@ impl App {
             Err(trouble) => return self.say(wanted.tab, wanted.large, diagram::reason(self.host, trouble)),
         };
         match wanted.act {
-            Act::Open => self.open_large(wanted.tab, wanted.source, drawing),
+            Act::Open => self.open_large(wanted.tab, wanted.source, drawing, !wanted.quiet),
             _ => self.picture(wanted, drawing),
         }
     }
@@ -288,7 +301,11 @@ impl App {
 
     // ---- The large window ------------------------------------------------------------------------------------
 
-    fn open_large(&mut self, tab: u64, source: Source, drawing: Arc<Drawing>) {
+    /// `front`: the user asks for the window.
+    fn open_large(&mut self, tab: u64, source: Source, drawing: Arc<Drawing>, front: bool) {
+        if !front && !self.figures.large.as_ref().is_some_and(LargeView::is_open) {
+            return;
+        }
         if self.figures.large.is_none() {
             let host = self.host;
             let emit = Rc::new(move |event| {
@@ -301,7 +318,7 @@ impl App {
         // The same text again: the theme has changed, the place and the zoom stay.
         let again = self.figures.shown.as_ref().is_some_and(|s| s.0 == tab && s.1.text == source.text);
         self.figures.shown = Some((tab, source));
-        view.show(drawing, &label, again);
+        view.show(drawing, &label, again, front);
         self.large_draws();
     }
 
@@ -320,12 +337,14 @@ impl App {
             Event::Theme => {
                 let dark = view.is_dark();
                 if let Some((tab, source)) = self.figures.shown.clone().filter(|s| s.1.dark != dark) {
-                    self.want(Wanted { tab, act: Act::Open, source: Source { dark, ..source }, large: true });
+                    let source = Source { dark, ..source };
+                    self.want(Wanted { tab, act: Act::Open, source, large: true, quiet: true });
                 }
             }
             Event::Act(act) => {
                 if let Some((tab, source)) = self.figures.shown.clone() {
-                    self.want(Wanted { tab, act, source: Source { dark: false, ..source }, large: true });
+                    let source = Source { dark: false, ..source };
+                    self.want(Wanted { tab, act, source, large: true, quiet: false });
                 }
             }
         }

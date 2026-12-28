@@ -55,7 +55,8 @@ final class SettingsResetTests: XCTestCase {
         var root = SettingsCatalog.json(s)
         // The rest by its kind: true ↔ false, another color, a word or a number.
         let others: [String: JSONValue] = [
-            "tabWidth": .number(2), "textMargin": .number(60), "defaultEncoding": .string(TextEncoding.allCases.first { $0 != .utf8 }!.rawValue),
+            "tabWidth": .number(2), "textMargin": .number(60),
+            "limitMarkdownWidth": .bool(true), "markdownWidthUnit": .string("percent"), "markdownWidthCharacters": .number(100), "markdownWidthPercent": .number(50), "defaultEncoding": .string(TextEncoding.allCases.first { $0 != .utf8 }!.rawValue),
             "defaultLineEnding": .string(LineEnding.crlf.rawValue), "terminal.shell": .string("/bin/sh"),
             "terminal.shellArgs": .array([.string("-x")]), "terminal.env": .object(["A": .string("1")]),
             "terminal.scrollbackLines": .number(7), "terminal.externalTerminal": .string("com.example.terminal"),

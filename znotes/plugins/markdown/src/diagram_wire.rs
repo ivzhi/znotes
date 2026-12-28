@@ -6,6 +6,7 @@
 #![allow(dead_code)] // each side writes what the other one reads
 
 use std::io::{self, Error, ErrorKind, Read, Write};
+use std::sync::Arc;
 
 /// The file of the program, next to the library of the plugin.
 pub const PROGRAM: &str = "znotes-diagram";
@@ -19,13 +20,21 @@ pub const LARGEST_SVG: usize = 4 << 20;
 /// A name of a font, a kind, a title, a warning, an error.
 pub const LARGEST_NOTE: usize = 4 << 10;
 pub const MOST_WARNINGS: usize = 16;
+/// A file that a diagram includes, all of them, and how many there may be.
+pub const LARGEST_FILE: usize = 1 << 20;
+pub const LARGEST_FILES: usize = 10 << 20;
+pub const MOST_FILES: usize = 100;
+/// How many times they may be named.
+pub const MOST_LINKS: usize = 1000;
 /// Of a diagram, in points.
 pub const LARGEST_SIDE: f64 = 100_000.0;
 
-const DRAW: &[u8; 4] = b"ZND2";
+const DRAW: &[u8; 4] = b"ZND3";
+const COLLECT: &[u8; 4] = b"ZNC1";
 const RASTER: &[u8; 4] = b"ZNP1";
 const DRAWN: &[u8; 4] = b"ZNS1";
-const FAILED: &[u8; 4] = b"ZNE1";
+const PATHS: &[u8; 4] = b"ZNI1";
+const FAILED: &[u8; 4] = b"ZNE2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -53,8 +62,24 @@ pub enum Request {
         /// A list of families as in CSS. Empty: the one of the engine.
         font: String,
         text: String,
+        /// What it includes. The program cannot read a file itself: it answers with `Fault::Asked`.
+        files: Vec<Arc<str>>,
+        links: Vec<Link>,
+    },
+    /// What does the text include, if there is nothing in any file? The answer is a list of paths.
+    Collect {
+        text: String,
     },
     Raster(Part),
+}
+
+/// Files have numbers from 1, and 0 is the text of the diagram.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub from: u32,
+    /// As the engine names it there.
+    pub path: String,
+    pub to: u32,
 }
 
 /// A part of a clean SVG (svg_clean.rs) as pixels.
@@ -124,6 +149,10 @@ pub enum Fault {
     Engine,
     /// It includes something that is not in znotes; the message is its address.
     Missing,
+    /// It includes a file that the request does not have; the message is its path.
+    Asked,
+    /// A file includes itself.
+    Circle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +161,14 @@ pub struct Failure {
     /// Of the text, from 1; 0: not known.
     pub line: u32,
     pub message: String,
+    /// `Asked`: where the path is written. `Circle`: which file it is.
+    pub file: u32,
+}
+
+impl Failure {
+    pub fn new(fault: Fault, line: u32, message: impl Into<String>) -> Failure {
+        Failure { fault, line, message: message.into(), file: 0 }
+    }
 }
 
 fn wrong(what: &str) -> Error {
@@ -169,6 +206,14 @@ fn text(from: &mut impl Read, largest: usize) -> io::Result<String> {
     String::from_utf8(out).map_err(|_| wrong("not a text"))
 }
 
+fn count(from: &mut impl Read, most: usize) -> io::Result<usize> {
+    let count = number(from)? as usize;
+    if count > most {
+        return Err(wrong("too many"));
+    }
+    Ok(count)
+}
+
 impl Request {
     /// `None`: there will be no more of them.
     pub fn read(from: &mut impl Read) -> io::Result<Option<Request>> {
@@ -183,8 +228,23 @@ impl Request {
                 if dark > 1 {
                     return Err(wrong("unknown theme"));
                 }
-                Request::Draw { dark: dark == 1, font: text(from, LARGEST_NOTE)?, text: text(from, LARGEST_TEXT)? }
+                let (font, its) = (text(from, LARGEST_NOTE)?, text(from, LARGEST_TEXT)?);
+                let count = count(from, MOST_FILES)?;
+                let (mut files, mut left) = (Vec::with_capacity(count), LARGEST_FILES);
+                for _ in 0..count {
+                    let file = text(from, LARGEST_FILE.min(left))?;
+                    left -= file.len();
+                    files.push(file.into());
+                }
+                let links = (0..self::count(from, MOST_LINKS)?).map(|_| {
+                    let link = Link { from: number(from)?, path: text(from, LARGEST_NOTE)?, to: number(from)? };
+                    let good = link.from as usize <= count && (1..=count).contains(&(link.to as usize));
+                    good.then_some(link).ok_or_else(|| wrong("a link to nowhere"))
+                });
+                let links = links.collect::<io::Result<_>>()?;
+                Request::Draw { dark: dark == 1, font, text: its, files, links }
             }
+            COLLECT => Request::Collect { text: text(from, LARGEST_TEXT)? },
             RASTER => {
                 let scale = decimal(from)?;
                 let area = [decimal(from)?, decimal(from)?, decimal(from)?, decimal(from)?];
@@ -219,15 +279,20 @@ pub fn read_drawing(from: &mut impl Read) -> io::Result<Result<Drawing, Failure>
         return Err(wrong("a wrong count"));
     }
     let (kind, title) = (text(from, LARGEST_NOTE)?, text(from, LARGEST_NOTE)?);
-    let count = number(from)? as usize;
-    if count > MOST_WARNINGS {
-        return Err(wrong("too many warnings"));
-    }
+    let count = count(from, MOST_WARNINGS)?;
     let mut warnings = Vec::with_capacity(count);
     for _ in 0..count {
         warnings.push(Warning { code: text(from, LARGEST_NOTE)?, text: text(from, LARGEST_NOTE)? });
     }
     Ok(Ok(Drawing { svg: text(from, LARGEST_SVG)?, size, backing, shown, kind, title, warnings }))
+}
+
+/// The answer to `Request::Collect`.
+pub fn read_paths(from: &mut impl Read) -> io::Result<Vec<String>> {
+    if &array(from)? != PATHS {
+        return Err(wrong("unknown answer"));
+    }
+    (0..count(from, MOST_FILES)?).map(|_| text(from, LARGEST_NOTE)).collect()
 }
 
 /// After its sign.
@@ -238,9 +303,11 @@ pub fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
         [2] => Fault::Limit,
         [3] => Fault::Engine,
         [4] => Fault::Missing,
+        [5] => Fault::Asked,
+        [6] => Fault::Circle,
         _ => return Err(wrong("unknown fault")),
     };
-    Ok(Failure { fault, line: number(from)?, message: text(from, LARGEST_NOTE)? })
+    Ok(Failure { fault, line: number(from)?, file: number(from)?, message: text(from, LARGEST_NOTE)? })
 }
 
 // ---- Writing -------------------------------------------------------------------------------------------------
@@ -267,10 +334,22 @@ impl Request {
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Request::Draw { dark, font, text } => {
+            Request::Draw { dark, font, text, files, links } => {
                 out.extend(DRAW);
                 out.push(u8::from(*dark));
                 put_note(&mut out, font);
+                put(&mut out, text);
+                out.extend((files.len() as u32).to_le_bytes());
+                files.iter().for_each(|f| put(&mut out, f));
+                out.extend((links.len() as u32).to_le_bytes());
+                for link in links {
+                    out.extend(link.from.to_le_bytes());
+                    put_note(&mut out, &link.path);
+                    out.extend(link.to.to_le_bytes());
+                }
+            }
+            Request::Collect { text } => {
+                out.extend(COLLECT);
                 put(&mut out, text);
             }
             Request::Raster(part) => {
@@ -282,6 +361,15 @@ impl Request {
         }
         out
     }
+}
+
+/// Of `Request::Collect`. A path that is too long is no path.
+pub fn paths(all: &[String]) -> Vec<u8> {
+    let all: Vec<&String> = all.iter().filter(|p| p.len() <= LARGEST_NOTE).take(MOST_FILES).collect();
+    let mut out = PATHS.to_vec();
+    out.extend((all.len() as u32).to_le_bytes());
+    all.iter().for_each(|p| put(&mut out, p));
+    out
 }
 
 impl Drawing {
@@ -318,8 +406,11 @@ impl Failure {
             Fault::Limit => 2,
             Fault::Engine => 3,
             Fault::Missing => 4,
+            Fault::Asked => 5,
+            Fault::Circle => 6,
         });
         out.extend(self.line.to_le_bytes());
+        out.extend(self.file.to_le_bytes());
         put_note(&mut out, &self.message);
         out
     }

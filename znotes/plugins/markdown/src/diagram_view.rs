@@ -248,6 +248,8 @@ pub struct LargeView {
     asked: Option<(u64, Tile)>,
     /// Of requests; the pixels of an older picture are not for this one.
     serial: u64,
+    /// How many times the window has come forward, for tests.
+    raised: u32,
 }
 
 impl LargeView {
@@ -352,11 +354,13 @@ impl LargeView {
             shown: None,
             asked: None,
             serial: 0,
+            raised: 0,
         })
     }
 
     /// `again`: the same diagram drawn anew, its place and zoom stay.
-    pub fn show(&mut self, drawing: Arc<Drawing>, label: &str, again: bool) {
+    /// `front`: the window comes forward and takes the keyboard.
+    pub fn show(&mut self, drawing: Arc<Drawing>, label: &str, again: bool, front: bool) {
         let title = NSString::from_str(label);
         self.window.setTitle(&title);
         self.canvas.setAccessibilityLabel(Some(&title));
@@ -373,7 +377,10 @@ impl LargeView {
         self.asked = None;
         self.canvas.ivars().tile.replace(None);
         self.fitted |= !again;
-        self.window.makeKeyAndOrderFront(None);
+        if front {
+            self.raised += 1;
+            self.window.makeKeyAndOrderFront(None);
+        }
         self.moved();
     }
 
@@ -536,7 +543,7 @@ impl LargeView {
         let (wide, high) = pixels.unwrap_or_default();
         let room = self.scroll.contentView().bounds();
         format!(
-            "\"open\":{},\"zoom\":{:.4},\"size\":[{},{}],\"area\":[{},{},{},{}],\"pixels\":[{wide},{high}],\"room\":[{},{}],\"scrolled\":[{},{}],\"back\":{},\"waiting\":{}",
+            "\"open\":{},\"zoom\":{:.4},\"size\":[{},{}],\"area\":[{},{},{},{}],\"pixels\":[{wide},{high}],\"room\":[{},{}],\"scrolled\":[{},{}],\"back\":{},\"waiting\":{},\"raised\":{}",
             self.is_open(),
             self.zoom,
             size.0,
@@ -551,6 +558,7 @@ impl LargeView {
             room.origin.y,
             self.canvas.ivars().back.get()[0],
             self.asked.is_some(),
+            self.raised,
         )
     }
 

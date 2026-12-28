@@ -4,7 +4,6 @@
 //! What to load next is decided in `wysiwyg`.
 
 use crate::bytes::Bytes;
-use crate::images::LARGEST;
 use crate::raster::{Raster, PROGRAM};
 use crate::spawn;
 use block2::DynBlock;
@@ -59,8 +58,27 @@ pub fn address(url: &str) -> Address {
 
 // ---- Downloads -----------------------------------------------------------------------------------------------
 
+/// What a download has come to.
+pub enum Loaded {
+    Data(Bytes),
+    /// All is well, and there is nothing in it.
+    Empty,
+    TooLarge,
+    /// The server names another address, and nothing has been asked for there.
+    Moved(String),
+    Nothing,
+}
+
 /// Called on a background thread with the task of a download; `false`: the plugin is gone.
-type Done = Arc<dyn Fn(u64, Option<Bytes>) -> bool + Send + Sync>;
+type Done = Arc<dyn Fn(u64, Loaded) -> bool + Send + Sync>;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Rules {
+    /// In bytes, after they are unpacked.
+    pub largest: usize,
+    /// Go where the server says?
+    pub follow: bool,
+}
 
 struct Answer {
     task: u64,
@@ -68,12 +86,15 @@ struct Answer {
     data: Option<Bytes>,
     redirects: usize,
     failed: bool,
+    large: bool,
+    moved: Option<String>,
 }
 
 struct Ivars {
     /// By the number macOS gave the download: from before its start until it has ended.
     answers: Mutex<HashMap<usize, Answer>>,
     done: Done,
+    rules: Rules,
 }
 
 impl Ivars {
@@ -117,9 +138,14 @@ define_class!(
             request: &NSURLRequest,
             go: &DynBlock<dyn Fn(*mut NSURLRequest)>,
         ) {
+            let follow = self.ivars().rules.follow;
             let good = self.ivars().change(task, |a| {
                 a.redirects += 1;
                 let url = request.URL().and_then(|u| u.absoluteString()).map(|u| u.to_string());
+                if !follow {
+                    a.moved = url;
+                    return false;
+                }
                 a.redirects <= REDIRECTS && url.is_some_and(|u| address(&u) == Address::Web)
             });
             go.call((if good { std::ptr::from_ref(request).cast_mut() } else { std::ptr::null_mut() },));
@@ -131,8 +157,14 @@ define_class!(
                 let answer = self.ivars().answers().remove(&task.taskIdentifier());
                 let Some(answer) = answer else { return };
                 let good = error.is_none() && !answer.failed;
-                let data = answer.data.filter(|d| good && !d.is_empty()).map(Bytes::finished);
-                (self.ivars().done)(answer.task, data);
+                let loaded = match (answer.moved, answer.data) {
+                    (Some(url), _) => Loaded::Moved(url),
+                    _ if answer.large => Loaded::TooLarge,
+                    _ if !good => Loaded::Nothing,
+                    (_, Some(data)) if !data.is_empty() => Loaded::Data(data.finished()),
+                    _ => Loaded::Empty,
+                };
+                (self.ivars().done)(answer.task, loaded);
             }));
         }
     }
@@ -146,9 +178,12 @@ define_class!(
             response: &NSURLResponse,
             go: &DynBlock<dyn Fn(NSURLSessionResponseDisposition)>,
         ) {
-            let good = self.ivars().change(task, |_| {
+            let largest = self.ivars().rules.largest as i64;
+            let good = self.ivars().change(task, |a| {
                 let status = response.downcast_ref::<NSHTTPURLResponse>().map(|r| r.statusCode());
-                status.is_some_and(|s| (200..300).contains(&s)) && response.expectedContentLength() <= LARGEST as i64
+                let good = status.is_some_and(|s| (200..300).contains(&s));
+                a.large = good && response.expectedContentLength() > largest;
+                good && !a.large
             });
             go.call((if good {
                 NSURLSessionResponseDisposition::Allow
@@ -159,14 +194,16 @@ define_class!(
 
         #[unsafe(method(URLSession:dataTask:didReceiveData:))]
         fn data(&self, _session: &NSURLSession, task: &NSURLSessionDataTask, data: &NSData) {
+            let largest = self.ivars().rules.largest;
             self.ivars().change(task, |a| {
-                if a.data.is_none() {
-                    a.data = Bytes::with_room(LARGEST as usize);
+                if a.data.is_none() && !a.large {
+                    a.data = Bytes::with_room(largest);
                 }
                 // SAFETY: nobody changes the data while it is copied.
                 let part = unsafe { data.as_bytes_unchecked() };
                 let good = !a.failed && a.data.as_mut().is_some_and(|d| d.push(part));
                 if !good {
+                    a.large |= !a.failed;
                     a.data = None;
                 }
                 good
@@ -180,12 +217,13 @@ enum Order {
     Cancel(u64),
 }
 
-/// Images from the web. Nothing is written to the disk, and there are no cookies and no passwords.
+/// Files from the web. Nothing is written to the disk, and there are no cookies and no passwords.
 ///
 /// Everything macOS does for a download is asked for on a thread of its own: it reads the disk when the first one starts,
 /// and the window must not wait for that.
 pub struct Downloads {
     done: Done,
+    rules: Rules,
     /// Makes the session.
     session: fn(&Delegate) -> Retained<NSURLSession>,
     /// To the thread, which starts with the first download and ends when this is dropped.
@@ -195,22 +233,22 @@ pub struct Downloads {
 }
 
 impl Downloads {
-    pub fn new(done: Done) -> Downloads {
-        Downloads { done, session, orders: None, running: HashMap::new() }
+    pub fn new(rules: Rules, done: Done) -> Downloads {
+        Downloads { done, rules, session, orders: None, running: HashMap::new() }
     }
 
     /// The answer always comes, also when this is no address at all.
     pub fn load(&mut self, key: u64, task: u64, url: &str) {
         self.running.insert(task, key);
         if self.orders.is_none() {
-            let ((to, orders), done, session) = (channel(), self.done.clone(), self.session);
-            let work = move || download(&orders, done, session);
+            let ((to, orders), rules, done, session) = (channel(), self.rules, self.done.clone(), self.session);
+            let work = move || download(&orders, rules, done, session);
             self.orders = std::thread::Builder::new().name("znotes-md-web".into()).spawn(work).ok().map(|_| to);
         }
         if !self.orders.as_ref().is_some_and(|o| o.send(Order::Load(task, url.trim().to_string())).is_ok()) {
             // No thread. The answer comes later in this case too, and the next download tries again.
             self.orders = None;
-            (self.done)(task, None);
+            (self.done)(task, Loaded::Nothing);
         }
     }
 
@@ -227,8 +265,8 @@ impl Downloads {
 }
 
 /// The thread of the downloads. Their answers come on threads of macOS.
-fn download(orders: &Receiver<Order>, done: Done, session: fn(&Delegate) -> Retained<NSURLSession>) {
-    let delegate = Delegate::alloc().set_ivars(Ivars { answers: Mutex::default(), done });
+fn download(orders: &Receiver<Order>, rules: Rules, done: Done, session: fn(&Delegate) -> Retained<NSURLSession>) {
+    let delegate = Delegate::alloc().set_ivars(Ivars { answers: Mutex::default(), done, rules });
     // SAFETY: the init of NSObject.
     let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
     let session = autoreleasepool(|_| session(&delegate));
@@ -236,11 +274,19 @@ fn download(orders: &Receiver<Order>, done: Done, session: fn(&Delegate) -> Reta
         autoreleasepool(|_| match order {
             Order::Load(task, url) => {
                 let Some(url) = NSURL::URLWithString(&NSString::from_str(&url)) else {
-                    (delegate.ivars().done)(task, None);
+                    (delegate.ivars().done)(task, Loaded::Nothing);
                     return;
                 };
                 let download = session.dataTaskWithURL(&url);
-                let answer = Answer { task, download: download.clone(), data: None, redirects: 0, failed: false };
+                let answer = Answer {
+                    task,
+                    download: download.clone(),
+                    data: None,
+                    redirects: 0,
+                    failed: false,
+                    large: false,
+                    moved: None,
+                };
                 delegate.ivars().answers().insert(download.taskIdentifier(), answer);
                 download.resume();
             }
@@ -520,6 +566,7 @@ fn shown(bitmap: &NSBitmapImageRep, size: (f64, f64)) -> Retained<NSImage> {
 mod tests {
     use super::*;
     use crate::files::tests::Folder;
+    use crate::images::LARGEST;
     use std::net::{TcpListener, TcpStream};
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
@@ -753,8 +800,11 @@ mod tests {
     fn downloads() -> (Downloads, Receiver<(u64, Option<usize>)>) {
         let (tx, rx) = channel();
         let tx = Mutex::new(tx);
-        let done: Done = Arc::new(move |task, data| tx.lock().unwrap().send((task, data.map(|d| d.len()))).is_ok());
-        (Downloads::new(done), rx)
+        let done: Done = Arc::new(move |task, loaded| {
+            let length = if let Loaded::Data(d) = loaded { Some(d.len()) } else { None };
+            tx.lock().unwrap().send((task, length)).is_ok()
+        });
+        (Downloads::new(Rules { largest: LARGEST as usize, follow: true }, done), rx)
     }
 
     /// 19: what comes from the web has limits.
@@ -794,6 +844,79 @@ mod tests {
         assert_eq!(rx.recv_timeout(LONG), Ok((70, None)), "no address");
         assert_eq!(d.finished(70), Some(7));
         assert!(d.running.is_empty());
+    }
+
+    /// Texts that diagrams include: nobody goes to another address by themselves, and the limit is for what is unpacked.
+    #[test]
+    fn a_download_that_stays_where_it_is() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let packed = Folder::new("packed");
+        let file = packed.file("zeros");
+        std::fs::write(&file, vec![b'x'; 3 << 20]).unwrap();
+        assert!(Command::new("/usr/bin/gzip").arg(&file).status().unwrap().success());
+        let packed = std::fs::read(file.with_extension("gz")).unwrap();
+        assert!(packed.len() < 10_000);
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut request = [0; 4096];
+                let n = s.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..n]).into_owned();
+                let path = request.split(' ').nth(1).unwrap_or("").to_string();
+                log.lock().unwrap().push(request);
+                let (status, more, body) = match path.as_str() {
+                    "/good" => ("200 OK", "Set-Cookie: a=b; Path=/\r\nCache-Control: max-age=1000\r\n", &b"abc"[..]),
+                    "/empty" => ("200 OK", "", &b""[..]),
+                    "/packed" => ("200 OK", "Content-Encoding: gzip\r\n", &packed[..]),
+                    "/http" => ("302 Found", "Location: http://a.b/x\r\n", &b""[..]),
+                    "/file" => ("301 Moved", "Location: file:///etc/hosts\r\n", &b""[..]),
+                    "/near" => ("307 Moved", "Location: /good\r\n", &b"text"[..]),
+                    "/login" => ("401 No", "WWW-Authenticate: Basic realm=\"x\"\r\n", &b"text"[..]),
+                    _ => ("404 No", "", &b"text"[..]),
+                };
+                let head =
+                    format!("HTTP/1.1 {status}\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = s.write_all(head.as_bytes()).and_then(|()| s.write_all(body));
+            }
+        });
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let done: Done = Arc::new(move |_, loaded| {
+            let text = match loaded {
+                Loaded::Data(d) => String::from_utf8_lossy(&d).into_owned(),
+                Loaded::Empty => "empty".into(),
+                Loaded::TooLarge => "large".into(),
+                Loaded::Moved(url) => format!("to {url}"),
+                Loaded::Nothing => "nothing".into(),
+            };
+            tx.lock().unwrap().send(text).is_ok()
+        });
+        let mut d = Downloads::new(Rules { largest: 1 << 20, follow: false }, done);
+        let home = format!("http://127.0.0.1:{port}");
+        let near = format!("to {home}/good");
+        for (path, want) in [
+            ("good", "abc"),
+            ("good", "abc"),
+            ("empty", "empty"),
+            ("packed", "large"),
+            ("http", "to http://a.b/x"),
+            ("near", &near),
+            ("login", "nothing"),
+            ("no", "nothing"),
+        ] {
+            d.load(1, 1, &format!("{home}/{path}"));
+            assert_eq!(rx.recv_timeout(LONG).unwrap(), want, "{path}");
+        }
+        d.load(1, 1, &format!("{home}/file"));
+        assert!(["to file:///etc/hosts", "nothing"].contains(&&*rx.recv_timeout(LONG).unwrap()));
+        let asked = asked.lock().unwrap();
+        let count = |path: &str| asked.iter().filter(|r| r.starts_with(&format!("GET {path} "))).count();
+        assert_eq!(count("/good"), 2, "it could have been kept: {asked:?}");
+        assert_eq!(asked.len() - count("/login"), 8, "{asked:?}");
+        let secret = |r: &String| ["cookie:", "authorization:"].iter().any(|h| r.to_ascii_lowercase().contains(h));
+        assert!(!asked.iter().any(secret), "{asked:?}");
     }
 
     #[test]

@@ -10,6 +10,7 @@ VERSION=1.2026.10
 SHA512=m67zsiUiJGAUfrk7xM2i3b9Y8HPefXder+v7STblGZgW96GUOnJTCBfJAX1d9ElDzV9d7zrEJO9S7/FHfkaGMg==
 # A commit of plantuml/plantuml-stdlib with C4-PlantUML 2.14.0. The files of the C4 release itself put a note about their
 # address on every diagram.
+# The same commit and other names of its libraries are in plugins/markdown/src/includes.rs.
 STDLIB=d815e97de48b953b04d9419da344b3e0a5abf2df
 OUT=plugins/markdown/assets
 tmp=$(mktemp -d)

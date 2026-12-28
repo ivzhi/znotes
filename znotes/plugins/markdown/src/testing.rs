@@ -3,6 +3,8 @@
 //! A command that answers gets the file for the answer in its id: `test-state:<file>`, `test-eval:<file>\n<JavaScript>`.
 
 use crate::app::App;
+use crate::bytes::Bytes;
+use crate::image_load::Loaded;
 use crate::modes::Mode;
 use crate::tab::{quote, Fail};
 use crate::view::PANIC_NEXT;
@@ -33,6 +35,23 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         for (key, task, image) in app.held.take().unwrap_or_default() {
             app.image_read(key, task, image);
         }
+        return Ok(());
+    }
+    if name == "test-web" {
+        let (address, answer) = arg.split_once('\n').ok_or(Error::INVALID_ARG)?;
+        let (kind, text) = answer.split_once('\n').unwrap_or((answer, ""));
+        let (kind, text) = (kind.to_string(), text.to_string());
+        let answer = move || match &*kind {
+            "text" => {
+                let mut data = Bytes::with_room(text.len()).filter(|_| !text.is_empty());
+                data.as_mut().map(|d| d.push(text.as_bytes()));
+                data.map_or(Loaded::Empty, Loaded::Data)
+            }
+            "moved" => Loaded::Moved(text.clone()),
+            "large" => Loaded::TooLarge,
+            _ => Loaded::Nothing,
+        };
+        app.web.insert(address.into(), Box::new(answer));
         return Ok(());
     }
     // The window of a large diagram, and where files of pictures go.
@@ -119,6 +138,11 @@ fn state(app: &App, key: u64) -> String {
     let _ = write!(out, "\"tabs\":{},\"pages\":{pages},\"reads\":{},", app.tabs.len(), app.reads);
     let _ = write!(out, "\"last\":\"{}\",\"opened\":[", mode(Some(app.last.mode)));
     for (i, url) in app.opened.iter().enumerate() {
+        out.push_str(if i > 0 { "," } else { "" });
+        quote(url, &mut out);
+    }
+    out.push_str("],\"requests\":[");
+    for (i, url) in app.requests.iter().enumerate() {
         out.push_str(if i > 0 { "," } else { "" });
         quote(url, &mut out);
     }

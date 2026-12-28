@@ -2,10 +2,10 @@
 
 use crate::diagram::{self, Diagrams};
 use crate::diagram_load::{Drawer, Source, Trouble};
-use crate::diagram_wire::{self, Drawing};
+use crate::diagram_wire::{self, Drawing, Language, LARGEST_FILE};
 use crate::figures::{self, Figures};
-use crate::image_load::{self, Decoder, Downloads};
-use crate::images::{Image, Reader};
+use crate::image_load::{self, Decoder, Downloads, Loaded, Rules};
+use crate::images::{Image, Reader, LARGEST};
 use crate::modes::{self, Mode, Opening};
 use crate::read;
 use crate::strings;
@@ -96,6 +96,7 @@ pub struct App {
     font: f64,
     /// Margins of the text, left and right.
     margin: f64,
+    column: Column,
     /// Tabs the user has already seen, with or without the plugin.
     pub seen: HashSet<u64>,
     pub tabs: HashMap<u64, Tab>,
@@ -104,6 +105,8 @@ pub struct App {
     /// Images of the formatted text.
     pub files: Reader,
     pub downloads: Downloads,
+    /// Files from the web that diagrams include.
+    pub texts: Downloads,
     pub decoder: Decoder,
     pub diagrams: Diagrams,
     /// What is done with diagrams that are drawn: the large window, copies and files.
@@ -123,6 +126,9 @@ pub struct App {
     pub evals: HashMap<u64, String>,
     /// Tests: images that have been read, kept from the pages as if the disk were slow.
     pub held: Option<Vec<(u64, u64, Option<Image>)>>,
+    /// Tests: the web, by address, and what has been asked for there.
+    pub web: HashMap<String, Box<dyn Fn() -> Loaded>>,
+    pub requests: Vec<String>,
 }
 
 impl App {
@@ -152,6 +158,7 @@ impl App {
             synced: host.setting_bool("sync_scroll").unwrap_or(true),
             font: font_size(host),
             margin: text_margin(host),
+            column: Column::new(host),
             seen: HashSet::new(),
             tabs: HashMap::new(),
             worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
@@ -159,7 +166,17 @@ impl App {
             files: Reader::new(Arc::new(move |key, task, image| {
                 later(host, move |a| a.image_came(key, task, image.map(|i| i.1)))
             })),
-            downloads: Downloads::new(Arc::new(move |task, data| later(host, move |a| a.downloaded(task, data)))),
+            downloads: Downloads::new(
+                Rules { largest: LARGEST as usize, follow: true },
+                Arc::new(move |task, loaded| {
+                    let data = if let Loaded::Data(d) = loaded { Some(d) } else { None };
+                    later(host, move |a| a.downloaded(task, data))
+                }),
+            ),
+            texts: Downloads::new(
+                Rules { largest: LARGEST_FILE, follow: false },
+                Arc::new(move |task, loaded| later(host, move |a| a.include_downloaded(task, loaded))),
+            ),
             decoder: Decoder::new(
                 image_load::program(),
                 Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p))),
@@ -178,6 +195,8 @@ impl App {
             reads: 0,
             evals: HashMap::new(),
             held: None,
+            web: HashMap::new(),
+            requests: Vec::new(),
         })
     }
 
@@ -194,6 +213,7 @@ impl App {
                 self.forget_images(doc.handle());
                 self.diagrams.forget_tab(doc.handle());
                 self.forget_figures(doc.handle());
+                self.forget_includes(doc.handle());
                 self.forget_form(doc.handle());
                 self.tabs.remove(&doc.handle());
                 self.next_images();
@@ -256,15 +276,17 @@ impl App {
                         }
                     }
                 }
-                if key.is_empty() || key == "host.editor_font_size" || key == "host.text_margin" {
+                let is_column = matches!(key, "host.text_column_unit" | "host.text_column");
+                if key.is_empty() || is_column || matches!(key, "host.editor_font_size" | "host.text_margin") {
                     self.font = font_size(self.host);
                     self.margin = text_margin(self.host);
+                    self.column = Column::new(self.host);
                     let js = self.size_call();
                     for v in self.tabs.values().filter(|t| t.loaded).filter_map(|t| t.view.as_ref()) {
                         v.call(NO_ANSWER, &js);
                     }
                 }
-                if key == "host.text_margin" {
+                if is_column || matches!(key, "host.editor_font_size" | "host.text_margin") {
                     for key in self.tabs.keys().copied().collect::<Vec<_>>() {
                         self.fit_images(key);
                     }
@@ -398,6 +420,12 @@ impl App {
         let caret = || doc.selection().ok().and_then(|s| s.ranges.last().map(Range16::end));
         let caret = if self.seen.contains(&key) { caret().filter(|c| in_sight(*c)) } else { None };
         panel.set_visible(mode == Mode::Split)?;
+        // Formatted text may stand in a column. An older znotes has none.
+        if let Err(e) = doc.set_text_column(mode == Mode::Wysiwyg) {
+            if e != Error::UNSUPPORTED {
+                self.host.log(LogLevel::Warn, &format!("the column of text: {e}"));
+            }
+        }
         if mode == Mode::Wysiwyg {
             tab.look = Some(Look::new());
             // A tab restored from the session may not have been read from the disk yet, and any question about its text
@@ -698,7 +726,7 @@ impl App {
     // ---- The page ------------------------------------------------------------------------------------------
 
     fn size_call(&self) -> String {
-        format!("zn.sizes({}, {})", self.font, self.margin)
+        format!("zn.sizes({}, {}, {})", self.font, self.margin, self.column.js())
     }
 
     fn emit(&self, key: u64, generation: u64) -> view::Emit {
@@ -711,6 +739,7 @@ impl App {
     pub fn refresh(&mut self, key: u64) {
         self.reload_images(key, false);
         self.diagrams.forget_troubles();
+        self.refresh_includes(key);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
         tab.fail = None;
         self.set_up_page(key, true);
@@ -782,7 +811,8 @@ impl App {
         let (holder, turn, dark) = (number()?, number()?, number()? == 1);
         let language = diagram::language(head.next()?)?;
         let place = diagram::Place { tab, generation, holder, turn, language };
-        let source = Source { language, dark, text: text.into() };
+        let includes = if language == Language::PlantUml { self.access(tab, text) } else { None };
+        let source = Source { language, dark, text: text.into(), includes };
         if let Some(answer) = self.diagrams.ask(place, source) {
             self.tell_diagram(place, &answer);
         }
@@ -799,11 +829,12 @@ impl App {
         }
     }
 
-    pub fn tell_diagram(&mut self, place: diagram::Place, answer: &diagram::Answer) {
+    fn tell_diagram(&mut self, place: diagram::Place, answer: &diagram::Answer) {
         // Not for a page: no page has this generation.
         if place.generation == figures::NO_PAGE {
             return self.figure_drawn(place.holder, answer);
         }
+        self.offer(place, answer);
         let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);
         if let Some(v) = tab.and_then(|t| t.view.as_ref()) {
             v.call(NO_ANSWER, &diagram::call(self.host, place, answer));
@@ -1218,6 +1249,9 @@ impl App {
                 Some(("source", m)) => {
                     self.go_to_diagram(key, m);
                 }
+                Some(("include", m)) => {
+                    self.allow(key, m);
+                }
                 _ if m == "load" => self.load_images(key),
                 _ if m == "escape" => {
                     if let Some(c) = self.container(key) {
@@ -1250,6 +1284,55 @@ fn text_margin(host: Host) -> f64 {
     host.setting_double("host.text_margin").ok().filter(|m| (0.0..=400.0).contains(m)).unwrap_or(0.0)
 }
 
+/// The width of formatted text in the settings of znotes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Column {
+    /// Not limited, or an older znotes.
+    None,
+    Characters(f64),
+    Percent(f64),
+}
+
+impl Column {
+    fn new(host: Host) -> Self {
+        let unit = host.setting_string("host.text_column_unit").unwrap_or_default();
+        Self::of(&unit, host.setting_double("host.text_column").unwrap_or(0.0))
+    }
+
+    fn of(unit: &str, width: f64) -> Self {
+        match unit {
+            "characters" if (1.0..=1000.0).contains(&width) => Column::Characters(width),
+            "percent" if (1.0..=100.0).contains(&width) => Column::Percent(width),
+            _ => Column::None,
+        }
+    }
+
+    /// The last arguments of `zn.sizes`.
+    fn js(self) -> String {
+        match self {
+            Column::None => "'none', 0".into(),
+            Column::Characters(n) => format!("'characters', {n}"),
+            Column::Percent(n) => format!("'percent', {n}"),
+        }
+    }
+}
+
 fn font_size(host: Host) -> f64 {
     host.setting_double("host.editor_font_size").ok().filter(|s| (1.0..1000.0).contains(s)).unwrap_or(13.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_column_of_the_settings() {
+        assert_eq!(Column::of("characters", 80.0).js(), "'characters', 80");
+        assert_eq!(Column::of("percent", 60.0).js(), "'percent', 60");
+        for (unit, width) in
+            [("none", 0.0), ("percent", 101.0), ("characters", 0.0), ("characters", f64::NAN), ("lines", 5.0)]
+        {
+            assert_eq!(Column::of(unit, width).js(), "'none', 0");
+        }
+    }
 }

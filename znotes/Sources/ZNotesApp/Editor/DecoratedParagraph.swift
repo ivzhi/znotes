@@ -20,6 +20,8 @@ struct ParagraphLook {
         var at: Int
     }
 
+    /// In a column of text: the paragraph takes more room than the column. nil: it is in the column.
+    var wide: TextColumn.Wide?
     /// Outer ones first.
     var blocks: [Block] = []
     /// How far the bars of the blocks move the text.
@@ -41,8 +43,11 @@ final class WidgetAttachment: NSTextAttachment {
     private let visibleWidth: () -> CGFloat
     /// The size of a table in this much room.
     private let tableSize: ((CGFloat) -> NSSize?)?
+    /// Left edge of the text in its container.
+    private let start: CGFloat
 
-    init(_ decoration: Decoration, font: NSFont, visibleWidth: @escaping () -> CGFloat, tableSize: ((CGFloat) -> NSSize?)? = nil) {
+    init(_ decoration: Decoration, font: NSFont, start: CGFloat, visibleWidth: @escaping () -> CGFloat, tableSize: ((CGFloat) -> NSSize?)? = nil) {
+        self.start = start
         self.decoration = decoration
         self.font = font
         self.visibleWidth = visibleWidth
@@ -60,7 +65,7 @@ final class WidgetAttachment: NSTextAttachment {
         let width: CGFloat = switch decoration.widgetKind {
         case .checkbox: ceil(font.pointSize * 1.4)
         case .rule: 1 // drawn up to the edge of the text, see `drawBlocks`
-        default: decoration.widgetWidth > 0 ? min(CGFloat(decoration.widgetWidth), room) : max(1, room - position.x)
+        default: decoration.widgetWidth > 0 ? min(CGFloat(decoration.widgetWidth), room) : max(1, room - max(0, position.x - start))
         }
         return CGRect(x: 0, y: font.descender, width: width, height: height)
     }
@@ -76,6 +81,12 @@ struct DecorationStyler {
     let mono: NSFont
     let visibleWidth: () -> CGFloat
     var tableSize: (DecorationStore.WidgetID, CGFloat) -> NSSize? = { _, _ in nil }
+    /// The text stands in a column, and blocks may be wider. As it is now.
+    var column: () -> TextColumn? = { nil }
+    /// The width the longest line of this block needs.
+    var blockWidth: (NSRange) -> CGFloat = { _ in 0 }
+    /// Room at the end of every row for the label of a line break.
+    var labelWidth: CGFloat = 0
 
     private static let hiddenFont = NSFont.systemFont(ofSize: 0.01)
 
@@ -96,11 +107,25 @@ struct DecorationStyler {
             default: break
             }
         }
-        if look.indent > 0 {
+        let column = column()
+        look.wide = column.flatMap { wide(placed, in: $0, content: content) }
+        var start: CGFloat = 0
+        if look.indent > 0 || look.wide != nil {
             let old = s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle ?? .default
             let shifted = old.mutableCopy() as! NSMutableParagraphStyle
-            shifted.firstLineHeadIndent += look.indent
-            shifted.headIndent += look.indent
+            shifted.firstLineHeadIndent += look.indent + (look.wide?.shift ?? 0)
+            shifted.headIndent += look.indent + (look.wide?.shift ?? 0)
+            if let column, let wide = look.wide {
+                let left = shifted.headIndent
+                shifted.tailIndent = left + wide.width - labelWidth - column.containerWidth
+                // The stops of a paragraph are counted from the edge of the container.
+                if shifted.defaultTabInterval > 0, (s.string as NSString).range(of: "\t").length > 0 {
+                    shifted.tabStops = (1...max(1, Int(wide.width / shifted.defaultTabInterval) + 1)).map {
+                        NSTextTab(textAlignment: .natural, location: left + CGFloat($0) * shifted.defaultTabInterval)
+                    }
+                }
+            }
+            if column != nil { start = shifted.headIndent }
             s.addAttribute(.paragraphStyle, value: shifted, range: NSRange(location: 0, length: s.length))
         }
         // Last: nothing is left of the style of what is hidden.
@@ -122,8 +147,14 @@ struct DecorationStyler {
                 let pair = first.length > 1 && UTF16.isLeadSurrogate((s.string as NSString).character(at: r.location))
                 let one = NSRange(location: r.location, length: 1)
                 s.replaceCharacters(in: NSRange(location: r.location, length: pair ? 2 : 1), with: pair ? "\u{FFFC}\u{200B}" : "\u{FFFC}")
-                let id = DecorationStore.WidgetID(layer: p.layer, id: d.id), size = tableSize
-                s.addAttribute(.attachment, value: WidgetAttachment(d, font: font, visibleWidth: visibleWidth,
+                let id = DecorationStore.WidgetID(layer: p.layer, id: d.id), size = tableSize, indent = look.indent
+                // Without a width of its own it goes to the end of the row.
+                let isWide = d.isWide && (d.isTable || d.widgetWidth > 0)
+                let room = column == nil ? visibleWidth : { [column = self.column, visibleWidth] in
+                    column().map { isWide ? $0.room : $0.width - indent } ?? visibleWidth()
+                }
+                if start == 0, let column { start = column.reserve }
+                s.addAttribute(.attachment, value: WidgetAttachment(d, font: font, start: start, visibleWidth: room,
                                                                     tableSize: d.isTable ? { size(id, $0) } : nil), range: one)
                 look.widgets.append(.init(id: id, kind: d.widgetKind,
                                           isChecked: d.isChecked, at: r.location))
@@ -131,6 +162,19 @@ struct DecorationStyler {
             }
         }
         return look
+    }
+
+    /// The place of a paragraph with a block that is wider than the column. The source of a widget is in the column.
+    private func wide(_ placed: [DecorationStore.Placed], in column: TextColumn, content: NSRange) -> TextColumn.Wide? {
+        for p in placed where p.decoration.isWide && !p.isRevealed {
+            let d = p.decoration
+            if d.kind == .block { return column.place(ofBlock: blockWidth(d.range)) }
+            // Together with other text it is a part of the row.
+            guard d.kind == .widget, NSIntersectionRange(d.range, content) == content else { continue }
+            let wanted = d.isTable ? tableSize(.init(layer: p.layer, id: d.id), column.room)?.width : d.widgetWidth > 0 ? CGFloat(d.widgetWidth) : nil
+            return wanted.flatMap(column.place)
+        }
+        return nil
     }
 
     /// `s` is the text of one cell of a table, and the ranges of `marks` are in it. With `showsSource` nothing is hidden;

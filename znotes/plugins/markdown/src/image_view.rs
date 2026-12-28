@@ -225,7 +225,11 @@ impl ImageView {
         let scale = text.window().map_or(2.0, |w| w.backingScaleFactor());
         let (width, height) =
             (size.width - insets.left - insets.right - around, size.height - insets.top - insets.bottom);
-        (width >= 1.0 && height >= 1.0).then_some(Area { width, height, scale })
+        // Text in a column (`Doc::set_text_column`) has it between equal indents of its paragraphs.
+        let indent = text.defaultParagraphStyle().map_or(0.0, |s| s.headIndent());
+        let container = unsafe { text.textContainer() }.map_or(0.0, |c| c.size().width);
+        let column = if indent > 0.0 { (container - 2.0 * indent).clamp(1.0, width.max(1.0)) } else { width };
+        (width >= 1.0 && height >= 1.0).then_some(Area { width, column, height, scale })
     }
 }
 
@@ -252,12 +256,20 @@ fn fill(root: &Root, view: &NSView) {
 /// The place for images.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
+    /// Of the text with its widest blocks.
     pub width: f64,
+    /// Of ordinary text: the same, or that of its column.
+    pub column: f64,
     pub height: f64,
     pub scale: f64,
 }
 
 impl Area {
+    /// For an image that has to stay in the column.
+    pub fn of_column(&self) -> Self {
+        Area { width: self.column, ..*self }
+    }
+
     /// Not wider than the text, not higher than its visible part, not larger than the image itself.
     pub fn fit(&self, (width, height): (f64, f64)) -> (f32, f32) {
         let scale = (self.width / width).min(self.height / height).min(1.0);
@@ -282,7 +294,7 @@ mod tests {
 
     #[test]
     fn images_fit_the_text() {
-        let area = Area { width: 400.0, height: 300.0, scale: 2.0 };
+        let area = Area { width: 400.0, column: 200.0, height: 300.0, scale: 2.0 };
         for (size, want) in [
             ((40.0, 30.0), (40.0, 30.0)),
             ((800.0, 100.0), (400.0, 50.0)),
@@ -292,6 +304,7 @@ mod tests {
             assert_eq!(area.fit(size), want, "{size:?}");
         }
         assert_eq!(area.pixels(), (800, 600));
+        assert_eq!(area.of_column().fit((800.0, 100.0)), (200.0, 25.0));
         for (size, pixels, want) in [
             ((400.0, 3000.0), (80, 600), false),
             ((400.0, 3000.0), (79, 600), true),
