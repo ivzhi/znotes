@@ -146,8 +146,9 @@ impl Look {
         }
     }
 
+    /// Tests: a button of the first diagram with an error.
     pub fn press_diagram(&self, number: usize) {
-        if let Some(d) = self.diagrams.values().find(|d| d.bad.is_some()) {
+        if let Some(d) = self.drawn().filter_map(|d| self.diagrams.get(&d.0)).find(|d| d.bad.is_some()) {
             d.view.press(number);
         }
     }

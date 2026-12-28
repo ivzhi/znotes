@@ -99,7 +99,7 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
     // AC-D15: a file that starts and ends with a diagram.
     func testArrowsAtTheEdgesOfAFile() throws {
         let one = "```mermaid\n\(small)\n```", text = "\(one)\nmiddle\n\(one)", last = (text as NSString).length
-        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, select(at("middle", text) + 2), drawn, pause(500), md("0"), ui("0"),
+        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, select(at("middle", text) + 2), drawn(2), pause(500), md("0"), ui("0"),
                     key("moveDown"), pause(100), ui("down"), key("moveToEndOfDocument"), pause(100), ui("end"), view("end"),
                     key("moveUp"), key("moveUp"), key("moveUp"), key("moveUp"), pause(100), ui("left"), md("left"),
                     key("moveUp"), pause(100), ui("first"), key("moveToBeginningOfDocument"), pause(100), ui("start"),
