@@ -1131,6 +1131,10 @@ enum TestHooks {
                 }.joined()
             }
             if let tv = doc.editor?.textView {
+                // Texts that plugins show in place of the source.
+                json["widgetTexts"] = tv.visibleRows().flatMap { row in
+                    (row.look?.widgets ?? []).filter { NSLocationInRange(row.paragraph.location + $0.at, row.range) }.compactMap { $0.text?.string }
+                }
                 // Grids on the screen, cell by cell, and the cell with the cursor.
                 json["tables"] = tv.subviews.compactMap { $0 as? TableGridView }.filter { !$0.isHidden }.sorted { $0.start < $1.start }
                     .map { grid in grid.grid.cells.indices.map(grid.shownText) }

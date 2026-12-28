@@ -39,6 +39,10 @@ extension PluginRuntime {
                 guard let table = readTable(d.widget_data, in: decoration.range, known: &known) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
                 decoration.table = table
             }
+            if decoration.widgetKind == .text, decoration.kind == .widget {
+                guard let text = readWidgetText(d.widget_data) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                decoration.text = text
+            }
             decorations.append(decoration)
         }
         do {
@@ -83,6 +87,14 @@ extension PluginRuntime {
             out.append(.init(place: place, range: text, missing: missing))
         }
         return TableGrid(alignments: aligns.map { TableGrid.Alignment(rawValue: $0) ?? .none }, cells: out)
+    }
+
+    /// `widget_data` of a TEXT. nil: broken, empty, too long or not one line.
+    private func readWidgetText(_ data: UnsafeRawPointer?) -> String? {
+        guard let raw = readSized(data, minSize: Self.minWidgetTextSize, as: ZnWidgetText.self), (1...Int(ZN_WIDGET_TEXT_MAX)).contains(raw.text.len),
+              let text = string(raw.text) else { return nil }
+        let breaks = text.unicodeScalars.contains { [.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
+        return breaks ? nil : text
     }
 
     func clearDecorations(_ inst: PluginInstance, _ doc: PluginDocument, layer: UInt32) -> ZnStatus {
@@ -164,7 +176,7 @@ public extension Decoration {
 
     /// `ZN_COLOR_*`, without "none".
     enum Color: UInt32, Sendable {
-        case text = 1, secondary, accent, link, codeBackground, quoteBar, highlight, warning, error
+        case text = 1, secondary, accent, link, codeBackground, quoteBar, highlight, warning, error, success, important
     }
 }
 

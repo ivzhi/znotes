@@ -460,6 +460,41 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try Data(contentsOf: a), Data(text.utf8))
     }
 
+    // IVZH-285: the names of alerts are in the language of znotes on the page and in the text.
+    func testAlertsInEveryLanguage() throws {
+        let folder = root.appendingPathComponent("plugins")
+        try FileManager.default.copyItem(at: dist(), to: folder)
+        for name in ["lang-es", "lang-pt-br", "lang-pt-pt"] {
+            try FileManager.default.copyItem(at: packageRoot.appendingPathComponent("plugins/\(name)"), to: folder.appendingPathComponent(name))
+        }
+        let a = try file("a.md", "one\n\n" + ["NOTE", "tip", "Important", "WARNING", "CAUTION"].map { "> [!\($0)]\n> text\n\n" }.joined() + "> [!NOTE] Own\n> text\n")
+        let names = ["ru": ["Примечание", "Совет", "Важно", "Предупреждение", "Осторожно"], "en": ["Note", "Tip", "Important", "Warning", "Caution"],
+                     "es": ["Nota", "Consejo", "Importante", "Advertencia", "Precaución"], "pt-BR": ["Nota", "Dica", "Importante", "Aviso", "Cuidado"],
+                     "pt-PT": ["Nota", "Sugestão", "Importante", "Aviso", "Cuidado"]]
+        let titles = "[...document.querySelectorAll('.alert-title')].map(t => t.textContent).join()"
+        for (language, want) in names {
+            try launch([open(a), command("mode-split"), until("document.querySelectorAll('.alert-title').length", "6"), eval(titles, "titles"),
+                        command("mode-wysiwyg"), formatted, ui("text")],
+                       env: ["ZNOTES_LANG": language, "ZNOTES_BUILTIN_PLUGINS_DIR": folder.path])
+            XCTAssertEqual(try value("titles"), "\"\((want + ["Own"]).joined(separator: ","))\"", language)
+            XCTAssertEqual(try json("text.ui")["widgetTexts"] as? [String], want, language)
+            for name in ["titles.js", "text.ui"] { try FileManager.default.removeItem(atPath: path(name)) }
+        }
+    }
+
+    // IVZH-285: opening, every mode, the cursor in every place and saving leave each byte of a CRLF file as it was.
+    func testAlertsLeaveTheFileAsItIs() throws {
+        let text = "a\r\n\r\n> [!NOTE]\r\n> b\r\n\r\n>[!tip]  Own \r\n>\r\n>  - [ ] c\r\n\r\n- > [!CAUTION]\r\n  > > d"
+        let a = try file("a.md", text)
+        var steps: [[String: Any]] = [open(a), command("mode-split"), command("mode-wysiwyg"), formatted]
+        for i in 0...text.utf16.count { steps.append(select(i)) }
+        steps += [ui("walked"), ["op": "save"], command("mode-source"), ["op": "save"], pause(200)]
+        try launch(steps)
+        XCTAssertEqual(try self.text("walked"), text)
+        XCTAssertEqual(try json("walked.ui")["dirty"] as? Bool, false)
+        XCTAssertEqual(try Data(contentsOf: a), Data(text.utf8))
+    }
+
     // MARK: Images
 
     // 16, AC-S4, FR-S13: paths from the folder of the file; a frame with the text and the path instead of what cannot be shown.

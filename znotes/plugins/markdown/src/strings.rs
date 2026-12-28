@@ -53,6 +53,16 @@ texts! {
     NO_HEADING: "Раздел не найден: {}", "Section not found: {}";
     // note: a link after the text of a footnote: goes to the place in the document that refers to it
     BACK_TO_TEXT: "Назад к тексту", "Back to the text";
+    // note: a heading over a quote that starts with [!NOTE], as on GitHub: useful information
+    ALERT_NOTE: "Примечание", "Note";
+    // note: a heading over a quote that starts with [!TIP], as on GitHub: a piece of advice
+    ALERT_TIP: "Совет", "Tip";
+    // note: a heading over a quote that starts with [!IMPORTANT], as on GitHub
+    ALERT_IMPORTANT: "Важно", "Important";
+    // note: a heading over a quote that starts with [!WARNING], as on GitHub: something may go wrong
+    ALERT_WARNING: "Предупреждение", "Warning";
+    // note: a heading over a quote that starts with [!CAUTION], as on GitHub: an action may do harm
+    ALERT_CAUTION: "Осторожно", "Caution";
     CHECK: "Отметить пункт", "Toggle Done";
     // note: a short message: the command did nothing
     TOO_HARD: "Слишком сложная разметка: команда не выполнена", "The markup is too complex: nothing was changed";

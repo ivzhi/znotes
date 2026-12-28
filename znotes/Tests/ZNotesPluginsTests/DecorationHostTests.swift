@@ -164,6 +164,41 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertEqual(self.send([x]), ZnStatus(ZN_ERR_INVALID_ARG), "no data")
     }
 
+    func testTextReachesTheEditor() throws {
+        func send(_ bytes: [UInt8], size: Int = MemoryLayout<ZnWidgetText>.size) -> ZnStatus {
+            bytes.withUnsafeBytes { b in
+                var text = ZnWidgetText()
+                text.struct_size = UInt32(size)
+                text.text = ZnStr(ptr: b.baseAddress?.assumingMemoryBound(to: CChar.self), len: b.count)
+                return withUnsafePointer(to: text) { p in
+                    var x = raw(ZN_DECO_WIDGET, 2, 3, id: 1)
+                    x.widget_kind = ZN_WIDGET_TEXT.rawValue
+                    x.widget_data = UnsafeRawPointer(p)
+                    x.style_flags = UInt32(ZN_STYLE_BOLD)
+                    x.fg_token = ZN_COLOR_IMPORTANT.rawValue
+                    return self.send([x])
+                }
+            }
+        }
+        let longest = String(repeating: "я", count: Int(ZN_WIDGET_TEXT_MAX) / 2)
+        for good in ["Важно", longest] {
+            XCTAssertEqual(send(Array(good.utf8)), ZnStatus(ZN_OK))
+            let d = try XCTUnwrap(layer()?.first)
+            XCTAssertEqual(d.text, good)
+            XCTAssertEqual(d.styles, .bold)
+            XCTAssertEqual(d.foreground, Decoration.Color.important.rawValue)
+        }
+        for broken in ["", longest + "a", "a\nb", "a\tb", "a\u{2028}b", "a\0"] {
+            XCTAssertEqual(send(Array(broken.utf8)), ZnStatus(ZN_ERR_INVALID_ARG), broken)
+        }
+        XCTAssertEqual(send([0x61, 0xFF]), ZnStatus(ZN_ERR_INVALID_ARG), "not UTF-8")
+        XCTAssertEqual(send([0x61], size: 8), ZnStatus(ZN_ERR_INVALID_ARG), "a part of the structure")
+        var x = raw(ZN_DECO_WIDGET, 2, 3)
+        x.widget_kind = ZN_WIDGET_TEXT.rawValue
+        XCTAssertEqual(self.send([x]), ZnStatus(ZN_ERR_INVALID_ARG), "no data")
+        XCTAssertEqual(layer()?.first?.text, longest, "a refused layer changes nothing")
+    }
+
     /// Many wide tables with a short row; the texts of their missing cells are ends of one text.
     func testMissingCellsShareTheirText() throws {
         let columns = 1000, tables = 72

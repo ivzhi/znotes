@@ -2960,6 +2960,10 @@
         "ru": "Отменён",
         "text": "Cancelado"
       },
+      "Caution": {
+        "ru": "Осторожно",
+        "text": "Cuidado"
+      },
       "Check the stock": {
         "ru": "Проверить наличие",
         "text": "Verificar o estoque"
@@ -3124,6 +3128,10 @@
         "ru": "Картинка…",
         "text": "Imagem…"
       },
+      "Important": {
+        "ru": "Важно",
+        "text": "Importante"
+      },
       "In stock?": {
         "ru": "Товар есть?",
         "text": "Tem em estoque?"
@@ -3207,6 +3215,10 @@
       "Not loaded: {}": {
         "ru": "Не загружено: {}",
         "text": "Não carregado: {}"
+      },
+      "Note": {
+        "ru": "Примечание",
+        "text": "Nota"
       },
       "Numbered List": {
         "ru": "Нумерованный список",
@@ -3528,6 +3540,10 @@
         "ru": "Лента времени",
         "text": "Linha do tempo"
       },
+      "Tip": {
+        "ru": "Совет",
+        "text": "Dica"
+      },
       "Toggle Done": {
         "ru": "Отметить пункт",
         "text": "Marcar ou Desmarcar"
@@ -3543,6 +3559,10 @@
       "WYSIWYG": {
         "ru": "WYSIWYG",
         "text": "WYSIWYG"
+      },
+      "Warning": {
+        "ru": "Предупреждение",
+        "text": "Aviso"
       },
       "Website": {
         "ru": "Сайт",

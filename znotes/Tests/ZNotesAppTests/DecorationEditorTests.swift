@@ -247,6 +247,96 @@ final class DecorationEditorTests: DecorationTestCase {
         }
     }
 
+    // MARK: A text in place of the source
+
+    private func label(_ text: String, _ r: NSRange, reveal: Decoration.Reveal = .onItsLines) -> Decoration {
+        var d = widget(.text, r, reveal: reveal)
+        d.text = text
+        d.styleFlags = Decoration.Styles.bold.rawValue
+        d.foreground = Decoration.Color.important.rawValue
+        return d
+    }
+
+    /// As wide as its text in the font of the line, and the line is as high as without it.
+    func testTextWidgetHasTheWidthOfItsText() throws {
+        make("> [!X] end\nb\nc", caret: 14)
+        let row = y(ofLine: 1) - y(ofLine: 0), plain = try XCTUnwrap(attribute(.font, at: 0, as: NSFont.self))
+        let mark = range("[!X]"), left = try XCTUnwrap(tv.caretRect(at: mark.location)).minX
+        for (text, flags) in [("Важно", Decoration.Styles.bold), ("Очень длинная подпись", [])] {
+            var d = label(text, mark)
+            d.styleFlags = flags.rawValue
+            set([d])
+            XCTAssertEqual(shownText, "> ▢ end\nb\nc")
+            let shown = try XCTUnwrap(paragraph(at: 0)?.look?.widgets.first?.text)
+            XCTAssertEqual(shown.string, text)
+            XCTAssertEqual(shown.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, .systemPurple)
+            let font = try XCTUnwrap(shown.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+            XCTAssertEqual(font.pointSize, plain.pointSize)
+            XCTAssertEqual(font.fontDescriptor.symbolicTraits.contains(.bold), flags == .bold)
+            let width = (text as NSString).size(withAttributes: [.font: font]).width
+            XCTAssertEqual(try XCTUnwrap(tv.caretRect(at: NSMaxRange(mark))).minX - left, width, accuracy: 1.5)
+            XCTAssertEqual(y(ofLine: 1) - y(ofLine: 0), row, accuracy: 0.5)
+        }
+    }
+
+    /// It is drawn where its source was, in its color, on the baseline of the line and not cut.
+    func testTextWidgetIsDrawn() throws {
+        make("HHHH HHHH\nb", caret: 11)
+        let line = try XCTUnwrap(tv.caretRect(at: 0)), before = Picture(tv)
+        /// Top and bottom of what is drawn in this part of the line, and whether some of it is purple.
+        func ink(_ p: Picture, _ from: CGFloat, _ to: CGFloat) -> (top: CGFloat, bottom: CGFloat, purple: Bool)? {
+            var rows: [CGFloat] = [], purple = false
+            for y in stride(from: line.minY, to: line.maxY, by: 0.5) {
+                for x in stride(from: from, to: to, by: 0.5) {
+                    let c = p.color(x, y)
+                    guard c.brightnessComponent < 0.7 || c.saturationComponent > 0.4 else { continue }
+                    rows.append(y)
+                    if c.redComponent - c.greenComponent > 0.3, c.blueComponent - c.greenComponent > 0.3 { purple = true }
+                }
+            }
+            return rows.isEmpty ? nil : (rows.min()!, rows.max()!, purple)
+        }
+        let middle = try XCTUnwrap(tv.caretRect(at: 4)).minX
+        let old = try XCTUnwrap(ink(before, line.minX + 1, middle))
+        XCTAssertFalse(old.purple)
+        set([label("HHHH", NSRange(location: 0, length: 4))])
+        let new = try XCTUnwrap(ink(Picture(tv), line.minX + 1, middle))
+        XCTAssertTrue(new.purple)
+        XCTAssertEqual(new.top, old.top, accuracy: 1)
+        XCTAssertEqual(new.bottom, old.bottom, accuracy: 1)
+    }
+
+    /// The caret on the line shows the source; a click puts it there. Copying and searching know nothing of the text.
+    func testTextWidgetIsOnlyShown() throws {
+        make("> [!NOTE]\n> a\nb", caret: 15)
+        let mark = range("[!NOTE]")
+        set([label("Примечание", mark)])
+        XCTAssertEqual(shownText, "> ▢\n> a\nb")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        tv.setSelectedRange(NSRange(location: 0, length: tv.text.length))
+        XCTAssertTrue(tv.writeSelection(to: board, types: tv.writablePasteboardTypes))
+        XCTAssertEqual(board.string(forType: .string), "> [!NOTE]\n> a\nb")
+        select(15)
+        let search = try TextSearch(pattern: "[!NOTE]", replacement: "", options: SearchOptions(caseSensitive: true, wholeWord: false, regex: false))
+        XCTAssertEqual(search.matches(in: tv.text), [mark])
+        // In the middle of the text.
+        let from = try XCTUnwrap(tv.caretRect(at: mark.location)), to = try XCTUnwrap(tv.caretRect(at: NSMaxRange(mark)))
+        XCTAssertGreaterThan(to.minX - from.minX, 40)
+        drag([NSPoint(x: (from.minX + to.minX) / 2, y: from.midY)])
+        XCTAssertTrue([mark.location, NSMaxRange(mark)].contains(tv.selectedRange().location), "\(tv.selectedRange())")
+        XCTAssertEqual(shownText, tv.string, "the source is on the line of the caret")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// A text wider than the window takes one row and does not push the rest of the line away for good.
+    func testTextWidgetInANarrowWindow() throws {
+        make("[!X] end\nb", caret: 9, size: NSSize(width: 200, height: 300))
+        set([label(String(repeating: "word ", count: 40), range("[!X]"))])
+        XCTAssertLessThanOrEqual(try XCTUnwrap(tv.caretRect(at: 4)).minX, tv.bounds.maxX)
+        XCTAssertLessThan(y(ofLine: 1) - y(ofLine: 0), 60)
+    }
+
     // MARK: 6. Edits before the plugin answers
 
     func testEditInsideADecoration() {

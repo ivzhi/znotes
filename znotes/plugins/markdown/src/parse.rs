@@ -76,6 +76,7 @@ fn parse_marks<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
     o.extension.subscript = text.contains(SUBSCRIPT);
     o.extension.description_lists = has_definition(text);
     o.extension.footnotes = has_note(text);
+    o.extension.alerts = text.contains("[!");
     o.parse.leave_footnote_definitions = true;
     let root = parse_document(arena, text, &o);
     let e = &o.extension;
@@ -224,6 +225,7 @@ fn each_string(root: Node, mut change: impl FnMut(&mut Cow<'static, str>)) {
                 l.reference.iter_mut().for_each(with);
             }
             NodeValue::FootnoteReference(f) => with(&mut f.name),
+            NodeValue::Alert(a) => a.title.iter_mut().for_each(with),
             _ => {}
         }
     }
@@ -1138,6 +1140,23 @@ mod tests {
         for name in ["no", "same-2", "", "мир"] {
             assert_eq!(at(name), None, "{name}");
         }
+    }
+
+    /// Marks that are hidden from the parser come back in a title too.
+    #[test]
+    fn titles_of_alerts() {
+        let titles = |text: &str| {
+            let arena = Arena::new();
+            let title = |n: Node| match &n.data.borrow().value {
+                NodeValue::Alert(a) => Some(a.title.clone()),
+                _ => None,
+            };
+            parse(&arena, text).descendants().filter_map(title).collect::<Vec<_>>()
+        };
+        assert_eq!(titles("> [!note]\n> a\n\n> [!TIP]  b \n"), [None, Some("b".to_string())]);
+        let title = "2^10 a==b and ~/c ==d==";
+        assert_eq!(titles(&format!("> [!NOTE] {title}\n> 2^10 a==b and c==d ~/e ~/f\n")), [Some(title.to_string())]);
+        assert_eq!(titles("> [!NOPE]\n\n[!NOTE]\n\n    > [!NOTE]\n"), []);
     }
 
     /// FR-S7: only a check box, and only in the state that was on the page.

@@ -1,5 +1,6 @@
 //! The plugin: tabs, their modes, events of the host.
 
+use crate::alert::Alert;
 use crate::diagram::{self, Diagrams};
 use crate::diagram_load::{Drawer, Source, Trouble};
 use crate::diagram_wire::{self, Drawing, Language, LARGEST_FILE};
@@ -432,8 +433,10 @@ impl App {
             }
         }
         if mode == Mode::Wysiwyg {
-            let scripts = self.host.has_capability("decorations.style.script");
-            tab.look = Some(Look::new(self.font, scripts));
+            let host = self.host;
+            let alerts = ["decorations.widget.text", "decorations.color.alerts"].iter().all(|c| host.has_capability(c));
+            let alerts = alerts.then(|| Alert::ALL.map(|a| a.label().get(host)));
+            tab.look = Some(Look::new(self.font, host.has_capability("decorations.style.script"), alerts));
             // A tab restored from the session may not have been read from the disk yet, and any question about its text
             // reads it: its turn comes when it is shown.
             if self.seen.contains(&key) {
@@ -768,10 +771,11 @@ impl App {
             format!("zn.setup({{ folder: {}, web: {}, version: {}, ", tab.folder.is_some(), tab.web_images, tab.images);
         // The names of the buttons of diagrams have `act_` before them: "save" is taken.
         let acts = figures::Act::ALL.map(|a| (format!("act_{}", a.name()), a.title()));
+        let alerts = Alert::ALL.map(|a| (format!("alert_{}", a.name()), a.label()));
         for (name, text) in
             [("load", &strings::LOAD), ("save", &strings::SAVE_TO_SEE), ("back", &strings::BACK_TO_TEXT)]
                 .into_iter()
-                .chain(acts.iter().map(|a| (a.0.as_str(), a.1)))
+                .chain(acts.iter().chain(&alerts).map(|a| (a.0.as_str(), a.1)))
         {
             js += name;
             js += ": ";
