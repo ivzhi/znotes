@@ -4,6 +4,10 @@
 //! The text of a diagram may be written by anybody, and the engine that reads it is large. So the order below matters: by
 //! the time the first byte of a request is read, the process cannot open files, reach the network or start programs.
 
+#[cfg(test)]
+#[path = "../../clock.rs"]
+#[allow(dead_code)]
+mod clock;
 #[path = "../../diagram_wire.rs"]
 mod diagram_wire;
 mod engine;

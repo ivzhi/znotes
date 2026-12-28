@@ -787,9 +787,8 @@ mod tests {
         let nested: String = (0..250).map(|i| format!("<g id=\"d{i}\">")).collect::<String>()
             + &r##"<use href="#x"/><use href="#d3"/>"##.repeat(20_000)
             + &"</g>".repeat(250);
-        let start = std::time::Instant::now();
-        assert!(clean(&file(&nested), (1.0, 1.0)).is_none());
-        assert!(start.elapsed().as_secs() < 5);
+        let took = crate::clock::took(|| assert!(clean(&file(&nested), (1.0, 1.0)).is_none()));
+        assert!(took.as_secs() < 5, "{took:?}");
     }
 
     /// Pieces of good and bad files put together at random, with random changes.

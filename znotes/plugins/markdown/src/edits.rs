@@ -2504,6 +2504,7 @@ impl<'a> Page<'a> {
 mod tests {
     use super::Style::*;
     use super::*;
+    use crate::clock::took;
     use std::sync::{mpsc::channel, Arc, Mutex};
     use std::time::Duration;
     use Button::{CodeBlock, Heading, Image, Link, Quote, Rule};
@@ -3593,24 +3594,6 @@ mod tests {
         out
     }
 
-    /// How long this thread has been on a processor. Unlike the time on the clock, it does not grow while the thread
-    /// waits for its turn behind other tests.
-    fn thread_time() -> Duration {
-        #[repr(C)]
-        struct TimeSpec {
-            seconds: i64,
-            nanos: i64,
-        }
-        extern "C" {
-            fn clock_gettime(clock: u32, time: *mut TimeSpec) -> i32;
-        }
-        const THREAD_CPUTIME_ID: u32 = 16;
-        let mut t = TimeSpec { seconds: 0, nanos: 0 };
-        // SAFETY: `TimeSpec` is `timespec` of 64-bit macOS, and the call only writes there.
-        assert_eq!(unsafe { clock_gettime(THREAD_CPUTIME_ID, &mut t) }, 0);
-        Duration::new(t.seconds as u64, t.nanos as u32)
-    }
-
     /// What all the buttons do with a text, one after another. The time is with a reserve: it is a debug build, and
     /// Intel runners of CI need up to three times more than Apple Silicon.
     #[test]
@@ -3625,9 +3608,7 @@ mod tests {
                 let steps = page.left.get();
                 let mut act = |what: &str, f: &dyn Fn()| {
                     page.left.set(steps);
-                    let before = thread_time();
-                    f();
-                    let took = thread_time() - before;
+                    let took = took(f);
                     refused |= page.is_over();
                     if took < LONGEST {
                         Ok(())
