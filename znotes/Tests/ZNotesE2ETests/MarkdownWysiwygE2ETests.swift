@@ -436,7 +436,9 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let text = "x\n\n![alt a](img/a.png)\n\n![b](../b%20c.jpg)\n\n![c](схема.svg)\n\n![t](text.png)\n"
         try launch([open(try file(folder + "a.md", text)), command("mode-wysiwyg"), formatted, state("\"img/a.png\":\"image (200"),
                     state("\"../b%20c.jpg\":\"image (60.0, 30.0)"), state("\"схема.svg\":\"image (80.0, 40.0)"), state("\"text.png\":\"frame"), ui("shown"),
-                    ["op": "delete-file", "path": path(folder + "img/a.png")], command("refresh"), state("\"img/a.png\":\"frame"), md("deleted"),
+                    ["op": "delete-file", "path": path(folder + "img/a.png")], command("refresh"), state("\"img/a.png\":\"frame"),
+                    // "Refresh" reads every file again, and the others may come after the missing one.
+                    state("\"../b%20c.jpg\":\"image (60.0, 30.0)"), md("deleted"),
                     select(at("img/a", text)), ui("source")])
         XCTAssertFalse(try shown("shown").contains("!["))
         XCTAssertTrue(try XCTUnwrap(images("deleted")["img/a.png"]).contains("alt a"))
