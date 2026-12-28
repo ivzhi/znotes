@@ -639,3 +639,62 @@ Style(Link) "https://example.com"
 смотри https://example.com сегодня
 @> styles
 Style(Code) "`https://example.com`"
+@@ Footnote
+Полив утром[^1], рассада в марте[^рассада].
+
+[^1]: Раз в **три** дня.
+
+[^рассада]: Томаты и перец.
+
+    Огурцы в апреле.
+@> html
+<p data-l="0">Полив утром<sup><a href="#fn:1">1</a></sup>, рассада в марте<sup><a href="#fn:рассада">2</a></sup>.</p>
+<div data-note data-l="0">
+<p data-l="0"><sup>1</sup> Раз в <strong>три</strong> дня. <a href="#fnref:1" data-back>↩︎</a></p>
+</div>
+<div data-note data-l="0">
+<p data-l="0"><sup>2</sup> Томаты и перец.</p>
+<p data-l="2">Огурцы в апреле. <a href="#fnref:рассада" data-back>↩︎</a></p>
+</div>
+@> look
+Полив утром1, рассада в мартерассада.
+
+1 Раз в три дня.
+
+рассада Томаты и перец.
+
+    Огурцы в апреле.
+@> styles
+Style(Superscript) "[^1]"
+Style(Link) "1"
+Style(Superscript) "[^рассада]"
+Style(Link) "рассада"
+Style(Superscript) "[^1]:"
+Style(Link) "1"
+Style(Bold) "**три**"
+Style(Superscript) "[^рассада]:"
+Style(Link) "рассада"
+@@ Heading with a name
+### Итог {#total}
+
+[К итогу](#total)
+@> html
+<h3 data-l="0">Итог</h3>
+<p data-l="0"><a href="#total">К итогу</a></p>
+@> look
+Итог
+
+К итогу
+@> styles
+Style(Heading(3)) "### Итог {#total}"
+Style(Link) "К итогу"
+@@ Heading with an underline and a name
+Планы {#план}
+===
+@> html
+<h1 data-l="0" data-n="2">Планы</h1>
+@> look
+Планы
+
+@> styles
+Style(Heading(1)) "Планы {#план}\n==="

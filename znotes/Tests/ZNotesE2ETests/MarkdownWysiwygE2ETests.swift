@@ -395,6 +395,35 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertTrue(try visible("other").contains(at("## Section 120\n", long)))
     }
 
+    // IVZH-284: "Open Link" goes from a footnote to its text and back to the first reference.
+    func testFootnotes() throws {
+        let long = { (from: Int) in (from..<from + 80).map { "## Section \($0)\n\ntext\n\n" }.joined() }
+        let text = "[own](#id)\n\n" + long(0) + "first[^имя]\n\n" + long(80) + "[^имя]: note\n\n" + long(160) + "second[^имя]\n\n## Named {#id}\n\n" + long(240)
+        let places = ["first": at("first[", text), "note": at("[^имя]: note", text), "second": at("second[", text), "named": at("## Named", text)]
+        func go(_ from: Int, _ name: String) -> [[String: Any]] { [select(from), command("open-link"), pause(400), ui(name)] }
+        var steps: [[String: Any]] = [open(try file("a.md", text)), command("mode-wysiwyg"), formatted, ui("start")]
+        steps += go(try XCTUnwrap(places["second"]) + 9, "note")
+        steps += go(try XCTUnwrap(places["note"]) + 3, "first")
+        steps += go(1, "named")
+        try launch(steps)
+        for name in ["note", "first", "named"] {
+            XCTAssertTrue(try visible(name).contains(try XCTUnwrap(places[name])), name)
+        }
+        XCTAssertEqual(try self.text("named"), text)
+    }
+
+    // IVZH-284: opening, every mode, the cursor in every place and saving leave each byte of a CRLF file as it was.
+    func testFootnotesLeaveTheFileAsItIs() throws {
+        let text = "a[^1] [^имя]\r\n\r\n[^1]: b\r\n\r\n    - [ ] c\r\n[^имя]:\td\r\n\r\n# H {#id} #\r\n\r\nS {#s}\r\n===\r\n"
+        let a = try file("a.md", text)
+        var steps: [[String: Any]] = [open(a), command("mode-split"), command("mode-wysiwyg"), formatted]
+        for i in 0...text.utf16.count { steps.append(select(i)) }
+        steps += [ui("walked"), ["op": "save"], command("mode-source"), ["op": "save"], pause(200)]
+        try launch(steps)
+        XCTAssertEqual(try self.text("walked"), text)
+        XCTAssertEqual(try Data(contentsOf: a), Data(text.utf8))
+    }
+
     // MARK: Images
 
     // 16, AC-S4, FR-S13: paths from the folder of the file; a frame with the text and the path instead of what cannot be shown.

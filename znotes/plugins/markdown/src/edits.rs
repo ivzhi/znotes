@@ -2,11 +2,14 @@
 //!
 //! Lists are commands of the host: here is only whether their buttons are pressed.
 
-use crate::parse::{highlights, parse, SourceMap, HIGHLIGHT, SUBSCRIPT, SUPERSCRIPT};
+use crate::parse::{
+    heading_name, highlights, is_note, note_label, only_markers, parse, SourceMap, HIGHLIGHT, SUBSCRIPT, SUPERSCRIPT,
+};
 use comrak::nodes::{NodeHeading, NodeValue};
 use comrak::Arena;
 use core::cell::Cell;
 use core::ops::Range;
+use std::borrow::Cow;
 use std::path::{Component, Path};
 use std::rc::Rc;
 use znotes_plugin::{Edit, Range16};
@@ -279,6 +282,19 @@ fn definition(text: &str) -> Option<usize> {
     (text.strip_prefix(':')?.is_empty() || text[1..].starts_with([' ', '\t'])).then_some(1)
 }
 
+/// Columns that the lines below a footnote start with, whatever its name is.
+const NOTE_INDENT: usize = 4;
+
+/// What a line starts with, for the next lines of a footnote: spaces instead of its name.
+fn below_note(start: &str) -> Cow<'_, str> {
+    let mut out = Cow::Borrowed(start);
+    while let Some((at, n)) = out.match_indices("[^").find_map(|(at, _)| Some((at, note_label(&out[at..])?))) {
+        let rest = out[at + n..].trim_start_matches([' ', '\t']);
+        out = Cow::Owned(format!("{}{}{rest}", &out[..at], " ".repeat(NOTE_INDENT)));
+    }
+    out
+}
+
 /// Where a backslash goes in the text of a heading that loses its `#`, if the text would be read as a list, a quote or
 /// another block. `item`: a list marker stands before it. `after`: a line with text is above it.
 fn block_start(text: &str, item: bool, after: bool) -> Option<usize> {
@@ -319,6 +335,8 @@ enum SpanKind {
     Image(String, String),
     /// `^` or `~`: no button makes them, and none may break them.
     Script(&'static str),
+    /// `[^name]`.
+    Note,
     Html,
 }
 
@@ -378,6 +396,8 @@ struct Block {
     last: usize,
     start: usize,
     spans: Vec<Span>,
+    /// `{#name}` of a heading.
+    name: Option<Bytes>,
     /// The next lines are its definitions.
     term: bool,
 }
@@ -408,7 +428,7 @@ struct Line {
     text: Bytes,
     block: Option<usize>,
     quotes: usize,
-    /// List items and definitions that start here.
+    /// List items, definitions and footnotes that start here.
     items: usize,
     task: bool,
 }
@@ -422,7 +442,9 @@ struct Prefix {
     leading: bool,
     /// After the last `>`.
     tail: usize,
-    /// There is a marker of a list or a definition after the last `>`.
+    /// The same, but also after the last `[^name]:`: a heading takes the place of the markers after it, not of a footnote.
+    free: usize,
+    /// There is a marker of a list or a definition there.
     marker: bool,
     /// The last marker is `:`.
     definition: bool,
@@ -623,7 +645,7 @@ pub struct Page<'a> {
     map: SourceMap,
     lines: Vec<Line>,
     blocks: Vec<Block>,
-    /// List items and definitions: the first and the last line, and where the marker is.
+    /// List items, definitions and footnotes: the first and the last line, and where the marker is.
     items: Vec<(usize, usize, usize)>,
     /// Blocks of the document itself: the first and the last line, and whether a line after them would still be inside.
     tops: Vec<(usize, usize, bool)>,
@@ -695,7 +717,10 @@ impl<'a> Page<'a> {
                     quotes[last + 1] -= 1;
                     continue;
                 }
-                NodeValue::Item(_) | NodeValue::TaskItem(_) | NodeValue::DescriptionDetails => {
+                NodeValue::Item(_)
+                | NodeValue::TaskItem(_)
+                | NodeValue::DescriptionDetails
+                | NodeValue::FootnoteDefinition(_) => {
                     self.lines[first].items += 1;
                     self.lines[first].task |= matches!(data.value, NodeValue::TaskItem(_));
                     self.items.push((first, last, bytes.start));
@@ -733,7 +758,8 @@ impl<'a> Page<'a> {
                 line.block = Some(self.blocks.len());
             }
             let term = n.parent().is_some_and(|p| matches!(p.data.borrow().value, NodeValue::DescriptionTerm));
-            self.blocks.push(Block { kind, first, last, start: bytes.start, spans: Vec::new(), term });
+            let name = heading_name(n, self.text, &self.map.lines);
+            self.blocks.push(Block { kind, first, last, start: bytes.start, spans: Vec::new(), name, term });
         }
         let mut depth = 0;
         for (line, change) in self.lines.iter_mut().zip(quotes) {
@@ -783,6 +809,7 @@ impl<'a> Page<'a> {
                 }
             },
             NodeValue::Image(l) => (SpanKind::Image(l.url.clone(), l.title.clone()), bracketed("![")?),
+            NodeValue::FootnoteReference(_) if is_note(source) => (SpanKind::Note, whole),
             NodeValue::HtmlInline(_) => (SpanKind::Html, whole),
             _ => return None,
         };
@@ -994,7 +1021,7 @@ impl<'a> Page<'a> {
         };
         let (mut quotes, mut items) = (l.quotes, l.items);
         let start = l.text.start;
-        let mut p = Prefix { tail: start, hashes: start, content: start, ..Prefix::default() };
+        let mut p = Prefix { tail: start, free: start, hashes: start, content: start, ..Prefix::default() };
         if self.is_over() {
             return p;
         }
@@ -1009,6 +1036,7 @@ impl<'a> Page<'a> {
                     p.leading = !marked;
                 }
                 p.tail = after;
+                p.free = after;
                 p.marker = false;
                 p.definition = false;
                 i = after;
@@ -1019,6 +1047,13 @@ impl<'a> Page<'a> {
                 p.marker = true;
                 p.definition = bytes[i] == b':';
                 i += n;
+            } else if let Some(n) = note_label(&self.text[i..end]).filter(|_| items > 0) {
+                items -= 1;
+                marked = true;
+                i = skip(i + n);
+                p.free = i;
+                p.marker = false;
+                p.definition = false;
             } else {
                 break;
             }
@@ -1035,8 +1070,17 @@ impl<'a> Page<'a> {
         p
     }
 
-    /// Text of a line that can be formatted: without markers, spaces around and closing `#`.
+    /// `{#name}` of the heading, if it is in this line.
+    fn name(&self, line: usize) -> Option<&Bytes> {
+        let inside = |n: &&Bytes| self.lines[line].text.start <= n.start && n.end <= self.lines[line].text.end;
+        self.block(line)?.name.as_ref().filter(inside)
+    }
+
+    /// Text of a line that can be formatted: without markers, spaces around, `{#name}` and closing `#`.
     fn content(&self, line: usize, p: &Prefix) -> Bytes {
+        if let Some(name) = self.name(line).filter(|n| p.content <= n.start) {
+            return p.content..p.content + self.text[p.content..name.start].trim_end().len();
+        }
         let mut text = self.text[p.content..self.lines[line].text.end].trim_end();
         if matches!(self.block(line), Some(Block { kind: BlockKind::Text(Some(h)), .. }) if h.closed) {
             text = text.trim_end_matches('#').trim_end();
@@ -1135,7 +1179,9 @@ impl<'a> Page<'a> {
         let mut parts = self.contents(line);
         if let Some(Block { kind: BlockKind::Text(h), .. }) = self.block(line) {
             // After a space at the end of the line too.
-            if let Some(part) = parts.first_mut().filter(|_| !h.as_ref().is_some_and(|h| h.closed)) {
+            if let Some(part) =
+                parts.first_mut().filter(|_| !h.as_ref().is_some_and(|h| h.closed) && self.name(line).is_none())
+            {
                 part.end = self.lines[line].text.end;
             }
         }
@@ -1162,8 +1208,7 @@ impl<'a> Page<'a> {
             return false;
         };
         let text = &self.lines[line].text;
-        let markers = |c: char| c.is_ascii_digit() || " \t>-+*.):".contains(c);
-        let before = self.text[text.start..marks[0].start].chars().all(markers);
+        let before = only_markers(&self.text[text.start..marks[0].start]);
         before && (!whole || self.text[marks[1].end..text.end].trim().is_empty())
     }
 
@@ -1680,13 +1725,15 @@ impl<'a> Page<'a> {
 
     /// Marks of a style never come between the marks of an index and its text, and the parser has to read them where they
     /// are: such a range takes the whole index, and the word that it belongs to where `**` could not be next to it.
-    /// `rest`: marks may come around what is next to the range, too.
+    /// So does a reference to a footnote. `rest`: marks may come around what is next to the range, too.
     fn whole_scripts(&self, style: Style, block: Option<usize>, range: Bytes, rest: bool) -> Bytes {
         let mut r = range;
         loop {
             let spans = self.near(block, &r);
             let scripts = spans.iter().filter_map(|s| match s.kind {
                 SpanKind::Script(mark) => Some((*s, mark)),
+                // Its brackets are punctuation characters next to a word, as `^` is.
+                SpanKind::Note => Some((*s, SUPERSCRIPT)),
                 _ => None,
             });
             if !self.spend(spans.len()) || scripts.clone().next().is_none() {
@@ -1903,7 +1950,9 @@ impl<'a> Page<'a> {
         let lines = self.heading_lines();
         // Without the marker of its item a nested line would become a block of code.
         let mut nested = vec![0isize; self.lines.len() + 2];
-        for (first, last, _) in self.items.iter().filter(|i| lines.binary_search(&i.0).is_ok()) {
+        // A footnote keeps its own.
+        let note = |i: &&(usize, usize, usize)| self.text[i.2..].starts_with('[');
+        for (first, last, _) in self.items.iter().filter(|i| lines.binary_search(&i.0).is_ok() && !note(i)) {
             nested[first + 1] += 1;
             nested[last + 1] -= 1;
         }
@@ -1918,7 +1967,15 @@ impl<'a> Page<'a> {
             let p = self.prefix(line);
             let block = self.block(line);
             if level > 0 {
-                let from = if p.marker || nested[line] > 0 { p.tail } else { p.hashes };
+                let from = if p.marker || nested[line] > 0 {
+                    // The indent of the footnotes around stays.
+                    let notes = self.items.iter().filter(note).filter(|i| i.0 < line && line <= i.1).count();
+                    let start = &self.text[p.free..p.hashes];
+                    let spaces = start.len() - start.trim_start_matches([' ', '\t']).len();
+                    p.free + within(&start[..spaces], NOTE_INDENT * notes)
+                } else {
+                    p.hashes
+                };
                 ops.delete(from..p.content);
                 ops.insert(p.content, Side::Open, mark.clone());
             } else {
@@ -1941,7 +1998,8 @@ impl<'a> Page<'a> {
                     ops.delete(self.lines[b.last - 1].text.end..self.lines[b.last].text.end);
                 }
                 Some(Block { kind: BlockKind::Text(Some(h)), .. }) if h.closed => {
-                    ops.delete(self.content(line, &p).end..self.lines[line].text.end);
+                    let end = self.name(line).map_or(self.content(line, &p).end, |n| n.end);
+                    ops.delete(end..self.lines[line].text.end);
                 }
                 _ => {}
             }
@@ -2080,7 +2138,11 @@ impl<'a> Page<'a> {
         let rest = &self.text[*at..self.lines[*line].text.end];
         let mark = marker(rest).unwrap_or(1);
         let spaces = rest[mark..].bytes().take_while(|b| *b == b' ').count();
-        let width = columns(head) + mark + if (1..=4).contains(&spaces) { spaces } else { 1 };
+        let after = match note_label(rest) {
+            Some(_) => NOTE_INDENT,
+            None => mark + if (1..=4).contains(&spaces) { spaces } else { 1 },
+        };
+        let width = columns(&below_note(head)) + after;
         let mut common: Option<&str> = None;
         for l in (first..=last).filter(|l| !self.blank(*l) || first == last) {
             let source = self.source(l);
@@ -2130,7 +2192,7 @@ impl<'a> Page<'a> {
                     (start, self.indent(first, last).to_string())
                 } else {
                     let marks = if marks.ends_with([' ', '\t']) { marks.to_string() } else { format!("{marks} ") };
-                    (end, marks.chars().map(|c| if c == '>' || c == '\t' { c } else { ' ' }).collect())
+                    (end, below_note(&marks).chars().map(|c| if c == '>' || c == '\t' { c } else { ' ' }).collect())
                 };
                 ops.delete(from..end);
                 let gap = if marks.trim().is_empty() {
@@ -2162,7 +2224,7 @@ impl<'a> Page<'a> {
             let head = &self.text[line(b.first).start..line(b.first).end];
             let at = b.start - line(b.first).start;
             let fence = at + head[at..].len() - head[at..].trim_start_matches([' ', '\t']).len();
-            let width = columns(&head[..fence]).saturating_sub(if fenced { offset } else { 4 });
+            let width = columns(&below_note(&head[..fence])).saturating_sub(if fenced { offset } else { 4 });
             // Where the code starts in a line: after the marks of the quotes and items around.
             let code = |l: usize, width: usize| {
                 let source = self.source(l);
@@ -2770,6 +2832,53 @@ mod tests {
         press(Heading(2), "а\n: б¦", "а\n## б¦");
         press(Quote, "а\n: б\n\n  в¦", "а\n: б\n\n  > в¦");
         press(CodeBlock, "а\n: б\n\n  в¦", "а\n: б\n\n  ```\n  в¦\n  ```");
+    }
+
+    #[test]
+    fn styles_and_footnotes() {
+        for (button, m) in STYLES {
+            press(button, "‹а[^1] б›\n\n[^1]: в", &format!("{m}‹а[^1] б›{m}\n\n[^1]: в"));
+            press(button, "а[^1]\n\n[^1]: ‹в\n\n    г›", &format!("а[^1]\n\n[^1]: {m}‹в{m}\n\n    {m}г›{m}"));
+            // All of a reference or nothing of it.
+            press(button, "а [^‹имя›] б\n\n[^имя]: в", &format!("а {m}[^‹имя›]{m} б\n\n[^имя]: в"));
+            // `**` between a letter and `[` is not a mark: the word goes with the footnote.
+            if button != CODE {
+                press(button, "а сло‹[^1]› б\n\n[^1]: в", &format!("а {m}сло‹[^1]›{m} б\n\n[^1]: в"));
+            }
+            press(button, "[^1]:¦", &format!("[^1]: {m}¦{m}"));
+        }
+    }
+
+    /// The name of a footnote stays, and what is in it stays in it.
+    #[test]
+    fn blocks_in_a_footnote() {
+        toggle(Heading(2), "[^1]: а¦", "[^1]: ## а¦");
+        press(Heading(2), "[^1]: - а¦", "[^1]: ## а¦");
+        press(Heading(2), "‹[^1]: а\n\n    б›", "‹[^1]: ## а\n\n    ## б›");
+        press(Heading(2), "[^1]: ‹- а\n      - б›", "[^1]: ‹## а\n    ## б›");
+        press(Heading(2), "[^1]: а\n\n    - б¦", "[^1]: а\n\n    ## б¦");
+        press(Heading(0), "# [^1]: а¦", "\\[^1]: а¦");
+        for name in ["1", "имя", "long-name"] {
+            let note = format!("[^{name}]: а\n\n");
+            press(Quote, &format!("{note}    б¦"), &format!("{note}    > б¦"));
+            toggle(CodeBlock, &format!("{note}    б¦"), &format!("{note}    ```\n    б¦\n    ```"));
+            press(CodeBlock, &format!("[^{name}]: ¦"), &format!("[^{name}]: ```\n    ¦\n    ```"));
+            press(CodeBlock, &format!("[^{name}]: ```\n      б¦\n    ```"), &format!("[^{name}]:   б¦"));
+        }
+    }
+
+    /// `{#name}` is not a text to be formatted, and stays with the heading.
+    #[test]
+    fn names_of_headings() {
+        for (button, m) in STYLES {
+            press(button, "‹# а б {#id}›", &format!("‹# {m}а б{m} {{#id}}›"));
+            press(button, "‹а б {#id}\n===›", &format!("{m}‹а б{m} {{#id}}\n===›"));
+            press(button, "# аб {#i¦d} #", &format!("# {m}аб{m} {{#i¦d}} #"));
+            assert_eq!(changed("# а {#‹id›}", |p| p.press(button)), None);
+        }
+        toggle(Heading(2), "а {#id}¦", "## а {#id}¦");
+        press(Heading(2), "## а¦ {#id} ##", "а¦ {#id}");
+        press(Heading(3), "а\nб¦ {#id}\n---", "### а б¦ {#id}");
     }
 
     /// The text of a former heading does not become a term.
@@ -3757,10 +3866,60 @@ mod tests {
     /// Any text and any selection, mostly broken Markdown: all the letters stay, and so do the selected ones.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 49] = [
-            "а", "б в", "c", "😀", " ", " ", "\n", "\n", "\n\n", "\r", "\r\n", "**", "**", "*", "*", "_", "__", "~~",
-            "~", "`", "``", "```\n", "~~~", "- ", "1. ", "- [ ] ", "> ", ">", "# ", "## ", "===", "---", "[", "](u)",
-            "![", "|", "|-|", "    ", "\\", "<b>", "==", "==", ": ", "\n: ", "~ ", "^", "^", "~", "2",
+        const PIECES: [&str; 53] = [
+            "а",
+            "б в",
+            "c",
+            "😀",
+            " ",
+            " ",
+            "\n",
+            "\n",
+            "\n\n",
+            "\r",
+            "\r\n",
+            "**",
+            "**",
+            "*",
+            "*",
+            "_",
+            "__",
+            "~~",
+            "~",
+            "`",
+            "``",
+            "```\n",
+            "~~~",
+            "- ",
+            "1. ",
+            "- [ ] ",
+            "> ",
+            ">",
+            "# ",
+            "## ",
+            "===",
+            "---",
+            "[",
+            "](u)",
+            "![",
+            "|",
+            "|-|",
+            "    ",
+            "\\",
+            "<b>",
+            "==",
+            "==",
+            ": ",
+            "\n: ",
+            "~ ",
+            "^",
+            "^",
+            "~",
+            "2",
+            "[^1]",
+            "[^я]",
+            "\n\n[^1]: ",
+            " {#a}",
         ];
         let mut random = random();
         for _ in 0..2_000 {
@@ -3796,7 +3955,7 @@ mod tests {
     /// Correct Markdown: a press turns a style on or off for the parser too, and the other styles stay as they were.
     #[test]
     fn random_styles() {
-        const PIECES: [&str; 28] = [
+        const PIECES: [&str; 29] = [
             "a==b",
             "x==1",
             "f(x)==1",
@@ -3823,11 +3982,12 @@ mod tests {
             "H~2~O",
             "C~6~H~12~O~6~",
             "**y^я^ б**",
+            "й[^1]",
             "\n",
             "\n\n",
         ];
         const COMPARED: [&str; 3] = ["a==b", "==1", "a == b"];
-        const STARTS: [&str; 6] = ["", "", "- ", "> ", "## ", ": "];
+        const STARTS: [&str; 7] = ["", "", "- ", "> ", "## ", ": ", "[^1]: "];
         let mut random = random();
         for _ in 0..2_000 {
             let mut text = STARTS[random(STARTS.len())].to_string();
@@ -3835,6 +3995,9 @@ mod tests {
                 let piece = PIECES[random(PIECES.len())];
                 text += piece;
                 text += if piece.starts_with('\n') { STARTS[random(STARTS.len())] } else { " " };
+            }
+            if text.contains("й[^1]") {
+                text += "\n\n[^1]: ё";
             }
             let selection = random_selection(&text, &mut random);
             // Something to press on, and not two cursors around one place.

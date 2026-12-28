@@ -4064,6 +4064,12 @@
         "note": "button: let the diagram read the files in the list",
         "text": ""
       },
+      "Back to the text": {
+        "ru": "Назад к тексту",
+        "en": "Back to the text",
+        "note": "a link after the text of a footnote: goes to the place in the document that refers to it",
+        "text": ""
+      },
       "Bold": {
         "ru": "Жирный",
         "en": "Bold",
