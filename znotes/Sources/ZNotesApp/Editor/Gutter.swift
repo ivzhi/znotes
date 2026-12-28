@@ -84,6 +84,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// What the last drawing showed, relative to the fragment; nil before the first one.
     private(set) var shownMatches: [NSRange]?
 
+    /// How many times it was drawn (tests).
+    private(set) var drawings = 0
+
     /// Nothing on the screen shows the fragment any more.
     func forgetDrawing() { shownMatches = nil }
 
@@ -182,6 +185,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// In this order: backgrounds of the plugins, matches, the text in the colors of the syntax and the plugins, check boxes,
     /// invisibles.
     override func draw(at point: CGPoint, in context: CGContext) {
+        drawings += 1
         let look = look
         for background in look?.backgrounds ?? [] {
             if let color = Theme.color(token: background.color) {
