@@ -32,4 +32,29 @@ final class MainLatencyTests: XCTestCase {
         XCTAssertGreaterThan(both, 990)
         XCTAssertLessThan(both, 1_500)
     }
+
+    /// A turn counts for the step it began in, and for the next one if that began meanwhile.
+    func testEveryStepHasItsLongestTurn() throws {
+        let done = expectation(description: "the work is done")
+        func turn(_ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work) }
+        MainLatency.start()
+        turn {
+            MainLatency.step = "short"
+            turn {
+                Thread.sleep(forTimeInterval: 1)
+                MainLatency.step = "long"
+                turn {
+                    MainLatency.step = "short"
+                    turn { done.fulfill() }
+                }
+            }
+        }
+        wait(for: [done], timeout: 10)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        MainLatency.stop()
+        var json: [String: Any] = [:]
+        MainLatency.write(to: &json)
+        let turns = try XCTUnwrap(json["mainLatencyLongestTurnsOfStepsMs"] as? [Double])
+        XCTAssertEqual(turns.map { $0 > 990 }, [false, true, true, false], "\(turns)")
+    }
 }
