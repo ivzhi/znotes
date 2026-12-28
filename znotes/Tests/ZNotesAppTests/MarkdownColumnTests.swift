@@ -187,6 +187,9 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         let cell = range("a cell", 4)
         select(cell.location)
         XCTAssertNotNil(tv.tableCell)
+        // Typing brings the whole cell into view: here it is there already.
+        tv.scrollRangeToVisible(cell)
+        settle()
         let top = tv.visibleRows().first!.range.location, y = editor.scrollView.contentView.bounds.minY
         for _ in 0..<5 {
             type("wider ")

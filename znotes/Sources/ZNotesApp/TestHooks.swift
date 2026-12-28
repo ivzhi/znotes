@@ -244,12 +244,18 @@ enum TestHooks {
             // With the mouse, in the middle of the character at `range[0]`.
             if let at = step.range?.first, let tv = wc.activeDocument?.editor?.textView, let w = wc.window, let r = tv.caretRect(at: at) {
                 let width = tv.caretRect(at: at + 1).map { $0.minY == r.minY ? $0.minX - r.minX : 0 } ?? 0
-                let point = tv.convert(NSPoint(x: r.minX + max(width / 2, 2), y: r.midY), to: nil)
-                let event = { (type: NSEvent.EventType) in
-                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                // Half a point before the middle: exactly there the press and the release may choose different sides of the character.
+                let point = tv.convert(NSPoint(x: r.minX + max(width / 2, 2) - 0.5, y: r.midY), to: nil)
+                let event = { (type: NSEvent.EventType, p: NSPoint) in
+                    NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
                 }
-                if let down = event(.leftMouseDown), let up = event(.leftMouseUp) {
+                if let down = event(.leftMouseDown, point), var up = event(.leftMouseUp, point) {
+                    // On a scaled display the queue moves the event several points away: it gets one that ends up at the point.
+                    NSApp.postEvent(up, atStart: true)
+                    if let moved = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .eventTracking, dequeue: true)?.locationInWindow {
+                        up = event(.leftMouseUp, NSPoint(x: 2 * point.x - moved.x, y: 2 * point.y - moved.y)) ?? up
+                    }
                     NSApp.postEvent(up, atStart: true) // the view waits for it
                     // Grids and views of plugins are above the text.
                     let hit = w.contentView?.superview.flatMap { w.contentView?.hitTest($0.convert(point, from: nil)) }
