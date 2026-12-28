@@ -354,7 +354,8 @@ final class FileRelocatorTests: XCTestCase {
         let tab = try open(a), inWindow = try open(b, in: other)
         try type("edit ", in: inWindow)
         other.toggleTree(nil)
-        waitUntil("the tree") { other.folderTree?.model.isExpanded(x) == true }
+        let otherTree = try XCTUnwrap(other.folderTree)
+        waitForTree(otherTree, "the tree") { otherTree.model.isExpanded(x) }
         app.changeFavorites { $0.add(x) }
         wc.removeTab(at: try XCTUnwrap(wc.index(of: tab)))
         setenv("ZNOTES_TEST_ALERT_ANSWER", "closeWindowWithChangedFiles=third", 1)
