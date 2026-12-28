@@ -64,6 +64,8 @@ texts! {
     BOLD: "Жирный", "Bold";
     ITALIC: "Курсив", "Italic";
     STRIKETHROUGH: "Зачёркнутый", "Strikethrough";
+    // note: a button: marks a piece of text with a color, as with a highlighter pen; not the selection of a text
+    HIGHLIGHT: "Выделение цветом", "Highlight";
     // note: a piece of code inside a line
     CODE: "Код", "Code";
     BULLETED_LIST: "Маркированный список", "Bulleted List";

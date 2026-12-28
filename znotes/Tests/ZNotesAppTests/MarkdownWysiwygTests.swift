@@ -53,6 +53,33 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
                              try XCTUnwrap(attribute(.font, at: range("h6").location, as: NSFont.self)).pointSize)
     }
 
+    // A highlight is hidden marks and a color. The term of a definition is bold, and its `:` stays, as markers of lists do.
+    func testHighlightsAndDefinitions() throws {
+        try open("\n==h== a==b and c==d\n\nterm\n: > one\n  > two\n\nlength\n~ 5 km\n")
+        XCTAssertEqual(shownText, "\nh a==b and c==d\n\nterm\n: one\n  two\n\nlength\n~ 5 km\n")
+        let backgrounds = try XCTUnwrap(paragraph(at: range("h").location)?.look?.backgrounds)
+        XCTAssertEqual(backgrounds.map(\.color), [Decoration.Color.highlight.rawValue])
+        XCTAssertEqual(backgrounds.map(\.range), [NSRange(location: 0, length: 5)], "with its hidden marks")
+        XCTAssertTrue(isBold(range("term").location))
+        XCTAssertFalse(isBold(range("one").location) || isBold(range("length").location))
+        select(range("h").location)
+        XCTAssertTrue(shownText.hasPrefix("\n==h== a==b"), shownText)
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    // `=` typed twice over a word goes around it both times: a highlight.
+    func testHighlightFromTheKeyboard() throws {
+        try open("one word here\nnext\n")
+        tv.setSelectedRange(range("word"))
+        for _ in 0..<2 { tv.insertText("=", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        settle()
+        XCTAssertEqual(tv.string, "one ==word== here\nnext\n")
+        XCTAssertEqual(tv.selectedRange(), range("word"))
+        select(range("next").location)
+        XCTAssertEqual(shownText, "one word here\nnext\n")
+        XCTAssertEqual(paragraph(at: 0)?.look?.backgrounds.map(\.range), [NSRange(location: 4, length: 8)])
+    }
+
     // 6, FR-W2: a block of code as a whole, every line of a block selection and of several cursors, the ends of a selection
     // (the current match of a search is one).
     func testWhatTheCaretReveals() throws {

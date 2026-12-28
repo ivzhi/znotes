@@ -15,6 +15,8 @@ mod edits;
 mod figures;
 mod files;
 mod forms;
+#[cfg(test)]
+mod guide;
 mod html;
 mod identity;
 mod image_load;

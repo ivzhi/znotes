@@ -9,9 +9,9 @@
 use crate::diagram;
 use crate::diagram_wire::Language;
 use crate::nesting;
-use crate::parse::options;
-use comrak::nodes::{ListType, Node, NodeCodeBlock, NodeList, NodeValue, TableAlignment};
-use comrak::{parse_document, Arena};
+use crate::parse::parse;
+use comrak::nodes::{ListType, Node, NodeCodeBlock, NodeValue, TableAlignment};
+use comrak::Arena;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -29,15 +29,15 @@ pub struct Section {
 
 pub fn render(text: &str) -> Vec<Section> {
     let arena = Arena::new();
-    let root = parse_document(&arena, text, &options());
+    let root = parse(&arena, text);
     let blocks: Vec<Node> = root.children().collect();
     let mut out = Vec::with_capacity(blocks.len());
     let mut i = 0;
     for end in section_ends(&blocks) {
         match &blocks[i..end] {
-            [list] if matches!(list.data.borrow().value, NodeValue::List(_)) => {
+            [list] if is_list(&list.data.borrow().value) => {
                 let items: Vec<Node> = list.children().collect();
-                let NodeValue::List(kind) = &list.data.borrow().value else { continue };
+                let kind = &list.data.borrow().value;
                 for (n, piece) in items.chunks(LIST_PIECE).enumerate() {
                     let line = line_of(piece[0]);
                     let mut html = String::new();
@@ -258,7 +258,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
                 out,
             ),
             NodeValue::BlockQuote => tag("blockquote", l, 1, enter, out),
-            NodeValue::List(list) => {
+            list if is_list(list) => {
                 if enter {
                     let all = node.children().count();
                     items.push((0, all));
@@ -284,6 +284,10 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
                     let _ = write!(out, "<zn-check{done} at=\"{line} {}\"></zn-check> ", at.column.saturating_sub(1));
                 }
             }
+            // It has no tag: one more definition of the same term is an item of its own.
+            NodeValue::DescriptionItem(_) => next_piece(node, enter, &mut items, out),
+            NodeValue::DescriptionTerm => tag("dt", l, lines_of(node), enter, out),
+            NodeValue::DescriptionDetails => tag("dd", l, item_lines(node), enter, out),
             NodeValue::CodeBlock(c) if enter && diagram_language(c).is_some() => {
                 let language = diagram_language(c).map_or("", |l| l.name());
                 let _ = write!(out, "<zn-diagram lang=\"{language}\"");
@@ -328,6 +332,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
             NodeValue::Emph(_) => out.push_str(if enter { "<em>" } else { "</em>" }),
             NodeValue::Strong(_) => out.push_str(if enter { "<strong>" } else { "</strong>" }),
             NodeValue::Strikethrough(_) => out.push_str(if enter { "<del>" } else { "</del>" }),
+            NodeValue::Highlight => out.push_str(if enter { "<mark>" } else { "</mark>" }),
             NodeValue::Link(link) => {
                 if enter {
                     out.push_str("<a href=\"");
@@ -376,13 +381,19 @@ fn foreign(html: &str) -> Cow<'_, str> {
 /// Elements that can be inside one another without end.
 fn nests(v: &NodeValue) -> bool {
     use NodeValue::*;
-    matches!(v, BlockQuote | List(_) | Item(_) | TaskItem(_) | Emph(_) | Strong(_) | Strikethrough(_))
+    is_list(v)
+        || matches!(v, BlockQuote | Item(_) | TaskItem(_) | DescriptionDetails)
+        || matches!(v, Emph(_) | Strong(_) | Strikethrough(_) | Highlight)
+}
+
+fn is_list(v: &NodeValue) -> bool {
+    matches!(v, NodeValue::List(_) | NodeValue::DescriptionList)
 }
 
 /// Before an item: ends the piece of the list if it is full, and starts the next one.
 fn next_piece(item: Node, enter: bool, items: &mut [(usize, usize)], out: &mut String) {
     let (true, Some((n, all)), Some(list)) = (enter, items.last_mut(), item.parent()) else { return };
-    let NodeValue::List(list) = &list.data.borrow().value else { return };
+    let list = &list.data.borrow().value;
     if *n > 0 && *n % LIST_PIECE == 0 {
         close_piece(list, out);
         open_piece(list, *n, *all, out);
@@ -391,20 +402,30 @@ fn next_piece(item: Node, enter: bool, items: &mut [(usize, usize)], out: &mut S
 }
 
 /// The piece of a list that starts after `before` of its `all` items. `data-more`: another piece follows.
-fn open_piece(list: &NodeList, before: usize, all: usize, out: &mut String) {
-    let ordered = list.list_type == ListType::Ordered;
-    out.push_str(if ordered { "<ol" } else { "<ul" });
+fn open_piece(list: &NodeValue, before: usize, all: usize, out: &mut String) {
+    let _ = write!(out, "<{}", list_tag(list));
     if all - before > LIST_PIECE {
         out.push_str(" data-more");
     }
-    if ordered && list.start + before != 1 {
-        let _ = write!(out, " start=\"{}\"", list.start + before);
+    match list {
+        NodeValue::List(l) if l.list_type == ListType::Ordered && l.start + before != 1 => {
+            let _ = write!(out, " start=\"{}\"", l.start + before);
+        }
+        _ => {}
     }
     out.push_str(">\n");
 }
 
-fn close_piece(list: &NodeList, out: &mut String) {
-    out.push_str(if list.list_type == ListType::Ordered { "</ol>\n" } else { "</ul>\n" });
+fn close_piece(list: &NodeValue, out: &mut String) {
+    let _ = writeln!(out, "</{}>", list_tag(list));
+}
+
+fn list_tag(list: &NodeValue) -> &'static str {
+    match list {
+        NodeValue::List(l) if l.list_type == ListType::Ordered => "ol",
+        NodeValue::List(_) => "ul",
+        _ => "dl",
+    }
 }
 
 fn tag(name: &str, line: usize, lines: usize, enter: bool, out: &mut String) {
@@ -447,8 +468,16 @@ fn code(language: &str, text: &str, lines: (usize, usize), out: &mut String) {
     out.push_str("</code></pre>\n");
 }
 
-/// A paragraph of a tight list has no `<p>`.
+/// A paragraph of a tight list has no `<p>`, and a term never has one.
 fn is_tight(paragraph: Node) -> bool {
+    match paragraph.parent().map(|p| (p, p.data.borrow())) {
+        Some((_, p)) if matches!(p.value, NodeValue::DescriptionTerm) => return true,
+        Some((details, p)) if matches!(p.value, NodeValue::DescriptionDetails) => {
+            let item = details.parent();
+            return item.is_some_and(|i| matches!(&i.data.borrow().value, NodeValue::DescriptionItem(i) if i.tight));
+        }
+        _ => {}
+    }
     let list = paragraph.parent().and_then(|item| {
         matches!(item.data.borrow().value, NodeValue::Item(_) | NodeValue::TaskItem(_)).then(|| item.parent()).flatten()
     });
@@ -685,6 +714,60 @@ mod tests {
             assert!(!html.contains("<zn-") && html.contains("<x-zn-"), "{text:?}: {html}");
         }
         assert_eq!(foreign("a <b> <zn"), "a <b> <zn");
+    }
+
+    #[test]
+    fn highlights() {
+        assert_eq!(
+            page("==a **b**== [==c==](u)\n"),
+            "<p data-l=\"0\"><mark>a <strong>b</strong></mark> <a href=\"u\"><mark>c</mark></a></p>\n"
+        );
+        assert_eq!(page("a==b and c==d\n"), "<p data-l=\"0\">a==b and c==d</p>\n");
+        let deep = page(&("==a ".repeat(2_000) + &" b==".repeat(2_000)));
+        assert_eq!(deep.matches("<mark>").count(), deep.matches("</mark>").count());
+        assert!((1..=DEEPEST).contains(&deep.matches("<mark>").count()));
+    }
+
+    #[test]
+    fn definition_lists() {
+        let tight =
+            "<dl>\n<dt data-l=\"0\">a</dt>\n<dd data-l=\"1\">b</dd>\n<dd data-l=\"2\" data-n=\"2\">c\nd</dd>\n</dl>\n";
+        assert_eq!(page("a\n: b\n: c\n  d\n"), tight);
+        let loose = "<dl>\n<dt data-l=\"0\">a</dt>\n<dd data-l=\"2\"><p data-l=\"2\">b</p>\n<p data-l=\"4\">c</p>\n</dd>\n</dl>\n";
+        assert_eq!(page("a\n\n: b\n\n  c\n"), loose);
+        // In a quote and in a list item, and with other blocks inside.
+        for text in ["> a\n> : b\n", "- a\n  : b\n"] {
+            let html = page(text);
+            assert!(html.contains("<dl>\n<dt data-l=\"0\">a</dt>\n<dd data-l=\"1\">b</dd>\n</dl>"), "{html}");
+        }
+        let html = page("a\n: - [ ] b\n\n  > c\n\n  ```mermaid\n  graph TD; A-->B\n  ```\n");
+        assert!(html.contains("<zn-check at=\"1 5\"></zn-check>"), "{html}");
+        assert!(
+            html.contains("<blockquote data-l=\"3\">")
+                && html.contains("<zn-diagram lang=\"mermaid\" data-l=\"5\" data-n=\"3\">"),
+            "{html}"
+        );
+        assert_eq!(page("Дистанция\n~ 5 км\n"), "<p data-l=\"0\" data-n=\"2\">Дистанция\n~ 5 км</p>\n");
+        let deep = page(&(0..700).map(|n| format!("a\n{}: ", "  ".repeat(n))).collect::<String>());
+        assert_eq!(deep.matches("<dd").count(), deep.matches("</dd>").count());
+    }
+
+    /// As with other long lists: the lines of every piece count from its first one.
+    #[test]
+    fn pieces_of_a_long_definition_list() {
+        let s = render(&("before\n\n".to_string() + &"a\n: b\n\n".repeat(1200) + "# after\n"));
+        let lines = [(0, 1), (2, 1499), (1502, 1499), (3002, 599), (3602, 1)];
+        assert_eq!(s.iter().map(|s| (s.line, s.lines)).collect::<Vec<_>>(), lines);
+        for (i, start) in [(1, "<dl data-more>"), (2, "<dl data-more>"), (3, "<dl>")] {
+            assert!(
+                s[i].html.starts_with(&format!("{start}\n<dt data-l=\"0\">a</dt>\n<dd data-l=\"1\">")),
+                "{}",
+                &s[i].html[..100]
+            );
+            assert!(s[i].html.ends_with("</dd>\n</dl>\n"));
+        }
+        let quote = render(&"> a\n> : b\n>\n".repeat(1200));
+        assert_eq!((quote.len(), quote[0].html.matches("<dl").count()), (1, 3));
     }
 
     #[test]

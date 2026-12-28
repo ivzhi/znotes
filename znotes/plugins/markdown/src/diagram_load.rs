@@ -23,7 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// A drawing that takes longer is stopped.
-const LONGEST: Duration = Duration::from_secs(10);
+pub const LONGEST: Duration = Duration::from_secs(10);
 /// After this time others do not wait for it any more: they get a second process.
 const PATIENCE: Duration = Duration::from_secs(2);
 const PROCESSES: usize = 2;
@@ -81,6 +81,7 @@ struct Shared {
     program: PathBuf,
     language: Language,
     done: Drawn,
+    longest: Duration,
     idle: Duration,
     state: Mutex<State>,
     change: Condvar,
@@ -110,15 +111,16 @@ impl Shared {
 
 impl Drawer {
     pub fn new(program: PathBuf, done: Drawn) -> Drawer {
-        Drawer::with(program, done, IDLE, lockdown)
+        Drawer::with(program, done, LONGEST, IDLE, lockdown)
     }
 
-    /// `idle`: how long a process without work lives. `lockdown`: is macOS in Lockdown Mode?
-    pub fn with(program: PathBuf, done: Drawn, idle: Duration, lockdown: fn() -> bool) -> Drawer {
+    /// `longest`: how long one drawing may take. `idle`: how long a process without work lives. `lockdown`: is macOS in
+    /// Lockdown Mode?
+    pub fn with(program: PathBuf, done: Drawn, longest: Duration, idle: Duration, lockdown: fn() -> bool) -> Drawer {
         let queue = |language| {
             let (program, done) = (program.clone(), done.clone());
             let (state, change, collected) = (Mutex::default(), Condvar::new(), Mutex::default());
-            Arc::new(Shared { program, language, done, idle, state, change, collected })
+            Arc::new(Shared { program, language, done, longest, idle, state, change, collected })
         };
         Drawer { queues: Language::ALL.map(queue), lockdown }
     }
@@ -258,7 +260,7 @@ fn draw(
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
     let Source { dark, text, includes, .. } = source;
-    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + LONGEST };
+    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest };
     let mut included = match includes {
         Some(access) => {
             let block = text.clone();
@@ -306,7 +308,7 @@ fn draw(
 fn raster(shared: &Arc<Shared>, process: &mut Option<Process>, part: Part, lockdown: bool) -> Result<Raster, Trouble> {
     let pixels = part.pixels().ok_or(Trouble::NoAnswer)?;
     let request = Request::Raster(part).bytes();
-    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + LONGEST };
+    let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest };
     work.ask(&request, |talk| read_raster(talk, pixels))?.map_err(Trouble::Failed)
 }
 
