@@ -60,28 +60,11 @@ const FOR_SUPERSCRIPT_AT_LAST: core::ops::RangeInclusive<char> = '\u{e}'..='\u{1
 ///
 /// `::: mermaid` is a fence of code (directives.rs).
 pub fn parse<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
-    let root = parse_directives(arena, text);
+    let root = directives::parse(text, |text| parse_marks(arena, text));
     if text.contains(NAME_START) {
         take_names(root, text);
     }
     root
-}
-
-fn parse_directives<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
-    let mut all = directives::find(text);
-    // One that is no block may have hidden others from the parser, so what is left is looked at again.
-    for _ in 0..3 {
-        if all.is_empty() {
-            break;
-        }
-        let root = parse_marks(arena, &directives::as_fences(text, &all));
-        let good = directives::are_blocks(root, &all);
-        if good.len() == all.len() {
-            return root;
-        }
-        all = good;
-    }
-    parse_marks(arena, text)
 }
 
 fn parse_marks<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {

@@ -22,13 +22,10 @@ pub struct Directive {
     lines: (usize, usize),
 }
 
-/// Blocks that have an end. Whether they are blocks at all only the parser knows: see `are_blocks`.
-pub fn find(text: &str) -> Vec<Directive> {
+/// Blocks that have an end, but for those that start on a line of `not`. Whether they are blocks at all only the parser
+/// knows: see `parse`.
+fn find(text: &str, not: impl Fn(usize) -> bool) -> Vec<Directive> {
     let mut out = Vec::new();
-    if !text.contains(":::") {
-        return out;
-    }
-    let mut fence: Option<(char, usize)> = None;
     let mut open: Option<((usize, usize), usize)> = None;
     let (mut at, mut number, mut after_cr) = (0, 0, false);
     for line in text.split_inclusive(['\n', '\r']) {
@@ -38,36 +35,26 @@ pub fn find(text: &str) -> Vec<Directive> {
             continue;
         }
         number += 1;
-        // The last line of a block: nothing but marks after those of quotes.
-        let inner = line.trim_start_matches([' ', '\t', '>']);
-        let ends = |mark: char, least: usize| {
-            let marks = inner.trim_end();
-            (marks.len() >= least && marks.chars().all(|c| c == mark)).then_some(marks.len())
-        };
-        if let Some((mark, length)) = fence {
-            if ends(mark, length).is_some() {
-                fence = None;
-            }
-            continue;
-        }
         if let Some((from, first)) = open {
-            if let Some(length) = ends(MARK, from.1) {
-                let close = (start + line.len() - inner.len(), length);
+            // The last line of a block: nothing but marks after those of quotes.
+            let inner = line.trim_start_matches([' ', '\t', '>']);
+            let marks = inner.trim_end();
+            if marks.len() >= from.1 && is_end(marks) {
+                let close = (start + line.len() - inner.len(), marks.len());
                 out.push(Directive { open: from, close, lines: (first, number) });
                 open = None;
                 continue;
             }
         }
         let content = content(line);
-        let length = |mark: char| content.len() - content.trim_start_matches(mark).len();
-        let marks = length(MARK);
-        if marks >= SHORTEST && content[marks..].split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case(WORD))
-        {
-            // One before it that has no end yet is a text.
-            open = Some(((start + line.len() - content.len(), marks), number));
-        } else if open.is_none() {
-            let mark = ['`', '~'].into_iter().find(|m| length(*m) >= SHORTEST);
-            fence = mark.map(|m| (m, length(m))).filter(|f| f.0 != '`' || !content[f.1..].contains('`'));
+        let marks = content.len() - content.trim_start_matches(MARK).len();
+        if marks < SHORTEST {
+            continue;
+        }
+        if let Some(word) = content[marks..].split_whitespace().next() {
+            // Whatever block starts here, one before it has no end: it is a text.
+            let its = ((start + line.len() - content.len(), marks), number);
+            open = (word.eq_ignore_ascii_case(WORD) && !not(number)).then_some(its);
         }
     }
     out
@@ -92,7 +79,7 @@ fn content(line: &str) -> &str {
 }
 
 /// The text for the parser.
-pub fn as_fences<'a>(text: &'a str, all: &[Directive]) -> Cow<'a, str> {
+fn as_fences<'a>(text: &'a str, all: &[Directive]) -> Cow<'a, str> {
     let mut out = Cow::Borrowed(text);
     for (at, length) in all.iter().flat_map(|d| [d.open, d.close]) {
         out.to_mut().replace_range(at..at + length, &FENCE.to_string().repeat(length));
@@ -100,8 +87,8 @@ pub fn as_fences<'a>(text: &'a str, all: &[Directive]) -> Cow<'a, str> {
     out
 }
 
-/// Those that the parser has taken for whole blocks. The others stand in code, in HTML, or partly outside of a list.
-pub fn are_blocks(root: Node, all: &[Directive]) -> Vec<Directive> {
+/// How many of them, from the first one, the parser has taken for whole blocks.
+fn are_blocks(root: Node, all: &[Directive]) -> usize {
     let mut found = HashSet::new();
     for n in root.descendants() {
         let data = n.data.borrow();
@@ -109,7 +96,59 @@ pub fn are_blocks(root: Node, all: &[Directive]) -> Vec<Directive> {
             found.insert((data.sourcepos.start.line, data.sourcepos.end.line));
         }
     }
-    all.iter().filter(|d| found.contains(&d.lines)).copied().collect()
+    all.iter().take_while(|d| found.contains(&d.lines)).count()
+}
+
+/// Lines where no block can start: they are in code or in HTML.
+fn taken(root: Node) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    for n in root.descendants() {
+        let data = n.data.borrow();
+        let its = data.sourcepos;
+        match &data.value {
+            NodeValue::CodeBlock(c) => out.extend(its.start.line + usize::from(c.fenced)..=its.end.line),
+            NodeValue::HtmlBlock(_) => out.extend(its.start.line..=its.end.line),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// So many times a text is looked at again.
+const ROUNDS: usize = 8;
+
+/// The document with these blocks as code; `parse` is the parser. A block that is none hides from the parser what stands
+/// after it. So only the first wrong one is taken away at a time, and the parser says where code is without it.
+pub fn parse<'a>(text: &str, parse: impl Fn(&str) -> Node<'a>) -> Node<'a> {
+    if !text.contains(":::") {
+        return parse(text);
+    }
+    let (mut wrong, mut code) = (HashSet::new(), HashSet::new());
+    let mut all = find(text, |_| false);
+    for _ in 0..ROUNDS {
+        let root = parse(&as_fences(text, &all));
+        let good = are_blocks(root, &all);
+        if let Some(first) = all.get(good) {
+            wrong.insert(first.lines.0);
+            all.truncate(good);
+            code = taken(parse(&as_fences(text, &all)));
+        } else if code.is_empty() {
+            return root;
+        } else {
+            // What stands in blocks that were not known yet has been read as Markdown, so there was less code than it said.
+            code = taken(root);
+            let again = find(text, |line| wrong.contains(&line) || code.contains(&line));
+            if again == all {
+                return root;
+            }
+            all = again;
+            continue;
+        }
+        all = find(text, |line| wrong.contains(&line) || code.contains(&line));
+    }
+    // Only those that are blocks for sure.
+    let good = are_blocks(parse(&as_fences(text, &all)), &all);
+    parse(&as_fences(text, &all[..good]))
 }
 
 /// Is it the last line of such a block?
@@ -147,6 +186,7 @@ mod tests {
             "```\n::: mermaid\n```\n\n::: mermaid\nA\n\n- B\n:::\n",
             // The first has no end.
             "::: mermaid\nx\n\n::: mermaid\nA\n\n- B\n:::\n",
+            "::: mermaid\nx\n\n::: warning\ny\n:::\n\n::: mermaid\nA\n\n- B\n:::\n",
         ] {
             let found = blocks(text);
             let last = found.last().unwrap_or_else(|| panic!("{text:?}")).replace("\r\n", "\n").replace('\r', "\n");
@@ -162,6 +202,8 @@ mod tests {
             ":::: mermaid\nA\n:::\n",
             "::: mermaid\nA\n::: x\n",
             "::: warning\nA\n:::\n",
+            // The end is of the other one.
+            "::: mermaid\nA\n\n# Head\n\n::: warning\nhello\n:::\n",
             "::: mermaids\nA\n:::\n",
             ":: mermaid\nA\n::\n",
             "a ::: mermaid\nA\n:::\n",
@@ -183,7 +225,36 @@ mod tests {
     /// One wrong place does not take the others away.
     #[test]
     fn good_blocks_next_to_wrong_ones() {
-        let text = "> ::: mermaid\n> A\n\n:::\n\n<div>\n::: mermaid\nB\n:::\n</div>\n\n::: mermaid\nC\n:::\n";
-        assert_eq!(blocks(text), ["C\n"]);
+        let good = "::: mermaid\nC\n:::\n";
+        for (wrong, code) in [
+            ("> ::: mermaid\n> A\n\n:::\n", vec![]),
+            ("- ::: mermaid\n  A\n\n:::\n", vec![]),
+            ("<div>\n::: mermaid\nB\n:::\n</div>\n", vec![]),
+            ("::: mermaid\nA\n\n::: warning\nB\n:::\n", vec![]),
+            // Code that ends with its list or quote.
+            ("- ```\n  code\n", vec!["code\n"]),
+            ("> ```\n> code\n", vec!["code\n"]),
+            ("- ```\n  ::: mermaid\n  A\n", vec!["::: mermaid\nA\n"]),
+            // No fence.
+            ("    ```\n", vec!["```\n"]),
+            ("a\n    ```\n", vec![]),
+        ] {
+            let all = [&code[..], &["C\n"]].concat();
+            // The empty line after it may be of the code too.
+            let found = |text: &str| blocks(text).iter().map(|b| b.replace("\n\n", "\n")).collect::<Vec<_>>();
+            assert_eq!(found(&format!("{wrong}\n{good}")), all, "{wrong:?}");
+            let twice = format!("{wrong}\n{good}\n{wrong}\n{good}");
+            assert_eq!(found(&twice), [&all[..], &all[..]].concat(), "{wrong:?}");
+        }
+        // All that stand in code are left out at once, however many there are.
+        let example = format!("```\n{good}```\n\n");
+        let found = blocks(&format!("> ::: mermaid\n> A\n\n{}{good}", example.repeat(50)));
+        assert!(found.len() == 51 && found[50] == "C\n", "{found:?}");
+        // The parser finds a fence in the first one until it is known to be a block.
+        let text = format!("> ::: mermaid\n> A\n\n:::\n\n::: mermaid\n```\nB\n:::\n\n{good}");
+        assert_eq!(blocks(&text), ["```\nB\n", "C\n"]);
+        // There are more wrong ones than it is looked at: what has been found stays.
+        let text = format!("{good}\n{}", "> ::: mermaid\n> A\n\n:::\n\n".repeat(20));
+        assert_eq!(blocks(&text), ["C\n"]);
     }
 }
