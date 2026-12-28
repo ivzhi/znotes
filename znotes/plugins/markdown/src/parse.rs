@@ -1139,7 +1139,6 @@ mod tests {
         }
     }
 
-    /// FR-S7: only a check box, and only in the state that was on the page.
     /// Marks that are hidden from the parser come back in a title too.
     #[test]
     fn titles_of_alerts() {
@@ -1157,6 +1156,7 @@ mod tests {
         assert_eq!(titles("> [!NOPE]\n\n[!NOTE]\n\n    > [!NOTE]\n"), []);
     }
 
+    /// FR-S7: only a check box, and only in the state that was on the page.
     #[test]
     fn check_boxes() {
         for line in ["- [ ]", "  * [ ]", "> 1. + [ ]", "12) [ ]", "-\t[ ]", ": - [ ]"] {
