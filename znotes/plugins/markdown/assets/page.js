@@ -11,13 +11,13 @@
 
   /** Tags that are let through, with their attributes. Everything on the page is made here, nothing is moved over. */
   const TAGS = new Map(Object.entries({
-    a: 'href', abbr: '', article: '', aside: '', b: '', bdi: '', bdo: '', big: '', blockquote: '', br: '', caption: '', center: '',
+    a: 'href data-back', abbr: '', article: '', aside: '', b: '', bdi: '', bdo: '', big: '', blockquote: '', br: '', caption: '', center: '',
     cite: '', code: '', col: 'span', colgroup: 'span', dd: '', del: '', details: 'open', dfn: '', div: '', dl: '', dt: '', em: '',
     figcaption: '', figure: '', footer: '', h1: '', h2: '', h3: '', h4: '', h5: '', h6: '', header: '', hr: '', i: '', ins: '',
     kbd: '', li: 'value', main: '', mark: '', nav: '', ol: 'start reversed type', p: '', pre: '', q: '', rp: '', rt: '', ruby: '',
     s: '', samp: '', section: '', small: '', span: '', strike: '', strong: '', sub: '', summary: '', sup: '', table: '', tbody: '',
     td: 'colspan rowspan', tfoot: '', th: 'colspan rowspan', thead: '', time: '', tr: '', tt: '', u: '', ul: '', var: '', wbr: '',
-  }).map(([tag, own]) => [tag, ['data-l', 'data-n', 'data-more', 'title', 'align', 'dir', 'lang', ...own.split(' ').filter(Boolean)]]));
+  }).map(([tag, own]) => [tag, ['data-l', 'data-n', 'data-more', 'data-note', 'title', 'align', 'dir', 'lang', ...own.split(' ').filter(Boolean)]]));
   /** Dropped with everything inside. Of other tags the text stays. */
   const DROPPED = new Set(['script', 'style', 'iframe', 'frame', 'frameset', 'svg', 'math', 'link', 'meta', 'base', 'title',
     'object', 'embed', 'applet', 'template', 'audio', 'video', 'canvas']);
@@ -33,8 +33,16 @@
       const language = /^language-([\w+#.-]{1,40})$/.exec(source.className);
       if (language) to.dataset.language = language[1].toLowerCase();
     }
+    if (tag === 'a') backLink(to);
     if (tag === 'details') to.dataset.open = to.open;
     return to;
+  }
+
+  /** From a footnote to the text (html.rs): the arrow alone says nothing to VoiceOver. */
+  function backLink(a) {
+    if (!a.hasAttribute('data-back')) return;
+    a.title = images.back;
+    a.setAttribute('aria-label', images.back);
   }
 
   /** What the click does is up to links.rs; here only schemes that must not even be in the page are cut off. */
@@ -84,9 +92,9 @@
 
   /**
    * Set by view.rs. folder: the document has one, so relative paths lead somewhere; web: images from the web are allowed;
-   * version: another one means that files have to be read again; load, save: texts.
+   * version: another one means that files have to be read again; load, save, back: texts.
    */
-  let images = { folder: false, web: false, version: 0, load: '', save: '' };
+  let images = { folder: false, web: false, version: 0, load: '', save: '', back: '' };
 
   /** An image lives in a holder, which shows the image itself or a frame instead of it. */
   function image(source) {
@@ -592,6 +600,7 @@
     setup(settings) {
       images = settings;
       document.querySelectorAll('.pic').forEach(draw);
+      document.querySelectorAll('a[data-back]').forEach(backLink);
       askAgain((holder) => holder.bad || INCLUDES.test(holder.source.text));
     },
     /** Something that diagrams waited for is there. */

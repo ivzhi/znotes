@@ -1064,6 +1064,32 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("after.ui")["text"] as? String, "[b](b.md#section-120)")
     }
 
+    // IVZH-284: the number leads to the footnote and the arrow back to its first reference, `#name` to a heading with
+    // `{#name}`. Both sides go. The definition stands in the middle of the document, and the text is not changed.
+    func testFootnotesAndNamesOfHeadings() throws {
+        let filler = { (from: Int) in (from..<from + 100).map { "## Section \($0)\n\ntext\n\n" }.joined() }
+        let text = "[own](#привет)\n\n" + filler(0) + "first[^имя]\n\n" + filler(100) + "[^имя]: note\n\n    - [ ] task\n\n" + filler(200)
+            + "second[^имя]\n\n## Named {#привет}\n\n" + filler(300)
+        let a = try file("a.md", text)
+        let near = { (js: String) in self.until("(r => r.top > -5 && r.top < innerHeight / 2)(\(js).getBoundingClientRect())", "true") }
+        let references = "[...document.querySelectorAll('a')].filter(a => a.hash === '#fn:' + encodeURIComponent('имя'))"
+        let back = "document.querySelector('a[data-back]')", named = "[...document.querySelectorAll('h2')].find(h => h.textContent === 'Named')"
+        let click = { (js: String) in self.eval("\(js).click()", "x") }
+        try launch([open(a), command("mode-split"), until("document.querySelectorAll('h2').length", "401"),
+                    eval("\(references).map(a => a.textContent).join() + ' ' + document.querySelector('[data-note] sup').textContent", "numbers"),
+                    eval("\(back).title + '|' + \(back).getAttribute('aria-label')", "label"),
+                    click("\(references)[1]"), near("document.querySelector('[data-note]')"), state("\"first\":\"[^имя]: note\""),
+                    click(back), near("\(references)[0]"), state("\"first\":\"first"),
+                    click("document.querySelector('a')"), near(named), state("\"first\":\"## Named"), ui("read"),
+                    scrollSource(text, 150), onTop(150), scrollSource(text, 250), onTop(250), scrollPage(220), sourceShows(220),
+                    click("document.querySelector('[data-note] input')"), until("document.querySelector('[data-note] input').checked", "true"),
+                    ui("checked")])
+        XCTAssertEqual(try value("numbers"), "\"1,1 1\"")
+        XCTAssertEqual(try value("label"), "\"Назад к тексту|Назад к тексту\"")
+        XCTAssertEqual(try json("read.ui")["text"] as? String, text)
+        XCTAssertEqual(try json("checked.ui")["text"] as? String, text.replacingOccurrences(of: "[ ]", with: "[x]"))
+    }
+
     // FR-S7, 18, 34: a click in a CRLF file changes one character and nothing else; ⌘Z, pressed while the preview has the focus, takes it back.
     func testCheckBoxes() throws {
         let filler = (0..<100).map { "paragraph \($0)\n\n" }.joined()
