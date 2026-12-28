@@ -2,9 +2,9 @@
 
 use crate::diagram::{self, Diagrams};
 use crate::diagram_load::{Drawer, Source, Trouble};
-use crate::diagram_wire::{self, Drawing};
-use crate::image_load::{self, Decoder, Downloads};
-use crate::images::{Image, Reader};
+use crate::diagram_wire::{self, Drawing, Language, LARGEST_FILE};
+use crate::image_load::{self, Decoder, Downloads, Loaded, Rules};
+use crate::images::{Image, Reader, LARGEST};
 use crate::modes::{self, Mode, Opening};
 use crate::read;
 use crate::strings;
@@ -104,6 +104,8 @@ pub struct App {
     /// Images of the formatted text.
     pub files: Reader,
     pub downloads: Downloads,
+    /// Files from the web that diagrams include.
+    pub texts: Downloads,
     pub decoder: Decoder,
     pub diagrams: Diagrams,
     /// The journal has been told that images cannot be decoded.
@@ -121,6 +123,9 @@ pub struct App {
     pub evals: HashMap<u64, String>,
     /// Tests: images that have been read, kept from the pages as if the disk were slow.
     pub held: Option<Vec<(u64, u64, Option<Image>)>>,
+    /// Tests: the web, by address, and what has been asked for there.
+    pub web: HashMap<String, Box<dyn Fn() -> Loaded>>,
+    pub requests: Vec<String>,
 }
 
 impl App {
@@ -157,7 +162,17 @@ impl App {
             files: Reader::new(Arc::new(move |key, task, image| {
                 later(host, move |a| a.image_came(key, task, image.map(|i| i.1)))
             })),
-            downloads: Downloads::new(Arc::new(move |task, data| later(host, move |a| a.downloaded(task, data)))),
+            downloads: Downloads::new(
+                Rules { largest: LARGEST as usize, follow: true },
+                Arc::new(move |task, loaded| {
+                    let data = if let Loaded::Data(d) = loaded { Some(d) } else { None };
+                    later(host, move |a| a.downloaded(task, data))
+                }),
+            ),
+            texts: Downloads::new(
+                Rules { largest: LARGEST_FILE, follow: false },
+                Arc::new(move |task, loaded| later(host, move |a| a.include_downloaded(task, loaded))),
+            ),
             decoder: Decoder::new(
                 image_load::program(),
                 Arc::new(move |task, p| later(host, move |a| a.image_decoded(task, p))),
@@ -175,6 +190,8 @@ impl App {
             reads: 0,
             evals: HashMap::new(),
             held: None,
+            web: HashMap::new(),
+            requests: Vec::new(),
         })
     }
 
@@ -190,6 +207,7 @@ impl App {
                 self.worker.forget(doc.handle());
                 self.forget_images(doc.handle());
                 self.diagrams.forget_tab(doc.handle());
+                self.forget_includes(doc.handle());
                 self.forget_form(doc.handle());
                 self.tabs.remove(&doc.handle());
                 self.next_images();
@@ -709,6 +727,7 @@ impl App {
     pub fn refresh(&mut self, key: u64) {
         self.reload_images(key, false);
         self.diagrams.forget_troubles();
+        self.refresh_includes(key);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.on_screen) else { return };
         tab.fail = None;
         self.set_up_page(key, true);
@@ -775,7 +794,8 @@ impl App {
         let (holder, turn, dark) = (number()?, number()?, number()? == 1);
         let language = diagram::language(head.next()?)?;
         let place = diagram::Place { tab, generation, holder, turn, language };
-        let source = Source { language, dark, text: text.into() };
+        let includes = if language == Language::PlantUml { self.access(tab, text) } else { None };
+        let source = Source { language, dark, text: text.into(), includes };
         if let Some(answer) = self.diagrams.ask(place, source) {
             self.tell_diagram(place, &answer);
         }
@@ -792,7 +812,8 @@ impl App {
         }
     }
 
-    fn tell_diagram(&self, place: diagram::Place, answer: &diagram::Answer) {
+    fn tell_diagram(&mut self, place: diagram::Place, answer: &diagram::Answer) {
+        self.offer(place, answer);
         let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);
         if let Some(v) = tab.and_then(|t| t.view.as_ref()) {
             v.call(NO_ANSWER, &diagram::call(self.host, place, answer));
@@ -1200,6 +1221,9 @@ impl App {
                 }
                 Some(("diagram", m)) => {
                     self.draw_diagram(key, generation, m);
+                }
+                Some(("include", m)) => {
+                    self.allow(key, m);
                 }
                 _ if m == "load" => self.load_images(key),
                 _ if m == "escape" => {

@@ -188,13 +188,13 @@ fn mistakes_in_plantuml() {
             0,
             "Your data does not sound like YAML data",
         ),
-        (uml("!include https://example.com/a.puml"), Fault::Missing, 2, "https://example.com/a.puml"),
-        (uml("!includeurl https://example.com/a.puml"), Fault::Missing, 2, "https://example.com/a.puml"),
-        (uml("!include_many ../b.puml"), Fault::Missing, 2, "../b.puml"),
-        (uml("!includesub c.puml!PART"), Fault::Missing, 2, "c.puml!PART"),
-        (uml("!include ../../secret.txt"), Fault::Missing, 2, "../../secret.txt"),
-        (uml("!include <tupadr3/common>"), Fault::Missing, 2, "<tupadr3/common>"),
-        (uml("!theme x from https://example.com/themes\nA -> B"), Fault::Missing, 2, "https://example.com/themes"),
+        (uml("!include https://example.com/a.puml"), Fault::Asked, 0, "https://example.com/a.puml"),
+        (uml("!includeurl https://example.com/a.puml"), Fault::Asked, 0, "https://example.com/a.puml"),
+        (uml("!include_many ../b.puml"), Fault::Asked, 0, "../b.puml"),
+        (uml("!includesub c.puml!PART"), Fault::Asked, 0, "c.puml"),
+        (uml("!include ../../secret.txt"), Fault::Asked, 0, "../../secret.txt"),
+        (uml("!include <tupadr3/common>"), Fault::Asked, 0, "<tupadr3/common>"),
+        (uml("!theme x from https://example.com/themes\nA -> B"), Fault::Asked, 0, "https://example.com/themes/puml-theme-x.puml"),
         ("@startdot\ndigraph { a [image=\"/etc/hosts\"] }\n@enddot".into(), Fault::Kind, 0, "Diagram not supported"),
         (
             "@startdot\ndigraph { a [shapefile=\"/etc/hosts\"] }\n@enddot".into(),
@@ -337,7 +337,7 @@ fn a_text_of_plantuml_reaches_nothing() {
         let text = match engine.draw(line, false, "") {
             Ok(drawing) => svg_clean::clean(&drawing.svg, drawing.size).unwrap_or_else(|| panic!("{line}")),
             Err(failure) => {
-                assert!([Fault::Text, Fault::Missing].contains(&failure.fault), "{line}: {failure:?}");
+                assert!([Fault::Text, Fault::Missing, Fault::Asked].contains(&failure.fault), "{line}: {failure:?}");
                 continue;
             }
         };

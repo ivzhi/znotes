@@ -35,6 +35,8 @@ fn plantuml() -> String {
             "if(BH(b,E(1227))||BH(b,E(1228)))break a;if(a.cA2){if(!BH(b,E(1229)))break a;",
         ),
         ("if(!BH(d,E(1227))&&!BH(d,E(1228))){b=B5D(b,CIC(d,c),E(1531));", "{b=B5D(b,CIC(d,c),E(1531));"),
+        // The same for themes: it would read their addresses itself, in a way that is not there.
+        ("if(d!==null){if(CAM(d)){", "if(d!==null){if(CAM(d)||BH(d,E(1227))||BH(d,E(1228))){"),
         // It tries the kind of the last diagram first, and `A -> B` is right in several kinds: what one block looks like
         // must not depend on another.
         ("if(Bzz(d)<10)a.b4L=null;", "a.b4L=null;"),
