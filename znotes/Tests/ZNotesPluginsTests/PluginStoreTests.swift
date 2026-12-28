@@ -351,6 +351,8 @@ final class PluginStoreTests: PluginTestCase {
             "ZnTableCursor": size(ZnTableCursor.self), "ZnTableCursor.row": MemoryLayout<ZnTableCursor>.offset(of: \.row)!,
             "ZnTableCursor.columns": MemoryLayout<ZnTableCursor>.offset(of: \.columns)!,
             "ZnTableCursor.deco_id": MemoryLayout<ZnTableCursor>.offset(of: \.deco_id)!,
+            "ZnWidgetText": size(ZnWidgetText.self), "ZnWidgetText.text": MemoryLayout<ZnWidgetText>.offset(of: \.text)!,
+            "ZN_WIDGET_TEXT_MIN_SIZE": PluginRuntime.minWidgetTextSize,
             "ZN_EDIT_MIN_SIZE": PluginRuntime.minEditSize, "ZN_TABLE_MIN_SIZE": PluginRuntime.minTableSize,
             "ZN_TABLE_CELL_MIN_SIZE": MemoryLayout<ZnTableCell>.offset(of: \.after)! + size(ZnStr.self),
             "ZnEvent": size(ZnEvent.self), "ZnEvent.doc": MemoryLayout<ZnEvent>.offset(of: \.doc)!,

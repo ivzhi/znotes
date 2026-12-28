@@ -6,6 +6,7 @@
 pub const ZN_ABI_VERSION: u32 = 1;
 pub const ZN_ABI_DRAFT_REVISION: u32 = 4;
 pub const ZN_DOC_STATE_MAX: u32 = 4096;
+pub const ZN_WIDGET_TEXT_MAX: u32 = 256;
 pub type ZnStatus = i32;
 pub const ZN_OK: _bindgen_ty_1 = 0;
 pub const ZN_ERR_INVALID_ARG: _bindgen_ty_1 = -1;
@@ -162,6 +163,7 @@ pub const ZN_WIDGET_HRULE: ZnWidgetKind = 1;
 pub const ZN_WIDGET_CUSTOM: ZnWidgetKind = 2;
 pub const ZN_WIDGET_IMAGE: ZnWidgetKind = 3;
 pub const ZN_WIDGET_TABLE: ZnWidgetKind = 4;
+pub const ZN_WIDGET_TEXT: ZnWidgetKind = 5;
 pub type ZnWidgetKind = ::core::ffi::c_uint;
 pub const ZN_WIDGET_CHECKED: _bindgen_ty_6 = 1;
 pub type _bindgen_ty_6 = ::core::ffi::c_uint;
@@ -195,6 +197,13 @@ pub const ZN_TABLE_DELETE_ROW: ZnTableAction = 2;
 pub type ZnTableAction = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct ZnWidgetText {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub text: ZnStr,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct ZnTableCursor {
     pub struct_size: u32,
     pub row: u32,
@@ -214,6 +223,8 @@ pub const ZN_COLOR_QUOTE_BAR: ZnColorToken = 6;
 pub const ZN_COLOR_HIGHLIGHT: ZnColorToken = 7;
 pub const ZN_COLOR_WARNING: ZnColorToken = 8;
 pub const ZN_COLOR_ERROR: ZnColorToken = 9;
+pub const ZN_COLOR_SUCCESS: ZnColorToken = 10;
+pub const ZN_COLOR_IMPORTANT: ZnColorToken = 11;
 pub type ZnColorToken = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

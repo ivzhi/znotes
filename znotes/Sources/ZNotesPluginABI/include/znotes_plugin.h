@@ -198,7 +198,8 @@ enum {
 typedef enum ZnWidgetKind {
     ZN_WIDGET_CHECKBOX = 0, ZN_WIDGET_HRULE = 1, ZN_WIDGET_CUSTOM = 2,
     ZN_WIDGET_IMAGE = 3,  /* reserved: capability "decorations.widget.image" */
-    ZN_WIDGET_TABLE = 4   /* a grid with cells to edit, see ZnTable; capability "decorations.widget.table" */
+    ZN_WIDGET_TABLE = 4,  /* a grid with cells to edit, see ZnTable; capability "decorations.widget.table" */
+    ZN_WIDGET_TEXT = 5    /* a short text, see ZnWidgetText; capability "decorations.widget.text" */
 } ZnWidgetKind;
 
 enum { ZN_WIDGET_CHECKED = 1u << 0 };
@@ -235,6 +236,15 @@ typedef enum ZnTableAction {
     ZN_TABLE_DELETE_ROW = 2  /* the row with the cursor; never the header */
 } ZnTableAction;
 
+/* `widget_data` of a TEXT: what is shown in place of the source, in the font of the line. One line of 1 to
+ * ZN_WIDGET_TEXT_MAX bytes without control characters. Its colour is fg_token of the decoration, its style the BOLD,
+ * ITALIC, MONO, STRIKE and UNDERLINE of style_flags. */
+typedef struct ZnWidgetText {
+    uint32_t struct_size;
+    uint32_t reserved;
+    ZnStr text;
+} ZnWidgetText;
+
 /* The cell of a TABLE that has the cursor on the screen (table_cursor_get). */
 typedef struct ZnTableCursor {
     uint32_t struct_size;
@@ -247,7 +257,9 @@ typedef struct ZnTableCursor {
 /* Theme colour tokens (0 = none). The host maps them to light/dark colours. */
 typedef enum ZnColorToken {
     ZN_COLOR_NONE = 0, ZN_COLOR_TEXT = 1, ZN_COLOR_SECONDARY = 2, ZN_COLOR_ACCENT = 3, ZN_COLOR_LINK = 4,
-    ZN_COLOR_CODE_BG = 5, ZN_COLOR_QUOTE_BAR = 6, ZN_COLOR_HIGHLIGHT = 7, ZN_COLOR_WARNING = 8, ZN_COLOR_ERROR = 9
+    ZN_COLOR_CODE_BG = 5, ZN_COLOR_QUOTE_BAR = 6, ZN_COLOR_HIGHLIGHT = 7, ZN_COLOR_WARNING = 8, ZN_COLOR_ERROR = 9,
+    /* Capability "decorations.color.alerts": green and purple. Older hosts take them for "none". */
+    ZN_COLOR_SUCCESS = 10, ZN_COLOR_IMPORTANT = 11
 } ZnColorToken;
 
 /* Element of the ZnArray given to set_decorations. Fields are read by `kind`. */
@@ -256,15 +268,15 @@ typedef struct ZnDecoration {
     ZnRange range;
     uint32_t kind;         /* ZnDecorationKind */
     uint32_t flags;        /* ZN_DECO_* */
-    uint32_t style_flags;  /* ZN_STYLE_* (STYLE) */
+    uint32_t style_flags;  /* ZN_STYLE_* (STYLE, a TEXT widget) */
     float font_scale;      /* STYLE: font size multiplier, 0 = 1 */
-    uint32_t fg_token;     /* STYLE */
+    uint32_t fg_token;     /* STYLE, a TEXT widget */
     uint32_t bg_token;     /* STYLE, BLOCK */
     uint32_t bar_token;    /* BLOCK */
     uint32_t widget_kind;  /* ZnWidgetKind (WIDGET) */
     uint32_t widget_flags; /* ZN_WIDGET_* */
     float widget_width;    /* hint in points (CUSTOM), 0 = the rest of the line; the host lays out the real rectangle */
-    const void *widget_data; /* TABLE: ZnTable; reserved for IMAGE */
+    const void *widget_data; /* TABLE: ZnTable; TEXT: ZnWidgetText; reserved for IMAGE */
     /* HIDE, WIDGET: the source is shown while the cursor is in this range, its ends included. len = 0: no range of
      * its own, ZN_DECO_REVEAL_ON_CARET_LINE decides by the lines of the decoration. */
     ZnRange reveal_range;
@@ -416,15 +428,17 @@ typedef struct ZnPluginApiV1 {
 
 /* Smallest plugin table the v1 host accepts: everything up to and including on_command. */
 #define ZN_PLUGIN_API_V1_MIN_SIZE (offsetof(ZnPluginApiV1, on_command) + sizeof(void *))
-/* Smallest elements accepted in arrays, and the smallest ZnTable. They end at a field of v1 and never at sizeof of a
+/* Smallest elements accepted in arrays, and the smallest ZnTable and ZnWidgetText. They end at a field of v1 and never at sizeof of a
  * struct that may grow: a new field must not refuse plugins built before it. */
 #define ZN_EDIT_MIN_SIZE (offsetof(ZnEdit, text) + sizeof(ZnStr))
 #define ZN_RANGE_MIN_SIZE sizeof(ZnRange)
 #define ZN_TOOLBAR_ITEM_MIN_SIZE (offsetof(ZnToolbarItem, command_id) + sizeof(ZnStr))
 #define ZN_TABLE_MIN_SIZE (offsetof(ZnTable, cells) + sizeof(ZnArray))
 #define ZN_TABLE_CELL_MIN_SIZE (offsetof(ZnTableCell, after) + sizeof(ZnStr))
+#define ZN_WIDGET_TEXT_MIN_SIZE (offsetof(ZnWidgetText, text) + sizeof(ZnStr))
 #define ZN_DECORATION_MIN_SIZE (offsetof(ZnDecoration, bar_token) + sizeof(uint32_t))
 #define ZN_DOC_STATE_MAX 4096
+#define ZN_WIDGET_TEXT_MAX 256
 
 /* ---- Symbols a plugin exports ------------------------------------------------------------------------------ */
 

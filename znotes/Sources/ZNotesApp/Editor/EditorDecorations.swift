@@ -651,7 +651,7 @@ final class EditorDecorations {
             return .init(cell: cell.index, shown: cell.shown, composed: composed)
         }
         grid.update(table.grid, start: table.range.location, active: active, changed: changed, isRestyled: stylesAreStale, text: textView.text, style: cellStyle) { range in
-            store.decorations(in: range).map(\.decoration).filter { $0.kind == .style || $0.kind == .hide }
+            store.decorations(in: range).map(\.decoration).filter { $0.kind == .style || $0.kind == .hide || $0.text != nil }
         }
     }
 

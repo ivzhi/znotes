@@ -483,6 +483,24 @@ final class RawTable {
     }
 }
 
+/// The same for the text of a widget.
+final class RawWidgetText {
+    let data = UnsafeMutablePointer<ZnWidgetText>.allocate(capacity: 1)
+    private let text: UnsafeMutableBufferPointer<UInt8>
+
+    init(_ s: String) {
+        text = .allocate(capacity: s.utf8.count)
+        _ = text.initialize(from: s.utf8)
+        data.initialize(to: ZnWidgetText(struct_size: UInt32(MemoryLayout<ZnWidgetText>.size), reserved: 0, text: ZnStr(
+            ptr: UnsafeRawPointer(text.baseAddress)?.assumingMemoryBound(to: CChar.self), len: text.count)))
+    }
+
+    deinit {
+        data.deallocate()
+        text.deallocate()
+    }
+}
+
 /// How a part of the text looks in the editor, see `ZNotesDoc.setDecorations`. The text itself does not change.
 public struct ZNotesDecoration: Equatable {
     /// When what is hidden shows its source.
@@ -504,6 +522,9 @@ public struct ZNotesDecoration: Equatable {
         /// lines of the table without the last line break. `ZNotesEvent.widget` asks for a change of its rows with a
         /// `ZnTableAction`.
         case table(ZNotesTable)
+        /// A short text in the font of the line, up to `ZN_WIDGET_TEXT_MAX` bytes in one line; ask for the capability
+        /// `decorations.widget.text`. `flags`: `ZN_STYLE_BOLD`, `ITALIC`, `MONO`, `STRIKE`, `UNDERLINE`.
+        case text(String, flags: UInt32 = 0, foreground: ZnColorToken = ZN_COLOR_NONE)
     }
 
     public enum Kind: Equatable {
@@ -532,7 +553,7 @@ public struct ZNotesDecoration: Equatable {
         self.kind = kind
     }
 
-    /// `widget_data` is empty: see `RawTable`.
+    /// `widget_data` is empty: see `RawTable` and `RawWidgetText`.
     var raw: ZnDecoration {
         var d = ZnDecoration()
         d.deco_id = id
@@ -564,6 +585,10 @@ public struct ZNotesDecoration: Equatable {
             case .rule: d.widget_kind = ZN_WIDGET_HRULE.rawValue
             case .custom: d.widget_kind = ZN_WIDGET_CUSTOM.rawValue
             case .table: d.widget_kind = ZN_WIDGET_TABLE.rawValue
+            case let .text(_, flags, foreground):
+                d.widget_kind = ZN_WIDGET_TEXT.rawValue
+                d.style_flags = flags
+                d.fg_token = foreground.rawValue
             }
         }
         switch reveal {
@@ -604,16 +629,20 @@ public enum ZNotesHostCommand: String {
 public extension ZNotesDoc {
     /// Puts `decorations` in place of everything `layer` had. A layer made for an older revision is dropped.
     func setDecorations(_ decorations: [ZNotesDecoration], layer: UInt32, revision: UInt64) throws {
-        var tables: [RawTable] = []
+        var tables: [RawTable] = [], texts: [RawWidgetText] = []
         let raw = decorations.map { d in
             var raw = d.raw
             if case let .widget(.table(table), _, _, _) = d.kind {
                 tables.append(RawTable(table))
                 raw.widget_data = UnsafeRawPointer(tables[tables.count - 1].table)
             }
+            if case let .widget(.text(text, _, _), _, _, _) = d.kind {
+                texts.append(RawWidgetText(text))
+                raw.widget_data = UnsafeRawPointer(texts[texts.count - 1].data)
+            }
             return raw
         }
-        try withExtendedLifetime(tables) {
+        try withExtendedLifetime((tables, texts)) {
             try raw.withUnsafeBufferPointer { p in
                 let arr = ZnArray(ptr: UnsafeRawPointer(p.baseAddress), n: p.count, elem_size: MemoryLayout<ZnDecoration>.stride)
                 try ZNotesError.check(host.table.set_decorations(host.me, handle, revision, layer, arr))
