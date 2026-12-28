@@ -855,10 +855,24 @@ mod tests {
         let cells: Vec<_> = t.cells.iter().map(|c| (units(text, c.place), units(text, c.range))).collect();
         let want = [(" а ", "а"), (" б ", "б"), (" 1 ", "1"), ("", "")];
         assert_eq!(cells, want.map(|(a, b)| (a.to_string(), b.to_string())));
-        assert_eq!(t.cells[3].missing, Some([" ".to_string(), " |".to_string()]));
+        assert_eq!(t.cells[3].missing, Some([" ".into(), " |".into()]));
         // znotes shows nothing in place of such lines.
         let long = |n: usize| decorations(&format!("|{}|\n|-|", "a".repeat(n - 2))).len();
         assert_eq!((long(10_000), long(10_001)), (1, 0));
+    }
+
+    /// Short rows of wide tables, many in a document.
+    #[test]
+    fn missing_cells_share_their_text() {
+        let table = format!("{}\n{}\na\n\n", "a|".repeat(1000), "-|".repeat(1000));
+        let all = decorations(&table.repeat(72));
+        let tables = all.iter().filter_map(|d| match &d.what {
+            What::Widget(Widget::Table(t)) => Some(t),
+            _ => None,
+        });
+        let missing: Vec<_> = tables.flat_map(|t| &t.cells).filter_map(|c| c.missing.as_ref()).collect();
+        assert_eq!(missing.len(), 72 * 999);
+        assert!(missing.iter().all(|m| m.iter().all(|t| matches!(t, std::borrow::Cow::Borrowed(_)))));
     }
 
     /// A block inside a block, with Cyrillic and emoji before every mark.
