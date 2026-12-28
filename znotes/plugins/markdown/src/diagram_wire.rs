@@ -296,7 +296,7 @@ pub fn read_paths(from: &mut impl Read) -> io::Result<Vec<String>> {
 }
 
 /// After its sign.
-fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
+pub fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
     let fault = match array(from)? {
         [0] => Fault::Text,
         [1] => Fault::Kind,

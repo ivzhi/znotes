@@ -4136,6 +4136,12 @@
         "note": "field: a number from 1 to 10",
         "text": ""
       },
+      "Copy Picture": {
+        "ru": "Копировать картинку",
+        "en": "Copy Picture",
+        "note": "a button that copies a diagram as an image",
+        "text": ""
+      },
       "Could not load {}. To try again, refresh the preview.": {
         "ru": "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.",
         "en": "Could not load {}. To try again, refresh the preview.",
@@ -4193,6 +4199,36 @@
         },
         "text": ""
       },
+      "Diagram: Copy Picture": {
+        "ru": "Диаграмма: копировать картинку",
+        "en": "Diagram: Copy Picture",
+        "text": ""
+      },
+      "Diagram: Fit": {
+        "ru": "Диаграмма: вписать",
+        "en": "Diagram: Fit",
+        "text": ""
+      },
+      "Diagram: Open Large": {
+        "ru": "Диаграмма: открыть крупно",
+        "en": "Diagram: Open Large",
+        "text": ""
+      },
+      "Diagram: Save PNG…": {
+        "ru": "Диаграмма: сохранить PNG…",
+        "en": "Diagram: Save PNG…",
+        "text": ""
+      },
+      "Diagram: Zoom In": {
+        "ru": "Диаграмма: крупнее",
+        "en": "Diagram: Zoom In",
+        "text": ""
+      },
+      "Diagram: Zoom Out": {
+        "ru": "Диаграмма: мельче",
+        "en": "Diagram: Zoom Out",
+        "text": ""
+      },
       "Done": {
         "ru": "Готово",
         "en": "Done",
@@ -4215,6 +4251,12 @@
       "File or address": {
         "ru": "Файл или адрес",
         "en": "File or address",
+        "text": ""
+      },
+      "Fit": {
+        "ru": "Вписать",
+        "en": "Fit",
+        "note": "a button: the diagram is as wide as there is room for it",
         "text": ""
       },
       "Flowchart": {
@@ -4387,6 +4429,12 @@
         },
         "text": ""
       },
+      "No diagram: the commands for diagrams work in Split": {
+        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите»",
+        "en": "No diagram: the commands for diagrams work in Split",
+        "note": "a short message: the command did nothing; \"Split\" is a view mode",
+        "text": ""
+      },
       "Not an ordinary file: {}": {
         "ru": "Это не обычный файл: {}",
         "en": "Not an ordinary file: {}",
@@ -4419,6 +4467,12 @@
         "ru": "Интернет-магазин",
         "en": "Online store",
         "note": "in an example of a diagram",
+        "text": ""
+      },
+      "Open Large": {
+        "ru": "Открыть крупно",
+        "en": "Open Large",
+        "note": "a button that opens the diagram in a window of its own",
         "text": ""
       },
       "Open Link": {
@@ -4535,6 +4589,12 @@
       "Save Document": {
         "ru": "Сохранить документ",
         "en": "Save Document",
+        "text": ""
+      },
+      "Save PNG…": {
+        "ru": "Сохранить PNG…",
+        "en": "Save PNG…",
+        "note": "a button that opens the window to save a diagram as an image",
         "text": ""
       },
       "Save the file so that the diagram can include other files": {
@@ -4721,6 +4781,16 @@
         "en": "The diagram is too large",
         "text": ""
       },
+      "The diagram is too large: a smaller picture is copied": {
+        "ru": "Диаграмма слишком большая: картинка скопирована уменьшенной",
+        "en": "The diagram is too large: a smaller picture is copied",
+        "text": ""
+      },
+      "The diagram is too large: a smaller picture is saved": {
+        "ru": "Диаграмма слишком большая: картинка сохранена уменьшенной",
+        "en": "The diagram is too large: a smaller picture is saved",
+        "text": ""
+      },
       "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.": {
         "ru": "Диаграмма рисовалась дольше 10 секунд и остановлена. Чтобы попробовать снова, обновите рендер.",
         "en": "The diagram took more than 10 seconds and was stopped. To try again, refresh the preview.",
@@ -4766,6 +4836,29 @@
         "note": "a short message: the command did nothing",
         "text": ""
       },
+      "The picture could not be copied": {
+        "ru": "Не удалось скопировать картинку",
+        "en": "The picture could not be copied",
+        "text": ""
+      },
+      "The picture could not be saved: {}": {
+        "ru": "Не удалось сохранить картинку: {}",
+        "en": "The picture could not be saved: {}",
+        "values": {
+          "{}": "why, a message of macOS"
+        },
+        "text": ""
+      },
+      "The picture is copied": {
+        "ru": "Картинка скопирована",
+        "en": "The picture is copied",
+        "text": ""
+      },
+      "The picture is saved": {
+        "ru": "Картинка сохранена",
+        "en": "The picture is saved",
+        "text": ""
+      },
       "The preview is not responding.": {
         "ru": "Рендер не отвечает.",
         "en": "The preview is not responding.",
@@ -4808,6 +4901,12 @@
         "note": "under a diagram; a layout is a way to place its parts",
         "text": ""
       },
+      "This diagram has no picture yet": {
+        "ru": "У этой диаграммы ещё нет картинки",
+        "en": "This diagram has no picture yet",
+        "note": "a short message: the diagram at the cursor is still being drawn or has an error",
+        "text": ""
+      },
       "Timeline": {
         "ru": "Лента времени",
         "en": "Timeline",
@@ -4840,6 +4939,18 @@
         "ru": "Сайт",
         "en": "Website",
         "note": "in an example of a diagram: a part of the online store",
+        "text": ""
+      },
+      "Zoom In": {
+        "ru": "Крупнее",
+        "en": "Zoom In",
+        "note": "a button on a diagram and in its menu",
+        "text": ""
+      },
+      "Zoom Out": {
+        "ru": "Мельче",
+        "en": "Zoom Out",
+        "note": "a button on a diagram and in its menu",
         "text": ""
       },
       "contains": {

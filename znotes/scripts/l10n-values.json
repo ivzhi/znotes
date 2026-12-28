@@ -569,6 +569,9 @@
     "The file is larger than 1 MB: {}": [
       "path or address of the file"
     ],
+    "The picture could not be saved: {}": [
+      "why, a message of macOS"
+    ],
     "znotes loads only https addresses with the name of a server: {}": [
       "address"
     ],

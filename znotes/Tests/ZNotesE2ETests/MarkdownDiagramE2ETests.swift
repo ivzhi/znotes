@@ -310,7 +310,7 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
 
     /// Text of the page with everything that waits for the user, and the names on its buttons.
     private let asked = "[...document.querySelectorAll('.diagram .bad')].map(d => [...d.querySelectorAll('code')].map(c => c.innerText).join(' ') + ' | ' + [...d.querySelectorAll('button')].map(b => b.innerText + (b.disabled ? ' off' : '')).join(' ')).join('; ')"
-    private func press(_ n: Int, _ name: String) -> [String: Any] { eval("(document.querySelectorAll('.diagram button')[\(n)].click(), 1)", name) }
+    private func press(_ n: Int, _ name: String) -> [String: Any] { eval("(document.querySelectorAll('.diagram .bad button')[\(n)].click(), 1)", name) }
     private func web(_ address: String, _ kind: String, _ text: String = "") -> [String: Any] { command("test-web", "\(address)\n\(kind)\n\(text)") }
     private func requests(_ name: String) throws -> [String] { try XCTUnwrap(json(name + ".md")["requests"] as? [String]) }
 

@@ -8,9 +8,11 @@ mod bytes;
 mod decorate;
 mod diagram;
 mod diagram_load;
+mod diagram_view;
 mod diagram_wire;
 mod diff;
 mod edits;
+mod figures;
 mod files;
 mod forms;
 #[cfg(test)]
