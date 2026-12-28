@@ -230,13 +230,14 @@ fn limits() {
     for level in 1..=8 {
         groups += &format!("<g id=\"a{level}\">{}</g>", format!("<use href=\"#a{}\"/>", level - 1).repeat(10));
     }
+    use std::os::unix::process::ExitStatusExt;
     let output = run(&svg(40, 20, &groups), (800, 600));
-    assert_eq!((output.status.code(), output.stdout.len()), (Some(2), 0), "too much memory");
+    let ended = (output.status.code(), output.status.signal(), output.stdout.len());
+    assert_eq!(ended, (Some(2), None, 0), "too much memory");
 
     // Little memory and much work: large areas one over another.
     let layers = "<path d=\"M0 0H2000V2000H0Z\" fill=\"#00f\" fill-opacity=\".01\"/>".repeat(100_000);
     let output = run(&svg(2000, 2000, &layers), (4000, 4000));
-    use std::os::unix::process::ExitStatusExt;
     assert_eq!((output.status.signal(), output.stdout.len()), (Some(24), 0), "SIGXCPU: too much time");
 }
 

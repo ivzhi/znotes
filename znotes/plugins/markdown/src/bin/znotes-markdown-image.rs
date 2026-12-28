@@ -14,7 +14,9 @@ mod jail;
 mod raster;
 
 use std::ffi::c_int;
+use std::fs::File;
 use std::io::Read;
+use std::os::fd::FromRawFd;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -97,6 +99,8 @@ const RLIMIT_CPU: c_int = 0;
 
 extern "C" {
     fn setrlimit(what: c_int, limit: *const Limit) -> c_int;
+    fn dup(file: c_int) -> c_int;
+    fn dup2(from: c_int, to: c_int) -> c_int;
 }
 
 /// The process ends itself when the image needs too much, or when znotes is gone.
@@ -104,6 +108,16 @@ fn set_limits() -> bool {
     // SAFETY: a plain call of the system with a structure of its own type.
     let limited = unsafe { setrlimit(RLIMIT_CPU, &Limit { now: TIME, most: TIME }) == 0 };
     limited && jail::watch(MEMORY, Duration::from_millis(10), 2)
+}
+
+/// The standard output, for the answer alone. What else is printed there from now on goes where errors go: frameworks of
+/// macOS print too, as the decoder of HEIC and AVIF does on Intel, and the plugin takes no answer with anything more.
+fn answer_alone() -> Option<File> {
+    // SAFETY: plain calls of the system. The new file has one owner.
+    unsafe {
+        let answer = dup(1);
+        (answer > 2 && dup2(2, 1) == 1).then(|| File::from_raw_fd(answer))
+    }
 }
 
 fn main() -> ExitCode {
@@ -128,8 +142,12 @@ fn main() -> ExitCode {
     if std::io::stdin().lock().take(LARGEST_FILE).read_to_end(&mut file).is_err() {
         return ExitCode::FAILURE;
     }
+    // Only now: while it waits for the image it has no more than the three files.
+    let Some(mut answer) = answer_alone() else {
+        return ExitCode::from(2);
+    };
     let raster = objc2::rc::autoreleasepool(|_| decode::decode(&file, (width, height)));
-    match raster.map(|r| r.write(&mut std::io::stdout().lock())) {
+    match raster.map(|r| r.write(&mut answer)) {
         Some(Ok(())) => ExitCode::SUCCESS,
         _ => ExitCode::FAILURE,
     }
@@ -185,6 +203,8 @@ mod tests {
         assert!([&home, &own].iter().all(|p| std::fs::File::open(p).is_ok()));
         let before = SERVICES.iter().filter(|s| service(s)).count();
         assert!(before >= 4, "the names are right: {before}");
+        // A runner of GitHub may have no folder for fonts of the user: a file in it would be missing, not refused.
+        std::fs::create_dir_all(format!("{home}/Library/Fonts")).unwrap();
         let programs = ["/usr/bin/true", "/usr/bin/open", "/bin/sh"];
         // With the files that are open already: a new one would be refused before the program is.
         let run = |program: &str| Command::new(program).status();
