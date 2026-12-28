@@ -639,7 +639,7 @@ enum TestHooks {
             next(0.05)
         case "pluginUntil":
             // A plugin's test command that writes its answer into the file `path` (its argument: "<path>[\n<text>]"),
-            // repeated until the answer contains `pattern`.
+            // repeated until the answer contains `pattern`. An empty answer is "not ready": the command is repeated.
             let file = step.path ?? "", want = step.pattern ?? ""
             var asked = false, last = "none"
             waitUntil(timeout: step.timeout ?? 10, app: app,
@@ -647,8 +647,8 @@ enum TestHooks {
                 // The file is written and read here, on the main thread, again and again: a busy disk makes that wait.
                 MainLatency.withoutCounting {
                     if asked, let answer = FileManager.default.contents(atPath: file) {
-                        last = String(decoding: answer, as: UTF8.self)
-                        if want.isEmpty || last.contains(want) { return true }
+                        last = answer.isEmpty ? "not ready" : String(decoding: answer, as: UTF8.self)
+                        if !answer.isEmpty, want.isEmpty || last.contains(want) { return true }
                         asked = false
                     }
                     if !asked {

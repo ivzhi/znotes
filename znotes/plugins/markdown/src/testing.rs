@@ -1,6 +1,7 @@
 //! Commands for the end-to-end tests. They exist only when the app runs a test script (`ZNOTES_TEST_SCRIPT`).
 //!
 //! A command that answers gets the file for the answer in its id: `test-state:<file>`, `test-eval:<file>\n<JavaScript>`.
+//! An empty answer says that there is nothing to ask yet.
 
 use crate::app::App;
 use crate::bytes::Bytes;
@@ -91,6 +92,9 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?.press();
         return Ok(());
     }
+    if name == "test-eval" {
+        return eval(app, key, arg);
+    }
     // A button of the error of the first diagram in the text that has one: `<number>[ <address>]`.
     if name == "test-press-diagram" {
         let (number, before) = arg.split_once(' ').map_or((arg, None), |(n, address)| (n, Some(address)));
@@ -100,11 +104,6 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
     let view = tab.view.as_ref().ok_or(Error::PLUGIN)?;
     match name {
-        "test-eval" => {
-            let (file, js) = arg.split_once('\n').ok_or(Error::INVALID_ARG)?;
-            app.evals.insert(next, file.to_string());
-            view.call(next, &EVAL.replace('%', js));
-        }
         "test-kill" => view.kill_page(),
         // As a portion that never ends.
         "test-hang" => app.send(key, Some("while (true) {}".into())),
@@ -121,6 +120,18 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         "test-press" => view.press(arg == "stop"),
         _ => return Err(Error::NOT_FOUND),
     }
+    Ok(())
+}
+
+/// A page that is still loading would run the script in the empty document before it, or never answer; without a web
+/// view nothing runs at all. The answer is empty then, and the test asks again.
+fn eval(app: &mut App, key: u64, arg: &str) -> Result<()> {
+    let (file, js) = arg.split_once('\n').ok_or(Error::INVALID_ARG)?;
+    let next = app.id();
+    let page = app.tabs.get(&key).filter(|t| t.loaded).and_then(|t| t.view.as_ref()).filter(|v| v.has_web());
+    let Some(view) = page else { return write(file, "") };
+    app.evals.insert(next, file.to_string());
+    view.call(next, &EVAL.replace('%', js));
     Ok(())
 }
 
