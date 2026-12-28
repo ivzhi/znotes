@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use znotes_plugin::{Range16, TextIndex};
 
-/// CommonMark with tables, task lists, strikethrough, autolinks and a YAML block at the top of the file.
+/// CommonMark with tables, task lists, strikethrough (only `~~`, see `parse`), autolinks and a YAML block at the top of the file.
 fn options() -> Options<'static> {
     let mut o = Options::default();
     o.extension.strikethrough = true;
@@ -25,86 +25,119 @@ fn options() -> Options<'static> {
 
 /// Marks of a highlight.
 pub const HIGHLIGHT: &str = "==";
-/// The parser takes it for `:` of a definition. Here it is always a text.
-const TILDE: &str = "~";
-/// How many times a document may be parsed. Random texts need up to two.
-const ROUNDS: usize = 4;
+/// Marks of what is above and below the line. The parser takes the second one for `:` of a definition too, but here such
+/// a one is always a text.
+pub const SUPERSCRIPT: &str = "^";
+pub const SUBSCRIPT: &str = "~";
+/// How many times a document may be parsed. Before the last time all the marks of a block that is still wrong are hidden:
+/// random texts need up to three.
+const ROUNDS: usize = 5;
 /// Marks next to a mark are looked through up to here.
 const NEAR: usize = 100;
 /// What stands for a mark that is a text, while the document is parsed again. As long as the mark, so that no place in
-/// the document moves, and of the same kind for the marks next to it: `=` is a punctuation character.
+/// the document moves, and for `==` of the same kind for the marks next to it: `=` is a punctuation character.
 const FOR_HIGHLIGHT: core::ops::RangeInclusive<char> = '\u{700}'..='\u{70d}';
-const FOR_TILDE: core::ops::RangeInclusive<char> = '\u{1}'..='\u{8}';
+const FOR_SUBSCRIPT: core::ops::RangeInclusive<char> = '\u{1}'..='\u{8}';
+const FOR_SUPERSCRIPT: core::ops::RangeInclusive<char> = '\u{e}'..='\u{1b}';
 
 /// The document as every mode sees it. The parser has the rest of the syntax too, but reads too much in ordinary texts:
-/// in `a==b and c==d` it would highlight `b and c`. Marks that are wrong by the rules below are hidden from it, and the
-/// document is parsed again.
+/// in `a==b and c==d` it would highlight `b and c`, in `2^10 and 3^4` it would raise `10 and 3`. Marks that are wrong by
+/// the rules below are hidden from it, and the document is parsed again.
 ///
 /// - `==` right after a letter or a digit and `==` right before one are marks only with nothing but letters and digits
 ///   between them;
+/// - `^` and `~` are marks one at a time, without a space between them and without a digit right after them. `~/` starts a
+///   path, and `[^` a footnote;
 /// - `~ text` is never a definition.
 pub fn parse<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
     let mut o = options();
     // An ordinary document takes no more time than without them.
     o.extension.highlight = text.contains(HIGHLIGHT);
+    o.extension.superscript = text.contains(SUPERSCRIPT);
+    // Without it one `~` would strike out.
+    o.extension.subscript = text.contains(SUBSCRIPT);
     o.extension.description_lists = has_definition(text);
     let root = parse_document(arena, text, &o);
-    if !o.extension.highlight && !o.extension.description_lists || !has_new(root) {
+    let e = &o.extension;
+    if !(e.highlight || e.superscript || e.subscript || e.description_lists) || !has_new(root) {
         return root;
     }
     parse_by_rules(arena, text, root, &mut o).unwrap_or_else(|| {
         o.extension.highlight = false;
+        o.extension.superscript = false;
         o.extension.description_lists = false;
         parse_document(arena, text, &o)
     })
 }
 
-/// `None`: too many rounds, or nothing to put in place of the marks.
+/// What stands for every kind of marks.
+#[derive(Clone)]
+struct Masks([(&'static str, String); 3]);
+
+impl Masks {
+    /// `None`: all that could stand for them is in the text.
+    fn new(text: &str, root: Node) -> Option<Masks> {
+        let absent = |c: &char| {
+            let mut found = text.contains(*c);
+            // An entity may have made it.
+            if text.contains("&#") {
+                each_string(root, |s| found |= s.contains(*c));
+            }
+            !found
+        };
+        let find = |mark, mut from: core::ops::RangeInclusive<char>| Some((mark, from.find(absent)?.to_string()));
+        Some(Masks([
+            find(HIGHLIGHT, FOR_HIGHLIGHT)?,
+            find(SUPERSCRIPT, FOR_SUPERSCRIPT)?,
+            find(SUBSCRIPT, FOR_SUBSCRIPT)?,
+        ]))
+    }
+
+    fn of<'s>(&'s self, mark: &'s str) -> &'s str {
+        self.0.iter().find(|m| m.0 == mark).map_or(mark, |m| &m.1)
+    }
+
+    /// The text with the marks back. `None`: they are there.
+    fn restored(&self, s: &str) -> Option<String> {
+        let hidden = self.0.iter().filter(|m| s.contains(&m.1));
+        hidden.fold(None, |done: Option<String>, m| Some(done.as_deref().unwrap_or(s).replace(&m.1, m.0)))
+    }
+}
+
+/// `None`: nothing to put in place of the marks.
 fn parse_by_rules<'a>(arena: &'a Arena<'a>, text: &str, first: Node<'a>, o: &mut Options) -> Option<Node<'a>> {
     let lines = line_starts(text);
-    let mut wrong = wrong_marks(first, text, &lines);
+    let mut wrong = wrong_marks(first, text, &lines, false);
     if wrong.is_empty() {
         return Some(first);
     }
-    let (mut highlight, mut tilde) = (FOR_HIGHLIGHT, FOR_TILDE);
-    let absent = |c: &char| {
-        let mut found = text.contains(*c);
-        // An entity may have made it.
-        if text.contains("&#") {
-            each_string(first, |s| found |= s.contains(*c));
-        }
-        !found
-    };
-    let (highlight, tilde) = (highlight.find(absent)?.to_string(), tilde.find(absent)?.to_string());
-    let restore = {
-        let (highlight, tilde) = (highlight.clone(), tilde.clone());
-        move |s: &str| s.replace(&highlight, HIGHLIGHT).replace(&tilde, TILDE)
-    };
+    let masks = Masks::new(text, first)?;
     // The definition `[a==b]: u` is not in the text of a paragraph, and its name stays as it is.
     let mut links = HashMap::new();
     for n in first.descendants() {
         if let NodeValue::Link(l) | NodeValue::Image(l) = &n.data.borrow().value {
-            if let Some(name) = l.reference.as_ref().filter(|r| r.contains(HIGHLIGHT) || r.contains(TILDE)) {
+            if let Some(name) = l.reference.as_ref().filter(|r| masks.0.iter().any(|m| r.contains(m.0))) {
                 links.entry(name.clone()).or_insert_with(|| (l.url.clone(), l.title.clone()));
             }
         }
     }
-    let name = restore.clone();
+    let names = masks.clone();
     o.parse.broken_link_callback = Some(Arc::new(move |link: BrokenLinkReference| {
-        let (url, title) = links.get(&name(link.normalized))?;
+        let name = names.restored(link.normalized);
+        let (url, title) = links.get(name.as_deref().unwrap_or(link.normalized))?;
         Some(ResolvedReference::new(url.clone(), title.clone()))
     }));
     let mut masked = text.to_string();
-    for _ in 1..ROUNDS {
+    for round in 2..=ROUNDS {
         for (at, mark) in wrong {
-            masked.replace_range(at..at + mark.len(), if mark == TILDE { &tilde } else { &highlight });
+            masked.replace_range(at..at + mark.len(), masks.of(mark));
         }
         let root = parse_document(arena, &masked, o);
-        wrong = wrong_marks(root, &masked, &lines);
+        wrong = wrong_marks(root, &masked, &lines, round + 1 >= ROUNDS);
         if wrong.is_empty() {
             each_string(root, |s| {
-                if s.contains(&highlight) || s.contains(&tilde) {
-                    *s = Cow::Owned(restore(s));
+                if let Some(restored) = masks.restored(s) {
+                    *s = Cow::Owned(restored);
                 }
             });
             return Some(root);
@@ -126,7 +159,9 @@ fn has_definition(text: &str) -> bool {
 }
 
 fn has_new(root: Node) -> bool {
-    root.descendants().any(|n| matches!(n.data.borrow().value, NodeValue::Highlight | NodeValue::DescriptionDetails))
+    use NodeValue::{DescriptionDetails, Highlight, Subscript, Superscript};
+    root.descendants()
+        .any(|n| matches!(n.data.borrow().value, Highlight | Superscript | Subscript | DescriptionDetails))
 }
 
 /// Everything in the document that comes from its text.
@@ -161,8 +196,9 @@ pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
 }
 
-/// `==` in the text of a paragraph, a heading or a cell.
+/// `==`, `^` or `~` in the text of a paragraph, a heading or a cell.
 struct Mark {
+    mark: &'static str,
     at: usize,
     opens: bool,
     closes: bool,
@@ -172,6 +208,8 @@ struct Mark {
     before_word: bool,
     /// Where the letters and digits after it end.
     word_end: usize,
+    /// Only for `^` and `~`: where the last space before it is.
+    space: Option<usize>,
 }
 
 impl Mark {
@@ -185,16 +223,42 @@ impl Mark {
         let word = |c: Option<char>| c.is_some_and(is_word);
         let rest = &text[end..];
         Mark {
+            mark: HIGHLIGHT,
             at,
             opens: !after.is_whitespace() && (!sign(after) || before.is_whitespace() || sign(before)),
             closes: !before.is_whitespace() && (!sign(before) || after.is_whitespace() || sign(after)),
             after_word: word(text[..at].chars().next_back()),
             before_word: word(rest.chars().next()),
             word_end: end + rest.find(|c| !is_word(c)).unwrap_or(rest.len()),
+            space: None,
+        }
+    }
+
+    /// `^` or `~`.
+    fn script(text: &str, at: usize, mark: &'static str, space: Option<usize>) -> Mark {
+        let (left, right) = (&text[..at], &text[at + mark.len()..]);
+        let (before, after) = (left.chars().next_back(), right.chars().next());
+        // One of several in a row, but for the first of them after a backslash.
+        let many = right.starts_with(mark) || left.strip_suffix(mark).is_some_and(|l| !ends_with_backslash(l));
+        let is_text = |c: Option<char>| !many && c.is_some_and(|c| !c.is_whitespace());
+        Mark {
+            mark,
+            at,
+            opens: is_text(after) && !(mark == SUBSCRIPT && after == Some('/')),
+            closes: is_text(before)
+                && !after.is_some_and(|c| c.is_ascii_digit())
+                && !(mark == SUPERSCRIPT && before == Some('[')),
+            after_word: false,
+            before_word: false,
+            word_end: at,
+            space,
         }
     }
 
     fn pairs_with(&self, close: &Mark) -> bool {
+        if self.mark != HIGHLIGHT {
+            return self.opens && close.closes && close.space.is_none_or(|s| s < self.at);
+        }
         !(self.after_word && close.before_word) || self.word_end == close.at
     }
 }
@@ -206,14 +270,38 @@ pub fn highlights(text: &str, inner: &Range<usize>) -> bool {
         || text[inner.clone()].chars().all(is_word)
 }
 
+/// The next character is escaped.
+fn ends_with_backslash(text: &str) -> bool {
+    text.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1
+}
+
+/// Finds the last space before a place. Places come in their order, and the text is looked through once.
+struct Spaces<'t> {
+    text: &'t str,
+    to: usize,
+    last: Option<usize>,
+}
+
+impl Spaces<'_> {
+    fn before(&mut self, at: usize) -> Option<usize> {
+        if let Some(i) = self.text.get(self.to..at).and_then(|t| t.rfind(char::is_whitespace)) {
+            self.last = Some(self.to + i);
+        }
+        self.to = self.to.max(at);
+        self.last
+    }
+}
+
 /// Marks that must be a text, with their places. The parser pairs a mark with the nearest one before it, whatever is
 /// between them: in a block with a wrong pair the others may be wrong too, so all the marks there are paired again.
-fn wrong_marks(root: Node, text: &str, lines: &[usize]) -> Vec<(usize, &'static str)> {
+/// `all`: they are not, and none of them is a mark.
+fn wrong_marks(root: Node, text: &str, lines: &[usize], all: bool) -> Vec<(usize, &'static str)> {
     let bytes = |p: Sourcepos| {
         let at = |line: usize, column: usize| lines.get(line.max(1) - 1).map_or(usize::MAX, |l| l + column);
         at(p.start.line, p.start.column.max(1) - 1)..at(p.end.line, p.end.column)
     };
     let is = |at: usize, mark: &str| text.get(at..).is_some_and(|t| t.starts_with(mark));
+    let mut spaces = Spaces { text, to: 0, last: None };
     let mut out = Vec::new();
     // Marks of the current block: outside of links and in each open link, where they are paired on their own.
     let mut open: Vec<Vec<Mark>> = Vec::new();
@@ -228,13 +316,17 @@ fn wrong_marks(root: Node, text: &str, lines: &[usize]) -> Vec<(usize, &'static 
         let data = n.data.borrow();
         let r = bytes(data.sourcepos);
         match &data.value {
-            NodeValue::DescriptionDetails if enter && is(r.start, TILDE) => out.push((r.start, TILDE)),
+            NodeValue::DescriptionDetails if enter && is(r.start, SUBSCRIPT) => out.push((r.start, SUBSCRIPT)),
             NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell if enter => open.push(Vec::new()),
             NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell => {
                 done.extend(open.pop());
                 let done = std::mem::take(&mut done);
                 if std::mem::take(&mut wrong) {
-                    done.iter().for_each(|marks| unpaired(marks, &mut out));
+                    if all {
+                        out.extend(done.iter().flatten().map(|m| (m.at, m.mark)));
+                    } else {
+                        done.iter().for_each(|marks| unpaired(marks, &mut out));
+                    }
                 }
             }
             // The text of a bare address has no marks.
@@ -255,9 +347,34 @@ fn wrong_marks(root: Node, text: &str, lines: &[usize]) -> Vec<(usize, &'static 
                 }
                 open.last_mut().into_iter().for_each(|o| o.push(Mark::new(text, at)));
             }
+            value @ (NodeValue::Superscript | NodeValue::Subscript) => {
+                let kind = if matches!(value, NodeValue::Superscript) { SUPERSCRIPT } else { SUBSCRIPT };
+                let at = if enter { r.start } else { r.end.saturating_sub(kind.len()) };
+                if !is(at, kind) {
+                    continue;
+                }
+                let mark = Mark::script(text, at, kind, spaces.before(at));
+                if !enter && is(r.start, kind) && !Mark::script(text, r.start, kind, None).pairs_with(&mark) {
+                    wrong = true;
+                    out.push((r.start, kind));
+                }
+                if let Some(marks) = open.last_mut() {
+                    marks.push(mark);
+                }
+            }
             NodeValue::Text(_) if enter => {
                 let (Some(source), Some(marks)) = (text.get(r.clone()), open.last_mut()) else { continue };
+                let first = marks.len();
                 marks.extend(runs(source).map(|at| Mark::new(text, r.start + at)));
+                for (at, c) in source.match_indices(['^', '~']) {
+                    let (at, kind) = (r.start + at, if c == SUPERSCRIPT { SUPERSCRIPT } else { SUBSCRIPT });
+                    // Two `~` strike out.
+                    let twice = kind == SUBSCRIPT && (is(at + 1, kind) || text[..at].ends_with(kind));
+                    if !ends_with_backslash(&text[..at]) && !twice {
+                        marks.push(Mark::script(text, at, kind, spaces.before(at)));
+                    }
+                }
+                marks[first..].sort_unstable_by_key(|m| m.at);
             }
             _ => {}
         }
@@ -275,38 +392,51 @@ fn runs(source: &str) -> impl Iterator<Item = usize> + '_ {
         let start = from + source[from..].find('=')?;
         let count = bytes[start..].iter().take_while(|b| **b == b'=').count();
         from = start + count;
-        let slashes = bytes[..start].iter().rev().take_while(|b| **b == b'\\').count();
-        let escaped = slashes % 2;
+        let escaped = usize::from(ends_with_backslash(&source[..start]));
         if count - escaped == HIGHLIGHT.len() {
             return Some(start + escaped);
         }
     })
 }
 
-/// Pairs marks as the parser does, but only by the rule. The rest goes to `out`.
+/// Pairs marks as the parser does, but only by the rules. The rest goes to `out`.
 fn unpaired(marks: &[Mark], out: &mut Vec<(usize, &'static str)>) {
-    // Open ones, each with the place in this list of the last one, itself included, that any mark can close.
-    let mut open: Vec<(&Mark, Option<usize>)> = Vec::new();
+    const KINDS: [&str; 3] = [HIGHLIGHT, SUPERSCRIPT, SUBSCRIPT];
+    // Open ones of every kind. For `==`, each with the place in its list of the last one, itself included, that any mark
+    // can close.
+    let mut open: [Vec<(&Mark, Option<usize>)>; 3] = Default::default();
     let mut paired = Vec::new();
     for mark in marks {
-        let pair = open.last().filter(|_| mark.closes).and_then(|(last, free)| {
+        let Some(kind) = KINDS.iter().position(|k| *k == mark.mark) else { continue };
+        let same = &mut open[kind];
+        let pair = same.last().filter(|_| mark.closes).and_then(|(last, free)| {
             if last.pairs_with(mark) {
-                Some(open.len() - 1)
+                Some(same.len() - 1)
             } else {
                 *free
             }
         });
         if let Some(pair) = pair {
-            paired.extend([open[pair].0.at, mark.at]);
-            open.truncate(pair);
+            let start = same[pair].0.at;
+            paired.extend([start, mark.at]);
+            // Whatever is open between them has no pair any more.
+            for list in &mut open {
+                list.truncate(list.partition_point(|o| o.0.at < start));
+            }
         } else if mark.opens {
-            let free = if mark.after_word { open.last().and_then(|o| o.1) } else { Some(open.len()) };
-            open.push((mark, free));
+            let free = match kind {
+                0 if mark.after_word => same.last().and_then(|o| o.1),
+                0 => Some(same.len()),
+                _ => None,
+            };
+            same.push((mark, free));
         }
     }
     paired.sort_unstable();
-    let alone = marks.iter().filter(|m| (m.opens || m.closes) && paired.binary_search(&m.at).is_err());
-    out.extend(alone.map(|m| (m.at, HIGHLIGHT)));
+    // `==` with spaces on both sides is a text for the parser as well.
+    let read = |m: &&Mark| m.opens || m.closes || m.mark != HIGHLIGHT;
+    let alone = marks.iter().filter(read).filter(|m| paired.binary_search(&m.at).is_err());
+    out.extend(alone.map(|m| (m.at, m.mark)));
 }
 
 // ---- Places in it ------------------------------------------------------------------------------------------
@@ -489,10 +619,15 @@ mod tests {
         let both = |text: &str| {
             let arena = Arena::new();
             let new = parse(&arena, text);
-            let old = parse_document(&arena, text, &options());
+            let mut o = options();
+            // One `~` does not strike out.
+            o.extension.subscript = true;
+            let old = parse_document(&arena, text, &o);
             assert_eq!(format!("{new:?}"), format!("{old:?}"), "{text:?}");
         };
         for text in [
+            "a^b `c^d~` ~e <i t=\"f^g~\"> h \\^i j^k",
+            "[a^b c^d ~e]\n\n[a^b c^d ~e]: /u \"g^h\"",
             "a==b *c==d* e",
             "a==b `c==d` <i t=\"e==f\"> \\==g h==i",
             "a==b www.a.b/?c==d&e==f g==h",
@@ -510,6 +645,77 @@ mod tests {
             let arena = Arena::new();
             each_string(parse(&arena, text), |s| assert!(!s.contains(char::is_control), "{text:?} {s:?}"));
         }
+    }
+
+    fn scripts(text: &str) -> Vec<String> {
+        sources(text, |v| matches!(v, NodeValue::Superscript | NodeValue::Subscript))
+    }
+
+    /// `^` and `~` in ordinary texts are not marks.
+    #[test]
+    fn carets_and_tildes_that_are_a_text() {
+        for text in [
+            "2^10 and 3^4",
+            "2^10+3^4",
+            "~5 min and ~10",
+            "PATH=~/bin:~/go/bin",
+            "~a b~",
+            "^a b^",
+            "\\^a^",
+            "\\~a~",
+            "C:\\PROGRA~1\\MICROS~2",
+            "^^a^^ ^^ ^^^",
+            "a^ b^ ~ ~",
+            "[^a][^b] [^c]",
+            "`a^b^` `~a~`",
+            "a^b\nc^ ~d\ne~",
+        ] {
+            assert_eq!(scripts(text), [""; 0], "{text}");
+            assert_eq!(scripts(&format!("- [{text}](u)\n\n|x|\n|-|\n|{}|", text.replace('\n', " "))), [""; 0]);
+        }
+        assert_eq!(scripts("https://a.b/~c~/d^e^ <https://a.b/~c~>"), [""; 0]);
+    }
+
+    #[test]
+    fn scripts_are_found() {
+        for (text, want) in [
+            ("H~2~O", vec!["~2~"]),
+            ("C~6~H~12~O~6~", vec!["~6~", "~12~", "~6~"]),
+            ("x^2^", vec!["^2^"]),
+            ("x^2^y^2^", vec!["^2^", "^2^"]),
+            ("a^*b*^", vec!["^*b*^"]),
+            ("a^b~c~^", vec!["^b~c~^", "~c~"]),
+            ("Na^+^, и^й^", vec!["^+^", "^й^"]),
+            ("\\^^a^", vec!["^a^"]),
+            ("# x^2^\n\n|H~2~O|\n|-|\n|[x^2^](u)|", vec!["^2^", "~2~", "^2^"]),
+            // Next to marks that are a text.
+            ("2^10 and x^2^", vec!["^2^"]),
+            ("~10 H~2~O", vec!["~2~"]),
+            ("H~2~O ~10", vec!["~2~"]),
+            ("2^10+3^4 [x^2^ 2^3 4^5](u) y^2^", vec!["^2^", "^2^"]),
+            ("a==b and c==d H~2~O 2^3 4^ x^2^", vec!["~2~", "^2^"]),
+            ("^a ~b^ c~2~", vec!["~2~"]),
+        ] {
+            assert_eq!(scripts(text), want, "{text}");
+        }
+    }
+
+    /// Two `~` strike out, one never does.
+    #[test]
+    fn strikethrough_has_two_tildes() {
+        let struck = |text| sources(text, |v| matches!(v, NodeValue::Strikethrough(_)));
+        for (text, want) in [
+            ("~~a~~", vec!["~~a~~"]),
+            ("~~a~b~~", vec!["~~a~b~~"]),
+            ("~~H~2~O~~", vec!["~~H~2~O~~"]),
+            ("~a~ ~b c~ ~~~d~~~", vec![]),
+        ] {
+            assert_eq!(struck(text), want, "{text}");
+        }
+        assert_eq!(scripts("~~a~b~~"), [""; 0]);
+        // Even when there is nothing to put in place of the marks.
+        let all: String = FOR_SUBSCRIPT.collect();
+        assert_eq!(struck(&format!("{all} ~a b~")), [""; 0]);
     }
 
     #[test]
@@ -539,9 +745,40 @@ mod tests {
     /// The rules hold in any text, no mark of the second parsing is left, and the texts of nodes are in the document.
     #[test]
     fn random_marks() {
-        const PIECES: [&str; 24] = [
-            "==", "==", "==", "==", "a", "б", " ", " ", ".", "=", "*", "**", "`", "[", "](u)", "\n", "\n\n", "~ ",
-            "\n~ ", "\n: ", ": ", "~", "\\", "> ",
+        const PIECES: [&str; 33] = [
+            "==",
+            "==",
+            "==",
+            "==",
+            "a",
+            "б",
+            " ",
+            " ",
+            ".",
+            "=",
+            "*",
+            "**",
+            "`",
+            "[",
+            "](u)",
+            "\n",
+            "\n\n",
+            "~ ",
+            "\n~ ",
+            "\n: ",
+            ": ",
+            "~",
+            "\\",
+            "> ",
+            "^",
+            "^",
+            "^",
+            "~",
+            "~",
+            "~~",
+            "1",
+            "/",
+            "|\n|-|\n|",
         ];
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64;
         let mut state = std::env::var("SEED").map_or(now, |s| s.parse().unwrap());
@@ -555,20 +792,31 @@ mod tests {
             let text: String = (0..random(16) + 1).map(|_| PIECES[random(PIECES.len())]).collect();
             let arena = Arena::new();
             let root = parse(&arena, &text);
-            each_string(root, |s| assert!(!s.contains(|c| FOR_HIGHLIGHT.contains(&c) || FOR_TILDE.contains(&c))));
-            assert!(wrong_marks(root, &text, &line_starts(&text)).is_empty(), "{text:?}");
+            each_string(root, |s| {
+                assert!(!s.contains(|c| FOR_HIGHLIGHT.contains(&c)
+                    || FOR_SUBSCRIPT.contains(&c)
+                    || FOR_SUPERSCRIPT.contains(&c)))
+            });
+            let wrong = |root| wrong_marks(root, &text, &line_starts(&text), false);
+            assert!(wrong(root).is_empty(), "{text:?}");
+            for s in sources(&text, |v| matches!(v, NodeValue::Superscript | NodeValue::Subscript)) {
+                assert!(s.len() > 2 && !s.contains(char::is_whitespace), "{text:?} {s:?}");
+            }
             let found = has_new(root);
             marks += usize::from(found);
             let all = {
                 let mut o = options();
-                (o.extension.highlight, o.extension.description_lists) = (true, true);
+                (o.extension.highlight, o.extension.description_lists) = (text.contains(HIGHLIGHT), true);
+                (o.extension.superscript, o.extension.subscript) = (true, true);
                 parse_document(&arena, &text, &o)
             };
             let count = |root: Node| {
-                root.descendants().filter(|n| matches!(n.data.borrow().value, NodeValue::Highlight)).count()
+                use NodeValue::{Highlight, Subscript, Superscript};
+                let marked = |n: &Node| matches!(n.data.borrow().value, Highlight | Superscript | Subscript);
+                root.descendants().filter(marked).count()
             };
             // With right marks alone the document is as the parser reads it.
-            if wrong_marks(all, &text, &line_starts(&text)).is_empty() {
+            if wrong(all).is_empty() {
                 assert_eq!(count(all), count(root), "{text:?}");
             } else {
                 refused += usize::from(!found);

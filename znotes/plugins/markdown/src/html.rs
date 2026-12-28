@@ -333,6 +333,8 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
             NodeValue::Strong(_) => out.push_str(if enter { "<strong>" } else { "</strong>" }),
             NodeValue::Strikethrough(_) => out.push_str(if enter { "<del>" } else { "</del>" }),
             NodeValue::Highlight => out.push_str(if enter { "<mark>" } else { "</mark>" }),
+            NodeValue::Superscript => out.push_str(if enter { "<sup>" } else { "</sup>" }),
+            NodeValue::Subscript => out.push_str(if enter { "<sub>" } else { "</sub>" }),
             NodeValue::Link(link) => {
                 if enter {
                     out.push_str("<a href=\"");
@@ -383,7 +385,7 @@ fn nests(v: &NodeValue) -> bool {
     use NodeValue::*;
     is_list(v)
         || matches!(v, BlockQuote | Item(_) | TaskItem(_) | DescriptionDetails)
-        || matches!(v, Emph(_) | Strong(_) | Strikethrough(_) | Highlight)
+        || matches!(v, Emph(_) | Strong(_) | Strikethrough(_) | Highlight | Superscript | Subscript)
 }
 
 fn is_list(v: &NodeValue) -> bool {

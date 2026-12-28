@@ -130,6 +130,18 @@ final class TableCellTests: TableTestCase {
         XCTAssertEqual(cellEditor?.string, "x\\|y<br>z")
     }
 
+    // An index in a cell; the row is as high as without it.
+    func testIndexesInCells() throws {
+        try open("| x^2^ |\n|---|\n| H~2~O |\n| abc |\n\nend", caret: 41)
+        let grid = try XCTUnwrap(grid)
+        XCTAssertEqual((0..<3).map(grid.shownText), ["x2", "H2O", "abc"])
+        func offset(_ cell: Int, _ at: Int) -> CGFloat? { grid.attributedText(of: cell).attribute(.baselineOffset, at: at, effectiveRange: nil) as? CGFloat }
+        XCTAssertGreaterThan(try XCTUnwrap(offset(0, 1)), 0)
+        XCTAssertLessThan(try XCTUnwrap(offset(1, 1)), 0)
+        XCTAssertNil(offset(1, 2))
+        XCTAssertEqual(grid.rect(of: 1).height, grid.rect(of: 2).height)
+    }
+
     // FR-T9, AC-T7, 52: no cell is hidden; a missing one is shown empty.
     func testTablesThatAreNotGrids() throws {
         try open("\n| a | b |\n|---|---|\n| c | d | extra |\n")
