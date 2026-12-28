@@ -155,6 +155,19 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }
 
+    // FR-D24: a button allows what stood there when it was pressed. Another answer that comes in between is not allowed unseen.
+    func testAButtonIsAboutWhatWasSeen() throws {
+        let seen = "https://example.com/seen.puml", unseen = "https://example.org/unseen.puml"
+        try launch([open(try file("a.md", "x\n\n" + block("!include \(seen)", "plantuml"))), command("mode-wysiwyg"), formatted,
+                    state("[Загрузить]", timeout: 40), pause(300), md("0"),
+                    command("test-press-diagram", "0 \(unseen)"), pause(500), md("late"), press(0), pause(500), md("again")])
+        XCTAssertTrue(try texts("0").contains(seen))
+        XCTAssertEqual(try json("late.md")["requests"] as? [String], [])
+        let late = try texts("late")
+        XCTAssertTrue(late.contains(unseen) && late.contains("[Загрузить]"), "\(late)")
+        XCTAssertEqual(try json("again.md")["requests"] as? [String], [unseen], "now it was seen")
+    }
+
     // AC-D16, FR-D18: a diagram without colors of its own follows the theme, one of the author stands on a sheet.
     func testThemes() throws {
         let text = "x\n\n" + block("graph TD; A-->B") + "\n" + block("%%{init: {\"theme\": \"dark\"}}%%\ngraph TD; A-->B")

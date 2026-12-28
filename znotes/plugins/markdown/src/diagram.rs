@@ -140,11 +140,11 @@ impl Diagrams {
         self.known.values().filter_map(|k| k.answer.as_ref().ok()).find(|f| f.0 == number).map(|f| f.1.clone())
     }
 
-    /// A place is gone, or a tab does not show diagrams this way any more: `None`, all of this generation.
-    pub fn forget_places(&mut self, tab: u64, generation: u64, holder: Option<u32>) {
+    /// Places of this generation are gone, but for the holders that `stays` knows. What only they wanted is not drawn.
+    pub fn forget_places(&mut self, tab: u64, generation: u64, stays: impl Fn(u32) -> bool) {
         let drawer = &self.drawer;
         self.asked.retain(|job, (_, places)| {
-            places.retain(|p| (p.tab, p.generation) != (tab, generation) || holder.is_some_and(|h| h != p.holder));
+            places.retain(|p| (p.tab, p.generation) != (tab, generation) || stays(p.holder));
             !places.is_empty() || !drawer.forget(*job)
         });
     }
@@ -399,6 +399,18 @@ mod tests {
         assert!(d.svg(number + 1).is_none());
         // Another theme is another picture.
         assert!(d.ask(place(3, 1, 2), Source { dark: true, ..source("a") }).is_none());
+    }
+
+    #[test]
+    fn a_place_that_is_gone_gets_nothing() {
+        let (mut d, _rx) = diagrams();
+        assert!(d.ask(place(1, 1, 1), source("a")).is_none() && d.ask(place(1, 2, 2), source("a")).is_none());
+        assert!(d.ask(place(2, 1, 3), source("a")).is_none());
+        d.forget_places(1, 1, |holder| holder == 2);
+        let job = *d.asked.keys().next().unwrap();
+        assert_eq!(d.asked[&job].1, [place(1, 2, 2), place(2, 1, 3)]);
+        d.forget_places(1, 1, |_| false);
+        assert_eq!(d.drawn(job, Ok(drawing(1))).0, [place(2, 1, 3)]);
     }
 
     #[test]

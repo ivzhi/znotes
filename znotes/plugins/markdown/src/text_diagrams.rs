@@ -3,6 +3,7 @@
 //! A diagram is drawn only when it is on the screen, from the text that is there at the moment. What it has shown stays
 //! until the next answer.
 
+use crate::address::Address;
 use crate::app::{later, App};
 use crate::diagram::{self, Answer, Place};
 use crate::diagram_block::{self, BlockView, Event, Look as Parts};
@@ -11,7 +12,7 @@ use crate::diagram_sheet::{self as sheet, Shot, Zoom, LARGEST_ZOOM, SMALLEST_ZOO
 use crate::diagram_wire::Language;
 use crate::figures::{Act, Wanted};
 use crate::image_view::Area;
-use crate::includes::Problem;
+use crate::includes::{Needs, Problem};
 use crate::strings;
 use crate::wysiwyg::{selected, touches, Look};
 use objc2::rc::autoreleasepool;
@@ -35,7 +36,8 @@ pub struct TextDiagram {
     turns: Vec<(u32, Source)>,
     /// What the picture is of, and its number.
     good: Option<(Source, u64)>,
-    bad: Option<Trouble>,
+    /// With the number of the request; 0: there are no pixels.
+    bad: Option<(u32, Trouble)>,
     /// No pixels for this picture: not again by itself.
     stuck: bool,
     /// `None`: the whole diagram is seen.
@@ -54,7 +56,8 @@ impl TextDiagram {
     fn tell(&mut self, host: Host) {
         let captions = self.view.sheet.drawing().map(|d| diagram::captions(host, d)).unwrap_or_default();
         self.view.tell(Parts {
-            trouble: self.bad.as_ref().map(|t| diagram::explain(host, t)),
+            trouble: self.bad.as_ref().map(|b| diagram::explain(host, &b.1)),
+            turn: self.bad.as_ref().map_or(0, |b| b.0),
             engine: diagram::engine(self.language),
             code: &self.text,
             captions,
@@ -83,7 +86,7 @@ impl TextDiagram {
                 }
                 (self.good, self.bad) = (Some((source, *number)), None);
             }
-            (Err(trouble), _) => self.bad = Some(trouble.clone()),
+            (Err(trouble), _) => self.bad = Some((turn, trouble.clone())),
             _ => {}
         }
         self.tell(host);
@@ -146,11 +149,9 @@ impl Look {
         }
     }
 
-    /// Tests: a button of the first diagram with an error.
-    pub fn press_diagram(&self, number: usize) {
-        if let Some(d) = self.drawn().filter_map(|d| self.diagrams.get(&d.0)).find(|d| d.bad.is_some()) {
-            d.view.press(number);
-        }
+    /// Whether a diagram with this `Place::holder` is still there.
+    pub fn has_holder(&self, holder: u32) -> bool {
+        self.diagrams.values().any(|d| d.holder == holder)
     }
 
     /// Tests: how many have a picture of their text, sharp if it is on the screen.
@@ -241,8 +242,10 @@ impl App {
             }
             Event::Sheet(sheet::Event::Closed) => {}
             Event::Click => self.open_code(key, id),
-            Event::Allow(number) => {
-                let trouble = self.text_diagram(key, id).and_then(|d| d.bad.clone());
+            // It is about what stood there, and nothing else: another answer may have come after the click.
+            Event::Allow { turn, number } => {
+                let bad = self.text_diagram(key, id).and_then(|d| d.bad.clone());
+                let trouble = bad.filter(|b| b.0 == turn).map(|b| b.1);
                 if let Some(Trouble::Include(Problem::Needs(needs))) = trouble {
                     let explained = diagram::explain(self.host, &Trouble::Include(Problem::Needs(needs.clone())));
                     if let Some(need) = explained.needs.get(number) {
@@ -405,12 +408,30 @@ impl App {
         }
         if failed {
             d.stuck = true;
-            d.bad = Some(trouble.unwrap_or(Trouble::NoAnswer));
+            d.bad = Some((0, trouble.unwrap_or(Trouble::NoAnswer)));
             d.tell(host);
             self.lay_diagram_out(key, id);
         }
         // It may have been scrolled or have left the screen meanwhile.
         self.next_images();
+    }
+
+    /// Tests: a button of the first diagram with an error. `before`: an answer that asks for this address is on its way
+    /// when the button is pressed.
+    pub fn press_diagram(&mut self, key: u64, number: usize, before: Option<&str>) -> Option<()> {
+        let (host, turn) = (self.host, self.id() as u32);
+        let look = self.tabs.get_mut(&key)?.look.as_mut()?;
+        let id = look.drawn().map(|d| d.0).find(|id| look.diagrams.get(id).is_some_and(|d| d.bad.is_some()))?;
+        let d = look.diagrams.get_mut(&id)?;
+        if let Some(address) = before {
+            let needs = Needs { addresses: [Address::written(address)?].into(), ..Needs::default() };
+            d.turns.push((turn, d.asked.clone()?));
+            let place = Place { tab: key, generation: IN_TEXT, holder: d.holder, turn, language: d.language };
+            let answer = Err(Trouble::Include(Problem::Needs(needs)));
+            later(host, move |a| a.text_diagram_drawn(place, &answer));
+        }
+        d.view.press(number);
+        Some(())
     }
 
     /// The user wants to try again.

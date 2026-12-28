@@ -14,7 +14,7 @@ use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use znotes_plugin::Host;
@@ -35,8 +35,11 @@ pub enum Event {
     Moved,
     /// The code is wanted.
     Click,
-    /// The button of `Explained::needs` with this number.
-    Allow(usize),
+    /// The button of `Explained::needs` with this number. `turn`: of the answer that stood there.
+    Allow {
+        turn: u32,
+        number: usize,
+    },
 }
 
 pub type Emit = Rc<dyn Fn(Event)>;
@@ -45,6 +48,8 @@ struct Ivars {
     host: Host,
     emit: Emit,
     tools: RefCell<Option<Retained<NSView>>>,
+    /// `Look::turn` of what stands there.
+    turn: Cell<u32>,
 }
 
 define_class!(
@@ -102,7 +107,7 @@ define_class!(
         fn allow(&self, sender: Option<&NSButton>) {
             if let Some(button) = sender {
                 button.setEnabled(false);
-                self.send(Event::Allow(button.tag().unsigned_abs()));
+                self.send(Event::Allow { turn: self.ivars().turn.get(), number: button.tag().unsigned_abs() });
             }
         }
 
@@ -145,6 +150,8 @@ impl Root {
 /// What stands in the block.
 pub struct Look<'a> {
     pub trouble: Option<Explained>,
+    /// Number of the request that `trouble` answers.
+    pub turn: u32,
     pub engine: String,
     /// While there is no picture.
     pub code: &'a str,
@@ -166,7 +173,7 @@ pub struct BlockView {
 impl BlockView {
     pub fn new(host: Host, emit: Emit) -> Option<BlockView> {
         let mtm = MainThreadMarker::new()?;
-        let ivars = Ivars { host, emit: emit.clone(), tools: RefCell::default() };
+        let ivars = Ivars { host, emit: emit.clone(), tools: RefCell::default(), turn: Cell::default() };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
         root.setClipsToBounds(true);
         root.setAccessibilityElement(true);
@@ -260,6 +267,7 @@ impl BlockView {
         let host = self.root.ivars().host;
         let mtm = self.root.mtm();
         let small = NSFont::smallSystemFontSize();
+        self.root.ivars().turn.set(look.turn);
         self.trouble.drain(..).for_each(|v| v.removeFromSuperview());
         self.captions.drain(..).for_each(|v| v.removeFromSuperview());
         let has_picture = self.sheet.drawing().is_some();

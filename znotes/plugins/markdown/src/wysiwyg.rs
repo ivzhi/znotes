@@ -519,6 +519,7 @@ impl App {
         let doc = tab.doc;
         if let Some(look) = &mut tab.look {
             let tasks = look.take(rev, marks.unwrap_or_default(), &selected(doc));
+            self.diagrams.forget_places(key, IN_TEXT, |holder| look.has_holder(holder));
             self.forget_tasks(tasks);
             self.send_layer(key);
             self.want_images(key);
@@ -557,7 +558,7 @@ impl App {
     /// The tab goes to another mode.
     pub fn undecorate(&mut self, key: u64) {
         self.forget_images(key);
-        self.diagrams.forget_places(key, IN_TEXT, None);
+        self.diagrams.forget_places(key, IN_TEXT, |_| false);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.look.is_some()) else { return };
         tab.look = None;
         tab.forget_source();
@@ -621,9 +622,14 @@ impl App {
     }
 
     pub fn drop_view(&mut self, view: *const c_void) {
-        for look in self.tabs.values_mut().filter_map(|t| t.look.as_mut()) {
+        for (key, tab) in &mut self.tabs {
+            let Some(look) = &mut tab.look else { continue };
             look.views.retain(|_, v| !v.is(view));
+            let count = look.diagrams.len();
             look.diagrams.retain(|_, d| !d.view.is(view));
+            if look.diagrams.len() < count {
+                self.diagrams.forget_places(*key, IN_TEXT, |holder| look.has_holder(holder));
+            }
         }
     }
 

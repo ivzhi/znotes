@@ -87,11 +87,10 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?.press();
         return Ok(());
     }
-    // A button of the error of the first diagram in the text that has one.
+    // A button of the error of the first diagram in the text that has one: `<number>[ <address>]`.
     if name == "test-press-diagram" {
-        let look = app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?;
-        look.press_diagram(arg.parse().unwrap_or(0));
-        return Ok(());
+        let (number, before) = arg.split_once(' ').map_or((arg, None), |(n, address)| (n, Some(address)));
+        return app.press_diagram(key, number.parse().unwrap_or(0), before).ok_or(Error::PLUGIN);
     }
     let next = app.id();
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
