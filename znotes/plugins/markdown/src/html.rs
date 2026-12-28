@@ -9,7 +9,7 @@
 use crate::diagram;
 use crate::diagram_wire::Language;
 use crate::nesting;
-use crate::parse::{line_starts, note_address, note_back_address, parse};
+use crate::parse::{line_starts, note_address, note_back_address, note_key, parse};
 use comrak::nodes::{LineColumn, ListType, Node, NodeCodeBlock, NodeValue, TableAlignment};
 use comrak::Arena;
 use std::borrow::Cow;
@@ -35,7 +35,10 @@ pub fn render(text: &str) -> Vec<Section> {
     if text.contains("[^") {
         for n in root.descendants() {
             if let NodeValue::FootnoteReference(f) = &n.data.borrow().value {
-                numbers.insert(f.name.clone(), f.ix);
+                // 0: in a definition whose name is taken already. The parser does not go there.
+                if f.ix > 0 {
+                    numbers.insert(note_key(&f.name), f.ix);
+                }
             }
         }
     }
@@ -86,7 +89,7 @@ struct Source<'a> {
     text: &'a str,
     /// Where every line starts. Only for documents with check boxes.
     lines: OnceCell<Vec<usize>>,
-    /// Numbers of footnotes by their names: only references have them.
+    /// Numbers of footnotes by their `note_key`: only references have them.
     numbers: HashMap<String, u32>,
 }
 
@@ -318,7 +321,10 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
                     escape(&note_address(&f.name), out);
                     out.push_str("\">");
                 }
-                let _ = write!(out, "{}", f.ix);
+                match source.numbers.get(&note_key(&f.name)) {
+                    Some(n) => _ = write!(out, "{n}"),
+                    None => escape(f.name.trim(), out),
+                }
                 out.push_str(if links == 0 { "</a></sup>" } else { "</sup>" });
             }
             NodeValue::Heading(h) => tag(
@@ -468,7 +474,7 @@ fn is_note(n: &Node) -> bool {
 fn note_number(note: Node, source: &Source, out: &mut String) {
     let NodeValue::FootnoteDefinition(f) = &note.data.borrow().value else { return };
     out.push_str("<sup>");
-    match source.numbers.get(&f.name).filter(|_| f.total_references > 0) {
+    match source.numbers.get(&note_key(&f.name)).filter(|_| f.total_references > 0) {
         Some(n) => _ = write!(out, "{n}"),
         None => escape(&f.name, out),
     }
@@ -897,6 +903,20 @@ mod tests {
         // The second one with the same name has no way back; `%` and quotes in a name.
         let html = page("a[^x%\"]\n\n[^x%\"]: b\n[^x%\"]: c\n");
         assert_eq!((html.matches("data-back").count(), html.matches("#fn:x%25&quot;").count()), (1, 1), "{html}");
+        // The parser gives no numbers to references in the second one, and leaves their names as they are.
+        for again in ["2", " 2"] {
+            let html = page(&format!("a[^1] x[^2]\n\n[^1]: b\n\n[^1]: c[^{again}]\n\n[^2]: z\n"));
+            assert_eq!((html.matches("<sup>0").count(), html.matches("\">0</a>").count()), (0, 0), "{html}");
+            assert!(html.contains("\">2</a></sup></p>\n</div>") && html.contains("<sup>2</sup> z"), "{html}");
+        }
+        let html = page("a[^1] x[^Straße]\n\n[^1]: b\n[^1]: c[^STRASSE]\n\n[^Straße]: z\n");
+        assert!(
+            html.contains("c<sup><a href=\"#fn:STRASSE\">2</a></sup>") && html.contains("<sup>2</sup> z"),
+            "{html}"
+        );
+        // Only the second one has a reference to it: there is no number at all.
+        let html = page("a[^1]\n\n[^1]: b\n[^1]: c[^Z]\n\n[^z]: d\n");
+        assert!(html.contains("c<sup><a href=\"#fn:Z\">Z</a></sup>") && html.contains("<sup>z</sup> d"), "{html}");
         let deep = page(&("[^1]: ".repeat(700) + "a[^1]\n"));
         assert_eq!(deep.matches("<div").count(), deep.matches("</div>").count());
     }

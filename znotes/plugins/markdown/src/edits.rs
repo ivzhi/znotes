@@ -1949,18 +1949,23 @@ impl<'a> Page<'a> {
     fn heading(&self, level: u8) -> Option<Change> {
         let lines = self.heading_lines();
         // Without the marker of its item a nested line would become a block of code.
+        // And how many footnotes are around a line: they keep their markers. Both are counted for all the lines at once.
         let mut nested = vec![0isize; self.lines.len() + 2];
-        // A footnote keeps its own.
-        let note = |i: &&(usize, usize, usize)| self.text[i.2..].starts_with('[');
-        for (first, last, _) in self.items.iter().filter(|i| lines.binary_search(&i.0).is_ok() && !note(i)) {
-            nested[first + 1] += 1;
-            nested[last + 1] -= 1;
+        let mut notes = nested.clone();
+        for &(first, last, marker) in &self.items {
+            let depth = if self.text[marker..].starts_with('[') {
+                &mut notes
+            } else if lines.binary_search(&first).is_ok() {
+                &mut nested
+            } else {
+                continue;
+            };
+            depth[first + 1] += 1;
+            depth[last + 1] -= 1;
         }
-        let mut depth = 0;
-        nested.iter_mut().for_each(|n| {
-            depth += *n;
-            *n = depth;
-        });
+        for depth in [&mut nested, &mut notes] {
+            (1..depth.len()).for_each(|i| depth[i] += depth[i - 1]);
+        }
         let mark = "#".repeat(level.into()) + " ";
         let mut ops = Ops::default();
         for &line in &lines {
@@ -1969,10 +1974,9 @@ impl<'a> Page<'a> {
             if level > 0 {
                 let from = if p.marker || nested[line] > 0 {
                     // The indent of the footnotes around stays.
-                    let notes = self.items.iter().filter(note).filter(|i| i.0 < line && line <= i.1).count();
                     let start = &self.text[p.free..p.hashes];
                     let spaces = start.len() - start.trim_start_matches([' ', '\t']).len();
-                    p.free + within(&start[..spaces], NOTE_INDENT * notes)
+                    p.free + within(&start[..spaces], NOTE_INDENT * notes[line] as usize)
                 } else {
                     p.hashes
                 };
@@ -3590,6 +3594,8 @@ mod tests {
         add("code and brackets", line("`a`[]"));
         add("halves of code", line("\\``a"));
         add("many comparisons", line("a==b "));
+        add("a list", line("- a\n"));
+        add("a list in a footnote", ("[^1]: a\n\n".to_string() + &"    - a\n".repeat(SIZE / 8), half));
         add("runs of `", ((1..440).map(|n| "`".repeat(n) + " a ").collect(), half));
         out
     }
@@ -3657,6 +3663,8 @@ mod tests {
             "code and brackets",
             "halves of code",
             "runs of `",
+            "a list",
+            "a list in a footnote",
         ];
         assert!(!simple.iter().any(|n| refused.contains(n)), "{refused:?}");
     }

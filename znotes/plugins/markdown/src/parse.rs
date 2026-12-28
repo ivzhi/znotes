@@ -554,6 +554,11 @@ pub fn note_back_address(name: &str) -> String {
     format!("#{NOTE_BACK}{}", name.replace('%', "%25"))
 }
 
+/// Names of footnotes are the same without the case, as for the parser: `ß` is `SS` too.
+pub fn note_key(name: &str) -> String {
+    name.trim().chars().flat_map(char::to_lowercase).flat_map(char::to_uppercase).flat_map(char::to_lowercase).collect()
+}
+
 const NOTE: &str = "fn:";
 const NOTE_BACK: &str = "fnref:";
 
@@ -603,13 +608,14 @@ pub fn heading(text: &str, name: &str) -> Option<u32> {
             Some(wanted) => (true, wanted),
             None => (false, lower.strip_prefix(NOTE)?),
         };
+        let wanted = note_key(wanted);
         root.descendants().map(|n| n.data.borrow()).find_map(|data| {
             let name = match &data.value {
                 NodeValue::FootnoteReference(f) if back => &f.name,
                 NodeValue::FootnoteDefinition(f) if !back => &f.name,
                 _ => return None,
             };
-            (name.to_lowercase() == wanted).then_some(data.sourcepos)
+            (note_key(name) == wanted).then_some(data.sourcepos)
         })
     };
     found.or(like).or_else(note).map(|at| map.range(at).start)
@@ -1099,6 +1105,7 @@ mod tests {
             ("fn:имя", "[^имя]"),
             ("fnref:имя", "[^имя]"),
             ("fn:50%", "[^50%]"),
+            ("fn:ИМЯ", "[^имя]"),
         ] {
             assert_eq!(at(name).as_deref(), Some(want), "{name}");
         }
