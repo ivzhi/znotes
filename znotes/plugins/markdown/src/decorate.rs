@@ -4,7 +4,7 @@
 //! Only what the parser recognized is hidden, and only when its marks are in the text where they should be. Everything
 //! else stays as it is in the source.
 
-use crate::parse::{parse, SourceMap, HIGHLIGHT};
+use crate::parse::{parse, SourceMap, HIGHLIGHT, SUBSCRIPT, SUPERSCRIPT};
 use crate::table::{self, Table};
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue, TableAlignment};
@@ -47,6 +47,8 @@ pub enum Style {
     Italic,
     Strike,
     Highlight,
+    Superscript,
+    Subscript,
     /// Code in a line.
     Code,
     /// Text of a block of code.
@@ -383,8 +385,10 @@ impl<'a> Page<'a> {
                 }
                 NodeValue::Strong(_) => self.framed(r, &["**", "__"], Style::Bold),
                 NodeValue::Emph(_) => self.framed(r, &["*", "_"], Style::Italic),
-                NodeValue::Strikethrough(_) => self.framed(r, &["~~", "~"], Style::Strike),
+                NodeValue::Strikethrough(_) => self.framed(r, &["~~"], Style::Strike),
                 NodeValue::Highlight => self.framed(r, &[HIGHLIGHT], Style::Highlight),
+                NodeValue::Superscript => self.framed(r, &[SUPERSCRIPT], Style::Superscript),
+                NodeValue::Subscript => self.framed(r, &[SUBSCRIPT], Style::Subscript),
                 NodeValue::Code(c) => self.framed(r, &[&"`".repeat(c.num_backticks)], Style::Code),
                 NodeValue::Link(l) => self.link(r, l, node),
                 NodeValue::Image(_) | NodeValue::Table(_) => {
@@ -667,7 +671,7 @@ pub mod tests {
     fn bold_italic_strike_and_code() {
         check("я **б в** 😀", "я б в 😀", &[(BOLD, "**б в**")]);
         check("__a__ *b* _c_", "a b c", &[(BOLD, "__a__"), (ITALIC, "*b*"), (ITALIC, "_c_")]);
-        check("~~a~~ ~b~", "a b", &[(STRIKE, "~~a~~"), (STRIKE, "~b~")]);
+        check("~~a~~ ~~b~c~~", "a b~c", &[(STRIKE, "~~a~~"), (STRIKE, "~~b~c~~")]);
         check("***a***", "a", &[(ITALIC, "***a***"), (BOLD, "**a**")]);
         check("**a *б* `c`**", "a б c", &[(BOLD, "**a *б* `c`**"), (ITALIC, "*б*"), (CODE, "`c`")]);
         // One space on both sides belongs to the marks.
@@ -695,6 +699,20 @@ pub mod tests {
         check("сл==о==во |==а==|", "слово |а|", &[(HIGHLIGHTED, "==о=="), (HIGHLIGHTED, "==а==")]);
         check("|==а==|\n|-|", "|а|\n|-|", &[(HIGHLIGHTED, "==а==")]);
         stays("a==b and c==d, x == y, ====\n\n\\==a==", &[]);
+    }
+
+    #[test]
+    fn scripts() {
+        const UP: What = What::Style(Style::Superscript);
+        const DOWN: What = What::Style(Style::Subscript);
+        check("я H~2~O, x^2^ 😀", "я H2O, x2 😀", &[(DOWN, "~2~"), (UP, "^2^")]);
+        check(
+            "# a^*b*~c~^\n\n|x^2^|\n|-|",
+            "abc\n\n|x2|\n|-|",
+            &[(heading(1), "# a^*b*~c~^"), (UP, "^*b*~c~^"), (ITALIC, "*b*"), (DOWN, "~c~"), (UP, "^2^")],
+        );
+        check("~~H~2~O~~ 2^10 and x^2^", "H2O 2^10 and x2", &[(STRIKE, "~~H~2~O~~"), (DOWN, "~2~"), (UP, "^2^")]);
+        stays("2^10 and 3^4, ~5 min and ~10, PATH=~/bin:~/go/bin, ~a b~, \\^a^", &[]);
     }
 
     #[test]
@@ -1030,7 +1048,7 @@ pub mod tests {
     /// is exactly what the parser reads as text: not a character more is hidden and not a mark less.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 55] = [
+        const PIECES: [&str; 59] = [
             "а",
             "б в",
             "c",
@@ -1058,6 +1076,10 @@ pub mod tests {
             "~~~",
             "==",
             "==",
+            "^",
+            "^",
+            "~",
+            "2",
             ": ",
             "\n: ",
             "~ ",

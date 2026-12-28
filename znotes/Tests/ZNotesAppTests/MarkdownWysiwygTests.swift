@@ -67,6 +67,63 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
+    // Indexes: hidden marks, and the line is as high with the cursor in it as without. One `~` does not strike out.
+    func testIndexes() throws {
+        for eol in ["\n", "\r\n"] {
+            let text = "H~2~O and x^2^\nplain\n~~s~~ 2^10 and 3^4, ~5 min and ~10\n".replacingOccurrences(of: "\n", with: eol)
+            try open(text, caret: (text as NSString).range(of: "plain").location)
+            let shown = "H2O and x2\nplain\ns 2^10 and 3^4, ~5 min and ~10\n".replacingOccurrences(of: "\n", with: eol)
+            XCTAssertEqual(shownText, shown)
+            XCTAssertLessThan(try XCTUnwrap(attribute(.baselineOffset, at: 2, as: CGFloat.self)), 0)
+            XCTAssertGreaterThan(try XCTUnwrap(attribute(.baselineOffset, at: range("^2^").location + 1, as: CGFloat.self)), 0)
+            XCTAssertNil(attribute(.strikethroughStyle, at: 2, as: Int.self))
+            XCTAssertEqual(attribute(.strikethroughStyle, at: range("s~~").location, as: Int.self), 1)
+            func height(_ at: Int) throws -> CGFloat {
+                let tlm = try XCTUnwrap(tv.textLayoutManager)
+                tlm.ensureLayout(for: tlm.documentRange)
+                let place = try XCTUnwrap(tlm.location(tlm.documentRange.location, offsetBy: at))
+                return try XCTUnwrap(tlm.textLayoutFragment(for: place)).layoutFragmentFrame.height
+            }
+            let line = try height(range("plain").location)
+            XCTAssertEqual(try height(0), line, accuracy: 0.01)
+            select(0)
+            XCTAssertTrue(shownText.hasPrefix("H~2~O and x^2^"), shownText)
+            XCTAssertEqual(try height(0), line, accuracy: 0.01)
+            for mode in ["mode-source", "mode-wysiwyg"] { run(mode) }
+            for at in 0...tv.text.length { tv.setSelectedRange(NSRange(location: at, length: 0)) }
+            settle()
+            XCTAssertEqual(tv.string, text)
+            XCTAssertFalse(doc.isDirty)
+        }
+    }
+
+    // znotes from before the capability: the index is only smaller.
+    func testIndexesWithoutTheCapability() throws {
+        let all = PluginRuntime.hostCapabilities
+        defer { PluginRuntime.hostCapabilities = all }
+        PluginRuntime.hostCapabilities.remove("decorations.style.script")
+        try open("H~2~O\nplain", caret: 7)
+        XCTAssertEqual(shownText, "H2O\nplain")
+        XCTAssertNil(attribute(.baselineOffset, at: 2, as: CGFloat.self))
+        let plain = try XCTUnwrap(attribute(.font, at: 0, as: NSFont.self))
+        XCTAssertEqual(try XCTUnwrap(attribute(.font, at: 2, as: NSFont.self)).pointSize, 0.7 * plain.pointSize, accuracy: 0.01)
+    }
+
+    // `~` typed over a word goes around it: an index. The second one makes it struck out.
+    func testTildesFromTheKeyboard() throws {
+        try open("x word y\nnext")
+        tv.setSelectedRange(range("word"))
+        press("~")
+        settle()
+        XCTAssertEqual(tv.string, "x ~word~ y\nnext")
+        XCTAssertLessThan(try XCTUnwrap(attribute(.baselineOffset, at: range("word").location, as: CGFloat.self)), 0)
+        press("~")
+        settle()
+        XCTAssertEqual(tv.string, "x ~~word~~ y\nnext")
+        XCTAssertNil(attribute(.baselineOffset, at: range("word").location, as: CGFloat.self))
+        XCTAssertEqual(attribute(.strikethroughStyle, at: range("word").location, as: Int.self), 1)
+    }
+
     // `=` typed twice over a word goes around it both times: a highlight.
     func testHighlightFromTheKeyboard() throws {
         try open("one word here\nnext\n")

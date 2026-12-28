@@ -11,12 +11,10 @@ use std::fmt::Write as _;
 
 /// What is not supported yet: the element, its source, and what the page has for it now. Whoever adds one moves it to
 /// `tests/guide.txt`.
-const UNSUPPORTED: [(&str, &str, &str); 10] = [
+const UNSUPPORTED: [(&str, &str, &str); 8] = [
     ("Footnote", "Текст[^1].\n\n[^1]: Сноска.", ">^1</a>"),
     ("Heading id", "### Итог {#total}", "{#total}"),
     ("Emoji by name", "Поход :tent:", ":tent:"),
-    ("Subscript", "H~2~O", "<del>2</del>"),
-    ("Superscript", "x^2^", "^2^"),
     ("Alert: note", "> [!NOTE]\n> Текст", "[!NOTE]"),
     ("Alert: tip", "> [!TIP]\n> Текст", "[!TIP]"),
     ("Alert: important", "> [!IMPORTANT]\n> Текст", "[!IMPORTANT]"),

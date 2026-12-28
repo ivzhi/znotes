@@ -415,7 +415,7 @@ impl App {
             }
         }
         if mode == Mode::Wysiwyg {
-            tab.look = Some(Look::new());
+            tab.look = Some(Look::new(self.host.has_capability("decorations.style.script")));
             // A tab restored from the session may not have been read from the disk yet, and any question about its text
             // reads it: its turn comes when it is shown.
             if self.seen.contains(&key) {
