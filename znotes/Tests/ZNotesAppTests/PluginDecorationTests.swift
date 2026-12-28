@@ -462,8 +462,10 @@ final class PluginDecorationTests: DecorationTestCase {
         XCTAssertEqual(short.frame.width, name)
         XCTAssertEqual(drawn(short), "Diagram")
         XCTAssertEqual(short.itemTitles, [long, "b"])
-        let text = (long as NSString).size(withAttributes: [.font: try XCTUnwrap(short.menu).font]).width
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(short.menu).size.width, text, "the whole option is seen in the menu")
+        let menu = try XCTUnwrap(short.menu)
+        let font: NSFont = try XCTUnwrap(menu.font)
+        let text = (long as NSString).size(withAttributes: [.font: font]).width
+        XCTAssertGreaterThanOrEqual(menu.size.width, text, "the whole option is seen in the menu")
         // A chosen option is not shown, and does not make a new button.
         let chosen = try list(flag | 1 << UInt32(ZN_TB_STATE_SELECTED_SHIFT), [long, "b"])
         XCTAssertTrue(chosen === short)
