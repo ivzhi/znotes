@@ -2932,6 +2932,10 @@
         "ru": "Выровнять колонку по правому краю",
         "text": "Alinear columna a la derecha"
       },
+      "Allow": {
+        "ru": "Разрешить",
+        "text": "Permitir"
+      },
       "Bold": {
         "ru": "Жирный",
         "text": "Negrita"
@@ -2983,6 +2987,10 @@
       "Columns (1 to 10)": {
         "ru": "Колонки (от 1 до 10)",
         "text": "Columnas (de 1 a 10)"
+      },
+      "Could not load {}. To try again, refresh the preview.": {
+        "ru": "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.",
+        "text": "No se ha podido cargar {}. Para volver a intentarlo, actualiza la vista previa."
       },
       "Customer": {
         "ru": "Покупатель",
@@ -3140,6 +3148,14 @@
         "ru": "Следующий режим",
         "text": "Modo siguiente"
       },
+      "No access to the file: {}": {
+        "ru": "Нет доступа к файлу: {}",
+        "text": "Sin acceso al archivo: {}"
+      },
+      "Not an ordinary file: {}": {
+        "ru": "Это не обычный файл: {}",
+        "text": "No es un archivo normal: {}"
+      },
       "Not loaded: {}": {
         "ru": "Не загружено: {}",
         "text": "No se ha cargado: {}"
@@ -3240,6 +3256,10 @@
         "ru": "Сохранить документ",
         "text": "Guardar documento"
       },
+      "Save the file so that the diagram can include other files": {
+        "ru": "Сохраните файл, чтобы диаграмма могла подключать другие файлы",
+        "text": "Guarda el archivo para que el diagrama pueda incluir otros archivos"
+      },
       "Save the file to open links to other files": {
         "ru": "Сохраните файл, чтобы открывать ссылки на другие файлы",
         "text": "Guarde el archivo para abrir enlaces a otros archivos"
@@ -3324,6 +3344,10 @@
         "ru": "Текст",
         "text": "Texto"
       },
+      "The address is put together from an included file, so znotes does not load it: {}": {
+        "ru": "Адрес собран из подключённого файла, znotes его не загружает: {}",
+        "text": "La dirección se ha formado a partir de un archivo incluido y znotes no la carga: {}"
+      },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
         "text": "El cursor no está en un enlace"
@@ -3331,6 +3355,22 @@
       "The diagram could not be drawn": {
         "ru": "Не удалось нарисовать диаграмму",
         "text": "No se ha podido dibujar el diagrama"
+      },
+      "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": {
+        "ru": "В диаграмме есть файлы из интернета, поэтому файл с диска подключается, только если его путь написан в ней самой: {}",
+        "text": "El diagrama tiene archivos de internet, así que un archivo del disco solo se incluye si su ruta está escrita en el propio diagrama: {}"
+      },
+      "The diagram includes files from outside the folder of the document:": {
+        "ru": "Диаграмма подключает файлы не из папки документа:",
+        "text": "El diagrama incluye archivos de fuera de la carpeta del documento:"
+      },
+      "The diagram includes files from the internet:": {
+        "ru": "Диаграмма подключает файлы из интернета:",
+        "text": "El diagrama incluye archivos de internet:"
+      },
+      "The diagram includes more than 100 files or 10 MB. The first one too many: {}": {
+        "ru": "Диаграмма подключает больше 100 файлов или 10 МБ. Лишний файл: {}",
+        "text": "El diagrama incluye más de 100 archivos o 10 MB. El primero que sobra: {}"
       },
       "The diagram is too large": {
         "ru": "Диаграмма слишком большая",
@@ -3347,6 +3387,14 @@
       "The document is not saved yet": {
         "ru": "Документ ещё не сохранён",
         "text": "El documento aún no se ha guardado"
+      },
+      "The file includes itself: {}": {
+        "ru": "Файл подключает сам себя: {}",
+        "text": "El archivo se incluye a sí mismo: {}"
+      },
+      "The file is larger than 1 MB: {}": {
+        "ru": "Файл больше 1 МБ: {}",
+        "text": "El archivo ocupa más de 1 MB: {}"
       },
       "The last correct version of the diagram is shown": {
         "ru": "Показан последний верный вариант диаграммы",
@@ -3427,6 +3475,10 @@
       "yes": {
         "ru": "да",
         "text": "sí"
+      },
+      "znotes loads only https addresses with the name of a server: {}": {
+        "ru": "znotes загружает только адреса https с именем сервера: {}",
+        "text": "znotes solo carga direcciones https con el nombre de un servidor: {}"
       },
       "{}: Activity": {
         "ru": "{}: действия",

@@ -4,6 +4,7 @@ use crate::diagram_wire::*;
 use crate::fonts::Fonts;
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
 
 /// `COMPRESSION_LZMA` of macOS.
 const LZMA: i32 = 0x306;
@@ -114,36 +115,72 @@ impl Engine {
         Ok(it)
     }
 
-    /// `font`: see `Request::Draw`.
-    pub fn draw(&self, text: &str, dark: bool, font: &str) -> Result<Drawing, Failure> {
-        let broken = |message: String| Failure { fault: Fault::Engine, line: 0, message };
+    /// Files for the next drawing.
+    pub fn include(&self, files: &[Arc<str>], links: &[Link]) -> Result<(), Failure> {
+        let broken = |message: String| Failure::new(Fault::Engine, 0, message);
+        // SAFETY: as in `ask`.
+        unsafe {
+            for file in files {
+                self.call(self.get(self.glue, "give"), &[self.string(file)]).map_err(broken)?;
+            }
+            for Link { from, path, to } in links {
+                let number = |n: u32| JSValueMakeNumber(self.ctx, f64::from(n));
+                let arguments = [number(*from), self.string(path), number(*to)];
+                self.call(self.get(self.glue, "link"), &arguments).map_err(broken)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The answer of the glue to a request.
+    fn ask(&self, name: &str, arguments: &[Value]) -> Result<Vec<String>, String> {
         // SAFETY: the values belong to the context of the engine; those in use are on the stack, which is searched.
         let answer = unsafe {
-            let arguments = [self.string(text), JSValueMakeBoolean(self.ctx, dark), self.string(font)];
-            self.call(self.get(self.glue, "draw"), &arguments).map_err(broken)?;
-            while self.number(self.call(self.get(self.glue, "step"), &[]).map_err(broken)?) != 0.0 {}
-            self.call(self.get(self.glue, "take"), &[]).map_err(broken)?.cast_mut()
+            let work = || {
+                self.call(self.get(self.glue, name), arguments)?;
+                while self.number(self.call(self.get(self.glue, "step"), &[])?) != 0.0 {}
+                Ok(())
+            };
+            // Also after an error: the next request gets nothing of this one.
+            let (done, answer) = (work(), self.call(self.get(self.glue, "take"), &[]));
+            done.and(answer)?.cast_mut()
         };
         let length = self.number(self.get(answer, "length")) as u32;
         // SAFETY: an array of strings that the glue has made.
         let part = |i: u32| unsafe { self.text(JSObjectGetPropertyAtIndex(self.ctx, answer, i, null_mut())) };
-        let number = |i: u32| part(i).parse::<f64>().unwrap_or(0.0);
+        Ok((0..length).map(part).collect())
+    }
+
+    /// See `Request::Collect`.
+    pub fn collect(&self, text: &str) -> Result<Vec<String>, String> {
+        self.ask("collect", &[self.string(text)])
+    }
+
+    /// `font`: see `Request::Draw`.
+    pub fn draw(&self, text: &str, dark: bool, font: &str) -> Result<Drawing, Failure> {
+        let broken = |message: String| Failure::new(Fault::Engine, 0, message);
+        // SAFETY: a context.
+        let dark = unsafe { JSValueMakeBoolean(self.ctx, dark) };
+        let mut answer = self.ask("draw", &[self.string(text), dark, self.string(font)]).map_err(broken)?;
+        let length = answer.len();
+        let mut part = |i: usize| answer.get_mut(i).map(std::mem::take).unwrap_or_default();
+        let number = |text: String| text.parse::<f64>().unwrap_or(0.0);
         match part(0).as_str() {
             "drawn" if length >= 8 => {
                 let svg = part(7);
                 if svg.len() > LARGEST_SVG {
-                    return Err(Failure { fault: Fault::Limit, line: 0, message: String::new() });
+                    return Err(Failure::new(Fault::Limit, 0, ""));
                 }
-                let warnings = (8..length.min(8 + 2 * MOST_WARNINGS as u32)).step_by(2);
+                let warnings = (8..length.min(8 + 2 * MOST_WARNINGS)).step_by(2);
                 Ok(Drawing {
                     svg,
-                    size: (number(1).clamp(1.0, LARGEST_SIDE), number(2).clamp(1.0, LARGEST_SIDE)),
-                    backing: match number(3) as u32 {
+                    size: (number(part(1)).clamp(1.0, LARGEST_SIDE), number(part(2)).clamp(1.0, LARGEST_SIDE)),
+                    backing: match number(part(3)) as u32 {
                         0 => Backing::App,
                         1 => Backing::Light,
                         _ => Backing::Dark,
                     },
-                    shown: (1, (number(4) as u32).max(1)),
+                    shown: (1, (number(part(4)) as u32).max(1)),
                     kind: part(5),
                     title: part(6),
                     warnings: warnings.map(|i| Warning { code: part(i), text: part(i + 1) }).collect(),
@@ -155,10 +192,13 @@ impl Engine {
                     "UNSUPPORTED_DIAGRAM" => Fault::Kind,
                     "LIMIT" => Fault::Limit,
                     "MISSING" => Fault::Missing,
+                    "ASKED" => Fault::Asked,
+                    "CIRCLE" => Fault::Circle,
                     _ => Fault::Engine,
                 },
-                line: number(2) as u32,
+                line: number(part(2)) as u32,
                 message: part(3),
+                file: number(part(4)) as u32,
             }),
             _ => Err(broken("no answer".into())),
         }

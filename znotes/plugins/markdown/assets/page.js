@@ -220,7 +220,7 @@
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ source, good, bad }) {
+  function parts({ number, source, good, bad }) {
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -232,7 +232,18 @@
     if (bad) {
       const box = add('div', 'bad');
       if (good) add('p', 'old', bad.old, box);
-      add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
+      if (!bad.needs) add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
+      for (const need of bad.needs ?? []) {
+        add('p', '', need.text, box);
+        const list = add('ul', '', '', box);
+        for (const name of need.list) add('code', '', name, add('li', '', '', list));
+        const button = add('button', '', need.button, box);
+        button.type = 'button';
+        button.tabIndex = 0;
+        button.disabled = Boolean(need.sent);
+        // It says which list the reader has seen: another one may be on its way.
+        button.press = () => { need.sent = button.disabled = true; post(`include ${number} ${bad.turn} ${need.what}`); };
+      }
       add('p', 'engine', bad.engine, box);
     }
     if (good) {
@@ -265,6 +276,12 @@
     }
   }
 
+  const INCLUDES = /^\s*!(include|theme)/m;
+  function askAgain(which) {
+    for (const holder of document.getElementsByClassName('diagram')) if (which(holder)) holder.asked = null;
+    askNear();
+  }
+
   function ask(holder) {
     holder.asked = night.matches;
     holders.set(holder.number, new WeakRef(holder));
@@ -280,7 +297,7 @@
     if (turn <= holder.seen || (answer.error && turn < holder.turn)) return;
     holder.seen = turn;
     if (answer.error) {
-      holder.bad = answer;
+      holder.bad = { ...answer, turn };
       redraw(holder);
       return;
     }
@@ -491,9 +508,10 @@
     setup(settings) {
       images = settings;
       document.querySelectorAll('.pic').forEach(draw);
-      for (const holder of document.getElementsByClassName('diagram')) if (holder.bad) holder.asked = null;
-      askNear();
+      askAgain((holder) => holder.bad || INCLUDES.test(holder.source.text));
     },
+    /** Something that diagrams waited for is there. */
+    again() { askAgain((holder) => holder.bad); },
     /** A short message at the bottom of the panel. */
     say(text) {
       const note = document.getElementById('note');
@@ -588,7 +606,7 @@
       }
       // An image may be in a link.
       if (e.target instanceof HTMLButtonElement) {
-        if (type === 'click') post('load');
+        if (type === 'click') { if (e.target.press) e.target.press(); else post('load'); }
         e.preventDefault();
         return;
       }
