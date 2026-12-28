@@ -384,6 +384,8 @@ enum BlockKind {
         offset: usize,
     },
     Html,
+    /// The first line of an alert: `[!NOTE]`, maybe with a title. Its text is not Markdown.
+    Alert,
     /// The YAML block at the top of the file.
     Front,
 }
@@ -704,7 +706,7 @@ impl<'a> Page<'a> {
             let data = n.data.borrow();
             let at = data.sourcepos;
             let first = (at.start.line.max(1) - 1).min(count - 1);
-            let last = (at.end.line.max(1) - 1).clamp(first, count - 1);
+            let mut last = (at.end.line.max(1) - 1).clamp(first, count - 1);
             let bytes = self.map.bytes(at);
             let bytes = bytes.start.min(self.text.len())..bytes.end.min(self.text.len());
             if n.parent().is_some_and(|p| p.same_node(root)) {
@@ -716,6 +718,12 @@ impl<'a> Page<'a> {
                     quotes[first] += 1;
                     quotes[last + 1] -= 1;
                     continue;
+                }
+                NodeValue::Alert(_) => {
+                    quotes[first] += 1;
+                    quotes[last + 1] -= 1;
+                    last = first;
+                    BlockKind::Alert
                 }
                 NodeValue::Item(_)
                 | NodeValue::TaskItem(_)
@@ -2990,6 +2998,30 @@ mod tests {
         press(Quote, "> а\n> б¦\n>\n> в", "а\nб¦\n>\n> в");
     }
 
+    /// An alert is a quote; its first line is not Markdown.
+    #[test]
+    fn alerts() {
+        for text in ["> [!NOTE¦]\n> а", "> [!note]\n> а¦", "- > [!TIP] б¦", "‹> [!TIP]\n>\n> а›"] {
+            let (text, selection) = read(text);
+            assert!(Page::new(&text, &selection).pressed(Quote), "{text:?}");
+        }
+        toggle(Quote, "‹[!NOTE]\n\nа›", "> ‹[!NOTE]\n>\n> а›");
+        press(Quote, "> [!NOTE]\n> а\n>\n> б¦", "> [!NOTE]\n> а\n>\nб¦");
+        for text in ["> [!NOTE¦]\n> а", "> ‹[!NOTE]›", "> [!NOTE] сло¦во", "> [!NOTE] ‹слово›\n> а"]
+        {
+            let (text, selection) = read(text);
+            let page = Page::new(&text, &selection);
+            for button in [BOLD, ITALIC, STRIKE, CODE, HIGHLIGHTER, Link, Image, Heading(0), Heading(2)] {
+                assert!(!page.enabled(button), "{button:?} {text:?}");
+                assert_eq!(page.press(button).unwrap().map(|c| c.edits), None, "{button:?} {text:?}");
+            }
+        }
+        // The rest of the selection is formatted.
+        press(BOLD, "> ‹[!NOTE] б\n> а›", "> ‹[!NOTE] б\n> **а›**");
+        press(Heading(1), "> ‹[!NOTE] б\n> а›", "> ‹[!NOTE] б\n> # а›");
+        press(BOLD, "> [!NOTE]\n> а¦", "> [!NOTE]\n> **а¦**");
+    }
+
     #[test]
     fn quote_of_several_lines() {
         press(Quote, "‹# а\n- б\n  - в\n\n```\nг\n```›", "> ‹# а\n> - б\n>   - в\n>\n> ```\n> г\n> ```›");
@@ -3855,7 +3887,9 @@ mod tests {
     /// Any text and any selection, mostly broken Markdown: all the letters stay, and so do the selected ones.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 53] = [
+        const PIECES: [&str; 55] = [
+            "> [!NOTE]\n",
+            "> [!tip] ",
             "а",
             "б в",
             "c",
@@ -4040,7 +4074,8 @@ mod tests {
     /// Correct Markdown: blocks are on after a press for the parser too, and the second press returns the text.
     #[test]
     fn random_blocks() {
-        const PIECES: [&str; 15] = [
+        const PIECES: [&str; 16] = [
+            "\n> [!NOTE]\n> юя\n\n",
             "абв\n",
             "абв\nгд\n",
             "\n",

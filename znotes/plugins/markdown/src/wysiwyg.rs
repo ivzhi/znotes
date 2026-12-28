@@ -11,6 +11,7 @@ use crate::image_load::{address, Address, Picture, Trouble};
 use crate::image_view::{Area, ImageView, Shown, FRAME};
 use crate::modes::Mode;
 use crate::strings;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -108,10 +109,13 @@ pub struct Look {
     folder: Option<PathBuf>,
     /// znotes can put text above and below the line. An older one shows it only smaller.
     scripts: bool,
+    /// Names of alerts, in the order of `Alert::ALL`. `None`: znotes cannot show a text in place of the source or has no
+    /// colors for them. They look like quotes there.
+    alerts: Option<[Cow<'static, str>; 5]>,
 }
 
 impl Look {
-    pub fn new(scripts: bool) -> Look {
+    pub fn new(scripts: bool, alerts: Option<[Cow<'static, str>; 5]>) -> Look {
         Look {
             rev: 0,
             marks: Vec::new(),
@@ -126,6 +130,7 @@ impl Look {
             sources: HashSet::new(),
             folder: None,
             scripts,
+            alerts,
         }
     }
 
@@ -211,10 +216,15 @@ impl Look {
                 }
                 let reveal = m.reveal.map_or(Reveal::OnCaretLine, Reveal::Inside);
                 let (id, kind) = match &m.what {
+                    What::HideAlert | What::Style(Style::AlertTitle(_)) if self.alerts.is_none() => return None,
                     What::Style(s) => (0, style(*s, self.scripts)),
                     What::Block(Block::Quote) => (0, block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR)),
+                    What::Block(Block::Alert(_)) if self.alerts.is_none() => {
+                        (0, block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR))
+                    }
+                    What::Block(Block::Alert(a)) => (0, block(ZN_COLOR_NONE, a.color())),
                     What::Block(Block::Code) => (0, block(ZN_COLOR_CODE_BG, ZN_COLOR_NONE)),
-                    What::Hide => (0, DecorationKind::Hide { reveal }),
+                    What::Hide | What::HideAlert => (0, DecorationKind::Hide { reveal }),
                     What::Widget(Widget::Table(table)) => {
                         let id = ids.next().copied().unwrap_or_default();
                         if self.sources.contains(&id) {
@@ -224,12 +234,18 @@ impl Look {
                         let widget = WidgetKind::Table(table.clone());
                         (id, DecorationKind::Widget { widget, reveal: Reveal::Never, width: 0.0, height: 0.0 })
                     }
+                    What::Widget(Widget::Alert(a)) => {
+                        let id = ids.next().copied().unwrap_or_default();
+                        let text = self.alerts.as_ref()?[*a as usize].clone();
+                        let widget = WidgetKind::Text { text, flags: ZN_STYLE_BOLD, fg: a.color() };
+                        (id, DecorationKind::Widget { widget, reveal, width: 0.0, height: 0.0 })
+                    }
                     What::Widget(w) => {
                         let (widget, (width, height)) = match w {
                             Widget::CheckBox { checked } => (WidgetKind::Checkbox { checked: *checked }, (0.0, 0.0)),
                             Widget::Rule => (WidgetKind::Rule, (0.0, 0.0)),
                             Widget::Image { url, .. } => (WidgetKind::Custom, self.size(url, m.wide)),
-                            Widget::Table(_) => unreachable!("above"),
+                            Widget::Table(_) | Widget::Alert(_) => unreachable!("above"),
                         };
                         let id = ids.next().copied().unwrap_or_default();
                         (id, DecorationKind::Widget { widget, reveal, width, height })
@@ -361,6 +377,7 @@ fn kind(w: &Widget) -> Kind {
     match w {
         Widget::CheckBox { .. } => Kind::CheckBox,
         Widget::Rule => Kind::Rule,
+        Widget::Alert(_) => Kind::Alert,
         Widget::Image { url, .. } => Kind::Image(url.clone()),
         Widget::Table(_) => Kind::Table,
     }
@@ -388,6 +405,7 @@ fn style(s: Style, scripts: bool) -> DecorationKind {
         Style::Code => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_CODE_BG),
         Style::Mono => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Link => (0, 0.0, ZN_COLOR_LINK, ZN_COLOR_NONE),
+        Style::AlertTitle(a) => (ZN_STYLE_BOLD, 0.0, a.color(), ZN_COLOR_NONE),
         Style::Marker => (0, 0.0, ZN_COLOR_SECONDARY, ZN_COLOR_NONE),
         Style::Heading(level) => {
             (ZN_STYLE_BOLD, HEADINGS[usize::from(level.clamp(1, 6)) - 1], ZN_COLOR_NONE, ZN_COLOR_NONE)
@@ -786,9 +804,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::alert::Alert;
 
     fn look(text: &str) -> Look {
-        let mut look = Look::new(true);
+        let mut look = Look::new(true, Some(Alert::ALL.map(|a| a.label().en.into())));
         look.take(1, decorate::decorations(text), &[]);
         look
     }
@@ -815,6 +834,44 @@ mod tests {
         assert_eq!(styles(&look), [(ZN_STYLE_SUPERSCRIPT, 0.0), (ZN_STYLE_SUBSCRIPT, 0.0)]);
         look.scripts = false;
         assert_eq!(styles(&look), [(0, SCRIPT); 2]);
+    }
+
+    /// An older znotes gets a quote with its source.
+    #[test]
+    fn alerts_with_and_without_the_capabilities() {
+        let text = "> [!TIP]\n> a\n\n> [!warning] b\n\n---";
+        let mut look = look(text);
+        let label = |text: &'static str, a: Alert| DecorationKind::Widget {
+            widget: WidgetKind::Text { text: text.into(), flags: ZN_STYLE_BOLD, fg: a.color() },
+            reveal: Reveal::OnCaretLine,
+            width: 0.0,
+            height: 0.0,
+        };
+        let hide = DecorationKind::Hide { reveal: Reveal::OnCaretLine };
+        let rule =
+            DecorationKind::Widget { widget: WidgetKind::Rule, reveal: Reveal::OnCaretLine, width: 0.0, height: 0.0 };
+        let title =
+            DecorationKind::Style { flags: ZN_STYLE_BOLD, font_scale: 0.0, fg: ZN_COLOR_WARNING, bg: ZN_COLOR_NONE };
+        let kinds = |look: &Look| look.layer().into_iter().map(|d| (d.id, d.kind)).collect::<Vec<_>>();
+        let want = [
+            (0, block(ZN_COLOR_NONE, ZN_COLOR_SUCCESS)),
+            (0, hide.clone()),
+            (1, label("Tip", Alert::Tip)),
+            (0, hide.clone()),
+            (0, block(ZN_COLOR_NONE, ZN_COLOR_WARNING)),
+            (0, hide.clone()),
+            (0, hide.clone()),
+            (0, title),
+            (2, rule.clone()),
+        ];
+        assert_eq!(kinds(&look), want);
+        look.alerts = None;
+        let quote = block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR);
+        let want = [(0, quote.clone()), (0, hide.clone()), (0, hide.clone()), (0, quote), (0, hide.clone()), (2, rule)];
+        assert_eq!(kinds(&look), want);
+        for (i, a) in Alert::ALL.into_iter().enumerate() {
+            assert_eq!(a as usize, i, "the labels are taken by it");
+        }
     }
 
     /// FR-W4: headings of six levels differ, and every construction has its look.
@@ -894,7 +951,7 @@ mod tests {
             l.take(rev, decorate::decorations(text), &cursor(at));
         };
         // An opened file, wherever the cursor is.
-        let mut l = Look::new(true);
+        let mut l = Look::new(true, None);
         l.take(1, decorate::decorations(TABLE), &cursor(2));
         assert_eq!(grids(&l), [true]);
 
@@ -909,7 +966,7 @@ mod tests {
         assert_eq!(grids(&l), [true, true]);
 
         // The delimiter row becomes right: the source until the cursor leaves it. Nothing is hidden in it.
-        let mut l = Look::new(true);
+        let mut l = Look::new(true, None);
         l.take(1, decorate::decorations("|**a**|\n|*|\n|1|\n"), &cursor(10));
         assert_eq!(grids(&l), [] as [bool; 0]);
         edited(&mut l, 2, Range16::new(9, 1), 1, TABLE, 10);
@@ -920,13 +977,13 @@ mod tests {
         assert_eq!(grids(&l), [true]);
 
         // The cursor is somewhere else.
-        let mut l = Look::new(true);
+        let mut l = Look::new(true, None);
         l.take(1, decorate::decorations("```\n|a|\n|-|\n"), &cursor(1));
         edited(&mut l, 2, Range16::new(0, 4), 0, "\n|a|\n|-|\n", 0);
         assert_eq!(grids(&l), [true]);
 
         // The command opens only its own table, also after an edit in it.
-        let mut l = Look::new(true);
+        let mut l = Look::new(true, None);
         l.take(1, decorate::decorations(&two), &cursor(2));
         assert!(
             l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length))

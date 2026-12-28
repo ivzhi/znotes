@@ -698,3 +698,62 @@ Style(Link) "К итогу"
 
 @> styles
 Style(Heading(1)) "Планы {#план}\n==="
+@@ Alert: note
+> [!NOTE]
+> Вода в бочке
+@> html
+<blockquote data-l="0" data-alert="note"><zn-alert></zn-alert>
+<p data-l="1">Вода в бочке</p>
+</blockquote>
+@> look
+‹note›
+Вода в бочке
+@> styles
+Block(Alert(Note)) "> [!NOTE]\n> Вода в бочке"
+@@ Alert: tip
+> [!TIP]
+> Полить **утром**
+@> html
+<blockquote data-l="0" data-alert="tip"><zn-alert></zn-alert>
+<p data-l="1">Полить <strong>утром</strong></p>
+</blockquote>
+@> look
+‹tip›
+Полить утром
+@> styles
+Block(Alert(Tip)) "> [!TIP]\n> Полить **утром**"
+Style(Bold) "**утром**"
+@@ Alert: important
+> [!IMPORTANT]
+> Укрыть на ночь
+@> html
+<blockquote data-l="0" data-alert="important"><zn-alert></zn-alert>
+<p data-l="1">Укрыть на ночь</p>
+</blockquote>
+@> look
+‹important›
+Укрыть на ночь
+@> styles
+Block(Alert(Important)) "> [!IMPORTANT]\n> Укрыть на ночь"
+@@ Alert: warning
+> [!WARNING] Заморозки
+> До пятого мая
+@> html
+<blockquote data-l="0" data-alert="warning"><zn-alert>Заморозки</zn-alert>
+<p data-l="1">До пятого мая</p>
+</blockquote>
+@> look
+Заморозки
+До пятого мая
+@> styles
+Block(Alert(Warning)) "> [!WARNING] Заморозки\n> До пятого мая"
+Style(AlertTitle(Warning)) "Заморозки"
+@@ Alert: caution
+> [!caution]
+@> html
+<blockquote data-l="0" data-alert="caution"><zn-alert></zn-alert>
+</blockquote>
+@> look
+‹caution›
+@> styles
+Block(Alert(Caution)) "> [!caution]"

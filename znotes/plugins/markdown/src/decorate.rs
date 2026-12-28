@@ -4,6 +4,7 @@
 //! Only what the parser recognized is hidden, and only when its marks are in the text where they should be. Everything
 //! else stays as it is in the source.
 
+use crate::alert::Alert;
 use crate::parse::{
     heading_name, is_note, note_address, note_back_address, note_label, parse, SourceMap, HIGHLIGHT, SUBSCRIPT,
     SUPERSCRIPT,
@@ -40,6 +41,8 @@ pub enum What {
     Block(Block),
     /// Marks. Never more than a part of one line, without its line break.
     Hide,
+    /// `[!NOTE]` before a title: seen in znotes that has no colors for it.
+    HideAlert,
     /// Stands in place of the source. Also inside one line.
     Widget(Widget),
 }
@@ -61,6 +64,8 @@ pub enum Style {
     Heading(u8),
     /// `:` before a definition.
     Marker,
+    /// What the author wrote after `[!NOTE]`.
+    AlertTitle(Alert),
 }
 
 /// Whole lines.
@@ -68,6 +73,8 @@ pub enum Style {
 pub enum Block {
     /// One bar. A quote inside a quote is one more block.
     Quote,
+    /// A quote with its color.
+    Alert(Alert),
     Code,
 }
 
@@ -78,6 +85,8 @@ pub enum Widget {
         checked: bool,
     },
     Rule,
+    /// The name of an alert in place of `[!NOTE]`.
+    Alert(Alert),
     /// An image alone in its line.
     Image {
         url: String,
@@ -316,7 +325,7 @@ impl<'a> Page<'a> {
         for n in root.descendants() {
             let data = n.data.borrow();
             let marker = match data.value {
-                NodeValue::BlockQuote => Marker::Quote,
+                NodeValue::BlockQuote | NodeValue::Alert(_) => Marker::Quote,
                 NodeValue::Item(_) | NodeValue::TaskItem(_) | NodeValue::DescriptionDetails => Marker::Item,
                 NodeValue::FootnoteDefinition(_) => Marker::Note,
                 _ => continue,
@@ -375,7 +384,7 @@ impl<'a> Page<'a> {
             let node = match edge {
                 NodeEdge::Start(n) => n,
                 NodeEdge::End(n) => {
-                    quotes -= usize::from(matches!(n.data.borrow().value, NodeValue::BlockQuote));
+                    quotes -= usize::from(matches!(n.data.borrow().value, NodeValue::BlockQuote | NodeValue::Alert(_)));
                     if let Some((_, escapes)) = grid.take_if(|g| n.same_node(g.0)) {
                         self.hide_escapes(escapes);
                     }
@@ -391,6 +400,14 @@ impl<'a> Page<'a> {
                     if quotes <= DEEPEST_QUOTE {
                         self.add(r, What::Block(Block::Quote), None);
                     }
+                }
+                NodeValue::Alert(a) => {
+                    let alert = Alert::new(a.alert_type);
+                    quotes += 1;
+                    if quotes <= DEEPEST_QUOTE {
+                        self.add(r.clone(), What::Block(Block::Alert(alert)), None);
+                    }
+                    self.alert(r.start, alert);
                 }
                 NodeValue::Heading(h) => self.heading(r, h, heading_name(node, self.text, &self.map.lines)),
                 NodeValue::CodeBlock(c) => self.code_block(r, c, node),
@@ -459,6 +476,19 @@ impl<'a> Page<'a> {
             if hidden.get(next).is_none_or(|h| h.start >= e.end()) {
                 self.out.push(Decoration { range: e, what: What::Hide, reveal: None, wide: false });
             }
+        }
+    }
+
+    /// `[!NOTE]` in the line of the first `>` of an alert, and the title after it.
+    fn alert(&mut self, at: usize, alert: Alert) {
+        let line = self.content(self.line_at(at));
+        let Some(mark) = alert.mark(&self.text[line.clone()]) else { return };
+        let title = self.trim(line.start + mark..line.end);
+        if title.is_empty() {
+            self.add(line.start..line.start + mark, What::Widget(Widget::Alert(alert)), None);
+        } else {
+            self.add(line.start..title.start, What::HideAlert, None);
+            self.style(title, Style::AlertTitle(alert));
         }
     }
 
@@ -629,14 +659,14 @@ pub mod tests {
     }
 
     fn replaces(d: &Decoration) -> bool {
-        matches!(d.what, What::Hide | What::Widget(_)) && !is_table(d)
+        matches!(d.what, What::Hide | What::HideAlert | What::Widget(_)) && !is_table(d)
     }
 
     fn is_table(d: &Decoration) -> bool {
         matches!(d.what, What::Widget(Widget::Table(_)))
     }
 
-    /// The text as it is seen when the cursor is somewhere else. Widgets: `☐`, `☑`, `―` and `{address}`.
+    /// The text as it is seen when the cursor is somewhere else. Widgets: `☐`, `☑`, `―`, `‹note›` and `{address}`.
     pub fn seen(text: &str) -> String {
         let mut out = text.to_string();
         let index = znotes_plugin::TextIndex::new(text);
@@ -644,6 +674,7 @@ pub mod tests {
             let widget = match &d.what {
                 What::Widget(Widget::CheckBox { checked }) => if *checked { "☑" } else { "☐" }.to_string(),
                 What::Widget(Widget::Rule) => "―".to_string(),
+                What::Widget(Widget::Alert(a)) => format!("‹{}›", a.name()),
                 What::Widget(Widget::Image { url, .. }) => format!("{{{url}}}"),
                 _ => String::new(),
             };
@@ -861,6 +892,37 @@ pub mod tests {
         }
         assert_eq!(at("d](").as_deref(), Some("u"));
         assert_eq!((at(" b\n").is_some(), at("b\n"), at("g\n")), (true, None, None));
+    }
+
+    #[test]
+    fn alerts() {
+        let bar = |a| What::Block(Block::Alert(a));
+        let title = |a| What::Style(Style::AlertTitle(a));
+        for a in Alert::ALL {
+            let name = a.name();
+            for name in [name.to_string(), name.to_uppercase()] {
+                let text = format!("> [!{name}]\n> я 😀\n\nb");
+                check(&text, &format!("‹{}›\nя 😀\n\nb", a.name()), &[(bar(a), &text[..text.len() - 3])]);
+            }
+        }
+        // Nothing but the mark; spaces after `>` and after the mark.
+        check("> [!TIP]", "‹tip›", &[(bar(Alert::Tip), "> [!TIP]")]);
+        check(">[!tIp]  \nb", "‹tip›  \nb", &[(bar(Alert::Tip), ">[!tIp]  ")]);
+        check(">    [!TIP]", "   ‹tip›", &[(bar(Alert::Tip), ">    [!TIP]")]);
+        // A title is not Markdown.
+        let text = "> [!NOTE]  Моя **a** ==b==  \n> **c**";
+        let styles = [(bar(Alert::Note), text), (title(Alert::Note), "Моя **a** ==b=="), (BOLD, "**c**")];
+        check(text, "Моя **a** ==b==  \nc", &styles);
+        // In a list and in quotes, with everything inside.
+        let text = "- a\n  > [!CAUTION]\n  > > b\n  >\n  > - [ ] c\n  >\n  > ```\n  > d\n  > ```";
+        let (alert, code) = (&text[6..], "```\n  > d\n  > ```");
+        let styles = [(bar(Alert::Caution), alert), (QUOTE, "> b"), (CODE_BLOCK, code), (MONO, code)];
+        check(text, "- a\n  ‹caution›\n  b\n  \n  - ☐ c\n  \n  \n  d\n  ", &styles);
+        check("> > [!TIP]\n> > a", "‹tip›\na", &[(QUOTE, "> > [!TIP]\n> > a"), (bar(Alert::Tip), "> [!TIP]\n> > a")]);
+        // Quotes and texts.
+        check("> [!NOPE]\n> a", "[!NOPE]\na", &[(QUOTE, "> [!NOPE]\n> a")]);
+        check("> a\n> [!NOTE]", "a\n[!NOTE]", &[(QUOTE, "> a\n> [!NOTE]")]);
+        stays("[!NOTE]\n\n\\> [!NOTE]", &[]);
     }
 
     /// The space before the closing mark is a part of the quote or of the indent, not of the code.
@@ -1163,7 +1225,9 @@ pub mod tests {
     /// is exactly what the parser reads as text: not a character more is hidden and not a mark less.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 64] = [
+        const PIECES: [&str; 66] = [
+            "> [!NOTE]\n",
+            "> [!tip] ",
             "а",
             "б в",
             "c",
@@ -1280,6 +1344,14 @@ pub mod tests {
                     }
                     NodeValue::Table(_) => left(r.clone()),
                     NodeValue::ThematicBreak(_) => String::new(),
+                    // Its first line: the title, or nothing.
+                    NodeValue::Alert(_) => {
+                        let line = text[r.clone()].find(['\r', '\n']).map_or(r.end, |n| r.start + n);
+                        let title = text[r.start..line].split_once(']').unwrap().1;
+                        assert_eq!(left(r.start..line), dense(title), "{text:?}");
+                        rest[r.start..line].fill(false);
+                        continue;
+                    }
                     _ => continue,
                 };
                 assert_eq!(left(r.clone()), want, "{text:?} {:?}", data.value);

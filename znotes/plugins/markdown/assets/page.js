@@ -18,6 +18,8 @@
     s: '', samp: '', section: '', small: '', span: '', strike: '', strong: '', sub: '', summary: '', sup: '', table: '', tbody: '',
     td: 'colspan rowspan', tfoot: '', th: 'colspan rowspan', thead: '', time: '', tr: '', tt: '', u: '', ul: '', var: '', wbr: '',
   }).map(([tag, own]) => [tag, ['data-l', 'data-n', 'data-more', 'data-note', 'title', 'align', 'dir', 'lang', ...own.split(' ').filter(Boolean)]]));
+  /** Alerts of GitHub (alert.rs). */
+  const ALERTS = new Set(['note', 'tip', 'important', 'warning', 'caution']);
   /** Dropped with everything inside. Of other tags the text stays. */
   const DROPPED = new Set(['script', 'style', 'iframe', 'frame', 'frameset', 'svg', 'math', 'link', 'meta', 'base', 'title',
     'object', 'embed', 'applet', 'template', 'audio', 'video', 'canvas']);
@@ -34,6 +36,7 @@
       if (language) to.dataset.language = language[1].toLowerCase();
     }
     if (tag === 'a') backLink(to);
+    if (tag === 'blockquote' && ALERTS.has(source.getAttribute('data-alert'))) to.dataset.alert = source.getAttribute('data-alert');
     if (tag === 'details') to.dataset.open = to.open;
     return to;
   }
@@ -44,6 +47,17 @@
     a.title = images.back;
     a.setAttribute('aria-label', images.back);
   }
+
+  /** The first line of an alert: the title of the author, always a text, or the name of the alert. */
+  function alertTitle(source, kind) {
+    const line = document.createElement('p');
+    line.className = 'alert-title';
+    line.textContent = source.textContent;
+    if (!line.textContent) { line.dataset.label = kind; alertLabel(line); }
+    return line;
+  }
+
+  function alertLabel(line) { line.textContent = images[`alert_${line.dataset.label}`] || ''; }
 
   /** What the click does is up to links.rs; here only schemes that must not even be in the page are cut off. */
   function safeLink(href) {
@@ -77,6 +91,7 @@
       if (node.nodeType !== Node.ELEMENT_NODE || DROPPED.has(node.localName)) continue;
       if (node.localName === 'img') { to.appendChild(image(node)); continue; }
       if (node.localName === 'zn-diagram') { to.appendChild(diagram(node)); continue; }
+      if (node.localName === 'zn-alert') { to.appendChild(alertTitle(node, to.dataset.alert)); continue; }
       if (node.localName === 'zn-check') {
         to.appendChild(checkbox(node));
         to.closest('li')?.classList.add('task'); // `:has()` would do, but makes long lists slow
@@ -92,7 +107,8 @@
 
   /**
    * Set by view.rs. folder: the document has one, so relative paths lead somewhere; web: images from the web are allowed;
-   * version: another one means that files have to be read again; load, save, back: texts.
+   * version: another one means that files have to be read again; load, save, back,
+   * alert_…: texts.
    */
   let images = { folder: false, web: false, version: 0, load: '', save: '', back: '' };
 
@@ -601,6 +617,7 @@
       images = settings;
       document.querySelectorAll('.pic').forEach(draw);
       document.querySelectorAll('a[data-back]').forEach(backLink);
+      document.querySelectorAll('.alert-title[data-label]').forEach(alertLabel);
       askAgain((holder) => holder.bad || INCLUDES.test(holder.source.text));
     },
     /** Something that diagrams waited for is there. */
