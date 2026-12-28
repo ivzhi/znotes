@@ -101,11 +101,11 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     func drawMatches(at point: CGPoint, in context: CGContext) {
         let shown = characterRange.flatMap { matches?.inside($0) } ?? []
         shownMatches = shown
-        fill(shown, with: Theme.searchMatch, marksBreaks: true, at: point, in: context)
+        fill(shown, with: Theme.searchMatch, inset: look?.lift ?? 0, marksBreaks: true, at: point, in: context)
     }
 
-    /// The place of `shown`, ranges relative to the fragment in the order of the text.
-    private func fill(_ shown: [NSRange], with color: NSColor, marksBreaks: Bool, at point: CGPoint, in context: CGContext) {
+    /// The place of `shown`, ranges relative to the fragment in the order of the text. `inset`: from the edges of a row.
+    private func fill(_ shown: [NSRange], with color: NSColor, inset: CGFloat, marksBreaks: Bool, at point: CGPoint, in context: CGContext) {
         guard !shown.isEmpty, let manager = textLayoutManager, let content = manager.textContentManager else { return }
         context.saveGState()
         defer { context.restoreGState() }
@@ -134,7 +134,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 for u in f...c { (left[u], right[u]) = (left[f], right[c]) }
                 first = nil
             }
-            let box = line.typographicBounds
+            let box = line.typographicBounds.insetBy(dx: 0, dy: inset)
             if marksBreaks { markBreaks(of: line, left: &left, right: &right) }
             var k = i
             while k < shown.count, shown[k].location < NSMaxRange(r) {
@@ -182,17 +182,21 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// What decorations of plugins add to the paragraph.
     private var look: ParagraphLook? { (textElement as? ColoredParagraph)?.look }
 
+    override var topMargin: CGFloat { look?.above ?? super.topMargin }
+    override var bottomMargin: CGFloat { look?.margin ?? super.bottomMargin }
+
     /// In this order: backgrounds of the plugins, matches, the text in the colors of the syntax and the plugins, check boxes
     /// and texts of widgets, invisibles.
     override func draw(at point: CGPoint, in context: CGContext) {
         drawings += 1
-        let look = look
+        let look = look, lift = look?.lift ?? 0
         for background in look?.backgrounds ?? [] {
             if let color = Theme.color(token: background.color) {
-                fill([background.range], with: color, marksBreaks: false, at: point, in: context)
+                fill([background.range], with: color, inset: lift, marksBreaks: false, at: point, in: context)
             }
         }
         drawMatches(at: point, in: context)
+        let point = CGPoint(x: point.x, y: point.y - lift)
         super.draw(at: point, in: context)
         if let look {
             drawCheckboxes(of: look, at: point, in: context)

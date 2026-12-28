@@ -8,8 +8,29 @@ struct ParagraphLook {
     struct Block: Equatable {
         /// From the left edge of the text.
         var x: CGFloat
+        /// From the right edge of the text.
+        var right: CGFloat = 0
         var background: UInt32
         var bar: UInt32
+        /// It has a layout: the background is exactly as wide as the text around it, with corners of this radius.
+        var radius: CGFloat?
+    }
+
+    /// Of a block in this paragraph.
+    struct Reach {
+        /// The paragraph is its first or last one.
+        var starts: Bool, ends: Bool
+        /// How far it goes beyond the rows of the paragraph.
+        var above: CGFloat = 0, below: CGFloat = 0
+    }
+
+    /// A line under the last row.
+    struct Rule {
+        var x: CGFloat, right: CGFloat
+        /// From the last row.
+        var below: CGFloat
+        var width: CGFloat
+        var color: UInt32
     }
 
     struct Widget {
@@ -22,19 +43,34 @@ struct ParagraphLook {
         var text: NSAttributedString?
         /// Of the font of the line: from the lower edge of the widget to the baseline.
         var descender: CGFloat = 0
+        /// Drawn that much above its place in the layout, together with the text around it.
+        var lift: CGFloat = 0
     }
 
     /// In a column of text: the paragraph takes more room than the column. nil: it is in the column.
     var wide: TextColumn.Wide?
     /// Outer ones first.
     var blocks: [Block] = []
-    /// How far the bars of the blocks move the text.
-    var indent: CGFloat = 0
+    /// One for every block.
+    var reaches: [Reach] = []
+    /// How far the blocks move the text from the left and from the right.
+    var indent: CGFloat = 0, tail: CGFloat = 0
+    /// Room above the first row and below the last one. The selection fills it, a row does not have it.
+    var above: CGFloat = 0, below: CGFloat = 0
+    /// The part of `below` that TextKit does not know from the style of the paragraph.
+    var margin: CGFloat = 0
+    /// TextKit puts what a row is higher than its text above the text. Drawn this much higher, the text is in the middle.
+    var lift: CGFloat = 0
+    var rules: [Rule] = []
+    /// Thickness of a `rule` widget.
+    var ruleWidth: CGFloat = 1
     /// Backgrounds of styles. They are not attributes: TextKit would draw them over the matches of a search.
     var backgrounds: [(range: NSRange, color: UInt32)] = []
     /// Characters that take no place, those behind a widget too.
     var hidden: [NSRange] = []
     var widgets: [Widget] = []
+
+    func reach(_ level: Int) -> Reach? { reaches.indices.contains(level) ? reaches[level] : nil }
 
     static let barStep: CGFloat = 14, barWidth: CGFloat = 3
 }
@@ -42,7 +78,8 @@ struct ParagraphLook {
 /// Reserves the place of a widget. The host draws it, or puts the view of the plugin there.
 final class WidgetAttachment: NSTextAttachment {
     private let decoration: Decoration
-    private let font: NSFont
+    /// Of the text it stands for.
+    let font: NSFont
     /// Width of the text on the screen: without wrapping the container has none.
     private let visibleWidth: () -> CGFloat
     /// The size of a table in this much room.
@@ -102,39 +139,53 @@ struct DecorationStyler {
 
     private static let hiddenFont = NSFont.systemFont(ofSize: 0.01)
 
-    /// `s` is the paragraph at `range`; `content` is the same without the line break.
-    func apply(_ placed: [DecorationStore.Placed], to s: NSMutableAttributedString, at range: NSRange, content: NSRange) -> ParagraphLook {
+    /// `s` is the paragraph at `range`; `content` is the same without the line break. `isLast`: there is nothing after it.
+    func apply(_ placed: [DecorationStore.Placed], to s: NSMutableAttributedString, at range: NSRange, content: NSRange, isLast: Bool = false) -> ParagraphLook {
         var look = ParagraphLook()
+        guard s.length > 0 else { return look }
+        let em = (s.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? mono).pointSize
         func local(_ r: NSRange) -> NSRange? {
             let i = NSIntersectionRange(r, range)
             return i.length > 0 ? NSRange(location: i.location - range.location, length: i.length) : nil
         }
+        /// Of what is around every block, from both edges of the text.
+        var insets: [(left: CGFloat, right: CGFloat)] = []
         for p in placed {
-            guard let r = local(p.decoration.range) else { continue }
+            guard let r = local(p.decoration.range) else {
+                if p.decoration.kind == .block { insets.append((look.indent, look.tail)) }
+                continue
+            }
             switch p.decoration.kind {
             case .style: style(p.decoration, r, s, &look)
             case .block:
-                look.blocks.append(.init(x: look.indent, background: p.decoration.background, bar: p.decoration.bar))
-                if Theme.color(token: p.decoration.bar) != nil { look.indent += ParagraphLook.barStep }
+                insets.append((look.indent, look.tail))
+                let d = p.decoration, hasBar = Theme.color(token: d.bar) != nil
+                if d.isSeenBlock {
+                    look.blocks.append(.init(x: look.indent, right: look.tail, background: d.background, bar: d.bar, radius: d.layout.map { CGFloat($0.cornerRadius) }))
+                }
+                if let layout = d.layout {
+                    look.indent += (hasBar ? ParagraphLook.barWidth : 0) + CGFloat(layout.padX) * em
+                    look.tail += CGFloat(layout.padX) * em
+                } else if hasBar { look.indent += ParagraphLook.barStep }
             default: break
             }
         }
         let column = column()
         look.wide = column.flatMap { wide(placed, in: $0, content: content) }
         var start: CGFloat = 0
-        if look.indent > 0 || look.wide != nil {
+        if look.indent > 0 || look.tail > 0 || look.wide != nil {
             let old = s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle ?? .default
             let shifted = old.mutableCopy() as! NSMutableParagraphStyle
             shifted.firstLineHeadIndent += look.indent + (look.wide?.shift ?? 0)
             shifted.headIndent += look.indent + (look.wide?.shift ?? 0)
-            if let column, let wide = look.wide {
-                let left = shifted.headIndent
-                shifted.tailIndent = left + wide.width - labelWidth - column.containerWidth
-                // The stops of a paragraph are counted from the edge of the container.
-                if shifted.defaultTabInterval > 0, (s.string as NSString).range(of: "\t").length > 0 {
-                    shifted.tabStops = (1...max(1, Int(wide.width / shifted.defaultTabInterval) + 1)).map {
-                        NSTextTab(textAlignment: .natural, location: left + CGFloat($0) * shifted.defaultTabInterval)
-                    }
+            let left = shifted.headIndent
+            if let column, let wide = look.wide { shifted.tailIndent = left - look.indent + wide.width - labelWidth - column.containerWidth }
+            shifted.tailIndent -= look.tail
+            // The stops of a paragraph are counted from the edge of the container.
+            if look.wide != nil || look.tail > 0, shifted.defaultTabInterval > 0, (s.string as NSString).range(of: "\t").length > 0 {
+                let width = look.wide?.width ?? visibleWidth()
+                shifted.tabStops = (1...max(1, Int(width / shifted.defaultTabInterval) + 1)).map {
+                    NSTextTab(textAlignment: .natural, location: left + CGFloat($0) * shifted.defaultTabInterval)
                 }
             }
             if column != nil { start = shifted.headIndent }
@@ -162,7 +213,7 @@ struct DecorationStyler {
                 let pair = first.length > 1 && UTF16.isLeadSurrogate((s.string as NSString).character(at: r.location))
                 let one = NSRange(location: r.location, length: 1)
                 s.replaceCharacters(in: NSRange(location: r.location, length: pair ? 2 : 1), with: pair ? "\u{FFFC}\u{200B}" : "\u{FFFC}")
-                let id = DecorationStore.WidgetID(layer: p.layer, id: d.id), size = tableSize, indent = look.indent
+                let id = DecorationStore.WidgetID(layer: p.layer, id: d.id), size = tableSize, indent = look.indent + look.tail
                 // Without a width of its own it goes to the end of the row.
                 let isWide = d.isWide && (d.isTable || d.widgetWidth > 0)
                 let room = column == nil ? visibleWidth : { [column = self.column, visibleWidth] in
@@ -176,7 +227,105 @@ struct DecorationStyler {
             default: break
             }
         }
+        if placed.contains(where: { $0.decoration.layout != nil }) { layOut(placed, s, range, content, em, insets, &look) }
+        // The empty row after the last line break belongs to the same paragraph: the room is above that row, not below it.
+        if isLast, look.below > 0, range.length > content.length {
+            let style = (s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle ?? .default).mutableCopy() as! NSMutableParagraphStyle
+            style.paragraphSpacing = look.below
+            s.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: s.length))
+            look.margin = 0
+        } else { look.margin = look.below }
         return look
+    }
+
+    /// Heights of the rows, and the room above and below them (`ZnLayout`).
+    private func layOut(_ placed: [DecorationStore.Placed], _ s: NSMutableAttributedString, _ range: NSRange, _ content: NSRange, _ em: CGFloat,
+                        _ insets: [(left: CGFloat, right: CGFloat)], _ look: inout ParagraphLook) {
+        let string = s.string as NSString
+        /// Something but spaces in `r` is in none of `ranges`, which are relative to the paragraph.
+        func isSeen(in r: NSRange, without ranges: [NSRange]) -> Bool {
+            var i = r.location - range.location
+            let end = NSMaxRange(r) - range.location
+            while i < end {
+                if let over = ranges.first(where: { NSLocationInRange(i, $0) }) { i = NSMaxRange(over); continue }
+                if ![0x20, 0x09].contains(string.character(at: i)) { return true }
+                i += 1
+            }
+            return false
+        }
+        // All of the line is behind a view of its own size.
+        let isBehindView = placed.contains { p in
+            p.decoration.isView && !p.isRevealed && NSUnionRange(p.decoration.range, content) == p.decoration.range
+        }
+        let marks = placed.filter { $0.decoration.kind == .hide }.map { p in
+            NSRange(location: p.decoration.range.location - range.location, length: p.decoration.range.length)
+        }
+        let hasWidget = placed.contains { $0.decoration.kind == .widget }
+        let isLineSeen = !look.widgets.isEmpty || isSeen(in: content, without: look.hidden)
+
+        look.reaches = look.blocks.map { _ in .init(starts: false, ends: false) }
+        var level = look.blocks.count, standsForLine = false
+        // Inner ones first: the outer ones are around them.
+        for (p, inset) in zip(placed.filter { $0.decoration.kind == .block }, insets).reversed() where NSIntersectionRange(p.decoration.range, range).length > 0 {
+            let d = p.decoration, layout = d.layout ?? .init()
+            let starts = d.range.location >= range.location, ends = NSMaxRange(d.range) <= NSMaxRange(range)
+            if layout.padY > 0, starts || ends, !isBehindView {
+                let own = NSIntersectionRange(d.range, content)
+                let isMark = own.length > 0 && !hasWidget && !isSeen(in: own, without: marks)
+                if !isMark || !isLineSeen {
+                    if starts { look.above += CGFloat(layout.padY) * em }
+                    if ends { look.below += CGFloat(layout.padY) * em }
+                    standsForLine = standsForLine || isMark
+                }
+            }
+            if d.isSeenBlock {
+                level -= 1
+                look.reaches[level] = .init(starts: starts, ends: ends, above: look.above, below: look.below)
+            }
+            if starts { look.above += CGFloat(layout.spaceBefore) * em }
+            if layout.ruleWidth > 0, look.ruleWidth == 1 { look.ruleWidth = CGFloat(layout.ruleWidth) }
+            if ends, layout.rule != 0, !isBehindView {
+                let width = layout.ruleWidth > 0 ? CGFloat(layout.ruleWidth) : 1
+                look.below += CGFloat(layout.ruleGap) * em
+                look.rules.append(.init(x: inset.left, right: inset.right, below: look.below, width: width, color: layout.rule))
+                look.below += width
+            }
+        }
+        guard !isBehindView else { return }
+
+        func innermost(_ height: KeyPath<Decoration.Layout, Float>) -> CGFloat {
+            CGFloat(placed.last { ($0.decoration.layout?[keyPath: height] ?? 0) > 0 }?.decoration.layout?[keyPath: height] ?? 0) * em
+        }
+        let whole = NSRange(location: 0, length: s.length)
+        func set(_ least: CGFloat, _ most: CGFloat) {
+            let style = (s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle ?? .default).mutableCopy() as! NSMutableParagraphStyle
+            style.minimumLineHeight = least
+            style.maximumLineHeight = most
+            s.addAttribute(.paragraphStyle, value: style, range: whole)
+        }
+        let empty = innermost(\.emptyHeight)
+        if !standsForLine, empty > 0, !hasWidget, !isSeen(in: content, without: marks) { return set(empty, empty) }
+        // Nothing is left of the line but spaces: it takes no place.
+        if !isLineSeen, !marks.isEmpty {
+            return s.addAttribute(.font, value: Self.hiddenFont, range: NSRange(location: 0, length: content.length))
+        }
+        let height = innermost(\.lineHeight)
+        guard height > 0 else { return }
+        // Not more than that: a picture in the line is higher.
+        set(height, 0)
+        // TextKit makes a row as high as asked from its fonts, and adds what a widget has below them.
+        for w in look.widgets {
+            guard let widget = s.attribute(.attachment, at: w.at, effectiveRange: nil) as? WidgetAttachment else { continue }
+            s.addAttribute(.font, value: widget.font, range: NSRange(location: w.at, length: 1))
+        }
+        var at = 0
+        while at < content.length, !look.widgets.contains(where: { $0.at == at }), let r = look.hidden.first(where: { NSLocationInRange(at, $0) }) {
+            // A widget hides what is under it.
+            at = look.widgets.first { NSLocationInRange($0.at, r) && $0.at > at }?.at ?? NSMaxRange(r)
+        }
+        guard let font = s.attribute(.font, at: min(at, s.length - 1), effectiveRange: nil) as? NSFont, font != Self.hiddenFont else { return }
+        look.lift = max(0, ((height - font.ascender + font.descender - font.leading) / 2).rounded())
+        for i in look.widgets.indices where [.checkbox, .text].contains(look.widgets[i].kind) { look.widgets[i].lift = look.lift }
     }
 
     /// The place of a paragraph with a block that is wider than the column. The source of a widget is in the column.
@@ -236,7 +385,7 @@ struct DecorationStyler {
     private func widgetText(_ text: String, _ d: Decoration, _ around: [NSAttributedString.Key: Any]) -> NSAttributedString {
         var look = around
         let font = around[.font] as? NSFont ?? mono
-        let own = Self.font(font, mono: d.styles.contains(.mono) ? mono : nil, bold: d.styles.contains(.bold), italic: d.styles.contains(.italic), scale: 1)
+        let own = Self.font(font, mono: d.styles.contains(.mono) ? mono : nil, bold: Weight(d.styles), italic: d.styles.contains(.italic), scale: 1)
         look[.font] = own
         if d.styles.contains(.italic), !own.fontDescriptor.symbolicTraits.contains(.italic) { look[.obliqueness] = 0.2 }
         if let color = Theme.color(token: d.foreground) { look[.foregroundColor] = color }
@@ -255,11 +404,11 @@ struct DecorationStyler {
     }
 
     private func style(_ d: Decoration, _ r: NSRange, _ s: NSMutableAttributedString, _ look: inout ParagraphLook) {
-        let bold = d.styles.contains(.bold), italic = d.styles.contains(.italic), isMono = d.styles.contains(.mono)
+        let bold = Weight(d.styles), italic = d.styles.contains(.italic), isMono = d.styles.contains(.mono)
         let isUp = d.styles.contains(.superscript), isDown = d.styles.contains(.subscript)
         let own = d.fontScale > 0 ? CGFloat(d.fontScale) : 1
         let scale = isUp || isDown ? own * Self.scriptScale : own
-        if bold || italic || isMono || scale != 1 {
+        if bold != .regular || italic || isMono || scale != 1 {
             var fonts: [(NSRange, NSFont)] = []
             s.enumerateAttribute(.font, in: r) { value, part, _ in
                 if let font = value as? NSFont { fonts.append((part, font)) }
@@ -284,16 +433,41 @@ struct DecorationStyler {
         if d.styles.contains(.underline) { s.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
     }
 
+    private enum Weight: Int, Comparable {
+        case regular, semibold, bold
+
+        init(_ styles: Decoration.Styles) { self = styles.contains(.bold) ? .bold : styles.contains(.semibold) ? .semibold : .regular }
+
+        init(_ font: NSFont) {
+            let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
+            let weight = traits?[.weight] as? CGFloat ?? 0
+            self = weight > NSFont.Weight.semibold.rawValue + 0.01 ? .bold : weight > NSFont.Weight.medium.rawValue + 0.01 ? .semibold
+                : font.fontDescriptor.symbolicTraits.contains(.bold) ? .bold : .regular
+        }
+
+        static func < (a: Weight, b: Weight) -> Bool { a.rawValue < b.rawValue }
+    }
+
     private struct FontKey: Hashable {
         let old: NSFont, mono: NSFont?
-        let bold, italic: Bool
+        let bold: Weight, italic: Bool
         let scale: CGFloat
     }
 
     /// A document has a few fonts and thousands of places with them.
     nonisolated(unsafe) private static var fonts: [FontKey: NSFont] = [:]
 
-    private static func font(_ old: NSFont, mono: NSFont?, bold: Bool, italic: Bool, scale: CGFloat) -> NSFont {
+    /// nil: the family has nothing of this weight.
+    private static func weighted(_ font: NSFont, _ weight: Weight) -> NSFont? {
+        let value = (weight == .bold ? NSFont.Weight.bold : .semibold).rawValue
+        let traits = [NSFontDescriptor.TraitKey.weight: value], slanted = font.fontDescriptor.symbolicTraits.intersection(.italic)
+        // The descriptor of a font with a name keeps the name whatever weight it is asked for.
+        let named = font.familyName.map { NSFontDescriptor(fontAttributes: [.family: $0, .traits: [.weight: value, .symbolic: slanted.rawValue] as [NSFontDescriptor.TraitKey: Any]]) }
+        return [font.fontDescriptor.addingAttributes([.traits: traits]), named].lazy.compactMap { $0.flatMap { NSFont(descriptor: $0, size: font.pointSize) } }
+            .first { $0.familyName == font.familyName && Weight($0) == weight }
+    }
+
+    private static func font(_ old: NSFont, mono: NSFont?, bold: Weight, italic: Bool, scale: CGFloat) -> NSFont {
         let key = FontKey(old: old, mono: mono, bold: bold, italic: italic, scale: scale)
         if let known = fonts[key] { return known }
         // The size of the text around, a heading for example.
@@ -301,13 +475,18 @@ struct DecorationStyler {
         let base = mono ?? old
         var font = NSFont(descriptor: base.fontDescriptor, size: size) ?? base
         // Styles over each other add up.
-        var traits = old.fontDescriptor.symbolicTraits.intersection([.bold, .italic])
-        if bold { traits.insert(.bold) }
+        var traits = old.fontDescriptor.symbolicTraits.intersection(.italic)
+        let weight = max(bold, Weight(old))
+        if weight == .semibold, let semibold = weighted(font, .semibold) { font = semibold } else if weight != .regular { traits.insert(.bold) }
+        // To the system a semibold font is a bold one already.
+        if weight == .bold, mono == nil, Weight(old) == .semibold, !font.isFixedPitch { font = weighted(font, .bold) ?? font }
         if italic { traits.insert(.italic) }
         if !font.fontDescriptor.symbolicTraits.isSuperset(of: traits) {
             let wanted = font.fontDescriptor.symbolicTraits.union(traits)
             font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(wanted), size: size) ?? font
         }
+        // A slanted font of another weight may be a different one again.
+        if weight == .semibold, traits.contains(.italic), Weight(font) != .semibold { font = weighted(font, .semibold) ?? font }
         if fonts.count > 500 { fonts = [:] }
         fonts[key] = font
         return font

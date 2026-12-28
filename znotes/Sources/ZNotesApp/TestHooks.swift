@@ -1174,12 +1174,13 @@ enum TestHooks {
     }
 
     /// Lines (0-based) that start on the screen.
-    static func linesOnScreen(_ editor: EditorController) -> [(line: Int, y: Double)] {
+    static func linesOnScreen(_ editor: EditorController) -> [(line: Int, y: Double, height: Double)] {
         let tv = editor.textView
         return paragraphsOnScreen(tv).compactMap { start, y, f in
-            let height = f.textLineFragments.first?.typographicBounds.height ?? 0
+            // The first row, without the room above it.
+            let row = f.textLineFragments.first?.typographicBounds ?? .zero, y = y + row.minY, height = row.height
             guard y + height > tv.visibleRect.minY + 0.5, y < tv.visibleRect.maxY - 0.5, tv.text.startsLine(at: start) else { return nil }
-            return (editor.lineIndex.line(at: start), Double(y))
+            return (editor.lineIndex.line(at: start), Double(y), Double(height))
         }
     }
 
@@ -1211,6 +1212,7 @@ enum TestHooks {
         let json: [String: Any] = [
             "scrollY": editor.scrollView.contentView.bounds.minY,
             "text": linesOnScreen(editor).map { [Double($0.line), $0.y] },
+            "heights": linesOnScreen(editor).map(\.height),
             "top": topRowOnScreen(editor).map { [Double($0.line), Double($0.column), $0.y] } ?? [],
             "numbers": editor.ruler.visibleLines().map { [Double($0.line), Double($0.row.minY)] },
         ]

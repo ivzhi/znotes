@@ -981,7 +981,7 @@ extension EditorController: NSTextContentStorageDelegate {
         let colored = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
         colored.beginEditing()
         for t in tokens { colored.addAttribute(.foregroundColor, value: Theme.color(for: t.kind), range: t.range) }
-        let look = placed.isEmpty ? nil : styler.apply(placed, to: colored, at: range, content: line)
+        let look = placed.isEmpty ? nil : styler.apply(placed, to: colored, at: range, content: line, isLast: NSMaxRange(range) == textView.text.length)
         colored.endEditing()
         return ColoredParagraph(colored, tokens: tokens, look: look)
     }

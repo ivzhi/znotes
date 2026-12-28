@@ -505,7 +505,7 @@ final class ViewportTests: XCTestCase {
             let e = add(Self.big), tv = e.textView
             jump(e, to: 0.6)
             settle()
-            let lines = TestHooks.linesOnScreen(e), (line, y) = lines[lines.count / 2]
+            let lines = TestHooks.linesOnScreen(e), (line, y, _) = lines[lines.count / 2]
             let start = e.lineIndex.start(ofLine: line)
             func onScreen(_ y: Double) -> CGFloat { tv.window!.convertPoint(toScreen: tv.convert(NSPoint(x: 0, y: y), to: nil)).y }
 
