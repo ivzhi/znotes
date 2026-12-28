@@ -4,6 +4,7 @@
 //! takes too long or its answer is wrong in anything. What it answers is cleaned here, on the thread of the process.
 //! The same processes make pixels of a clean drawing.
 
+use crate::bytes::Bytes;
 use crate::diagram_wire::{read_drawing, read_failure, read_paths, Drawing, Failure, Fault, Language, Part, Request};
 use crate::include_scan::{first_diagram, scan};
 use crate::includes::{Access, Included, Problem};
@@ -64,7 +65,13 @@ pub enum Trouble {
 type Drawn = Arc<dyn Fn(u64, Result<Drawing, Trouble>) -> bool + Send + Sync>;
 
 /// Gets the pixels of a part, on a background thread.
-pub type Pictured = Box<dyn FnOnce(Result<Raster, Trouble>) + Send>;
+pub type Pictured = Box<dyn FnOnce(Result<Pixels, Trouble>) + Send>;
+
+/// A raster whose pixels are not in it but in memory of their own (bytes.rs).
+pub struct Pixels {
+    pub raster: Raster,
+    pub data: Bytes,
+}
 
 enum Work {
     Draw(u64, Source),
@@ -305,7 +312,7 @@ fn draw(
     }
 }
 
-fn raster(shared: &Arc<Shared>, process: &mut Option<Process>, part: Part, lockdown: bool) -> Result<Raster, Trouble> {
+fn raster(shared: &Arc<Shared>, process: &mut Option<Process>, part: Part, lockdown: bool) -> Result<Pixels, Trouble> {
     let pixels = part.pixels().ok_or(Trouble::NoAnswer)?;
     let request = Request::Raster(part).bytes();
     let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest };
@@ -313,7 +320,7 @@ fn raster(shared: &Arc<Shared>, process: &mut Option<Process>, part: Part, lockd
 }
 
 /// The answer has to be of exactly the size that was asked for.
-fn read_raster(mut from: &mut dyn Read, size: (u32, u32)) -> Result<Result<Raster, Failure>, Error> {
+fn read_raster(mut from: &mut dyn Read, size: (u32, u32)) -> Result<Result<Pixels, Failure>, Error> {
     let mut head = [0; Raster::HEADER];
     from.read_exact(&mut head[..4])?;
     if &head[..4] == b"ZNE1" {
@@ -321,10 +328,13 @@ fn read_raster(mut from: &mut dyn Read, size: (u32, u32)) -> Result<Result<Raste
     }
     from.read_exact(&mut head[4..])?;
     let raster = Raster::about(&head, size).filter(|r| (r.width, r.height) == size);
-    let mut raster = raster.ok_or(ErrorKind::InvalidData)?;
-    raster.pixels = vec![0; raster.length()];
-    from.read_exact(&mut raster.pixels)?;
-    Ok(Ok(raster))
+    let raster = raster.ok_or(ErrorKind::InvalidData)?;
+    let mut data = Bytes::with_room(raster.length()).ok_or(ErrorKind::OutOfMemory)?;
+    data.fill(&mut from.take(raster.length() as u64))?;
+    if data.len() != raster.length() {
+        return Err(ErrorKind::UnexpectedEof.into());
+    }
+    Ok(Ok(Pixels { raster, data }))
 }
 
 /// What one job of a thread asks of a process.

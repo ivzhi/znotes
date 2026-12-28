@@ -571,6 +571,12 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(try value("again"), try value("default"))
     }
 
+    // A script of a test never runs in the empty document that is there while the page loads.
+    func testAScriptWaitsForThePage() throws {
+        try launch([open(try file("a.md", "text")), command("mode-split"), eval("document.querySelector('main') !== null", "main")])
+        XCTAssertEqual(try value("main"), "true")
+    }
+
     // FR-S2, 13, 25: the preview can be selected and copied but not edited; the keyboard goes there and back.
     func testSelectionCopyAndFocus() throws {
         // Not the clipboard: it belongs to the whole machine.

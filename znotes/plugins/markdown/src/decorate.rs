@@ -5,6 +5,8 @@
 //! else stays as it is in the source.
 
 use crate::alert::Alert;
+use crate::diagram_wire::Language;
+use crate::html::{diagram_language, diagram_text};
 use crate::parse::{
     heading_name, is_note, note_address, note_back_address, note_label, parse, SourceMap, HIGHLIGHT, SUBSCRIPT,
     SUPERSCRIPT,
@@ -14,7 +16,7 @@ use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue, TableAlignment};
 use comrak::Arena;
 use core::cmp::Reverse;
-use core::ops::Range;
+use core::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use znotes_plugin::sys::{ZN_TABLE_ALIGN_CENTER, ZN_TABLE_ALIGN_LEFT, ZN_TABLE_ALIGN_NONE, ZN_TABLE_ALIGN_RIGHT};
 use znotes_plugin::Range16;
@@ -23,6 +25,8 @@ type Bytes = Range<usize>;
 
 /// Deeper quotes look like this one.
 const DEEPEST_QUOTE: usize = 8;
+/// znotes shows longer lines (UTF-16 units) without decorations.
+const LONGEST_LINE: u32 = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Decoration {
@@ -95,6 +99,11 @@ pub enum Widget {
     },
     /// Its lines without the last line break. What is styled and hidden in the cells follows.
     Table(Arc<znotes_plugin::Table>),
+    /// A block of code that is drawn, with its fences.
+    Diagram {
+        language: Language,
+        text: Arc<str>,
+    },
 }
 
 /// The cells of a table as znotes takes them.
@@ -545,12 +554,26 @@ impl<'a> Page<'a> {
                 return;
             }
             let whole = self.lines[first].text.start..self.lines[last].text.end;
+            // Before what is hidden in the same place: that is for the source.
+            if let Some(diagram) = self.diagram(first..=last, c, node) {
+                self.add(whole.clone(), What::Widget(diagram), Some(whole.clone()));
+                if let Some(widget) = self.out.last_mut() {
+                    widget.wide = true;
+                }
+            }
             let start = self.trim(r.start..self.lines[first].text.end);
             self.add(start, What::Hide, Some(whole.clone()));
             self.add(end, What::Hide, Some(whole));
         }
         self.add_block(r.clone(), What::Block(Block::Code), node);
         self.style(r, Style::Mono);
+    }
+
+    /// `None`: the block stays code. In a list or a quote it does too.
+    fn diagram(&self, lines: RangeInclusive<usize>, c: &NodeCodeBlock, node: &'a AstNode<'a>) -> Option<Widget> {
+        let language = diagram_language(c).filter(|_| is_outer(node))?;
+        let short = |l: usize| self.map.index.range16(self.lines[l].text.clone()).len <= LONGEST_LINE;
+        lines.into_iter().all(short).then(|| Widget::Diagram { language, text: diagram_text(c).into() })
     }
 
     /// Text between two equal marks.
@@ -676,6 +699,7 @@ pub mod tests {
                 What::Widget(Widget::Rule) => "―".to_string(),
                 What::Widget(Widget::Alert(a)) => format!("‹{}›", a.name()),
                 What::Widget(Widget::Image { url, .. }) => format!("{{{url}}}"),
+                What::Widget(Widget::Diagram { text, .. }) => format!("<{text}>"),
                 _ => String::new(),
             };
             out.replace_range(index.to_utf8(d.range.start)..index.to_utf8(d.range.end()), &widget);
@@ -1435,5 +1459,38 @@ pub mod tests {
         times.sort_unstable();
         println!("{} lines, {} bytes, {} decorations", 5_000 / lines * lines, text.len(), times[50].1);
         println!("median {:?}, the longest {:?}", times[50].0, times[100].0);
+    }
+
+    /// A whole closed block of the document is a widget, before everything that is hidden in it.
+    #[test]
+    fn diagrams() {
+        for eol in EOLS {
+            let block = "```mermaid\ngraph TD\n  A-->B\n```".replace('\n', eol);
+            let text = format!("a{eol}{eol}{block}{eol}b");
+            let all = decorations(&text);
+            let widget = &all[0];
+            assert_eq!(units(&text, widget.range), block, "{eol:?}");
+            assert_eq!((widget.reveal, widget.wide), (Some(widget.range), true));
+            let What::Widget(Widget::Diagram { language, text }) = &widget.what else { panic!("{all:?}") };
+            assert_eq!((*language, &**text), (Language::Mermaid, "graph TD\n  A-->B\n"), "one kind of line break");
+            // For the source, as in any other block of code.
+            assert_eq!(all.iter().filter(|d| d.what == What::Hide).count(), 2);
+            assert!(all.iter().any(|d| d.what == CODE_BLOCK));
+        }
+        let is_drawn =
+            |text: &str| decorations(text).iter().any(|d| matches!(d.what, What::Widget(Widget::Diagram { .. })));
+        assert!(is_drawn("  ~~~~ puml x\na\n~~~~") && is_drawn("```PlantUML\na\n```"));
+        let long = |n: usize| format!("```mermaid\n{}\n```", "я".repeat(n));
+        assert!(is_drawn(&long(10_000)) && !is_drawn(&long(10_001)), "znotes has no decorations in such a line");
+        for code in [
+            "```mermaid\na",
+            "```mermaid\n \n```",
+            "```js\na\n```",
+            "> ```mermaid\n> a\n> ```",
+            "> [!NOTE]\n> ```mermaid\n> a\n> ```",
+            "- ```mermaid\n  a\n  ```",
+        ] {
+            assert!(!is_drawn(code), "{code:?}");
+        }
     }
 }

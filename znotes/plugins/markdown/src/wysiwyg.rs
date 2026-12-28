@@ -6,11 +6,13 @@
 use crate::app::App;
 use crate::bytes::Bytes;
 use crate::decorate::{self, Block, Style, What, Widget};
+use crate::diagram_wire::Language;
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
 use crate::image_view::{Area, ImageView, Shown, FRAME};
 use crate::modes::Mode;
 use crate::strings;
+use crate::text_diagrams::{TextDiagram, IN_TEXT};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -31,7 +33,7 @@ const SOME_AREA: Area = Area { width: 600.0, column: 600.0, height: 400.0, scale
 const LOCAL_AT_ONCE: usize = 2;
 const WEB_AT_ONCE: usize = 4;
 /// Memory for images that are not on the screen, in all tabs together. Those seen last stay.
-const HIDDEN_IMAGES: usize = 128 << 20;
+pub const HIDDEN_IMAGES: usize = 128 << 20;
 /// Files from the web kept to decode them again, in all tabs together. The rest is not kept.
 const KEPT_FILES: usize = 100 << 20;
 /// Every level of headings has its size.
@@ -87,6 +89,13 @@ impl Loaded {
     }
 }
 
+/// Something with pixels that is not on the screen.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Hidden {
+    Image(String),
+    Diagram(u64),
+}
+
 /// What the tab has while it is in this mode.
 pub struct Look {
     /// Revision of the text of `marks`; 0: nothing has been parsed.
@@ -94,7 +103,7 @@ pub struct Look {
     marks: Vec<decorate::Decoration>,
     /// Numbers of the widgets among `marks`, in their order.
     ids: Vec<u64>,
-    identity: Identity,
+    pub identity: Identity,
     /// The text that is being parsed in the background.
     pub job: u64,
     took: Duration,
@@ -102,7 +111,11 @@ pub struct Look {
     pub parsed: (u32, u32),
     images: HashMap<String, Loaded>,
     views: HashMap<u64, ImageView>,
-    area: Area,
+    /// Diagrams that have been on the screen, by the numbers of their widgets.
+    pub diagrams: HashMap<u64, TextDiagram>,
+    pub area: Area,
+    /// Size of the font of the text.
+    pub font: f64,
     /// Tables shown as the source until the cursor leaves them.
     sources: HashSet<u64>,
     /// Known since the first parsing: the question reads the tab from the disk.
@@ -115,7 +128,7 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn new(scripts: bool, alerts: Option<[Cow<'static, str>; 5]>) -> Look {
+    pub fn new(font: f64, scripts: bool, alerts: Option<[Cow<'static, str>; 5]>) -> Look {
         Look {
             rev: 0,
             marks: Vec::new(),
@@ -126,7 +139,9 @@ impl Look {
             parsed: (0, 0),
             images: HashMap::new(),
             views: HashMap::new(),
+            diagrams: HashMap::new(),
             area: SOME_AREA,
+            font,
             sources: HashSet::new(),
             folder: None,
             scripts,
@@ -162,6 +177,7 @@ impl Look {
         self.ids = self.identity.assign(widgets);
         self.sources.retain(|id| self.ids.contains(id));
         self.sources.extend(self.ids.iter().zip(made).filter(|(id, made)| *made && **id > last).map(|i| i.0));
+        self.diagrams.retain(|id, _| self.ids.contains(id));
         self.marks = marks;
         self.rev = rev;
         let used: HashSet<String> = self.pictures().map(|p| p.1.to_string()).collect();
@@ -174,6 +190,15 @@ impl Look {
             keep
         });
         tasks
+    }
+
+    /// Number, place, language and text of every diagram.
+    pub fn drawn(&self) -> impl Iterator<Item = (u64, Range16, Language, &Arc<str>)> {
+        let widgets = self.marks.iter().filter(|m| matches!(m.what, What::Widget(_)));
+        widgets.zip(&self.ids).filter_map(|(m, id)| match &m.what {
+            What::Widget(Widget::Diagram { language, text }) => Some((*id, m.range, *language, text)),
+            _ => None,
+        })
     }
 
     /// Number, address and text of every image.
@@ -241,13 +266,14 @@ impl Look {
                         (id, DecorationKind::Widget { widget, reveal, width: 0.0, height: 0.0 })
                     }
                     What::Widget(w) => {
+                        let id = ids.next().copied().unwrap_or_default();
                         let (widget, (width, height)) = match w {
                             Widget::CheckBox { checked } => (WidgetKind::Checkbox { checked: *checked }, (0.0, 0.0)),
                             Widget::Rule => (WidgetKind::Rule, (0.0, 0.0)),
                             Widget::Image { url, .. } => (WidgetKind::Custom, self.size(url, m.wide)),
+                            Widget::Diagram { text, .. } => (WidgetKind::Custom, self.size_of_diagram(id, text)),
                             Widget::Table(_) | Widget::Alert(_) => unreachable!("above"),
                         };
-                        let id = ids.next().copied().unwrap_or_default();
                         (id, DecorationKind::Widget { widget, reveal, width, height })
                     }
                 };
@@ -334,10 +360,15 @@ impl Look {
         }
     }
 
-    /// Takes the place for images from the window. `true`: it is another one.
-    fn measure(&mut self) -> bool {
-        let area = self.views.values().find_map(ImageView::area).unwrap_or(self.area);
-        std::mem::replace(&mut self.area, area) != area
+    /// Takes the place for images and diagrams from the window. `true`: it is another one.
+    pub fn measure(&mut self) -> bool {
+        let mut views = self.views.values().map(ImageView::view).chain(self.diagrams.values().map(|d| d.view.view()));
+        let area = views.find_map(|v| Area::around(&v)).unwrap_or(self.area);
+        let changed = std::mem::replace(&mut self.area, area) != area;
+        if changed {
+            self.fit_diagrams();
+        }
+        changed
     }
 
     /// Tests: what every image is made of.
@@ -380,11 +411,12 @@ fn kind(w: &Widget) -> Kind {
         Widget::Alert(_) => Kind::Alert,
         Widget::Image { url, .. } => Kind::Image(url.clone()),
         Widget::Table(_) => Kind::Table,
+        Widget::Diagram { language, .. } => Kind::Diagram(*language),
     }
 }
 
 /// A cursor at the end of a table is in it.
-fn touches(table: Range16, selection: &[Range16]) -> bool {
+pub fn touches(table: Range16, selection: &[Range16]) -> bool {
     selection.iter().any(|s| s.start <= table.end() && table.start <= s.end())
 }
 
@@ -436,7 +468,7 @@ fn toggle(doc: Doc, rev: u64, range: Range16, name: &str) -> Result<()> {
 }
 
 /// What is selected now.
-fn selected(doc: Doc) -> Vec<Range16> {
+pub fn selected(doc: Doc) -> Vec<Range16> {
     doc.selection().map(|s| s.ranges).unwrap_or_default()
 }
 
@@ -505,13 +537,14 @@ impl App {
         let doc = tab.doc;
         if let Some(look) = &mut tab.look {
             let tasks = look.take(rev, marks.unwrap_or_default(), &selected(doc));
+            self.diagrams.forget_places(key, IN_TEXT, |holder| look.has_holder(holder));
             self.forget_tasks(tasks);
             self.send_layer(key);
             self.want_images(key);
         }
     }
 
-    fn send_layer(&mut self, key: u64) {
+    pub fn send_layer(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         let (doc, Some(look)) = (tab.doc, &mut tab.look) else { return };
         match doc.set_decorations(look.rev, LAYER, &look.layer()) {
@@ -543,6 +576,7 @@ impl App {
     /// The tab goes to another mode.
     pub fn undecorate(&mut self, key: u64) {
         self.forget_images(key);
+        self.diagrams.forget_places(key, IN_TEXT, |_| false);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.look.is_some()) else { return };
         tab.look = None;
         tab.forget_source();
@@ -583,11 +617,14 @@ impl App {
         }
     }
 
-    /// An image came on the screen for the first time.
+    /// An image or a diagram came on the screen for the first time.
     pub fn make_view(&mut self, doc: Doc, id: u64) -> Option<WidgetView> {
         let key = doc.handle();
         let host = self.host;
         let look = self.tabs.get_mut(&key)?.look.as_mut()?;
+        if look.drawn().any(|d| d.0 == id) {
+            return self.make_diagram(key, id);
+        }
         look.pictures().find(|p| p.0 == id)?;
         let load = Rc::new(move || {
             crate::app::later(host, move |a| a.load_images(key));
@@ -603,8 +640,14 @@ impl App {
     }
 
     pub fn drop_view(&mut self, view: *const c_void) {
-        for look in self.tabs.values_mut().filter_map(|t| t.look.as_mut()) {
+        for (key, tab) in &mut self.tabs {
+            let Some(look) = &mut tab.look else { continue };
             look.views.retain(|_, v| !v.is(view));
+            let count = look.diagrams.len();
+            look.diagrams.retain(|_, d| !d.view.is(view));
+            if look.diagrams.len() < count {
+                self.diagrams.forget_places(*key, IN_TEXT, |holder| look.has_holder(holder));
+            }
         }
     }
 
@@ -632,29 +675,38 @@ impl App {
         self.next_images();
     }
 
-    /// Images that are not on the screen take only so much memory.
+    /// Images and diagrams that are not on the screen take only so much memory.
     fn unload_images(&mut self) {
         self.ids += 1;
         let now = self.ids;
         let looks = self.tabs.values_mut().filter_map(|t| t.look.as_mut());
-        let mut bytes: usize = looks.map(|l| l.note_seen(now)).sum();
-        if bytes <= HIDDEN_IMAGES {
+        let mut bytes: usize = looks.map(|l| l.note_seen(now) + l.note_diagrams(now)).sum();
+        if bytes <= self.hidden_room {
             return;
         }
         let looks = self.tabs.iter().filter_map(|(key, t)| Some((*key, t.look.as_ref()?)));
-        let mut hidden: Vec<(u64, u64, String, usize)> = looks
-            .flat_map(|(key, l)| l.hidden(now).map(move |(seen, url, bytes)| (seen, key, url.to_string(), bytes)))
+        let mut hidden: Vec<(u64, u64, Hidden, usize)> = looks
+            .flat_map(|(key, l)| {
+                let images = l.hidden(now).map(|(seen, url, bytes)| (seen, Hidden::Image(url.to_string()), bytes));
+                let diagrams = l.hidden_diagrams(now).map(|(seen, id, bytes)| (seen, Hidden::Diagram(id), bytes));
+                images.chain(diagrams).map(move |(seen, what, bytes)| (seen, key, what, bytes))
+            })
             .collect();
         hidden.sort_unstable();
         let mut changed = HashSet::new();
-        for (_, key, url, size) in hidden {
-            if bytes <= HIDDEN_IMAGES {
+        for (_, key, what, size) in hidden {
+            if bytes <= self.hidden_room {
                 break;
             }
             if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
-                look.unload(&url);
                 bytes -= size;
-                changed.insert(key);
+                match what {
+                    Hidden::Image(url) => {
+                        look.unload(&url);
+                        changed.insert(key);
+                    }
+                    Hidden::Diagram(id) => look.unload_diagram(id),
+                }
             }
         }
         for key in changed {
@@ -705,6 +757,7 @@ impl App {
         for key in moved {
             self.send_layer(key);
         }
+        self.next_diagrams();
     }
 
     /// `web`: only those that were waiting for the permission. Otherwise all: the files may have changed.
@@ -807,7 +860,7 @@ mod tests {
     use crate::alert::Alert;
 
     fn look(text: &str) -> Look {
-        let mut look = Look::new(true, Some(Alert::ALL.map(|a| a.label().en.into())));
+        let mut look = Look::new(13.0, true, Some(Alert::ALL.map(|a| a.label().en.into())));
         look.take(1, decorate::decorations(text), &[]);
         look
     }
@@ -928,6 +981,26 @@ mod tests {
         assert_eq!(look.identity.find(1).unwrap().0.start, 7, "the event of an edit that is already in the text");
     }
 
+    /// A diagram keeps its number while its text changes. Before it has been on the screen it takes as much as its code.
+    #[test]
+    fn a_diagram_in_the_layer() {
+        let text = |code: &str| format!("```mermaid\n{code}\n```\n");
+        let mut look = look(&text("a\nb"));
+        let widget = |l: &Look| {
+            let d = l.layer().swap_remove(0);
+            let DecorationKind::Wide(kind) = d.kind else { panic!("{d:?}") };
+            let DecorationKind::Widget { widget: WidgetKind::Custom, reveal, width, height } = *kind else { panic!() };
+            assert_eq!(reveal, Reveal::Inside(d.range));
+            (d.id, width, height)
+        };
+        assert_eq!(widget(&look), (1, 600.0, 32.0));
+        look.edited(2, Range16::new(12, 0), 2);
+        look.take(2, decorate::decorations(&text("a\nb\nc")), &[]);
+        assert_eq!(widget(&look), (1, 600.0, 48.0));
+        look.take(3, decorate::decorations(&text("a").replace("mermaid", "puml")), &[]);
+        assert_eq!(widget(&look).0, 2, "another language is another diagram");
+    }
+
     /// `true` for every table that is a grid.
     fn grids(l: &Look) -> Vec<bool> {
         let shown = l.layer();
@@ -951,7 +1024,7 @@ mod tests {
             l.take(rev, decorate::decorations(text), &cursor(at));
         };
         // An opened file, wherever the cursor is.
-        let mut l = Look::new(true, None);
+        let mut l = Look::new(13.0, true, None);
         l.take(1, decorate::decorations(TABLE), &cursor(2));
         assert_eq!(grids(&l), [true]);
 
@@ -966,7 +1039,7 @@ mod tests {
         assert_eq!(grids(&l), [true, true]);
 
         // The delimiter row becomes right: the source until the cursor leaves it. Nothing is hidden in it.
-        let mut l = Look::new(true, None);
+        let mut l = Look::new(13.0, true, None);
         l.take(1, decorate::decorations("|**a**|\n|*|\n|1|\n"), &cursor(10));
         assert_eq!(grids(&l), [] as [bool; 0]);
         edited(&mut l, 2, Range16::new(9, 1), 1, TABLE, 10);
@@ -977,13 +1050,13 @@ mod tests {
         assert_eq!(grids(&l), [true]);
 
         // The cursor is somewhere else.
-        let mut l = Look::new(true, None);
+        let mut l = Look::new(13.0, true, None);
         l.take(1, decorate::decorations("```\n|a|\n|-|\n"), &cursor(1));
         edited(&mut l, 2, Range16::new(0, 4), 0, "\n|a|\n|-|\n", 0);
         assert_eq!(grids(&l), [true]);
 
         // The command opens only its own table, also after an edit in it.
-        let mut l = Look::new(true, None);
+        let mut l = Look::new(13.0, true, None);
         l.take(1, decorate::decorations(&two), &cursor(2));
         assert!(
             l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length))

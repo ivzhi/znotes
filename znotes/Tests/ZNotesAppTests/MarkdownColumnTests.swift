@@ -56,7 +56,8 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         settle()
         guard height > 1_000 else { return } // the images are not on the screen
         let deadline = Date().addingTimeInterval(8)
-        while images().count < 2 || images().contains(where: { $0.width < 300 }), Date() < deadline { settle() }
+        // The frame of an image that is not there yet is as wide, but only 44 points high.
+        while images().count < 2 || images().contains(where: { $0.width < 300 || $0.height < 50 }), Date() < deadline { settle() }
     }
 
     private func widgets(_ kind: Decoration.WidgetKind) -> [NSRect] {
@@ -88,6 +89,38 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         XCTAssertEqual(images.map(\.width), [column.width - ParagraphLook.barStep, 1200], "that in the quote stays in the column")
         XCTAssertEqual(images[1].midX, middle, accuracy: 1.5)
         XCTAssertEqual(images[0].height, (200 * column.width / 1200).rounded(.down), accuracy: 3)
+    }
+
+    /// A diagram 1200 points wide takes the room it needs, and one in the column stays there; both follow the width of the window.
+    func testDiagrams() throws {
+        let wide = "sequenceDiagram\n" + (1...6).map { "  A->>P\($0): \($0)" }.joined(separator: "\n")
+        let text = "The start.\n\n```mermaid\n\(wide)\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\nThe end.\n"
+        func diagrams() throws -> [[String: Any]] { try XCTUnwrap(state()["diagrams"] as? [[String: Any]]) }
+        func sizes() throws -> [[Double]] { try diagrams().compactMap { $0["size"] as? [Double] } }
+        try open(text, caret: 0, size: NSSize(width: 2000, height: 1500))
+        editor.apply(settings: limited)
+        app.setSetting("limitMarkdownWidth", .bool(true))
+        try until { $0["drawn"] as? Int == 2 }
+        let size = try sizes(), column = try XCTUnwrap(tv.column)
+        XCTAssertGreaterThan(size[0][0], 1200)
+        XCTAssertLessThan(size[1][0], column.width)
+        var places = images()
+        XCTAssertEqual(places[0].width, size[0][0].rounded(.up), accuracy: 1, "as wide as it is: there is room")
+        XCTAssertEqual(places[0].midX, tv.visibleWidth / 2, accuracy: 1.5)
+        XCTAssertEqual(places[1].minX, column.x, accuracy: 0.5)
+        XCTAssertEqual(x("The end"), column.x, accuracy: 0.5)
+        // Without that room it is smaller, and all of it is seen.
+        window.setContentSize(NSSize(width: 900, height: 1500))
+        settle()
+        runtime.scrolled(doc)
+        try until { $0["drawn"] as? Int == 2 && (images().first?.width ?? 2000) < 900 }
+        places = images()
+        XCTAssertGreaterThan(places[0].width, try XCTUnwrap(tv.column).width)
+        XCTAssertEqual(places[0].height, size[0][1] * places[0].width / size[0][0], accuracy: 2)
+        // With the cursor in it the code stands in the room of code.
+        tv.setSelectedRange(NSRange(location: range("sequenceDiagram").location, length: 0))
+        settle()
+        XCTAssertEqual(images().count, 1)
     }
 
     /// An index in a paragraph of the column and in a cell of a table that is wider than the column.

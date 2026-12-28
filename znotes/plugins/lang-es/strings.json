@@ -3200,9 +3200,9 @@
         "ru": "Нет доступа к файлу: {}",
         "text": "Sin acceso al archivo: {}"
       },
-      "No diagram: the commands for diagrams work in Split": {
-        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите»",
-        "text": "No hay diagrama: las órdenes de diagramas funcionan en «Dividido»"
+      "No diagram: the commands for diagrams work in Split and WYSIWYG": {
+        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите» и WYSIWYG",
+        "text": "No hay diagrama: las órdenes de diagramas funcionan en «Dividido» y WYSIWYG"
       },
       "Not an ordinary file: {}": {
         "ru": "Это не обычный файл: {}",

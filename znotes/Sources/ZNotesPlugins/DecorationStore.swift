@@ -537,9 +537,14 @@ public final class DecorationStore {
     /// edge. A `hide` right after another one is hidden together with it: nothing on the screen is between them. A widget
     /// is seen, so the cursor stops next to it. Only for arrows: a search, a line number and `set_selection` go exactly
     /// where they were told.
-    public func arrowStop(from: Int, to target: Int) -> Int {
+    ///
+    /// `entering`: a widget that shows its source with the cursor anywhere in it (`Reveal.inside`) is not passed. The cursor
+    /// stops at the near edge, in the first line of the source or at the end of the last one. `byRow`: the key goes one row
+    /// up; TextKit takes the start of such a widget for its only row.
+    public func arrowStop(from: Int, to target: Int, entering: Bool = false, byRow: Bool = false) -> Int {
         let isForward = target >= from
         var at = target
+        if entering, let r = opening(at: target, from: from, byRow: byRow && !isForward) { return isForward ? r.location : NSMaxRange(r) }
         while true {
             var next = at, isAfterHidden = false, isBeforeHidden = false, neighbor = at
             visit(NSRange(location: at, length: 0)) { _, item in
@@ -556,6 +561,18 @@ public final class DecorationStore {
             if next == at { return at }
             at = next
         }
+    }
+
+    /// The widget a cursor from `from` goes into at `target`, if it opens there.
+    private func opening(at target: Int, from: Int, byRow: Bool) -> NSRange? {
+        var found: NSRange?
+        visit(NSRange(location: target, length: 0)) { _, item in
+            let d = item.decoration, r = d.range, end = NSMaxRange(r)
+            guard d.kind == .widget, !item.isRevealed, case .inside(let place) = d.reveal, place.location <= r.location, NSMaxRange(place) >= end,
+                  from < r.location || from > end, end > target, r.location < target || byRow && r.location == target else { return }
+            found = r
+        }
+        return found
     }
 
     /// Whether a caret at `location` shows a source in its line. Changes nothing.
