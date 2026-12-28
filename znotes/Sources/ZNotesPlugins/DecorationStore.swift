@@ -27,6 +27,17 @@ public struct Decoration: Equatable, Sendable {
         public static let text = WidgetKind(rawValue: 5)
     }
 
+    /// `ZnLayout`. In sizes of the font of the tab, `cornerRadius` and `ruleWidth` in points.
+    public struct Layout: Equatable, Sendable {
+        public var lineHeight: Float = 0, emptyHeight: Float = 0, spaceBefore: Float = 0
+        public var padX: Float = 0, padY: Float = 0, cornerRadius: Float = 0
+        /// A color token.
+        public var rule: UInt32 = 0
+        public var ruleGap: Float = 0, ruleWidth: Float = 0
+
+        public init() {}
+    }
+
     /// When a `hide` or a `widget` shows its source. With a block selection or several cursors it does on every line
     /// they touch, whatever is set here.
     public enum Reveal: Equatable, Sendable {
@@ -54,6 +65,12 @@ public struct Decoration: Equatable, Sendable {
     public var widgetHeight: Float = 0
     /// A block or a widget may take more room than the column of the text.
     public var isWide = false
+    /// Of a block: the room its lines take.
+    public var layout: Layout?
+    /// A block that is seen by itself: the others only have a layout.
+    public var isSeenBlock: Bool { kind == .block && (background != 0 || bar != 0 || layout == nil) }
+    /// A widget with a size of its own.
+    public var isView: Bool { kind == .widget && (isTable || widgetKind == .custom) }
     /// Of a table; its positions are relative to `range`.
     public var table: TableGrid?
     /// Of a text widget: one line, not empty.

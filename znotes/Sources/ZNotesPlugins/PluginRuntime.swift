@@ -414,6 +414,7 @@ public final class PluginRuntime {
     static var minPluginTableSize: Int { MemoryLayout<ZnPluginApiV1>.offset(of: \ZnPluginApiV1.on_command)! + MemoryLayout<UnsafeRawPointer>.size }
     static var minEditSize: Int { MemoryLayout<ZnEdit>.offset(of: \ZnEdit.text)! + MemoryLayout<ZnStr>.size }
     static var minTableSize: Int { MemoryLayout<ZnTable>.offset(of: \ZnTable.cells)! + MemoryLayout<ZnArray>.size }
+    static var minLayoutSize: Int { MemoryLayout<ZnLayout>.offset(of: \ZnLayout.rule_width)! + MemoryLayout<Float>.size }
     static var minWidgetTextSize: Int { MemoryLayout<ZnWidgetText>.offset(of: \ZnWidgetText.text)! + MemoryLayout<ZnStr>.size }
 
     /// Turned off by the user: deinit, then everything the plugin added is removed.

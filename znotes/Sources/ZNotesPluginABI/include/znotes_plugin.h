@@ -183,8 +183,9 @@ typedef enum ZnDecorationKind {
 
 enum {
     ZN_DECO_REVEAL_ON_CARET_LINE = 1u << 0,
-    ZN_DECO_WIDE = 1u << 1  /* BLOCK, WIDGET: in a column of text (set_text_column) it may be wider than the column, up to
-                             * the margins, and stands in the middle then. Older hosts ignore it */
+    ZN_DECO_WIDE = 1u << 1,  /* BLOCK, WIDGET: in a column of text (set_text_column) it may be wider than the column, up to
+                              * the margins, and stands in the middle then. Older hosts ignore it */
+    ZN_DECO_LAYOUT = 1u << 2 /* BLOCK: widget_data points to a ZnLayout. Capability "decorations.layout"; older hosts ignore it */
 };
 
 enum {
@@ -192,7 +193,9 @@ enum {
     ZN_STYLE_STRIKE = 1u << 3, ZN_STYLE_UNDERLINE = 1u << 4,
     /* Capability "decorations.style.script". Smaller text above or below the line; the host chooses the size and the shift,
      * and font_scale is on top of that. Both at once: only smaller. Older hosts ignore them. */
-    ZN_STYLE_SUPERSCRIPT = 1u << 5, ZN_STYLE_SUBSCRIPT = 1u << 6
+    ZN_STYLE_SUPERSCRIPT = 1u << 5, ZN_STYLE_SUBSCRIPT = 1u << 6,
+    /* Capability "decorations.layout". Between the ordinary and the bold weight; BOLD where the font has nothing there. */
+    ZN_STYLE_SEMIBOLD = 1u << 7
 };
 
 typedef enum ZnWidgetKind {
@@ -245,6 +248,24 @@ typedef struct ZnWidgetText {
     ZnStr text;
 } ZnWidgetText;
 
+/* `widget_data` of a BLOCK with ZN_DECO_LAYOUT: the room its lines take. Lengths are in em, the font size of the tab, except
+ * corner_radius and rule_width, which are in points. 0 = as without the field; a number that is not finite or is below 0 is 0.
+ * Blocks inside each other: pad_x, pad_y and space_before add up, line_height and empty_height are those of the innermost block
+ * that has them. Lines behind a CUSTOM or TABLE widget get only space_before. */
+typedef struct ZnLayout {
+    uint32_t struct_size;
+    uint32_t rule_token;    /* ZnColorToken of a line under the last row, as wide as the text; 0 = none */
+    float line_height;      /* the least height of a row; the text stands in its middle */
+    float empty_height;     /* the exact height of a line where nothing but spaces and what HIDE covers is, hidden or shown */
+    float space_before;     /* above the first line, outside of the background and the bar */
+    float pad_x;            /* from the edge of the background or from the bar to the text, on both sides */
+    float pad_y;            /* above and below the text, inside the background. When the first or the last line is hidden, it
+                             * stands in place of that line; while the source of the line is shown, there is none on that side */
+    float corner_radius;    /* of the background */
+    float rule_gap;         /* from the last row to the line under it */
+    float rule_width;       /* of that line, 0 = 1; also of an HRULE inside the block */
+} ZnLayout;
+
 /* The cell of a TABLE that has the cursor on the screen (table_cursor_get). */
 typedef struct ZnTableCursor {
     uint32_t struct_size;
@@ -276,7 +297,7 @@ typedef struct ZnDecoration {
     uint32_t widget_kind;  /* ZnWidgetKind (WIDGET) */
     uint32_t widget_flags; /* ZN_WIDGET_* */
     float widget_width;    /* hint in points (CUSTOM), 0 = the rest of the line; the host lays out the real rectangle */
-    const void *widget_data; /* TABLE: ZnTable; TEXT: ZnWidgetText; reserved for IMAGE */
+    const void *widget_data; /* TABLE: ZnTable; TEXT: ZnWidgetText; BLOCK with ZN_DECO_LAYOUT: ZnLayout; reserved for IMAGE */
     /* HIDE, WIDGET: the source is shown while the cursor is in this range, its ends included. len = 0: no range of
      * its own, ZN_DECO_REVEAL_ON_CARET_LINE decides by the lines of the decoration. */
     ZnRange reveal_range;
@@ -429,7 +450,7 @@ typedef struct ZnPluginApiV1 {
 
 /* Smallest plugin table the v1 host accepts: everything up to and including on_command. */
 #define ZN_PLUGIN_API_V1_MIN_SIZE (offsetof(ZnPluginApiV1, on_command) + sizeof(void *))
-/* Smallest elements accepted in arrays, and the smallest ZnTable and ZnWidgetText. They end at a field of v1 and never at sizeof of a
+/* Smallest elements accepted in arrays, and the smallest ZnTable, ZnWidgetText and ZnLayout. They end at a field of v1 and never at sizeof of a
  * struct that may grow: a new field must not refuse plugins built before it. */
 #define ZN_EDIT_MIN_SIZE (offsetof(ZnEdit, text) + sizeof(ZnStr))
 #define ZN_RANGE_MIN_SIZE sizeof(ZnRange)
@@ -437,6 +458,7 @@ typedef struct ZnPluginApiV1 {
 #define ZN_TABLE_MIN_SIZE (offsetof(ZnTable, cells) + sizeof(ZnArray))
 #define ZN_TABLE_CELL_MIN_SIZE (offsetof(ZnTableCell, after) + sizeof(ZnStr))
 #define ZN_WIDGET_TEXT_MIN_SIZE (offsetof(ZnWidgetText, text) + sizeof(ZnStr))
+#define ZN_LAYOUT_MIN_SIZE (offsetof(ZnLayout, rule_width) + sizeof(float))
 #define ZN_DECORATION_MIN_SIZE (offsetof(ZnDecoration, bar_token) + sizeof(uint32_t))
 #define ZN_DOC_STATE_MAX 4096
 #define ZN_WIDGET_TEXT_MAX 256

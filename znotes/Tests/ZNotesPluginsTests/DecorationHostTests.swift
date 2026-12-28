@@ -199,6 +199,51 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertEqual(layer()?.first?.text, longest, "a refused layer changes nothing")
     }
 
+    func testLayoutReachesTheEditor() throws {
+        func send(_ layout: ZnLayout, _ kind: ZnDecorationKind = ZN_DECO_BLOCK, flags: Int = ZN_DECO_LAYOUT) -> ZnStatus {
+            withUnsafePointer(to: layout) { p in
+                var x = raw(kind, 0, 9)
+                x.flags = UInt32(flags)
+                x.bar_token = ZN_COLOR_QUOTE_BAR.rawValue
+                x.widget_data = UnsafeRawPointer(p)
+                return self.send([x])
+            }
+        }
+        let good = ZnLayout(struct_size: UInt32(MemoryLayout<ZnLayout>.size), rule_token: ZN_COLOR_QUOTE_BAR.rawValue, line_height: 1.5, empty_height: 0.5,
+                            space_before: 2, pad_x: 1, pad_y: 0.25, corner_radius: 6, rule_gap: 0.75, rule_width: 3)
+        XCTAssertEqual(send(good), ZnStatus(ZN_OK))
+        var want = Decoration.Layout()
+        (want.lineHeight, want.emptyHeight, want.spaceBefore, want.padX, want.padY) = (1.5, 0.5, 2, 1, 0.25)
+        (want.cornerRadius, want.rule, want.ruleGap, want.ruleWidth) = (6, Decoration.Color.quoteBar.rawValue, 0.75, 3)
+        XCTAssertEqual(layer()?.first?.layout, want)
+        XCTAssertEqual(layer()?.first?.bar, Decoration.Color.quoteBar.rawValue)
+
+        // A part of the structure or none: refused, and the layer stays.
+        for size in [0, 4, Int(MemoryLayout<ZnLayout>.size) - 1] {
+            var short = good
+            short.struct_size = UInt32(size)
+            XCTAssertEqual(send(short), ZnStatus(ZN_ERR_INVALID_ARG), "\(size)")
+        }
+        var x = raw(ZN_DECO_BLOCK, 0, 9)
+        x.flags = UInt32(ZN_DECO_LAYOUT)
+        XCTAssertEqual(self.send([x]), ZnStatus(ZN_ERR_INVALID_ARG), "no data")
+        XCTAssertEqual(layer()?.first?.layout, want, "a refused layer changes nothing")
+
+        // A structure of a later version, and numbers that are none.
+        var odd = good
+        odd.struct_size += 64
+        (odd.line_height, odd.empty_height, odd.space_before, odd.pad_x) = (.nan, .infinity, -1, 1e9)
+        XCTAssertEqual(send(odd), ZnStatus(ZN_OK))
+        let read = try XCTUnwrap(layer()?.first?.layout)
+        XCTAssertEqual([read.lineHeight, read.emptyHeight, read.spaceBefore, read.padX], [0, 0, 0, 100])
+
+        // Without the flag, or not of a block, the pointer is not read.
+        XCTAssertEqual(send(good, flags: 0), ZnStatus(ZN_OK))
+        XCTAssertNil(layer()?.first?.layout)
+        XCTAssertEqual(send(good, ZN_DECO_STYLE), ZnStatus(ZN_OK))
+        XCTAssertNil(layer()?.first?.layout)
+    }
+
     /// Many wide tables with a short row; the texts of their missing cells are ends of one text.
     func testMissingCellsShareTheirText() throws {
         let columns = 1000, tables = 72

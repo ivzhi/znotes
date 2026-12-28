@@ -792,7 +792,8 @@ pub struct Decoration {
 pub enum DecorationKind {
     Style {
         /// `sys::ZN_STYLE_*`. For `ZN_STYLE_SUPERSCRIPT` and `ZN_STYLE_SUBSCRIPT` ask
-        /// `has_capability("decorations.style.script")`: an older znotes ignores them.
+        /// `has_capability("decorations.style.script")`, for `ZN_STYLE_SEMIBOLD` `has_capability("decorations.layout")`:
+        /// an older znotes ignores them.
         flags: u32,
         /// Font size multiplier, 0 = 1.
         font_scale: f32,
@@ -819,6 +820,47 @@ pub enum DecorationKind {
     /// The same block or widget, which may be wider than the column of text ([`Doc::set_text_column`]).
     /// An older znotes shows it without the mark.
     Wide(Box<DecorationKind>),
+    /// The same block with the room its lines take. Ask `has_capability("decorations.layout")`: an older znotes shows the
+    /// block without it.
+    Laid(Box<DecorationKind>, Layout),
+}
+
+/// The room the lines of a [`DecorationKind::Block`] take, in sizes of the font of the tab. `sys::ZnLayout` tells more.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Layout {
+    /// The least height of a row.
+    pub line_height: f32,
+    /// The exact height of a line with nothing to see.
+    pub empty_height: f32,
+    /// Above the first line.
+    pub space_before: f32,
+    /// From the edge of the background or from the bar to the text.
+    pub pad_x: f32,
+    pub pad_y: f32,
+    /// In points.
+    pub corner_radius: f32,
+    /// Of a line under the last row; 0 = none.
+    pub rule: ColorToken,
+    pub rule_gap: f32,
+    /// In points, 0 = 1. Also of a [`WidgetKind::Rule`] in the block.
+    pub rule_width: f32,
+}
+
+impl Layout {
+    fn raw(&self) -> sys::ZnLayout {
+        sys::ZnLayout {
+            struct_size: core::mem::size_of::<sys::ZnLayout>() as u32,
+            rule_token: self.rule,
+            line_height: self.line_height,
+            empty_height: self.empty_height,
+            space_before: self.space_before,
+            pad_x: self.pad_x,
+            pad_y: self.pad_y,
+            corner_radius: self.corner_radius,
+            rule_gap: self.rule_gap,
+            rule_width: self.rule_width,
+        }
+    }
 }
 
 /// When what is hidden shows its source.
@@ -923,6 +965,7 @@ impl Table {
 struct Lent {
     tables: Vec<Box<RawTable>>,
     texts: Vec<Box<sys::ZnWidgetText>>,
+    layouts: Vec<Box<sys::ZnLayout>>,
 }
 
 /// An `NSView` for a [`WidgetKind::Custom`]. znotes becomes its owner. With the `appkit` feature it is made
@@ -942,9 +985,19 @@ impl Decoration {
     /// The result points into the decoration and into `lent`: both have to outlive it.
     fn raw(&self, lent: &mut Lent) -> ZnDecoration {
         let mut kind = &self.kind;
-        let mut wide = 0;
-        while let DecorationKind::Wide(inner) = kind {
-            (kind, wide) = (inner, sys::ZN_DECO_WIDE);
+        let (mut wide, mut layout) = (0, None);
+        loop {
+            kind = match kind {
+                DecorationKind::Wide(inner) => {
+                    wide = sys::ZN_DECO_WIDE;
+                    inner
+                }
+                DecorationKind::Laid(inner, l) => {
+                    layout = Some(l);
+                    inner
+                }
+                _ => break,
+            };
         }
         // SAFETY: a struct of integers, floats and a pointer: all zeros is "nothing".
         let mut d: ZnDecoration = unsafe { core::mem::zeroed() };
@@ -1001,7 +1054,7 @@ impl Decoration {
                 }
                 *reveal
             }
-            DecorationKind::Wide(_) => unreachable!("taken off above"),
+            DecorationKind::Wide(_) | DecorationKind::Laid(..) => unreachable!("taken off above"),
         };
         match reveal {
             Reveal::Never => {}
@@ -1013,6 +1066,11 @@ impl Decoration {
             }
         }
         d.flags |= wide;
+        if let (Some(layout), sys::ZN_DECO_BLOCK) = (layout, d.kind) {
+            d.flags |= sys::ZN_DECO_LAYOUT;
+            lent.layouts.push(Box::new(layout.raw()));
+            d.widget_data = lent.layouts.last().map_or(core::ptr::null(), |l| core::ptr::from_ref(&**l).cast());
+        }
         d
     }
 }
@@ -1413,6 +1471,27 @@ mod tests {
             assert_eq!(t.struct_size as usize, core::mem::size_of::<sys::ZnWidgetText>());
             assert_eq!(unsafe { from_zstr(t.text) }, want);
         }
+    }
+
+    #[test]
+    fn a_block_goes_with_its_layout() {
+        let layout = Layout { line_height: 1.5, rule: sys::ZN_COLOR_QUOTE_BAR, rule_width: 2.0, ..Layout::default() };
+        let block = DecorationKind::Block { bg: sys::ZN_COLOR_CODE_BG, bar: 0 };
+        let laid = |kind| DecorationKind::Laid(Box::new(kind), layout);
+        let raw = |kind, lent: &mut Lent| Decoration { id: 0, range: Range16::new(0, 6), kind }.raw(lent);
+        let mut lent = Lent::default();
+        let wide = |kind| DecorationKind::Wide(Box::new(kind));
+        for kind in [wide(laid(block.clone())), laid(wide(block.clone()))] {
+            let d = raw(kind, &mut lent);
+            assert_eq!((d.kind, d.flags), (sys::ZN_DECO_BLOCK, sys::ZN_DECO_WIDE | sys::ZN_DECO_LAYOUT));
+            // SAFETY: `lent` keeps it alive.
+            let l = unsafe { &*d.widget_data.cast::<sys::ZnLayout>() };
+            assert_eq!(l.struct_size as usize, core::mem::size_of::<sys::ZnLayout>());
+            assert_eq!((l.line_height, l.pad_x, l.rule_token, l.rule_width), (1.5, 0.0, 6, 2.0));
+        }
+        // Not a block.
+        let d = raw(laid(DecorationKind::Hide { reveal: Reveal::Never }), &mut lent);
+        assert_eq!((d.flags, d.widget_data.is_null()), (0, true));
     }
 
     #[test]

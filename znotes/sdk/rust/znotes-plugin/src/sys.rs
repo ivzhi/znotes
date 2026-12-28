@@ -149,6 +149,7 @@ pub const ZN_DECO_WIDGET: ZnDecorationKind = 3;
 pub type ZnDecorationKind = ::core::ffi::c_uint;
 pub const ZN_DECO_REVEAL_ON_CARET_LINE: _bindgen_ty_4 = 1;
 pub const ZN_DECO_WIDE: _bindgen_ty_4 = 2;
+pub const ZN_DECO_LAYOUT: _bindgen_ty_4 = 4;
 pub type _bindgen_ty_4 = ::core::ffi::c_uint;
 pub const ZN_STYLE_BOLD: _bindgen_ty_5 = 1;
 pub const ZN_STYLE_ITALIC: _bindgen_ty_5 = 2;
@@ -157,6 +158,7 @@ pub const ZN_STYLE_STRIKE: _bindgen_ty_5 = 8;
 pub const ZN_STYLE_UNDERLINE: _bindgen_ty_5 = 16;
 pub const ZN_STYLE_SUPERSCRIPT: _bindgen_ty_5 = 32;
 pub const ZN_STYLE_SUBSCRIPT: _bindgen_ty_5 = 64;
+pub const ZN_STYLE_SEMIBOLD: _bindgen_ty_5 = 128;
 pub type _bindgen_ty_5 = ::core::ffi::c_uint;
 pub const ZN_WIDGET_CHECKBOX: ZnWidgetKind = 0;
 pub const ZN_WIDGET_HRULE: ZnWidgetKind = 1;
@@ -201,6 +203,20 @@ pub struct ZnWidgetText {
     pub struct_size: u32,
     pub reserved: u32,
     pub text: ZnStr,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct ZnLayout {
+    pub struct_size: u32,
+    pub rule_token: u32,
+    pub line_height: f32,
+    pub empty_height: f32,
+    pub space_before: f32,
+    pub pad_x: f32,
+    pub pad_y: f32,
+    pub corner_radius: f32,
+    pub rule_gap: f32,
+    pub rule_width: f32,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
