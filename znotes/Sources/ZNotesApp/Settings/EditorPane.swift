@@ -5,11 +5,20 @@ extension SettingsSection {
     static var editor: SettingsSection {
         SettingsSection(id: .editor, title: L("Редактор", "Editor", note: "section of the settings window")) { app in
             let widths = AppSettings.tabWidths, margins = AppSettings.textMargins
+            let characters = AppSettings.markdownWidthsInCharacters, percent = AppSettings.markdownWidthsInPercent
             return SettingsPane(rows: [
                 CheckboxRow(app, "wrapLines", L("Перенос строк", "Wrap Lines")),
                 CheckboxRow(app, "showLineNumbers", L("Номера строк", "Line Numbers")),
                 NumberRow(app, "textMargin", L("Поля слева и справа", "Left and Right Margins"),
                           range: Double(margins.lowerBound)...Double(margins.upperBound), isWhole: true),
+                CheckboxRow(app, "limitMarkdownWidth", L("Ограничивать ширину текста в Markdown", "Limit Text Width in Markdown")),
+                PopUpRow(app, "markdownWidthUnit", L("Ширина текста в Markdown", "Text Width in Markdown"),
+                         choices: [(.string("characters"), L("В знаках", "In characters", note: "unit of the text width in Markdown")),
+                                   (.string("percent"), L("В процентах от ширины окна", "In percent of the window width", note: "unit of the text width in Markdown"))]),
+                NumberRow(app, "markdownWidthCharacters", L("Знаков в строке Markdown", "Characters per Line in Markdown"),
+                          range: Double(characters.lowerBound)...Double(characters.upperBound), isWhole: true),
+                NumberRow(app, "markdownWidthPercent", L("Ширина текста в Markdown, %", "Text Width in Markdown, %"),
+                          range: Double(percent.lowerBound)...Double(percent.upperBound), isWhole: true),
                 CheckboxRow(app, "showInvisibles", L("Непечатные символы", "Show Invisibles")),
                 CheckboxRow(app, "highlightCurrentLine", L("Подсветка текущей строки", "Highlight Current Line")),
                 CheckboxRow(app, "highlightBrackets", L("Подсветка парных скобок", "Highlight Matching Brackets")),

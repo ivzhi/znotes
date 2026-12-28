@@ -117,7 +117,12 @@ final class FakeDoc: PluginDocument {
     func pluginClearDecorations(_ layer: DecorationStore.LayerID) { layers[layer] = nil }
     /// Runs before the layers of a plugin go.
     var onRemoveDecorations: (String) -> Void = { _ in }
+    var columnPlugins: Set<String> = []
+    func pluginSetTextColumn(_ on: Bool, plugin: String) {
+        if on { columnPlugins.insert(plugin) } else { columnPlugins.remove(plugin) }
+    }
     func pluginRemoveDecorations(of plugin: String) {
+        columnPlugins.remove(plugin)
         onRemoveDecorations(plugin)
         layers = layers.filter { $0.key.plugin != plugin }
     }
@@ -153,6 +158,8 @@ final class FakeUI: PluginHostUI {
     func pluginEditorFontSize() -> Double { fontSize }
     var textMargin = 9.0
     func pluginTextMargin() -> Double { textMargin }
+    var textColumn: (unit: String, value: Double)?
+    func pluginTextColumn() -> (unit: String, value: Double)? { textColumn }
     var crashDisabled: [String] = []
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) { crashDisabled.append(id) }
 }

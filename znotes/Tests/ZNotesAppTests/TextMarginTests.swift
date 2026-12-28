@@ -116,6 +116,27 @@ final class TextMarginTests: XCTestCase {
         XCTAssertEqual(AppSettings.load().textMargin, 60)
     }
 
+    /// The command of the menu is for all tabs with formatted text, and only for Markdown.
+    func testMarkdownWidthCommand() {
+        let editors = ["a.md", "b.markdown", "c.txt"].map { open(row, as: $0) }
+        for e in editors.dropLast() { e.document.setTextColumn(true, plugin: "test") }
+        let item = NSMenuItem(title: "", action: #selector(AppController.toggleMarkdownWidthLimit(_:)), keyEquivalent: "")
+        for on in [true, false] {
+            wc.activate(0)
+            app.toggleMarkdownWidthLimit(nil)
+            for (i, e) in editors.enumerated() {
+                wc.activate(i)
+                settle()
+                XCTAssertEqual(e.textView.column != nil, on && i < 2, "tab \(i), \(on)")
+                XCTAssertEqual(app.validateMenuItem(item), i < 2)
+                XCTAssertEqual(item.state, on ? .on : .off)
+            }
+        }
+        // A file of another type with a plugin that formats it.
+        editors[2].document.setTextColumn(true, plugin: "test")
+        XCTAssertTrue(app.validateMenuItem(item))
+    }
+
     func testNarrowWindowShrinksTheMargins() throws {
         let e = open(row)
         resize(1200)

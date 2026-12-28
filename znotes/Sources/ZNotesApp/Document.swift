@@ -201,7 +201,21 @@ final class Document {
     func pluginRemoveDecorations(of plugin: String) {
         earlyDecorations = earlyDecorations.filter { $0.key.plugin != plugin }
         editor?.decorations.removeLayers(of: plugin)
+        setTextColumn(false, plugin: plugin)
     }
+
+    /// Plugins that show formatted text here: it may stand in a column (`limitMarkdownWidth` of the settings).
+    private var columnPlugins: Set<String> = []
+    var hasTextColumn: Bool { !columnPlugins.isEmpty }
+
+    func setTextColumn(_ on: Bool, plugin: String) {
+        let had = hasTextColumn
+        if on { columnPlugins.insert(plugin) } else { columnPlugins.remove(plugin) }
+        if hasTextColumn != had { editor?.textColumnChanged() }
+    }
+
+    /// The width of Markdown means something here: a file the built-in plugin formats, or one it was switched on for.
+    var isMarkdown: Bool { hasTextColumn || ["md", "markdown"].contains(fileURL?.pathExtension.lowercased() ?? "") }
 
     /// Every change of the characters: range before the edit and the inserted text.
     private func textEdited(_ range: NSRange, _ text: String) {
