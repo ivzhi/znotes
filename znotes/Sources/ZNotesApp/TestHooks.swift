@@ -251,10 +251,9 @@ enum TestHooks {
                 }
                 if let down = event(.leftMouseDown), let up = event(.leftMouseUp) {
                     NSApp.postEvent(up, atStart: true) // the view waits for it
-                    // A grid is above the text.
+                    // Grids and views of plugins are above the text.
                     let hit = w.contentView?.superview.flatMap { w.contentView?.hitTest($0.convert(point, from: nil)) }
-                    let isInGrid = sequence(first: hit, next: { $0?.superview }).contains { $0 is TableGridView }
-                    (isInGrid ? hit! : tv).mouseDown(with: down)
+                    (hit?.isDescendant(of: tv) == true ? hit! : tv).mouseDown(with: down)
                 }
             }
             next(0.05)

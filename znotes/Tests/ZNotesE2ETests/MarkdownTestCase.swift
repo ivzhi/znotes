@@ -53,7 +53,8 @@ class MarkdownTestCase: XCTestCase {
         return step
     }
 
-    /// The steps that ask the page wait until it is loaded. The app itself gives a silent page 10 s: they wait longer.
+    // The steps that ask the page wait until it is loaded. The app itself gives a silent page 10 s: they wait longer.
+
     /// Waits until the value of a JavaScript expression in the page contains `want`.
     func until(_ js: String, _ want: String, timeout: Double = 20) -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-eval", "path": path("until-\(UUID().uuidString)"), "text": js, "pattern": want, "timeout": timeout]

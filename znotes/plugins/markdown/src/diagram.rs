@@ -21,7 +21,7 @@ pub fn language(name: &str) -> Option<Language> {
     names.iter().find(|n| n.0.eq_ignore_ascii_case(name)).map(|n| n.1)
 }
 
-fn engine(language: Language) -> String {
+pub fn engine(language: Language) -> String {
     match language {
         Language::Mermaid => format!("Mermaid {MERMAID}"),
         Language::PlantUml => format!("PlantUML {PLANTUML}"),
@@ -140,6 +140,15 @@ impl Diagrams {
         self.known.values().filter_map(|k| k.answer.as_ref().ok()).find(|f| f.0 == number).map(|f| f.1.clone())
     }
 
+    /// Places of this generation are gone, but for the holders that `stays` knows. What only they wanted is not drawn.
+    pub fn forget_places(&mut self, tab: u64, generation: u64, stays: impl Fn(u32) -> bool) {
+        let drawer = &self.drawer;
+        self.asked.retain(|job, (_, places)| {
+            places.retain(|p| (p.tab, p.generation) != (tab, generation) || stays(p.holder));
+            !places.is_empty() || !drawer.forget(*job)
+        });
+    }
+
     /// The tab is closed.
     pub fn forget_tab(&mut self, tab: u64) {
         let drawer = &self.drawer;
@@ -187,6 +196,61 @@ const WARNINGS: [(&str, &Text); 4] = [
     ("LAYOUT_UNKNOWN", &strings::NO_LAYOUT),
 ];
 
+/// Why there is no picture, in the words for the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Explained {
+    /// Empty when something has to be allowed.
+    pub reason: String,
+    pub needs: Vec<Need>,
+}
+
+/// What the user can allow, with the button for that.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    /// `files` or `web`.
+    pub what: &'static str,
+    pub text: String,
+    pub button: String,
+    pub list: Vec<String>,
+}
+
+pub fn explain(host: Host, trouble: &Trouble) -> Explained {
+    if let Trouble::Include(Problem::Needs(needs)) = trouble {
+        let files = needs.files.iter().map(|f| visible(&f.to_string_lossy())).collect();
+        let addresses = needs.addresses.iter().map(|a| visible(&a.to_string())).collect();
+        let all: [(_, _, _, Vec<String>); 2] = [
+            ("files", &strings::OTHER_FILES, &strings::ALLOW, files),
+            ("web", &strings::WEB_FILES, &strings::LOAD, addresses),
+        ];
+        let needs = all.into_iter().filter(|n| !n.3.is_empty()).map(|(what, text, button, list)| Need {
+            what,
+            text: text.get(host).into_owned(),
+            button: button.get(host).into_owned(),
+            list,
+        });
+        return Explained { reason: String::new(), needs: needs.collect() };
+    }
+    let mut reason = reason(host, trouble);
+    if let Trouble::Failed(f) = trouble {
+        if f.line > 0 {
+            reason = format!("{}: {reason}", strings::DIAGRAM_LINE.with(host, &f.line.to_string()));
+        }
+    }
+    Explained { reason, needs: Vec::new() }
+}
+
+/// What stands under a picture.
+pub fn captions(host: Host, d: &Drawing) -> Vec<String> {
+    let mut out = Vec::new();
+    if d.shown.1 > d.shown.0 {
+        let shown = strings::SHOWN_OF.with(host, &d.shown.0.to_string());
+        out.push(shown.replacen("{}", &d.shown.1.to_string(), 1));
+    }
+    let warnings = WARNINGS.iter().filter(|w| d.warnings.iter().any(|d| d.code == w.0));
+    out.extend(warnings.map(|w| w.1.get(host).into_owned()));
+    out
+}
+
 /// JavaScript that gives a holder its answer. Texts from a document or from the engine go as strings, and page.js puts
 /// them on the page as text.
 pub fn call(host: Host, place: Place, answer: &Answer) -> String {
@@ -199,56 +263,37 @@ pub fn call(host: Host, place: Place, answer: &Answer) -> String {
     match answer {
         Ok((number, d)) => {
             add("label", &label(host, d));
-            if d.shown.1 > d.shown.0 {
-                let shown = strings::SHOWN_OF.with(host, &d.shown.0.to_string());
-                add("shown", &shown.replacen("{}", &d.shown.1.to_string(), 1));
-            }
             let back = match d.backing {
                 Backing::App => "",
                 Backing::Light => "light",
                 Backing::Dark => "dark",
             };
             add("back", back);
-            let _ = write!(js, ", number: {number}, width: {}, height: {}, warnings: [", d.size.0, d.size.1);
-            for (_, text) in WARNINGS.iter().filter(|w| d.warnings.iter().any(|d| d.code == w.0)) {
-                quote(&text.get(host), &mut js);
+            let _ = write!(js, ", number: {number}, width: {}, height: {}, captions: [", d.size.0, d.size.1);
+            for text in captions(host, d) {
+                quote(&text, &mut js);
                 js.push(',');
             }
             js.push(']');
         }
         Err(trouble) => {
-            add("error", &reason(host, trouble));
+            let Explained { reason, needs } = explain(host, trouble);
+            add("error", &reason);
             add("old", &strings::OLD_DIAGRAM.get(host));
-            if let Trouble::Failed(f) = trouble {
-                if f.line > 0 {
-                    add("line", &strings::DIAGRAM_LINE.with(host, &f.line.to_string()));
+            js.push_str(", needs: [");
+            for Need { what, text, button, list } in needs {
+                let _ = write!(js, "{{ what: '{what}', text: ");
+                quote(&text, &mut js);
+                js.push_str(", button: ");
+                quote(&button, &mut js);
+                js.push_str(", list: [");
+                for one in list {
+                    quote(&one, &mut js);
+                    js.push(',');
                 }
+                js.push_str("] }, ");
             }
-            if let Trouble::Include(Problem::Needs(needs)) = trouble {
-                js.push_str(", needs: [");
-                let files = needs.files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
-                let addresses = needs.addresses.iter().map(|a| a.to_string()).collect();
-                for (what, text, button, list) in [
-                    ("files", &strings::OTHER_FILES, &strings::ALLOW, files),
-                    ("web", &strings::WEB_FILES, &strings::LOAD, addresses),
-                ] {
-                    let list: Vec<String> = list;
-                    if list.is_empty() {
-                        continue;
-                    }
-                    let _ = write!(js, "{{ what: '{what}', text: ");
-                    quote(&text.get(host), &mut js);
-                    js.push_str(", button: ");
-                    quote(&button.get(host), &mut js);
-                    js.push_str(", list: [");
-                    for one in list {
-                        quote(&visible(&one), &mut js);
-                        js.push(',');
-                    }
-                    js.push_str("] }, ");
-                }
-                js.push(']');
-            }
+            js.push(']');
         }
     }
     js.push_str(" })");
@@ -354,6 +399,18 @@ mod tests {
         assert!(d.svg(number + 1).is_none());
         // Another theme is another picture.
         assert!(d.ask(place(3, 1, 2), Source { dark: true, ..source("a") }).is_none());
+    }
+
+    #[test]
+    fn a_place_that_is_gone_gets_nothing() {
+        let (mut d, _rx) = diagrams();
+        assert!(d.ask(place(1, 1, 1), source("a")).is_none() && d.ask(place(1, 2, 2), source("a")).is_none());
+        assert!(d.ask(place(2, 1, 3), source("a")).is_none());
+        d.forget_places(1, 1, |holder| holder == 2);
+        let job = *d.asked.keys().next().unwrap();
+        assert_eq!(d.asked[&job].1, [place(1, 2, 2), place(2, 1, 3)]);
+        d.forget_places(1, 1, |_| false);
+        assert_eq!(d.drawn(job, Ok(drawing(1))).0, [place(2, 1, 3)]);
     }
 
     #[test]

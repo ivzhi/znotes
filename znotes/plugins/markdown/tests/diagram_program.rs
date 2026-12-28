@@ -3,6 +3,9 @@
 #[path = "../src/address.rs"]
 #[allow(dead_code)]
 mod address;
+#[path = "../src/bytes.rs"]
+#[allow(dead_code)]
+mod bytes;
 #[path = "../src/clock.rs"]
 #[allow(dead_code)]
 mod clock;

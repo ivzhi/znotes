@@ -370,8 +370,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
                 let _ = write!(out, "<zn-diagram lang=\"{language}\"");
                 place((l, lines_of(node)), out);
                 out.push('>');
-                // The engines know one kind of line break.
-                escape(&c.literal.replace("\r\n", "\n").replace('\r', "\n"), out);
+                escape(&diagram_text(c), out);
                 out.push_str("</zn-diagram>\n");
             }
             NodeValue::CodeBlock(c) if enter => {
@@ -437,10 +436,15 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
 
 /// A block that is shown as a picture (page.js). While it is being typed, before its last line is there, and when there is
 /// nothing in it, it is shown as code.
-fn diagram_language(block: &NodeCodeBlock) -> Option<Language> {
+pub fn diagram_language(block: &NodeCodeBlock) -> Option<Language> {
     let name = block.info.split_whitespace().next().unwrap_or("");
     let whole = block.fenced && block.closed && !block.literal.trim().is_empty();
     diagram::language(name).filter(|_| whole)
+}
+
+/// What is drawn, the same in all modes. The engines know one kind of line break.
+pub fn diagram_text(block: &NodeCodeBlock) -> String {
+    block.literal.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// HTML of the author. Elements `zn-…` are made only here: page.js leaves out the unknown one that they become, and shows
