@@ -133,8 +133,11 @@ public struct PluginToolbarItem: Equatable, Sendable {
 
     public var isOn: Bool { state & UInt32(ZN_TB_STATE_ON) != 0 }
     public var isEnabled: Bool { state & UInt32(ZN_TB_STATE_DISABLED) == 0 }
-    /// The chosen option of a dropdown; nil when none is, or there is no such option.
+    /// A dropdown whose button always has its title: no option is ever shown on it.
+    public var isTitleOnly: Bool { state & UInt32(ZN_TB_STATE_TITLE_ONLY) != 0 }
+    /// The chosen option of a dropdown; nil when none is, there is no such option, or the button shows only its title.
     public var selectedOption: Int? {
+        if isTitleOnly { return nil }
         let i = Int((state & UInt32(ZN_TB_STATE_SELECTED_MASK)) >> UInt32(ZN_TB_STATE_SELECTED_SHIFT)) - 1
         return options.indices.contains(i) ? i : nil
     }

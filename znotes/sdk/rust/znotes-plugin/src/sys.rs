@@ -108,6 +108,7 @@ pub const ZN_TB_SEPARATOR: ZnToolbarKind = 3;
 pub type ZnToolbarKind = ::core::ffi::c_uint;
 pub const ZN_TB_STATE_DISABLED: _bindgen_ty_2 = 1;
 pub const ZN_TB_STATE_ON: _bindgen_ty_2 = 2;
+pub const ZN_TB_STATE_TITLE_ONLY: _bindgen_ty_2 = 4;
 pub type _bindgen_ty_2 = ::core::ffi::c_uint;
 pub const ZN_TB_STATE_SELECTED_SHIFT: _bindgen_ty_3 = 8;
 pub const ZN_TB_STATE_SELECTED_MASK: _bindgen_ty_3 = 16776960;

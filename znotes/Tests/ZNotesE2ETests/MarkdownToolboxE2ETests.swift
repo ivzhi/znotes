@@ -90,6 +90,28 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("wide.ui")["toolbarMore"] as? [String], [])
     }
 
+    /// In a window of the usual width every button is on the bar, in every language of znotes. In a table the button "Table"
+    /// is a list with its name, and only "Diagram" may be in the menu of `»`.
+    func testUsualWidthInEveryLanguage() throws {
+        let folder = root.appendingPathComponent("plugins")
+        try FileManager.default.copyItem(at: dist(), to: folder)
+        for name in ["lang-es", "lang-pt-br", "lang-pt-pt"] {
+            try FileManager.default.copyItem(at: packageRoot.appendingPathComponent("plugins/\(name)"), to: folder.appendingPathComponent(name))
+        }
+        let a = try file("a.md", "one\n\n| b |\n| - |\n| c |\n")
+        for (language, title) in [("ru", "Схема"), ("en", "Diagram"), ("es", "Diagrama"), ("pt-BR", "Diagrama"), ("pt-PT", "Diagrama")] {
+            try launch([["op": "window-width", "size": 900], open(a), command("mode-wysiwyg"), state(ready), select(0), state(ready), pause(200),
+                        ui("text"),
+                        select(7), state(ready), pause(200), ui("table")],
+                       env: ["ZNOTES_LANG": language, "ZNOTES_BUILTIN_PLUGINS_DIR": folder.path])
+            XCTAssertEqual(try item("diagram", "text")["title"] as? String, title, language)
+            XCTAssertEqual(try json("text.ui")["toolbarMore"] as? [String], [], language)
+            let hidden = try XCTUnwrap(json("table.ui")["toolbarMore"] as? [String])
+            XCTAssertTrue(hidden.isEmpty || hidden == ["diagram"], "\(language): \(hidden)")
+            for name in ["text", "table"] { try FileManager.default.removeItem(atPath: path(name + ".ui")) }
+        }
+    }
+
     // 3, 33, FR-W18: shortcuts work in the text and nowhere else; a click in the menu works always.
     func testShortcutsNeedTheFocusInTheText() throws {
         let keys = ["cmd+b", "cmd+k", "opt+cmd+1"]

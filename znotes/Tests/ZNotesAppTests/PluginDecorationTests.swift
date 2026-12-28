@@ -443,4 +443,39 @@ final class PluginDecorationTests: DecorationTestCase {
         bar.update([item])
         XCTAssertEqual((bar.subviews.first as? NSPopUpButton)?.indexOfSelectedItem, -1, "there is no such option")
     }
+
+    /// `ZN_TB_STATE_TITLE_ONLY`: a list of actions is as wide as its name, and its menu is as wide as the longest option.
+    func testListWithOnlyItsTitle() throws {
+        let long = "An option that is much longer than the name", flag = UInt32(ZN_TB_STATE_TITLE_ONLY)
+        let bar = PluginToolbarView(frame: NSRect(x: 0, y: 0, width: 800, height: 30))
+        func list(_ state: UInt32, _ options: [String]) throws -> NSPopUpButton {
+            bar.update([PluginToolbarItem(pluginID: id, kind: .dropdown, state: state, id: "d", title: "Diagram", symbol: "", commandID: "d", options: options)])
+            bar.layoutSubtreeIfNeeded()
+            return try XCTUnwrap(bar.button("d") as? NSPopUpButton)
+        }
+        func drawn(_ list: NSPopUpButton) -> String? { (list.cell as? NSPopUpButtonCell)?.menuItem?.title }
+        let name = try list(0, ["Diagram"]).frame.width
+        let wide = try list(0, [long, "b"]).frame.width
+        XCTAssertGreaterThan(wide, name + 50)
+        // Only the flag changes.
+        let short = try list(flag, [long, "b"])
+        XCTAssertEqual(short.frame.width, name)
+        XCTAssertEqual(drawn(short), "Diagram")
+        XCTAssertEqual(short.itemTitles, [long, "b"])
+        let text = (long as NSString).size(withAttributes: [.font: try XCTUnwrap(short.menu).font]).width
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(short.menu).size.width, text, "the whole option is seen in the menu")
+        // A chosen option is not shown, and does not make a new button.
+        let chosen = try list(flag | 1 << UInt32(ZN_TB_STATE_SELECTED_SHIFT), [long, "b"])
+        XCTAssertTrue(chosen === short)
+        XCTAssertEqual(chosen.frame.width, name)
+        XCTAssertEqual(drawn(chosen), "Diagram")
+        XCTAssertNil(bar.items[0].selectedOption)
+        var run: [Int?] = []
+        bar.onRun = { run.append($1) }
+        chosen.selectItem(at: 1)
+        chosen.sendAction(chosen.action, to: chosen.target)
+        XCTAssertEqual(run, [1])
+        XCTAssertEqual(drawn(chosen), "Diagram")
+        XCTAssertEqual(try list(0, [long, "b"]).frame.width, wide)
+    }
 }
