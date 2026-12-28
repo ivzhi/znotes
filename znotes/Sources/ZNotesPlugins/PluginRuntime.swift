@@ -52,6 +52,9 @@ public protocol PluginDocument: AnyObject {
     /// Puts checked decorations in place of what the layer had. Throws `DecorationStore.Refusal`.
     func pluginSetDecorations(_ decorations: [Decoration], layer: DecorationStore.LayerID, revision: UInt64) throws
     func pluginClearDecorations(_ layer: DecorationStore.LayerID)
+    /// The plugin wants the text as a column of the width in the settings. The document keeps it until the plugin takes it
+    /// back or `pluginRemoveDecorations`.
+    func pluginSetTextColumn(_ on: Bool, plugin: String)
     func pluginRemoveDecorations(of plugin: String)
     /// On the lines of `target`: the selection and the scroll position stay; nil: on the current selection, as from the menu.
     func pluginRunListCommand(_ command: ListCommand, target: NSRange?)
@@ -91,6 +94,9 @@ public protocol PluginHostUI: AnyObject {
     func pluginEditorFontSize() -> Double
     /// The setting for the margins of the text in points (`host.text_margin`).
     func pluginTextMargin() -> Double
+    /// The width of a column of text in the settings, "characters" or "percent" (`host.text_column_unit`,
+    /// `host.text_column`); nil: it is not limited.
+    func pluginTextColumn() -> (unit: String, value: Double)?
     /// The previous run crashed in this plugin (`hostTwice`: the last two runs crashed in the host inside its calls);
     /// it was disabled before loading. Offer "Enable Again".
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool)
@@ -107,6 +113,7 @@ public protocol PluginHostUI: AnyObject {
 
 public extension PluginHostUI {
     func pluginPanelOpened(_ doc: PluginDocument) {}
+    func pluginTextColumn() -> (unit: String, value: Double)? { nil }
     func pluginToolbarsChanged() { pluginUIChanged() }
 }
 

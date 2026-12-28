@@ -73,6 +73,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var textMargin = AppSettings.defaultTextMargin
     public static let textMargins = 0...400
     public static let defaultTextMargin = 9
+    /// The formatted text of Markdown (WYSIWYG and the preview) is a column in the middle, see `markdownWidth`.
+    public var limitMarkdownWidth = false
+    public var markdownWidthUnit = MarkdownWidthUnit.characters
+    /// The width in each of the units: switching between them keeps both.
+    public var markdownWidthCharacters = 80
+    public var markdownWidthPercent = 60
+    public static let markdownWidthsInCharacters = 40...200
+    public static let markdownWidthsInPercent = 20...100
     public var highlightCurrentLine = true
     public var highlightBrackets = true
     public var syntaxHighlighting = true
@@ -84,6 +92,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var plugins: [String: JSONValue]? = nil
 
     public enum Theme: String, Codable, Sendable, CaseIterable { case system, light, dark }
+    public enum MarkdownWidthUnit: String, Codable, Sendable, CaseIterable { case characters, percent }
+
+    /// The width of the column of formatted Markdown; nil: as wide as the margins let it.
+    public var markdownWidth: (unit: MarkdownWidthUnit, value: Int)? {
+        guard limitMarkdownWidth else { return nil }
+        return (markdownWidthUnit, markdownWidthUnit == .characters ? markdownWidthCharacters : markdownWidthPercent)
+    }
 
     public init() {}
 
@@ -128,6 +143,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         showLineNumbers = (try? c.decodeIfPresent(Bool.self, forKey: .showLineNumbers)) ?? d.showLineNumbers
         textMargin = (try? c.decodeIfPresent(Int.self, forKey: .textMargin)) ?? d.textMargin
         textMargin = min(Self.textMargins.upperBound, max(Self.textMargins.lowerBound, textMargin))
+        limitMarkdownWidth = (try? c.decodeIfPresent(Bool.self, forKey: .limitMarkdownWidth)) ?? d.limitMarkdownWidth
+        markdownWidthUnit = (try? c.decodeIfPresent(MarkdownWidthUnit.self, forKey: .markdownWidthUnit)) ?? d.markdownWidthUnit
+        markdownWidthCharacters = (try? c.decodeIfPresent(Int.self, forKey: .markdownWidthCharacters)) ?? d.markdownWidthCharacters
+        markdownWidthCharacters = min(Self.markdownWidthsInCharacters.upperBound, max(Self.markdownWidthsInCharacters.lowerBound, markdownWidthCharacters))
+        markdownWidthPercent = (try? c.decodeIfPresent(Int.self, forKey: .markdownWidthPercent)) ?? d.markdownWidthPercent
+        markdownWidthPercent = min(Self.markdownWidthsInPercent.upperBound, max(Self.markdownWidthsInPercent.lowerBound, markdownWidthPercent))
         highlightCurrentLine = (try? c.decodeIfPresent(Bool.self, forKey: .highlightCurrentLine)) ?? d.highlightCurrentLine
         highlightBrackets = (try? c.decodeIfPresent(Bool.self, forKey: .highlightBrackets)) ?? d.highlightBrackets
         syntaxHighlighting = (try? c.decodeIfPresent(Bool.self, forKey: .syntaxHighlighting)) ?? d.syntaxHighlighting

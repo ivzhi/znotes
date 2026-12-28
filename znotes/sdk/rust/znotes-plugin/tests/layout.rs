@@ -104,6 +104,7 @@ fn rust_layout_matches_c() {
         ("ZnHostApiV1.run_host_command", offset_of!(ZnHostApiV1, run_host_command)),
         ("ZnHostApiV1.table_cursor_get", offset_of!(ZnHostApiV1, table_cursor_get)),
         ("ZnHostApiV1.table_cursor_set", offset_of!(ZnHostApiV1, table_cursor_set)),
+        ("ZnHostApiV1.set_text_column", offset_of!(ZnHostApiV1, set_text_column)),
         ("ZnPluginApiV1", size_of::<ZnPluginApiV1>()),
         ("ZnPluginApiV1.ctx", offset_of!(ZnPluginApiV1, ctx)),
         ("ZnPluginApiV1.on_command", offset_of!(ZnPluginApiV1, on_command)),

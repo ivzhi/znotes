@@ -159,6 +159,28 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// Settings that came while the tab was hidden: laying out text nobody sees makes the visible tab slow.
     private var pendingSettings: AppSettings?
 
+    /// The width of the text in these settings; nil: it is not limited. Lines that do not wrap have no column.
+    private func columnLimit(_ s: AppSettings) -> TextColumn.Limit? {
+        guard document.hasTextColumn, s.wrapLines, let (unit, value) = s.markdownWidth else { return nil }
+        if unit == .percent { return .fraction(CGFloat(value) / 100) }
+        invisiblesFlag.configure(for: Self.font(s, monospaced: document.monospaced))
+        return .points(TextColumn.width(of: value, in: Self.font(s, monospaced: document.monospaced)) + (s.showInvisibles ? invisiblesFlag.labelWidth : 0))
+    }
+
+    /// A plugin has begun or stopped showing formatted text.
+    func textColumnChanged() {
+        guard latestSettings.limitMarkdownWidth, latestSettings.wrapLines else { return }
+        // During an edit TextKit must not hear of another one.
+        guard textView.textStorage?.editedMask.isEmpty ?? true, !textView.isLayingOut else {
+            DispatchQueue.main.async { [weak self] in self?.textColumnChanged() }
+            return
+        }
+        apply(settings: latestSettings)
+    }
+
+    /// Room at the end of a row for the label of its line break.
+    var lineBreakLabelWidth: CGFloat { invisiblesFlag.on ? invisiblesFlag.labelWidth : 0 }
+
     /// A tab in no window only remembers the settings; `willShow` applies the last ones when it is shown.
     func apply(settings s: AppSettings, initial: Bool = false) {
         if !initial, wasInWindow, scrollView.window == nil {
@@ -171,7 +193,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         pendingSettings = nil
         // Other margins break the lines elsewhere, as another width of the window does: the same row stays through both.
-        let isOtherWidth = !initial && s.wrapLines == settings.wrapLines && s.textMargin != settings.textMargin
+        let isOtherWidth = !initial && s.wrapLines == settings.wrapLines
+            && (s.textMargin != settings.textMargin || columnLimit(s) != textView.columnLimit)
         let kept = isOtherWidth ? topToKeep() : nil, top = initial || isOtherWidth ? nil : topRow()
         let layoutChanged = applyNow(s, initial: initial)
         if layoutChanged {
@@ -205,7 +228,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if old.colors != s.colors { applyColors(ofText: recolored) }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
             || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced
-        if initial || recolored || rowsMove { applyTypography() }
+        let limit = columnLimit(s), hadColumn = textView.columnLimit != nil, columnFlips = hadColumn != (limit != nil)
+        invisiblesFlag.wraps = s.wrapLines
+        textView.limitWidth(to: limit)
+        if initial || recolored || rowsMove || columnFlips { applyTypography() }
+        textView.numbersWidth = limit != nil && s.showLineNumbers ? ruler.ruleThickness : 0
         let previousMargin = textView.lineEndingMargin
         textView.lineEndingMargin = s.showInvisibles && !s.wrapLines ? invisiblesFlag.labelWidth : 0
         textView.textMargin = s.textMargin
@@ -222,14 +249,16 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                 textView.sizeToFit()
             }
         }
-        if initial || old.showLineNumbers != s.showLineNumbers {
+        if initial || old.showLineNumbers != s.showLineNumbers || columnFlips {
             scrollView.hasVerticalRuler = s.showLineNumbers
-            scrollView.rulersVisible = s.showLineNumbers
+            // Next to a column the text view draws them.
+            scrollView.rulersVisible = s.showLineNumbers && limit == nil
             if !s.wrapLines {
                 textView.fitMargin()
             } else if !initial {
                 fitWrappedWidth()
             }
+            textView.fitMargin()
         }
         updateLanguage()
         MainActor.assumeIsolated { jsonDiagnostics.configure() }
@@ -237,7 +266,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if !initial { invalidateHighlights() }
         textView.needsDisplay = true
         // New attributes for the whole text, colors too, turn the heights of the rows into estimates again.
-        return recolored || rowsMove || marginMoved || old.wrapLines != s.wrapLines
+        return recolored || rowsMove || marginMoved || columnFlips || old.wrapLines != s.wrapLines
     }
 
     /// The row at the top of the screen and how far it is scrolled above the edge; nil at the start of the text.
@@ -322,6 +351,13 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         }
         para.tabStops = []
         para.defaultTabInterval = CGFloat(max(1, settings.tabWidth)) * space
+        // Everything is in the column, see `TextColumn`.
+        if textView.columnLimit != nil {
+            textView.columnReserve = TextColumn.reserve(tab: para.defaultTabInterval)
+            para.firstLineHeadIndent = textView.columnReserve
+            para.headIndent = textView.columnReserve
+            para.tailIndent -= textView.columnReserve
+        }
         textView.font = font
         textView.defaultParagraphStyle = para
         textView.typingAttributes = [.font: font, .paragraphStyle: para, .foregroundColor: textColor]
@@ -362,10 +398,12 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     }
 
     /// macOS 15 leaves the text as narrow as it was next to the line numbers when they go.
-    private func fitWrappedWidth() {
+    func fitWrappedWidth() {
+        if textView.numbersWidth > 0 { textView.numbersWidth = ruler.ruleThickness }
         scrollView.tile()
         let width = textView.visibleWidth
-        if textView.frame.width != width { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
+        // The column may have to move when only the numbers have another width.
+        if textView.frame.width != width || textView.columnLimit != nil { textView.setFrameSize(NSSize(width: width, height: textView.frame.height)) }
     }
 
     /// The first characters of the lines, right of the line numbers. AppKit does not always put the text view at x = 0:
@@ -551,12 +589,21 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         decorations.selectionChanged()
         updateBracketHighlight()
         ruler.needsDisplay = true
+        // The number of the line with the caret has another color.
+        if textView.numbersWidth > 0 { textView.needsDisplay = true }
         onSelectionChange?()
     }
 
+    private var unwrappedRoom: CGFloat = 0
+
     /// Without wrapping the text view keeps its width in a narrower window, but wide margins shrink. The rows stay.
     @objc private func visibleWidthChanged() {
-        if textView.isHorizontallyResizable { textView.fitMargin() }
+        guard textView.isHorizontallyResizable else { return }
+        textView.fitMargin()
+        let room = styler.visibleWidth()
+        guard room != unwrappedRoom else { return }
+        unwrappedRoom = room
+        decorations.roomChanged(from: nil)
     }
 
     @objc private func boundsChanged() {
@@ -840,7 +887,10 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         DecorationStyler(mono: Self.font(settings), visibleWidth: { [weak textView] in
             guard let textView else { return 0 }
             return max(1, textView.visibleWidth - 2 * textView.textContainerInset.width - 2 * (textView.textContainer?.lineFragmentPadding ?? 0))
-        }, tableSize: { [weak decorations] in decorations?.tableSize($0, room: $1) })
+        }, tableSize: { [weak decorations] in decorations?.tableSize($0, room: $1) },
+           column: { [weak textView] in textView?.column },
+           blockWidth: { [weak decorations] in decorations?.width(ofBlock: $0) ?? 0 },
+           labelWidth: lineBreakLabelWidth)
     }
 
     // MARK: Caret position

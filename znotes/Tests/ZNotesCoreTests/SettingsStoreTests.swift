@@ -217,6 +217,25 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     /// Wide margins leave 160 points for the text, but a small one never changes.
+    func testMarkdownWidth() throws {
+        XCTAssertNil(AppSettings().markdownWidth)
+        func read(_ keys: String) throws -> AppSettings { try JSONDecoder().decode(AppSettings.self, from: Data("{\"limitMarkdownWidth\":true\(keys)}".utf8)) }
+        for (keys, unit, value) in [("", AppSettings.MarkdownWidthUnit.characters, 80), (#","markdownWidthUnit":"percent""#, .percent, 60),
+                                    (#","markdownWidthUnit":"lines","markdownWidthCharacters":39"#, .characters, 40), (#","markdownWidthCharacters":201"#, .characters, 200),
+                                    (#","markdownWidthUnit":"percent","markdownWidthPercent":19"#, .percent, 20),
+                                    (#","markdownWidthUnit":"percent","markdownWidthPercent":101"#, .percent, 100)] {
+            let width = try XCTUnwrap(read(keys).markdownWidth, keys)
+            XCTAssertEqual(width.unit, unit, keys)
+            XCTAssertEqual(width.value, value, keys)
+        }
+        // The other unit keeps its number.
+        var s = try read(#","markdownWidthCharacters":100,"markdownWidthPercent":50"#)
+        s.markdownWidthUnit = .percent
+        XCTAssertEqual(s.markdownWidth?.value, 50)
+        s.markdownWidthUnit = .characters
+        XCTAssertEqual(s.markdownWidth?.value, 100)
+    }
+
     func testTextMarginInANarrowWindow() {
         for (margin, width, expected) in [(400, 1_000.0, 400.0), (400, 959, 399), (400, 500, 170), (400, 178, 9), (400, 0, 9),
                                           (60, 280, 60), (60, 279, 59), (9, 100, 9), (3, 0, 3), (0, 500, 1), (0, 0, 1)] {

@@ -185,6 +185,7 @@ extension Decoration {
         bar = d.bar_token
         widgetKind = WidgetKind(rawValue: d.widget_kind)
         widgetFlags = d.widget_flags
+        isWide = d.flags & UInt32(ZN_DECO_WIDE) != 0
         widgetWidth = points(d.widget_width)
         widgetHeight = points(d.widget_height)
     }

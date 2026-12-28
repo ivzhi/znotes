@@ -95,6 +95,7 @@ pub struct App {
     font: f64,
     /// Margins of the text, left and right.
     margin: f64,
+    column: Column,
     /// Tabs the user has already seen, with or without the plugin.
     pub seen: HashSet<u64>,
     pub tabs: HashMap<u64, Tab>,
@@ -148,6 +149,7 @@ impl App {
             synced: host.setting_bool("sync_scroll").unwrap_or(true),
             font: font_size(host),
             margin: text_margin(host),
+            column: Column::new(host),
             seen: HashSet::new(),
             tabs: HashMap::new(),
             worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
@@ -250,15 +252,17 @@ impl App {
                         }
                     }
                 }
-                if key.is_empty() || key == "host.editor_font_size" || key == "host.text_margin" {
+                let is_column = matches!(key, "host.text_column_unit" | "host.text_column");
+                if key.is_empty() || is_column || matches!(key, "host.editor_font_size" | "host.text_margin") {
                     self.font = font_size(self.host);
                     self.margin = text_margin(self.host);
+                    self.column = Column::new(self.host);
                     let js = self.size_call();
                     for v in self.tabs.values().filter(|t| t.loaded).filter_map(|t| t.view.as_ref()) {
                         v.call(NO_ANSWER, &js);
                     }
                 }
-                if key == "host.text_margin" {
+                if is_column || matches!(key, "host.editor_font_size" | "host.text_margin") {
                     for key in self.tabs.keys().copied().collect::<Vec<_>>() {
                         self.fit_images(key);
                     }
@@ -386,6 +390,12 @@ impl App {
         let caret = || doc.selection().ok().and_then(|s| s.ranges.last().map(Range16::end));
         let caret = if self.seen.contains(&key) { caret().filter(|c| in_sight(*c)) } else { None };
         panel.set_visible(mode == Mode::Split)?;
+        // Formatted text may stand in a column. An older znotes has none.
+        if let Err(e) = doc.set_text_column(mode == Mode::Wysiwyg) {
+            if e != Error::UNSUPPORTED {
+                self.host.log(LogLevel::Warn, &format!("the column of text: {e}"));
+            }
+        }
         if mode == Mode::Wysiwyg {
             tab.look = Some(Look::new());
             // A tab restored from the session may not have been read from the disk yet, and any question about its text
@@ -686,7 +696,7 @@ impl App {
     // ---- The page ------------------------------------------------------------------------------------------
 
     fn size_call(&self) -> String {
-        format!("zn.sizes({}, {})", self.font, self.margin)
+        format!("zn.sizes({}, {}, {})", self.font, self.margin, self.column.js())
     }
 
     fn emit(&self, key: u64, generation: u64) -> view::Emit {
@@ -1218,6 +1228,55 @@ fn text_margin(host: Host) -> f64 {
     host.setting_double("host.text_margin").ok().filter(|m| (0.0..=400.0).contains(m)).unwrap_or(0.0)
 }
 
+/// The width of formatted text in the settings of znotes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Column {
+    /// Not limited, or an older znotes.
+    None,
+    Characters(f64),
+    Percent(f64),
+}
+
+impl Column {
+    fn new(host: Host) -> Self {
+        let unit = host.setting_string("host.text_column_unit").unwrap_or_default();
+        Self::of(&unit, host.setting_double("host.text_column").unwrap_or(0.0))
+    }
+
+    fn of(unit: &str, width: f64) -> Self {
+        match unit {
+            "characters" if (1.0..=1000.0).contains(&width) => Column::Characters(width),
+            "percent" if (1.0..=100.0).contains(&width) => Column::Percent(width),
+            _ => Column::None,
+        }
+    }
+
+    /// The last arguments of `zn.sizes`.
+    fn js(self) -> String {
+        match self {
+            Column::None => "'none', 0".into(),
+            Column::Characters(n) => format!("'characters', {n}"),
+            Column::Percent(n) => format!("'percent', {n}"),
+        }
+    }
+}
+
 fn font_size(host: Host) -> f64 {
     host.setting_double("host.editor_font_size").ok().filter(|s| (1.0..1000.0).contains(s)).unwrap_or(13.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_column_of_the_settings() {
+        assert_eq!(Column::of("characters", 80.0).js(), "'characters', 80");
+        assert_eq!(Column::of("percent", 60.0).js(), "'percent', 60");
+        for (unit, width) in
+            [("none", 0.0), ("percent", 101.0), ("characters", 0.0), ("characters", f64::NAN), ("lines", 5.0)]
+        {
+            assert_eq!(Column::of(unit, width).js(), "'none', 0");
+        }
+    }
 }

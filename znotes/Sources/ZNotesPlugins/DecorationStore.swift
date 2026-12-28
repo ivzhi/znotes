@@ -50,6 +50,8 @@ public struct Decoration: Equatable, Sendable {
     public var widgetFlags: UInt32 = 0
     public var widgetWidth: Float = 0
     public var widgetHeight: Float = 0
+    /// A block or a widget may take more room than the column of the text.
+    public var isWide = false
     /// Of a table; its positions are relative to `range`.
     public var table: TableGrid?
 

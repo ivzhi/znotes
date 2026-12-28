@@ -3,10 +3,11 @@
 # first opening of the split, documents of 1, 2, 4 and 12 million characters. And WYSIWYG: typing and switching to it.
 # And tables: typing in a cell of a document of 5 000 lines with 20 tables, and of a table of 2 000 cells.
 # And diagrams: typing between 20 of them, and how soon they are there.
-# Usage: scripts/bench-markdown.sh [--wysiwyg | --tables | --diagrams] [runs]   (default 5; typing takes min(runs, 3) runs
-# of 200 keys). Medians are printed. --wysiwyg, --tables, --diagrams: only that part.
+# Usage: scripts/bench-markdown.sh [--column] [--wysiwyg | --tables | --diagrams] [runs]   (default 5; typing takes min(runs, 3) runs
+# of 200 keys). Medians are printed. --wysiwyg, --tables, --diagrams: only that part. --column: with the width of the text limited.
 set -eu
 cd "$(dirname "$0")/.."
+if [ "${1:-}" = "--column" ]; then export COLUMN=1; shift; fi
 if [ "${1:-}" = "--wysiwyg" ]; then export PART=wysiwyg; shift; fi
 if [ "${1:-}" = "--tables" ]; then export PART=tables; shift; fi
 if [ "${1:-}" = "--diagrams" ]; then export PART=diagrams; shift; fi
@@ -68,6 +69,10 @@ class Run:
         self.file = self.path("a.md")
         with open(self.file, "w") as f:
             f.write(text)
+        if os.environ.get("COLUMN"):
+            os.mkdir(self.path("support"))
+            with open(self.path("support/settings.json"), "w") as f:
+                json.dump({"settingsVersion": 1, "limitMarkdownWidth": True}, f)
 
     def path(self, name):
         return os.path.join(self.dir.name, name)

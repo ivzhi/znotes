@@ -589,6 +589,17 @@ impl Doc {
         Error::check(call!(self.host.api, table_cursor_set(self.host.me, self.handle, row, column)))
     }
 
+    /// The plugin shows formatted text in this tab: znotes may keep it in a column of the width in the settings
+    /// (`host.text_column_unit`, `host.text_column`). `false` gives the text the whole width again.
+    /// An older znotes answers [`Error::UNSUPPORTED`]; ask `has_capability("editor.text_column")`.
+    pub fn set_text_column(&self, on: bool) -> Result<()> {
+        const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, set_text_column) + core::mem::size_of::<usize>();
+        if (self.host.api.struct_size as usize) < END {
+            return Err(Error::UNSUPPORTED);
+        }
+        Error::check(call!(self.host.api, set_text_column(self.host.me, self.handle, on)))
+    }
+
     /// Sets the selection: one range or several (multi-selection).
     pub fn set_selection(&self, ranges: &[Range16]) -> Result<()> {
         let raw: Vec<sys::ZnRange> = ranges.iter().map(|r| r.raw()).collect();
@@ -785,6 +796,9 @@ pub enum DecorationKind {
         /// Height in points, 0 = one line.
         height: f32,
     },
+    /// The same block or widget, which may be wider than the column of text ([`Doc::set_text_column`]).
+    /// An older znotes shows it without the mark.
+    Wide(Box<DecorationKind>),
 }
 
 /// When what is hidden shows its source.
@@ -893,11 +907,16 @@ impl Decoration {
     /// Boxed, because a decoration keeps the address of its table while `tables` grows.
     #[allow(clippy::vec_box)]
     fn raw(&self, tables: &mut Vec<Box<RawTable>>) -> ZnDecoration {
+        let mut kind = &self.kind;
+        let mut wide = 0;
+        while let DecorationKind::Wide(inner) = kind {
+            (kind, wide) = (inner, sys::ZN_DECO_WIDE);
+        }
         // SAFETY: a struct of integers, floats and a pointer: all zeros is "nothing".
         let mut d: ZnDecoration = unsafe { core::mem::zeroed() };
         d.deco_id = self.id;
         d.range = self.range.raw();
-        let reveal = match &self.kind {
+        let reveal = match kind {
             &DecorationKind::Style { flags, font_scale, fg, bg } => {
                 d.kind = sys::ZN_DECO_STYLE;
                 d.style_flags = flags;
@@ -936,6 +955,7 @@ impl Decoration {
                 }
                 *reveal
             }
+            DecorationKind::Wide(_) => unreachable!("taken off above"),
         };
         match reveal {
             Reveal::Never => {}
@@ -946,6 +966,7 @@ impl Decoration {
                 d.reveal_range = r.raw();
             }
         }
+        d.flags |= wide;
         d
     }
 }
@@ -1394,6 +1415,38 @@ mod tests {
         assert_eq!(old.set_table_cursor(1, 2), Err(Error::UNSUPPORTED));
     }
 
+    unsafe extern "C" fn set_text_column(_: sys::ZnPlugin, doc: sys::ZnDoc, on: bool) -> sys::ZnStatus {
+        assert!(on);
+        answer(doc)
+    }
+
+    #[test]
+    fn a_column_of_text() {
+        let new = host(core::mem::size_of::<sys::ZnHostApiV1>());
+        assert_eq!(new.doc(2).set_text_column(true), Ok(()));
+        assert_eq!(new.doc(4).set_text_column(true), Err(Error::STALE));
+        let old = host(core::mem::offset_of!(sys::ZnHostApiV1, set_text_column)).doc(2);
+        assert_eq!(old.set_text_column(true), Err(Error::UNSUPPORTED));
+    }
+
+    #[test]
+    fn a_wide_block_keeps_its_other_flags() {
+        let raw = |kind| Decoration { id: 7, range: Range16::new(0, 9), kind }.raw(&mut vec![]);
+        let block = DecorationKind::Block { bg: sys::ZN_COLOR_CODE_BG, bar: 0 };
+        assert_eq!(raw(block.clone()).flags, 0);
+        let d = raw(DecorationKind::Wide(Box::new(block)));
+        assert_eq!((d.kind, d.flags, d.bg_token), (sys::ZN_DECO_BLOCK, sys::ZN_DECO_WIDE, sys::ZN_COLOR_CODE_BG));
+        let widget = DecorationKind::Widget {
+            widget: WidgetKind::Custom,
+            reveal: Reveal::OnCaretLine,
+            width: 300.0,
+            height: 80.0,
+        };
+        let d = raw(DecorationKind::Wide(Box::new(widget)));
+        assert_eq!(d.flags, sys::ZN_DECO_WIDE | sys::ZN_DECO_REVEAL_ON_CARET_LINE);
+        assert_eq!((d.kind, d.widget_width), (sys::ZN_DECO_WIDGET, 300.0));
+    }
+
     fn host(struct_size: usize) -> Host {
         // SAFETY: a table of integers and optional functions.
         let mut t: sys::ZnHostApiV1 = unsafe { core::mem::zeroed() };
@@ -1401,6 +1454,7 @@ mod tests {
         t.run_host_command = Some(run_host_command);
         t.table_cursor_get = Some(table_cursor_get);
         t.table_cursor_set = Some(table_cursor_set);
+        t.set_text_column = Some(set_text_column);
         Host { api: Box::leak(Box::new(t)), me: 1 }
     }
 
