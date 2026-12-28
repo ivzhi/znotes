@@ -403,14 +403,17 @@ impl App {
     fn decide(&mut self, doc: Doc, was_active: bool) -> Result<()> {
         let info = doc.info()?;
         let diagram = modes::diagram_file(info.path.as_deref());
+        let mut assumed = false;
         if let Some(tab) = self.tabs.get_mut(&doc.handle()) {
-            (tab.diagram, tab.assumed) = (diagram, false);
+            assumed = std::mem::replace(&mut tab.assumed, false);
+            tab.diagram = diagram;
         }
         let mode = modes::opening_mode(Opening {
             was_active,
             markdown_name: modes::is_markdown(info.path.as_deref()),
             diagram_name: diagram.is_some(),
-            saved: modes::decode(&doc.state()?),
+            // A mode that was only assumed has been written by the plugin itself, nobody has chosen it.
+            saved: if assumed { None } else { modes::decode(&doc.state()?) },
             big: info.length > modes::BIG,
             last_chosen: self.last.mode,
         });
@@ -483,7 +486,6 @@ impl App {
             // The name is known only now.
             if modes::diagram_file(doc.info()?.path.as_deref()).is_some() {
                 self.decide(doc, false)?;
-                self.set_mode(doc.handle(), Mode::Split)?;
             }
             self.tabs.entry(doc.handle()).and_modify(|t| t.assumed = false);
         }

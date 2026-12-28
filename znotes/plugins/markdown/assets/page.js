@@ -169,6 +169,7 @@
       made.picture = path;
       holder.replaceChildren(made);
     }
+    made.measured = holder.image;
     // Also when files are to be read again: what is there stays until the answer.
     made.reread = true;
     made.asked = null;
@@ -275,7 +276,7 @@
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ number, source, good, bad, zoom, note }) {
+  function parts({ number, source, good, bad, zoom, note, measured }) {
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -308,7 +309,7 @@
       sheet.setAttribute('role', 'group');
       sheet.setAttribute('aria-label', good.label);
       sheet.appendChild(good.image);
-      size(good, zoom);
+      size(good, zoom, measured);
       const tools = add('div', 'tools', '', figure);
       for (const [act, sign] of ACTS) {
         const button = add('button', '', sign, tools);
@@ -333,9 +334,17 @@
   const ACTS = [['in', '+'], ['out', '−'], ['fit', '↔'], ['open', '⤢'], ['copy', '⧉'], ['save', '↓']];
   const STEP = 1.25, LARGEST_ZOOM = 4, SMALLEST_ZOOM = 0.25;
 
-  function size(good, zoom) {
-    good.image.style.maxWidth = zoom ? 'none' : '';
-    good.image.style.width = zoom ? good.width * zoom + 'px' : '';
+  /** `measured`: what the author of an image says about its size. */
+  function size(good, zoom, measured) {
+    const { image } = good, sheet = image.parentElement;
+    image.style.maxWidth = zoom ? 'none' : '';
+    image.style.maxHeight = '';
+    image.style.width = zoom ? good.width * zoom + 'px' : '';
+    if (!measured) return;
+    // A percentage is of the panel, and the sheet is as wide as its picture: it takes the percentage.
+    const share = !zoom && measured.width.includes('%');
+    if (sheet) sheet.style.width = share ? `${parseInt(measured.width) || 100}%` : '';
+    if (!zoom) limit(image, share ? '' : measured.width, measured.height);
   }
 
   /** 'in', 'out' or 'fit'. The reader stays at the same place. */
@@ -352,7 +361,7 @@
     look();
     const at_top = pin();
     holder.zoom = next;
-    size(good, next);
+    size(good, next, holder.measured);
     if (at_top) restore(at_top);
     remember();
     color();

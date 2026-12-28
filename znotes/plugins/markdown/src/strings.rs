@@ -250,6 +250,8 @@ texts! {
     NOT_LOADED: "Не загружено: {}", "Not loaded: {}";
     // note: before a list of files that a diagram includes; under it is the button "Allow"
     OTHER_FILES: "Диаграмма подключает файлы не из папки документа:", "The diagram includes files from outside the folder of the document:";
+    // note: before the path of the file of a picture that is a diagram; under it is the button "Allow"
+    PICTURE_OUTSIDE: "Файл схемы лежит не в папке документа:", "The file of the diagram is outside the folder of the document:";
     // note: button: let the diagram read the files in the list
     ALLOW: "Разрешить", "Allow";
     // note: before a list of addresses that a diagram includes; under it is the button "Load"

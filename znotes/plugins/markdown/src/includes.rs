@@ -80,6 +80,8 @@ impl Hash for Access {
 pub struct Needs {
     pub files: BTreeSet<PathBuf>,
     pub addresses: BTreeSet<Address>,
+    /// The file is the picture itself, not one that a diagram includes.
+    pub picture: bool,
 }
 
 /// Why something is not included, with its name.
@@ -435,7 +437,7 @@ pub fn picture(path: &str, access: &Access) -> Result<(Arc<str>, PathBuf), Probl
     let (file, real) = open(&found, path)?;
     let inside = access.folder.as_deref().and_then(real_path).is_some_and(|f| real.starts_with(f));
     if !inside && !access.files.contains(&real) {
-        return Err(Problem::Needs(Needs { files: [real].into(), ..Needs::default() }));
+        return Err(Problem::Needs(Needs { files: [real].into(), picture: true, ..Needs::default() }));
     }
     let mut bytes = Vec::new();
     file.take(LARGEST_FILE as u64 + 1).read_to_end(&mut bytes).map_err(|_| Problem::Closed(path.into()))?;

@@ -90,6 +90,28 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }
 
+    // The size that the author of an <img> says, and the words for a file of a picture outside the folder.
+    func testSizeOfAnImageAndAFileOutside() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        _ = try file("doc/x.puml", "Alice -> Bob : a message that is long enough")
+        _ = try file("outside.puml", "class Outside")
+        let url = try file("doc/a.md", "<img src=\"x.puml\" width=\"50\">\n\n![b](../outside.puml)\n")
+        let shownWidth = "Math.round(document.querySelector('.pic .diagram img').getBoundingClientRect().width)"
+        try launch([open(url), command("mode-split"), until(pictures, "1", timeout: 40), until(errors, "1"),
+                    eval(shownWidth, "small"), eval(words, "words")])
+        XCTAssertEqual(try value("small"), "50")
+        XCTAssertTrue(try value("words").contains("Файл схемы лежит не в папке документа"))
+        XCTAssertFalse(try value("words").contains("подключает"))
+    }
+
+    // A file too long for the preview opens as its source, whatever was chosen before.
+    func testABigFile() throws {
+        let big = try file("big.puml", String(repeating: "' a comment\n", count: 200_000))
+        try launch([open(try file("a.md", "a")), command("mode-split"), command("mode-source"), open(big), pause(2000), md("big")])
+        XCTAssertEqual(try json("big.md")["big"] as? Bool, true)
+        XCTAssertEqual(try json("big.md")["mode"] as? String, "source")
+    }
+
     // FR-D8, FR-D9: in the formatted text such an image is an image, with its menu, or a frame with the reason.
     func testImagesInTheFormattedText() throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)

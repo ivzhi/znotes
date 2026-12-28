@@ -3464,6 +3464,10 @@
         "ru": "Файл больше 1 МБ: {}",
         "text": "O ficheiro tem mais de 1 MB: {}"
       },
+      "The file of the diagram is outside the folder of the document:": {
+        "ru": "Файл схемы лежит не в папке документа:",
+        "text": "O ficheiro do diagrama está fora da pasta do documento:"
+      },
       "The last correct version of the diagram is shown": {
         "ru": "Показан последний верный вариант диаграммы",
         "text": "É mostrada a última versão correta do diagrama"
