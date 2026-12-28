@@ -107,23 +107,10 @@ final class FolderTreeTests: XCTestCase {
     private var selected: [String] { outline.selectedRowIndexes.compactMap { tree.node(at: $0)?.key } }
     private var alerts: [String] { Array(Alerts.shown) }
 
-    /// Opens the tree at `root`. The folders from `/` down are read one after another, and on a busy machine all of them
-    /// take long. So this waits for each next folder to be read, not for all of them within one time: the limit is only
-    /// for a folder that never comes.
+    /// Opens the tree at `root`.
     private func showRoot(line: UInt = #line) {
         if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
-        // Each folder once: one that other programs write into is read again and again, which is no step further.
-        var read = Set<String>()
-        let received = tree.monitor.onListing
-        tree.monitor.onListing = { read.insert($0.path); received?($0) }
-        defer { tree.monitor.onListing = received }
-        tree.reveal(root, expandsLast: true)
-        func isShown() -> Bool { tree.model.listing(of: root) != nil && !tree.model.isRevealing }
-        var before = -1
-        while !isShown(), read.count > before {
-            before = read.count
-            waitUntil("the next folder on the way to the root", 60, line: line) { isShown() || read.count > before }
-        }
+        revealAndWait(root, in: tree, line: line)
     }
 
     // MARK: Panel
