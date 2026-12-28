@@ -135,7 +135,7 @@ impl DiagramTitles {
 
     pub fn items(&self) -> [ToolbarItem<'_>; 2] {
         let options = self.options.iter().map(String::as_str).collect();
-        let list = ToolbarItem::dropdown(templates::COMMAND, &self.title, templates::COMMAND, options);
+        let list = ToolbarItem::dropdown(templates::COMMAND, &self.title, templates::COMMAND, options).title_only();
         [ToolbarItem::separator("diagrams"), list]
     }
 }
@@ -206,7 +206,7 @@ impl Buttons {
             }
             if i.button == Button::Table && self.table {
                 let actions = titles.actions.iter().map(String::as_str).collect();
-                out.push(ToolbarItem::dropdown(TABLE, &titles.table, TABLE, actions));
+                out.push(ToolbarItem::dropdown(TABLE, &titles.table, TABLE, actions).title_only());
                 continue;
             }
             let has = |bits: u16| bits >> n & 1 == 1;

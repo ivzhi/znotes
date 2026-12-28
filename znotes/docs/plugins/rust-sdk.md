@@ -98,7 +98,7 @@ if host.has_capability("host.commands") {
 - `doc.set_text_column(true)` говорит, что во вкладке оформленный текст и его можно держать в колонке ([правила](api.md#декорации)); спросите `has_capability("editor.text_column")`. Блок или виджет шире колонки — `DecorationKind::Wide(Box::new(kind))`.
 - Вид для `WidgetKind::Custom` возвращает `Plugin::create_widget_view`. С `appkit` это `Some(view.into())` для `Retained<NSView>`, без него — `WidgetView::from_raw`. Перед тем как znotes отпустит вид, вызывается `Plugin::will_release_widget_view`.
 
-Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; без него на кнопке название элемента. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже.
+Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; без него на кнопке название элемента. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже. Для списка действий есть `ToolbarItem::title_only()`: на кнопке всегда название, и ширина по нему; меняйте такой список через `host.set_toolbar(…)`, потому что `set_dropdown_state` этот признак снимает.
 
 ## Языки
 

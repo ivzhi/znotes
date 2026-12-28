@@ -1,12 +1,13 @@
 import AppKit
 import ZNotesCore
+import ZNotesPluginABI
 import ZNotesPlugins
 
 /// Strip above the editor with the active tab's plugin buttons, toggles and dropdowns. A click leaves the keyboard focus
 /// where it is. What does not fit is in the menu of the button `»`.
 final class PluginToolbarView: NSView {
     static let height: CGFloat = 30
-    private static let gap: CGFloat = 4
+    private static let gap: CGFloat = 2 // as on the bar of the editor
     private static let margin: CGFloat = 6
     private static let overflowWidth: CGFloat = 28
     private(set) var items: [PluginToolbarItem] = []
@@ -42,7 +43,10 @@ final class PluginToolbarView: NSView {
     func update(_ items: [PluginToolbarItem]) {
         defer { updateToolTips() } // a command may get its shortcut after the item
         guard items != self.items else { return }
-        func withoutState(_ items: [PluginToolbarItem]) -> [PluginToolbarItem] { items.map { var i = $0; i.state = 0; return i } }
+        // `ZN_TB_STATE_TITLE_ONLY` stays: the width of the button depends on it.
+        func withoutState(_ items: [PluginToolbarItem]) -> [PluginToolbarItem] {
+            items.map { var i = $0; i.state &= UInt32(ZN_TB_STATE_TITLE_ONLY); return i }
+        }
         // The buttons change their state while the user types and moves the cursor: the views stay.
         let same = withoutState(items) == withoutState(self.items)
         let old = self.items
@@ -154,18 +158,19 @@ final class PluginToolbarView: NSView {
         switch view {
         case is NSBox: 8
         case is ToolbarButton: Self.overflowWidth
-        case let list as NSPopUpButton: Self.width(of: list, name: items[list.tag].title)
+        case let list as NSPopUpButton: Self.width(of: list, item: items[list.tag])
         default: max(28, view.fittingSize.width + 4)
         }
     }
 
     /// Room for the longest option and for the name: the buttons after the list stay in their places whatever is chosen.
-    private static func width(of list: NSPopUpButton, name: String) -> CGFloat {
+    /// A list that never shows an option needs room for the name only.
+    private static func width(of list: NSPopUpButton, item: PluginToolbarItem) -> CGFloat {
         let widest = NSPopUpButton(frame: .zero, pullsDown: false)
         widest.controlSize = list.controlSize
         widest.font = list.font
         // AppKit measures a list by its longest option.
-        for title in list.itemTitles + [name] { widest.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+        for title in (item.isTitleOnly ? [] : list.itemTitles) + [item.title] { widest.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         return max(28, widest.fittingSize.width.rounded(.up))
     }
 
