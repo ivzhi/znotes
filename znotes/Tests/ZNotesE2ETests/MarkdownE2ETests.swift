@@ -1078,7 +1078,7 @@ final class MarkdownE2ETests: MarkdownTestCase {
         try launch([open(a), command("mode-split"), until("document.querySelectorAll('h2').length", "401"),
                     eval("\(references).map(a => a.textContent).join() + ' ' + document.querySelector('[data-note] sup').textContent", "numbers"),
                     eval("\(back).title + '|' + \(back).getAttribute('aria-label')", "label"),
-                    click("\(references)[1]"), near("document.querySelector('[data-note]')"), state("\"first\":\"\\[\\^имя\\]: note\""),
+                    click("\(references)[1]"), near("document.querySelector('[data-note]')"), state("\"first\":\"[^имя]: note\""),
                     click(back), near("\(references)[0]"), state("\"first\":\"first"),
                     click("document.querySelector('a')"), near(named), state("\"first\":\"## Named"), ui("read"),
                     scrollSource(text, 150), onTop(150), scrollSource(text, 250), onTop(250), scrollPage(220), sourceShows(220),
