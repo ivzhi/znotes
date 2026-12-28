@@ -902,16 +902,21 @@ final class FolderTreeTests: XCTestCase {
             XCTAssertEqual(top(), path)
         }
 
+        // The limit is only for what never comes: a folder is read, and a new date is noticed, later on a busy machine.
+        func waitFor(_ what: String, line: UInt = #line, _ done: () -> Bool) { waitUntil(what, 60, line: line, done) }
+
         // The row at the top moves away: the ones under it stay where they are.
         scroll(to: root + "/f45")
         var y = offset(), before = index(root + "/f45")
-        // One more folder above all of this.
-        let above = row(root)!
-        try FileManager.default.createDirectory(at: support.appendingPathComponent("above"), withIntermediateDirectories: false)
-        waitUntil("the folder above", 4) { row(root)! > above }
+        // One more folder above all of this. Its own row is waited for: the number of rows above `root` does not tell, as
+        // other programs remove their folders from the temporary folder at any moment.
+        let above = FilePath.parent(root) + "/above"
+        try FileManager.default.createDirectory(atPath: above, withIntermediateDirectories: false)
+        waitFor("the folder above") { row(above) != nil }
+        XCTAssertLessThan(try XCTUnwrap(row(above)), try XCTUnwrap(row(root)))
         XCTAssertEqual(offset(), y, accuracy: 1)
         try setDate(root + "/f45", 200_000)
-        waitUntil("moved", 4) { index(root + "/f45") < before }
+        waitFor("moved") { index(root + "/f45") < before }
         XCTAssertEqual(offset(), y, accuracy: 1)
         // The one that was above comes into the place the moved one has left.
         XCTAssertEqual(top(), root + "/f44")
@@ -924,7 +929,7 @@ final class FolderTreeTests: XCTestCase {
         let visible = outline.rows(in: outline.visibleRect)
         let paths = (visible.location..<NSMaxRange(visible)).compactMap { tree.node(at: $0)?.entry?.path }
         for (i, path) in paths.enumerated() { try setDate(path, Double(300_000 - i)) }
-        waitUntil("moved", 4) { paths.allSatisfy { index($0) < before } }
+        waitFor("moved") { paths.allSatisfy { index($0) < before } }
         XCTAssertEqual(offset(), y, accuracy: 1)
     }
 
