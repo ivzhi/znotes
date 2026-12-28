@@ -72,6 +72,8 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         }
     }
     private func images() -> [NSRect] { widgets(.custom) }
+    /// What a quote takes from the width of its text: the bar and the padding on both sides.
+    private func around(_ size: CGFloat) -> CGFloat { ParagraphLook.barWidth + 2 * size }
     private func x(_ part: String, _ n: Int = 0) -> CGFloat { tv.caretRect(at: range(part, n).location)!.minX }
 
     func testWideBlocks() throws {
@@ -91,9 +93,9 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         XCTAssertEqual(x("short"), x("ccc"))
         XCTAssertGreaterThan(rows(ofLine: editor.lineIndex.line(at: range("iii").location)).count, 1)
         let images = images()
-        XCTAssertEqual(images.map(\.width), [column.width - ParagraphLook.barStep, 1200], "that in the quote stays in the column")
+        XCTAssertEqual(images.map(\.width), [column.width - around(13), 1200], "that in the quote stays in the column")
         XCTAssertEqual(images[1].midX, middle, accuracy: 1.5)
-        XCTAssertEqual(images[0].height, (200 * column.width / 1200).rounded(.down), accuracy: 3)
+        XCTAssertEqual(images[0].height, (200 * images[0].width / 1200).rounded(.down), accuracy: 3)
     }
 
     /// A diagram 1200 points wide takes the room it needs, and one in the column stays there; both follow the width of the window.
@@ -152,7 +154,7 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
             // As the app does it: the editor first, then the plugins.
             editor.apply(settings: s)
             app.setSetting("fontSize", .number(size))
-            let width = try XCTUnwrap(tv.column).width - ParagraphLook.barStep
+            let width = try XCTUnwrap(tv.column).width - around(size)
             let deadline = Date().addingTimeInterval(8)
             while abs((images().first?.width ?? 0) - min(width, 1200)) > 1, Date() < deadline { settle() }
             let image = try XCTUnwrap(images().first)
@@ -269,7 +271,7 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         editor.scroll(toY: 0)
         settle()
         XCTAssertNotEqual(x("ccc"), wide)
-        XCTAssertEqual(x("ccc"), try XCTUnwrap(tv.column).left, accuracy: 0.5)
+        XCTAssertEqual(x("ccc"), try XCTUnwrap(tv.column).left + 0.92 * 13, accuracy: 0.5, "the padding of the block")
         XCTAssertEqual(rows(ofLine: 1).count, 2)
     }
 }

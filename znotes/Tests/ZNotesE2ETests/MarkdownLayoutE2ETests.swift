@@ -1,0 +1,160 @@
+import XCTest
+
+/// One document takes the same place in the WYSIWYG mode and on the page of the split. The page is laid out by WebKit from
+/// `page.css`, the text by TextKit from `look.rs`: a number changed in one of them only is found here.
+final class MarkdownLayoutE2ETests: MarkdownTestCase {
+    /// Every word `w<n>` stands in one row in both modes, and the empty lines are those that are written most often.
+    /// Not here, as the plan of the layout says: a gap smaller than an empty line (after `###`, between loose items), several
+    /// empty lines, and what is not drawn from the same numbers (tables, images, diagrams).
+    private let documents = [
+        """
+        # w0
+
+        w1
+
+        w2
+
+        ## w3
+
+        w4
+
+        ---
+
+        w5
+
+        ### w6
+        w7
+
+        #### w8
+        w9
+        ##### w10
+        w11
+        ###### w12
+        w13
+
+        # w14
+        ## w15
+        w16
+
+        """,
+        """
+        w0
+
+        - w1
+        - w2
+          - w3
+          - w4
+        - w5
+
+        1. w6
+        2. w7
+
+        > w8
+        >
+        > w9
+        >
+        > > w10
+        >
+        > ## w11
+        > w12
+
+        w13
+
+        > [!NOTE]
+        > w14
+        >
+        > w15
+
+        ## w16
+
+        > w17
+
+        """,
+        """
+        ```
+        w0
+        w1
+
+        w2
+        ```
+
+        w3
+
+        ```
+        w4
+        ```
+
+        ```
+        w5
+        ```
+
+        ## w6
+
+        ```
+        w7
+        ```
+
+        - w8
+        - w9
+
+        > w10
+        >
+        > ```
+        > w11
+        > w12
+        > ```
+
+        w13
+        ***
+        w14
+
+        """,
+    ]
+
+    func testBothModesTakeTheSamePlace() throws {
+        // The middle of every word: a row of WebKit is as high as its letters.
+        let js = """
+        (() => { const out = {}, walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+        for (let n; n = walk.nextNode();) for (const m of n.data.matchAll(/w\\d+/g)) { const r = document.createRange();
+        r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); const b = [...r.getClientRects()].pop(); out[m[0]] = b.top + b.height / 2; }
+        return out; })()
+        """
+        var steps: [[String: Any]] = [["op": "window-grow", "size": 250]]
+        for (i, text) in documents.enumerated() {
+            let last = text.components(separatedBy: "w").count - 2
+            steps += [open(try file("\(i).md", text)), command("mode-wysiwyg"), state("\"formatted\":true"),
+                      // The caret shows the source of its line: in the last one there is none.
+                      ["op": "select", "range": [text.utf16.count, 0]], pause(200), ["op": "scroll", "at": 0], pause(200),
+                      ["op": "top-state", "path": path("\(i).top")],
+                      ["op": "snapshot", "path": path("\(i)-wysiwyg.png")],
+                      command("mode-split"), until("document.querySelector('main').innerText", "w\(last)"), pause(300), eval(js, "\(i)"),
+                      ["op": "snapshot", "path": path("\(i)-split.png")]]
+        }
+        try launch(steps)
+        if let folder = ProcessInfo.processInfo.environment["ZNOTES_TEST_PICTURES"] {
+            for i in documents.indices {
+                for mode in ["wysiwyg", "split"] {
+                    try FileManager.default.copyItem(atPath: path("\(i)-\(mode).png"), toPath: "\(folder)/\(i)-\(mode).png")
+                }
+            }
+        }
+        for (i, text) in documents.enumerated() {
+            let page = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(value("\(i)").utf8)) as? [String: Double])
+            let state = try json("\(i).top")
+            let rows = try XCTUnwrap(state["text"] as? [[Double]]), heights = try XCTUnwrap(state["heights"] as? [Double])
+            let middles = Dictionary(uniqueKeysWithValues: zip(rows, heights).map { (Int($0[0]), $0[1] + $1 / 2) })
+            var words: [(line: Int, name: String)] = []
+            for (n, line) in text.components(separatedBy: "\n").enumerated() {
+                if let r = line.range(of: "w\\d+", options: .regularExpression) { words.append((n, String(line[r]))) }
+            }
+            XCTAssertGreaterThan(words.count, 13)
+            for (a, b) in zip(words, words.dropFirst()) {
+                let page = try XCTUnwrap(page[b.name], b.name) - XCTUnwrap(page[a.name], a.name)
+                let editor = try XCTUnwrap(middles[b.line], "\(b.name) is not on the screen") - XCTUnwrap(middles[a.line], a.name)
+                // Lines next to each other in a block or in a list have no gap.
+                let isOneBlock = b.line == a.line + 1 && page < 25
+                XCTAssertEqual(editor, page, accuracy: isOneBlock ? 1 : 2, "document \(i), \(a.name) – \(b.name)")
+            }
+        }
+    }
+}

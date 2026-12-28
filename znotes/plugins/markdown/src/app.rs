@@ -462,7 +462,8 @@ impl App {
             let host = self.host;
             let alerts = ["decorations.widget.text", "decorations.color.alerts"].iter().all(|c| host.has_capability(c));
             let alerts = alerts.then(|| Alert::ALL.map(|a| a.label().get(host)));
-            tab.look = Some(Look::new(self.font, host.has_capability("decorations.style.script"), alerts));
+            let look = Look::new(self.font, host.has_capability("decorations.style.script"), alerts);
+            tab.look = Some(look.with_layouts(host.has_capability("decorations.layout")));
             // A tab restored from the session may not have been read from the disk yet, and any question about its text
             // reads it: its turn comes when it is shown.
             if self.seen.contains(&key) {

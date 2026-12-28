@@ -14,6 +14,7 @@ use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
 use crate::image_view::{Area, ImageView, Shown, CAPTION, FRAME};
 use crate::includes::{Needs, Problem};
+use crate::look;
 use crate::modes::Mode;
 use crate::picture::{self, IN_PICTURE};
 use crate::strings;
@@ -41,8 +42,6 @@ const WEB_AT_ONCE: usize = 4;
 pub const HIDDEN_IMAGES: usize = 128 << 20;
 /// Files from the web kept to decode them again, in all tabs together. The rest is not kept.
 const KEPT_FILES: usize = 100 << 20;
-/// Every level of headings has its size.
-const HEADINGS: [f32; 6] = [1.7, 1.45, 1.3, 1.2, 1.1, 1.0];
 /// Text above or below the line, in znotes that cannot move it there.
 const SCRIPT: f32 = 0.7;
 
@@ -137,6 +136,8 @@ pub struct Look {
     folder: Option<PathBuf>,
     /// znotes can put text above and below the line. An older one shows it only smaller.
     scripts: bool,
+    /// znotes takes the room of blocks and lines from the plugin (`decorations.layout`).
+    layouts: bool,
     /// Names of alerts, in the order of `Alert::ALL`. `None`: znotes cannot show a text in place of the source or has no
     /// colors for them. They look like quotes there.
     alerts: Option<[Cow<'static, str>; 5]>,
@@ -160,8 +161,14 @@ impl Look {
             sources: HashSet::new(),
             folder: None,
             scripts,
+            layouts: false,
             alerts,
         }
+    }
+
+    pub fn with_layouts(mut self, layouts: bool) -> Look {
+        self.layouts = layouts;
+        self
     }
 
     /// znotes has the decorations of this text.
@@ -248,22 +255,32 @@ impl Look {
         let mut ids = self.ids.iter();
         // The end of the last table that is shown as the source.
         let mut source = 0;
+        // Ends of the quotes around.
+        let mut quotes: Vec<u32> = Vec::new();
         self.marks
             .iter()
             .filter_map(|m| {
+                if let (true, What::Block(Block::Quote | Block::Alert(_))) = (self.layouts, &m.what) {
+                    quotes.retain(|end| *end > m.range.start);
+                    quotes.push(m.range.end());
+                }
                 if m.what == What::Hide && m.range.start < source {
                     return None;
                 }
                 let reveal = m.reveal.map_or(Reveal::OnCaretLine, Reveal::Inside);
                 let (id, kind) = match &m.what {
                     What::HideAlert | What::Style(Style::AlertTitle(_)) if self.alerts.is_none() => return None,
-                    What::Style(s) => (0, style(*s, self.scripts)),
-                    What::Block(Block::Quote) => (0, block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR)),
-                    What::Block(Block::Alert(_)) if self.alerts.is_none() => {
-                        (0, block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR))
+                    What::Lines(_) | What::Style(Style::Quote | Style::AlertInQuote) if !self.layouts => return None,
+                    What::Lines(l) => (0, laid(block(ZN_COLOR_NONE, ZN_COLOR_NONE), look::lines(*l, self.font as f32))),
+                    What::Style(s) => (0, style(*s, self.scripts, self.layouts)),
+                    What::Block(b) => {
+                        let (bg, bar, layout) = match b {
+                            Block::Alert(a) if self.alerts.is_some() => (ZN_COLOR_NONE, a.color(), look::quote()),
+                            Block::Quote | Block::Alert(_) => (ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR, look::quote()),
+                            Block::Code => (ZN_COLOR_CODE_BG, ZN_COLOR_NONE, look::code()),
+                        };
+                        (0, if self.layouts { laid(block(bg, bar), layout) } else { block(bg, bar) })
                     }
-                    What::Block(Block::Alert(a)) => (0, block(ZN_COLOR_NONE, a.color())),
-                    What::Block(Block::Code) => (0, block(ZN_COLOR_CODE_BG, ZN_COLOR_NONE)),
                     What::Hide | What::HideAlert => (0, DecorationKind::Hide { reveal }),
                     What::Widget(Widget::Table(table)) => {
                         let id = ids.next().copied().unwrap_or_default();
@@ -285,7 +302,11 @@ impl Look {
                         let (widget, (width, height)) = match w {
                             Widget::CheckBox { checked } => (WidgetKind::Checkbox { checked: *checked }, (0.0, 0.0)),
                             Widget::Rule => (WidgetKind::Rule, (0.0, 0.0)),
-                            Widget::Image { url, .. } => (WidgetKind::Custom, self.size(url, m.wide)),
+                            Widget::Image { url, .. } => {
+                                let quotes = quotes.iter().filter(|end| **end > m.range.start).count();
+                                let around = quotes as f64 * look::around_quote(self.font);
+                                (WidgetKind::Custom, self.size(url, m.wide, around))
+                            }
                             Widget::Diagram { text, .. } => (WidgetKind::Custom, self.size_of_diagram(id, text)),
                             Widget::Table(_) | Widget::Alert(_) => unreachable!("above"),
                         };
@@ -298,8 +319,9 @@ impl Look {
             .collect()
     }
 
-    fn size(&self, url: &str, wide: bool) -> (f32, f32) {
-        let area = if wide { self.area } else { self.area.of_column() };
+    /// `around`: what the quotes around it take from its width.
+    fn size(&self, url: &str, wide: bool, around: f64) -> (f32, f32) {
+        let area = if wide { self.area } else { self.area.of_column(around) };
         let under = if picture::kind(url) == Some(picture::Kind::Encoded) { CAPTION } else { 0.0 };
         let picture = |size| {
             let (width, height) = area.fit(size);
@@ -534,7 +556,11 @@ fn block(bg: ColorToken, bar: ColorToken) -> DecorationKind {
     DecorationKind::Block { bg, bar }
 }
 
-fn style(s: Style, scripts: bool) -> DecorationKind {
+fn laid(block: DecorationKind, layout: Layout) -> DecorationKind {
+    DecorationKind::Laid(Box::new(block), layout)
+}
+
+fn style(s: Style, scripts: bool, layouts: bool) -> DecorationKind {
     let (flags, font_scale, fg, bg) = match s {
         Style::Bold => (ZN_STYLE_BOLD, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Italic => (ZN_STYLE_ITALIC, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
@@ -545,12 +571,18 @@ fn style(s: Style, scripts: bool) -> DecorationKind {
         Style::Superscript => (ZN_STYLE_SUPERSCRIPT, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Subscript => (ZN_STYLE_SUBSCRIPT, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Code => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_CODE_BG),
-        Style::Mono => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
+        Style::Mono => (ZN_STYLE_MONO, if layouts { look::CODE } else { 0.0 }, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Link => (0, 0.0, ZN_COLOR_LINK, ZN_COLOR_NONE),
         Style::AlertTitle(a) => (ZN_STYLE_BOLD, 0.0, a.color(), ZN_COLOR_NONE),
         Style::Marker => (0, 0.0, ZN_COLOR_SECONDARY, ZN_COLOR_NONE),
+        Style::Quote => (0, 0.0, ZN_COLOR_SECONDARY, ZN_COLOR_NONE),
+        Style::AlertInQuote => (0, 0.0, ZN_COLOR_TEXT, ZN_COLOR_NONE),
+        Style::Heading(level) if !layouts => {
+            (ZN_STYLE_BOLD, look::OLD_HEADINGS[look::heading(level)], ZN_COLOR_NONE, ZN_COLOR_NONE)
+        }
         Style::Heading(level) => {
-            (ZN_STYLE_BOLD, HEADINGS[usize::from(level.clamp(1, 6)) - 1], ZN_COLOR_NONE, ZN_COLOR_NONE)
+            let color = if level >= 6 { ZN_COLOR_SECONDARY } else { ZN_COLOR_NONE };
+            (ZN_STYLE_SEMIBOLD, look::HEADINGS[look::heading(level)], color, ZN_COLOR_NONE)
         }
     };
     DecorationKind::Style { flags, font_scale, fg, bg }
@@ -1019,6 +1051,48 @@ mod tests {
         assert_eq!(styles(&look), [(0, SCRIPT); 2]);
     }
 
+    /// An older znotes gets the same layer as before: no room of blocks and lines, and the old sizes.
+    #[test]
+    fn layouts_with_and_without_the_capability() {
+        let text = "# a\n###### b\n> c\n>\n> > [!TIP]\n> > d\n\n```\ne\n```\n\n---\n";
+        let old = look(text);
+        let new = look(text).with_layouts(true);
+        let laid = |l: &Look| -> Vec<Layout> {
+            let of = |d: Decoration| match plain(&d.kind) {
+                DecorationKind::Laid(_, layout) => Some(*layout),
+                _ => None,
+            };
+            l.layer().into_iter().filter_map(of).collect()
+        };
+        let styles = |l: &Look| -> Vec<(u32, f32, ColorToken)> {
+            let of = |d: Decoration| match d.kind {
+                DecorationKind::Style { flags, font_scale, fg, .. } => Some((flags, font_scale, fg)),
+                _ => None,
+            };
+            l.layer().into_iter().filter_map(of).collect()
+        };
+        assert_eq!(laid(&old), []);
+        let none = ZN_COLOR_NONE;
+        assert_eq!(styles(&old), [(ZN_STYLE_BOLD, 1.7, none), (ZN_STYLE_BOLD, 1.0, none), (ZN_STYLE_MONO, 0.0, none)]);
+        let want = [
+            (ZN_STYLE_SEMIBOLD, 2.0, none),
+            (ZN_STYLE_SEMIBOLD, 0.85, ZN_COLOR_SECONDARY),
+            (0, 0.0, ZN_COLOR_SECONDARY),
+            (0, 0.0, ZN_COLOR_TEXT),
+            (ZN_STYLE_MONO, 0.92, none),
+        ];
+        assert_eq!(styles(&new), want);
+        let laid = laid(&new);
+        assert_eq!(laid.iter().filter(|l| l.pad_x == look::QUOTE_PAD).count(), 2);
+        assert_eq!(laid.iter().filter(|l| **l == look::code()).count(), 1);
+        assert_eq!(laid.iter().filter(|l| l.rule != none).count(), 1, "only under the first heading");
+        assert_eq!(laid.iter().filter(|l| l.empty_height == look::GAP).count(), 3);
+        // The rest is the same.
+        let count =
+            |l: &Look| l.layer().iter().filter(|d| matches!(plain(&d.kind), DecorationKind::Hide { .. })).count();
+        assert_eq!(count(&old), count(&new));
+    }
+
     /// An older znotes gets a quote with its source.
     #[test]
     fn alerts_with_and_without_the_capabilities() {
@@ -1097,7 +1171,7 @@ mod tests {
         let inside =
             layer.iter().filter(|d| matches!(plain(&d.kind), DecorationKind::Hide { reveal: Reveal::Inside(_) }));
         assert_eq!(inside.count(), 2);
-        assert!(HEADINGS.windows(2).all(|w| w[0] > w[1]));
+        assert!(look::OLD_HEADINGS.windows(2).all(|w| w[0] > w[1]));
     }
 
     #[test]
@@ -1219,7 +1293,7 @@ mod tests {
         let before = l.layer();
         l.unload("b");
         assert_eq!(l.layer(), before);
-        assert_eq!(l.size("b", true), (600.0, 150.0));
+        assert_eq!(l.size("b", true, 0.0), (600.0, 150.0));
         assert!(l.images["b"].is_wanted(l.area) && !l.images["a"].is_wanted(l.area));
         assert_eq!(l.hidden(3).count(), 1);
     }

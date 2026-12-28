@@ -359,7 +359,7 @@ mod tests {
         w.decorate(1, 1, 5, Arc::new("**a**".into()));
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Decorated { job: 1, rev: 5, look: None, .. })));
         w.decorate(1, 2, 6, Arc::new("**a**".into()));
-        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Decorated { job: 2, look: Some(l), .. }) if l.len() == 3));
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Decorated { job: 2, look: Some(l), .. }) if l.len() == 4));
         w.find(1, 3, "a [b](c)".into(), Goal::Link(3));
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Link { key: 1, href: Some(h) }) if h == "c"));
         let bold = |b: Option<Buttons>| b == Some(Buttons::of("**a**", &[Range16::new(2, 1)]));
