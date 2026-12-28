@@ -99,10 +99,9 @@ final class FileRelocatorTests: XCTestCase {
         return answer ?? nil
     }
 
-    private func showRoot() {
+    private func showRoot(line: UInt = #line) {
         if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
-        tree.reveal(root, expandsLast: true)
-        waitUntil("the folder") { tree.model.listing(of: root) != nil && !tree.model.isRevealing }
+        revealAndWait(root, in: tree, line: line)
     }
 
     private func rows() -> [String] {
@@ -628,7 +627,7 @@ final class FileRelocatorTests: XCTestCase {
         showRoot()
         for w in [wc!, other] {
             if !w.treeSplit.isPanelShown { w.toggleTree(nil) }
-            w.folderTree?.reveal(x, expandsLast: true)
+            revealAndWait(x, in: try XCTUnwrap(w.folderTree))
             waitUntil("expanded") { w.folderTree?.testRow(x + "/a.txt") != nil }
         }
         let field = try startField(root + "/x")
