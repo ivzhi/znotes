@@ -507,7 +507,8 @@ public struct ZNotesDecoration: Equatable {
     }
 
     public enum Kind: Equatable {
-        /// `flags`: `ZN_STYLE_*`. `fontScale` 0 = 1.
+        /// `flags`: `ZN_STYLE_*`. `fontScale` 0 = 1. For `ZN_STYLE_SUPERSCRIPT` and `ZN_STYLE_SUBSCRIPT` ask for the capability
+        /// `decorations.style.script`.
         case style(flags: UInt32, fontScale: Float = 0, foreground: ZnColorToken = ZN_COLOR_NONE,
                    background: ZnColorToken = ZN_COLOR_NONE)
         case hide(Reveal)

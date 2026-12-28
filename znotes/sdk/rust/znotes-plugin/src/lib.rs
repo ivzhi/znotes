@@ -772,7 +772,8 @@ pub struct Decoration {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DecorationKind {
     Style {
-        /// `sys::ZN_STYLE_*`.
+        /// `sys::ZN_STYLE_*`. For `ZN_STYLE_SUPERSCRIPT` and `ZN_STYLE_SUBSCRIPT` ask
+        /// `has_capability("decorations.style.script")`: an older znotes ignores them.
         flags: u32,
         /// Font size multiplier, 0 = 1.
         font_scale: f32,

@@ -154,6 +154,8 @@ public extension Decoration {
         /// The monospaced font of the settings.
         public static let mono = Styles(rawValue: UInt32(ZN_STYLE_MONO))
         public static let strike = Styles(rawValue: UInt32(ZN_STYLE_STRIKE)), underline = Styles(rawValue: UInt32(ZN_STYLE_UNDERLINE))
+        /// Smaller, above or below the line. Both: only smaller.
+        public static let superscript = Styles(rawValue: UInt32(ZN_STYLE_SUPERSCRIPT)), `subscript` = Styles(rawValue: UInt32(ZN_STYLE_SUBSCRIPT))
     }
 
     var styles: Styles { Styles(rawValue: styleFlags) }
