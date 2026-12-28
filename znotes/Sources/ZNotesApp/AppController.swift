@@ -550,7 +550,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 let kept = makeUntitledDocument(text: doc.text)
                 (kept.encoding, kept.hasBOM) = (doc.encoding, doc.hasBOM)
                 kept.copyLineEnding(from: doc)
-                (kept.monospaced, kept.indentOverride) = (doc.monospaced, doc.indentOverride)
+                (kept.monospaced, kept.formattedMonospaced, kept.indentOverride) = (doc.monospaced, doc.formattedMonospaced, doc.indentOverride)
                 // Without the name of the file nothing else tells the language.
                 kept.languageOverride = doc.languageOverride ?? doc.language.map { .language($0.id) }
                 kept.isDirty = true
@@ -1203,6 +1203,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         doc.restoredScrollY = ts.scrollY
         doc.restoredTop = ts.top
         doc.monospaced = ts.monospaced ?? true
+        doc.formattedMonospaced = ts.formattedMonospaced ?? false
         doc.languageOverride = ts.language.flatMap(LanguageChoice.init(token:))
         plugins?.runtime.restoreTabState(doc.id, ts.plugins)
     }

@@ -37,6 +37,31 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         XCTAssertFalse(isBold(range("b").location))
     }
 
+    // Each mode has its font, and the code is monospaced in both. CRLF: the text stays the same to a character.
+    func testFontOfEveryMode() throws {
+        let text = "# A\r\n\r\nword `c`\r\n\r\n```\r\nk\r\n```\r\n"
+        try open(text)
+        func isFixed(_ part: String, _ at: Int = 0) -> Bool? { attribute(.font, at: range(part).location + at, as: NSFont.self)?.isFixedPitch }
+        for _ in 0..<2 {
+            XCTAssertEqual(isFixed("word"), false)
+            XCTAssertEqual(isFixed("`c`", 1), true)
+            XCTAssertEqual(isFixed("k\r"), true)
+            for at in 0...tv.text.length { tv.setSelectedRange(NSRange(location: at, length: 0)) }
+            for mode in ["mode-source", "mode-split"] {
+                run(mode)
+                XCTAssertEqual(isFixed("word"), true, mode)
+            }
+            run("mode-wysiwyg")
+            try until { $0["formatted"] as? Bool == true }
+        }
+        runtime.disable(id)
+        settle()
+        XCTAssertEqual(isFixed("word"), true, "without the plugin")
+        XCTAssertEqual(tv.string, text)
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertFalse(doc.undoManager.canUndo)
+    }
+
     // FR-W4, FR-W6: every construction has its look; the code is monospaced also in a proportional font.
     func testLooks() throws {
         try open("\n~~s~~ *i* `c` [l](u)\n\n> q\n\n```\nk\n```\n\n- [x] d\n\n---\n\n###### h6\n\n##### h5\n")

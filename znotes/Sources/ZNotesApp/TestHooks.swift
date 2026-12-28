@@ -244,12 +244,18 @@ enum TestHooks {
             // With the mouse, in the middle of the character at `range[0]`.
             if let at = step.range?.first, let tv = wc.activeDocument?.editor?.textView, let w = wc.window, let r = tv.caretRect(at: at) {
                 let width = tv.caretRect(at: at + 1).map { $0.minY == r.minY ? $0.minX - r.minX : 0 } ?? 0
-                let point = tv.convert(NSPoint(x: r.minX + max(width / 2, 2), y: r.midY), to: nil)
-                let event = { (type: NSEvent.EventType) in
-                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                // Half a point before the middle: exactly there the press and the release may choose different sides of the character.
+                let point = tv.convert(NSPoint(x: r.minX + max(width / 2, 2) - 0.5, y: r.midY), to: nil)
+                let event = { (type: NSEvent.EventType, p: NSPoint) in
+                    NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
                 }
-                if let down = event(.leftMouseDown), let up = event(.leftMouseUp) {
+                if let down = event(.leftMouseDown, point), var up = event(.leftMouseUp, point) {
+                    // On a scaled display the queue moves the event several points away: it gets one that ends up at the point.
+                    NSApp.postEvent(up, atStart: true)
+                    if let moved = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .eventTracking, dequeue: true)?.locationInWindow {
+                        up = event(.leftMouseUp, NSPoint(x: 2 * point.x - moved.x, y: 2 * point.y - moved.y)) ?? up
+                    }
                     NSApp.postEvent(up, atStart: true) // the view waits for it
                     // Grids and views of plugins are above the text.
                     let hit = w.contentView?.superview.flatMap { w.contentView?.hitTest($0.convert(point, from: nil)) }
@@ -1173,6 +1179,17 @@ enum TestHooks {
         }
     }
 
+    /// The drawn paragraphs fill the visible part of the editor, or reach the start and the end of the text. Only looks at
+    /// the views: unlike `visibleLines()` of the ruler, it never makes the editor lay the text out.
+    static func isScreenDrawn(_ editor: EditorController) -> Bool {
+        let tv = editor.textView, visible = tv.visibleRect, paragraphs = paragraphsOnScreen(tv)
+        guard let content = tv.textLayoutManager?.textContentManager, let first = paragraphs.first, let last = paragraphs.last else { return false }
+        let end = content.offset(from: content.documentRange.location, to: last.fragment.rangeInElement.endLocation)
+        // The views stand at whole pixels.
+        return (first.start == 0 || first.y <= visible.minY + 1)
+            && (end == tv.text.length || last.y + last.fragment.layoutFragmentFrame.height >= visible.maxY - 1)
+    }
+
     /// The first row on the screen: its line, where it starts in the line and its place below the edge (negative: above).
     /// A row of which only a point is seen does not count: the views stand at whole pixels.
     static func topRowOnScreen(_ editor: EditorController) -> (line: Int, column: Int, y: Double)? {
@@ -1278,6 +1295,7 @@ enum TestHooks {
                     "lineEnding": doc.lineEnding.rawValue,
                     "selection": [doc.selection.location, doc.selection.length],
                     "monospaced": doc.monospaced,
+                    "formattedMonospaced": doc.formattedMonospaced,
                     "indent": doc.effectiveIndent(settings: app.effectiveSettings, text: doc.text as NSString).token,
                 ]
                 if doc === wc.activeDocument, let editor = doc.editor, let top = topRowOnScreen(editor) { t["top"] = [top.line, top.column] }
