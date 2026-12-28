@@ -1173,6 +1173,17 @@ enum TestHooks {
         }
     }
 
+    /// The drawn paragraphs fill the visible part of the editor, or reach the start and the end of the text. Only looks at
+    /// the views: unlike `visibleLines()` of the ruler, it never makes the editor lay the text out.
+    static func isScreenDrawn(_ editor: EditorController) -> Bool {
+        let tv = editor.textView, visible = tv.visibleRect, paragraphs = paragraphsOnScreen(tv)
+        guard let content = tv.textLayoutManager?.textContentManager, let first = paragraphs.first, let last = paragraphs.last else { return false }
+        let end = content.offset(from: content.documentRange.location, to: last.fragment.rangeInElement.endLocation)
+        // The views stand at whole pixels.
+        return (first.start == 0 || first.y <= visible.minY + 1)
+            && (end == tv.text.length || last.y + last.fragment.layoutFragmentFrame.height >= visible.maxY - 1)
+    }
+
     /// The first row on the screen: its line, where it starts in the line and its place below the edge (negative: above).
     /// A row of which only a point is seen does not count: the views stand at whole pixels.
     static func topRowOnScreen(_ editor: EditorController) -> (line: Int, column: Int, y: Double)? {
