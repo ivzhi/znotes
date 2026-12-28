@@ -3,6 +3,7 @@
 //! AppKit and WebKit call `Bridge` directly, past the host. A panic there would end znotes, so every handler catches
 //! it, and none of them touches the plugin's state: they only put a `Msg` into the main queue.
 
+use crate::figures::Act;
 use crate::files::decode;
 use crate::strings::{self, Text};
 use block2::{DynBlock, RcBlock};
@@ -12,7 +13,7 @@ use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMark
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
@@ -40,6 +41,11 @@ pub enum Msg {
     Diagram {
         task: u64,
         number: u64,
+    },
+    /// An item of the menu of a diagram, by its number on the page.
+    FigureMenu {
+        act: Act,
+        holder: u32,
     },
     Refresh,
     Stop,
@@ -70,6 +76,8 @@ struct Ivars {
     web_images: bool,
     /// Images being read. A task WebKit has stopped must not be answered: that is an Objective-C exception.
     tasks: RefCell<HashMap<u64, Retained<Task>>>,
+    /// The diagram under the menu that is about to open.
+    menu: Cell<Option<u32>>,
 }
 
 impl Ivars {
@@ -109,6 +117,15 @@ define_class!(
             self.ivars().send(Msg::Refresh);
         }
 
+        #[unsafe(method(figure:))]
+        fn figure(&self, sender: &NSMenuItem) {
+            let tag = sender.tag() as u64;
+            let (act, holder) = (Act::ALL.get((tag >> 32) as usize), tag as u32);
+            if let Some(act) = act {
+                self.ivars().send(Msg::FigureMenu { act: *act, holder });
+            }
+        }
+
         #[unsafe(method(stop:))]
         fn stop(&self, _sender: Option<&AnyObject>) {
             self.ivars().send(Msg::Stop);
@@ -121,7 +138,12 @@ define_class!(
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn script_message(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
             if let Ok(text) = unsafe { message.body() }.downcast::<NSString>() {
-                self.ivars().send(Msg::Script(text.to_string()));
+                let text = text.to_string();
+                // Not through the main queue: the menu opens right after this message.
+                match text.strip_prefix("context ") {
+                    Some(holder) => self.ivars().menu.set(holder.parse().ok()),
+                    None => self.ivars().send(Msg::Script(text)),
+                }
             }
         }
     }
@@ -208,10 +230,54 @@ fn answer(task: &Task, mime: &str, data: &[u8]) {
 
 impl Bridge {
     fn new(mtm: MainThreadMarker, host: Host, emit: Emit, web_images: bool) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars { host, emit, web_images, tasks: RefCell::default() });
+        let ivars = Ivars { host, emit, web_images, tasks: RefCell::default(), menu: Cell::default() };
+        let this = Self::alloc(mtm).set_ivars(ivars);
         unsafe { msg_send![super(this), init] }
     }
 }
+
+impl Bridge {
+    /// Instead of what WebKit offers for an image: the actions of a diagram.
+    fn fill_menu(&self, menu: &NSMenu) {
+        let Some(holder) = self.ivars().menu.take() else { return };
+        menu.removeAllItems();
+        for (number, act) in Act::ALL.iter().enumerate() {
+            let title = NSString::from_str(&act.title().get(self.ivars().host));
+            // SAFETY: `figure:` takes the item, and the target lives as long as the web view.
+            let item = unsafe {
+                let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(self.mtm()),
+                    &title,
+                    Some(sel!(figure:)),
+                    ns_string!(""),
+                );
+                item.setTarget(Some(self));
+                item
+            };
+            item.setTag(((number as u64) << 32 | u64::from(holder)) as isize);
+            menu.addItem(&item);
+        }
+    }
+}
+
+define_class!(
+    /// The web view with menus of its own for diagrams.
+    #[unsafe(super(WKWebView))]
+    #[thread_kind = MainThreadOnly]
+    // The name says what it is: the focus and the tools of macOS show it.
+    #[name = "ZNMarkdownWKWebView"]
+    #[ivars = Retained<Bridge>]
+    struct PageView;
+
+    impl PageView {
+        #[unsafe(method(willOpenMenu:withEvent:))]
+        fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
+            let _: () = unsafe { msg_send![super(self), willOpenMenu: menu, withEvent: event] };
+            let bridge = self.ivars();
+            bridge.ivars().guarded(|| bridge.fill_menu(menu));
+        }
+    }
+);
 
 /// The message above the page and the buttons next to it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -359,7 +425,10 @@ impl View {
                 true,
                 &world,
             ));
-            let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), self.root.bounds(), &config);
+            let web = PageView::alloc(mtm).set_ivars(bridge.clone());
+            let web: Retained<PageView> =
+                msg_send![super(web), initWithFrame: self.root.bounds(), configuration: &*config];
+            let web: Retained<WKWebView> = web.into_super();
             web.setAllowsLinkPreview(false);
             web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*bridge)));
             web.setAccessibilityLabel(Some(&NSString::from_str(title)));
@@ -398,10 +467,8 @@ impl View {
     }
 
     pub fn close_page(&mut self) {
+        self.refocus |= self.has_keyboard();
         let Some(w) = self.web.take() else { return };
-        let focused = w.web.window().and_then(|w| w.firstResponder());
-        let focused = focused.as_ref().and_then(|r| r.downcast_ref::<NSView>());
-        self.refocus |= focused.is_some_and(|v| v.isDescendantOf(&w.web));
         w.bridge.ivars().tasks.borrow_mut().clear();
         unsafe {
             w.web.setNavigationDelegate(None);
@@ -433,6 +500,14 @@ impl View {
                 Some(&done),
             )
         }
+    }
+
+    /// The page, or a part of it, is the first responder of its window.
+    pub fn has_keyboard(&self) -> bool {
+        let Some(w) = &self.web else { return false };
+        let focused = w.web.window().and_then(|w| w.firstResponder());
+        let focused = focused.as_ref().and_then(|r| r.downcast_ref::<NSView>());
+        focused.is_some_and(|v| v.isDescendantOf(&w.web))
     }
 
     pub fn focus_page(&self) {
@@ -548,6 +623,13 @@ pub fn open_file(path: &Path) {
             delegate.application_openURLs(&app, &NSArray::from_retained_slice(&[url]));
         }
     }
+}
+
+/// The window a sheet of the document belongs to.
+pub fn document_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
+    let app = NSApplication::sharedApplication(mtm);
+    let first = || app.orderedWindows().iter().find(|w| w.isVisible() && w.canBecomeMainWindow() && !w.isSheet());
+    app.mainWindow().or_else(first)
 }
 
 /// Shows a file or a folder in the Finder.

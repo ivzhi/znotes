@@ -266,6 +266,34 @@ texts! {
     CIRCLE: "Файл подключает сам себя: {}", "The file includes itself: {}";
     NO_DIAGRAM_PROGRAM: "Программа для рисования диаграмм не запустилась", "The program that draws diagrams did not start";
     NO_DIAGRAM_ANSWER: "Программа для рисования диаграмм не дала верного ответа", "The program that draws diagrams gave no valid answer";
+    // note: a button on a diagram and in its menu
+    BIGGER: "Крупнее", "Zoom In";
+    // note: a button on a diagram and in its menu
+    SMALLER: "Мельче", "Zoom Out";
+    // note: a button: the diagram is as wide as there is room for it
+    FIT: "Вписать", "Fit";
+    // note: a button that opens the diagram in a window of its own
+    OPEN_LARGE: "Открыть крупно", "Open Large";
+    // note: a button that copies a diagram as an image
+    COPY_PICTURE: "Копировать картинку", "Copy Picture";
+    // note: a button that opens the window to save a diagram as an image
+    SAVE_PNG: "Сохранить PNG…", "Save PNG…";
+    DIAGRAM_BIGGER: "Диаграмма: крупнее", "Diagram: Zoom In";
+    DIAGRAM_SMALLER: "Диаграмма: мельче", "Diagram: Zoom Out";
+    DIAGRAM_FIT: "Диаграмма: вписать", "Diagram: Fit";
+    DIAGRAM_OPEN: "Диаграмма: открыть крупно", "Diagram: Open Large";
+    DIAGRAM_COPY: "Диаграмма: копировать картинку", "Diagram: Copy Picture";
+    DIAGRAM_SAVE: "Диаграмма: сохранить PNG…", "Diagram: Save PNG…";
+    // note: a short message: the command did nothing; "Split" is a view mode
+    NO_DIAGRAM: "Нет диаграммы: команды для диаграмм работают в «Сплите»", "No diagram: the commands for diagrams work in Split";
+    // note: a short message: the diagram at the cursor is still being drawn or has an error
+    NO_PICTURE: "У этой диаграммы ещё нет картинки", "This diagram has no picture yet";
+    COPIED: "Картинка скопирована", "The picture is copied";
+    COPIED_SMALLER: "Диаграмма слишком большая: картинка скопирована уменьшенной", "The diagram is too large: a smaller picture is copied";
+    SAVED: "Картинка сохранена", "The picture is saved";
+    SAVED_SMALLER: "Диаграмма слишком большая: картинка сохранена уменьшенной", "The diagram is too large: a smaller picture is saved";
+    NOT_COPIED: "Не удалось скопировать картинку", "The picture could not be copied";
+    NOT_WRITTEN: "Не удалось сохранить картинку: {}", "The picture could not be saved: {}";
 }
 
 #[cfg(test)]

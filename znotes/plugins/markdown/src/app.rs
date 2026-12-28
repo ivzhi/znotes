@@ -3,6 +3,7 @@
 use crate::diagram::{self, Diagrams};
 use crate::diagram_load::{Drawer, Source, Trouble};
 use crate::diagram_wire::{self, Drawing, Language, LARGEST_FILE};
+use crate::figures::{self, Figures};
 use crate::image_load::{self, Decoder, Downloads, Loaded, Rules};
 use crate::images::{Image, Reader, LARGEST};
 use crate::modes::{self, Mode, Opening};
@@ -108,6 +109,8 @@ pub struct App {
     pub texts: Downloads,
     pub decoder: Decoder,
     pub diagrams: Diagrams,
+    /// What is done with diagrams that are drawn: the large window, copies and files.
+    pub figures: Figures,
     /// The journal has been told that images cannot be decoded.
     pub told: bool,
     /// A file that is being opened by a link, and the heading to show in it.
@@ -144,6 +147,7 @@ impl App {
         ] {
             host.register_command(&Command { shortcut, ..Command::titled(id, &title.get(host)) })?;
         }
+        figures::register(host)?;
         toolbox::register(host)?;
         Ok(App {
             host,
@@ -181,6 +185,7 @@ impl App {
                 image_load::program().with_file_name(diagram_wire::PROGRAM),
                 Arc::new(move |job, drawn| later(host, move |a| a.diagram_drawn(job, drawn))),
             )),
+            figures: Figures::default(),
             told: false,
             goal: None,
             form: None,
@@ -207,6 +212,7 @@ impl App {
                 self.worker.forget(doc.handle());
                 self.forget_images(doc.handle());
                 self.diagrams.forget_tab(doc.handle());
+                self.forget_figures(doc.handle());
                 self.forget_includes(doc.handle());
                 self.forget_form(doc.handle());
                 self.tabs.remove(&doc.handle());
@@ -323,6 +329,12 @@ impl App {
             "focus-render" => {
                 if let Some(v) = &self.tabs[&key].view {
                     v.focus_page();
+                }
+                Ok(())
+            }
+            _ if figures::Act::command(id).is_some() => {
+                if let Some(act) = figures::Act::command(id) {
+                    self.figure_command(key, act);
                 }
                 Ok(())
             }
@@ -747,7 +759,12 @@ impl App {
         tab.images += 1;
         let mut js =
             format!("zn.setup({{ folder: {}, web: {}, version: {}, ", tab.folder.is_some(), tab.web_images, tab.images);
-        for (name, text) in [("load", strings::LOAD), ("save", strings::SAVE_TO_SEE)] {
+        // The names of the buttons of diagrams have `act_` before them: "save" is taken.
+        let acts = figures::Act::ALL.map(|a| (format!("act_{}", a.name()), a.title()));
+        for (name, text) in [("load", &strings::LOAD), ("save", &strings::SAVE_TO_SEE)]
+            .into_iter()
+            .chain(acts.iter().map(|a| (a.0.as_str(), a.1)))
+        {
             js += name;
             js += ": ";
             quote(&text.get(host), &mut js);
@@ -813,6 +830,10 @@ impl App {
     }
 
     fn tell_diagram(&mut self, place: diagram::Place, answer: &diagram::Answer) {
+        // Not for a page: no page has this generation.
+        if place.generation == figures::NO_PAGE {
+            return self.figure_drawn(place.holder, answer);
+        }
         self.offer(place, answer);
         let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);
         if let Some(v) = tab.and_then(|t| t.view.as_ref()) {
@@ -1222,6 +1243,12 @@ impl App {
                 Some(("diagram", m)) => {
                     self.draw_diagram(key, generation, m);
                 }
+                Some(("figure", m)) => {
+                    self.figure_asked(key, m);
+                }
+                Some(("source", m)) => {
+                    self.go_to_diagram(key, m);
+                }
                 Some(("include", m)) => {
                     self.allow(key, m);
                 }
@@ -1233,6 +1260,11 @@ impl App {
                 }
                 _ => {}
             },
+            Msg::FigureMenu { act, holder } => {
+                if let Some(v) = &tab.view {
+                    v.call(NO_ANSWER, &format!("zn.act('{}', {holder})", act.name()));
+                }
+            }
             Msg::Refresh | Msg::Stop => {}
         }
     }

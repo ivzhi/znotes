@@ -326,7 +326,7 @@ impl Host {
             .zip(options.iter())
             .map(|(i, o)| sys::ZnToolbarItem {
                 kind: i.kind as u32,
-                state: toolbar_state(i.on, i.disabled, i.selected),
+                state: toolbar_state(i.on, i.disabled, i.selected) | title_only_state(i.title_only),
                 id: zstr(i.id),
                 title: zstr(i.title),
                 symbol: zstr(i.symbol),
@@ -342,6 +342,7 @@ impl Host {
     }
 
     /// Like [`Host::set_toolbar_item_state`] for a dropdown: the state is replaced whole, the chosen option too.
+    /// It also clears [`ToolbarItem::title_only`]: change such a list with [`Host::set_toolbar`].
     pub fn set_dropdown_state(
         &self,
         doc: Option<Doc>,
@@ -705,6 +706,14 @@ fn toolbar_state(on: bool, disabled: bool, selected: Option<u16>) -> u32 {
         | (selected << sys::ZN_TB_STATE_SELECTED_SHIFT)
 }
 
+fn title_only_state(title_only: bool) -> u32 {
+    if title_only {
+        sys::ZN_TB_STATE_TITLE_ONLY
+    } else {
+        0
+    }
+}
+
 /// A toolbar item. Clicking runs `command` (a dropdown appends ":<option index>").
 #[derive(Debug, Clone)]
 pub struct ToolbarItem<'a> {
@@ -717,6 +726,9 @@ pub struct ToolbarItem<'a> {
     pub options: Vec<&'a str>,
     /// The chosen option of a dropdown. `None`: the button has its title.
     pub selected: Option<u16>,
+    /// The button of a dropdown always has its title and is as wide as the title; `selected` is ignored.
+    /// An older znotes ignores this and keeps room for the longest option.
+    pub title_only: bool,
     pub on: bool,
     pub disabled: bool,
 }
@@ -731,6 +743,7 @@ impl<'a> ToolbarItem<'a> {
             command,
             options: vec![],
             selected: None,
+            title_only: false,
             on: false,
             disabled: false,
         }
@@ -747,6 +760,11 @@ impl<'a> ToolbarItem<'a> {
     /// The chosen option of a dropdown.
     pub fn selected(mut self, option: u16) -> Self {
         self.selected = Some(option);
+        self
+    }
+    /// For a dropdown of actions, see [`ToolbarItem::title_only`](#structfield.title_only).
+    pub fn title_only(mut self) -> Self {
+        self.title_only = true;
         self
     }
     pub fn symbol(mut self, s: &'a str) -> Self {
@@ -1358,6 +1376,17 @@ mod tests {
         assert_eq!(toolbar_state(false, false, None), 0);
         assert_eq!(toolbar_state(true, true, Some(0)), 0x103);
         assert_eq!(toolbar_state(false, false, Some(u16::MAX)), sys::ZN_TB_STATE_SELECTED_MASK);
+    }
+
+    #[test]
+    fn a_dropdown_with_only_its_title_has_a_flag_in_the_state() {
+        let list = ToolbarItem::dropdown("a", "A", "a", vec!["b"]);
+        assert!(!list.title_only);
+        assert!(list.title_only().title_only);
+        assert_eq!(title_only_state(false), 0);
+        assert_eq!(title_only_state(true), 4);
+        let others = sys::ZN_TB_STATE_ON | sys::ZN_TB_STATE_DISABLED | sys::ZN_TB_STATE_SELECTED_MASK;
+        assert_eq!(title_only_state(true) & others, 0);
     }
 
     /// Revision, command and target of a call.

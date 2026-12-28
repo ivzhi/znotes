@@ -99,7 +99,7 @@ if host.has_capability("host.commands") {
 - Верхний и нижний индекс — `sys::ZN_STYLE_SUPERSCRIPT` и `sys::ZN_STYLE_SUBSCRIPT` в `flags` у `DecorationKind::Style`; спросите `has_capability("decorations.style.script")`, без неё ставьте только `font_scale`.
 - Вид для `WidgetKind::Custom` возвращает `Plugin::create_widget_view`. С `appkit` это `Some(view.into())` для `Retained<NSView>`, без него — `WidgetView::from_raw`. Перед тем как znotes отпустит вид, вызывается `Plugin::will_release_widget_view`.
 
-Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; без него на кнопке название элемента. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже.
+Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; без него на кнопке название элемента. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже. Для списка действий есть `ToolbarItem::title_only()`: на кнопке всегда название, и ширина по нему; меняйте такой список через `host.set_toolbar(…)`, потому что `set_dropdown_state` этот признак снимает.
 
 ## Языки
 
