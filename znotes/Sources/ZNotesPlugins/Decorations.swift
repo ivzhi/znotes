@@ -28,6 +28,7 @@ extension PluginRuntime {
         let text = doc.pluginText
         var decorations: [Decoration] = []
         decorations.reserveCapacity(raw.count)
+        var known: [LentText: TableGrid.Missing] = [:]
         for d in raw {
             var decoration = Decoration(d)
             // Of a newer version of the ABI: nothing is known about its other fields.
@@ -35,7 +36,7 @@ extension PluginRuntime {
             guard Self.validRange(decoration.range, in: text) else { return ZnStatus(ZN_ERR_OUT_OF_RANGE) }
             if case .inside(let r) = decoration.reveal, !Self.validRange(r, in: text) { return ZnStatus(ZN_ERR_OUT_OF_RANGE) }
             if decoration.widgetKind == .table, decoration.kind == .widget {
-                guard let table = readTable(d.widget_data, in: decoration.range) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                guard let table = readTable(d.widget_data, in: decoration.range, known: &known) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
                 decoration.table = table
             }
             decorations.append(decoration)
@@ -48,8 +49,9 @@ extension PluginRuntime {
         return ZnStatus(ZN_OK)
     }
 
-    /// `widget_data` of a TABLE. nil: broken, or a cell is outside of the table or out of order.
-    private func readTable(_ data: UnsafeRawPointer?, in range: NSRange) -> TableGrid? {
+    /// `widget_data` of a TABLE. nil: broken, or a cell is outside of the table or out of order. `known`: the texts of missing
+    /// cells read in this call.
+    private func readTable(_ data: UnsafeRawPointer?, in range: NSRange, known: inout [LentText: TableGrid.Missing]) -> TableGrid? {
         guard let raw = readSized(data, minSize: Self.minTableSize, as: ZnTable.self) else { return nil }
         let minCell = MemoryLayout<ZnTableCell>.offset(of: \ZnTableCell.after)! + MemoryLayout<ZnStr>.size
         guard let aligns = readArray(raw.aligns, minElem: MemoryLayout<UInt32>.size, as: UInt32.self),
@@ -63,12 +65,22 @@ extension PluginRuntime {
         out.reserveCapacity(cells.count)
         for c in cells {
             guard let place = relative(c.place, inside: range),
-                  let text = relative(c.range, inside: NSRange(location: Int(c.place.start), length: Int(c.place.len))),
-                  let before = string(c.before), let after = string(c.after) else { return nil }
+                  let text = relative(c.range, inside: NSRange(location: Int(c.place.start), length: Int(c.place.len))) else { return nil }
             let isMissing = c.flags & UInt32(ZN_TABLE_CELL_MISSING) != 0
+            var missing: TableGrid.Missing?
+            if isMissing {
+                let lent = LentText(before: c.before.ptr, beforeLength: c.before.len, after: c.after.ptr, afterLength: c.after.len)
+                if let read = known[lent] {
+                    missing = read
+                } else {
+                    guard let before = string(c.before), let after = string(c.after) else { return nil }
+                    missing = .init(before: before, after: after)
+                    known[lent] = missing
+                }
+            }
             guard place.location >= last || isMissing else { return nil }
             last = max(last, NSMaxRange(place))
-            out.append(.init(place: place, range: text, missing: isMissing ? .init(before: before, after: after) : nil))
+            out.append(.init(place: place, range: text, missing: missing))
         }
         return TableGrid(alignments: aligns.map { TableGrid.Alignment(rawValue: $0) ?? .none }, cells: out)
     }
@@ -154,6 +166,11 @@ public extension Decoration {
     }
 }
 
+/// Where the texts of a missing cell are in the memory of the plugin. Cells that share them are read once in a call.
+private struct LentText: Hashable {
+    var before: UnsafePointer<CChar>?, beforeLength: Int, after: UnsafePointer<CChar>?, afterLength: Int
+}
+
 extension Decoration {
     init(_ d: ZnDecoration) {
         func range(_ r: ZnRange) -> NSRange { NSRange(location: Int(r.start), length: Int(r.len)) }
@@ -168,6 +185,7 @@ extension Decoration {
         bar = d.bar_token
         widgetKind = WidgetKind(rawValue: d.widget_kind)
         widgetFlags = d.widget_flags
+        isWide = d.flags & UInt32(ZN_DECO_WIDE) != 0
         widgetWidth = points(d.widget_width)
         widgetHeight = points(d.widget_height)
     }

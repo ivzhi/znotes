@@ -391,6 +391,11 @@
         },
         "text": ""
       },
+      "Characters per Line in Markdown": {
+        "ru": "Знаков в строке Markdown",
+        "en": "Characters per Line in Markdown",
+        "text": ""
+      },
       "Cheat Sheet": {
         "ru": "Шпаргалка",
         "en": "Cheat Sheet",
@@ -1113,6 +1118,18 @@
         "en": "In Selection",
         "text": ""
       },
+      "In characters": {
+        "ru": "В знаках",
+        "en": "In characters",
+        "note": "unit of the text width in Markdown",
+        "text": ""
+      },
+      "In percent of the window width": {
+        "ru": "В процентах от ширины окна",
+        "en": "In percent of the window width",
+        "note": "unit of the text width in Markdown",
+        "text": ""
+      },
       "In the range [x-y], x is greater than y.": {
         "ru": "В диапазоне [x-y] x больше y.",
         "en": "In the range [x-y], x is greater than y.",
@@ -1307,6 +1324,11 @@
       "Light theme": {
         "ru": "Светлая тема",
         "en": "Light theme",
+        "text": ""
+      },
+      "Limit Text Width in Markdown": {
+        "ru": "Ограничивать ширину текста в Markdown",
+        "en": "Limit Text Width in Markdown",
         "text": ""
       },
       "Line 1–{0}. A column may follow: 120:5": {
@@ -2533,6 +2555,16 @@
       "Test text": {
         "ru": "Тестовый текст",
         "en": "Test text",
+        "text": ""
+      },
+      "Text Width in Markdown": {
+        "ru": "Ширина текста в Markdown",
+        "en": "Text Width in Markdown",
+        "text": ""
+      },
+      "Text Width in Markdown, %": {
+        "ru": "Ширина текста в Markdown, %",
+        "en": "Text Width in Markdown, %",
         "text": ""
       },
       "Text changed. Result discarded.": {
@@ -4026,6 +4058,12 @@
         "en": "Align Column Right",
         "text": ""
       },
+      "Allow": {
+        "ru": "Разрешить",
+        "en": "Allow",
+        "note": "button: let the diagram read the files in the list",
+        "text": ""
+      },
       "Bold": {
         "ru": "Жирный",
         "en": "Bold",
@@ -4096,6 +4134,15 @@
         "ru": "Колонки (от 1 до 10)",
         "en": "Columns (1 to 10)",
         "note": "field: a number from 1 to 10",
+        "text": ""
+      },
+      "Could not load {}. To try again, refresh the preview.": {
+        "ru": "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.",
+        "en": "Could not load {}. To try again, refresh the preview.",
+        "note": "\"refresh the preview\" is a command; {} is an address",
+        "values": {
+          "{}": "address"
+        },
         "text": ""
       },
       "Customer": {
@@ -4325,6 +4372,24 @@
         "en": "Next Mode",
         "text": ""
       },
+      "No access to the file: {}": {
+        "ru": "Нет доступа к файлу: {}",
+        "en": "No access to the file: {}",
+        "note": "macOS does not let the app read the file; {} is its path",
+        "values": {
+          "{}": "path of the file"
+        },
+        "text": ""
+      },
+      "Not an ordinary file: {}": {
+        "ru": "Это не обычный файл: {}",
+        "en": "Not an ordinary file: {}",
+        "note": "a folder or a device instead of a file; {} is its path",
+        "values": {
+          "{}": "path of a folder or a device"
+        },
+        "text": ""
+      },
       "Not loaded: {}": {
         "ru": "Не загружено: {}",
         "en": "Not loaded: {}",
@@ -4466,6 +4531,11 @@
         "en": "Save Document",
         "text": ""
       },
+      "Save the file so that the diagram can include other files": {
+        "ru": "Сохраните файл, чтобы диаграмма могла подключать другие файлы",
+        "en": "Save the file so that the diagram can include other files",
+        "text": ""
+      },
       "Save the file to open links to other files": {
         "ru": "Сохраните файл, чтобы открывать ссылки на другие файлы",
         "en": "Save the file to open links to other files",
@@ -4591,6 +4661,15 @@
         "note": "field: the text of a link",
         "text": ""
       },
+      "The address is put together from an included file, so znotes does not load it: {}": {
+        "ru": "Адрес собран из подключённого файла, znotes его не загружает: {}",
+        "en": "The address is put together from an included file, so znotes does not load it: {}",
+        "note": "an address in a diagram was put together with the text of another file, so it is not safe to load it",
+        "values": {
+          "{}": "address"
+        },
+        "text": ""
+      },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
         "en": "The cursor is not on a link",
@@ -4599,6 +4678,36 @@
       "The diagram could not be drawn": {
         "ru": "Не удалось нарисовать диаграмму",
         "en": "The diagram could not be drawn",
+        "text": ""
+      },
+      "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": {
+        "ru": "В диаграмме есть файлы из интернета, поэтому файл с диска подключается, только если его путь написан в ней самой: {}",
+        "en": "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}",
+        "note": "a diagram has files from the internet, and a path of a file on the disk is not written in it but computed; {} is that path",
+        "values": {
+          "{}": "path of the file"
+        },
+        "text": ""
+      },
+      "The diagram includes files from outside the folder of the document:": {
+        "ru": "Диаграмма подключает файлы не из папки документа:",
+        "en": "The diagram includes files from outside the folder of the document:",
+        "note": "before a list of files that a diagram includes; under it is the button \"Allow\"",
+        "text": ""
+      },
+      "The diagram includes files from the internet:": {
+        "ru": "Диаграмма подключает файлы из интернета:",
+        "en": "The diagram includes files from the internet:",
+        "note": "before a list of addresses that a diagram includes; under it is the button \"Load\"",
+        "text": ""
+      },
+      "The diagram includes more than 100 files or 10 MB. The first one too many: {}": {
+        "ru": "Диаграмма подключает больше 100 файлов или 10 МБ. Лишний файл: {}",
+        "en": "The diagram includes more than 100 files or 10 MB. The first one too many: {}",
+        "note": "{} is the first file that is too much",
+        "values": {
+          "{}": "path or address of the file"
+        },
         "text": ""
       },
       "The diagram is too large": {
@@ -4620,6 +4729,23 @@
       "The document is not saved yet": {
         "ru": "Документ ещё не сохранён",
         "en": "The document is not saved yet",
+        "text": ""
+      },
+      "The file includes itself: {}": {
+        "ru": "Файл подключает сам себя: {}",
+        "en": "The file includes itself: {}",
+        "note": "a file that includes itself, directly or through other files",
+        "values": {
+          "{}": "path or address of the file"
+        },
+        "text": ""
+      },
+      "The file is larger than 1 MB: {}": {
+        "ru": "Файл больше 1 МБ: {}",
+        "en": "The file is larger than 1 MB: {}",
+        "values": {
+          "{}": "path or address of the file"
+        },
         "text": ""
       },
       "The last correct version of the diagram is shown": {
@@ -4732,6 +4858,14 @@
         "ru": "да",
         "en": "yes",
         "note": "in an example of a diagram: an answer to “In stock?”",
+        "text": ""
+      },
+      "znotes loads only https addresses with the name of a server: {}": {
+        "ru": "znotes загружает только адреса https с именем сервера: {}",
+        "en": "znotes loads only https addresses with the name of a server: {}",
+        "values": {
+          "{}": "address"
+        },
         "text": ""
       },
       "{}: Activity": {

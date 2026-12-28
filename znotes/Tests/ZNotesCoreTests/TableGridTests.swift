@@ -108,6 +108,17 @@ final class TableGridTests: XCTestCase {
         XCTAssertNil(type("", "| a | b | c |\n|-|-|-|\n| 1 |¦", columns: 3, cell: 5))
     }
 
+    func testTextsOfAMissingCell() {
+        let empty = [0, 1, 2, 999].map { String(repeating: "  |", count: $0) + " " }
+        for before in empty + empty.map { " |" + $0 } + ["", " ", "  |", " | ", "ё", "  ", "ё  | ", "|  |  | ", "  |\t"] {
+            for after in ["", " |", "ё"] {
+                let missing = TableGrid.Missing(before: before, after: after)
+                XCTAssertEqual(missing.before, before)
+                XCTAssertEqual(missing.after, after)
+            }
+        }
+    }
+
     // 61, 62: what a row needs to stay one.
     func testBarsAtTheEdges() {
         let rest = "\n-|-\n1 | 2"

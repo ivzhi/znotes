@@ -27,6 +27,8 @@ pub struct Decoration {
     /// The source is shown while the cursor is in this range, its ends included. `None`: in the line of the decoration.
     /// Only for what replaces the source: `Hide` and `Widget`.
     pub reveal: Option<Range16>,
+    /// A block that is not in a list or a quote: it may be wider than the column of text.
+    pub wide: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,7 +243,15 @@ impl<'a> Page<'a> {
     fn add(&mut self, r: Bytes, what: What, reveal: Option<Bytes>) {
         if !r.is_empty() {
             let reveal = reveal.map(|r| self.map.index.range16(r));
-            self.out.push(Decoration { range: self.map.index.range16(r), what, reveal });
+            self.out.push(Decoration { range: self.map.index.range16(r), what, reveal, wide: false });
+        }
+    }
+
+    /// The same for a whole block of the document.
+    fn add_block(&mut self, r: Bytes, what: What, node: &'a AstNode<'a>) {
+        self.add(r, what, None);
+        if let Some(last) = self.out.last_mut() {
+            last.wide = is_outer(node);
         }
     }
 
@@ -352,7 +362,7 @@ impl<'a> Page<'a> {
                     }
                 }
                 NodeValue::Heading(h) => self.heading(r, h),
-                NodeValue::CodeBlock(c) => self.code_block(r, c),
+                NodeValue::CodeBlock(c) => self.code_block(r, c, node),
                 NodeValue::ThematicBreak(_) => {
                     let r = self.trim(r);
                     self.add(r, What::Widget(Widget::Rule), None);
@@ -389,7 +399,7 @@ impl<'a> Page<'a> {
         let table = Table::new(self.text, &self.map, node)?;
         let (range, escapes) = (table.range(), table.escapes());
         let what = What::Widget(Widget::Table(Arc::new(grid(table))));
-        self.out.push(Decoration { range, what, reveal: None });
+        self.out.push(Decoration { range, what, reveal: None, wide: is_outer(node) });
         Some(escapes)
     }
 
@@ -403,7 +413,7 @@ impl<'a> Page<'a> {
         for e in escapes {
             let next = hidden.partition_point(|h| h.end() <= e.start);
             if hidden.get(next).is_none_or(|h| h.start >= e.end()) {
-                self.out.push(Decoration { range: e, what: What::Hide, reveal: None });
+                self.out.push(Decoration { range: e, what: What::Hide, reveal: None, wide: false });
             }
         }
     }
@@ -432,7 +442,7 @@ impl<'a> Page<'a> {
         }
     }
 
-    fn code_block(&mut self, r: Bytes, c: &NodeCodeBlock) {
+    fn code_block(&mut self, r: Bytes, c: &NodeCodeBlock, node: &'a AstNode<'a>) {
         let (first, last) = (self.line_at(r.start), self.line_at(r.end));
         if c.fenced {
             let end = self.content(last);
@@ -446,7 +456,7 @@ impl<'a> Page<'a> {
             self.add(start, What::Hide, Some(whole.clone()));
             self.add(end, What::Hide, Some(whole));
         }
-        self.add(r.clone(), What::Block(Block::Code), None);
+        self.add_block(r.clone(), What::Block(Block::Code), node);
         self.style(r, Style::Mono);
     }
 
@@ -516,15 +526,23 @@ impl<'a> Page<'a> {
     fn image(&mut self, r: Bytes, l: &NodeLink, node: &'a AstNode<'a>) {
         let line = self.line_at(r.start);
         let alone = !self.lines[line].item && self.content(line) == r;
-        if !alone || !node.parent().is_some_and(|p| matches!(p.data.borrow().value, NodeValue::Paragraph)) {
+        let Some(paragraph) = node.parent().filter(|p| matches!(p.data.borrow().value, NodeValue::Paragraph)) else {
+            return;
+        };
+        if !alone {
             return;
         }
         let end = node.last_child().map_or(r.start + 2, |c| self.map.bytes(c.data.borrow().sourcepos).end);
         if self.bracketed("![", &r, end, l).is_some() {
             let image = Widget::Image { url: l.url.clone(), title: l.title.clone(), alt: node.collect_text() };
-            self.add(r, What::Widget(image), None);
+            self.add_block(r, What::Widget(image), paragraph);
         }
     }
+}
+
+/// A block of the document itself, not of a list or a quote.
+fn is_outer<'a>(node: &'a AstNode<'a>) -> bool {
+    node.parent().is_some_and(|p| matches!(p.data.borrow().value, NodeValue::Document))
 }
 
 /// There is nothing in a link but spaces and line breaks.
@@ -847,7 +865,7 @@ mod tests {
         );
         let text = "😀\n\n| а | б |\n|:--|--:|\n| 1 |\n\nв";
         let all = decorations(text);
-        let [Decoration { range, what: What::Widget(Widget::Table(t)), reveal: None }] = &all[..] else {
+        let [Decoration { range, what: What::Widget(Widget::Table(t)), reveal: None, wide: true }] = &all[..] else {
             panic!("{all:?}")
         };
         assert_eq!(units(text, *range), "| а | б |\n|:--|--:|\n| 1 |");
@@ -855,10 +873,44 @@ mod tests {
         let cells: Vec<_> = t.cells.iter().map(|c| (units(text, c.place), units(text, c.range))).collect();
         let want = [(" а ", "а"), (" б ", "б"), (" 1 ", "1"), ("", "")];
         assert_eq!(cells, want.map(|(a, b)| (a.to_string(), b.to_string())));
-        assert_eq!(t.cells[3].missing, Some([" ".to_string(), " |".to_string()]));
+        assert_eq!(t.cells[3].missing, Some([" ".into(), " |".into()]));
         // znotes shows nothing in place of such lines.
         let long = |n: usize| decorations(&format!("|{}|\n|-|", "a".repeat(n - 2))).len();
         assert_eq!((long(10_000), long(10_001)), (1, 0));
+    }
+
+    /// Short rows of wide tables, many in a document.
+    #[test]
+    fn missing_cells_share_their_text() {
+        let table = format!("{}\n{}\na\n\n", "a|".repeat(1000), "-|".repeat(1000));
+        let all = decorations(&table.repeat(72));
+        let tables = all.iter().filter_map(|d| match &d.what {
+            What::Widget(Widget::Table(t)) => Some(t),
+            _ => None,
+        });
+        let missing: Vec<_> = tables.flat_map(|t| &t.cells).filter_map(|c| c.missing.as_ref()).collect();
+        assert_eq!(missing.len(), 72 * 999);
+        assert!(missing.iter().all(|m| m.iter().all(|t| matches!(t, std::borrow::Cow::Borrowed(_)))));
+    }
+
+    /// Only blocks of the document itself: the others keep the indent of the list or the quote.
+    #[test]
+    fn wide_blocks() {
+        let blocks = "```\na\n```\n\n|a|\n|-|\n\n![a](b)\n\n    code\n";
+        let wide = |text: &str| {
+            let blocks = decorations(text).into_iter();
+            let blocks = blocks.filter(|d| matches!(d.what, What::Block(Block::Code) | What::Widget(_)));
+            blocks.map(|d| d.wide).collect::<Vec<_>>()
+        };
+        assert_eq!(wide(blocks), [true; 4]);
+        assert_eq!(wide(&format!("text\n\n{}", blocks.replace('\n', "\r\n"))), [true; 4]);
+        let inside =
+            |first: &str, mark: &str| format!("{first}{}", blocks.trim_end().replace('\n', &format!("\n{mark}")));
+        for text in [inside("> ", "> "), inside("- ", "  ")] {
+            let all = wide(&text);
+            assert!(all.len() >= 3 && all.iter().all(|w| !w), "{text:?}: {all:?}");
+        }
+        assert!(decorations("# a **b** `c`\n\n> d\n\n- [ ] e\n\n---").iter().all(|d| !d.wide));
     }
 
     /// A block inside a block, with Cyrillic and emoji before every mark.

@@ -100,6 +100,12 @@ final class EditorDecorations {
         matchRange = nil
         if let old = chosen { chosen?.caret = NSRange(location: old.caret, length: 0).shifted(byEdit: edited, changeInLength: delta).location }
         staleCells = staleCells.map { $0.shifted(byEdit: edited, changeInLength: delta) }
+        farOutdated = farOutdated.map { $0.shifted(byEdit: edited, changeInLength: delta) }
+        for i in blocks.indices {
+            let old = blocks[i].range
+            blocks[i].range = old.shifted(byEdit: edited, changeInLength: delta)
+            if blocks[i].range.touches(edited) { blocks[i].wanted = nil }
+        }
         if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing { historyEdit = edited }
         // TextKit asks for the edited paragraph again anyway.
         let gone = store.edit(edits ?? [.init(NSRange(location: edited.location, length: edited.length - delta), length: edited.length)],
@@ -180,7 +186,7 @@ final class EditorDecorations {
 
     /// Brings the screen up to date. During an edit TextKit must not hear of another one, so it waits until the edit is over.
     func flush() {
-        guard selectionIsNew && holds == 0 || !outdated.isEmpty || tablesAreStale else { return }
+        guard selectionIsNew && holds == 0 || !outdated.isEmpty || tablesAreStale || blocksAreStale else { return }
         guard let storage = textView.textStorage, storage.editedMask.isEmpty, !textView.isLayingOut else {
             guard !flushScheduled else { return }
             flushScheduled = true
@@ -199,6 +205,7 @@ final class EditorDecorations {
             tablesAreStale = tablesAreStale || store.hasTables || cell != nil
         }
         if holds == 0, tablesAreStale { updateTables() }
+        if blocksAreStale { measureBlocks() }
         guard !outdated.isEmpty else { return }
         let changed = Self.joined(outdated, length: lines.length)
         outdated = []
@@ -236,7 +243,8 @@ final class EditorDecorations {
     /// The row that has to stay where it is on the screen when the heights above it change: that of the caret, or the first
     /// one when the caret is not on the screen. nil: nothing above it changes.
     private func anchor(ifChangedFrom start: Int) -> (offset: Int, y: CGFloat)? {
-        guard textView.window != nil else { return nil }
+        // While the width changes, the editor keeps the row at the top itself.
+        guard textView.window != nil, textView.topToPutBack == nil else { return nil }
         let visible = textView.visibleRect, rows = textView.rows(in: visible)
         guard let top = rows.first else { return nil }
         // The cell grows below the caret, or together with it: the top of the grid is what stays.
@@ -253,7 +261,13 @@ final class EditorDecorations {
         let rows = textView.drawnRows
         guard rows.contains(where: { $0.look != nil }) else { return }
         let origin = textView.textContainerOrigin.x, padding = textView.textContainer?.lineFragmentPadding ?? 0
-        let right = textView.bounds.maxX - origin
+        let column = textView.column
+        /// Edges of the text, and how far the backgrounds go beyond them.
+        func edges(_ wide: TextColumn.Wide?) -> (left: CGFloat, right: CGFloat, around: CGFloat) {
+            guard let column else { return (origin + padding, textView.bounds.maxX - origin - padding, padding) }
+            let left = column.x + (wide?.shift ?? 0)
+            return (left, left + (wide?.width ?? column.width), min(5, column.margin))
+        }
         func fill(_ rect: NSRect, _ token: UInt32) {
             guard let color = Theme.color(token: token), rect.intersects(dirty) else { return }
             color.setFill()
@@ -264,20 +278,128 @@ final class EditorDecorations {
             var i = rows.startIndex
             while i < rows.endIndex {
                 guard let blocks = rows[i].look?.blocks, level < blocks.count else { i += 1; continue }
-                let block = blocks[level], first = i
-                while i < rows.endIndex, let other = rows[i].look?.blocks, level < other.count, other[level] == block { i += 1 }
+                let block = blocks[level], first = i, wide = rows[i].look?.wide
+                while i < rows.endIndex, let look = rows[i].look, level < look.blocks.count, look.blocks[level] == block, look.wide == wide { i += 1 }
                 let y = rows[first].minY.rounded(), height = rows[i - 1].maxY.rounded() - y
-                fill(NSRect(x: origin + block.x, y: y, width: right - origin - block.x, height: height), block.background)
-                fill(NSRect(x: origin + padding + block.x, y: y, width: ParagraphLook.barWidth, height: height), block.bar)
+                let (left, right, around) = edges(wide)
+                fill(NSRect(x: left - around + block.x, y: y, width: right - left + 2 * around - block.x, height: height), block.background)
+                fill(NSRect(x: left + block.x, y: y, width: ParagraphLook.barWidth, height: height), block.bar)
             }
         }
         for row in rows {
             guard let look = row.look else { continue }
             for w in look.widgets where w.kind == .rule && NSLocationInRange(row.paragraph.location + w.at, row.range) {
-                let x = origin + padding + look.indent
+                let (left, right, _) = edges(look.wide), x = left + look.indent
                 NSColor.separatorColor.setFill()
-                NSRect(x: x, y: (row.minY + row.height / 2).rounded(), width: right - padding - x, height: 1).fill(using: .sourceOver)
+                NSRect(x: x, y: (row.minY + row.height / 2).rounded(), width: right - x, height: 1).fill(using: .sourceOver)
             }
+        }
+    }
+
+    // MARK: Width
+
+    /// Wide blocks of text (`Decoration.isWide`) TextKit has asked for, with the width of their longest lines.
+    private struct Block {
+        var range: NSRange
+        /// nil: the text has changed.
+        var wanted: CGFloat?
+        /// What its paragraphs were laid out with.
+        var shown: CGFloat
+    }
+    private var blocks: [Block] = []
+    private var measure: (font: NSFont, lines: LineMeasure)?
+    private var blocksAreStale: Bool { blocks.contains { $0.wanted == nil } }
+
+    /// The width the longest line of the block needs, in steps: a letter typed there does not move the block.
+    func width(ofBlock range: NSRange) -> CGFloat {
+        if let known = blocks.first(where: { $0.range == range })?.wanted { return known }
+        let new = measured(range)
+        let old = blocks.filter { NSIntersectionRange($0.range, range).length > 0 }
+        blocks.removeAll { NSIntersectionRange($0.range, range).length > 0 }
+        blocks.append(Block(range: range, wanted: new, shown: new))
+        // The rest of its lines have the old width.
+        if old.contains(where: { $0.shown != new }) { redrawLater(range) }
+        return new
+    }
+
+    private func measured(_ range: NSRange) -> CGFloat {
+        let styles = store.decorations(in: NSRange(location: range.location, length: 1)).map(\.decoration).filter { $0.kind == .style }
+        let text = textView.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
+        let scale = styles.reduce(1) { $0 * ($1.fontScale > 0 ? CGFloat($1.fontScale) : 1) }
+        let base = styles.contains { $0.styles.contains(.mono) } ? editor?.styler.mono ?? text : text
+        let font = scale == 1 ? base : NSFont(descriptor: base.fontDescriptor, size: text.pointSize * scale) ?? base
+        if measure?.font != font { measure = (font, LineMeasure(font: font, tab: textView.defaultParagraphStyle?.defaultTabInterval ?? 0)) }
+        let widest = measure?.lines.widest(in: textView.text, NSIntersectionRange(range, NSRange(location: 0, length: textView.text.length)), enough: TextColumn.widest) ?? 0
+        return min(TextColumn.widest, ceil((widest + 1 + (editor?.lineBreakLabelWidth ?? 0)) / 64) * 64)
+    }
+
+    /// Blocks with a changed text.
+    private func measureBlocks() {
+        for i in blocks.indices.reversed() where blocks[i].wanted == nil {
+            let known = blocks[i].range
+            guard let d = store.decorations(in: known).first(where: { $0.decoration.kind == .block && $0.decoration.isWide })?.decoration else { blocks.remove(at: i); continue }
+            let new = measured(d.range)
+            if new != blocks[i].shown { outdated.append(d.range) }
+            blocks[i] = Block(range: d.range, wanted: new, shown: new)
+        }
+    }
+
+    private func redrawLater(_ range: NSRange) {
+        outdated.append(range)
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.flushScheduled = false
+            self?.flush()
+        }
+    }
+
+    /// Blocks far from the screen that got another place.
+    private var farOutdated: [NSRange] = []
+    private var farIsScheduled = false
+
+    /// There is more or less room for the blocks, and TextKit does not lay them out anew by itself: their place is a part of
+    /// their paragraphs, and without wrapping the container always has the same width. `old`: the column before.
+    /// Only those that change are laid out: at once near the screen, the others after the last of the changes.
+    func roomChanged(from old: TextColumn?) {
+        guard !store.isEmpty else { return }
+        let column = textView.column, whole = NSRange(location: 0, length: lines.length)
+        var changed: [NSRange] = []
+        for p in store.decorations(in: whole) {
+            let d = p.decoration
+            guard d.kind == .widget && (d.isTable || d.widgetKind == .custom) || d.kind == .block && d.isWide, !p.isRevealed else { continue }
+            if let column, let old {
+                // What is in the column is laid out anew together with its text.
+                guard d.isWide else { continue }
+                let wanted: CGFloat
+                if d.kind == .block {
+                    // The others have never been laid out.
+                    guard let known = blocks.first(where: { $0.range == d.range })?.wanted else { continue }
+                    wanted = known
+                } else if d.isTable {
+                    guard let grid = grids[DecorationStore.WidgetID(layer: p.layer, id: d.id)] else { continue }
+                    let before = grid.currentSize
+                    if grid.size(in: column.room) != before { changed.append(d.range); continue }
+                    wanted = before.width
+                } else { wanted = CGFloat(d.widgetWidth) }
+                guard old.place(ofBlock: wanted) != column.place(ofBlock: wanted) else { continue }
+            }
+            changed.append(d.range)
+        }
+        guard !changed.isEmpty else { return }
+        let near = textView.drawnRows.first.map { first in
+            NSUnionRange(first.paragraph, textView.drawnRows.last?.paragraph ?? first.paragraph)
+        } ?? NSRange(location: 0, length: 0)
+        farOutdated += changed.filter { !$0.touches(near) }
+        redraw(changed.filter { $0.touches(near) })
+        guard !farOutdated.isEmpty, !farIsScheduled else { return }
+        farIsScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self else { return }
+            self.farIsScheduled = false
+            let far = self.farOutdated
+            self.farOutdated = []
+            self.redraw(far)
         }
     }
 
@@ -470,6 +592,8 @@ final class EditorDecorations {
     /// The font, the colors or the tab width are others.
     func stylesChanged() {
         style = nil
+        blocks = []
+        measure = nil
         guard !grids.isEmpty else { return }
         stylesAreStale = true
         tablesAreStale = true

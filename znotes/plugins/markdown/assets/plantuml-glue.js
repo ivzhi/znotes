@@ -161,26 +161,71 @@
   }
   /** An address for one file of the copy in another. Nobody has it. */
   const INSIDE = 'https://c4.znotes.invalid/';
+
+  /** For one drawing: texts of files, by numbers from 1, and `<number>\n<path>` → number. Zero is the text itself. */
+  let files = [], links = new Map();
+  /** What it has come to: which files include a file. */
+  let parents = new Map();
+  /** What is not given, or includes itself: the answer, whatever the engine says. */
+  let refused = null;
+  /** Instead of all that: paths, when every file is empty. */
+  let collected = null;
+
+  /** Is the file one that includes `from`, or `from` itself? */
+  function above(file, from, seen = new Set()) {
+    if (file === from) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return [...parents.get(from) ?? []].some((p) => above(file, p, seen));
+  }
+  function include(from, path) {
+    if (collected) { collected.add(path); return ''; }
+    const to = links.get(`${from}\n${path}`);
+    if (!to) { refused ??= ['ASKED', 0, path, from]; return null; }
+    if (above(to, from)) { refused ??= ['CIRCLE', 0, '', to]; return null; }
+    parents.set(to, (parents.get(to) ?? new Set()).add(from));
+    return files[to - 1];
+  }
+
   g.PLANTUML_FILE_LOADER = (path, from, ok, err) => {
     const name = path.startsWith(INSIDE) ? path.slice(INSIDE.length, -'.puml'.length) : atHome(path);
     const text = name && c4(name);
     // One includes another by its name in the library, and `!define C4 https://…` would change that name.
     if (text) { usedC4 = true; ok(path, text.replace(/^(\s*!include\w*\s+)<C4\/(\w+)>/gm, (_, start, name) => `${start}${INSIDE}${name.toLowerCase()}.puml`)); return; }
-    err('it is not in znotes');
+    from = Number(from) || 0;
+    const its = include(from, path);
+    if (its === null) err('it is not given'); else ok(String(links.get(`${from}\n${path}`) ?? 0), its);
   };
   const TABLES = { 'themes.js': 'themes', 'emoji.js': 'emoji', 'openiconic.js': 'openiconic' };
   g.PLANTUML_STDLIB_LOADER = (name, ok, err) => {
     if (Object.hasOwn(TABLES, name)) load(TABLES[name]);
-    else if (name === 'c4.min.js') {
-      c4('c4');
-      const files = Object.fromEntries([...copy].flatMap(([file, text]) => {
-        const lines = text.split(/\r?\n/);
-        return [[file, lines], [`${file}.puml`, lines]]; // PlantUML for computers takes both names
-      }));
-      g.PLANTUML_STDLIB = { get c4() { usedC4 = true; return files; } };
-    } else { err('it is not in znotes'); return; }
     ok();
   };
+  /** `library[name]`, whatever the name is. The engine looks for names in small letters. */
+  const table = (get) => new Proxy({}, { has: (_, name) => typeof name === 'string', get: (_, name) => (typeof name === 'string' ? get(name) : undefined) });
+  /** Files of a library as lines. PlantUML for computers takes names with `.puml` and without. */
+  g.PLANTUML_STDLIB = table((library) => table((name) => {
+    const file = name.toLowerCase().replace(/\.puml$/, '');
+    const text = library === 'c4' ? c4(file) : include(0, `<${library}/${file}>`);
+    if (library === 'c4') usedC4 ||= text !== undefined;
+    return text === undefined || text === null ? undefined : library === 'c4' ? linesOf(text) : inside(text);
+  }));
+  /** The engine may ask for the same file line by line. */
+  let split = new Map();
+  function linesOf(text) {
+    if (!split.has(text)) split.set(text, text.split(/\r\n|\r|\n/));
+    return split.get(text);
+  }
+  /** Lines of a file between `@startuml` and `@enduml`: the engine takes these signs away itself only in other files. */
+  let unwrapped = new Map();
+  function inside(text) {
+    if (!unwrapped.has(text)) {
+      const lines = linesOf(text), start = lines.findIndex((l) => START.test(l));
+      const end = lines.findIndex((l, i) => i > start && END.test(l));
+      unwrapped.set(text, start < 0 ? lines : lines.slice(start + 1, end < 0 ? undefined : end));
+    }
+    return unwrapped.get(text);
+  }
   // ---- What the engine is given and what it gives ----------------------------------------------------------------
 
   const START = /^\s*[@\\]start([a-z]+)/i, END = /^\s*[@\\]end[a-z]+/i;
@@ -296,9 +341,11 @@
   function draw(text, dark) {
     const { lines, total, word } = first(text);
     const its = lines.join('\n');
-    const own = COLORS.some((c) => c.test(its));
+    const whole = [its, ...files].join('\n');
+    const own = COLORS.some((c) => c.test(whole));
     const render = (own) => {
       usedC4 = false;
+      parents = new Map();
       timers = [];
       renderToString(lines, (svg) => {
         const root = last;
@@ -310,7 +357,7 @@
         if (!own) { withoutBackground(root); svg = new Serializer().serializeToString(root); }
         const title = [...all(root)].find((n) => n.getAttribute('class') === 'title');
         const words = title ? [...all(title)].filter((n) => n.tagName === 'text').map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '';
-        answer = ['drawn', root.getAttribute('width'), root.getAttribute('height'), backing, total, kind(word, its, root), words, svg];
+        answer = ['drawn', root.getAttribute('width'), root.getAttribute('height'), backing, total, kind(word, whole, root), words, svg];
       }, (message) => { answer = ['failed', ...refusal(String(message))]; }, { dark: dark && !own, maxSvgSize: MOST });
     };
     render(own);
@@ -319,7 +366,12 @@
   const MOST = 100_000;
 
   return {
+    /** Before `draw`: a file that the text includes, and where it is named. */
+    give(text) { files.push(text); },
+    link(from, path, to) { links.set(`${from}\n${path.startsWith('<') ? path.toLowerCase().replace(/\.puml>$/, '>') : path}`, to); },
     draw(text, dark) { answer = null; draw(text, dark); },
+    /** What the text includes, if every file is empty. */
+    collect(text) { answer = null; collected = new Set(); draw(text, false); },
     /** Does the next part of the work. Zero: there is none. */
     step() {
       // A minute and more is how long the engine waits for what does not come.
@@ -328,6 +380,13 @@
       timers.splice(next, 1)[0][1]();
       return 1;
     },
-    take: () => answer?.map(String) ?? [],
+    take() {
+      const out = collected ? [...collected] : refused ? ['failed', ...refused] : answer ?? [];
+      files = [];
+      links = new Map();
+      split = new Map();
+      refused = collected = null;
+      return out.map(String);
+    },
   };
 })

@@ -290,11 +290,107 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
                     eval("document.querySelectorAll('.diagram script, .diagram a, .diagram svg').length", "elements")])
         XCTAssertEqual(server.stop(), 0, "\(server.paths)")
         let bad = try value("bad")
-        for address in ["\(web)/a.puml", "\(web)/b.puml", "\(web)/c.puml", "\(web)/d.puml", "\(web)/themes", "../../secret.txt", "https://raw.githubusercontent.com.evil.example/"] {
-            XCTAssertTrue(bad.contains("Не загружено: \(address)"), "\(address): \(bad)")
+        for address in ["\(web)/a.puml", "\(web)/b.puml", "\(web)/c.puml", "\(web)/d.puml", "\(web)/themes/puml-theme-x.puml"] {
+            XCTAssertTrue(bad.contains("znotes загружает только адреса https с именем сервера: \(address)"), "\(address): \(bad)")
         }
+        XCTAssertTrue(bad.contains("Файл не найден: ../../secret.txt"), bad)
+        XCTAssertTrue(bad.contains("Диаграмма подключает файлы из интернета:") && bad.contains("https://raw.githubusercontent.com.evil.example/"), bad)
         XCTAssertEqual(try value("count"), "[\(missing.count + drawn.count),0]", "a diagram is a block of code, not an element of the author")
         XCTAssertEqual(try value("elements"), "0")
+    }
+
+    /// Text of the page with everything that waits for the user, and the names on its buttons.
+    private let asked = "[...document.querySelectorAll('.diagram .bad')].map(d => [...d.querySelectorAll('code')].map(c => c.innerText).join(' ') + ' | ' + [...d.querySelectorAll('button')].map(b => b.innerText + (b.disabled ? ' off' : '')).join(' ')).join('; ')"
+    private func press(_ n: Int, _ name: String) -> [String: Any] { eval("(document.querySelectorAll('.diagram button')[\(n)].click(), 1)", name) }
+    private func web(_ address: String, _ kind: String, _ text: String = "") -> [String: Any] { command("test-web", "\(address)\n\(kind)\n\(text)") }
+    private func requests(_ name: String) throws -> [String] { try XCTUnwrap(json(name + ".md")["requests"] as? [String]) }
+
+    // AC-D7, FR-D23, FR-D25: files of the folder at once, others after a question that is about this file and this tab.
+    func testFilesThatADiagramIncludes() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc/sub"), withIntermediateDirectories: true)
+        let outside = try file("out\u{202e}side.puml", "class Outside")
+        _ = try file("doc/a.puml", "!include sub/b.puml\nclass Near")
+        _ = try file("doc/sub/b.puml", "class Deep")
+        try FileManager.default.createSymbolicLink(atPath: path("doc/link.puml"), withDestinationPath: outside.path)
+        let text = block("!include a.puml", "plantuml") + "\n" + block("!include link.puml", "plantuml") + "\n" + block("!include none.puml", "plantuml")
+        let url = try file("doc/a.md", text), other = try file("doc/b.md", block("!include ../out\u{202e}side.puml", "plantuml"))
+        try launch([open(url), command("mode-split"), until(shown, #"["image","source+error","source+error"]"#, timeout: 40),
+                    eval(asked, "asked"), eval(words, "words"), press(0, "x"),
+                    until(shown, #"["image","image","source+error"]"#),
+                    // Another file in its place: the permission is not for that one.
+                    ["op": "write-file", "path": path("new.puml"), "text": "class New"], ["op": "delete-file", "path": path("doc/link.puml")],
+                    ["op": "write-file", "path": path("doc/none.puml"), "text": "class Found"], command("refresh"),
+                    until(shown, #"["image","image+error","image"]"#), eval(words, "gone"),
+                    // Another tab has to be asked.
+                    open(other), command("mode-split"), until(shown, #"["source+error"]"#), eval(asked, "other"),
+                    open(url), until(shown, #"["image","image+error","image"]"#), ["op": "save"], pause(300)])
+        let real = root.resolvingSymlinksInPath().path
+        XCTAssertEqual(try value("asked").replacingOccurrences(of: "/private", with: ""),
+                       "\"\(real)/out\\\\u{202e}side.puml | Разрешить;  | \"".replacingOccurrences(of: "/private", with: ""))
+        XCTAssertTrue(try value("words").contains("Файл не найден: none.puml"))
+        XCTAssertTrue(try value("gone").contains("Файл не найден: link.puml"))
+        XCTAssertTrue(try value("other").contains("Разрешить"))
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
+    // FR-D23: without a file there is no folder, and "Save As" gives one.
+    func testIncludesInAnUnsavedTab() throws {
+        _ = try file("a.puml", "class A")
+        try launch([["op": "new"], ["op": "attachPlugin", "name": id], ["op": "type", "text": block("!include a.puml", "plantuml")], command("mode-split"),
+                    until(shown, #"["source+error"]"#, timeout: 40), eval(words, "unsaved"),
+                    ["op": "save-as", "path": path("a.md")], until(shown, #"["image"]"#)])
+        XCTAssertTrue(try value("unsaved").contains("Сохраните файл, чтобы диаграмма могла подключать другие файлы"))
+    }
+
+    // AC-D8, AC-D11, FR-D24: nothing is asked for before "Load"; what comes may name more, and that is a new question.
+    func testAddressesThatADiagramIncludes() throws {
+        _ = try file("key.puml", "!$key = \"secret\"")
+        let home = "https://example.com/x"
+        let text = [
+            block("!include \(home)/a.puml?raw=true\nclass Own", "plantuml"),
+            block("!include key.puml\n!include \(home)/$key", "plantuml"),
+            block("!include \(home)/broken.puml", "plantuml"),
+        ].joined(separator: "\n") + "\n![x](\(home)/image.png)\n"
+        try launch([open(try file("a.md", text)), web("\(home)/a.puml?raw=true", "text", "!include b.puml\nclass First"),
+                    web("\(home)/b.puml", "moved", "https://example.org/b.puml"), web("https://example.org/b.puml", "text", "class Second"),
+                    command("mode-split"), until(shown, #"["source+error","source+error","source+error"]"#, timeout: 40),
+                    eval(asked, "first"), eval(words, "words"), pause(500), md("before"),
+                    press(0, "x"), until(asked, "\(home)/b.puml | Загрузить"), md("one"),
+                    press(0, "x"), until(asked, "https://example.org/b.puml | Загрузить"), md("two"),
+                    press(0, "x"), until(shown, #"["image","source+error","source+error"]"#), md("three"),
+                    // It is not there: the user may ask once more.
+                    press(0, "x"), until(words, "Не удалось загрузить \(home)/broken.puml"),
+                    web("\(home)/broken.puml", "text", "class Mended"), command("refresh"), until(asked, "\(home)/broken.puml | Загрузить"),
+                    press(0, "x"), until(shown, #"["image","source+error","image"]"#), md("last"),
+                    eval("document.querySelectorAll('.pic button').length", "images")])
+        XCTAssertEqual(try value("first"), "\"\(home)/a.puml?raw=true | Загрузить;  | ; \(home)/broken.puml | Загрузить\"")
+        XCTAssertTrue(try value("words").contains("Адрес собран из подключённого файла, znotes его не загружает: \(home)/secret"))
+        let all = ["\(home)/a.puml?raw=true", "\(home)/b.puml", "https://example.org/b.puml", "\(home)/broken.puml", "\(home)/broken.puml"]
+        XCTAssertEqual(try requests("before"), [])
+        XCTAssertEqual(try requests("one"), Array(all.prefix(1)))
+        XCTAssertEqual(try requests("two"), Array(all.prefix(2)))
+        XCTAssertEqual(try requests("three"), Array(all.prefix(3)))
+        XCTAssertEqual(try requests("last"), all, "each once")
+        XCTAssertEqual(try value("images"), "1", "images are another permission")
+    }
+
+    // FR-D24: the permission for images opens nothing else, and another tab or the same one opened again has to ask.
+    func testPermissionsAreApart() throws {
+        let server = try CountingServer(answer: try png("", 4, 4))
+        let address = "https://example.com/a.puml"
+        let text = "![x](http://127.0.0.1:\(server.port)/a.png)\n\n" + block("!include \(address)", "plantuml")
+        let a = try file("a.md", text), b = try file("b.md", text)
+        try launch([open(a), web(address, "text", "class A"), command("mode-split"), until(asked, "\(address) | Загрузить", timeout: 40),
+                    command("load-images"), until("document.querySelector('.pic img') !== null", "true"),
+                    until(asked, "\(address) | Загрузить"), md("images"),
+                    press(0, "x"), until(shown, #"["image"]"#),
+                    open(b), command("mode-split"), until(asked, "\(address) | Загрузить"), md("other"),
+                    open(a), until(shown, #"["image"]"#), ["op": "action", "name": "closeTab:"],
+                    open(a), command("mode-split"), until(asked, "\(address) | Загрузить"), md("again")])
+        _ = server.stop()
+        XCTAssertEqual(try requests("images"), [])
+        XCTAssertEqual(try requests("other"), [address])
+        XCTAssertEqual(try requests("again"), [address])
     }
 
     // AC-D12, FR-D18: themes of the author on a sheet, light or dark as the theme is.
@@ -346,7 +442,7 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         for (name, script, want) in [
             ("ends", "exit 1", "не дала верного ответа"),
             ("noise", "head -c 1 >/dev/null; printf 'ZNS1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; sleep 1", "не дала верного ответа"),
-            ("html", "head -c 1 >/dev/null; printf 'ZNE1\\000\\007\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
+            ("html", "head -c 1 >/dev/null; printf 'ZNE2\\000\\007\\000\\000\\000\\000\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
         ] {
             try? FileManager.default.removeItem(at: root.appendingPathComponent("plugins"))
             try launch([open(try file("\(name).md", text)), command("mode-split"), until(words, want, timeout: 20),

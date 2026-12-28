@@ -524,6 +524,9 @@
     ]
   },
   "dev.znotes.markdown": {
+    "Could not load {}. To try again, refresh the preview.": [
+      "address"
+    ],
     "Diagram {}": [
       "kind of the diagram in English, as the engine calls it, such as “kanban”"
     ],
@@ -536,6 +539,12 @@
     "Line {} of the diagram": [
       "number of the line, from 1"
     ],
+    "No access to the file: {}": [
+      "path of the file"
+    ],
+    "Not an ordinary file: {}": [
+      "path of a folder or a device"
+    ],
     "Not loaded: {}": [
       "address or path that the diagram includes"
     ],
@@ -544,6 +553,24 @@
     ],
     "Showing {} of {}": [
       "first how many diagrams of the block are shown, then how many it has"
+    ],
+    "The address is put together from an included file, so znotes does not load it: {}": [
+      "address"
+    ],
+    "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": [
+      "path of the file"
+    ],
+    "The diagram includes more than 100 files or 10 MB. The first one too many: {}": [
+      "path or address of the file"
+    ],
+    "The file includes itself: {}": [
+      "path or address of the file"
+    ],
+    "The file is larger than 1 MB: {}": [
+      "path or address of the file"
+    ],
+    "znotes loads only https addresses with the name of a server: {}": [
+      "address"
     ],
     "{}: Activity": [
       "“PlantUML” or “Mermaid”"

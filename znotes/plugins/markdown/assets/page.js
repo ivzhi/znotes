@@ -147,10 +147,25 @@
     img.src = web ? path : `znotes-md://page/image/${images.version}?${encodeURIComponent(path)}`;
   }
 
+  /**
+   * An image alone in a paragraph may be wider than the column of text (page.css): the paragraph gets its width. Not one
+   * the author measured in the width of the text.
+   */
+  function widen(holder) {
+    const p = holder.parentNode, img = holder.firstChild;
+    if (p?.localName !== 'p' || !holder.image) return;
+    const others = [...p.childNodes].some((n) => n !== holder && (n.nodeType !== Node.TEXT_NODE || n.data.trim()));
+    const { width, height } = holder.image, lone = img instanceof HTMLImageElement && !others && !width.includes('%');
+    p.classList.toggle('lone', lone);
+    if (!lone) return;
+    const limits = [img.naturalWidth, parseInt(width), height.includes('%') ? NaN : parseInt(height) * img.naturalWidth / img.naturalHeight];
+    p.style.setProperty('--wide', Math.min(...limits.filter((n) => n > 0)) + 'px');
+  }
+
   /** What has to appear in holders on the page. Together: every time the page is laid out again. */
   let ready = [], putting = 0;
   function put(holder, node) {
-    if (!holder.isConnected) { holder.replaceChildren(node); return; }
+    if (!holder.isConnected) { holder.replaceChildren(node); widen(holder); return; }
     ready.push([holder, node]);
     putting ||= setTimeout(putAll, 10);
   }
@@ -160,7 +175,7 @@
     putting = 0;
     look();
     const to = aim ?? (typeof kept === 'string' ? kept : null), at_top = stay ?? pin();
-    for (const [holder, node] of ready) holder.replaceChildren(node);
+    for (const [holder, node] of ready) { holder.replaceChildren(node); widen(holder); }
     ready = [];
     if (to) go(to); else if (at_top) { restore(at_top); remember(); stay = at_top; }
     color();
@@ -177,7 +192,7 @@
     }
     for (const holder of made.flatMap((s) => [...s.querySelectorAll('.pic')])) {
       const same = old.get(key(holder))?.shift();
-      if (same) holder.replaceWith(same); else draw(holder);
+      if (same) { holder.replaceWith(same); widen(same); } else draw(holder);
     }
   }
 
@@ -205,7 +220,7 @@
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ source, good, bad }) {
+  function parts({ number, source, good, bad }) {
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -217,7 +232,18 @@
     if (bad) {
       const box = add('div', 'bad');
       if (good) add('p', 'old', bad.old, box);
-      add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
+      if (!bad.needs) add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
+      for (const need of bad.needs ?? []) {
+        add('p', '', need.text, box);
+        const list = add('ul', '', '', box);
+        for (const name of need.list) add('code', '', name, add('li', '', '', list));
+        const button = add('button', '', need.button, box);
+        button.type = 'button';
+        button.tabIndex = 0;
+        button.disabled = Boolean(need.sent);
+        // It says which list the reader has seen: another one may be on its way.
+        button.press = () => { need.sent = button.disabled = true; post(`include ${number} ${bad.turn} ${need.what}`); };
+      }
       add('p', 'engine', bad.engine, box);
     }
     if (good) {
@@ -250,6 +276,12 @@
     }
   }
 
+  const INCLUDES = /^\s*!(include|theme)/m;
+  function askAgain(which) {
+    for (const holder of document.getElementsByClassName('diagram')) if (which(holder)) holder.asked = null;
+    askNear();
+  }
+
   function ask(holder) {
     holder.asked = night.matches;
     holders.set(holder.number, new WeakRef(holder));
@@ -265,7 +297,7 @@
     if (turn <= holder.seen || (answer.error && turn < holder.turn)) return;
     holder.seen = turn;
     if (answer.error) {
-      holder.bad = answer;
+      holder.bad = { ...answer, turn };
       redraw(holder);
       return;
     }
@@ -476,9 +508,10 @@
     setup(settings) {
       images = settings;
       document.querySelectorAll('.pic').forEach(draw);
-      for (const holder of document.getElementsByClassName('diagram')) if (holder.bad) holder.asked = null;
-      askNear();
+      askAgain((holder) => holder.bad || INCLUDES.test(holder.source.text));
     },
+    /** Something that diagrams waited for is there. */
+    again() { askAgain((holder) => holder.bad); },
     /** A short message at the bottom of the panel. */
     say(text) {
       const note = document.getElementById('note');
@@ -501,9 +534,12 @@
       report('self');
     },
     drawn,
-    /** Size of the font and the margins, as in the editor. */
-    sizes(font, margin) {
+    /** Size of the font and the margins, as in the editor; the width of the text, in 'characters', 'percent' or 'none'. */
+    sizes(font, margin, unit = 'none', width = 0) {
       look();
+      document.documentElement.classList.toggle('column', unit !== 'none');
+      // An average character of a text is narrower than a digit, which is what `ch` means.
+      document.documentElement.style.setProperty('--column', unit === 'percent' ? `${width}cqi` : `calc(${width} * 0.78ch)`);
       document.documentElement.style.setProperty('--size', font + 'px');
       document.documentElement.style.setProperty('--margin', margin + 'px');
       go(kept);
@@ -570,7 +606,7 @@
       }
       // An image may be in a link.
       if (e.target instanceof HTMLButtonElement) {
-        if (type === 'click') post('load');
+        if (type === 'click') { if (e.target.press) e.target.press(); else post('load'); }
         e.preventDefault();
         return;
       }

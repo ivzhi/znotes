@@ -3,7 +3,9 @@
 //! A process lives as long as there is work and a minute more: it loads the engine once. It is stopped when a drawing
 //! takes too long or its answer is wrong in anything. What it answers is cleaned here, on the thread of the process.
 
-use crate::diagram_wire::{read_drawing, Drawing, Failure, Language, Request};
+use crate::diagram_wire::{read_drawing, read_paths, Drawing, Failure, Fault, Language, Request};
+use crate::include_scan::{first_diagram, scan};
+use crate::includes::{Access, Included, Problem};
 use crate::{spawn, svg_clean};
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKWebpagePreferences;
@@ -14,6 +16,7 @@ use std::io::{Error, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -26,6 +29,8 @@ const PROCESSES: usize = 2;
 const IDLE: Duration = Duration::from_secs(60);
 /// A process that has more memory after a drawing ends too, in bytes: the engine does not give all of it back.
 const MOST_MEMORY: u64 = 256 << 20;
+/// Texts whose addresses the engine has put together: the last ones are remembered.
+const COLLECTED: usize = 16;
 /// How soon a thread sees that the plugin is gone.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -35,6 +40,8 @@ pub struct Source {
     pub language: Language,
     pub dark: bool,
     pub text: Arc<str>,
+    /// What the text may include. `None`: it includes nothing.
+    pub includes: Option<Arc<Access>>,
 }
 
 /// Why there is no picture.
@@ -42,6 +49,8 @@ pub struct Source {
 pub enum Trouble {
     /// The engine says what is wrong.
     Failed(Failure),
+    /// Something that the diagram includes is not there.
+    Include(Problem),
     TooLong,
     /// The process did not start.
     NoProcess(String),
@@ -65,7 +74,12 @@ struct Shared {
     idle: Duration,
     state: Mutex<State>,
     change: Condvar,
+    /// What texts include, by the engine.
+    collected: Mutex<VecDeque<Collected>>,
 }
+
+/// A text and its paths.
+type Collected = (Arc<str>, Arc<[String]>);
 
 #[derive(Default)]
 struct State {
@@ -93,7 +107,8 @@ impl Drawer {
     pub fn with(program: PathBuf, done: Drawn, idle: Duration, lockdown: fn() -> bool) -> Drawer {
         let queue = |language| {
             let (program, done) = (program.clone(), done.clone());
-            Arc::new(Shared { program, language, done, idle, state: Mutex::default(), change: Condvar::new() })
+            let (state, change, collected) = (Mutex::default(), Condvar::new(), Mutex::default());
+            Arc::new(Shared { program, language, done, idle, state, change, collected })
         };
         Drawer { queues: Language::ALL.map(queue), lockdown }
     }
@@ -197,41 +212,121 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
-    let Source { dark, text, .. } = source;
-    let request = Request::Draw { dark, font: String::new(), text: text.to_string() }.bytes();
-    let started = Instant::now();
-    if process.as_mut().is_some_and(|p| p.silence().is_err()) {
-        *process = None;
-    }
-    loop {
-        // One that has worked before may have ended since, and that says nothing about this text.
-        let used = process.is_some();
-        let it = match process {
-            Some(p) => p,
-            None => process.insert(
-                Process::start(&shared.program, shared.language, lockdown)
-                    .map_err(|e| Trouble::NoProcess(format!("{}: {e}", shared.program.display())))?,
-            ),
-        };
-        let answer = it.ask(&request, started + LONGEST, shared);
-        if it.child.memory() > MOST_MEMORY {
-            *process = None;
+    let Source { dark, text, includes, .. } = source;
+    let mut work = Work { shared, process, lockdown, deadline: Instant::now() + LONGEST };
+    let mut included = match includes {
+        Some(access) => {
+            let block = text.clone();
+            let uncertain = work.within(move || scan(first_diagram(&block)).uncertain)?;
+            let built = if uncertain { work.collect(&text)? } else { Arc::default() };
+            let text = text.clone();
+            Some(work.within(move || Included::find(&text, &built, access))?.map_err(Trouble::Include)?)
         }
-        let error = match answer {
-            Ok(Ok(drawing)) => {
-                if let Some(svg) = svg_clean::clean(&drawing.svg, drawing.size) {
-                    return Ok(Drawing { svg, ..drawing });
-                }
-                ErrorKind::InvalidData
+        None => None,
+    };
+    loop {
+        let (files, links) = included.as_ref().map(|i| (i.files(), i.links())).unwrap_or_default();
+        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links };
+        let failure = match work.ask(&request.bytes(), |talk| read_drawing(talk))? {
+            Ok(drawing) => {
+                let Some(svg) = svg_clean::clean(&drawing.svg, drawing.size) else {
+                    *work.process = None;
+                    return Err(Trouble::NoAnswer);
+                };
+                return Ok(Drawing { svg, ..drawing });
             }
-            Ok(Err(failure)) => return Err(Trouble::Failed(failure)),
-            Err(e) => e.kind(),
+            Err(failure) => failure,
         };
-        *process = None;
-        match error {
-            ErrorKind::TimedOut => return Err(Trouble::TooLong),
-            ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof if used => {}
-            _ => return Err(Trouble::NoAnswer),
+        match (failure.fault, included.take()) {
+            (Fault::Asked, Some(mut it)) => {
+                let own = failure.file == 0 && it.is_doubtful(0, &failure.message);
+                let built = if own { work.collect(&text)? } else { Arc::default() };
+                let supply = move || it.supply(failure.file, &failure.message, &built).map(|()| it);
+                match work.within(supply)? {
+                    Ok(it) => included = Some(it),
+                    Err(Problem::Nonsense) => {
+                        *work.process = None;
+                        return Err(Trouble::NoAnswer);
+                    }
+                    Err(problem) => return Err(Trouble::Include(problem)),
+                }
+            }
+            (Fault::Asked, None) => return Err(Trouble::Failed(Failure { fault: Fault::Missing, ..failure })),
+            (Fault::Circle, Some(it)) => return Err(Trouble::Include(Problem::Circle(it.name(failure.file)))),
+            _ => return Err(Trouble::Failed(failure)),
+        }
+    }
+}
+
+/// One job of a thread.
+struct Work<'a> {
+    shared: &'a Arc<Shared>,
+    process: &'a mut Option<Process>,
+    lockdown: bool,
+    deadline: Instant,
+}
+
+impl Work<'_> {
+    /// What the text includes, by the engine. A process that has seen anything else, such as a file, is not asked: it
+    /// may put that into an address.
+    fn collect(&mut self, text: &Arc<str>) -> Result<Arc<[String]>, Trouble> {
+        let shared = self.shared;
+        let known = shared.collected.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, paths)) = known.iter().find(|k| k.0 == *text) {
+            return Ok(paths.clone());
+        }
+        drop(known);
+        *self.process = None;
+        let paths: Arc<[String]> =
+            self.ask(&Request::Collect { text: text.to_string() }.bytes(), |talk| read_paths(talk))?.into();
+        let mut known = shared.collected.lock().unwrap_or_else(|e| e.into_inner());
+        known.push_back((text.clone(), paths.clone()));
+        if known.len() > COLLECTED {
+            known.pop_front();
+        }
+        Ok(paths)
+    }
+
+    /// The disk may be slow, or not there any more: then the thread that waits for it is left alone.
+    fn within<T: Send + 'static>(&self, read: impl FnOnce() -> T + Send + 'static) -> Result<T, Trouble> {
+        let (tx, rx) = sync_channel(1);
+        let work = move || _ = tx.send(read());
+        std::thread::Builder::new()
+            .name("znotes-md-include".into())
+            .spawn(work)
+            .map_err(|e| Trouble::NoProcess(e.to_string()))?;
+        rx.recv_timeout(self.deadline.saturating_duration_since(Instant::now())).map_err(|_| Trouble::TooLong)
+    }
+
+    fn ask<T>(&mut self, request: &[u8], read: fn(&mut Talk) -> Result<T, Error>) -> Result<T, Trouble> {
+        if self.process.as_mut().is_some_and(|p| p.silence().is_err()) {
+            *self.process = None;
+        }
+        loop {
+            // One that has worked before may have ended since, and that says nothing about this text.
+            let used = self.process.is_some();
+            let program = &self.shared.program;
+            let it = match &mut *self.process {
+                Some(p) => p,
+                None => self.process.insert(
+                    Process::start(program, self.shared.language, self.lockdown)
+                        .map_err(|e| Trouble::NoProcess(format!("{}: {e}", program.display())))?,
+                ),
+            };
+            let answer = it.ask(request, self.deadline, self.shared, read);
+            if it.child.memory() > MOST_MEMORY {
+                *self.process = None;
+            }
+            let error = match answer {
+                Ok(answer) => return Ok(answer),
+                Err(e) => e.kind(),
+            };
+            *self.process = None;
+            match error {
+                ErrorKind::TimedOut => return Err(Trouble::TooLong),
+                ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof if used => {}
+                _ => return Err(Trouble::NoAnswer),
+            }
         }
     }
 }
@@ -271,15 +366,16 @@ impl Process {
         Ok(Process { child, to, from })
     }
 
-    fn ask(
+    fn ask<T>(
         &mut self,
         request: &[u8],
         deadline: Instant,
         shared: &Arc<Shared>,
-    ) -> Result<Result<Drawing, Failure>, Error> {
+        read: fn(&mut Talk) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let mut talk = Talk { process: self, deadline, patience: Some(Instant::now() + PATIENCE), shared };
         talk.write_all(request)?;
-        let answer = read_drawing(&mut talk)?;
+        let answer = read(&mut talk)?;
         self.silence()?;
         Ok(answer)
     }

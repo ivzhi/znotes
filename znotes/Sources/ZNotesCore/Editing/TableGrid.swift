@@ -8,12 +8,26 @@ public struct TableGrid: Equatable, Sendable {
 
     /// The row is too short and has no such cell: what the first typed text needs around it.
     public struct Missing: Equatable, Sendable {
-        public var before: String
-        public var after: String
+        /// `before` is `start`, so many empty cells, and `end`. The empty cells are only counted.
+        private let start: String, empty: Int, end: String
+        public let after: String
+
+        public var before: String { start + String(repeating: "  |", count: empty) + end }
 
         public init(before: String, after: String) {
-            self.before = before
+            var rest = Substring(before), count = 0
+            if rest.last == " " {
+                rest.removeLast()
+                while rest.hasSuffix("  |") { rest.removeLast(3); count += 1 }
+                (start, empty, end) = (String(rest), count, " ")
+            } else {
+                (start, empty, end) = (before, 0, "")
+            }
             self.after = after
+        }
+
+        init(start: String, empty: Int, after: String) {
+            (self.start, self.empty, end, self.after) = (start, empty, " ", after)
         }
     }
 
@@ -136,7 +150,7 @@ public struct TableGrid: Equatable, Sendable {
         for k in cells.indices where k != i && cells[k].place.location >= NSMaxRange(cells[i].place) && k > i {
             grid.cells[k] = cells[k].moved(by: delta)
             // The row has a `|` at its end now, and what is typed after it gets one, too.
-            if addsRight, k / columns == row { grid.cells[k].missing = .init(before: String(repeating: "  |", count: k - i - 1) + " ", after: " |") }
+            if addsRight, k / columns == row { grid.cells[k].missing = .init(start: "", empty: k - i - 1, after: " |") }
         }
         return Change(edits: edits, caret: shown.location + (addsLeft ? 2 : 0) + result.caret, grid: grid, cell: i)
     }
@@ -148,26 +162,26 @@ public struct TableGrid: Equatable, Sendable {
     private func addMissing(_ i: Int, _ new: String, at base: Int) -> Change? {
         let result = CellText.normalized(new, caret: new.utf16.count, spaceFollows: cells[i].missing?.after.isEmpty == false)
         guard !result.text.isEmpty, let missing = cells[i].missing else { return nil }
+        let before = missing.before
         let first = i - i % columns, end = first + columns
         let empty = i - (cells[first..<end].firstIndex { $0.missing != nil } ?? i)
         // "[ |]  |  | " + text + "[ |]"
-        let lead = max(0, missing.before.utf16.count - 3 * empty - 1), prefix = String(missing.before.prefix(lead))
+        let lead = max(0, before.utf16.count - 3 * empty - 1), prefix = String(before.prefix(lead))
         let at = cells[i].range.location
-        let whole = missing.before + result.text + missing.after
+        let whole = before + result.text + missing.after
         var grid = self
         for k in 0..<empty { grid.cells[i - empty + k] = Cell(place: "  ", at: at + lead + 3 * k) }
         grid.cells[i] = Cell(place: " \(result.text)\(missing.after.isEmpty ? "" : " ")" as NSString, at: at + lead + 3 * empty)
         let next = NSRange(location: at + whole.utf16.count, length: 0)
         for k in i + 1..<cells.count {
             if k < end {
-                let before = prefix + String(repeating: "  |", count: k - i - 1) + " "
-                grid.cells[k] = Cell(place: next, range: next, missing: .init(before: before, after: missing.after))
+                grid.cells[k] = Cell(place: next, range: next, missing: .init(start: prefix, empty: k - i - 1, after: missing.after))
             } else {
                 grid.cells[k] = cells[k].moved(by: whole.utf16.count)
             }
         }
         return Change(edits: [TextEdit(NSRange(location: base + at, length: 0), whole)],
-                      caret: base + at + missing.before.utf16.count + result.caret, grid: grid, cell: i)
+                      caret: base + at + before.utf16.count + result.caret, grid: grid, cell: i)
     }
 
     /// Edits that touch become one: two of them at one place have no order.

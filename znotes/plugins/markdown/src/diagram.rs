@@ -2,6 +2,7 @@
 
 use crate::diagram_load::{Drawer, Source, Trouble};
 use crate::diagram_wire::{Backing, Drawing, Fault, Language, LARGEST_TEXT, MERMAID, PLANTUML};
+use crate::includes::{visible, Problem};
 use crate::strings::{self, Text};
 use crate::tab::quote;
 use std::collections::HashMap;
@@ -88,7 +89,7 @@ impl Diagrams {
             return Some(known.answer.clone());
         }
         if source.text.len() > LARGEST_TEXT {
-            let failure = crate::diagram_wire::Failure { fault: Fault::Limit, line: 0, message: String::new() };
+            let failure = crate::diagram_wire::Failure::new(Fault::Limit, 0, "");
             return Some(Err(Trouble::Failed(failure)));
         }
         if let Some((_, places)) = self.asked.values_mut().find(|a| a.0 == source) {
@@ -141,6 +142,12 @@ impl Diagrams {
             places.retain(|p| p.tab != tab);
             !places.is_empty() || !drawer.forget(*job)
         });
+        self.forget_includes(tab);
+    }
+
+    /// What a tab may include has changed.
+    pub fn forget_includes(&mut self, tab: u64) {
+        self.known.retain(|s, _| s.includes.as_ref().is_none_or(|a| a.tab != tab));
     }
 
     /// The user wants to try again.
@@ -212,6 +219,31 @@ pub fn call(host: Host, place: Place, answer: &Answer) -> String {
                     add("line", &strings::DIAGRAM_LINE.with(host, &f.line.to_string()));
                 }
             }
+            if let Trouble::Include(Problem::Needs(needs)) = trouble {
+                js.push_str(", needs: [");
+                let files = needs.files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+                let addresses = needs.addresses.iter().map(|a| a.to_string()).collect();
+                for (what, text, button, list) in [
+                    ("files", &strings::OTHER_FILES, &strings::ALLOW, files),
+                    ("web", &strings::WEB_FILES, &strings::LOAD, addresses),
+                ] {
+                    let list: Vec<String> = list;
+                    if list.is_empty() {
+                        continue;
+                    }
+                    let _ = write!(js, "{{ what: '{what}', text: ");
+                    quote(&text.get(host), &mut js);
+                    js.push_str(", button: ");
+                    quote(&button.get(host), &mut js);
+                    js.push_str(", list: [");
+                    for one in list {
+                        quote(&visible(&one), &mut js);
+                        js.push(',');
+                    }
+                    js.push_str("] }, ");
+                }
+                js.push(']');
+            }
         }
     }
     js.push_str(" })");
@@ -238,13 +270,34 @@ fn reason(host: Host, trouble: &Trouble) -> String {
             Fault::Text | Fault::Engine => &strings::ENGINE_FAILED,
             Fault::Kind => &strings::UNKNOWN_DIAGRAM,
             Fault::Limit => &strings::LARGE_DIAGRAM,
-            Fault::Missing => return strings::NOT_LOADED.with(host, &f.message),
+            Fault::Missing | Fault::Asked | Fault::Circle => return strings::NOT_LOADED.with(host, &f.message),
         },
+        Trouble::Include(problem) => return included(host, problem),
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
         Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
         Trouble::NoAnswer => &strings::NO_DIAGRAM_ANSWER,
     };
     text.get(host).into_owned()
+}
+
+fn included(host: Host, problem: &Problem) -> String {
+    let (text, name) = match problem {
+        Problem::Needs(needs) if needs.files.is_empty() => (&strings::WEB_FILES, ""),
+        Problem::Needs(_) => (&strings::OTHER_FILES, ""),
+        Problem::NotSaved => (&strings::SAVE_TO_INCLUDE, ""),
+        Problem::NoFile(name) => (&strings::NO_FILE, &**name),
+        Problem::NotAFile(name) => (&strings::NOT_A_FILE, &**name),
+        Problem::Closed(name) => (&strings::CLOSED_FILE, &**name),
+        Problem::TooLarge(name) => (&strings::LARGE_FILE, &**name),
+        Problem::TooMuch(name) => (&strings::MANY_FILES, &**name),
+        Problem::BadAddress(address) => (&strings::BAD_ADDRESS, &**address),
+        Problem::BuiltAddress(address) => (&strings::BUILT_ADDRESS, &**address),
+        Problem::BuiltPath(path) => (&strings::BUILT_PATH, &**path),
+        Problem::NotLoaded(address) => (&strings::NO_ANSWER_FROM, &**address),
+        Problem::Circle(name) => (&strings::CIRCLE, &**name),
+        Problem::Nonsense => (&strings::NO_DIAGRAM_ANSWER, ""),
+    };
+    text.with(host, &visible(name))
 }
 
 #[cfg(test)]
@@ -262,7 +315,7 @@ mod tests {
     }
 
     fn source(text: &str) -> Source {
-        Source { language: Language::Mermaid, dark: false, text: text.into() }
+        Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None }
     }
 
     fn place(tab: u64, holder: u32, turn: u32) -> Place {

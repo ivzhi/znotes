@@ -353,7 +353,16 @@ final class RegexEditorTests: XCTestCase {
         // A new pattern searches again.
         bar.findField.stringValue = "b"
         bar.refresh()
-        spin(until: 2) { editor.searchHighlight != nil && bar.statusText == "1" }
+        let counted = expectation(description: "the count is over")
+        Task {
+            while bar.isCounting {
+                await bar.pendingSearch?.value
+                await Task.yield()
+            }
+            counted.fulfill()
+        }
+        // Only against a count that never ends: the wait is over as soon as the count is.
+        wait(for: [counted], timeout: 60)
         XCTAssertFalse(bar.isTooSlow)
         XCTAssertNotNil(editor.searchHighlight)
         XCTAssertEqual(bar.statusText, "1")

@@ -48,3 +48,5 @@ Sources/ZNotesApp/Menus+JSON.swift | JSON | name of the format
 Sources/ZNotesApp/Settings/ColorsPane.swift | Solarized | name of a color scheme
 Sources/ZNotesApp/Settings/ColorsPane.swift | Aa  | a sample of a color, not a word
 Sources/ZNotesApp/Settings/ColorsPane.swift | Nord | name of a color scheme
+Sources/ZNotesApp/Editor/TextColumn.swift | Заметка — это короткий текст, который пишут для себя: список дел, мысль или цитата из книги. | a sample to measure a font with
+Sources/ZNotesApp/Editor/TextColumn.swift | A note is a short text that people write for themselves: a list of things to do, an idea or a quote from a book. | a sample to measure a font with

@@ -286,6 +286,10 @@
         "ru": "Изменены: {0}. Если не сохранить, файлы останутся прежними, а правки — во вкладках.",
         "text": "Alterados: {0}. Se você não salvar, os arquivos ficarão como estão e suas alterações continuarão nas abas."
       },
+      "Characters per Line in Markdown": {
+        "ru": "Знаков в строке Markdown",
+        "text": "Caracteres por linha em Markdown"
+      },
       "Cheat Sheet": {
         "ru": "Шпаргалка",
         "text": "Referência"
@@ -814,6 +818,14 @@
         "ru": "В выделении",
         "text": "Na seleção"
       },
+      "In characters": {
+        "ru": "В знаках",
+        "text": "Em caracteres"
+      },
+      "In percent of the window width": {
+        "ru": "В процентах от ширины окна",
+        "text": "Em porcentagem da largura da janela"
+      },
       "In the range [x-y], x is greater than y.": {
         "ru": "В диапазоне [x-y] x больше y.",
         "text": "No intervalo [x-y], x é maior que y."
@@ -965,6 +977,10 @@
       "Light theme": {
         "ru": "Светлая тема",
         "text": "Tema claro"
+      },
+      "Limit Text Width in Markdown": {
+        "ru": "Ограничивать ширину текста в Markdown",
+        "text": "Limitar a largura do texto em Markdown"
       },
       "Line 1–{0}. A column may follow: 120:5": {
         "ru": "Строка 1–{0}. Можно указать колонку: 120:5",
@@ -1873,6 +1889,14 @@
       "Test text": {
         "ru": "Тестовый текст",
         "text": "Texto de teste"
+      },
+      "Text Width in Markdown": {
+        "ru": "Ширина текста в Markdown",
+        "text": "Largura do texto em Markdown"
+      },
+      "Text Width in Markdown, %": {
+        "ru": "Ширина текста в Markdown, %",
+        "text": "Largura do texto em Markdown, %"
       },
       "Text changed. Result discarded.": {
         "ru": "Текст изменился. Результат не применён.",
@@ -2908,6 +2932,10 @@
         "ru": "Выровнять колонку по правому краю",
         "text": "Alinhar Coluna à Direita"
       },
+      "Allow": {
+        "ru": "Разрешить",
+        "text": "Permitir"
+      },
       "Bold": {
         "ru": "Жирный",
         "text": "Negrito"
@@ -2959,6 +2987,10 @@
       "Columns (1 to 10)": {
         "ru": "Колонки (от 1 до 10)",
         "text": "Colunas (1 a 10)"
+      },
+      "Could not load {}. To try again, refresh the preview.": {
+        "ru": "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.",
+        "text": "Não foi possível carregar {}. Para tentar de novo, atualize a prévia."
       },
       "Customer": {
         "ru": "Покупатель",
@@ -3116,6 +3148,14 @@
         "ru": "Следующий режим",
         "text": "Modo Seguinte"
       },
+      "No access to the file: {}": {
+        "ru": "Нет доступа к файлу: {}",
+        "text": "Sem acesso ao arquivo: {}"
+      },
+      "Not an ordinary file: {}": {
+        "ru": "Это не обычный файл: {}",
+        "text": "Não é um arquivo comum: {}"
+      },
       "Not loaded: {}": {
         "ru": "Не загружено: {}",
         "text": "Não carregado: {}"
@@ -3216,6 +3256,10 @@
         "ru": "Сохранить документ",
         "text": "Salvar Documento"
       },
+      "Save the file so that the diagram can include other files": {
+        "ru": "Сохраните файл, чтобы диаграмма могла подключать другие файлы",
+        "text": "Salve o arquivo para que o diagrama possa incluir outros arquivos"
+      },
       "Save the file to open links to other files": {
         "ru": "Сохраните файл, чтобы открывать ссылки на другие файлы",
         "text": "Salve o arquivo para abrir links para outros arquivos"
@@ -3300,6 +3344,10 @@
         "ru": "Текст",
         "text": "Texto"
       },
+      "The address is put together from an included file, so znotes does not load it: {}": {
+        "ru": "Адрес собран из подключённого файла, znotes его не загружает: {}",
+        "text": "O endereço foi montado a partir de um arquivo incluído e o znotes não o carrega: {}"
+      },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
         "text": "O cursor não está em um link"
@@ -3307,6 +3355,22 @@
       "The diagram could not be drawn": {
         "ru": "Не удалось нарисовать диаграмму",
         "text": "Não foi possível desenhar o diagrama"
+      },
+      "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": {
+        "ru": "В диаграмме есть файлы из интернета, поэтому файл с диска подключается, только если его путь написан в ней самой: {}",
+        "text": "O diagrama tem arquivos da internet, por isso um arquivo do disco só é incluído se o caminho dele estiver escrito no próprio diagrama: {}"
+      },
+      "The diagram includes files from outside the folder of the document:": {
+        "ru": "Диаграмма подключает файлы не из папки документа:",
+        "text": "O diagrama inclui arquivos de fora da pasta do documento:"
+      },
+      "The diagram includes files from the internet:": {
+        "ru": "Диаграмма подключает файлы из интернета:",
+        "text": "O diagrama inclui arquivos da internet:"
+      },
+      "The diagram includes more than 100 files or 10 MB. The first one too many: {}": {
+        "ru": "Диаграмма подключает больше 100 файлов или 10 МБ. Лишний файл: {}",
+        "text": "O diagrama inclui mais de 100 arquivos ou 10 MB. O primeiro a mais: {}"
       },
       "The diagram is too large": {
         "ru": "Диаграмма слишком большая",
@@ -3323,6 +3387,14 @@
       "The document is not saved yet": {
         "ru": "Документ ещё не сохранён",
         "text": "O documento ainda não foi salvo"
+      },
+      "The file includes itself: {}": {
+        "ru": "Файл подключает сам себя: {}",
+        "text": "O arquivo inclui a si mesmo: {}"
+      },
+      "The file is larger than 1 MB: {}": {
+        "ru": "Файл больше 1 МБ: {}",
+        "text": "O arquivo tem mais de 1 MB: {}"
       },
       "The last correct version of the diagram is shown": {
         "ru": "Показан последний верный вариант диаграммы",
@@ -3403,6 +3475,10 @@
       "yes": {
         "ru": "да",
         "text": "sim"
+      },
+      "znotes loads only https addresses with the name of a server: {}": {
+        "ru": "znotes загружает только адреса https с именем сервера: {}",
+        "text": "O znotes só carrega endereços https com o nome de um servidor: {}"
       },
       "{}: Activity": {
         "ru": "{}: действия",
