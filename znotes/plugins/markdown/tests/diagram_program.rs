@@ -983,12 +983,17 @@ fn an_idle_program_ends() {
     let copy = std::env::temp_dir().join(format!("znotes-idle-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
     let name = copy.file_name().unwrap().to_str().unwrap();
-    let (d, rx) = drawer_with(&copy, PATIENT, Duration::from_millis(500));
+    // The processes are counted before the time without work begins: after it, on a slow machine, there may be none.
+    let (tx, rx) = channel();
+    let (tx, running) = (Mutex::new(tx), name.to_string());
+    let done = Arc::new(move |_, drawn: Result<Drawing, Trouble>| {
+        tx.lock().unwrap().send((drawn.is_ok(), children(&running).len())).is_ok()
+    });
+    let d = Drawer::with(copy.clone(), done, PATIENT, Duration::from_millis(500), || false);
     assert_eq!(children(name).len(), 0, "nothing runs before it is needed");
     for i in 1..=2 {
         d.draw(i, source("graph TD; A-->B"));
-        assert!(rx.recv_timeout(LONG).unwrap().1.is_ok());
-        assert_eq!(children(name).len(), 1);
+        assert_eq!(rx.recv_timeout(LONG).unwrap(), (true, 1));
         assert!(wait(|| children(name).is_empty()));
     }
     std::fs::remove_file(&copy).unwrap();
