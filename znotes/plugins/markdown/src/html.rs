@@ -9,10 +9,11 @@
 use crate::diagram;
 use crate::diagram_wire::Language;
 use crate::nesting;
-use crate::parse::parse;
-use comrak::nodes::{ListType, Node, NodeCodeBlock, NodeValue, TableAlignment};
+use crate::parse::{line_starts, note_address, note_back_address, note_key, parse};
+use comrak::nodes::{LineColumn, ListType, Node, NodeCodeBlock, NodeValue, TableAlignment};
 use comrak::Arena;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::hash::{Hash, Hasher};
@@ -30,6 +31,18 @@ pub struct Section {
 pub fn render(text: &str) -> Vec<Section> {
     let arena = Arena::new();
     let root = parse(&arena, text);
+    let mut numbers = HashMap::new();
+    if text.contains("[^") {
+        for n in root.descendants() {
+            if let NodeValue::FootnoteReference(f) = &n.data.borrow().value {
+                // 0: in a definition whose name is taken already. The parser does not go there.
+                if f.ix > 0 {
+                    numbers.insert(note_key(&f.name), f.ix);
+                }
+            }
+        }
+    }
+    let source = Source { text, lines: OnceCell::new(), numbers };
     let blocks: Vec<Node> = root.children().collect();
     let mut out = Vec::with_capacity(blocks.len());
     let mut i = 0;
@@ -43,7 +56,7 @@ pub fn render(text: &str) -> Vec<Section> {
                     let mut html = String::new();
                     open_piece(kind, n * LIST_PIECE, items.len(), &mut html);
                     for item in piece {
-                        block(item, 1, line, &mut html);
+                        block(item, 1, line, &source, &mut html);
                     }
                     close_piece(kind, &mut html);
                     out.push(section(html, line, piece[piece.len() - 1]));
@@ -53,7 +66,7 @@ pub fn render(text: &str) -> Vec<Section> {
                 let line = line_of(blocks[0]);
                 let mut html = String::new();
                 for b in blocks {
-                    block(b, 0, line, &mut html);
+                    block(b, 0, line, &source, &mut html);
                 }
                 out.push(section(html, line, blocks[blocks.len() - 1]));
             }
@@ -70,6 +83,23 @@ fn section(html: String, line: usize, last: Node) -> Section {
     let mut h = std::hash::DefaultHasher::new();
     (&html, lines).hash(&mut h);
     Section { hash: h.finish(), html, line: line as u32, lines }
+}
+
+struct Source<'a> {
+    text: &'a str,
+    /// Where every line starts. Only for documents with check boxes.
+    lines: OnceCell<Vec<usize>>,
+    /// Numbers of footnotes by their `note_key`: only references have them.
+    numbers: HashMap<String, u32>,
+}
+
+impl Source<'_> {
+    /// UTF-16 units in a line before a column of the parser: 1-based, in bytes.
+    fn units_before(&self, at: LineColumn) -> usize {
+        let lines = self.lines.get_or_init(|| line_starts(self.text));
+        let start = lines.get(at.line.saturating_sub(1)).copied().unwrap_or_default();
+        self.text.get(start..start + at.column.saturating_sub(1)).map_or(0, |s| s.encode_utf16().count())
+    }
 }
 
 fn line_of(n: Node) -> usize {
@@ -204,10 +234,12 @@ const LIST_PIECE: usize = 500;
 const DEEPEST: usize = 500;
 
 /// One block inside of `depth` others. The tree is walked without recursion: its depth is up to the author of the document.
-fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut String) {
+fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Source, out: &mut String) {
     use comrak::arena_tree::NodeEdge;
     // Inside an image only text counts: it becomes `alt`.
     let mut images = 0;
+    // There are no links in links.
+    let mut links = 0;
     let mut column = 0;
     // Items so far in every open list, and all of them.
     let mut items: Vec<(usize, usize)> = Vec::new();
@@ -249,7 +281,52 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
                     out.push('\n');
                 }
             }
-            NodeValue::Paragraph => tag("p", l, lines_of(node), enter, out),
+            NodeValue::Paragraph => {
+                let note = node.parent().filter(|p| is_note(p));
+                if let (false, Some(note), None) = (enter, note, node.next_sibling()) {
+                    note_back(note, out);
+                }
+                tag("p", l, lines_of(node), enter, out);
+                if let (true, Some(note), None) = (enter, note, node.previous_sibling()) {
+                    note_number(note, source, out);
+                }
+            }
+            // Its number and the way back stand in its first and last paragraph, or on their own.
+            NodeValue::FootnoteDefinition(_) => {
+                let paragraph =
+                    |n: Option<Node>| n.is_some_and(|n| matches!(n.data.borrow().value, NodeValue::Paragraph));
+                let (first, last) = (node.first_child(), node.last_child());
+                if enter {
+                    out.push_str("<div data-note");
+                    place((l, item_lines(node)), out);
+                    out.push_str(">\n");
+                    if !paragraph(first) {
+                        out.push_str("<p>");
+                        note_number(node, source, out);
+                        out.push_str(if first.is_some() { "</p>\n" } else { "" });
+                    }
+                } else {
+                    if !paragraph(last) {
+                        out.push_str(if last.is_some() { "<p>" } else { "" });
+                        note_back(node, out);
+                        out.push_str("</p>\n");
+                    }
+                    out.push_str("</div>\n");
+                }
+            }
+            NodeValue::FootnoteReference(f) if enter => {
+                out.push_str("<sup>");
+                if links == 0 {
+                    out.push_str("<a href=\"");
+                    escape(&note_address(&f.name), out);
+                    out.push_str("\">");
+                }
+                match source.numbers.get(&note_key(&f.name)) {
+                    Some(n) => _ = write!(out, "{n}"),
+                    None => escape(f.name.trim(), out),
+                }
+                out.push_str(if links == 0 { "</a></sup>" } else { "</sup>" });
+            }
             NodeValue::Heading(h) => tag(
                 ["h1", "h2", "h3", "h4", "h5", "h6"][h.level.clamp(1, 6) as usize - 1],
                 l,
@@ -277,11 +354,11 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
                 tag("li", l, item_lines(node), enter, out);
                 if enter {
                     // Line in the section, and where on that line the character between the brackets is. Before it there
-                    // are only markers, so bytes are the same as UTF-16 units.
+                    // are only markers, but the name of a footnote may be in any language.
                     let at = t.symbol_sourcepos.start;
                     let line = at.line.saturating_sub(1).saturating_sub(first_line);
                     let done = if t.symbol.is_some() { " done" } else { "" };
-                    let _ = write!(out, "<zn-check{done} at=\"{line} {}\"></zn-check> ", at.column.saturating_sub(1));
+                    let _ = write!(out, "<zn-check{done} at=\"{line} {}\"></zn-check> ", source.units_before(at));
                 }
             }
             // It has no tag: one more definition of the same term is an item of its own.
@@ -335,6 +412,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, out: &mut Stri
             NodeValue::Superscript => out.push_str(if enter { "<sup>" } else { "</sup>" }),
             NodeValue::Subscript => out.push_str(if enter { "<sub>" } else { "</sub>" }),
             NodeValue::Link(link) => {
+                links = if enter { links + 1 } else { links - 1 };
                 if enter {
                     out.push_str("<a href=\"");
                     escape(&link.url, out);
@@ -388,8 +466,33 @@ fn foreign(html: &str) -> Cow<'_, str> {
 fn nests(v: &NodeValue) -> bool {
     use NodeValue::*;
     is_list(v)
-        || matches!(v, BlockQuote | Item(_) | TaskItem(_) | DescriptionDetails)
+        || matches!(v, BlockQuote | Item(_) | TaskItem(_) | DescriptionDetails | FootnoteDefinition(_))
         || matches!(v, Emph(_) | Strong(_) | Strikethrough(_) | Highlight | Superscript | Subscript)
+}
+
+fn is_note(n: &Node) -> bool {
+    matches!(n.data.borrow().value, NodeValue::FootnoteDefinition(_))
+}
+
+/// The number of a footnote, or its name when no reference leads to it.
+fn note_number(note: Node, source: &Source, out: &mut String) {
+    let NodeValue::FootnoteDefinition(f) = &note.data.borrow().value else { return };
+    out.push_str("<sup>");
+    match source.numbers.get(&note_key(&f.name)).filter(|_| f.total_references > 0) {
+        Some(n) => _ = write!(out, "{n}"),
+        None => escape(&f.name, out),
+    }
+    out.push_str("</sup> ");
+}
+
+fn note_back(note: Node, out: &mut String) {
+    let NodeValue::FootnoteDefinition(f) = &note.data.borrow().value else { return };
+    if f.total_references > 0 {
+        out.push_str(" <a href=\"");
+        escape(&note_back_address(&f.name), out);
+        // Not as an emoji.
+        out.push_str("\" data-back>↩\u{fe0e}</a>");
+    }
 }
 
 fn is_list(v: &NodeValue) -> bool {
@@ -773,6 +876,84 @@ mod tests {
         }
         let quote = render(&"> a\n> : b\n>\n".repeat(1200));
         assert_eq!((quote.len(), quote[0].html.matches("<dl").count()), (1, 3));
+    }
+
+    #[test]
+    fn footnotes() {
+        let html = page("a[^имя] b[^1][^имя]\n\n[^1]: c\n\nmiddle\n\n[^имя]: d\n\n    e\n[^no]: f\n");
+        let want = "<p data-l=\"0\">a<sup><a href=\"#fn:имя\">1</a></sup> b<sup><a href=\"#fn:1\">2</a></sup>\
+                    <sup><a href=\"#fn:имя\">1</a></sup></p>\n\
+                    <div data-note data-l=\"0\">\n<p data-l=\"0\"><sup>2</sup> c <a href=\"#fnref:1\" data-back>↩\u{fe0e}</a></p>\n</div>\n\
+                    <p data-l=\"0\">middle</p>\n\
+                    <div data-note data-l=\"0\">\n<p data-l=\"0\"><sup>1</sup> d</p>\n\
+                    <p data-l=\"2\">e <a href=\"#fnref:имя\" data-back>↩\u{fe0e}</a></p>\n</div>\n\
+                    <div data-note data-l=\"0\">\n<p data-l=\"0\"><sup>no</sup> f</p>\n</div>\n";
+        assert_eq!(html, want);
+        // Without a definition it is a text.
+        assert_eq!(page("a[^нет]\n"), "<p data-l=\"0\">a[^нет]</p>\n");
+        // Its first and last blocks are not paragraphs; nothing in it yet.
+        let html = page("a[^1]\n\n[^1]:\n    ```\n    b\n    ```\n");
+        assert!(
+            html.contains("<p><sup>1</sup> </p>\n<pre") && html.contains("</pre>\n<p> <a href=\"#fnref:1\""),
+            "{html}"
+        );
+        let html = page("a[^1]\n\n[^1]:\n");
+        assert!(html.contains("<p><sup>1</sup>  <a href=\"#fnref:1\" data-back>"), "{html}");
+        // In a cell, in another footnote, in a link and in the description of an image.
+        let html = page("|a[^1]|\n|-|\n\n[^1]: b[^2]\n[^2]: [c[^1]](u) ![d[^1]](v)\n");
+        assert!(html.contains("a<sup><a href=\"#fn:1\">1</a></sup></th>"), "{html}");
+        assert!(html.contains("b<sup><a href=\"#fn:2\">2</a></sup>"), "{html}");
+        assert!(html.contains("<a href=\"u\">c<sup>1</sup></a> <img src=\"v\" alt=\"d\">"), "{html}");
+        // The second one with the same name has no way back; `%` and quotes in a name.
+        let html = page("a[^x%\"]\n\n[^x%\"]: b\n[^x%\"]: c\n");
+        assert_eq!((html.matches("data-back").count(), html.matches("#fn:x%25&quot;").count()), (1, 1), "{html}");
+        // The parser gives no numbers to references in the second one, and leaves their names as they are.
+        for again in ["2", " 2"] {
+            let html = page(&format!("a[^1] x[^2]\n\n[^1]: b\n\n[^1]: c[^{again}]\n\n[^2]: z\n"));
+            assert_eq!((html.matches("<sup>0").count(), html.matches("\">0</a>").count()), (0, 0), "{html}");
+            assert!(html.contains("\">2</a></sup></p>\n</div>") && html.contains("<sup>2</sup> z"), "{html}");
+        }
+        let html = page("a[^1] x[^Straße]\n\n[^1]: b\n[^1]: c[^STRASSE]\n\n[^Straße]: z\n");
+        assert!(
+            html.contains("c<sup><a href=\"#fn:STRASSE\">2</a></sup>") && html.contains("<sup>2</sup> z"),
+            "{html}"
+        );
+        // Only the second one has a reference to it: there is no number at all.
+        let html = page("a[^1]\n\n[^1]: b\n[^1]: c[^Z]\n\n[^z]: d\n");
+        assert!(html.contains("c<sup><a href=\"#fn:Z\">Z</a></sup>") && html.contains("<sup>z</sup> d"), "{html}");
+        let deep = page(&("[^1]: ".repeat(700) + "a[^1]\n"));
+        assert_eq!(deep.matches("<div").count(), deep.matches("</div>").count());
+    }
+
+    /// Only the sections with other numbers change when a footnote comes before the others, and lines go in their order.
+    #[test]
+    fn a_new_footnote_changes_only_the_numbers() {
+        let text = "one\n\na[^a]\n\n[^a]: A\n\nplain\n\nb[^b]\n\n[^b]: B\n\n[^z]: Z\n\nlast\n";
+        let (old, new) = (render(text), render(&format!("n[^b]\n\n{text}")));
+        let same: Vec<bool> = old.iter().zip(&new[1..]).map(|(a, b)| a.hash == b.hash).collect();
+        assert_eq!(same, [true, false, false, true, false, false, true, true]);
+        assert_eq!(old.iter().map(|s| s.line).collect::<Vec<_>>(), [0, 2, 4, 6, 8, 10, 12, 14]);
+        // One more in the end changes nothing above.
+        let more = render(&format!("{text}\nc[^c]\n\n[^c]: C\n"));
+        assert_eq!(more[..old.len()], old[..]);
+    }
+
+    #[test]
+    fn check_boxes_in_footnotes() {
+        let html = page("a[^имя]\n\n[^имя]: - [ ] b\n    - [x] c\n");
+        assert!(html.contains("<zn-check at=\"0 11\"></zn-check> b"), "{html}");
+        assert!(html.contains("<zn-check done at=\"1 7\"></zn-check> c"), "{html}");
+    }
+
+    #[test]
+    fn headings_with_names() {
+        assert_eq!(page("### a **b** {#c}\n"), "<h3 data-l=\"0\">a <strong>b</strong></h3>\n");
+        assert_eq!(page("a {#s}\n===\n"), "<h1 data-l=\"0\" data-n=\"2\">a</h1>\n");
+        assert_eq!(page("# D {#d} #\n"), "<h1 data-l=\"0\">D</h1>\n");
+        assert_eq!(
+            page("## Настройка {a=b}\n\na {#b}\n"),
+            "<h2 data-l=\"0\">Настройка {a=b}</h2>\n<p data-l=\"0\">a {#b}</p>\n"
+        );
     }
 
     #[test]

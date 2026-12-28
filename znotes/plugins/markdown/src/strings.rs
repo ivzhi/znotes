@@ -51,6 +51,8 @@ texts! {
     SAVE_TO_OPEN: "Сохраните файл, чтобы открывать ссылки на другие файлы", "Save the file to open links to other files";
     NO_FILE: "Файл не найден: {}", "File not found: {}";
     NO_HEADING: "Раздел не найден: {}", "Section not found: {}";
+    // note: a link after the text of a footnote: goes to the place in the document that refers to it
+    BACK_TO_TEXT: "Назад к тексту", "Back to the text";
     CHECK: "Отметить пункт", "Toggle Done";
     // note: a short message: the command did nothing
     TOO_HARD: "Слишком сложная разметка: команда не выполнена", "The markup is too complex: nothing was changed";

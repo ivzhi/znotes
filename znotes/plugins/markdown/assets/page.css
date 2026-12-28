@@ -48,6 +48,9 @@ a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 dt { font-weight: 600; }
 dd { margin: 0 0 0.4em 1.8em; }
+/* The number of a footnote stands to the left of its text; a long name moves the first line. */
+[data-note] { padding-left: 1.4em; }
+[data-note] > p:first-child > sup:first-child { margin-left: -1.4em; }
 hr { border: 0; border-top: 2px solid var(--line); margin: 1.5em 0; }
 blockquote { padding: 0 1em; color: var(--dim); border-left: 3px solid var(--line); }
 blockquote > :last-child, li > :last-child, dd > :last-child { margin-bottom: 0; }

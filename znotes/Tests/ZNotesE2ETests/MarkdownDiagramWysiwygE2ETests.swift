@@ -45,7 +45,9 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
             XCTAssertEqual(d["texts"] as? [String], [])
             XCTAssertGreaterThan(try XCTUnwrap(d["pixels"] as? [Int])[0], 0)
         }
-        XCTAssertEqual(try shown("0"), "# Title\n\nabove\n\n\nbetween\n\n\nend\n")
+        // The end is on the screen only if that is high enough.
+        let seen = try shown("0"), start = "# Title\n\nabove\n\n\nbetween\n"
+        XCTAssertTrue(seen.hasPrefix(start) && (start + "\n\nend\n").hasPrefix(seen), seen)
         XCTAssertEqual(try selection("open"), [at("sequenceDiagram", text), 0])
         XCTAssertTrue(try shown("open").contains(block("sequenceDiagram\n  Alice->>Bob: Hello") + "\nbetween"))
         XCTAssertEqual(try json("open.ui")["focus"] as? String, "ZTextView")

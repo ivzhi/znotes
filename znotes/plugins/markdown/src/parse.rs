@@ -35,10 +35,14 @@ const ROUNDS: usize = 5;
 /// Marks next to a mark are looked through up to here.
 const NEAR: usize = 100;
 /// What stands for a mark that is a text, while the document is parsed again. As long as the mark, so that no place in
-/// the document moves, and for `==` of the same kind for the marks next to it: `=` is a punctuation character.
+/// the document moves, and of the same kind for the marks next to it: `=` and `^` are punctuation characters. A single `~`
+/// has no kind there.
 const FOR_HIGHLIGHT: core::ops::RangeInclusive<char> = '\u{700}'..='\u{70d}';
 const FOR_SUBSCRIPT: core::ops::RangeInclusive<char> = '\u{1}'..='\u{8}';
-const FOR_SUPERSCRIPT: core::ops::RangeInclusive<char> = '\u{e}'..='\u{1b}';
+/// The parser reads none of these in the text of a paragraph.
+const FOR_SUPERSCRIPT: [char; 3] = ['%', ',', '$'];
+/// When all of them are in the document.
+const FOR_SUPERSCRIPT_AT_LAST: core::ops::RangeInclusive<char> = '\u{e}'..='\u{1b}';
 
 /// The document as every mode sees it. The parser has the rest of the syntax too, but reads too much in ordinary texts:
 /// in `a==b and c==d` it would highlight `b and c`, in `2^10 and 3^4` it would raise `10 and 3`. Marks that are wrong by
@@ -49,7 +53,18 @@ const FOR_SUPERSCRIPT: core::ops::RangeInclusive<char> = '\u{e}'..='\u{1b}';
 /// - `^` and `~` are marks one at a time, without a space between them and without a digit right after them. `~/` starts a
 ///   path, and `[^` a footnote;
 /// - `~ text` is never a definition.
+///
+/// Definitions of footnotes stay where they are written, also those that no reference leads to: lines of the document go
+/// in their order. The name `{#name}` of a heading is not in its text, see `heading_name`.
 pub fn parse<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
+    let root = parse_marks(arena, text);
+    if text.contains(NAME_START) {
+        take_names(root, text);
+    }
+    root
+}
+
+fn parse_marks<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
     let mut o = options();
     // An ordinary document takes no more time than without them.
     o.extension.highlight = text.contains(HIGHLIGHT);
@@ -57,6 +72,8 @@ pub fn parse<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
     // Without it one `~` would strike out.
     o.extension.subscript = text.contains(SUBSCRIPT);
     o.extension.description_lists = has_definition(text);
+    o.extension.footnotes = has_note(text);
+    o.parse.leave_footnote_definitions = true;
     let root = parse_document(arena, text, &o);
     let e = &o.extension;
     if !(e.highlight || e.superscript || e.subscript || e.description_lists) || !has_new(root) {
@@ -85,11 +102,12 @@ impl Masks {
             }
             !found
         };
-        let find = |mark, mut from: core::ops::RangeInclusive<char>| Some((mark, from.find(absent)?.to_string()));
+        let find = |mark, from: &[char]| Some((mark, from.iter().find(|c| absent(c))?.to_string()));
+        let all = |range: core::ops::RangeInclusive<char>| range.collect::<Vec<_>>();
         Some(Masks([
-            find(HIGHLIGHT, FOR_HIGHLIGHT)?,
-            find(SUPERSCRIPT, FOR_SUPERSCRIPT)?,
-            find(SUBSCRIPT, FOR_SUBSCRIPT)?,
+            find(HIGHLIGHT, &all(FOR_HIGHLIGHT))?,
+            find(SUPERSCRIPT, &[&FOR_SUPERSCRIPT[..], &all(FOR_SUPERSCRIPT_AT_LAST)].concat())?,
+            find(SUBSCRIPT, &all(FOR_SUBSCRIPT))?,
         ]))
     }
 
@@ -158,6 +176,22 @@ fn has_definition(text: &str) -> bool {
     })
 }
 
+/// There may be a definition of a footnote: `[^name]:`. Without one, `[^name]` is a text.
+fn has_note(text: &str) -> bool {
+    let Some(first) = text.find("[^") else { return false };
+    let bytes = &text.as_bytes()[first..];
+    let mut open = false;
+    bytes.iter().enumerate().any(|(i, b)| {
+        match b {
+            b'[' if bytes.get(i + 1) == Some(&b'^') => open = true,
+            b' ' | b'\t' | b'\r' | b'\n' => open = false,
+            b']' => return std::mem::take(&mut open) && bytes.get(i + 1) == Some(&b':'),
+            _ => {}
+        }
+        false
+    })
+}
+
 fn has_new(root: Node) -> bool {
     use NodeValue::{DescriptionDetails, Highlight, Subscript, Superscript};
     root.descendants()
@@ -186,6 +220,7 @@ fn each_string(root: Node, mut change: impl FnMut(&mut Cow<'static, str>)) {
                 with(&mut l.title);
                 l.reference.iter_mut().for_each(with);
             }
+            NodeValue::FootnoteReference(f) => with(&mut f.name),
             _ => {}
         }
     }
@@ -296,10 +331,7 @@ impl Spaces<'_> {
 /// between them: in a block with a wrong pair the others may be wrong too, so all the marks there are paired again.
 /// `all`: they are not, and none of them is a mark.
 fn wrong_marks(root: Node, text: &str, lines: &[usize], all: bool) -> Vec<(usize, &'static str)> {
-    let bytes = |p: Sourcepos| {
-        let at = |line: usize, column: usize| lines.get(line.max(1) - 1).map_or(usize::MAX, |l| l + column);
-        at(p.start.line, p.start.column.max(1) - 1)..at(p.end.line, p.end.column)
-    };
+    let bytes = |p: Sourcepos| bytes_at(lines, p);
     let is = |at: usize, mark: &str| text.get(at..).is_some_and(|t| t.starts_with(mark));
     let mut spaces = Spaces { text, to: 0, last: None };
     let mut out = Vec::new();
@@ -439,42 +471,166 @@ fn unpaired(marks: &[Mark], out: &mut Vec<(usize, &'static str)>) {
     out.extend(alone.map(|m| (m.at, m.mark)));
 }
 
+// ---- Names of headings and footnotes -----------------------------------------------------------------------
+
+const NAME_START: &str = "{#";
+
+/// `{#name}` at the end of the text of a heading, after a space: where it is in the document. `None` too when it is all the
+/// text, or when a mark is open before it and closed in it: then the reader sees it.
+pub fn heading_name(heading: Node, text: &str, lines: &[usize]) -> Option<Range<usize>> {
+    let name = written_name(heading, text, lines)?;
+    // `parse` has taken it out of the text.
+    let last = bytes_at(lines, heading.last_child()?.data.borrow().sourcepos);
+    (last.end <= name.start).then_some(name)
+}
+
+/// It is found by the source: `comrak` knows only Latin names, and takes `{.a b=c}` out of a heading too.
+fn written_name(heading: Node, text: &str, lines: &[usize]) -> Option<Range<usize>> {
+    let data = heading.data.borrow();
+    let NodeValue::Heading(h) = &data.value else { return None };
+    let r = bytes_at(lines, data.sourcepos);
+    let source = text.get(r.start..r.end.min(text.len()))?;
+    let body = if h.setext { &source[..source.rfind(['\r', '\n'])?] } else { source }.trim_end();
+    let body = if h.closed { body.trim_end_matches('#').trim_end() } else { body };
+    let start = body.strip_suffix('}')?.rfind('{')?;
+    let name = body[start..body.len() - 1].strip_prefix(NAME_START)?;
+    let fits = !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || "()[]{}".contains(c));
+    (fits && body[..start].ends_with([' ', '\t'])).then_some(r.start + start..r.start + body.len())
+}
+
+fn take_names(root: Node, text: &str) {
+    let lines = line_starts(text);
+    for heading in root.descendants() {
+        let Some(name) = written_name(heading, text, &lines) else { continue };
+        // The text where it starts. What follows are marks and links that the parser saw in the name.
+        let starts_before = |n: &Node| bytes_at(&lines, n.data.borrow().sourcepos).start < name.start;
+        let Some(node) = heading.reverse_children().find(starts_before) else { continue };
+        let at = node.data.borrow().sourcepos;
+        let r = bytes_at(&lines, at);
+        let left = match &node.data.borrow().value {
+            NodeValue::Text(content) if r.end > name.start => {
+                content.rsplit_once(NAME_START).and_then(|(before, _)| {
+                    let left = before.trim_end();
+                    let shown = !left.is_empty() || node.previous_sibling().is_some();
+                    (left.len() < before.len() && shown).then(|| left.to_string())
+                })
+            }
+            _ => None,
+        };
+        let Some(left) = left else { continue };
+        while let Some(next) = node.next_sibling() {
+            next.detach();
+        }
+        if left.is_empty() {
+            node.detach();
+            continue;
+        }
+        let mut data = node.data.borrow_mut();
+        data.sourcepos.end.line = at.start.line;
+        data.sourcepos.end.column = at.start.column - 1 + text[r.start..name.start].trim_end().len();
+        data.value = NodeValue::Text(left.into());
+    }
+}
+
+/// Length of `[^name]:` at the start of a text.
+pub fn note_label(text: &str) -> Option<usize> {
+    let name = text.strip_prefix("[^")?;
+    let end = name.find([']', ' ', '\t', '\r', '\n']).filter(|end| *end > 0)?;
+    name[end..].starts_with("]:").then_some(end + 4)
+}
+
+/// `[^name]` in one line and without spaces: the parser lets both in.
+pub fn is_note(source: &str) -> bool {
+    let name = source.strip_prefix("[^").and_then(|s| s.strip_suffix(']'));
+    name.is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace))
+}
+
+/// The address of a footnote, and of the first reference to it.
+pub fn note_address(name: &str) -> String {
+    format!("#{NOTE}{}", name.replace('%', "%25"))
+}
+
+pub fn note_back_address(name: &str) -> String {
+    format!("#{NOTE_BACK}{}", name.replace('%', "%25"))
+}
+
+/// Names of footnotes are the same without the case, as for the parser: `ß` is `SS` too.
+pub fn note_key(name: &str) -> String {
+    name.trim().chars().flat_map(char::to_lowercase).flat_map(char::to_uppercase).flat_map(char::to_lowercase).collect()
+}
+
+const NOTE: &str = "fn:";
+const NOTE_BACK: &str = "fnref:";
+
+/// Nothing but markers of quotes, lists, definitions and footnotes.
+pub fn only_markers(mut text: &str) -> bool {
+    let marker = |c: char| c.is_ascii_digit() || " \t>-+*.):".contains(c);
+    loop {
+        text = text.trim_start_matches(marker);
+        match note_label(text) {
+            Some(n) => text = &text[n..],
+            None => return text.is_empty(),
+        }
+    }
+}
+
 // ---- Places in it ------------------------------------------------------------------------------------------
 
-/// Where the heading that `#name` leads to starts. Names are made as on GitHub.
+/// Where `#name` leads to: the heading with `{#name}`, the one with this name as on GitHub, a footnote, or the first
+/// reference to a footnote.
 pub fn heading(text: &str, name: &str) -> Option<u32> {
     let arena = Arena::new();
     let root = parse(&arena, text);
+    let map = SourceMap::new(text);
     let mut names = Anchorizer::new();
+    let mut found = None;
     let mut like = None; // the same but for the case
+    let lower = name.to_lowercase();
     for n in root.descendants() {
         if !matches!(n.data.borrow().value, NodeValue::Heading(_)) {
             continue;
         }
-        let (id, at) = (names.anchorize(&n.collect_text()), n.data.borrow().sourcepos);
-        if id == name {
-            like = Some(at);
-            break;
+        let at = n.data.borrow().sourcepos;
+        let own = heading_name(n, text, &map.lines).map(|r| &text[r.start + NAME_START.len()..r.end - 1]);
+        if own == Some(name) {
+            return Some(map.range(at).start);
         }
-        if like.is_none() && id == name.to_lowercase() {
+        let id = names.anchorize(&n.collect_text());
+        if found.is_none() && id == name {
+            found = Some(at);
+        }
+        if like.is_none() && (id == lower || own.is_some_and(|own| own.to_lowercase() == lower)) {
             like = Some(at);
         }
     }
-    like.map(|at| SourceMap::new(text).range(at).start)
+    let note = || {
+        let (back, wanted) = match lower.strip_prefix(NOTE_BACK) {
+            Some(wanted) => (true, wanted),
+            None => (false, lower.strip_prefix(NOTE)?),
+        };
+        let wanted = note_key(wanted);
+        root.descendants().map(|n| n.data.borrow()).find_map(|data| {
+            let name = match &data.value {
+                NodeValue::FootnoteReference(f) if back => &f.name,
+                NodeValue::FootnoteDefinition(f) if !back => &f.name,
+                _ => return None,
+            };
+            (note_key(name) == wanted).then_some(data.sourcepos)
+        })
+    };
+    found.or(like).or_else(note).map(|at| map.range(at).start)
 }
 
 /// What the character between the brackets of a check box becomes after a click. `line` is the line up to the closing
 /// bracket. `None`: this is not a check box, or it is not in the state `done` the reader saw.
 pub fn toggled(line: &str, done: bool) -> Option<&'static str> {
     let (before, mark) = line.strip_suffix(']')?.rsplit_once('[')?;
-    // Nothing but markers of quotes, lists and definitions.
-    let markers = before.chars().all(|c| c.is_ascii_digit() || " \t>-+*.):".contains(c));
     let was = match mark {
         " " => false,
         "x" | "X" => true,
         _ => return None,
     };
-    (markers && !before.trim().is_empty() && was == done).then_some(if done { " " } else { "x" })
+    (only_markers(before) && !before.trim().is_empty() && was == done).then_some(if done { " " } else { "x" })
 }
 
 /// Converts positions of the parser (1-based lines, 1-based UTF-8 columns) into UTF-16 ranges of the document.
@@ -495,15 +651,17 @@ impl SourceMap {
     }
 
     pub fn bytes(&self, p: Sourcepos) -> Range<usize> {
-        self.byte(p.start.line, p.start.column.max(1) - 1)..self.byte(p.end.line, p.end.column)
-    }
-
-    fn byte(&self, line: usize, column: usize) -> usize {
-        self.lines.get(line.max(1) - 1).map_or(usize::MAX, |l| l + column)
+        bytes_at(&self.lines, p)
     }
 }
 
-fn line_starts(text: &str) -> Vec<usize> {
+/// `lines`: where every line starts.
+fn bytes_at(lines: &[usize], p: Sourcepos) -> Range<usize> {
+    let at = |line: usize, column: usize| lines.get(line.max(1) - 1).map_or(usize::MAX, |l| l + column);
+    at(p.start.line, p.start.column.max(1) - 1)..at(p.end.line, p.end.column)
+}
+
+pub fn line_starts(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     let ends = |i: &usize| bytes[*i] == b'\n' || bytes[*i] == b'\r' && bytes.get(i + 1) != Some(&b'\n');
     core::iter::once(0).chain((0..bytes.len()).filter(ends).map(|i| i + 1)).collect()
@@ -793,9 +951,13 @@ mod tests {
             let arena = Arena::new();
             let root = parse(&arena, &text);
             each_string(root, |s| {
-                assert!(!s.contains(|c| FOR_HIGHLIGHT.contains(&c)
-                    || FOR_SUBSCRIPT.contains(&c)
-                    || FOR_SUPERSCRIPT.contains(&c)))
+                let mask = |c| {
+                    FOR_HIGHLIGHT.contains(&c)
+                        || FOR_SUBSCRIPT.contains(&c)
+                        || FOR_SUPERSCRIPT.contains(&c)
+                        || FOR_SUPERSCRIPT_AT_LAST.contains(&c)
+                };
+                assert!(!s.contains(mask), "{text:?}")
             });
             let wrong = |root| wrong_marks(root, &text, &line_starts(&text), false);
             assert!(wrong(root).is_empty(), "{text:?}");
@@ -823,6 +985,135 @@ mod tests {
             }
         }
         assert!(marks > 2_000 && refused > 200, "{marks} {refused}");
+    }
+
+    /// A `^` that is a text does not change how the marks of emphasis next to it are read.
+    #[test]
+    fn carets_next_to_emphasis() {
+        let emphasized = |text| sources(text, |v| matches!(v, NodeValue::Emph(_) | NodeValue::Strong(_)));
+        for text in ["a*^b*c", "a*^b*c ^d e^", "a**^b**c", "a**^b**c ^d e^", "a*b^*c ^d e^", "a_^b_ ^d e^"] {
+            let alone = emphasized(text.split(" ^d").next().unwrap());
+            assert_eq!(emphasized(text), alone, "{text}");
+        }
+        assert_eq!(emphasized("a*^b*c ^d e^"), [""; 0]);
+        // The text has some or all of what stands for `^`.
+        let all: String = FOR_SUPERSCRIPT.iter().collect();
+        for text in ["100%, a*^b*c ^d e^", &format!("{all} ^d e^ x^2^"), "&#37; ^d e^"] {
+            let arena = Arena::new();
+            let read = parse(&arena, text).first_child().unwrap().collect_text();
+            assert!(read.contains("^d e^") && !read.contains("%d"), "{text}: {read}");
+        }
+    }
+
+    fn notes(text: &str) -> Vec<String> {
+        sources(text, |v| matches!(v, NodeValue::FootnoteReference(_)))
+    }
+
+    #[test]
+    fn footnotes_are_found() {
+        for (text, want) in [
+            ("a[^1]\n\n[^1]: b", vec!["[^1]"]),
+            ("a[^note] [^имя]\n\n[^note]: b\n[^имя]: c", vec!["[^note]", "[^имя]"]),
+            ("[^1]: b[^2]\n\n[^2]: c\n\na[^1]", vec!["[^2]", "[^1]"]),
+            ("a[^1]\n\n> [^1]: b", vec!["[^1]"]),
+            ("|a[^1]|\n|-|\n\n[^1]: b", vec!["[^1]"]),
+            // Together with marks that are a text.
+            ("a==b[^1] c==d 2^10 [^1] 3^4\n\n[^1]: x^2 y^3", vec!["[^1]", "[^1]"]),
+            // Not footnotes.
+            ("a[^1] [^2]\n\n[^2]: b", vec!["[^2]"]),
+            ("a[^1]", vec![]),
+            ("a[^1]\n\n\\[^1]: b", vec![]),
+            ("a[^b c]\n\n[^b c]: d", vec![]),
+            ("`a[^1]` \\[^1]\n\n[^1]: b", vec![]),
+        ] {
+            assert_eq!(notes(text), want, "{text:?}");
+        }
+        let html = "a[^1]\n\n[^1]:";
+        assert!(has_note(html) && !has_note("[^a [b]: c") && !has_note("[a]: b [^1]"));
+    }
+
+    #[test]
+    fn names_of_headings() {
+        let name = |text: &str| {
+            let arena = Arena::new();
+            let root = parse(&arena, text);
+            let lines = line_starts(text);
+            let heading = root.descendants().find(|n| matches!(n.data.borrow().value, NodeValue::Heading(_))).unwrap();
+            let name = heading_name(heading, text, &lines).map(|r| text[r].to_string());
+            (heading.collect_text(), name)
+        };
+        for (text, shown, want) in [
+            ("### a {#my-id}", "a", "{#my-id}"),
+            ("# Привет {#привет}  ", "Привет", "{#привет}"),
+            ("# D {#d} #", "D", "{#d}"),
+            ("a {#s}\n===", "a", "{#s}"),
+            ("a\nb {#s}\n---", "a b", "{#s}"),
+            ("> a {#s}\n> ===", "a", "{#s}"),
+            ("# **a** {#b}", "a", "{#b}"),
+            ("# &amp; a\t{#b}", "& a", "{#b}"),
+            ("# 2^10 a==b 3^4 c==d {#b}", "2^10 a==b 3^4 c==d", "{#b}"),
+            // Marks and addresses in a name mean nothing.
+            ("# a {#_x_}", "a", "{#_x_}"),
+            ("# a {#b*c*}", "a", "{#b*c*}"),
+            ("# a {#x^2^==y==}", "a", "{#x^2^==y==}"),
+            ("# a {#http://b.c}", "a", "{#http://b.c}"),
+            ("# a {#b} {#c}", "a {#b}", "{#c}"),
+        ] {
+            for eol in ["\n", "\r\n", "\r"] {
+                assert_eq!(name(&text.replace('\n', eol)), (shown.into(), Some(want.into())), "{text:?} {eol:?}");
+            }
+        }
+        for (text, shown) in [
+            ("## Настройка {a=b}", "Настройка {a=b}"),
+            ("# a {.b c=d}", "a {.b c=d}"),
+            ("# {#b}", "{#b}"),
+            ("# a{#b}", "a{#b}"),
+            ("# a {#b} c", "a {#b} c"),
+            ("# a {#}", "a {#}"),
+            ("# a {# b}", "a {# b}"),
+            ("# a {#b(c)}", "a {#b(c)}"),
+            ("# a \\{#b}", "a {#b}"),
+            ("# a `{#b}`", "a {#b}"),
+            ("# *a {#b*}", "a {#b}"),
+            ("a\n{#b}\n===", "a {#b}"),
+        ] {
+            assert_eq!(name(text), (shown.into(), None), "{text:?}");
+        }
+        let arena = Arena::new();
+        assert_eq!(parse(&arena, "a {#b}").collect_text(), "a {#b}");
+    }
+
+    #[test]
+    fn places_by_name() {
+        let text = "# Total\n\nя[^1] [^имя][^1] [^50%]\n\n## A {#total}\n\n## B {#total}\n\nC {#привет}\n===\n\n## D d {#Id} ##\n\n\
+                    [^1]: x[^имя]\n[^имя]: y\n[^50%]: z\n\n> [^1]: twice\n";
+        let at = |name: &str| {
+            let from = heading(text, name)? as usize;
+            Some(String::from_utf16_lossy(&text.encode_utf16().skip(from).take(6).collect::<Vec<_>>()))
+        };
+        for (name, want) in [
+            // The own name of a heading is before the usual ones, and the first of the same is taken.
+            ("total", "## A {"),
+            ("Total", "# Tota"),
+            ("a", "## A {"),
+            ("привет", "C {#пр"),
+            ("Id", "## D d"),
+            ("id", "## D d"),
+            ("d-d", "## D d"),
+            ("fn:1", "[^1]: "),
+            ("fnref:1", "[^1] ["),
+            ("fn:имя", "[^имя]"),
+            ("fnref:имя", "[^имя]"),
+            ("fn:50%", "[^50%]"),
+            ("fn:ИМЯ", "[^имя]"),
+        ] {
+            assert_eq!(at(name).as_deref(), Some(want), "{name}");
+        }
+        assert_ne!(heading(text, "fn:имя"), heading(text, "fnref:имя"));
+        for name in ["d", "fn:2", "fnref:", "fn", "d-d-id"] {
+            assert_eq!(at(name), None, "{name}");
+        }
+        assert_eq!(note_address("50%"), "#fn:50%25");
     }
 
     /// FR-S15: names of headings as on GitHub.
@@ -855,6 +1146,12 @@ mod tests {
             for x in ["[x]", "[X]"] {
                 assert_eq!(toggled(&line.replace("[ ]", x), true), Some(" "), "{line}");
             }
+        }
+        for line in ["[^имя]: - [ ]", "> [^1]: 1. [ ]", "- [^a]: [^b]: * [ ]"] {
+            assert_eq!((toggled(line, false), toggled(line, true)), (Some("x"), None), "{line}");
+        }
+        for line in ["[^a b]: - [ ]", "[^1] - [ ]", "[^]: - [ ]", "[a]: - [ ]"] {
+            assert_eq!(toggled(line, false), None, "{line}");
         }
         for line in ["", "]", "[ ]", "  [ ]", "text [ ]", "- a [x]", "- [y]", "- []", "- [ ] ", "- [xx]"] {
             assert_eq!((toggled(line, false), toggled(line, true)), (None, None), "{line}");
