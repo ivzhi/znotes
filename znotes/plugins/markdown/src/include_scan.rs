@@ -257,6 +257,7 @@ fn without_comments(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::{linear, thread_time};
 
     #[track_caller]
     fn check(text: &str, paths: &[&str], uncertain: bool) {
@@ -355,7 +356,7 @@ mod tests {
                 (1..=DEEPEST).map(|i| format!("!define N{i} {}\n", format!("N{} ", i - 1).repeat(count))).collect();
             format!("!define N0 {last}\n{levels}")
         };
-        let start = std::time::Instant::now();
+        let start = thread_time();
         for (last, count) in [("x", 7), ("x", 30), ("", 30), ("", 1000)] {
             let text = nested(last, count);
             check(&format!("{text}!include N{}", DEEPEST - 1), &[], true);
@@ -371,8 +372,20 @@ mod tests {
         let many: String = (0..2000).map(|i| format!("!include D/{i}.puml\n")).collect();
         let got = scan(&format!("!define D https://a.b/{}\n{many}", "x".repeat(80)));
         assert_eq!((got.paths.len(), got.uncertain), (2000, false));
-        // Milliseconds; the rest is for a busy machine and a build without optimization.
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+        // Under a second without optimization on a fast machine; the rest is for a slow one.
+        let took = thread_time() - start;
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    }
+
+    /// The limit above does not see work that grows as the square but is still short enough for these texts.
+    #[test]
+    fn the_time_grows_with_the_text() {
+        let work = |text: &String| _ = std::hint::black_box(scan(text));
+        linear("different paths", 5000, |n| (0..n).map(|i| format!("!include {i}\n")).collect(), work);
+        linear("one path many times", 5000, |n| "!include a\n".repeat(n), work);
+        linear("names", 2000, |n| (0..n).map(|i| format!("!$v{i} = \"a\"\n")).collect(), work);
+        linear("comments in a line", 20_000, |n| format!("!include {}", "/''/".repeat(n)), work);
+        linear("a long line", 1 << 18, |n| format!("!include {}", "/".repeat(n)), work);
     }
 
     #[test]

@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn many_tags_are_fast() {
-        let t = std::time::Instant::now();
+        let start = crate::clock::thread_time();
         for (open, close) in [("<div>", "</div>"), ("<b>", "</b>"), ("<table><td>", "</table>")] {
             let html = open.repeat(50_000) + "x" + &close.repeat(50_000);
             assert!(cut(&html, DEEPEST).len() < html.len() / 50);
@@ -530,6 +530,7 @@ mod tests {
         for flat in ["<!--x-->", "<!--x--!>", "<br>", "<li>", "<title></title>", "<a b=''>"] {
             stays(&flat.repeat(50_000), DEEPEST);
         }
-        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+        let took = crate::clock::thread_time() - start;
+        assert!(took.as_secs() < 10, "{took:?}");
     }
 }
