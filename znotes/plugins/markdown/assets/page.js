@@ -284,7 +284,7 @@
   // ---- What is done with a diagram -------------------------------------------------------------------------
 
   /** The names are those of figures.rs. */
-  const ACTS = [['in', '+'], ['out', '−'], ['fit', '↔'], ['open', '⤢'], ['copy', '⧉'], ['save', '↓']];
+  const ACTS = [['in', '+'], ['out', '−'], ['fit', '↔'], ['open', '⤢'], ['copy', '⧉'], ['save', '↓'], ['svg', '⤓']];
   const STEP = 1.25, LARGEST_ZOOM = 4, SMALLEST_ZOOM = 0.25;
 
   function size(good, zoom) {

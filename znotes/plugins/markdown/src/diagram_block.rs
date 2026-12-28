@@ -24,7 +24,7 @@ const INSET: f64 = 8.0;
 const GAP: f64 = 4.0;
 /// Of a button on the diagram, and of all of them with what is around.
 const TOOL: NSSize = NSSize::new(26.0, 20.0);
-const TOOLS: NSSize = NSSize::new(TOOL.width * 6.0 + 4.0, TOOL.height + 4.0);
+const TOOLS: NSSize = NSSize::new(TOOL.width * Act::ALL.len() as f64 + 4.0, TOOL.height + 4.0);
 /// Of a picture that is not of the text any more.
 const OLD: f64 = 0.6;
 
@@ -194,7 +194,7 @@ impl BlockView {
         tools.setAlphaValue(0.0);
         let row = NSView::new(mtm);
         tools.setContentView(Some(&row));
-        for (i, (act, sign)) in Act::ALL.into_iter().zip(["+", "−", "↔", "⤢", "⧉", "↓"]).enumerate() {
+        for (i, (act, sign)) in Act::ALL.into_iter().zip(["+", "−", "↔", "⤢", "⧉", "↓", "⤓"]).enumerate() {
             let title = NSString::from_str(&act.title().get(host));
             // SAFETY: the canvas takes these actions and lives as long as the block.
             let (button, item) = unsafe {

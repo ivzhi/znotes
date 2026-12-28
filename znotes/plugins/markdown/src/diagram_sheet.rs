@@ -159,6 +159,11 @@ define_class!(
         fn save_picture(&self, _sender: Option<&AnyObject>) {
             self.send(Event::Act(Act::Save));
         }
+
+        #[unsafe(method(saveVector:))]
+        fn save_vector(&self, _sender: Option<&AnyObject>) {
+            self.send(Event::Act(Act::SaveSvg));
+        }
     }
 );
 
@@ -496,6 +501,7 @@ pub fn action(act: Act) -> Sel {
         Act::Open => sel!(openLarge:),
         Act::Copy => sel!(copyPicture:),
         Act::Save => sel!(savePicture:),
+        Act::SaveSvg => sel!(saveVector:),
     }
 }
 

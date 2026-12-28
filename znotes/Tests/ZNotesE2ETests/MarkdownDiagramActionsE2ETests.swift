@@ -1,7 +1,8 @@
 import AppKit
+import WebKit
 import XCTest
 
-/// What is done with a diagram of the preview (IVZH-259): zoom, the large window, a copy of the picture, a PNG file.
+/// What is done with a diagram of the preview (IVZH-259): zoom, the large window, a copy of the picture, a PNG or an SVG file.
 final class MarkdownDiagramActionsE2ETests: MarkdownTestCase {
     private func block(_ text: String, _ language: String = "mermaid") -> String { "```\(language)\n\(text)\n```\n" }
     /// AC-D9: a sequence of 30 participants.
@@ -42,7 +43,7 @@ final class MarkdownDiagramActionsE2ETests: MarkdownTestCase {
                     command("diagram-in"), pause(500), eval(width, "by-command")])
         let fitted = try XCTUnwrap(Double(try value("fitted")))
         XCTAssertEqual(try value("fits"), "true")
-        XCTAssertEqual(try value("labels"), #"["Крупнее","Мельче","Вписать","Открыть крупно","Копировать картинку","Сохранить PNG…"]"#)
+        XCTAssertEqual(try value("labels"), #"["Крупнее","Мельче","Вписать","Открыть крупно","Копировать картинку","Сохранить PNG…","Сохранить SVG…"]"#)
         XCTAssertTrue(try value("name").contains("Диаграмма последовательности"))
         XCTAssertGreaterThan(try XCTUnwrap(Double(try value("bigger"))), fitted * 1.2)
         XCTAssertEqual(try value("scrolls"), "true", "the sheet scrolls to the side only")
@@ -124,6 +125,46 @@ final class MarkdownDiagramActionsE2ETests: MarkdownTestCase {
             stride(from: 0, to: image.pixelsHigh, by: 2).contains { (image.colorAt(x: x, y: $0)?.usingColorSpace(.sRGB)?.redComponent ?? 1) < 0.4 }
         }
         XCTAssertTrue(dark)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
+    // AC-D22, FR-D19: the SVG of a diagram without colors of its own is light too, has a background, and nothing in it runs or loads.
+    // All diagrams of a block are in it. A browser shows it.
+    func testSaveAnSvg() throws {
+        let saved = path("saved.svg"), evil = "<script>alert(1)</script>"
+        let text = block("@startuml\nA -> B : [[https://example.com/a first]]\n@enduml\n@startuml\nC -> D : \(evil) second\n@enduml", "plantuml")
+        let url = try file("a.md", text), before = try Data(contentsOf: url)
+        let note = "document.getElementById('note').textContent"
+        try launch([open(url), command("mode-split"), ["op": "theme", "index": 2], until("matchMedia('(prefers-color-scheme: dark)').matches", "true"),
+                    until(drawn, "1", timeout: 40), pause(500), eval("document.querySelector('.diagram img').getAttribute('width')", "natural"),
+                    command("test-save-to", saved), eval("\(press("svg")), 1", "x"), until(note, "Картинка сохранена", timeout: 20), ["op": "theme", "index": 0]])
+        let data = try Data(contentsOf: URL(fileURLWithPath: saved))
+        let document = try XMLDocument(data: data), root = try XCTUnwrap(document.rootElement())
+        let under = try XCTUnwrap(root.child(at: 0) as? XMLElement)
+        XCTAssertEqual([under.name, under.attribute(forName: "fill")?.stringValue], ["rect", "#ffffff"])
+        let elements = try document.nodes(forXPath: "//*").compactMap { $0 as? XMLElement }
+        XCTAssertFalse(elements.contains { ["script", "a", "style", "foreignObject", "image"].contains($0.name ?? "") })
+        for a in elements.flatMap({ $0.attributes ?? [] }) {
+            XCTAssertFalse((a.name ?? "").hasPrefix("on") || (a.stringValue ?? "").contains("://"), "\(a)")
+        }
+        let words = root.stringValue ?? ""
+        XCTAssertTrue(words.contains("first") && words.contains("second"), words)
+        // As a browser opens it: a page of its own.
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 800))
+        web.loadFileURL(URL(fileURLWithPath: saved), allowingReadAccessTo: URL(fileURLWithPath: saved).deletingLastPathComponent())
+        let done = expectation(description: "the file is open")
+        func look(_ left: Int) {
+            web.evaluateJavaScript("document.readyState === 'complete' && document.documentElement.localName === 'svg' ? document.documentElement.getBoundingClientRect().width : 0") { width, _ in
+                if let width = width as? Double, width > 0 {
+                    XCTAssertEqual(String(Int(width.rounded())), try? self.value("natural").trimmingCharacters(in: ["\""]))
+                    done.fulfill()
+                } else if left > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { look(left - 1) }
+                }
+            }
+        }
+        look(100)
+        wait(for: [done], timeout: 30)
         XCTAssertEqual(try Data(contentsOf: url), before)
     }
 

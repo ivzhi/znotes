@@ -152,26 +152,34 @@ impl Engine {
     }
 
     /// See `Request::Collect`.
-    pub fn collect(&self, text: &str) -> Result<Vec<String>, String> {
-        self.ask("collect", &[self.string(text)])
+    pub fn collect(&self, text: &str, until: f64) -> Result<Paths, String> {
+        // SAFETY: a context.
+        let until = unsafe { JSValueMakeNumber(self.ctx, until) };
+        let mut all = self.ask("collect", &[self.string(text), until])?.into_iter();
+        let most = all.next().and_then(|n| n.parse().ok()).ok_or("no answer")?;
+        Ok(Paths { all: all.collect(), most })
     }
 
     /// `font`: see `Request::Draw`.
-    pub fn draw(&self, text: &str, dark: bool, font: &str) -> Result<Drawing, Failure> {
+    pub fn draw(&self, text: &str, dark: bool, font: &str, bounds: Bounds) -> Result<Drawing, Failure> {
         let broken = |message: String| Failure::new(Fault::Engine, 0, message);
         // SAFETY: a context.
+        let number = |n: f64| unsafe { JSValueMakeNumber(self.ctx, n) };
+        let (until, most) = (number(bounds.until), number(f64::from(bounds.most)));
+        // SAFETY: a context.
         let dark = unsafe { JSValueMakeBoolean(self.ctx, dark) };
-        let mut answer = self.ask("draw", &[self.string(text), dark, self.string(font)]).map_err(broken)?;
+        let arguments = [self.string(text), dark, self.string(font), until, most];
+        let mut answer = self.ask("draw", &arguments).map_err(broken)?;
         let length = answer.len();
         let mut part = |i: usize| answer.get_mut(i).map(std::mem::take).unwrap_or_default();
         let number = |text: String| text.parse::<f64>().unwrap_or(0.0);
         match part(0).as_str() {
-            "drawn" if length >= 8 => {
-                let svg = part(7);
+            "drawn" if length >= 9 => {
+                let svg = part(8);
                 if svg.len() > LARGEST_SVG {
                     return Err(Failure::new(Fault::Limit, 0, ""));
                 }
-                let warnings = (8..length.min(8 + 2 * MOST_WARNINGS)).step_by(2);
+                let warnings = (9..length.min(9 + 2 * MOST_WARNINGS)).step_by(2);
                 Ok(Drawing {
                     svg,
                     size: (number(part(1)).clamp(1.0, LARGEST_SIDE), number(part(2)).clamp(1.0, LARGEST_SIDE)),
@@ -180,9 +188,9 @@ impl Engine {
                         1 => Backing::Light,
                         _ => Backing::Dark,
                     },
-                    shown: (1, (number(part(4)) as u32).max(1)),
-                    kind: part(5),
-                    title: part(6),
+                    shown: (number(part(4)) as u32, number(part(5)) as u32),
+                    kind: part(6),
+                    title: part(7),
                     warnings: warnings.map(|i| Warning { code: part(i), text: part(i + 1) }).collect(),
                 })
             }

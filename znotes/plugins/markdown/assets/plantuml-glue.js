@@ -168,8 +168,8 @@
   let parents = new Map();
   /** What is not given, or includes itself: the answer, whatever the engine says. */
   let refused = null;
-  /** Instead of all that: paths, when every file is empty. */
-  let collected = null;
+  /** Instead of all that: paths, when every file is empty, and in how many diagrams they have been looked for. */
+  let collected = null, through = 0;
 
   /** Is the file one that includes `from`, or `from` itself? */
   function above(file, from, seen = new Set()) {
@@ -230,13 +230,22 @@
 
   const START = /^\s*[@\\]start([a-z]+)/i, END = /^\s*[@\\]end[a-z]+/i;
 
-  /** The first diagram of a text, with all lines before it: numbers of lines stay as they are. */
-  function first(text) {
-    const lines = text.split(/\r\n|\r|\n/);
-    const starts = lines.flatMap((l, i) => (START.test(l) ? [i] : []));
-    const end = lines.findIndex((l, i) => i > (starts[0] ?? 0) && END.test(l));
-    const total = starts.filter((s) => s === starts[0] || (end >= 0 && s > end)).length;
-    return { lines: total > 1 ? lines.slice(0, end + 1) : lines, total: Math.max(total, 1), word: START.exec(lines[starts[0]] ?? '')?.[1].toLowerCase() ?? 'uml' };
+  /**
+   * All diagrams of a text. Lines before one are there too, so that numbers of lines stay as they are: before the first as
+   * they are written, before the others empty. What is between two diagrams belongs to none.
+   */
+  function diagramsOf(text) {
+    const lines = text.split(/\r\n|\r|\n/), out = [];
+    for (let at = 0; ;) {
+      const start = lines.findIndex((l, i) => i >= at && START.test(l));
+      if (start < 0 && out.length) return out;
+      const end = lines.findIndex((l, i) => i > Math.max(start, 0) && END.test(l));
+      const its = lines.slice(out.length ? start : 0, end < 0 ? undefined : end + 1);
+      const word = START.exec(lines[start] ?? '')?.[1].toLowerCase() ?? 'uml';
+      out.push({ lines: out.length ? [...Array(start).fill(''), ...its] : its, word });
+      if (end < 0 || start < 0) return out;
+      at = end + 1;
+    }
   }
 
   /** Words that give a diagram colors of its own, whatever the theme of znotes. C4 has its own always. */
@@ -337,30 +346,108 @@
     return ['INTERNAL', 0, message];
   }
 
-  /** `dark` is for a diagram without colors of its own. */
-  function draw(text, dark) {
-    const { lines, total, word } = first(text);
-    const its = lines.join('\n');
-    const whole = [its, ...files].join('\n');
-    const own = COLORS.some((c) => c.test(whole));
-    const render = (own) => {
+  /**
+   * `dark` is for a diagram without colors of its own. In a text with several all of them are, or none. The first diagram
+   * is always drawn; another one only while there are fewer than `most`, and if it would be ready before `until` even
+   * though it took as long as the slowest of them.
+   */
+  function draw(text, dark, until, most) {
+    const diagrams = diagramsOf(text), whole = [text, ...files].join('\n');
+    const count = Math.min(diagrams.length, MOST_DIAGRAMS, most);
+    let began = 0, slowest = 0;
+    const more = () => {
+      const now = Date.now();
+      slowest = Math.max(slowest, now - began);
+      return done.length < count && now + slowest <= until;
+    };
+    let own = COLORS.some((c) => c.test(whole)), done = [];
+    const finish = () => { answer = ['drawn', ...together(done, own), done.length, diagrams.length, done[0].kind, done.find((d) => d.title)?.title ?? '', done.svg]; };
+    const next = () => {
+      const { lines, word } = diagrams[done.length];
+      const its = [...lines, ...files].join('\n');
+      const failed = (failure) => {
+        // Only paths are wanted: the others may have more of them.
+        if (collected) {
+          done.push(null);
+          if (more()) { next(); return; }
+          through = done.length < count ? done.length : ALL;
+        }
+        answer = ['failed', ...failure];
+      };
+      began = Date.now();
       usedC4 = false;
       parents = new Map();
       timers = [];
       renderToString(lines, (svg) => {
         const root = last;
-        const failed = mistake(root, word);
-        if (failed) { answer = ['failed', ...failed]; return; }
+        if (collected) { failed([]); return; }
+        const wrong = mistake(root, word);
+        if (wrong) { failed(wrong); return; }
         // Its name was put together from parts.
-        if (usedC4 && !own) { render(true); return; }
-        const backing = own ? (isDark(root) ? 2 : 1) : 0;
+        if (usedC4 && !own) { own = true; done = []; next(); return; }
         if (!own) { withoutBackground(root); svg = new Serializer().serializeToString(root); }
-        const title = [...all(root)].find((n) => n.getAttribute('class') === 'title');
-        const words = title ? [...all(title)].filter((n) => n.tagName === 'text').map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '';
-        answer = ['drawn', root.getAttribute('width'), root.getAttribute('height'), backing, total, kind(word, whole, root), words, svg];
-      }, (message) => { answer = ['failed', ...refusal(String(message))]; }, { dark: dark && !own, maxSvgSize: MOST });
+        const named = [...all(root)].find((n) => n.getAttribute('class') === 'title');
+        const title = named ? [...all(named)].filter((n) => n.tagName === 'text').map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '';
+        const it = { root, svg, title, kind: kind(word, its, root), isDark: own && isDark(root), width: Number(root.getAttribute('width')), height: Number(root.getAttribute('height')) };
+        if (done.length && !fits([...done, it])) { finish(); return; }
+        done.push(it);
+        if (more()) next(); else finish();
+      }, (message) => failed(refusal(String(message))), { dark: dark && !own, maxSvgSize: MOST });
     };
-    render(own);
+    next();
+  }
+
+  /** The same number is in include_scan.rs: files of the others are not asked for. */
+  const MOST_DIAGRAMS = 20;
+  /** As in diagram_wire.rs. */
+  const ALL = 0xffffffff;
+  /** Between two diagrams, in points. */
+  const GAP = 16;
+
+  /** Several pictures as one are within the limits of diagram_wire.rs and svg_clean.rs. One is compared with them there. */
+  function fits(list) {
+    let [height, bytes, elements] = [0, 0, 0];
+    for (const it of list) {
+      it.bytes ??= it.svg.length + 2 * (it.svg.match(/[^\0-\x7f]/g)?.length ?? 0);
+      it.elements ??= [...all(it.root)].length;
+      height += it.height + GAP;
+      bytes += it.bytes;
+      elements += it.elements;
+    }
+    return height < MOST && bytes < 3 << 20 && elements < 80_000;
+  }
+
+  /** Width, height and backing of all pictures, one under another. The SVG is left in `list.svg`. */
+  function together(list, own) {
+    const dark = list.every((d) => d.isDark), backing = own ? (dark ? 2 : 1) : 0;
+    if (list.length === 1) { list.svg = list[0].svg; return [list[0].width, list[0].height, backing]; }
+    const sheet = new Element('svg');
+    let y = 0;
+    list.forEach(({ root, isDark, width, height }, i) => {
+      if (i) y += GAP;
+      // Names of elements are the same in each. This version of the engine refers to none of them; a reference follows its name.
+      for (const node of all(root)) {
+        for (const [name, value] of node.attributes) {
+          if (name === 'id') node.setAttribute(name, `d${i}-${value}`);
+          else if (name === 'href' || name === 'xlink:href') node.setAttribute(name, value.replace(/^#/, `#d${i}-`));
+          else if (value.includes('url(')) node.setAttribute(name, value.replace(/url\((["']?)#/g, `url($1#d${i}-`));
+        }
+      }
+      for (const name of ['xmlns', 'xmlns:xlink']) root.attributes.delete(name);
+      root.setAttribute('y', y);
+      // Light letters on nothing, next to a light diagram. The color is that of the dark sheet of znotes.
+      if (isDark && !dark) {
+        const under = new Element('rect');
+        for (const [name, value] of Object.entries({ y, width, height, fill: '#1e1e1e' })) under.setAttribute(name, value);
+        sheet.appendChild(under);
+      }
+      sheet.appendChild(root);
+      y += height;
+    });
+    const width = Math.max(...list.map((d) => d.width));
+    for (const [name, value] of Object.entries({ xmlns: SVG, width, height: y, viewBox: `0 0 ${width} ${y}` })) sheet.setAttribute(name, value);
+    list.svg = new Serializer().serializeToString(sheet);
+    return [width, y, backing];
   }
   /** Of a side of a picture, in points: more than `LARGEST_SIDE` of diagram_wire.rs is not shown anyway. */
   const MOST = 100_000;
@@ -369,9 +456,9 @@
     /** Before `draw`: a file that the text includes, and where it is named. */
     give(text) { files.push(text); },
     link(from, path, to) { links.set(`${from}\n${path.startsWith('<') ? path.toLowerCase().replace(/\.puml>$/, '>') : path}`, to); },
-    draw(text, dark) { answer = null; draw(text, dark); },
-    /** What the text includes, if every file is empty. */
-    collect(text) { answer = null; collected = new Set(); draw(text, false); },
+    draw(text, dark, font, until, most) { answer = null; draw(text, dark, until, most); },
+    /** What the text includes, if every file is empty. The answer starts with the number of diagrams it is about. */
+    collect(text, until) { answer = null; collected = new Set(); through = 0; draw(text, false, until, ALL); },
     /** Does the next part of the work. Zero: there is none. */
     step() {
       // A minute and more is how long the engine waits for what does not come.
@@ -381,7 +468,7 @@
       return 1;
     },
     take() {
-      const out = collected ? [...collected] : refused ? ['failed', ...refused] : answer ?? [];
+      const out = collected ? [through, ...collected] : refused ? ['failed', ...refused] : answer ?? [];
       files = [];
       links = new Map();
       split = new Map();

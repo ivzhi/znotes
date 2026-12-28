@@ -85,7 +85,7 @@
     draw(text, dark, font) {
       answer = null;
       draw(text, dark, font).then(
-        (d) => { answer = ['drawn', d.width, d.height, d.backing, d.total, d.kind, d.title, d.svg, ...d.warnings.flatMap((w) => [w.code, w.message])]; },
+        (d) => { answer = ['drawn', d.width, d.height, d.backing, 1, d.total, d.kind, d.title, d.svg, ...d.warnings.flatMap((w) => [w.code, w.message])]; },
         (e) => { answer = ['failed', e?.code ?? 'INTERNAL', e?.line ?? 0, String(e?.shortMessage ?? e?.message ?? e)]; },
       );
     },

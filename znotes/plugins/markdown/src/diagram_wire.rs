@@ -29,11 +29,11 @@ pub const MOST_LINKS: usize = 1000;
 /// Of a diagram, in points.
 pub const LARGEST_SIDE: f64 = 100_000.0;
 
-const DRAW: &[u8; 4] = b"ZND3";
-const COLLECT: &[u8; 4] = b"ZNC1";
+const DRAW: &[u8; 4] = b"ZND4";
+const COLLECT: &[u8; 4] = b"ZNC2";
 const RASTER: &[u8; 4] = b"ZNP1";
 const DRAWN: &[u8; 4] = b"ZNS1";
-const PATHS: &[u8; 4] = b"ZNI1";
+const PATHS: &[u8; 4] = b"ZNI2";
 const FAILED: &[u8; 4] = b"ZNE2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +54,21 @@ impl Language {
     }
 }
 
+/// Of a text with several diagrams; the first one is drawn always. Mermaid has one in a text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounds {
+    /// By the clock of the system, in milliseconds of Unix: when the drawing must be ready.
+    pub until: f64,
+    pub most: u32,
+}
+
+/// Every diagram of a text.
+pub const ALL: u32 = u32::MAX;
+
+impl Bounds {
+    pub const NONE: Bounds = Bounds { until: f64::MAX, most: ALL };
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// In the language of the process.
@@ -65,12 +80,22 @@ pub enum Request {
         /// What it includes. The program cannot read a file itself: it answers with `Fault::Asked`.
         files: Vec<Arc<str>>,
         links: Vec<Link>,
+        bounds: Bounds,
     },
-    /// What does the text include, if there is nothing in any file? The answer is a list of paths.
+    /// What does the text include, if there is nothing in any file? The answer is `Paths`.
     Collect {
         text: String,
+        /// See `Bounds`.
+        until: f64,
     },
     Raster(Part),
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Paths {
+    pub all: Vec<String>,
+    /// So many first diagrams of the text they are of. There was no time for the others.
+    pub most: u32,
 }
 
 /// Files have numbers from 1, and 0 is the text of the diagram.
@@ -242,9 +267,10 @@ impl Request {
                     good.then_some(link).ok_or_else(|| wrong("a link to nowhere"))
                 });
                 let links = links.collect::<io::Result<_>>()?;
-                Request::Draw { dark: dark == 1, font, text: its, files, links }
+                let bounds = Bounds { until: decimal(from)?, most: number(from)? };
+                Request::Draw { dark: dark == 1, font, text: its, files, links, bounds }
             }
-            COLLECT => Request::Collect { text: text(from, LARGEST_TEXT)? },
+            COLLECT => Request::Collect { text: text(from, LARGEST_TEXT)?, until: decimal(from)? },
             RASTER => {
                 let scale = decimal(from)?;
                 let area = [decimal(from)?, decimal(from)?, decimal(from)?, decimal(from)?];
@@ -288,11 +314,13 @@ pub fn read_drawing(from: &mut impl Read) -> io::Result<Result<Drawing, Failure>
 }
 
 /// The answer to `Request::Collect`.
-pub fn read_paths(from: &mut impl Read) -> io::Result<Vec<String>> {
+pub fn read_paths(from: &mut impl Read) -> io::Result<Paths> {
     if &array(from)? != PATHS {
         return Err(wrong("unknown answer"));
     }
-    (0..count(from, MOST_FILES)?).map(|_| text(from, LARGEST_NOTE)).collect()
+    let most = number(from)?;
+    let all = (0..count(from, MOST_FILES)?).map(|_| text(from, LARGEST_NOTE)).collect::<io::Result<_>>()?;
+    Ok(Paths { all, most })
 }
 
 /// After its sign.
@@ -334,7 +362,7 @@ impl Request {
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Request::Draw { dark, font, text, files, links } => {
+            Request::Draw { dark, font, text, files, links, bounds } => {
                 out.extend(DRAW);
                 out.push(u8::from(*dark));
                 put_note(&mut out, font);
@@ -347,10 +375,13 @@ impl Request {
                     put_note(&mut out, &link.path);
                     out.extend(link.to.to_le_bytes());
                 }
+                out.extend(bounds.until.to_le_bytes());
+                out.extend(bounds.most.to_le_bytes());
             }
-            Request::Collect { text } => {
+            Request::Collect { text, until } => {
                 out.extend(COLLECT);
                 put(&mut out, text);
+                out.extend(until.to_le_bytes());
             }
             Request::Raster(part) => {
                 out.extend(RASTER);
@@ -363,13 +394,16 @@ impl Request {
     }
 }
 
-/// Of `Request::Collect`. A path that is too long is no path.
-pub fn paths(all: &[String]) -> Vec<u8> {
-    let all: Vec<&String> = all.iter().filter(|p| p.len() <= LARGEST_NOTE).take(MOST_FILES).collect();
-    let mut out = PATHS.to_vec();
-    out.extend((all.len() as u32).to_le_bytes());
-    all.iter().for_each(|p| put(&mut out, p));
-    out
+impl Paths {
+    /// A path that is too long is no path.
+    pub fn bytes(&self) -> Vec<u8> {
+        let all: Vec<&String> = self.all.iter().filter(|p| p.len() <= LARGEST_NOTE).take(MOST_FILES).collect();
+        let mut out = PATHS.to_vec();
+        out.extend(self.most.to_le_bytes());
+        out.extend((all.len() as u32).to_le_bytes());
+        all.iter().for_each(|p| put(&mut out, p));
+        out
+    }
 }
 
 impl Drawing {

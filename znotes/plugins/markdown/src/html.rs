@@ -784,6 +784,8 @@ mod tests {
         for text in [
             "> ~~~ Mermaid\n> graph TD; A-->B\n> <b>&\n> ~~~\n",
             "- x\n  ```mermaid\n  graph TD; A-->B\n  <b>&\n  ```\n",
+            "::: mermaid\ngraph TD; A-->B\n<b>&\n:::\n",
+            "> - ::: mermaid\n>   graph TD; A-->B\n>   <b>&\n>   :::\n",
             "```mermaid\r\ngraph TD; A-->B\r\n<b>&\n```\r\n",
             "```mermaid\rgraph TD; A-->B\r<b>&\r```\r",
             "\u{feff}```mermaid\ngraph TD; A-->B\n<b>&\n```\n",
@@ -791,7 +793,7 @@ mod tests {
             let html = page(text);
             assert!(html.contains(">graph TD; A--&gt;B\n&lt;b&gt;&amp;\n</zn-diagram>"), "{text:?}: {html}");
         }
-        for name in ["plantuml", "PlantUML", "puml"] {
+        for name in ["plantuml", "PlantUML", "puml", "c4plantuml", "UML"] {
             let html = page(&format!("```{name}\n@startuml\nA -> B\n@enduml\n```\n"));
             assert!(html.starts_with("<zn-diagram lang=\"plantuml\" data-l=\"0\" data-n=\"5\">@startuml\n"), "{html}");
         }
@@ -806,6 +808,13 @@ mod tests {
             let html = page(text);
             assert!(!html.contains("zn-diagram") && html.contains("<pre"), "{text:?}: {html}");
         }
+    }
+
+    /// Without an end it is a text, as in other programs.
+    #[test]
+    fn a_directive_without_an_end() {
+        assert_eq!(page("::: mermaid\na\n"), "<p data-l=\"0\" data-n=\"2\">::: mermaid\na</p>\n");
+        assert_eq!(page("::: note\na\n:::\n"), "<p data-l=\"0\" data-n=\"3\">::: note\na\n:::</p>\n");
     }
 
     /// Elements for page.js are only those made here: the author writes diagrams as blocks of code.

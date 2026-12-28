@@ -15,6 +15,7 @@ mod diagram_sheet;
 mod diagram_view;
 mod diagram_wire;
 mod diff;
+mod directives;
 mod edits;
 mod figures;
 mod files;
