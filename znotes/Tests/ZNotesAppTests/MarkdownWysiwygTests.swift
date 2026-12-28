@@ -148,7 +148,7 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
     func testAlerts() throws {
         let kinds: [(String, Decoration.Color, NSColor)] = [("[!NOTE]", .link, .linkColor), ("[!Tip]", .success, .systemGreen), ("[!important]", .important, .systemPurple),
                                                             ("[!WARNING]", .warning, .systemOrange), ("[!CAUTION]", .error, .systemRed)]
-        let names = ["Примечание", "Совет", "Важно", "Предупреждение", "Осторожно"]
+        let names = [L("Примечание", "Note"), L("Совет", "Tip"), L("Важно", "Important"), L("Предупреждение", "Warning"), L("Осторожно", "Caution")]
         for eol in ["\n", "\r\n"] {
             let lines = { (s: String) in s.replacingOccurrences(of: "\n", with: eol) }
             let text = lines("plain\n\n" + kinds.map { "> \($0.0)\n> \($0.0.lowercased()) text\n\n" }.joined()
@@ -202,7 +202,7 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         for c in "> [!TIP]\n> a\n\nb" { type(String(c)) }
         try until { $0["formatted"] as? Bool == true }
         XCTAssertEqual(shownText, "▢\na\n\nb")
-        XCTAssertEqual(paragraph(at: 0)?.look?.widgets.first?.text?.string, "Совет")
+        XCTAssertEqual(paragraph(at: 0)?.look?.widgets.first?.text?.string, L("Совет", "Tip"))
         select(range("a").location)
         run("quote")
         try until { $0["formatted"] as? Bool == true }
