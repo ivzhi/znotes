@@ -12,8 +12,7 @@ final class SaveFolderTests: XCTestCase {
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
-        // As in FolderTreeTests: "!" keeps the name on the first page of the temporary folder.
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-save-\(UUID().uuidString.prefix(8))")
+        support = treeTestFolder("znotes-save")
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         root = files.standardizedFileURL.path
@@ -33,6 +32,7 @@ final class SaveFolderTests: XCTestCase {
             w.window?.makeFirstResponder(nil)
             w.window?.close()
         }
+        app.flushSettings(reportingErrors: false) // a write put off would make the folder again after its removal
         PluginHost.shared = nil
         Document.onPluginTextChange = nil
         Document.diskLoader = nil

@@ -17,8 +17,7 @@ final class FileTransferTests: XCTestCase {
 
     override func setUpWithError() throws {
         _ = NSApplication.shared
-        // "!" keeps the folder on the first page of the temporary folder, as in FolderTreeTests.
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("!znotes-paste-\(UUID().uuidString.prefix(8))")
+        support = treeTestFolder("znotes-paste")
         let files = support.appendingPathComponent("files")
         for f in [files, support.appendingPathComponent("trash"), files.appendingPathComponent("x")] {
             try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
@@ -52,6 +51,7 @@ final class FileTransferTests: XCTestCase {
             w.window?.close()
         }
         app.sessionQueue.sync {}
+        app.flushSettings(reportingErrors: false) // a write put off would make the folder again after its removal
         PluginHost.shared = nil
         Document.onPluginTextChange = nil
         Document.diskLoader = nil

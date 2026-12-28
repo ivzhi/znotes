@@ -5,18 +5,41 @@ import XCTest
 class LanguageE2ECase: XCTestCase {
     var root: URL!
     var launched: [Process] = []
+    /// Some launch had a script for the run after a restart, so there may be a copy of znotes that is not in `launched`.
+    private var restarts = false
     var settings: URL { root.appendingPathComponent("support/settings.json") }
 
     override func setUpWithError() throws {
-        // The folder tree goes here through the temporary folder, where other programs make folders all the time, and it
-        // shows a hundred of them on a page. With "!" the name sorts before theirs and stays on the first one.
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("!zn-l-\(UUID().uuidString.prefix(8))")
+        // The folder tree goes here from `/`, and it shows a hundred folders of each on a page. In the temporary folder
+        // other programs make folders all the time, so the tests share one there with a name that sorts before theirs,
+        // as `treeTestFolder` of ZNotesAppTests does.
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("!!znotes-tests/zn-l-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("support"), withIntermediateDirectories: true)
     }
 
     override func tearDownWithError() throws {
         for p in launched where p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        if restarts { endRestartedCopies() }
         try? FileManager.default.removeItem(at: root)
+    }
+
+    /// The copy that znotes starts when it restarts itself writes its session when it quits, which can be after the test
+    /// has all it needs: without waiting for it that would make the folder again after its removal.
+    private func endRestartedCopies() {
+        if !wait(10, { processesOfTheTest().isEmpty }) { processesOfTheTest().forEach { kill($0, SIGKILL) } }
+    }
+
+    /// The processes that have the folder of znotes of this test in their environment.
+    private func processesOfTheTest() -> [pid_t] {
+        let ps = Process(), out = Pipe()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-axww", "-E", "-o", "pid=,command="]
+        ps.standardOutput = out
+        guard (try? ps.run()) != nil else { return [] }
+        let list = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        ps.waitUntilExit()
+        return list.split(separator: "\n").filter { $0.contains("ZNOTES_SUPPORT_DIR=\(root.path)/") }
+            .compactMap { $0.split(separator: " ").first.flatMap { pid_t($0) } }
     }
 
     func binary() throws -> URL {
@@ -65,7 +88,10 @@ class LanguageE2ECase: XCTestCase {
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ZNOTES_") }
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_TEST_SCRIPT"] = try write(steps)
-        if let restart { env["ZNOTES_TEST_RESTART_SCRIPT"] = try write(restart) }
+        if let restart {
+            env["ZNOTES_TEST_RESTART_SCRIPT"] = try write(restart)
+            restarts = true
+        }
         extra.forEach { env[$0.key] = $0.value }
         p.environment = env
         p.standardOutput = FileHandle.nullDevice

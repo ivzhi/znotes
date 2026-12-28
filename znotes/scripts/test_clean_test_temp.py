@@ -44,6 +44,14 @@ class Clean(unittest.TestCase):
         self.assertEqual(clean_test_temp.clean(self.folder, time.time()), 0)
         self.assertEqual(self.left(), sorted(OF_TESTS))
 
+    def test_the_shared_folder_of_the_tree_tests_is_cleaned_after_an_hour(self):
+        names = OF_TESTS[:2]
+        self.folder = self.folder / clean_test_temp.SHARED
+        self.make(names[:1], age=2 * clean_test_temp.SHARED_AGE)
+        self.make(names[1:], age=60)
+        self.assertEqual(clean_test_temp.clean_temporary(self.folder.parent, time.time()), 1)
+        self.assertEqual(self.left(), names[1:])
+
 
 if __name__ == "__main__":
     unittest.main()
