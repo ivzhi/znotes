@@ -242,8 +242,8 @@
     if (bad) {
       const box = add('div', 'bad');
       if (good) add('p', 'old', bad.old, box);
-      if (!bad.needs) add('p', '', [bad.line, bad.error].filter(Boolean).join(': '), box);
-      for (const need of bad.needs ?? []) {
+      if (bad.error) add('p', '', bad.error, box);
+      for (const need of bad.needs) {
         add('p', '', need.text, box);
         const list = add('ul', '', '', box);
         for (const name of need.list) add('code', '', name, add('li', '', '', list));
@@ -274,7 +274,7 @@
         button.dataset.act = act;
         button.dataset.holder = number;
       }
-      for (const text of [good.shown, ...good.warnings]) if (text) add('figcaption', '', text, figure);
+      for (const text of good.captions) add('figcaption', '', text, figure);
     } else {
       add('code', '', source.text, add('pre', ''));
     }
@@ -385,10 +385,11 @@
     if (!holder) { holders.delete(number); return; }
     // Before the next answer arrives, the holder may have asked many times.
     const asked = holder.sources.get(turn);
-    if (turn <= holder.seen || (answer.error && turn < holder.turn)) return;
+    if (turn <= holder.seen || (answer.needs && turn < holder.turn)) return;
     holder.seen = turn;
     for (const old of holder.sources.keys()) if (old <= turn) holder.sources.delete(old);
-    if (answer.error) {
+    // Only what went wrong has it, maybe empty.
+    if (answer.needs) {
       holder.bad = { ...answer, turn };
       redraw(holder);
       return;

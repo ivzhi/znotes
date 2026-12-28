@@ -5,10 +5,10 @@
 
 use crate::app::{later, App};
 use crate::diagram::{self, Answer, Place};
-use crate::diagram_load::{Source, Trouble};
-use crate::diagram_view::{bitmap, Event, LargeView};
+use crate::diagram_load::{Pixels, Source, Trouble};
+use crate::diagram_sheet::{bitmap, Event, Shot};
+use crate::diagram_view::LargeView;
 use crate::diagram_wire::{Backing, Drawing, Language, Part, MOST_PIXELS};
-use crate::raster::Raster;
 use crate::strings::{self, Text};
 use crate::view::{document_window, guarded};
 use block2::RcBlock;
@@ -83,16 +83,16 @@ pub fn register(host: Host) -> Result<()> {
 
 /// A picture that is wanted.
 #[derive(Clone)]
-struct Wanted {
+pub struct Wanted {
     /// The tab it is from.
-    tab: u64,
+    pub tab: u64,
     /// `Open`, `Copy` or `Save`.
-    act: Act,
-    source: Source,
+    pub act: Act,
+    pub source: Source,
     /// Asked for by the large window: its answers go there too.
-    large: bool,
+    pub large: bool,
     /// The large window draws itself anew, not asked by the user: it stays where it is, open or closed.
-    quiet: bool,
+    pub quiet: bool,
 }
 
 /// A PNG that is ready.
@@ -144,6 +144,9 @@ impl App {
     /// A command of the menu: the page knows which diagram it is for.
     pub fn figure_command(&mut self, tab: u64, act: Act) {
         let Some(t) = self.tabs.get(&tab) else { return };
+        if t.look.is_some() {
+            return self.text_command(tab, act);
+        }
         let page = t.view.as_ref().filter(|v| v.has_web() && t.loaded && t.on_screen);
         let Some(page) = page else {
             return self.tell(tab, strings::NO_DIAGRAM.get(self.host).into_owned());
@@ -159,12 +162,9 @@ impl App {
         let (section, line) = message.split_once(' ')?;
         let t = self.tabs.get(&tab)?;
         let start = t.line_start(section.parse().ok()?, line.parse::<u32>().ok()?.checked_add(1)?)?;
-        let length = t.doc.info().ok()?.length;
-        // A range that cuts a character gives no text: the start of the line then.
-        let rest = t.doc.text_range(Range16::new(start, length.saturating_sub(start).min(256))).unwrap_or_default();
-        let at = start + code_column(&rest);
-        if let Err(e) = t.doc.set_selection(&[Range16::new(at, 0)]).and_then(|()| t.doc.scroll_to(at, false)) {
-            self.host.log(LogLevel::Warn, &format!("the cursor does not move: {e}"));
+        let at = self.go_to_code(t.doc, start);
+        if let Err(e) = t.doc.scroll_to(at, false) {
+            self.host.log(LogLevel::Warn, &format!("the source does not follow: {e}"));
         }
         if let Some(c) = t.panel.view() {
             crate::view::focus_text(&c);
@@ -172,7 +172,23 @@ impl App {
         Some(())
     }
 
-    fn want(&mut self, wanted: Wanted) {
+    /// `start`: of the first line of the code. Returns where the cursor is.
+    pub fn go_to_code(&self, doc: Doc, start: u32) -> u32 {
+        let length = doc.info().map_or(0, |i| i.length);
+        // A range that cuts a character gives no text: the start of the line then.
+        let rest = doc.text_range(Range16::new(start, length.saturating_sub(start).min(256))).unwrap_or_default();
+        let at = start + code_column(&rest);
+        self.put_cursor(doc, at);
+        at
+    }
+
+    pub fn put_cursor(&self, doc: Doc, at: u32) {
+        if let Err(e) = doc.set_selection(&[Range16::new(at, 0)]) {
+            self.host.log(LogLevel::Warn, &format!("the cursor does not move: {e}"));
+        }
+    }
+
+    pub fn want(&mut self, wanted: Wanted) {
         let figures = &mut self.figures;
         figures.last = figures.last.wrapping_add(1);
         let id = figures.last;
@@ -211,7 +227,7 @@ impl App {
         let points = drawing.size;
         let name = self.file_name(wanted.tab, &drawing.title);
         let (host, language) = (self.host, wanted.source.language);
-        let done = Box::new(move |pixels: std::result::Result<Raster, Trouble>| {
+        let done = Box::new(move |pixels: std::result::Result<Pixels, Trouble>| {
             // Here, in the background: a large picture takes a while to pack.
             let data = pixels.map(|p| autoreleasepool(|_| png(&p, points)));
             later(host, move |a| match data {
@@ -357,17 +373,18 @@ impl App {
         let language: Language = source.language;
         let Some((serial, part)) = self.figures.large.as_mut().and_then(LargeView::next_part) else { return };
         let host = self.host;
-        let done = Box::new(move |pixels: std::result::Result<Raster, Trouble>| {
-            later(host, move |a| a.large_drawn(serial, pixels));
+        let done = Box::new(move |pixels: std::result::Result<Pixels, Trouble>| {
+            let shot = pixels.map(|p| autoreleasepool(|_| Shot::new(&p)));
+            later(host, move |a| a.large_drawn(serial, shot));
         });
         self.diagrams.raster(language, part, done);
     }
 
-    fn large_drawn(&mut self, serial: u64, pixels: std::result::Result<Raster, Trouble>) {
+    fn large_drawn(&mut self, serial: u64, shot: std::result::Result<Option<Shot>, Trouble>) {
         let Some(view) = &mut self.figures.large else { return };
-        match pixels {
-            Ok(raster) => {
-                view.tile(serial, bitmap(&raster));
+        match shot {
+            Ok(shot) => {
+                view.tile(serial, shot);
                 self.large_draws();
             }
             // Not again by itself: the next change of the view tries once more.
@@ -402,8 +419,8 @@ fn export_part(d: &Drawing) -> (Part, bool) {
 }
 
 /// A PNG that other programs show as large as the diagram, `points`, and as sharp as it is.
-fn png(raster: &Raster, points: (f64, f64)) -> Option<Vec<u8>> {
-    let bitmap: Retained<NSBitmapImageRep> = bitmap(raster)?;
+fn png(pixels: &Pixels, points: (f64, f64)) -> Option<Vec<u8>> {
+    let bitmap: Retained<NSBitmapImageRep> = bitmap(pixels)?;
     bitmap.setSize(NSSize::new(points.0, points.1));
     // SAFETY: no properties, so none of a wrong type.
     let data = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) };

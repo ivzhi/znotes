@@ -1,6 +1,7 @@
 //! Numbers of widgets. znotes keeps the view of a widget while its number stays in the layer, so the same object of the
 //! document has to get the same number after every parse: an image must not blink when the text above it changes.
 
+use crate::diagram_wire::Language;
 use std::collections::HashMap;
 use znotes_plugin::Range16;
 
@@ -15,6 +16,8 @@ pub enum Kind {
     /// With its address.
     Image(String),
     Table,
+    /// Its text may change.
+    Diagram(Language),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

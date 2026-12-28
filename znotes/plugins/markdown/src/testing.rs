@@ -27,6 +27,10 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     if name == "test-panic" {
         panic!("test");
     }
+    if name == "test-hidden-room" {
+        app.hidden_room = arg.parse().map_err(|_| Error::INVALID_ARG)?;
+        return Ok(());
+    }
     if name == "test-hold-images" {
         app.held = Some(Vec::new());
         return Ok(());
@@ -86,6 +90,11 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     if name == "test-press-load" {
         app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?.press();
         return Ok(());
+    }
+    // A button of the error of the first diagram in the text that has one: `<number>[ <address>]`.
+    if name == "test-press-diagram" {
+        let (number, before) = arg.split_once(' ').map_or((arg, None), |(n, address)| (n, Some(address)));
+        return app.press_diagram(key, number.parse().unwrap_or(0), before).ok_or(Error::PLUGIN);
     }
     let next = app.id();
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;
@@ -181,7 +190,13 @@ fn state(app: &App, key: u64) -> String {
                 quote(url, &mut out);
                 let _ = write!(out, ":[{width},{height}]");
             }
-            out.push('}');
+            let _ = write!(
+                out,
+                "}},\"drawn\":{},\"waiting\":{}",
+                l.drawn_diagrams(),
+                l.diagrams.len() - l.drawn_diagrams()
+            );
+            let _ = write!(out, ",\"diagrams\":[{}]", l.diagram_state());
         }
         let first = t.doc.visible_range().and_then(|v| t.doc.text_range(v)).unwrap_or_default();
         out.push_str(",\"first\":");

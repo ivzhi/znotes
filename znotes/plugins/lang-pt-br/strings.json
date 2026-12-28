@@ -3192,9 +3192,9 @@
         "ru": "Нет доступа к файлу: {}",
         "text": "Sem acesso ao arquivo: {}"
       },
-      "No diagram: the commands for diagrams work in Split": {
-        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите»",
-        "text": "Nenhum diagrama: os comandos de diagramas funcionam em «Dividido»"
+      "No diagram: the commands for diagrams work in Split and WYSIWYG": {
+        "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите» и WYSIWYG",
+        "text": "Nenhum diagrama: os comandos de diagramas funcionam em «Dividido» e WYSIWYG"
       },
       "Not an ordinary file: {}": {
         "ru": "Это не обычный файл: {}",

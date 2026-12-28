@@ -287,7 +287,7 @@ texts! {
     DIAGRAM_COPY: "Диаграмма: копировать картинку", "Diagram: Copy Picture";
     DIAGRAM_SAVE: "Диаграмма: сохранить PNG…", "Diagram: Save PNG…";
     // note: a short message: the command did nothing; "Split" is a view mode
-    NO_DIAGRAM: "Нет диаграммы: команды для диаграмм работают в «Сплите»", "No diagram: the commands for diagrams work in Split";
+    NO_DIAGRAM: "Нет диаграммы: команды для диаграмм работают в «Сплите» и WYSIWYG", "No diagram: the commands for diagrams work in Split and WYSIWYG";
     // note: a short message: the diagram at the cursor is still being drawn or has an error
     NO_PICTURE: "У этой диаграммы ещё нет картинки", "This diagram has no picture yet";
     COPIED: "Картинка скопирована", "The picture is copied";
