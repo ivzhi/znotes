@@ -146,6 +146,22 @@ final class DecorationEditorTests: DecorationTestCase {
     }
 
     /// The last lines of such a widget take no place: the caret would not be seen there.
+    /// The background and the font of the source are not drawn around a view that stands for it, and they come back with it.
+    func testNothingIsDrawnUnderAView() {
+        make("a\n```\ncode\n```\nb")
+        let block = range("```\ncode\n```")
+        var view = widget(.custom, block, height: 80)
+        view.reveal = .inside(block)
+        var background = Decoration(.block, block)
+        background.background = Decoration.Color.codeBackground.rawValue
+        set([view, background])
+        XCTAssertTrue(tv.drawnRows.allSatisfy { $0.look?.blocks.isEmpty ?? true })
+        tv.setSelectedRange(NSRange(location: block.location, length: 0))
+        settle()
+        XCTAssertEqual(tv.drawnRows.filter { $0.look?.blocks.isEmpty == false }.count, 3)
+        XCTAssertTrue(tv.drawnRows.allSatisfy { $0.look?.widgets.isEmpty ?? true })
+    }
+
     func testCaretIsSeenAroundAWidgetOfSeveralLines() {
         make("a\n1\n2\n3\nb")
         let table = range("1\n2\n3"), below = range("b").location

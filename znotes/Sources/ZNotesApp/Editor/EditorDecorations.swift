@@ -36,7 +36,14 @@ final class EditorDecorations {
     /// Decorations of the paragraph at `range`. None in a very long line: TextKit has it in pieces.
     func placed(in range: NSRange) -> [DecorationStore.Placed] {
         guard !store.isEmpty, lines.contentRange(ofLine: lines.line(at: range.location)).length <= ZSoftLongLine else { return [] }
-        let placed = store.decorations(in: range)
+        var placed = store.decorations(in: range)
+        // A view stands for everything in its lines: a background under it would be seen around it.
+        let views = placed.filter { $0.decoration.kind == .widget && $0.decoration.widgetKind == .custom && !$0.isRevealed }
+        if !views.isEmpty {
+            placed.removeAll { p in
+                p.decoration.kind != .widget && views.contains { NSUnionRange($0.decoration.range, p.decoration.range) == $0.decoration.range }
+            }
+        }
         guard store.hasTables else { return placed }
         // A grid stands for everything in it. Its source is shown with all of its markup.
         let tables = placed.filter(\.decoration.isTable)
@@ -142,18 +149,18 @@ final class EditorDecorations {
     // Only for the arrows and the mouse; everything else puts the caret exactly where it was told to.
 
     /// Where an arrow key that was to put the caret at `target` puts it. Not on a line that takes no place: the caret
-    /// would not be seen there.
-    func arrowStop(from: Int, to target: Int) -> Int {
+    /// would not be seen there. `byRow`: the key goes one row up.
+    func arrowStop(from: Int, to target: Int, byRow: Bool = false) -> Int {
         guard !store.isEmpty, !isInLongLine(target) else { return target }
         let isForward = target >= from
-        var at = store.arrowStop(from: from, to: target)
+        var at = store.arrowStop(from: from, to: target, entering: true, byRow: byRow)
         while hasNoPlace(at) {
             let line = lines.line(at: at)
             // Nothing is seen up to the end of the text: only there, for typing.
             guard isForward ? line + 1 < lines.lineCount : line > 0 else { return isForward ? lines.length : 0 }
             let next = isForward ? lines.start(ofLine: line + 1) : NSMaxRange(lines.contentRange(ofLine: line - 1))
             if isInLongLine(next) { return next }
-            at = store.arrowStop(from: at, to: next)
+            at = store.arrowStop(from: at, to: next, entering: true)
         }
         return at
     }

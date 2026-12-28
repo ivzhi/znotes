@@ -401,6 +401,26 @@ final class DecorationStoreTests: XCTestCase {
         XCTAssertEqual(p.store.arrowStop(from: image.location, to: image.location + 1), image.location + 1)
     }
 
+    /// A widget of many lines that opens with the cursor in it: the arrows go in from the side they come from.
+    func testArrowsEnterWhatOpensWithTheCursor() throws {
+        let p = Page("ab\n```\ncode\n```\ncd\n[1]\n")
+        let whole = p.range("```\ncode\n```"), end = NSMaxRange(whole)
+        var block = widget(1, whole)
+        block.reveal = .inside(whole)
+        try p.put([block, Decoration(.hide, NSRange(location: whole.location, length: 3), reveal: .inside(whole)), widget(2, p.range("[1]"))])
+        func stop(_ from: Int, _ to: Int, byRow: Bool = false) -> Int { p.store.arrowStop(from: from, to: to, entering: true, byRow: byRow) }
+        XCTAssertEqual(stop(1, whole.location + 1), whole.location, "down")
+        XCTAssertEqual(stop(end + 2, whole.location + 1, byRow: true), end, "up")
+        XCTAssertEqual(stop(end + 1, whole.location, byRow: true), end, "up from the first column")
+        XCTAssertEqual(stop(end + 1, whole.location), whole.location, "to the start of the text, when it is there")
+        XCTAssertEqual(stop(end + 2, 1, byRow: true), 1, "past it")
+        XCTAssertEqual(stop(p.text.length, p.range("[1]").location + 1), p.range("[1]").location, "a widget that opens on its line is passed")
+        XCTAssertEqual(p.store.arrowStop(from: 1, to: whole.location + 1), end, "the mouse has the far edge")
+        // Open already.
+        p.select(.linear, NSRange(location: whole.location, length: 0))
+        XCTAssertEqual(stop(whole.location, whole.location + 4), whole.location + 4)
+    }
+
     func testSelectionInsideHiddenIsTakenAsItIs() throws {
         let p = Page("a****b")
         try p.put([Decoration(.hide, NSRange(location: 1, length: 4), reveal: .inside(NSRange(location: 3, length: 0)))])

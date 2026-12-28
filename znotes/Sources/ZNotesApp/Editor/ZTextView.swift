@@ -1032,7 +1032,7 @@ final class ZTextView: PlainTextView {
     }
 
     /// An arrow key does not stop inside hidden text, but at its far edge.
-    private func jumpHidden(from old: NSRange) {
+    private func jumpHidden(from old: NSRange, byRow: Bool) {
         guard let decorations, !decorations.isEmpty, !hasMultiSelection else { return }
         let new = selectedRange()
         guard new != old else { return }
@@ -1042,7 +1042,7 @@ final class ZTextView: PlainTextView {
         let to = movedStart ? new.location : NSMaxRange(new)
         // Where it came from tells only the direction.
         let from = new.length == 0 && old.length > 0 ? (to <= old.location ? to + 1 : to) : movedStart ? old.location : NSMaxRange(old)
-        let stop = decorations.arrowStop(from: from, to: to)
+        let stop = decorations.arrowStop(from: from, to: to, byRow: byRow)
         guard stop != to else { return }
         extendSelection(from: new.length == 0 ? stop : movedStart ? NSMaxRange(new) : new.location, to: stop)
     }
@@ -1062,7 +1062,7 @@ final class ZTextView: PlainTextView {
         setSelectedRange(NSRange(location: end, length: 0))
         super.doCommand(by: selector)
         let new = selectedRange(), to = new.location == end ? NSMaxRange(new) : new.location
-        extendSelection(from: anchor, to: decorations?.arrowStop(from: end, to: to) ?? to)
+        extendSelection(from: anchor, to: decorations?.arrowStop(from: end, to: to, byRow: NSStringFromSelector(selector).hasPrefix("moveUp")) ?? to)
         return true
     }
 
@@ -1342,7 +1342,7 @@ final class ZTextView: PlainTextView {
             let old = selectedRange(), caret = decorations.hasTables ? caretRect(at: old.location) : nil
             super.doCommand(by: selector)
             let goToTable = enterTable(from: old, caret: caret, by: selector)
-            if goToTable == nil { jumpHidden(from: old) }
+            if goToTable == nil { jumpHidden(from: old, byRow: name.hasPrefix("moveUp")) }
             return goToTable
         }
         goToTable?()
