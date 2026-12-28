@@ -1278,6 +1278,7 @@ enum TestHooks {
                     "lineEnding": doc.lineEnding.rawValue,
                     "selection": [doc.selection.location, doc.selection.length],
                     "monospaced": doc.monospaced,
+                    "formattedMonospaced": doc.formattedMonospaced,
                     "indent": doc.effectiveIndent(settings: app.effectiveSettings, text: doc.text as NSString).token,
                 ]
                 if doc === wc.activeDocument, let editor = doc.editor, let top = topRowOnScreen(editor) { t["top"] = [top.line, top.column] }

@@ -527,6 +527,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             self?.app.markSessionChanged()
             if let doc { PluginHost.shared?.runtime.selectionChanged(doc) }
         }
+        editor.onFontSwitch = { [weak self] in self?.editorToolbar.setNeedsRefresh() }
         editor.onScroll = { [weak self, weak doc] in
             self?.app.markSessionChanged()
             if let doc { PluginHost.shared?.runtime.scrolled(doc) }
@@ -758,7 +759,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                             lineEnding: d.lineEnding, selection: [sel.location, sel.length], scrollY: d.scrollY,
                             fingerprint: d.fingerprint, indent: d.indentOverride,
                             plugins: PluginHost.shared?.runtime.tabStateForSession(d.id),
-                            monospaced: d.monospaced, language: d.languageOverride?.token,
+                            monospaced: d.monospaced, formattedMonospaced: d.formattedMonospaced, language: d.languageOverride?.token,
                             lineEndingChosen: d.lineEndingChosen ? true : nil,
                             rawOffsets: d.restoredSelectionCountsLF && !d.wasShown ? nil : true, top: d.top,
                             suggestedName: d.isUntitled ? d.suggestedName : nil)
@@ -877,7 +878,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     }
 
     /// The font of the current tab only; the text and the tab's saved state stay as they are.
-    @objc func toggleMonospacedFont(_ sender: Any?) { activeDocument?.monospaced.toggle() }
+    @objc func toggleMonospacedFont(_ sender: Any?) { activeDocument?.showsMonospaced.toggle() }
 
     @objc func zoomIn(_ sender: Any?) { app.changeFontSize(by: 1) }
     @objc func zoomOut(_ sender: Any?) { app.changeFontSize(by: -1) }
@@ -974,7 +975,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let doc = activeDocument
         switch item.action {
         case #selector(ZNotesActions.toggleMonospacedFont(_:)):
-            item.state = doc?.monospaced == true ? .on : .off
+            item.state = doc?.showsMonospaced == true ? .on : .off
             return doc != nil
         case #selector(ZNotesListActions.toggleChecklist(_:)), #selector(ZNotesListActions.toggleBulletedList(_:)),
              #selector(ZNotesListActions.toggleNumberedList(_:)), #selector(ZNotesListActions.toggleListItemDone(_:)):

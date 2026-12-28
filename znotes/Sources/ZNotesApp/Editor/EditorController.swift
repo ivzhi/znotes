@@ -25,7 +25,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private var suppressChanges = false
     /// Undo or redo has changed the characters, and the text view has not reported it yet.
     private var unreportedHistoryChange = false
-    /// Font choice the text is currently laid out with (`Document.monospaced`).
+    /// Font choice the text is currently laid out with (`Document.showsMonospaced`).
     private var typographyMonospaced = true
     private(set) var settings: AppSettings
     private(set) var highlighter: SyntaxHighlighter?
@@ -50,6 +50,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private(set) var indent: IndentStyle = .spaces(4)
     var onSelectionChange: (() -> Void)?
     var onScroll: (() -> Void)?
+    /// The text is shown in the other one of the two fonts.
+    var onFontSwitch: (() -> Void)?
     /// Every change of the characters: range before the edit and the inserted text (plugins' TEXT_CHANGED).
     var onTextEdited: ((NSRange, String) -> Void)?
     /// Before every change of the characters: the range and the length of its replacement. The text is still the old one.
@@ -163,13 +165,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private func columnLimit(_ s: AppSettings) -> TextColumn.Limit? {
         guard document.hasTextColumn, s.wrapLines, let (unit, value) = s.markdownWidth else { return nil }
         if unit == .percent { return .fraction(CGFloat(value) / 100) }
-        invisiblesFlag.configure(for: Self.font(s, monospaced: document.monospaced))
-        return .points(TextColumn.width(of: value, in: Self.font(s, monospaced: document.monospaced)) + (s.showInvisibles ? invisiblesFlag.labelWidth : 0))
+        invisiblesFlag.configure(for: Self.font(s, monospaced: document.showsMonospaced))
+        return .points(TextColumn.width(of: value, in: Self.font(s, monospaced: document.showsMonospaced)) + (s.showInvisibles ? invisiblesFlag.labelWidth : 0))
     }
 
-    /// A plugin has begun or stopped showing formatted text.
+    /// A plugin has begun or stopped showing formatted text: the font and the column change in one layout.
     func textColumnChanged() {
-        guard latestSettings.limitMarkdownWidth, latestSettings.wrapLines else { return }
+        let hasColumn = latestSettings.limitMarkdownWidth && latestSettings.wrapLines
+        guard hasColumn || typographyMonospaced != document.showsMonospaced else { return }
         // During an edit TextKit must not hear of another one.
         guard textView.textStorage?.editedMask.isEmpty ?? true, !textView.isLayingOut else {
             DispatchQueue.main.async { [weak self] in self?.textColumnChanged() }
@@ -192,9 +195,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             return
         }
         pendingSettings = nil
-        // Other margins break the lines elsewhere, as another width of the window does: the same row stays through both.
+        // Other margins and the other font break the lines elsewhere, as another width of the window does: the same row stays.
         let isOtherWidth = !initial && s.wrapLines == settings.wrapLines
-            && (s.textMargin != settings.textMargin || columnLimit(s) != textView.columnLimit)
+            && (s.textMargin != settings.textMargin || columnLimit(s) != textView.columnLimit || typographyMonospaced != document.showsMonospaced)
         let kept = isOtherWidth ? topToKeep() : nil, top = initial || isOtherWidth ? nil : topRow()
         let layoutChanged = applyNow(s, initial: initial)
         if layoutChanged {
@@ -227,7 +230,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let recolored = ColorTheme.allCases.contains { old.colors[$0].editorText != s.colors[$0].editorText }
         if old.colors != s.colors { applyColors(ofText: recolored) }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
-            || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced
+            || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.showsMonospaced
         let limit = columnLimit(s), hadColumn = textView.columnLimit != nil, columnFlips = hadColumn != (limit != nil)
         invisiblesFlag.wraps = s.wrapLines
         textView.limitWidth(to: limit)
@@ -339,7 +342,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         // NSTextView keeps the attributes a composition (input method, dead key) began with and brings them back when
         // it ends: everything typed after that would have the old size. So the composition ends first.
         textView.finishComposition()
-        typographyMonospaced = document.monospaced
+        let isSwitched = typographyMonospaced != document.showsMonospaced
+        typographyMonospaced = document.showsMonospaced
         let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()
         let space = (" " as NSString).size(withAttributes: [.font: font]).width
@@ -372,6 +376,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         ruler.invalidateThickness()
         decorations.stylesChanged()
         textView.forgetWidth()
+        if isSwitched { onFontSwitch?() }
     }
 
     private func applyWrap(_ wrap: Bool) {
