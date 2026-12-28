@@ -20,8 +20,6 @@ final class FolderTreeTests: XCTestCase {
         // macOS delays the timers of an app that nobody sees, as with a locked screen. The tests time what the user sees.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "FolderTreeTests")
         support = treeTestFolder("znotes-tree")
-        // A late save of the settings writes the folder again after tearDown.
-        removeAtExit(support)
         let files = support.appendingPathComponent("files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         root = files.standardizedFileURL.path

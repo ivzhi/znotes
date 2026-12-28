@@ -26,7 +26,14 @@ class LanguageE2ECase: XCTestCase {
     /// The copy that znotes starts when it restarts itself writes its session when it quits, which can be after the test
     /// has all it needs: without waiting for it that would make the folder again after its removal.
     private func endRestartedCopies() {
-        if !wait(10, { processesOfTheTest().isEmpty }) { processesOfTheTest().forEach { kill($0, SIGKILL) } }
+        // The restart goes through `/bin/sh`, and `ps` does not show the environment of the programs of macOS: for a moment
+        // the list can be empty although the next copy is still to start. So it has to stay empty for a while.
+        var lastSeen = Date()
+        let ended = wait(10) {
+            if !processesOfTheTest().isEmpty { lastSeen = Date() }
+            return Date().timeIntervalSince(lastSeen) > 0.5
+        }
+        if !ended { processesOfTheTest().forEach { kill($0, SIGKILL) } }
     }
 
     /// The processes that have the folder of znotes of this test in their environment.
