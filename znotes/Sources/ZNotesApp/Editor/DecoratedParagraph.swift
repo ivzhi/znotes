@@ -18,6 +18,10 @@ struct ParagraphLook {
         var isChecked: Bool
         /// Its first character stands for the whole widget on the screen.
         var at: Int
+        /// Of a text widget, as it is drawn.
+        var text: NSAttributedString?
+        /// Of the font of the line: from the lower edge of the widget to the baseline.
+        var descender: CGFloat = 0
     }
 
     /// In a column of text: the paragraph takes more room than the column. nil: it is in the column.
@@ -43,15 +47,18 @@ final class WidgetAttachment: NSTextAttachment {
     private let visibleWidth: () -> CGFloat
     /// The size of a table in this much room.
     private let tableSize: ((CGFloat) -> NSSize?)?
+    private let text: NSAttributedString?
     /// Left edge of the text in its container.
     private let start: CGFloat
 
-    init(_ decoration: Decoration, font: NSFont, start: CGFloat, visibleWidth: @escaping () -> CGFloat, tableSize: ((CGFloat) -> NSSize?)? = nil) {
+    init(_ decoration: Decoration, font: NSFont, start: CGFloat, visibleWidth: @escaping () -> CGFloat, tableSize: ((CGFloat) -> NSSize?)? = nil,
+         text: NSAttributedString? = nil) {
         self.start = start
         self.decoration = decoration
         self.font = font
         self.visibleWidth = visibleWidth
         self.tableSize = tableSize
+        self.text = text
         super.init(data: nil, ofType: nil)
     }
 
@@ -64,6 +71,7 @@ final class WidgetAttachment: NSTextAttachment {
         if let size = tableSize?(room) { return CGRect(x: 0, y: 0, width: min(size.width, room), height: size.height) }
         let width: CGFloat = switch decoration.widgetKind {
         case .checkbox: ceil(font.pointSize * 1.4)
+        case .text: min(ceil(text?.size().width ?? 0), room)
         case .rule: 1 // drawn up to the edge of the text, see `drawBlocks`
         default: decoration.widgetWidth > 0 ? min(CGFloat(decoration.widgetWidth), room) : max(1, room - max(0, position.x - start))
         }
@@ -145,6 +153,9 @@ struct DecorationStyler {
                 if coversLine, isLarger || d.widgetHeight > 0 || d.isTable { r.length = range.length }
                 let isStart = whole.location >= range.location && !look.hidden.contains { NSIntersectionRange($0, r).length > 0 }
                 let font = s.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont ?? mono
+                // Without the rest: the indents of the paragraph are not those of the widget.
+                let color = s.attribute(.foregroundColor, at: r.location, effectiveRange: nil) as? NSColor ?? .textColor
+                let text = d.text.map { widgetText($0, d, [.font: font, .foregroundColor: color]) }
                 hide(r, s, &look)
                 guard isStart else { continue }
                 let first = (s.string as NSString).rangeOfComposedCharacterSequence(at: r.location)
@@ -159,9 +170,9 @@ struct DecorationStyler {
                 }
                 if start == 0, let column { start = column.reserve }
                 s.addAttribute(.attachment, value: WidgetAttachment(d, font: font, start: start, visibleWidth: room,
-                                                                    tableSize: d.isTable ? { size(id, $0) } : nil), range: one)
+                                                                    tableSize: d.isTable ? { size(id, $0) } : nil, text: text), range: one)
                 look.widgets.append(.init(id: id, kind: d.widgetKind,
-                                          isChecked: d.isChecked, at: r.location))
+                                          isChecked: d.isChecked, at: r.location, text: text, descender: font.descender))
             default: break
             }
         }
@@ -192,20 +203,26 @@ struct DecorationStyler {
             bold.styleFlags = Decoration.Styles.bold.rawValue
             style(bold, whole, s, &look)
         }
-        var gone: [(range: NSRange, new: String)] = [], code: [NSRange] = []
+        var gone: [(range: NSRange, new: NSAttributedString)] = [], texts: [(range: NSRange, mark: Decoration)] = [], code: [NSRange] = []
         for d in marks {
             let r = NSIntersectionRange(d.range, whole)
             guard r.length > 0 else { continue }
             if d.kind == .style {
                 style(d, r, s, &look)
                 if d.styles.contains(.mono) { code.append(r) }
-            } else if d.kind == .hide, !showsSource { gone.append((r, "")) }
+            } else if d.kind == .hide { gone.append((r, NSAttributedString())) }
+            else if d.text != nil { texts.append((r, d)) }
         }
         for b in look.backgrounds { if let color = Theme.color(token: b.color) { s.addAttribute(.backgroundColor, value: color, range: b.range) } }
         guard !showsSource else { return }
+        for (r, d) in texts {
+            // One that began in another cell is shown there.
+            let text = r.location == d.range.location ? d.text ?? "" : ""
+            gone.append((r, widgetText(text, d, s.attributes(at: r.location, effectiveRange: nil))))
+        }
         if s.string.contains("<") {
             for m in Self.lineBreak.matches(in: s.string, range: whole) where !code.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
-                gone.append((m.range, "\n"))
+                gone.append((m.range, NSAttributedString(string: "\n", attributes: s.attributes(at: m.range.location, effectiveRange: nil))))
             }
         }
         var end = Int.max
@@ -213,6 +230,19 @@ struct DecorationStyler {
             s.replaceCharacters(in: g.range, with: g.new)
             end = g.range.location
         }
+    }
+
+    /// The text of a widget with the look of the text it stands for, and its own on top.
+    private func widgetText(_ text: String, _ d: Decoration, _ around: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        var look = around
+        let font = around[.font] as? NSFont ?? mono
+        let own = Self.font(font, mono: d.styles.contains(.mono) ? mono : nil, bold: d.styles.contains(.bold), italic: d.styles.contains(.italic), scale: 1)
+        look[.font] = own
+        if d.styles.contains(.italic), !own.fontDescriptor.symbolicTraits.contains(.italic) { look[.obliqueness] = 0.2 }
+        if let color = Theme.color(token: d.foreground) { look[.foregroundColor] = color }
+        if d.styles.contains(.strike) { look[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if d.styles.contains(.underline) { look[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        return NSAttributedString(string: text, attributes: look)
     }
 
     private static let lineBreak = try! NSRegularExpression(pattern: "<br\\s*/?>", options: .caseInsensitive)
@@ -297,6 +327,8 @@ extension Theme {
         case .highlight: return .systemYellow.withAlphaComponent(0.3)
         case .warning: return .systemOrange
         case .error: return .systemRed
+        case .success: return .systemGreen
+        case .important: return .systemPurple
         case nil: return nil
         }
     }

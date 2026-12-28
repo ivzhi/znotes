@@ -114,8 +114,10 @@ public struct TabState: Codable, Equatable, Sendable {
     public var indent: IndentStyle?
     /// `LanguageChoice.token` of the language chosen by the user for this tab; nil while it follows the extension.
     public var language: String?
-    /// "Monospaced Font" of the tab; nil (sessions written before the two fonts) means on.
+    /// "Monospaced Font" of the source; nil (sessions written before the two fonts) means on.
     public var monospaced: Bool?
+    /// The same for formatted text (WYSIWYG); nil (sessions written before it had its own choice) means off.
+    public var formattedMonospaced: Bool?
     /// Plugin state of this tab, keyed by plugin id (optional: older sessions have none).
     public var plugins: [String: TabPluginState]?
     /// The user chose `lineEnding` for this tab; nil while it follows the file.
@@ -127,7 +129,7 @@ public struct TabState: Codable, Equatable, Sendable {
                 hasContent: Bool = false, encoding: TextEncoding = .utf8, hasBOM: Bool = false,
                 lineEnding: LineEnding = .lf, selection: [Int] = [0, 0], scrollY: Double = 0,
                 fingerprint: FileFingerprint? = nil, indent: IndentStyle? = nil, plugins: [String: TabPluginState]? = nil,
-                monospaced: Bool? = nil, language: String? = nil, lineEndingChosen: Bool? = nil, rawOffsets: Bool? = nil,
+                monospaced: Bool? = nil, formattedMonospaced: Bool? = nil, language: String? = nil, lineEndingChosen: Bool? = nil, rawOffsets: Bool? = nil,
                 top: ScrollAnchor? = nil, suggestedName: String? = nil) {
         self.suggestedName = suggestedName
         self.top = top
@@ -135,6 +137,7 @@ public struct TabState: Codable, Equatable, Sendable {
         self.rawOffsets = rawOffsets
         self.language = language
         self.monospaced = monospaced
+        self.formattedMonospaced = formattedMonospaced
         self.indent = indent
         self.plugins = plugins
         self.id = id

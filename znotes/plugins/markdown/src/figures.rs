@@ -1,4 +1,4 @@
-//! What is done with a diagram that is drawn: the large window, a copy of the picture, a PNG file.
+//! What is done with a diagram that is drawn: the large window, a copy of the picture, a PNG or an SVG file.
 //!
 //! The page and the large window send the text of the diagram, not the picture they show: a picture for copying is drawn
 //! on its own, in the light theme when the diagram has no colors of its own.
@@ -38,14 +38,15 @@ pub enum Act {
     Open,
     Copy,
     Save,
+    SaveSvg,
 }
 
 impl Act {
-    pub const ALL: [Act; 6] = [Act::In, Act::Out, Act::Fit, Act::Open, Act::Copy, Act::Save];
+    pub const ALL: [Act; 7] = [Act::In, Act::Out, Act::Fit, Act::Open, Act::Copy, Act::Save, Act::SaveSvg];
 
     /// In page.js, and after `diagram-` in the names of commands.
     pub fn name(self) -> &'static str {
-        ["in", "out", "fit", "open", "copy", "save"][self as usize]
+        ["in", "out", "fit", "open", "copy", "save", "svg"][self as usize]
     }
 
     /// Of a button.
@@ -57,6 +58,7 @@ impl Act {
             Act::Open => &strings::OPEN_LARGE,
             Act::Copy => &strings::COPY_PICTURE,
             Act::Save => &strings::SAVE_PNG,
+            Act::SaveSvg => &strings::SAVE_SVG,
         }
     }
 
@@ -74,6 +76,7 @@ pub fn register(host: Host) -> Result<()> {
         &strings::DIAGRAM_OPEN,
         &strings::DIAGRAM_COPY,
         &strings::DIAGRAM_SAVE,
+        &strings::DIAGRAM_SAVE_SVG,
     ];
     for (act, title) in Act::ALL.into_iter().zip(titles) {
         host.register_command(&Command::titled(&format!("diagram-{}", act.name()), &title.get(host)))?;
@@ -86,7 +89,7 @@ pub fn register(host: Host) -> Result<()> {
 pub struct Wanted {
     /// The tab it is from.
     pub tab: u64,
-    /// `Open`, `Copy` or `Save`.
+    /// `Open`, `Copy`, `Save` or `SaveSvg`.
     pub act: Act,
     pub source: Source,
     /// Asked for by the large window: its answers go there too.
@@ -95,12 +98,12 @@ pub struct Wanted {
     pub quiet: bool,
 }
 
-/// A PNG that is ready.
-struct Png {
+/// A PNG or an SVG that is ready.
+struct Picture {
     data: Vec<u8>,
     /// Less sharp than it should be: the diagram is too large.
     smaller: bool,
-    /// For the file.
+    /// For the file, without what stands after the dot.
     name: String,
 }
 
@@ -112,7 +115,7 @@ pub struct Figures {
     pub large: Option<LargeView>,
     /// The tab and the text of what the large window shows.
     shown: Option<(u64, Source)>,
-    /// Tests: where "Save PNG…" writes without asking.
+    /// Tests: where "Save PNG…" and "Save SVG…" write without asking.
     pub save_to: Option<PathBuf>,
 }
 
@@ -220,6 +223,13 @@ impl App {
         };
         match wanted.act {
             Act::Open => self.open_large(wanted.tab, wanted.source, drawing, !wanted.quiet),
+            Act::SaveSvg => {
+                let name = self.file_name(wanted.tab, &drawing.title);
+                match svg_file(&drawing) {
+                    Some(svg) => self.save(wanted, Picture { data: svg.into(), smaller: false, name }),
+                    None => self.say(wanted.tab, wanted.large, strings::NO_DIAGRAM_ANSWER.get(self.host).into_owned()),
+                }
+            }
             _ => self.picture(wanted, drawing),
         }
     }
@@ -234,7 +244,7 @@ impl App {
             // Here, in the background: a large picture takes a while to pack.
             let data = pixels.map(|p| autoreleasepool(|_| png(&p, points)));
             later(host, move |a| match data {
-                Ok(Some(data)) => a.pictured(wanted, Png { data, smaller, name }),
+                Ok(Some(data)) => a.pictured(wanted, Picture { data, smaller, name }),
                 Ok(None) => a.say(wanted.tab, wanted.large, strings::NOT_COPIED.get(a.host).into_owned()),
                 Err(trouble) => a.say(wanted.tab, wanted.large, diagram::reason(a.host, &trouble)),
             });
@@ -242,7 +252,7 @@ impl App {
         self.diagrams.raster(language, part, done);
     }
 
-    fn pictured(&mut self, wanted: Wanted, png: Png) {
+    fn pictured(&mut self, wanted: Wanted, png: Picture) {
         if wanted.act == Act::Save {
             return self.save(wanted, png);
         }
@@ -264,21 +274,22 @@ impl App {
     }
 
     /// Asks where, in a sheet of the window the request came from.
-    fn save(&mut self, wanted: Wanted, png: Png) {
+    fn save(&mut self, wanted: Wanted, picture: Picture) {
+        let kind = if wanted.act == Act::SaveSvg { "svg" } else { "png" };
         if let Some(path) = self.figures.save_to.clone() {
-            return self.write_picture(&wanted, &png.data, png.smaller, &path);
+            return self.write_picture(&wanted, &picture.data, picture.smaller, &path);
         }
         let Some(mtm) = MainThreadMarker::new() else { return };
         let panel = NSSavePanel::savePanel(mtm);
         #[allow(deprecated)] // the new way needs another library for one word
-        panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("png")])));
-        panel.setNameFieldStringValue(&NSString::from_str(&png.name));
+        panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(kind)])));
+        panel.setNameFieldStringValue(&NSString::from_str(&format!("{}.{kind}", picture.name)));
         if let Some(folder) = self.tabs.get(&wanted.tab).and_then(|t| crate::app::folder_of(t.doc)) {
             panel.setDirectoryURL(folder.to_str().map(|f| NSURL::fileURLWithPath(&NSString::from_str(f))).as_deref());
         }
         let large = self.figures.large.as_ref().filter(|_| wanted.large).map(LargeView::window);
         let window = large.or_else(|| document_window(mtm));
-        let (host, shown, data, smaller) = (self.host, panel.clone(), png.data, png.smaller);
+        let (host, shown, data, smaller) = (self.host, panel.clone(), picture.data, picture.smaller);
         let done = RcBlock::new(move |response: NSModalResponse| {
             guarded(host, || {
                 let path = shown.URL().and_then(|u| u.path()).filter(|_| response == NSModalResponseOK);
@@ -307,7 +318,7 @@ impl App {
         let path = self.tabs.get(&tab).and_then(|t| t.doc.info().ok()?.path);
         let stem = path.as_deref().and_then(|p| Path::new(p).file_stem()?.to_str());
         let name = [Some(title), stem].into_iter().flatten().map(clean_name).find(|n| !n.is_empty());
-        name.unwrap_or_else(|| strings::DIAGRAM.get(self.host).into_owned()) + ".png"
+        name.unwrap_or_else(|| strings::DIAGRAM.get(self.host).into_owned())
     }
 
     /// A message of an action: on the page, and in the large window if the action was there.
@@ -410,15 +421,37 @@ impl App {
 /// The whole diagram as sharp as a copy is, or as sharp as the limit of a picture allows.
 fn export_part(d: &Drawing) -> (Part, bool) {
     let (width, height) = d.size;
-    let background = if d.backing == Backing::Dark { BLACK } else { WHITE };
     let scale = SHARP.min((MOST_PIXELS / (width * height)).sqrt());
-    let mut part = Part { svg: d.svg.clone(), scale, area: [0.0, 0.0, width, height], background };
+    let mut part = Part { svg: d.svg.clone(), scale, area: [0.0, 0.0, width, height], background: background(d) };
     // Sides are whole pixels: rounding may go over the limit.
     while part.pixels().is_none() && part.scale > 1e-6 {
         part.scale *= 0.99;
     }
     let smaller = part.scale < SHARP;
     (part, smaller)
+}
+
+/// The SVG that svg_clean.rs has made, with the background of a copy: other programs would show their own behind it.
+/// `None`: it does not start as that file does.
+fn svg_file(d: &Drawing) -> Option<String> {
+    let end = d.svg.find('>')?;
+    let (head, rest) = d.svg.split_at(end + 1);
+    let area = head.strip_prefix("<svg ")?.split_once(" viewBox=\"")?.1.split_once('"')?.0;
+    let mut numbers = area.split([' ', ',']).filter(|n| !n.is_empty()).map(|n| n.parse::<f64>().ok());
+    let mut number = || numbers.next().flatten();
+    let (x, y, width, height) = (number()?, number()?, number()?, number()?);
+    let [r, g, b, _] = background(d);
+    let under =
+        format!("<rect x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>");
+    Some([head, &under, rest].concat())
+}
+
+fn background(d: &Drawing) -> [u8; 4] {
+    if d.backing == Backing::Dark {
+        BLACK
+    } else {
+        WHITE
+    }
 }
 
 /// A PNG that other programs show as large as the diagram, `points`, and as sharp as it is.
@@ -467,6 +500,20 @@ mod tests {
             assert!(smaller && f64::from(width) * f64::from(height) <= MOST_PIXELS, "{size:?}");
             assert!(f64::from(width) * f64::from(height) > MOST_PIXELS / 2.0, "{size:?}");
         }
+    }
+
+    #[test]
+    fn a_file_has_a_background_under_everything() {
+        let file = |svg: &str, backing| svg_file(&Drawing { svg: svg.into(), ..drawing((10.0, 20.0), backing) });
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"20\" viewBox=\"-5 0,10 20.5\"><g></g></svg>";
+        let with = |color| {
+            let under = format!("><rect x=\"-5\" y=\"0\" width=\"10\" height=\"20.5\" fill=\"{color}\"/><g>");
+            Some(svg.replacen("><g>", &under, 1))
+        };
+        assert_eq!(file(svg, Backing::App), with("#ffffff"));
+        assert_eq!(file(svg, Backing::Light), with("#ffffff"));
+        assert_eq!(file(svg, Backing::Dark), with("#1e1e1e"));
+        assert_eq!(file("<svg/>", Backing::App), None);
     }
 
     #[test]

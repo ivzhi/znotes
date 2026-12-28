@@ -84,6 +84,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// What the last drawing showed, relative to the fragment; nil before the first one.
     private(set) var shownMatches: [NSRange]?
 
+    /// How many times it was drawn (tests).
+    private(set) var drawings = 0
+
     /// Nothing on the screen shows the fragment any more.
     func forgetDrawing() { shownMatches = nil }
 
@@ -179,9 +182,10 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// What decorations of plugins add to the paragraph.
     private var look: ParagraphLook? { (textElement as? ColoredParagraph)?.look }
 
-    /// In this order: backgrounds of the plugins, matches, the text in the colors of the syntax and the plugins, check boxes,
-    /// invisibles.
+    /// In this order: backgrounds of the plugins, matches, the text in the colors of the syntax and the plugins, check boxes
+    /// and texts of widgets, invisibles.
     override func draw(at point: CGPoint, in context: CGContext) {
+        drawings += 1
         let look = look
         for background in look?.backgrounds ?? [] {
             if let color = Theme.color(token: background.color) {
@@ -190,7 +194,10 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         }
         drawMatches(at: point, in: context)
         super.draw(at: point, in: context)
-        if let look { drawCheckboxes(of: look, at: point, in: context) }
+        if let look {
+            drawCheckboxes(of: look, at: point, in: context)
+            drawTexts(of: look, at: point, in: context)
+        }
         guard let flag, flag.on, let paragraph = textElement as? NSTextParagraph else { return }
         let str = paragraph.attributedString.string as NSString
         NSGraphicsContext.saveGraphicsState()
@@ -230,6 +237,21 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 context.textPosition = CGPoint(x: x, y: y + symbolFont.ascender.rounded())
                 CTLineDraw(symbol, context)
             }
+        }
+    }
+
+    /// On the baseline of the row, see `WidgetAttachment`.
+    private func drawTexts(of look: ParagraphLook, at point: CGPoint, in context: CGContext) {
+        guard let content = textLayoutManager?.textContentManager, look.widgets.contains(where: { $0.text != nil }) else { return }
+        for w in look.widgets {
+            guard let text = w.text, let at = content.location(rangeInElement.location, offsetBy: w.at) else { continue }
+            let place = frameForTextAttachment(at: at).offsetBy(dx: point.x, dy: point.y)
+            guard place.width > 0 else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            // In a very narrow window it does not fit.
+            context.clip(to: place.insetBy(dx: -1, dy: -place.height))
+            text.draw(with: NSRect(x: place.minX, y: place.maxY + w.descender, width: .greatestFiniteMagnitude, height: 0), options: [])
         }
     }
 

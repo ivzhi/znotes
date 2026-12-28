@@ -4097,6 +4097,12 @@
         "note": "in an example of a diagram: the state of an order",
         "text": ""
       },
+      "Caution": {
+        "ru": "Осторожно",
+        "en": "Caution",
+        "note": "a heading over a quote that starts with [!CAUTION], as on GitHub: an action may do harm",
+        "text": ""
+      },
       "Check the stock": {
         "ru": "Проверить наличие",
         "en": "Check the stock",
@@ -4225,6 +4231,11 @@
         "en": "Diagram: Save PNG…",
         "text": ""
       },
+      "Diagram: Save SVG…": {
+        "ru": "Диаграмма: сохранить SVG…",
+        "en": "Diagram: Save SVG…",
+        "text": ""
+      },
       "Diagram: Zoom In": {
         "ru": "Диаграмма: крупнее",
         "en": "Diagram: Zoom In",
@@ -4330,6 +4341,12 @@
         "ru": "Картинка…",
         "en": "Image…",
         "note": "a command that opens a window",
+        "text": ""
+      },
+      "Important": {
+        "ru": "Важно",
+        "en": "Important",
+        "note": "a heading over a quote that starts with [!IMPORTANT], as on GitHub",
         "text": ""
       },
       "In stock?": {
@@ -4466,6 +4483,12 @@
         "values": {
           "{}": "address or path that the diagram includes"
         },
+        "text": ""
+      },
+      "Note": {
+        "ru": "Примечание",
+        "en": "Note",
+        "note": "a heading over a quote that starts with [!NOTE], as on GitHub: useful information",
         "text": ""
       },
       "Numbered List": {
@@ -4610,6 +4633,12 @@
         "ru": "Сохранить PNG…",
         "en": "Save PNG…",
         "note": "a button that opens the window to save a diagram as an image",
+        "text": ""
+      },
+      "Save SVG…": {
+        "ru": "Сохранить SVG…",
+        "en": "Save SVG…",
+        "note": "a button that opens the window to save a diagram as a vector image",
         "text": ""
       },
       "Save the file so that the diagram can include other files": {
@@ -4945,6 +4974,12 @@
         "note": "name of a kind of diagram",
         "text": ""
       },
+      "Tip": {
+        "ru": "Совет",
+        "en": "Tip",
+        "note": "a heading over a quote that starts with [!TIP], as on GitHub: a piece of advice",
+        "text": ""
+      },
       "Toggle Done": {
         "ru": "Отметить пункт",
         "en": "Toggle Done",
@@ -4965,6 +5000,12 @@
         "ru": "WYSIWYG",
         "en": "WYSIWYG",
         "note": "view mode: the text of the document is formatted while it is edited; a common abbreviation, usually not translated",
+        "text": ""
+      },
+      "Warning": {
+        "ru": "Предупреждение",
+        "en": "Warning",
+        "note": "a heading over a quote that starts with [!WARNING], as on GitHub: something may go wrong",
         "text": ""
       },
       "Website": {

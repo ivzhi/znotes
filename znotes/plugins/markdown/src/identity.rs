@@ -13,6 +13,7 @@ const SHORTEST_TABLE: u32 = 3;
 pub enum Kind {
     CheckBox,
     Rule,
+    Alert,
     /// With its address.
     Image(String),
     Table,

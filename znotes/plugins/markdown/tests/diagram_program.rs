@@ -146,8 +146,14 @@ impl Raw {
     }
 
     fn draw(&mut self, text: &str) -> Result<Drawing, Failure> {
-        let request =
-            Request::Draw { dark: false, font: String::new(), text: text.into(), files: vec![], links: vec![] };
+        let request = Request::Draw {
+            dark: false,
+            font: String::new(),
+            text: text.into(),
+            files: vec![],
+            links: vec![],
+            bounds: Bounds::NONE,
+        };
         send(self.0.stdin.as_mut().unwrap(), &request.bytes()).unwrap();
         read_drawing(self.0.stdout.as_mut().unwrap()).unwrap()
     }
@@ -595,6 +601,29 @@ fn include(problem: Problem) -> Result<Drawing, Trouble> {
     Err(Trouble::Include(problem))
 }
 
+/// Paths that the engine puts together take the time of the drawing: what does not fit into it is not drawn, and the
+/// others are.
+#[test]
+fn time_of_built_paths() {
+    let mut tab = Tab::new("time");
+    tab.write("com.puml", "!include <C4/C4_Container>");
+    let one = |i: u32| {
+        let lines =
+            (0..12).map(|n| format!("Person(p{n}, \"P{i}_{n}\")\nRel(p{n}, s, \"uses\")\n")).collect::<String>();
+        format!("!$f = \"com\" + \".puml\"\n!include $f\nSystem(s, \"S\")\n{lines}")
+    };
+    let many = |count| (0..count).map(one).collect::<Vec<_>>().join("\n@enduml\n@startuml\n");
+    // As soon as there is time for one of them, on this machine and as busy as it is, there is an answer.
+    let mut longest = Duration::from_secs(1);
+    let shown = loop {
+        match tab.draw(&drawer_with(Path::new(&*PROGRAM), longest, NEVER_IDLE), &many(20)) {
+            Err(Trouble::TooLong) if longest < LONG => longest = longest.mul_f64(1.5),
+            other => break other.map(|d| d.shown),
+        }
+    };
+    assert!(matches!(shown, Ok((1..=19, 20))), "{longest:?}: {shown:?}");
+}
+
 /// AC-D7.
 #[test]
 fn files_of_a_diagram() {
@@ -646,6 +675,12 @@ fn files_that_include_themselves() {
     tab.write("c.puml", "!include d.puml\nclass Second");
     tab.write("d.puml", "class D");
     assert_eq!(tab.texts(&d, "!include d.puml\n!include c.puml\n!include_many c.puml"), ["D", "Second"]);
+    // In any diagram of a block, also a path that only the engine can put together.
+    let next = "class First\n@enduml\n@startuml\n";
+    assert_eq!(tab.texts(&d, &format!("{next}!include c.puml")), ["D", "First", "Second"]);
+    assert_eq!(tab.texts(&d, &format!("{next}!$f = \"d\" + \".puml\"\n!include $f")), ["D", "First"]);
+    let web = format!("{next}!include https://a.b/x.puml");
+    assert_eq!(tab.addresses(&d, &web), ["https://a.b/x.puml"]);
 }
 
 /// Nothing of a file or of an answer gets into an address that is offered, and no address is chosen by them.
@@ -983,12 +1018,17 @@ fn an_idle_program_ends() {
     let copy = std::env::temp_dir().join(format!("znotes-idle-{}", std::process::id()));
     std::fs::copy(&*PROGRAM, &copy).unwrap();
     let name = copy.file_name().unwrap().to_str().unwrap();
-    let (d, rx) = drawer_with(&copy, PATIENT, Duration::from_millis(500));
+    // The processes are counted before the time without work begins: after it, on a slow machine, there may be none.
+    let (tx, rx) = channel();
+    let (tx, running) = (Mutex::new(tx), name.to_string());
+    let done = Arc::new(move |_, drawn: Result<Drawing, Trouble>| {
+        tx.lock().unwrap().send((drawn.is_ok(), children(&running).len())).is_ok()
+    });
+    let d = Drawer::with(copy.clone(), done, PATIENT, Duration::from_millis(500), || false);
     assert_eq!(children(name).len(), 0, "nothing runs before it is needed");
     for i in 1..=2 {
         d.draw(i, source("graph TD; A-->B"));
-        assert!(rx.recv_timeout(LONG).unwrap().1.is_ok());
-        assert_eq!(children(name).len(), 1);
+        assert_eq!(rx.recv_timeout(LONG).unwrap(), (true, 1));
         assert!(wait(|| children(name).is_empty()));
     }
     std::fs::remove_file(&copy).unwrap();
@@ -1002,6 +1042,6 @@ fn the_program_does_not_outlive_its_reader() {
     drop(raw.0.stdin.take());
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.success())));
     let mut raw = Raw::new(Language::PlantUml);
-    raw.0.stdin.as_mut().unwrap().write_all(b"ZND3\0\0\0\xff\xff\xff\xff").unwrap();
+    raw.0.stdin.as_mut().unwrap().write_all(b"ZND4\0\0\0\xff\xff\xff\xff").unwrap();
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.code() == Some(1))));
 }

@@ -108,7 +108,7 @@ final class UnreadFileTests: XCTestCase {
         file = swift
         let doc = try unreadTab()
         try type("набрано", in: doc)
-        (doc.encoding, doc.indentOverride, doc.monospaced) = (.windows1251, .spaces(2), false)
+        (doc.encoding, doc.indentOverride, doc.monospaced, doc.formattedMonospaced) = (.windows1251, .spaces(2), false, true)
         doc.chooseLineEnding(.crlf)
         try access(true)
         XCTAssertEqual(save(doc), false)
@@ -118,6 +118,7 @@ final class UnreadFileTests: XCTestCase {
         XCTAssertTrue(kept.lineEndingChosen)
         XCTAssertEqual(kept.indentOverride, .spaces(2))
         XCTAssertFalse(kept.monospaced)
+        XCTAssertTrue(kept.formattedMonospaced)
         XCTAssertEqual(kept.language?.id, "swift")
     }
 

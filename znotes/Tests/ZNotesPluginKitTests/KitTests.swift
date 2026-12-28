@@ -67,6 +67,29 @@ final class KitTests: XCTestCase {
         withExtendedLifetime(kept) {}
     }
 
+    func testTextFields() {
+        let d = raw(.widget(.text("Совет", flags: UInt32(ZN_STYLE_BOLD), foreground: ZN_COLOR_SUCCESS)))
+        XCTAssertEqual(d.widget_kind, ZN_WIDGET_TEXT.rawValue)
+        XCTAssertEqual([d.style_flags, d.fg_token], [UInt32(ZN_STYLE_BOLD), 10])
+        let kept = RawWidgetText("Совет"), t = kept.data.pointee
+        XCTAssertEqual(Int(t.struct_size), MemoryLayout<ZnWidgetText>.size)
+        XCTAssertEqual(String(decoding: UnsafeRawBufferPointer(start: t.text.ptr, count: t.text.len), as: UTF8.self), "Совет")
+        withExtendedLifetime(kept) {}
+    }
+
+    /// Everything a text points to lives while the host reads it.
+    func testTextsReachTheHost() throws {
+        table.pointee.set_decorations = { _, _, _, _, list in
+            let d = UnsafeBufferPointer(start: list.ptr.assumingMemoryBound(to: ZnDecoration.self), count: list.n)
+            let texts = d.map { x -> String in
+                let t = x.widget_data.assumingMemoryBound(to: ZnWidgetText.self).pointee.text
+                return String(decoding: UnsafeRawBufferPointer(start: t.ptr, count: t.len), as: UTF8.self)
+            }
+            return ZnStatus(texts == ["Note", "Tip"] ? ZN_OK : ZN_ERR_INVALID_ARG)
+        }
+        try doc.setDecorations(["Note", "Tip"].map { ZNotesDecoration(id: 1, range: range, kind: .widget(.text($0))) }, layer: 0, revision: 1)
+    }
+
     func testStyleFields() {
         let d = raw(.style(flags: UInt32(ZN_STYLE_ITALIC), fontScale: 1.5, foreground: ZN_COLOR_LINK, background: ZN_COLOR_CODE_BG))
         XCTAssertEqual(d.kind, ZN_DECO_STYLE.rawValue)

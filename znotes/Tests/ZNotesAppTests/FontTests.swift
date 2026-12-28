@@ -172,6 +172,64 @@ final class FontTests: XCTestCase {
         XCTAssertEqual(wc.sessionState().tabs.map(\.monospaced), [true, true])
     }
 
+    // MARK: Formatted text has its own choice
+
+    func testFormattedTextHasItsOwnChoice() throws {
+        let first = doc, version = first.contentVersion
+        first.setTextColumn(true, plugin: "test")
+        XCTAssertFalse(monoButton.on)
+        XCTAssertEqual(menuCheck(), .off)
+        XCTAssertEqual(try font(of: first).fontName, systemMain)
+
+        wc.editorToolbar.perform("monospaced")
+        XCTAssertTrue(monoButton.on)
+        XCTAssertEqual(try font(of: first).fontName, systemMono)
+        XCTAssertTrue(first.monospaced, "the source keeps its own")
+        wc.editorToolbar.perform("monospaced")
+
+        first.setTextColumn(false, plugin: "test")
+        XCTAssertTrue(monoButton.on)
+        XCTAssertEqual(menuCheck(), .on)
+        XCTAssertEqual(try font(of: first).fontName, systemMono)
+        wc.editorToolbar.perform("monospaced")
+        XCTAssertEqual(try font(of: first).fontName, systemMain)
+        XCTAssertFalse(first.formattedMonospaced)
+
+        XCTAssertEqual(first.text, "hello")
+        XCTAssertEqual(first.contentVersion, version)
+        XCTAssertFalse(first.isDirty)
+        XCTAssertFalse(first.undoManager.canUndo)
+    }
+
+    /// The button follows the mode by itself; the choice of the mode that is not shown does not touch the text.
+    func testTheButtonFollowsTheModeAndAHiddenChoiceLaysNothingOut() throws {
+        doc.setTextColumn(true, plugin: "test")
+        let deadline = Date().addingTimeInterval(5)
+        while wc.editorToolbar.button("monospaced")?.state != .off, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(wc.editorToolbar.button("monospaced")?.state, .off)
+        doc.monospaced = false
+        XCTAssertEqual(try font(of: doc).fontName, systemMain)
+        doc.monospaced = true
+        XCTAssertEqual(try font(of: doc).fontName, systemMain)
+    }
+
+    func testBothChoicesSurviveClosingTheTab() throws {
+        let url = support.appendingPathComponent("note.txt")
+        try Data("x".utf8).write(to: url)
+        app.open([url], in: wc)
+        (doc.monospaced, doc.formattedMonospaced) = (false, true)
+        wc.removeTab(at: wc.activeIndex)
+        app.reopenClosedTab(in: wc)
+        XCTAssertFalse(doc.monospaced)
+        XCTAssertTrue(doc.formattedMonospaced)
+        doc.setTextColumn(true, plugin: "test")
+        XCTAssertEqual(try font(of: doc).fontName, systemMono)
+
+        wc.removeTab(at: wc.activeIndex)
+        app.open([url], in: wc)
+        XCTAssertFalse(doc.formattedMonospaced, "opened anew")
+    }
+
     // MARK: AC-10, FR-15
 
     func testNewMainFontChangesOnlyMainTabsAndKeepsOtherKeys() throws {

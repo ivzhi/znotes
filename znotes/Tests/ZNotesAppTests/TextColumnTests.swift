@@ -17,8 +17,10 @@ final class TextColumnTests: DecorationTestCase {
         return s
     }
 
+    /// In the monospaced font: its characters have one width.
     private func open(_ text: String, width: CGFloat, height: CGFloat = 600, _ s: AppSettings) {
         make(text, ext: "md", settings: s, size: NSSize(width: width, height: height))
+        doc.formattedMonospaced = true
         doc.setTextColumn(true, plugin: plugin)
         settle()
         if s.wrapLines { XCTAssertEqual(tv.frame.width, tv.visibleWidth) }
@@ -105,9 +107,7 @@ final class TextColumnTests: DecorationTestCase {
     func testProportionalFont() {
         for text in [Self.russian, Self.english] {
             make([String](repeating: text, count: 3).joined(separator: " "), ext: "md", settings: limited(), size: NSSize(width: 1440, height: 600))
-            doc.monospaced = false
             doc.setTextColumn(true, plugin: plugin)
-            editor.fontChoiceChanged()
             settle()
             let full = tv.drawnRows.dropLast().map(\.range.length)
             XCTAssertGreaterThan(full.count, 5)
@@ -132,6 +132,7 @@ final class TextColumnTests: DecorationTestCase {
     func testOffMeansAsBefore() throws {
         let text = "one\n" + String(repeating: "word ", count: 300) + "\n\tend"
         make(text, ext: "md", size: NSSize(width: 1440, height: 600))
+        doc.formattedMonospaced = true
         let places = (0..<tv.text.length).map(x), bounds = tv.textLayoutManager!.usageBoundsForTextContainer
         doc.setTextColumn(true, plugin: plugin)
         settle()
@@ -337,9 +338,47 @@ final class TextColumnTests: DecorationTestCase {
         doc.setTextColumn(true, plugin: plugin)
         settle()
         check("formatted")
+        // Each mode has its own font.
+        doc.formattedMonospaced = false
+        settle()
+        check("the main font")
+        for s in [limited(), AppSettings()] {
+            apply(s)
+            for on in [false, true, false, true] {
+                doc.setTextColumn(on, plugin: plugin)
+                settle()
+                check("\(on), \(s.limitMarkdownWidth)")
+            }
+        }
         XCTAssertFalse(doc.undoManager.canUndo)
         XCTAssertFalse(doc.isDirty)
         XCTAssertEqual(tv.string, text)
+    }
+
+    /// The font and the column change together: the text is changed no more often than for another font alone.
+    func testTheFontChangesWithTheColumn() throws {
+        for s in [limited(), AppSettings()] {
+            make((0..<50).map { "line \($0)" }.joined(separator: "\n"), ext: "md", settings: s)
+            var edits = 0
+            let whole = NSRange(location: 0, length: tv.text.length)
+            let seen = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: tv.textStorage, queue: nil) {
+                if ($0.object as? NSTextStorage)?.editedRange == whole { edits += 1 }
+            }
+            defer { NotificationCenter.default.removeObserver(seen) }
+            doc.monospaced = false
+            let once = edits
+            XCTAssertGreaterThan(once, 0)
+            doc.monospaced = true
+            for on in [true, false] {
+                edits = 0
+                doc.setTextColumn(on, plugin: plugin)
+                XCTAssertEqual(edits, once, "\(on)")
+                let font = EditorController.font(s, monospaced: !on)
+                XCTAssertEqual(tv.font, font)
+                XCTAssertEqual(tv.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, font)
+                XCTAssertEqual(tv.column?.width, on && s.limitMarkdownWidth ? TextColumn.width(of: 80, in: font) : nil)
+            }
+        }
     }
 
     func testResizingLaysOutOnlyTheScreen() {

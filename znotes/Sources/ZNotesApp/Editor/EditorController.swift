@@ -25,7 +25,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private var suppressChanges = false
     /// Undo or redo has changed the characters, and the text view has not reported it yet.
     private var unreportedHistoryChange = false
-    /// Font choice the text is currently laid out with (`Document.monospaced`).
+    /// Font choice the text is currently laid out with (`Document.showsMonospaced`).
     private var typographyMonospaced = true
     private(set) var settings: AppSettings
     private(set) var highlighter: SyntaxHighlighter?
@@ -50,6 +50,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private(set) var indent: IndentStyle = .spaces(4)
     var onSelectionChange: (() -> Void)?
     var onScroll: (() -> Void)?
+    /// The text is shown in the other one of the two fonts.
+    var onFontSwitch: (() -> Void)?
     /// Every change of the characters: range before the edit and the inserted text (plugins' TEXT_CHANGED).
     var onTextEdited: ((NSRange, String) -> Void)?
     /// Before every change of the characters: the range and the length of its replacement. The text is still the old one.
@@ -163,13 +165,14 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     private func columnLimit(_ s: AppSettings) -> TextColumn.Limit? {
         guard document.hasTextColumn, s.wrapLines, let (unit, value) = s.markdownWidth else { return nil }
         if unit == .percent { return .fraction(CGFloat(value) / 100) }
-        invisiblesFlag.configure(for: Self.font(s, monospaced: document.monospaced))
-        return .points(TextColumn.width(of: value, in: Self.font(s, monospaced: document.monospaced)) + (s.showInvisibles ? invisiblesFlag.labelWidth : 0))
+        invisiblesFlag.configure(for: Self.font(s, monospaced: document.showsMonospaced))
+        return .points(TextColumn.width(of: value, in: Self.font(s, monospaced: document.showsMonospaced)) + (s.showInvisibles ? invisiblesFlag.labelWidth : 0))
     }
 
-    /// A plugin has begun or stopped showing formatted text.
+    /// A plugin has begun or stopped showing formatted text: the font and the column change in one layout.
     func textColumnChanged() {
-        guard latestSettings.limitMarkdownWidth, latestSettings.wrapLines else { return }
+        let hasColumn = latestSettings.limitMarkdownWidth && latestSettings.wrapLines
+        guard hasColumn || typographyMonospaced != document.showsMonospaced else { return }
         // During an edit TextKit must not hear of another one.
         guard textView.textStorage?.editedMask.isEmpty ?? true, !textView.isLayingOut else {
             DispatchQueue.main.async { [weak self] in self?.textColumnChanged() }
@@ -192,9 +195,9 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             return
         }
         pendingSettings = nil
-        // Other margins break the lines elsewhere, as another width of the window does: the same row stays through both.
+        // Other margins and the other font break the lines elsewhere, as another width of the window does: the same row stays.
         let isOtherWidth = !initial && s.wrapLines == settings.wrapLines
-            && (s.textMargin != settings.textMargin || columnLimit(s) != textView.columnLimit)
+            && (s.textMargin != settings.textMargin || columnLimit(s) != textView.columnLimit || typographyMonospaced != document.showsMonospaced)
         let kept = isOtherWidth ? topToKeep() : nil, top = initial || isOtherWidth ? nil : topRow()
         let layoutChanged = applyNow(s, initial: initial)
         if layoutChanged {
@@ -227,7 +230,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         let recolored = ColorTheme.allCases.contains { old.colors[$0].editorText != s.colors[$0].editorText }
         if old.colors != s.colors { applyColors(ofText: recolored) }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
-            || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.monospaced
+            || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.showsMonospaced
         let limit = columnLimit(s), hadColumn = textView.columnLimit != nil, columnFlips = hadColumn != (limit != nil)
         invisiblesFlag.wraps = s.wrapLines
         textView.limitWidth(to: limit)
@@ -339,7 +342,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         // NSTextView keeps the attributes a composition (input method, dead key) began with and brings them back when
         // it ends: everything typed after that would have the old size. So the composition ends first.
         textView.finishComposition()
-        typographyMonospaced = document.monospaced
+        let isSwitched = typographyMonospaced != document.showsMonospaced
+        typographyMonospaced = document.showsMonospaced
         let font = Self.font(settings, monospaced: typographyMonospaced)
         let para = NSMutableParagraphStyle()
         let space = (" " as NSString).size(withAttributes: [.font: font]).width
@@ -372,6 +376,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         ruler.invalidateThickness()
         decorations.stylesChanged()
         textView.forgetWidth()
+        if isSwitched { onFontSwitch?() }
     }
 
     private func applyWrap(_ wrap: Bool) {
@@ -737,7 +742,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         coloredRange = around
     }
 
-    /// Changes the colors in `r` only where they differ from the ones there: every change draws the paragraph again.
+    /// Changes the colors in `r` only where they differ from the ones there: for every change the paragraph is drawn again.
     /// Returns the new ones. The ones there are `shownColors`, and in the `unchecked` parts what TextKit has.
     private func updateRenderingColors(in r: NSRange, unchecked: [NSRange]) -> [ColorRun] {
         guard let tlm = textView.textLayoutManager else { return [] }
@@ -757,13 +762,15 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
                 }
             }
         }
-        for change in ColorRun.changes(from: shown, to: wanted) {
+        let changes = ColorRun.changes(from: shown, to: wanted)
+        for change in changes {
             guard let range = textRange(change.range) else { continue }
             Self.recolored += change.range.length
             if let color = change.color { tlm.addRenderingAttribute(.foregroundColor, value: color, for: range) }
             else { tlm.removeRenderingAttribute(.foregroundColor, for: range) }
         }
         if !wanted.isEmpty { noteAttributes(in: r) }
+        redrawParagraphs(with: changes.map(\.range))
         return wanted
     }
 
@@ -802,13 +809,15 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             let edited = NSIntersectionRange(NSRange(location: max(0, unchecked.location - 1), length: unchecked.length + 2), r)
             if edited.length > 0 { shown += renderingColors(.backgroundColor, in: edited).map(\.range) }
         }
-        for old in shown where !wanted.contains(old) {
+        let removed = shown.filter { !wanted.contains($0) }, added = wanted.filter { !shown.contains($0) }
+        for old in removed {
             if let tr = textRange(old), !tr.isEmpty { tlm.removeRenderingAttribute(.backgroundColor, for: tr) }
         }
         for new in wanted where unchecked != nil || !shownBrackets.contains(new) {
             if let tr = textRange(new) { tlm.addRenderingAttribute(.backgroundColor, value: Theme.bracket, for: tr) }
         }
         shownBrackets = wanted
+        redrawParagraphs(with: (removed + added).sorted { $0.location < $1.location })
     }
 
     /// An edit above (an opened comment) can change the colors of a line TextKit already has: it asks for the paragraph again.
@@ -844,16 +853,38 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             if let shown = f.shownMatches, shown != matchList.inside(range) { outdated.append(f) }
             return true
         }
-        guard !outdated.isEmpty else { return }
+        redraw(outdated)
+    }
+
+    /// Paragraphs drawn before their rendering attributes changed show the old ones until they are drawn again. `changed` is
+    /// in the order of the text. Those not drawn yet, as most of the margin around the screen, need nothing.
+    private func redrawParagraphs(with changed: [NSRange]) {
+        guard let first = changed.first, let last = changed.last, let top = textView.drawnRows.first, let bottom = textView.drawnRows.last,
+              let tlm = textView.textLayoutManager else { return }
+        let from = max(first.location, top.paragraph.location), to = min(NSMaxRange(last), NSMaxRange(bottom.paragraph))
+        guard from < to, let start = textRange(NSRange(location: from, length: 0))?.location else { return }
+        var outdated: [InvisiblesLayoutFragment] = [], i = 0
+        tlm.enumerateTextLayoutFragments(from: start, options: []) { fragment in
+            guard let f = fragment as? InvisiblesLayoutFragment, let range = f.characterRange, range.location < to else { return false }
+            while i < changed.count, NSMaxRange(changed[i]) <= range.location { i += 1 }
+            if i < changed.count, changed[i].location < NSMaxRange(range), f.shownMatches != nil { outdated.append(f) }
+            return true
+        }
+        redraw(outdated)
+    }
+
+    private func redraw(_ outdated: [InvisiblesLayoutFragment]) {
+        guard !outdated.isEmpty, let tlm = textView.textLayoutManager else { return }
         // Every fragment is drawn into a view of its own, and nothing in TextKit asks for drawing without a new layout.
         // A new layout is the way out if a later macOS has no such views; for long lines it is slow.
         let views = textView.subviews.flatMap { $0.subviews.isEmpty ? [$0] : $0.subviews }
+            .map { (view: $0, frame: textView.convert($0.bounds, from: $0).insetBy(dx: -1, dy: -1), height: $0.frame.height) }
         let origin = textView.textContainerOrigin
         for f in outdated {
             let frame = f.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
             let center = NSPoint(x: frame.midX, y: frame.midY)
-            let own = views.filter { textView.convert($0.bounds, from: $0).insetBy(dx: -1, dy: -1).contains(center) && $0.frame.height < frame.height + 40 }
-            if !own.isEmpty { own.forEach { $0.needsDisplay = true } }
+            let own = views.filter { $0.frame.contains(center) && $0.height < frame.height + 40 }
+            if !own.isEmpty { own.forEach { $0.view.needsDisplay = true } }
             else if frame.intersects(textView.visibleRect) { tlm.invalidateLayout(for: f.rangeInElement) }
             // Scrolled away together with its view. It gets a new one, drawn anew, when it comes back; a new layout now
             // would be repeated on every key.

@@ -5,11 +5,13 @@
   --size: 13px;
   --margin: 0px;
   --back: #ffffff; --text: #1f2328; --dim: #59636e; --line: #d1d9e0; --soft: #f6f8fa; --link: #0969da; --mark: #fff8c5;
+  --note: #0969da; --tip: #1a7f37; --important: #8250df; --warning: #9a6700; --caution: #d1242f;
   --keyword: #cf222e; --string: #0a3069; --number: #0550ae; --comment: #59636e; --name: #6639ba; --tag: #116329; --type: #953800;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --back: #1e1e1e; --text: #e6e6e6; --dim: #9da5ae; --line: #3d444d; --soft: #2a2a2c; --link: #58a6ff; --mark: #5a4a00;
+    --note: #4493f8; --tip: #3fb950; --important: #ab7df8; --warning: #d29922; --caution: #f85149;
     --keyword: #ff7b72; --string: #a5d6ff; --number: #79c0ff; --comment: #9198a1; --name: #d2a8ff; --tag: #7ee787; --type: #ffa657;
   }
 }
@@ -54,6 +56,12 @@ dd { margin: 0 0 0.4em 1.8em; }
 hr { border: 0; border-top: 2px solid var(--line); margin: 1.5em 0; }
 blockquote { padding: 0 1em; color: var(--dim); border-left: 3px solid var(--line); }
 blockquote > :last-child, li > :last-child, dd > :last-child { margin-bottom: 0; }
+/* An alert is not dimmed; its title has the color of the bar. */
+[data-alert] { color: var(--text); border-color: var(--alert); }
+[data-alert=note] { --alert: var(--note); } [data-alert=tip] { --alert: var(--tip); }
+[data-alert=important] { --alert: var(--important); } [data-alert=warning] { --alert: var(--warning); }
+[data-alert=caution] { --alert: var(--caution); }
+.alert-title { color: var(--alert); font-weight: 600; margin-bottom: 0.4em; }
 /* The lines keep their distance. */
 sup, sub { line-height: 0; }
 mark { background: var(--mark); color: inherit; }

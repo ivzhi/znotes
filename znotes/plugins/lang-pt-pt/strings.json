@@ -2960,6 +2960,10 @@
         "ru": "Отменён",
         "text": "Cancelada"
       },
+      "Caution": {
+        "ru": "Осторожно",
+        "text": "Cuidado"
+      },
       "Check the stock": {
         "ru": "Проверить наличие",
         "text": "Verificar o stock"
@@ -3048,6 +3052,10 @@
         "ru": "Диаграмма: сохранить PNG…",
         "text": "Diagrama: guardar PNG…"
       },
+      "Diagram: Save SVG…": {
+        "ru": "Диаграмма: сохранить SVG…",
+        "text": "Diagrama: guardar SVG…"
+      },
       "Diagram: Zoom In": {
         "ru": "Диаграмма: крупнее",
         "text": "Diagrama: ampliar"
@@ -3119,6 +3127,10 @@
       "Image…": {
         "ru": "Картинка…",
         "text": "Imagem…"
+      },
+      "Important": {
+        "ru": "Важно",
+        "text": "Importante"
       },
       "In stock?": {
         "ru": "Товар есть?",
@@ -3207,6 +3219,10 @@
       "Not loaded: {}": {
         "ru": "Не загружено: {}",
         "text": "Não carregado: {}"
+      },
+      "Note": {
+        "ru": "Примечание",
+        "text": "Nota"
       },
       "Numbered List": {
         "ru": "Нумерованный список",
@@ -3311,6 +3327,10 @@
       "Save PNG…": {
         "ru": "Сохранить PNG…",
         "text": "Guardar PNG…"
+      },
+      "Save SVG…": {
+        "ru": "Сохранить SVG…",
+        "text": "Guardar SVG…"
       },
       "Save the file so that the diagram can include other files": {
         "ru": "Сохраните файл, чтобы диаграмма могла подключать другие файлы",
@@ -3536,6 +3556,10 @@
         "ru": "Лента времени",
         "text": "Linha do tempo"
       },
+      "Tip": {
+        "ru": "Совет",
+        "text": "Sugestão"
+      },
       "Toggle Done": {
         "ru": "Отметить пункт",
         "text": "Marcar ou desmarcar"
@@ -3551,6 +3575,10 @@
       "WYSIWYG": {
         "ru": "WYSIWYG",
         "text": "WYSIWYG"
+      },
+      "Warning": {
+        "ru": "Предупреждение",
+        "text": "Aviso"
       },
       "Website": {
         "ru": "Сайт",

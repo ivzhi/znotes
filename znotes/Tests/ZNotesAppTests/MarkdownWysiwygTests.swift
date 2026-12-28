@@ -37,6 +37,31 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         XCTAssertFalse(isBold(range("b").location))
     }
 
+    // Each mode has its font, and the code is monospaced in both. CRLF: the text stays the same to a character.
+    func testFontOfEveryMode() throws {
+        let text = "# A\r\n\r\nword `c`\r\n\r\n```\r\nk\r\n```\r\n"
+        try open(text)
+        func isFixed(_ part: String, _ at: Int = 0) -> Bool? { attribute(.font, at: range(part).location + at, as: NSFont.self)?.isFixedPitch }
+        for _ in 0..<2 {
+            XCTAssertEqual(isFixed("word"), false)
+            XCTAssertEqual(isFixed("`c`", 1), true)
+            XCTAssertEqual(isFixed("k\r"), true)
+            for at in 0...tv.text.length { tv.setSelectedRange(NSRange(location: at, length: 0)) }
+            for mode in ["mode-source", "mode-split"] {
+                run(mode)
+                XCTAssertEqual(isFixed("word"), true, mode)
+            }
+            run("mode-wysiwyg")
+            try until { $0["formatted"] as? Bool == true }
+        }
+        runtime.disable(id)
+        settle()
+        XCTAssertEqual(isFixed("word"), true, "without the plugin")
+        XCTAssertEqual(tv.string, text)
+        XCTAssertFalse(doc.isDirty)
+        XCTAssertFalse(doc.undoManager.canUndo)
+    }
+
     // FR-W4, FR-W6: every construction has its look; the code is monospaced also in a proportional font.
     func testLooks() throws {
         try open("\n~~s~~ *i* `c` [l](u)\n\n> q\n\n```\nk\n```\n\n- [x] d\n\n---\n\n###### h6\n\n##### h5\n")
@@ -117,6 +142,71 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
             XCTAssertEqual(tv.string, text)
             XCTAssertFalse(doc.isDirty)
         }
+    }
+
+    // IVZH-285: the name of an alert in place of `[!NOTE]`, a bar of its color, a title in bold. Reading changes nothing in the file.
+    func testAlerts() throws {
+        let kinds: [(String, Decoration.Color, NSColor)] = [("[!NOTE]", .link, .linkColor), ("[!Tip]", .success, .systemGreen), ("[!important]", .important, .systemPurple),
+                                                            ("[!WARNING]", .warning, .systemOrange), ("[!CAUTION]", .error, .systemRed)]
+        let names = [L("Примечание", "Note"), L("Совет", "Tip"), L("Важно", "Important"), L("Предупреждение", "Warning"), L("Осторожно", "Caution")]
+        for eol in ["\n", "\r\n"] {
+            let lines = { (s: String) in s.replacingOccurrences(of: "\n", with: eol) }
+            let text = lines("plain\n\n" + kinds.map { "> \($0.0)\n> \($0.0.lowercased()) text\n\n" }.joined()
+                + "- item\n  > [!TIP]\n  > > quote\n  >\n  > - [ ] b\n\n> [!NOTE] Own **title**\n> x\n\n> [!NOPE]\n> y\n")
+            try open(text, size: NSSize(width: 600, height: 900))
+            let shown = "plain\n\n" + kinds.map { "▢\n\($0.0.lowercased()) text\n\n" }.joined()
+            XCTAssertEqual(shownText, lines(shown + "- item\n  ▢\n  quote\n  \n  - ▢ b\n\nOwn **title**\nx\n\n[!NOPE]\ny\n"))
+            for (i, kind) in kinds.enumerated() {
+                let at = range(kind.0).location, look = try XCTUnwrap(paragraph(at: at)?.look), label = try XCTUnwrap(look.widgets.first?.text)
+                XCTAssertEqual(look.blocks.map(\.bar), [kind.1.rawValue], kind.0)
+                XCTAssertEqual(label.string, names[i])
+                XCTAssertEqual(label.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, kind.2)
+                XCTAssertEqual((label.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold), true)
+                XCTAssertEqual(paragraph(at: at + kind.0.utf16.count + eol.utf16.count + 2)?.look?.blocks.map(\.bar), [kind.1.rawValue], "the next line")
+            }
+            XCTAssertEqual(paragraph(at: range("quote").location)?.look?.blocks.map(\.bar), [Decoration.Color.success.rawValue, Decoration.Color.quoteBar.rawValue])
+            XCTAssertTrue(isBold(range("Own").location))
+            XCTAssertEqual(attribute(.foregroundColor, at: range("title").location, as: NSColor.self), .linkColor)
+            XCTAssertEqual(paragraph(at: range("[!NOPE]").location)?.look?.blocks.map(\.bar), [Decoration.Color.quoteBar.rawValue])
+            select(range("Own").location)
+            XCTAssertTrue(shownText.contains("> [!NOTE] Own"), shownText)
+            select(range("[!Tip]").location)
+            XCTAssertTrue(shownText.contains("> [!Tip]"), shownText)
+            for mode in ["mode-source", "mode-wysiwyg"] { run(mode) }
+            for at in 0...tv.text.length { tv.setSelectedRange(NSRange(location: at, length: 0)) }
+            settle()
+            XCTAssertEqual(tv.string, text)
+            XCTAssertFalse(doc.isDirty)
+            XCTAssertFalse(doc.undoManager.canUndo)
+        }
+    }
+
+    // znotes from before either capability: a quote with its source.
+    func testAlertsWithoutTheCapabilities() throws {
+        let all = PluginRuntime.hostCapabilities
+        defer { PluginRuntime.hostCapabilities = all }
+        for name in ["decorations.widget.text", "decorations.color.alerts"] {
+            PluginRuntime.hostCapabilities = all.subtracting([name])
+            try open("plain\n\n> [!NOTE]\n> a\n\n> [!TIP] Own\n\n---\n")
+            XCTAssertEqual(shownText, "plain\n\n[!NOTE]\na\n\n[!TIP] Own\n\n▢\n", name)
+            for part in ["[!NOTE]", "[!TIP]"] {
+                XCTAssertEqual(paragraph(at: range(part).location)?.look?.blocks.map(\.bar), [Decoration.Color.quoteBar.rawValue], name)
+            }
+            XCTAssertFalse(isBold(range("Own").location), name)
+        }
+    }
+
+    // An alert typed letter by letter; the button "Quote" takes its mark away.
+    func testAlertFromTheKeyboard() throws {
+        try open("")
+        for c in "> [!TIP]\n> a\n\nb" { type(String(c)) }
+        try until { $0["formatted"] as? Bool == true }
+        XCTAssertEqual(shownText, "▢\na\n\nb")
+        XCTAssertEqual(paragraph(at: 0)?.look?.widgets.first?.text?.string, L("Совет", "Tip"))
+        select(range("a").location)
+        run("quote")
+        try until { $0["formatted"] as? Bool == true }
+        XCTAssertEqual(tv.string, "> [!TIP]\na\n\nb")
     }
 
     // znotes from before the capability: the index is only smaller.

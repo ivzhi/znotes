@@ -51,6 +51,14 @@ final class ViewportTests: XCTestCase {
         for w in app.windowControllers { w.window?.displayIfNeeded() }
     }
 
+    /// On macOS 15 AppKit corrects the height of the text, and with it the scroll position, after the layout. The row that
+    /// gets on the screen by that is drawn, together with its number, in one of the next turns of the run loop.
+    private func waitUntilDrawn(_ e: EditorController, _ what: String, file: StaticString, line: UInt) {
+        let deadline = Date().addingTimeInterval(5)
+        while !TestHooks.isScreenDrawn(e), Date() < deadline { settle(0.01) }
+        XCTAssertTrue(TestHooks.isScreenDrawn(e), "\(what): a part of the screen has no text", file: file, line: line)
+    }
+
     private func scroll(_ e: EditorController, to y: CGFloat) {
         let clip = e.scrollView.contentView
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
@@ -65,6 +73,8 @@ final class ViewportTests: XCTestCase {
 
     /// Every line that starts on the screen has its number next to it, and there are no other numbers.
     private func checkNumbers(_ e: EditorController, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        // `visibleLines()` lays out what is missing: its numbers would be newer than the text read before it.
+        waitUntilDrawn(e, what, file: file, line: line)
         let visible = e.textView.visibleRect
         // Views are placed at whole pixels: a row with less than 2 points on the screen may count as visible or not.
         func inside(_ y: Double) -> Bool { y > visible.minY - 12 && y < visible.maxY - 2 }

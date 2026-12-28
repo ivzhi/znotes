@@ -23,6 +23,8 @@ public struct Decoration: Equatable, Sendable {
         public static let custom = WidgetKind(rawValue: 2)
         /// A grid with cells to edit.
         public static let table = WidgetKind(rawValue: 4)
+        /// A short text (`Decoration.text`) in the font of the line.
+        public static let text = WidgetKind(rawValue: 5)
     }
 
     /// When a `hide` or a `widget` shows its source. With a block selection or several cursors it does on every line
@@ -54,6 +56,8 @@ public struct Decoration: Equatable, Sendable {
     public var isWide = false
     /// Of a table; its positions are relative to `range`.
     public var table: TableGrid?
+    /// Of a text widget: one line, not empty.
+    public var text: String?
 
     public init(id: UInt64 = 0, _ kind: Kind, _ range: NSRange, reveal: Reveal = .never) {
         self.id = id
@@ -70,7 +74,7 @@ public struct Decoration: Equatable, Sendable {
     var isKnown: Bool {
         switch kind {
         case .style, .hide, .block: return true
-        case .widget: return [.checkbox, .rule, .custom, .table].contains(widgetKind)
+        case .widget: return [.checkbox, .rule, .custom, .table, .text].contains(widgetKind)
         default: return false
         }
     }

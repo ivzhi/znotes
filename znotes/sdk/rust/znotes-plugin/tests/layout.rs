@@ -87,6 +87,8 @@ fn rust_layout_matches_c() {
         ("ZnTableCursor.row", offset_of!(ZnTableCursor, row)),
         ("ZnTableCursor.columns", offset_of!(ZnTableCursor, columns)),
         ("ZnTableCursor.deco_id", offset_of!(ZnTableCursor, deco_id)),
+        ("ZnWidgetText", size_of::<ZnWidgetText>()),
+        ("ZnWidgetText.text", offset_of!(ZnWidgetText, text)),
         ("ZnEvent", size_of::<ZnEvent>()),
         ("ZnEvent.doc", offset_of!(ZnEvent, doc)),
         ("ZnEvent.range", offset_of!(ZnEvent, range)),
@@ -114,6 +116,7 @@ fn rust_layout_matches_c() {
         ("ZN_EDIT_MIN_SIZE", offset_of!(ZnEdit, text) + size_of::<ZnStr>()),
         ("ZN_TABLE_MIN_SIZE", offset_of!(ZnTable, cells) + size_of::<ZnArray>()),
         ("ZN_TABLE_CELL_MIN_SIZE", offset_of!(ZnTableCell, after) + size_of::<ZnStr>()),
+        ("ZN_WIDGET_TEXT_MIN_SIZE", offset_of!(ZnWidgetText, text) + size_of::<ZnStr>()),
         ("ZN_DECORATION_MIN_SIZE", offset_of!(ZnDecoration, bar_token) + size_of::<u32>()),
     ];
     assert_eq!(rust.len(), c.len(), "the C table has rows this test does not check");

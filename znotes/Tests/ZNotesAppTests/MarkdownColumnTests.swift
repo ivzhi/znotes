@@ -48,7 +48,12 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
     private func open(_ s: AppSettings, width: CGFloat, height: CGFloat = 1300) throws {
         let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 200, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                      isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-        for x in 0..<1200 { for y in 0..<200 { image.setColor(.systemTeal, atX: x, y: y) } }
+        // Not `setColor`: it does not convert a system color, so it draws nothing and logs three lines for every pixel.
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: image)
+        NSColor.systemTeal.setFill()
+        NSRect(x: 0, y: 0, width: 1200, height: 200).fill()
+        NSGraphicsContext.restoreGraphicsState()
         try image.representation(using: .png, properties: [:])!.write(to: support.appendingPathComponent("wide.png"))
         try open(Self.text, caret: Self.text.utf16.count, size: NSSize(width: width, height: height))
         editor.apply(settings: s)
@@ -187,6 +192,9 @@ final class MarkdownColumnTests: MarkdownEditorTestCase {
         let cell = range("a cell", 4)
         select(cell.location)
         XCTAssertNotNil(tv.tableCell)
+        // Typing brings the whole cell into view: here it is there already.
+        tv.scrollRangeToVisible(cell)
+        settle()
         let top = tv.visibleRows().first!.range.location, y = editor.scrollView.contentView.bounds.minY
         for _ in 0..<5 {
             type("wider ")

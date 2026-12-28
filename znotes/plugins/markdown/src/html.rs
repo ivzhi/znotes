@@ -6,6 +6,7 @@
 //! sections below. A block of several lines says how many (`data-n`): blank lines after it take no place on the page. The
 //! HTML may contain anything the author wrote: `page.js` lets only known tags and attributes through.
 
+use crate::alert::Alert;
 use crate::diagram;
 use crate::diagram_wire::Language;
 use crate::nesting;
@@ -287,6 +288,10 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
             depth = if enter { depth + 1 } else { depth - 1 };
             // On the way out the element is not counted any more.
             if depth + !enter as usize > DEEPEST {
+                if let (NodeValue::Alert(a), true) = (&data.value, enter) {
+                    escape(a.title.as_deref().unwrap_or_default(), out);
+                    out.push('\n');
+                }
                 continue;
             }
         }
@@ -352,6 +357,17 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
                 out,
             ),
             NodeValue::BlockQuote => tag("blockquote", l, 1, enter, out),
+            // Without a title of its own the page puts the name of the alert there, in the language of the interface.
+            NodeValue::Alert(a) if enter => {
+                let _ = write!(
+                    out,
+                    "<blockquote data-l=\"{l}\" data-alert=\"{}\"><zn-alert>",
+                    Alert::new(a.alert_type).name()
+                );
+                escape(a.title.as_deref().unwrap_or_default().trim(), out);
+                out.push_str("</zn-alert>\n");
+            }
+            NodeValue::Alert(_) => out.push_str("</blockquote>\n"),
             list if is_list(list) => {
                 if enter {
                     let all = node.children().count();
@@ -483,7 +499,7 @@ fn foreign(html: &str) -> Cow<'_, str> {
 fn nests(v: &NodeValue) -> bool {
     use NodeValue::*;
     is_list(v)
-        || matches!(v, BlockQuote | Item(_) | TaskItem(_) | DescriptionDetails | FootnoteDefinition(_))
+        || matches!(v, BlockQuote | Alert(_) | Item(_) | TaskItem(_) | DescriptionDetails | FootnoteDefinition(_))
         || matches!(v, Emph(_) | Strong(_) | Strikethrough(_) | Highlight | Superscript | Subscript)
 }
 
@@ -801,6 +817,8 @@ mod tests {
         for text in [
             "> ~~~ Mermaid\n> graph TD; A-->B\n> <b>&\n> ~~~\n",
             "- x\n  ```mermaid\n  graph TD; A-->B\n  <b>&\n  ```\n",
+            "::: mermaid\ngraph TD; A-->B\n<b>&\n:::\n",
+            "> - ::: mermaid\n>   graph TD; A-->B\n>   <b>&\n>   :::\n",
             "```mermaid\r\ngraph TD; A-->B\r\n<b>&\n```\r\n",
             "```mermaid\rgraph TD; A-->B\r<b>&\r```\r",
             "\u{feff}```mermaid\ngraph TD; A-->B\n<b>&\n```\n",
@@ -808,7 +826,7 @@ mod tests {
             let html = page(text);
             assert!(html.contains(">graph TD; A--&gt;B\n&lt;b&gt;&amp;\n</zn-diagram>"), "{text:?}: {html}");
         }
-        for name in ["plantuml", "PlantUML", "puml"] {
+        for name in ["plantuml", "PlantUML", "puml", "c4plantuml", "UML"] {
             let html = page(&format!("```{name}\n@startuml\nA -> B\n@enduml\n```\n"));
             assert!(html.starts_with("<zn-diagram lang=\"plantuml\" data-l=\"0\" data-n=\"5\">@startuml\n"), "{html}");
         }
@@ -825,6 +843,13 @@ mod tests {
         }
     }
 
+    /// Without an end it is a text, as in other programs.
+    #[test]
+    fn a_directive_without_an_end() {
+        assert_eq!(page("::: mermaid\na\n"), "<p data-l=\"0\" data-n=\"2\">::: mermaid\na</p>\n");
+        assert_eq!(page("::: note\na\n:::\n"), "<p data-l=\"0\" data-n=\"3\">::: note\na\n:::</p>\n");
+    }
+
     /// Elements for page.js are only those made here: the author writes diagrams as blocks of code.
     #[test]
     fn elements_of_the_page_are_not_taken_from_the_author() {
@@ -839,6 +864,32 @@ mod tests {
             assert!(!html.contains("<zn-") && html.contains("<x-zn-"), "{text:?}: {html}");
         }
         assert_eq!(foreign("a <b> <zn"), "a <b> <zn");
+    }
+
+    #[test]
+    fn alerts() {
+        for a in crate::alert::Alert::ALL {
+            let name = a.name();
+            let want = format!("<blockquote data-l=\"0\" data-alert=\"{name}\"><zn-alert></zn-alert>\n<p data-l=\"1\">x</p>\n</blockquote>\n");
+            assert_eq!(page(&format!("> [!{name}]\n> x\n")), want);
+            assert_eq!(page(&format!("> [!{}]\r\n> x\r\n", name.to_uppercase())), want);
+        }
+        let empty = "<blockquote data-l=\"0\" data-alert=\"tip\"><zn-alert></zn-alert>\n</blockquote>\n";
+        assert_eq!(page("> [!TIP]"), empty);
+        assert_eq!(page("> [!TIP] &nbsp;"), empty);
+        // The title is a text, whatever is in it.
+        let html = page("> [!TIP] <img src=x> **a** &lt;b&gt; ==c==\n\n==d==\n");
+        assert!(html.contains("<zn-alert>&lt;img src=x&gt; **a** &lt;b&gt; ==c==</zn-alert>"), "{html}");
+        let html = page("- a\n  > [!TIP]\n  > > b\n  > - c\n\n> [!NOPE]\n> d\n");
+        assert!(html.contains("data-alert=\"tip\"><zn-alert></zn-alert>\n<blockquote data-l=\"2\"><p"), "{html}");
+        assert!(html.contains("<blockquote data-l=\"0\"><p data-l=\"0\" data-n=\"2\">[!NOPE]"), "{html}");
+        // Only znotes makes them.
+        let html = page("<zn-alert>a</zn-alert>\n\nb <ZN-alert>c\n");
+        assert!(!html.to_lowercase().contains("<zn-"), "{html}");
+        // Below the limit only the text is left.
+        let html = page(&(">".repeat(600) + "[!TIP] deep\n"));
+        assert!(html.contains("deep") && !html.contains("zn-alert"), "{html}");
+        assert_eq!(html.matches("<blockquote").count(), html.matches("</blockquote>").count());
     }
 
     #[test]

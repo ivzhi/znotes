@@ -142,6 +142,23 @@ final class TableCellTests: TableTestCase {
         XCTAssertEqual(grid.rect(of: 1).height, grid.rect(of: 2).height)
     }
 
+    // A text in place of the source, with the look of the cell under its own.
+    func testTextWidgetInACell() throws {
+        try open("| a :x: b |\n|--:|\n| c |\n\nend", caret: 26)
+        var d = widget(.text, range(":x:"), reveal: .onItsLines)
+        d.text = "крест"
+        d.foreground = Decoration.Color.success.rawValue
+        set([d])
+        let grid = try XCTUnwrap(grid), text = grid.attributedText(of: 0)
+        XCTAssertEqual(text.string, "a крест b")
+        XCTAssertEqual(text.attribute(.foregroundColor, at: 3, effectiveRange: nil) as? NSColor, .systemGreen)
+        XCTAssertNotEqual(text.attribute(.foregroundColor, at: 8, effectiveRange: nil) as? NSColor, .systemGreen)
+        XCTAssertEqual((text.attribute(.font, at: 3, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold), true, "of the header")
+        XCTAssertEqual((text.attribute(.paragraphStyle, at: 3, effectiveRange: nil) as? NSParagraphStyle)?.alignment, .right)
+        enter(after: "a :x")
+        XCTAssertEqual(cellEditor?.string, "a :x: b")
+    }
+
     // FR-T9, AC-T7, 52: no cell is hidden; a missing one is shown empty.
     func testTablesThatAreNotGrids() throws {
         try open("\n| a | b |\n|---|---|\n| c | d | extra |\n")
@@ -726,7 +743,7 @@ final class TableCommandTests: TableTestCase {
 
     // 45: ↑ and ↓ go by the lines of the cell first.
     func testArrowsInALongCell() throws {
-        let long = String(repeating: "word ", count: 40) + "last"
+        let long = String(repeating: "word ", count: 60) + "last"
         try open("one\n\n| a | b |\n|---|---|\n| c | \(long) |\n| e | f |\n", caret: 0)
         enter(after: "last")
         let cell = try XCTUnwrap(cellEditor), lines = Int((cell.frame.height / cell.caretRect(at: cell.place.location).height).rounded())

@@ -112,6 +112,36 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("big.md")["mode"] as? String, "source")
     }
 
+    // With IVZH-265: a file shows all its diagrams, as a block and a picture of the same text do.
+    func testSeveralDiagramsInAFile() throws {
+        let uml = "@startuml\nA -> B\n@enduml\n@startuml\n!include y.iuml\n@enduml\n"
+        _ = try file("y.iuml", "class Included")
+        let puml = try file("x.puml", uml)
+        let doc = "![a](x.puml)\n\n```uml\n\(uml)```\n"
+        let a = try file("a.md", doc)
+        let mmd = "::: mermaid\ngraph TD; A-->B\n:::\n"
+        let size = "[...document.querySelectorAll('.diagram img')].map(i => i.getAttribute('width') + 'x' + i.getAttribute('height')).join()"
+        let drawn = "document.querySelectorAll('.diagram img').length"
+        let svg = "document.querySelectorAll('.diagram button[data-act=svg]').length"
+        let end = (uml as NSString).range(of: "@enduml", options: .backwards).location
+        try launch([open(a), command("mode-split"), until(drawn, "2", timeout: 40), eval(size, "both"), eval(svg, "buttons"), eval(words, "doc"),
+                    open(puml), until(drawn, "1", timeout: 40), eval(size, "file"), eval(words, "shown"),
+                    ["op": "select", "range": [end, 0]], ["op": "type", "text": "this is no diagram\n"],
+                    until(errors.replacingOccurrences(of: ".pic ", with: ""), "1", timeout: 40), eval(drawn, "kept"),
+                    open(try file("x.mmd", mmd)), until(errors.replacingOccurrences(of: ".pic ", with: ""), "1", timeout: 40),
+                    eval("document.querySelectorAll('.diagram').length", "colons")])
+        let sizes = try value("both").trimmingCharacters(in: ["\""]).split(separator: ",")
+        XCTAssertEqual(Set(sizes).count, 1, "\(sizes)")
+        XCTAssertEqual(try value("file"), "\"\(sizes[0])\"")
+        XCTAssertEqual(try value("buttons"), "2")
+        XCTAssertFalse(try value("doc").contains("Показано"))
+        XCTAssertFalse(try value("shown").contains("Показано"))
+        XCTAssertEqual(try value("kept"), "1")
+        XCTAssertEqual(try value("colons"), "1")
+        XCTAssertEqual(try String(contentsOf: a, encoding: .utf8), doc)
+        XCTAssertEqual(try String(contentsOf: puml, encoding: .utf8), uml)
+    }
+
     // FR-D8, FR-D9: in the formatted text such an image is an image, with its menu, or a frame with the reason.
     func testImagesInTheFormattedText() throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
@@ -125,7 +155,7 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
                     state("\"x.puml\":\"image", timeout: 40), state("\"\(encoded)\":\"image", timeout: 40),
                     state("\"../outside.puml\":\"frame+", timeout: 40), pause(500), md("shown"), ["op": "save"], pause(300)])
         let shown = try images("shown")
-        let menu = "[Открыть крупно, Копировать картинку, Сохранить PNG…]"
+        let menu = "[Открыть крупно, Копировать картинку, Сохранить PNG…, Сохранить SVG…]"
         XCTAssertTrue(shown["x.puml"]?.contains(menu) == true, "\(shown)")
         XCTAssertTrue(shown[encoded]?.contains(menu) == true, "\(shown)")
         XCTAssertTrue(shown[damaged]?.contains("Адрес plantuml.com повреждён") == true, "\(shown)")

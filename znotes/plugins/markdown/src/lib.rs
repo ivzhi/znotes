@@ -1,6 +1,7 @@
 //! Markdown for znotes: the rendered document next to its source, or the source itself formatted in place.
 
 mod address;
+mod alert;
 mod allow;
 mod app;
 mod blocks;
@@ -15,6 +16,7 @@ mod diagram_sheet;
 mod diagram_view;
 mod diagram_wire;
 mod diff;
+mod directives;
 mod edits;
 mod figures;
 mod files;

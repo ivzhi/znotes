@@ -88,6 +88,42 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         }
     }
 
+    // The font is remembered for each mode, also through a restart. A session without the new key: the main font in WYSIWYG.
+    func testFontOfEachModeIsRestored() throws {
+        func tab(_ name: String) throws -> [String: Any] {
+            let windows = try XCTUnwrap(json(name)["windows"] as? [[String: Any]])
+            return try XCTUnwrap((windows.first?["tabs"] as? [[String: Any]])?.first)
+        }
+        func font(_ name: String) throws -> String { try XCTUnwrap(tab(name)["font"] as? String) }
+        func dump(_ name: String) -> [String: Any] { ["op": "dump", "path": path(name)] }
+        let toggle = action("toggleMonospacedFont"), a = try file("a.md", "word **b**\r\n")
+        try launch([open(a), command("mode-source"), dump("source"), command("mode-wysiwyg"), formatted, dump("new"), sessionWritten])
+        let mono = try font("source"), main = try font("new")
+        XCTAssertNotEqual(mono, main)
+
+        // As the version before wrote it.
+        let journal = root.appendingPathComponent("support/session/session.json")
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: journal)) as? [String: Any])
+        var windows = try XCTUnwrap(state["windows"] as? [[String: Any]])
+        var tabs = try XCTUnwrap(windows[0]["tabs"] as? [[String: Any]])
+        XCTAssertNotNil(tabs[0].removeValue(forKey: "formattedMonospaced"))
+        tabs[0]["monospaced"] = false
+        windows[0]["tabs"] = tabs
+        state["windows"] = windows
+        try JSONSerialization.data(withJSONObject: state).write(to: journal)
+
+        try launch([formatted, dump("old"), toggle, dump("toggled"), command("mode-source"), dump("old-source"),
+                    command("mode-wysiwyg"), formatted, sessionWritten])
+        XCTAssertEqual(try font("old"), main)
+        XCTAssertEqual(try font("toggled"), mono)
+        XCTAssertEqual(try font("old-source"), main, "the source keeps its choice")
+        try launch([formatted, dump("restored"), command("mode-source"), dump("restored-source")])
+        XCTAssertEqual(try font("restored"), mono)
+        XCTAssertEqual(try font("restored-source"), main)
+        XCTAssertEqual(try tab("restored-source")["dirty"] as? Bool, false)
+        XCTAssertEqual(try Data(contentsOf: a), Data("word **b**\r\n".utf8))
+    }
+
     // 24, AC-C6: without the plugin there is the source; the text and Undo are the same. With it again the mode is back.
     func testDisableAndEnable() throws {
         try launch([open(try file("a.md", "x\n\n**b**")), type("y"), command("mode-wysiwyg"), formatted, ui("before"),
@@ -424,6 +460,41 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try Data(contentsOf: a), Data(text.utf8))
     }
 
+    // IVZH-285: the names of alerts are in the language of znotes on the page and in the text.
+    func testAlertsInEveryLanguage() throws {
+        let folder = root.appendingPathComponent("plugins")
+        try FileManager.default.copyItem(at: dist(), to: folder)
+        for name in ["lang-es", "lang-pt-br", "lang-pt-pt"] {
+            try FileManager.default.copyItem(at: packageRoot.appendingPathComponent("plugins/\(name)"), to: folder.appendingPathComponent(name))
+        }
+        let a = try file("a.md", "one\n\n" + ["NOTE", "tip", "Important", "WARNING", "CAUTION"].map { "> [!\($0)]\n> text\n\n" }.joined() + "> [!NOTE] Own\n> text\n")
+        let names = ["ru": ["Примечание", "Совет", "Важно", "Предупреждение", "Осторожно"], "en": ["Note", "Tip", "Important", "Warning", "Caution"],
+                     "es": ["Nota", "Consejo", "Importante", "Advertencia", "Precaución"], "pt-BR": ["Nota", "Dica", "Importante", "Aviso", "Cuidado"],
+                     "pt-PT": ["Nota", "Sugestão", "Importante", "Aviso", "Cuidado"]]
+        let titles = "[...document.querySelectorAll('.alert-title')].map(t => t.textContent).join()"
+        for (language, want) in names {
+            try launch([open(a), command("mode-split"), until("document.querySelectorAll('.alert-title').length", "6"), eval(titles, "titles"),
+                        command("mode-wysiwyg"), formatted, ui("text")],
+                       env: ["ZNOTES_LANG": language, "ZNOTES_BUILTIN_PLUGINS_DIR": folder.path])
+            XCTAssertEqual(try value("titles"), "\"\((want + ["Own"]).joined(separator: ","))\"", language)
+            XCTAssertEqual(try json("text.ui")["widgetTexts"] as? [String], want, language)
+            for name in ["titles.js", "text.ui"] { try FileManager.default.removeItem(atPath: path(name)) }
+        }
+    }
+
+    // IVZH-285: opening, every mode, the cursor in every place and saving leave each byte of a CRLF file as it was.
+    func testAlertsLeaveTheFileAsItIs() throws {
+        let text = "a\r\n\r\n> [!NOTE]\r\n> b\r\n\r\n>[!tip]  Own \r\n>\r\n>  - [ ] c\r\n\r\n- > [!CAUTION]\r\n  > > d"
+        let a = try file("a.md", text)
+        var steps: [[String: Any]] = [open(a), command("mode-split"), command("mode-wysiwyg"), formatted]
+        for i in 0...text.utf16.count { steps.append(select(i)) }
+        steps += [ui("walked"), ["op": "save"], command("mode-source"), ["op": "save"], pause(200)]
+        try launch(steps)
+        XCTAssertEqual(try self.text("walked"), text)
+        XCTAssertEqual(try json("walked.ui")["dirty"] as? Bool, false)
+        XCTAssertEqual(try Data(contentsOf: a), Data(text.utf8))
+    }
+
     // MARK: Images
 
     // 16, AC-S4, FR-S13: paths from the folder of the file; a frame with the text and the path instead of what cannot be shown.
@@ -436,7 +507,9 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let text = "x\n\n![alt a](img/a.png)\n\n![b](../b%20c.jpg)\n\n![c](схема.svg)\n\n![t](text.png)\n"
         try launch([open(try file(folder + "a.md", text)), command("mode-wysiwyg"), formatted, state("\"img/a.png\":\"image (200"),
                     state("\"../b%20c.jpg\":\"image (60.0, 30.0)"), state("\"схема.svg\":\"image (80.0, 40.0)"), state("\"text.png\":\"frame"), ui("shown"),
-                    ["op": "delete-file", "path": path(folder + "img/a.png")], command("refresh"), state("\"img/a.png\":\"frame"), md("deleted"),
+                    ["op": "delete-file", "path": path(folder + "img/a.png")], command("refresh"), state("\"img/a.png\":\"frame"),
+                    // "Refresh" reads every file again, and the others may come after the missing one.
+                    state("\"../b%20c.jpg\":\"image (60.0, 30.0)"), md("deleted"),
                     select(at("img/a", text)), ui("source")])
         XCTAssertFalse(try shown("shown").contains("!["))
         XCTAssertTrue(try XCTUnwrap(images("deleted")["img/a.png"]).contains("alt a"))

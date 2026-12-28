@@ -53,6 +53,16 @@ texts! {
     NO_HEADING: "Раздел не найден: {}", "Section not found: {}";
     // note: a link after the text of a footnote: goes to the place in the document that refers to it
     BACK_TO_TEXT: "Назад к тексту", "Back to the text";
+    // note: a heading over a quote that starts with [!NOTE], as on GitHub: useful information
+    ALERT_NOTE: "Примечание", "Note";
+    // note: a heading over a quote that starts with [!TIP], as on GitHub: a piece of advice
+    ALERT_TIP: "Совет", "Tip";
+    // note: a heading over a quote that starts with [!IMPORTANT], as on GitHub
+    ALERT_IMPORTANT: "Важно", "Important";
+    // note: a heading over a quote that starts with [!WARNING], as on GitHub: something may go wrong
+    ALERT_WARNING: "Предупреждение", "Warning";
+    // note: a heading over a quote that starts with [!CAUTION], as on GitHub: an action may do harm
+    ALERT_CAUTION: "Осторожно", "Caution";
     CHECK: "Отметить пункт", "Toggle Done";
     // note: a short message: the command did nothing
     TOO_HARD: "Слишком сложная разметка: команда не выполнена", "The markup is too complex: nothing was changed";
@@ -287,12 +297,15 @@ texts! {
     COPY_PICTURE: "Копировать картинку", "Copy Picture";
     // note: a button that opens the window to save a diagram as an image
     SAVE_PNG: "Сохранить PNG…", "Save PNG…";
+    // note: a button that opens the window to save a diagram as a vector image
+    SAVE_SVG: "Сохранить SVG…", "Save SVG…";
     DIAGRAM_BIGGER: "Диаграмма: крупнее", "Diagram: Zoom In";
     DIAGRAM_SMALLER: "Диаграмма: мельче", "Diagram: Zoom Out";
     DIAGRAM_FIT: "Диаграмма: вписать", "Diagram: Fit";
     DIAGRAM_OPEN: "Диаграмма: открыть крупно", "Diagram: Open Large";
     DIAGRAM_COPY: "Диаграмма: копировать картинку", "Diagram: Copy Picture";
     DIAGRAM_SAVE: "Диаграмма: сохранить PNG…", "Diagram: Save PNG…";
+    DIAGRAM_SAVE_SVG: "Диаграмма: сохранить SVG…", "Diagram: Save SVG…";
     // note: a short message: the command did nothing; "Split" is a view mode
     NO_DIAGRAM: "Нет диаграммы: команды для диаграмм работают в «Сплите» и WYSIWYG", "No diagram: the commands for diagrams work in Split and WYSIWYG";
     // note: a short message: the diagram at the cursor is still being drawn or has an error

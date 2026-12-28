@@ -350,6 +350,68 @@ final class MarkdownE2ETests: MarkdownTestCase {
         XCTAssertEqual(server.stop(), 0, "requests")
     }
 
+    // IVZH-285: alerts have a bar and a title of one color, another one for every kind, in both themes. A title of the author is
+    // only a text, and `data-alert` of the author has one of the five values.
+    func testAlerts() throws {
+        let text = """
+        > [!NOTE]
+        > one
+
+        > [!TIP]
+
+        > [!IMPORTANT]
+        > ```mermaid
+        > graph TD; A-->B
+        > ```
+
+        - item
+          > [!warning] <img src=x onerror="document.title='img'"> **own**
+          > > quote
+          >
+          > - list
+          >
+          > ```js
+          > let a
+          > ```
+
+        > [!CAUTION]
+        > five
+
+        > [!NOPE]
+        > plain
+
+        <blockquote data-alert="evil">bad</blockquote>
+
+        <blockquote data-alert="tip" class="alert-title"><zn-alert>author</zn-alert></blockquote>
+        """
+        let alerts = "[...document.querySelectorAll('[data-alert]')]"
+        let colors = """
+            \(alerts).slice(0, 5).map(a => { const t = a.querySelector('.alert-title');
+              return [getComputedStyle(a).borderLeftColor === getComputedStyle(t).color, getComputedStyle(t).color, getComputedStyle(t).fontWeight].join(';') })
+            """
+        try launch([["op": "theme", "index": 1], open(try file("a.md", text)), command("mode-split"), until("document.querySelectorAll('.diagram img').length", "1"),
+                    eval("\(alerts).map(a => a.dataset.alert).join()", "kinds"),
+                    eval("[...document.querySelectorAll('.alert-title')].map(t => t.textContent).join('|')", "titles"),
+                    eval("[document.title, document.querySelector('.alert-title').children.length, document.querySelectorAll('blockquote').length].join()", "rest"),
+                    eval("(b => [b.hasAttribute('data-alert'), b.textContent].join())([...document.querySelectorAll('blockquote')].find(b => b.textContent === 'bad'))", "bad"),
+                    eval("(w => [!!w.closest('li'), !!w.querySelector('blockquote'), !!w.querySelector('li'), !!w.querySelector('pre')].join())(document.querySelector('[data-alert=warning]'))", "inside"),
+                    eval("!!document.querySelector('[data-alert=important] .diagram img')", "diagram"),
+                    eval(colors, "light"), ["op": "theme", "index": 2], until("matchMedia('(prefers-color-scheme: dark)').matches", "true"), eval(colors, "dark")])
+        XCTAssertEqual(try value("kinds"), "\"note,tip,important,warning,caution,tip\"")
+        XCTAssertEqual(try value("titles"), #""Примечание|Совет|Важно|<img src=x onerror=\"document.title='img'\"> **own**|Осторожно""#)
+        XCTAssertEqual(try value("rest"), "\",0,9\"")
+        XCTAssertEqual(try value("bad"), "\"false,bad\"")
+        XCTAssertEqual(try value("inside"), "\"true,true,true,true\"")
+        XCTAssertEqual(try value("diagram"), "true")
+        var all = Set<String>()
+        for theme in ["light", "dark"] {
+            let found = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(value(theme).utf8)) as? [String]).map { $0.components(separatedBy: ";") }
+            XCTAssertEqual(found.map { [$0[0], $0[2]] }, Array(repeating: ["true", "600"], count: 5), theme)
+            all.formUnion(found.map { $0[1] })
+        }
+        XCTAssertEqual(all.count, 10, "\(all)")
+    }
+
     // 16: <details> with blank lines keeps its contents inside and stays open while its text changes.
     func testDetails() throws {
         let text = "<details>\n<summary>sum</summary>\n\nfirst\n\n- item\n\n</details>\n\nafter\n"
