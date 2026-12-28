@@ -10,6 +10,7 @@ use crate::parse::{options, SourceMap};
 use comrak::nodes::{AstNode, NodeValue, TableAlignment};
 use comrak::{parse_document, Arena};
 use core::ops::Range;
+use std::borrow::Cow;
 use znotes_plugin::{utf16_len, Edit, Range16, TextIndex};
 
 /// A larger table stays as it is in the source.
@@ -17,6 +18,22 @@ const MOST_CELLS: usize = 2_000;
 /// Columns and rows of a new table.
 pub const NEW_SIZE: core::ops::RangeInclusive<usize> = 1..=10;
 const EMPTY: &str = "  ";
+/// Empty cells and the space before a text. What a missing cell needs before it is an end of this text, shared by all cells.
+const FILL: &str = {
+    const BYTES: [u8; 3 * MOST_CELLS + 1] = {
+        let mut b = [b' '; 3 * MOST_CELLS + 1];
+        let mut i = 2;
+        while i < b.len() {
+            b[i] = b'|';
+            i += 3;
+        }
+        b
+    };
+    match core::str::from_utf8(&BYTES) {
+        Ok(s) => s,
+        Err(_) => panic!(),
+    }
+};
 /// znotes lays out longer lines (UTF-16 units) in its own way and shows nothing in place of them.
 const LONGEST_LINE: u32 = 10_000;
 
@@ -39,7 +56,7 @@ pub struct Cell {
     /// The text without spaces around it, or where to type it.
     pub range: Range16,
     /// The row is too short and has no such cell: what the first typed text needs before and after it.
-    pub missing: Option<[String; 2]>,
+    pub missing: Option<[Cow<'static, str>; 2]>,
 }
 
 /// Where the cursor is, as znotes shows it.
@@ -523,8 +540,9 @@ impl<'a> Row<'a> {
             Range16::new(line.start + utf16_len(&line.text[..p.start]), utf16_len(&line.text[p.clone()]))
         });
         let missing = column.checked_sub(self.cells.len()).map(|empty| {
-            let (before, after) = if self.closed { ("", " |") } else { (" |", "") };
-            [format!("{before}{} ", format!("{EMPTY}|").repeat(empty)), after.to_string()]
+            // An open row needs a `|` before them, too: the end of one more empty cell.
+            let (len, after) = if self.closed { (3 * empty + 1, " |") } else { (3 * empty + 3, "") };
+            [FILL[FILL.len() - len..].into(), after.into()]
         });
         Cell { place, range, missing }
     }
@@ -719,6 +737,27 @@ mod tests {
                 assert_eq!(row.iter().position(|c| c == "x"), Some(column), "{new:?}");
             }
         }
+    }
+
+    /// Missing cells take what goes before them from one shared text.
+    #[test]
+    fn texts_of_missing_cells() {
+        // The empty cells before a missing one: 0...999.
+        let columns = 1001;
+        let header = format!("{}\n{}\n", "a|".repeat(columns), "-|".repeat(columns));
+        let lines = [Line { start: 0, text: "|a|", eol: "\n" }, Line { start: 0, text: "a", eol: "\n" }];
+        for (line, before, after) in [(&lines[0], "", " |"), (&lines[1], " |", "")] {
+            let row = Row::read(line.text);
+            for empty in 0..columns - 1 {
+                let missing = row.cell(line, 1 + empty).missing.unwrap();
+                let want = [format!("{before}{} ", "  |".repeat(empty)), after.to_string()];
+                assert_eq!(missing[..], want, "{empty}");
+                assert!(missing.iter().all(|t| matches!(t, Cow::Borrowed(_))), "{empty}");
+            }
+        }
+        // The widest table with a short row.
+        assert_eq!(MOST_CELLS / 2, columns - 1);
+        assert!(tables(&format!("{header}a\n")).is_empty());
     }
 
     /// FR-T9 and FR-T10.
