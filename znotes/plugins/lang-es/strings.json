@@ -2888,6 +2888,10 @@
       }
     },
     "dev.znotes.markdown": {
+      "A block of code or HTML is not closed: no diagram was inserted": {
+        "ru": "Блок кода или HTML не закрыт: схема не вставлена",
+        "text": "Hay un bloque de código o HTML sin cerrar: no se insertó el diagrama"
+      },
       "Address": {
         "ru": "Адрес",
         "text": "Dirección"
@@ -2919,6 +2923,14 @@
       "Cancel": {
         "ru": "Отмена",
         "text": "Cancelar"
+      },
+      "Cancelled": {
+        "ru": "Отменён",
+        "text": "Cancelado"
+      },
+      "Check the stock": {
+        "ru": "Проверить наличие",
+        "text": "Comprobar existencias"
       },
       "Checklist": {
         "ru": "Чеклист",
@@ -2952,6 +2964,14 @@
         "ru": "Копировать картинку",
         "text": "Copiar imagen"
       },
+      "Customer": {
+        "ru": "Покупатель",
+        "text": "Cliente"
+      },
+      "Database": {
+        "ru": "База данных",
+        "text": "Base de datos"
+      },
       "Delete Table": {
         "ru": "Удалить таблицу",
         "text": "Eliminar tabla"
@@ -2969,7 +2989,7 @@
         "text": "Descripción"
       },
       "Diagram": {
-        "ru": "Диаграмма",
+        "ru": "Схема",
         "text": "Diagrama"
       },
       "Diagram {}": {
@@ -3060,6 +3080,10 @@
         "ru": "Картинка…",
         "text": "Imagen…"
       },
+      "In stock?": {
+        "ru": "Товар есть?",
+        "text": "¿Hay existencias?"
+      },
       "Insert": {
         "ru": "Вставить",
         "text": "Insertar"
@@ -3116,6 +3140,10 @@
         "ru": "Интеллект-карта",
         "text": "Mapa mental"
       },
+      "New": {
+        "ru": "Новый",
+        "text": "Nuevo"
+      },
       "Next Mode": {
         "ru": "Следующий режим",
         "text": "Modo siguiente"
@@ -3136,6 +3164,10 @@
         "ru": "После сохранения путь к картинке будет коротким, от папки документа.",
         "text": "Una vez guardado, la ruta de la imagen será corta, desde la carpeta del documento."
       },
+      "Online store": {
+        "ru": "Интернет-магазин",
+        "text": "Tienda en línea"
+      },
       "Open Large": {
         "ru": "Открыть крупно",
         "text": "Abrir en grande"
@@ -3143,6 +3175,14 @@
       "Open Link": {
         "ru": "Открыть ссылку",
         "text": "Abrir enlace"
+      },
+      "Order": {
+        "ru": "Заказ",
+        "text": "Pedido"
+      },
+      "Order number": {
+        "ru": "Номер заказа",
+        "text": "Número de pedido"
       },
       "Over 2 million characters: no WYSIWYG, the preview is updated by hand": {
         "ru": "Больше 2 млн символов: WYSIWYG недоступен, рендер обновляется по кнопке",
@@ -3156,13 +3196,25 @@
         "ru": "Документ больше 2 млн символов: рендер обновляется по кнопке.",
         "text": "Más de 2 millones de caracteres: la vista previa se actualiza a mano."
       },
+      "Paid": {
+        "ru": "Оплачен",
+        "text": "Pagado"
+      },
       "Part of the document is shown.": {
         "ru": "Показана часть документа.",
         "text": "Se muestra una parte del documento."
       },
+      "Payment system": {
+        "ru": "Платёжная система",
+        "text": "Sistema de pagos"
+      },
       "Pie chart": {
         "ru": "Круговая диаграмма",
         "text": "Gráfico circular"
+      },
+      "Places an order": {
+        "ru": "Оформляет заказ",
+        "text": "Hace un pedido"
       },
       "Plain Text": {
         "ru": "Обычный текст",
@@ -3171,6 +3223,10 @@
       "Preview on the left of the source": {
         "ru": "Рендер слева от исходника",
         "text": "Vista previa a la izquierda del código"
+      },
+      "Product": {
+        "ru": "Товар",
+        "text": "Producto"
       },
       "Quote": {
         "ru": "Цитата",
@@ -3183,6 +3239,10 @@
       "Refresh Preview": {
         "ru": "Обновить рендер",
         "text": "Actualizar vista previa"
+      },
+      "Refund the money": {
+        "ru": "Вернуть деньги",
+        "text": "Devolver el dinero"
       },
       "Remove Link": {
         "ru": "Убрать ссылку",
@@ -3208,6 +3268,10 @@
         "ru": "Сохраните файл, чтобы увидеть картинку",
         "text": "Guarde el archivo para ver la imagen"
       },
+      "Saves the order": {
+        "ru": "Сохраняет заказ",
+        "text": "Guarda el pedido"
+      },
       "Section not found: {}": {
         "ru": "Раздел не найден: {}",
         "text": "Sección no encontrada: {}"
@@ -3215,6 +3279,14 @@
       "Sequence diagram": {
         "ru": "Диаграмма последовательности",
         "text": "Diagrama de secuencia"
+      },
+      "Ship the order": {
+        "ru": "Отправить заказ",
+        "text": "Enviar el pedido"
+      },
+      "Shipped": {
+        "ru": "Отправлен",
+        "text": "Enviado"
       },
       "Show Table Source": {
         "ru": "Показать исходник таблицы",
@@ -3263,6 +3335,10 @@
       "Table…": {
         "ru": "Таблица…",
         "text": "Tabla…"
+      },
+      "Takes the payment": {
+        "ru": "Проводит оплату",
+        "text": "Cobra el pago"
       },
       "Text": {
         "ru": "Текст",
@@ -3376,6 +3452,10 @@
         "ru": "WYSIWYG",
         "text": "WYSIWYG"
       },
+      "Website": {
+        "ru": "Сайт",
+        "text": "Sitio web"
+      },
       "Zoom In": {
         "ru": "Крупнее",
         "text": "Ampliar"
@@ -3383,6 +3463,54 @@
       "Zoom Out": {
         "ru": "Мельче",
         "text": "Reducir"
+      },
+      "contains": {
+        "ru": "содержит",
+        "text": "contiene"
+      },
+      "no": {
+        "ru": "нет",
+        "text": "no"
+      },
+      "places": {
+        "ru": "оформляет",
+        "text": "hace"
+      },
+      "yes": {
+        "ru": "да",
+        "text": "sí"
+      },
+      "{}: Activity": {
+        "ru": "{}: действия",
+        "text": "{}: actividad"
+      },
+      "{}: C4 Containers": {
+        "ru": "{}: контейнеры C4",
+        "text": "{}: contenedores C4"
+      },
+      "{}: C4 Context": {
+        "ru": "{}: контекст C4",
+        "text": "{}: contexto C4"
+      },
+      "{}: Classes": {
+        "ru": "{}: классы",
+        "text": "{}: clases"
+      },
+      "{}: Entities and Relationships": {
+        "ru": "{}: сущности и связи",
+        "text": "{}: entidades y relaciones"
+      },
+      "{}: Flowchart": {
+        "ru": "{}: блок-схема",
+        "text": "{}: diagrama de flujo"
+      },
+      "{}: Sequence": {
+        "ru": "{}: последовательность",
+        "text": "{}: secuencia"
+      },
+      "{}: States": {
+        "ru": "{}: состояния",
+        "text": "{}: estados"
       }
     }
   }

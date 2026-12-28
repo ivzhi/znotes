@@ -275,7 +275,7 @@ impl App {
         let path = self.tabs.get(&tab).and_then(|t| t.doc.info().ok()?.path);
         let stem = path.as_deref().and_then(|p| Path::new(p).file_stem()?.to_str());
         let name = [Some(title), stem].into_iter().flatten().map(clean_name).find(|n| !n.is_empty());
-        name.unwrap_or_else(|| strings::DIAGRAM_FILE.get(self.host).into_owned()) + ".png"
+        name.unwrap_or_else(|| strings::DIAGRAM.get(self.host).into_owned()) + ".png"
     }
 
     /// A message of an action: on the page, and in the large window if the action was there.

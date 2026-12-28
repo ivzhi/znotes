@@ -547,6 +547,30 @@
     ],
     "The picture could not be saved: {}": [
       "why, a message of macOS"
+    ],
+    "{}: Activity": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: C4 Containers": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: C4 Context": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Classes": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Entities and Relationships": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Flowchart": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: Sequence": [
+      "“PlantUML” or “Mermaid”"
+    ],
+    "{}: States": [
+      "“PlantUML” or “Mermaid”"
     ]
   }
 }

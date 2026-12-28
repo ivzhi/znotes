@@ -11,11 +11,12 @@ use crate::read;
 use crate::strings;
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
 use crate::tab::{quote, Fail, Reading, Tab, Waiting, WATCH};
+use crate::templates::LastLanguage;
 use crate::toolbox::{self, Buttons};
 use crate::view::{self, Msg, View};
 use crate::worker::{Goal, Out, Worker};
 use crate::wysiwyg::Look;
-use crate::{forms, links, parse, testing};
+use crate::{forms, links, parse, templates, testing};
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 use std::cell::RefCell;
@@ -87,6 +88,8 @@ pub struct App {
     pub host: Host,
     pub testing: bool,
     pub last: modes::LastChosen,
+    /// The language of the last template of a diagram.
+    pub last_diagram: LastLanguage,
     render_left: bool,
     /// Both sides of the split scroll together.
     synced: bool,
@@ -124,7 +127,7 @@ pub struct App {
 
 impl App {
     fn new(host: Host) -> Result<App> {
-        let data_dir = host.setting_string("host.data_dir").ok().map(Into::into);
+        let data_dir: Option<PathBuf> = host.setting_string("host.data_dir").ok().map(Into::into);
         for (id, title, shortcut) in [
             ("mode-source", &strings::SOURCE, None),
             ("mode-split", &strings::SPLIT, None),
@@ -143,7 +146,8 @@ impl App {
         Ok(App {
             host,
             testing: std::env::var_os("ZNOTES_TEST_SCRIPT").is_some(),
-            last: modes::LastChosen::load(data_dir),
+            last: modes::LastChosen::load(data_dir.clone()),
+            last_diagram: LastLanguage::load(data_dir),
             render_left: host.setting_bool("render_left").unwrap_or(false),
             synced: host.setting_bool("sync_scroll").unwrap_or(true),
             font: font_size(host),
@@ -314,6 +318,10 @@ impl App {
             }
             _ => match toolbox::button(id) {
                 Some(button) => self.press(key, button),
+                None if id.starts_with(templates::COMMAND) => {
+                    let template = templates::find(id, self.last_diagram.language).ok_or(Error::NOT_FOUND)?;
+                    self.insert_diagram(key, template)
+                }
                 None => {
                     let action = toolbox::table_action(id).ok_or(Error::NOT_FOUND)?;
                     self.press_table(key, action)
@@ -434,7 +442,7 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         let mode = tab.mode.unwrap_or(Mode::Source);
         let buttons = (mode == Mode::Wysiwyg).then_some(tab.toolbox.shown);
-        let now = (mode, tab.big, tab.note_above.as_ref().map(|n| n.1.clone()), buttons);
+        let now = (mode, tab.big, tab.note_above.as_ref().map(|n| n.1.clone()), buttons, self.last_diagram.language);
         if tab.toolbar.as_ref() == Some(&now) {
             return Ok(());
         }
@@ -459,6 +467,9 @@ impl App {
         if let Some((buttons, titles)) = &titles {
             items.extend(buttons.items(titles));
         }
+        // In every mode, and the last: in a narrow window the other buttons stay where they were.
+        let diagrams = toolbox::DiagramTitles::new(self.host, now.4);
+        items.extend(diagrams.items());
         self.host.set_toolbar(Some(tab.doc), &items)
     }
 

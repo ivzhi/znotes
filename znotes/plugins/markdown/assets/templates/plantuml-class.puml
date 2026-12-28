@@ -1,0 +1,15 @@
+@startuml
+class "%CUSTOMER%" as Customer {
+    +name: String
+}
+class "%ORDER%" as Order {
+    +number: int
+    +total(): double
+}
+class "%PRODUCT%" as Product {
+    +price: double
+}
+
+Customer "1" -- "*" Order : %PLACES%
+Order "*" -- "1..*" Product : %CONTAINS%
+@enduml

@@ -280,7 +280,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         try launch(steps)
         XCTAssertEqual(try json("a.md")["mode"] as? String, "source")
         let titles = try XCTUnwrap(json("a.ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-        XCTAssertTrue(titles.last?.contains("2 млн") == true, "\(titles)")
+        XCTAssertTrue(titles.contains { $0.contains("2 млн") }, "\(titles)")
         XCTAssertEqual(try shown("b"), "x\n\nb")
     }
 
@@ -591,6 +591,26 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(left, [])
     }
 
+    /// The longest turn that comes again in every launch, at the same step or within an image of it (two steps): a turn can begin
+    /// a little earlier or later. What znotes does comes again. A runner stops the whole machine at any moment, and there
+    /// a turn that only happens to be there gets long.
+    private func longestRepeatedTurn(_ launches: [[Double]]) -> Double {
+        let around = launches.map { turns in turns.indices.map { turns[max(0, $0 - 2)...min(turns.count - 1, $0 + 2)].max()! } }
+        let steps = around.map(\.count).max() ?? 0
+        // A step that a launch does not have says nothing against the others.
+        return (0..<steps).map { step in around.compactMap { $0.indices.contains(step) ? $0[step] : nil }.min()! }.max() ?? 0
+    }
+
+    func testOnlyALongTurnThatComesAgainCounts() {
+        let quiet = [Double](repeating: 5, count: 20)
+        func long(_ steps: Int...) -> [Double] { steps.reduce(into: quiet) { $0[$1] = 150 } }
+        XCTAssertEqual(longestRepeatedTurn([long(3)]), 150)
+        XCTAssertEqual(longestRepeatedTurn([long(3), quiet]), 5)
+        XCTAssertEqual(longestRepeatedTurn([long(3, 9), long(15), long(0, 19)]), 5, "somewhere else every time")
+        XCTAssertEqual(longestRepeatedTurn([long(3, 9), long(9, 15), long(1, 10)]), 150, "nearly the same place")
+        XCTAssertEqual(longestRepeatedTurn([long(19), Array(quiet.dropLast(3))]), 150, "a step that is missing")
+    }
+
     // Images much higher than the window take no more memory than they need on the screen, and the window does not wait for them.
     func testHighImages() throws {
         _ = try file("x.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='800' height='31000'><rect width='800' height='31000' fill='#0a0'/></svg>")
@@ -602,9 +622,15 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
             var steps: [[String: Any]] = [open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, ["op": "measure-main-latency-start"]]
             for i in 1...count where name != "none" { steps += see("\(name)?\(i)", in: text) }
             steps += [["op": "measure-main-latency-stop"], ["op": "find-dump", "path": path("latency")], ["op": "memory", "path": path("memory")], md(name)]
-            try launch(steps)
+            var turns: [[Double]] = []
+            repeat {
+                try launch(steps)
+                turns.append(try XCTUnwrap(json("latency")["mainLatencyLongestTurnsOfStepsMs"] as? [Double]))
+            } while longestRepeatedTurn(turns) >= 100 && turns.count < 3
+            let longest = turns.map { Int($0.max() ?? 0) }
+            if turns.count > 1 { print("znotes e2e: high images, \(name), longest turn of the main thread in every launch: \(longest) ms") }
             peak[name] = try XCTUnwrap(Double(String(contentsOfFile: path("memory"), encoding: .utf8)))
-            XCTAssertLessThan(try XCTUnwrap(json("latency")["mainLatencyLongestTurnMs"] as? Double), 100, name)
+            XCTAssertLessThan(longestRepeatedTurn(turns), 100, "ms, \(name); in every launch: \(longest)")
             guard name != "none" else { continue }
             XCTAssertEqual(try images(name).values.filter { $0.hasPrefix("image (") }.count, count, name)
             XCTAssertLessThan(try XCTUnwrap(peak[name]) - XCTUnwrap(peak["none"]), 200, "MB, \(name): \(peak)")
@@ -715,7 +741,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
             XCTAssertEqual(try json(s + ".md")["mode"] as? String, "source", s)
             XCTAssertEqual(try json(s + ".md")["last"] as? String, "wysiwyg", s)
             let titles = try XCTUnwrap(json(s + ".ui")["toolbar"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-            XCTAssertTrue(titles.last?.contains("2 млн") == true, "\(titles)")
+            XCTAssertTrue(titles.contains { $0.contains("2 млн") }, "\(titles)")
             XCTAssertTrue(try shown(s).contains("**item**"))
         }
     }

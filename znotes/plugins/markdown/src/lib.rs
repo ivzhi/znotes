@@ -1,6 +1,7 @@
 //! Markdown for znotes: the rendered document next to its source, or the source itself formatted in place.
 
 mod app;
+mod blocks;
 mod bytes;
 mod decorate;
 mod diagram;
@@ -29,6 +30,7 @@ mod svg_clean;
 mod sync;
 mod tab;
 mod table;
+mod templates;
 mod testing;
 mod toolbox;
 mod view;
