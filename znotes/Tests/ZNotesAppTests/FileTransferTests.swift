@@ -153,10 +153,9 @@ final class FileTransferTests: XCTestCase {
 
     private var tree: FolderTree { wc.folderTree! }
 
-    private func showRoot() {
+    private func showRoot(line: UInt = #line) {
         if !wc.treeSplit.isPanelShown { wc.toggleTree(nil) }
-        tree.reveal(root, expandsLast: true)
-        waitUntil("the folder") { tree.model.listing(of: root) != nil && !tree.model.isRevealing }
+        revealAndWait(root, in: tree, line: line)
     }
 
     private func select(_ paths: String...) {
@@ -810,8 +809,8 @@ final class FileTransferTests: XCTestCase {
         second.window?.setFrame(NSRect(x: 200, y: 100, width: 900, height: 500), display: true)
         if !second.treeSplit.isPanelShown { second.toggleTree(nil) }
         let other = try XCTUnwrap(second.folderTree)
-        other.reveal(root, expandsLast: true)
-        waitUntil("the other tree") { other.testRow(x) != nil && !other.model.isRevealing }
+        revealAndWait(root, in: other)
+        waitUntil("the other tree") { other.testRow(x) != nil }
         select(a)
         XCTAssertTrue(drop(on: x, of: other))
         XCTAssertEqual(visible(x), ["a.txt"])
