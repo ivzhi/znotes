@@ -43,10 +43,10 @@ cp THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 # Hardened runtime (ready for notarization) + disable-library-validation: plugins are signed by their authors.
 codesign --force --options runtime --entitlements Resources/znotes.entitlements --sign - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP"
-# The promise of README: the app stays small.
+# The promise of README: the app stays small. Only for arm64: the Intel app is not published, CI only checks it.
 SIZE_KB=$(du -sk "$APP" | cut -f1)
-if [ "$CONFIG" = release ] && [ "$SIZE_KB" -gt 15360 ]; then
+if [ "$CONFIG" = release ] && [ "$ARCH" = arm64 ] && [ "$SIZE_KB" -gt 15360 ]; then
   echo "bundle.sh: $APP takes $SIZE_KB KB, the limit is 15 MB" >&2
   exit 1
 fi
-echo "built $APP ($(du -sh "$APP" | cut -f1))"
+echo "built $APP ($ARCH, $SIZE_KB KB)"
