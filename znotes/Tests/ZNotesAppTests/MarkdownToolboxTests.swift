@@ -332,6 +332,33 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
         XCTAssertEqual(chosen, ["heading:3", "bold"])
     }
 
+    /// The lists of actions are as wide as their names. The list of headings has room for every level: the buttons after it
+    /// stay in their places.
+    func testWidthOfTheLists() throws {
+        try show("а¦\n\n| b |\n| - |")
+        XCTAssertTrue(try item("diagram").isTitleOnly)
+        XCTAssertFalse(try item("heading").isTitleOnly)
+        XCTAssertEqual(try item("table").kind, .button)
+        let bar = try bar(1200)
+        func places() -> [CGFloat] {
+            bar.update(toolbar)
+            bar.layoutSubtreeIfNeeded()
+            return toolbar.filter { $0.kind != .separator }.compactMap { bar.button($0.id)?.frame.minX }
+        }
+        let before = places()
+        XCTAssertGreaterThan(before.count, 10)
+        for level in [1, 6, 3, 0] {
+            run("heading-\(level)")
+            try ready()
+            XCTAssertEqual(try item("heading").selectedOption, level)
+            XCTAssertEqual(places(), before, "\(level)")
+        }
+        select(range("b |").location)
+        try ready()
+        XCTAssertEqual(try item("table").kind, .dropdown)
+        XCTAssertTrue(try item("table").isTitleOnly)
+    }
+
     /// The state changes while the user types: the buttons are not made again.
     func testStateDoesNotMakeNewButtons() throws {
         try show("**а** б¦")

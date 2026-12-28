@@ -141,7 +141,9 @@ typedef enum ZnToolbarKind {
     ZN_TB_BUTTON = 0, ZN_TB_TOGGLE = 1, ZN_TB_DROPDOWN = 2, ZN_TB_SEPARATOR = 3
 } ZnToolbarKind;
 
-enum { ZN_TB_STATE_DISABLED = 1u << 0, ZN_TB_STATE_ON = 1u << 1 };
+/* TITLE_ONLY, for a DROPDOWN: the button always has the title of the item and is as wide as the title; the chosen option
+ * is ignored. Without the flag there is room for the longest option. An older znotes ignores the flag. */
+enum { ZN_TB_STATE_DISABLED = 1u << 0, ZN_TB_STATE_ON = 1u << 1, ZN_TB_STATE_TITLE_ONLY = 1u << 2 };
 
 /* DROPDOWN: the chosen option is kept in bits 8..23 of `state` as its index + 1; 0 = none is chosen:
  * state = (index + 1) << ZN_TB_STATE_SELECTED_SHIFT. With 0 the button has the title of the item. */
