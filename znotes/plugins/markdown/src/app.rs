@@ -761,9 +761,10 @@ impl App {
             format!("zn.setup({{ folder: {}, web: {}, version: {}, ", tab.folder.is_some(), tab.web_images, tab.images);
         // The names of the buttons of diagrams have `act_` before them: "save" is taken.
         let acts = figures::Act::ALL.map(|a| (format!("act_{}", a.name()), a.title()));
-        for (name, text) in [("load", &strings::LOAD), ("save", &strings::SAVE_TO_SEE)]
-            .into_iter()
-            .chain(acts.iter().map(|a| (a.0.as_str(), a.1)))
+        for (name, text) in
+            [("load", &strings::LOAD), ("save", &strings::SAVE_TO_SEE), ("back", &strings::BACK_TO_TEXT)]
+                .into_iter()
+                .chain(acts.iter().map(|a| (a.0.as_str(), a.1)))
         {
             js += name;
             js += ": ";

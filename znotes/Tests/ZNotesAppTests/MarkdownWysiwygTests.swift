@@ -97,6 +97,28 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
         }
     }
 
+    // IVZH-284: the name of a footnote is raised and has the color of a link, `{#id}` of a heading is hidden. Reading changes
+    // nothing in the file.
+    func testFootnotesAndNamesOfHeadings() throws {
+        for eol in ["\n", "\r\n"] {
+            let lines = { (s: String) in s.replacingOccurrences(of: "\n", with: eol) }
+            let text = lines("plain\na[^имя] [^нет]\n\n[^имя]: > b\n    > c\n\n## Head {#id}\n\n## Other {a=b}\n")
+            try open(text, caret: 0)
+            XCTAssertEqual(shownText, lines("plain\naимя [^нет]\n\nимя b\n    c\n\nHead\n\nOther {a=b}\n"))
+            for name in [range("[^имя]").location + 2, range("[^имя]:").location + 2] {
+                XCTAssertEqual(attribute(.foregroundColor, at: name, as: NSColor.self), .linkColor)
+                XCTAssertGreaterThan(try XCTUnwrap(attribute(.baselineOffset, at: name, as: CGFloat.self)), 0)
+            }
+            select(range("Head").location)
+            XCTAssertTrue(shownText.contains("## Head {#id}"), shownText)
+            for mode in ["mode-source", "mode-wysiwyg"] { run(mode) }
+            for at in 0...tv.text.length { tv.setSelectedRange(NSRange(location: at, length: 0)) }
+            settle()
+            XCTAssertEqual(tv.string, text)
+            XCTAssertFalse(doc.isDirty)
+        }
+    }
+
     // znotes from before the capability: the index is only smaller.
     func testIndexesWithoutTheCapability() throws {
         let all = PluginRuntime.hostCapabilities

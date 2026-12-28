@@ -4,7 +4,10 @@
 //! Only what the parser recognized is hidden, and only when its marks are in the text where they should be. Everything
 //! else stays as it is in the source.
 
-use crate::parse::{parse, SourceMap, HIGHLIGHT, SUBSCRIPT, SUPERSCRIPT};
+use crate::parse::{
+    heading_name, is_note, note_address, note_back_address, note_label, parse, SourceMap, HIGHLIGHT, SUBSCRIPT,
+    SUPERSCRIPT,
+};
 use crate::table::{self, Table};
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue, TableAlignment};
@@ -109,7 +112,8 @@ pub fn decorations(text: &str) -> Vec<Decoration> {
     page.out
 }
 
-/// The address of the link at an offset of the text, its ends included.
+/// The address of the link at an offset of the text, its ends included. A reference to a footnote leads to its text, and
+/// all of that text without its own links leads back.
 pub fn link_at(text: &str, offset: u32) -> Option<String> {
     let arena = Arena::new();
     let root = parse(&arena, text);
@@ -117,14 +121,18 @@ pub fn link_at(text: &str, offset: u32) -> Option<String> {
     let mut found = None;
     for n in root.descendants() {
         let data = n.data.borrow();
-        if let NodeValue::Link(l) = &data.value {
-            let r = map.range(data.sourcepos);
-            if r.start > offset {
-                break;
-            }
-            if offset <= r.end() {
-                found = Some(l.url.clone());
-            }
+        let url = match &data.value {
+            NodeValue::Link(l) => l.url.clone(),
+            NodeValue::FootnoteReference(f) => note_address(&f.name),
+            NodeValue::FootnoteDefinition(f) if f.total_references > 0 => note_back_address(&f.name),
+            _ => continue,
+        };
+        let r = map.range(data.sourcepos);
+        if r.start > offset {
+            break;
+        }
+        if offset <= r.end() {
+            found = Some(url);
         }
     }
     found
@@ -135,11 +143,18 @@ struct Line {
     text: Bytes,
     /// After the marks of quotes and lists.
     content: usize,
-    /// A list item or a definition starts here.
+    /// A list item, a definition or a footnote starts here.
     item: bool,
 }
 
-/// A quote, a list item or a definition, open at the current line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Marker {
+    Quote,
+    Item,
+    Note,
+}
+
+/// A quote, a list item, a definition or a footnote, open at the current line.
 struct Container {
     last: usize,
     /// Columns before the text of an item. `None`: a quote.
@@ -207,6 +222,14 @@ impl Cursor<'_> {
             self.spaces(1);
             digits + 2
         }
+    }
+
+    /// `[^name]:` and all the spaces after it. The next lines have the same indent whatever the name is.
+    fn note(&mut self) -> usize {
+        let label = core::str::from_utf8(&self.bytes[self.at..]).ok().and_then(note_label);
+        self.skip(label.unwrap_or(0));
+        self.spaces(usize::MAX);
+        4
     }
 
     /// Goes over what a line of an open container starts with. `false`: the line has nothing of it.
@@ -292,13 +315,14 @@ impl<'a> Page<'a> {
         let mut starts = Vec::new();
         for n in root.descendants() {
             let data = n.data.borrow();
-            let quote = match data.value {
-                NodeValue::BlockQuote => true,
-                NodeValue::Item(_) | NodeValue::TaskItem(_) | NodeValue::DescriptionDetails => false,
+            let marker = match data.value {
+                NodeValue::BlockQuote => Marker::Quote,
+                NodeValue::Item(_) | NodeValue::TaskItem(_) | NodeValue::DescriptionDetails => Marker::Item,
+                NodeValue::FootnoteDefinition(_) => Marker::Note,
                 _ => continue,
             };
             let at = data.sourcepos;
-            starts.push((at.start.line - 1, at.end.line.max(at.start.line) - 1, self.map.bytes(at).start, quote));
+            starts.push((at.start.line - 1, at.end.line.max(at.start.line) - 1, self.map.bytes(at).start, marker));
         }
         let mut starts = starts.into_iter().peekable();
         let mut open: Vec<Container> = Vec::new();
@@ -321,15 +345,17 @@ impl<'a> Page<'a> {
             };
             // A line may leave out the marks of the inner containers: it goes on with their paragraph.
             open.iter().all(|c| cursor.enter(c, &mut hide));
-            while let Some((_, last, at, quote)) = starts.next_if(|s| s.0 == number) {
+            while let Some((_, last, at, marker)) = starts.next_if(|s| s.0 == number) {
                 let offset = cursor.spaces(usize::MAX);
                 cursor.at = at;
-                let indent = if quote {
-                    hide(cursor.quote());
-                    None
-                } else {
-                    self.lines[number].item = true;
-                    Some(offset + cursor.item())
+                self.lines[number].item |= marker != Marker::Quote;
+                let indent = match marker {
+                    Marker::Quote => {
+                        hide(cursor.quote());
+                        None
+                    }
+                    Marker::Item => Some(offset + cursor.item()),
+                    Marker::Note => Some(cursor.note()),
                 };
                 open.push(Container { last, indent });
             }
@@ -366,7 +392,7 @@ impl<'a> Page<'a> {
                         self.add(r, What::Block(Block::Quote), None);
                     }
                 }
-                NodeValue::Heading(h) => self.heading(r, h),
+                NodeValue::Heading(h) => self.heading(r, h, heading_name(node, self.text, &self.map.lines)),
                 NodeValue::CodeBlock(c) => self.code_block(r, c, node),
                 NodeValue::ThematicBreak(_) => {
                     let r = self.trim(r);
@@ -383,6 +409,12 @@ impl<'a> Page<'a> {
                 NodeValue::DescriptionDetails if self.text[r.clone()].starts_with(':') => {
                     self.style(r.start..r.start + 1, Style::Marker);
                 }
+                NodeValue::FootnoteDefinition(f) => {
+                    if let Some(n) = note_label(&self.text[r.clone()]) {
+                        self.note(r.start..r.start + n, "]:", f.total_references > 0);
+                    }
+                }
+                NodeValue::FootnoteReference(_) if is_note(&self.text[r.clone()]) => self.note(r, "]", true),
                 NodeValue::Strong(_) => self.framed(r, &["**", "__"], Style::Bold),
                 NodeValue::Emph(_) => self.framed(r, &["*", "_"], Style::Italic),
                 NodeValue::Strikethrough(_) => self.framed(r, &["~~"], Style::Strike),
@@ -430,7 +462,19 @@ impl<'a> Page<'a> {
         }
     }
 
-    fn heading(&mut self, r: Bytes, h: &NodeHeading) {
+    /// `[^name]` or `[^name]:`. `leads`: there is where to go from it.
+    fn note(&mut self, r: Bytes, close: &str, leads: bool) {
+        let name = r.start + 2..r.end - close.len();
+        self.style(r.clone(), Style::Superscript);
+        if leads {
+            self.style(name.clone(), Style::Link);
+        }
+        self.hide(r.start..name.start);
+        self.hide(name.end..r.end);
+    }
+
+    /// `name`: its `{#name}`, not a part of the text.
+    fn heading(&mut self, r: Bytes, h: &NodeHeading, name: Option<Bytes>) {
         let (first, last) = (self.line_at(r.start), self.line_at(r.end));
         self.style(r.clone(), Style::Heading(h.level));
         if h.setext {
@@ -439,6 +483,10 @@ impl<'a> Page<'a> {
                 let whole = self.lines[first].text.start..self.lines[last].text.end;
                 self.add(line, What::Hide, Some(whole));
             }
+            if let Some(name) = name {
+                let line = self.content(self.line_at(name.start)).start;
+                self.hide(line + self.text[line..name.start].trim_end().len()..name.end);
+            }
             return;
         }
         let r = self.trim(r);
@@ -446,6 +494,9 @@ impl<'a> Page<'a> {
         let mut text = self.trim(hashes..r.end);
         if h.closed {
             text.end = text.start + self.text[text.clone()].trim_end_matches('#').trim_end().len();
+        }
+        if let Some(name) = name {
+            text = self.trim(text.start..name.start);
         }
         // An empty heading would look like an empty line.
         if !text.is_empty() {
@@ -749,6 +800,69 @@ pub mod tests {
         stays("Дистанция\n~ 5 км\n\nb: c", &[]);
     }
 
+    #[test]
+    fn footnotes() {
+        const UP: What = What::Style(Style::Superscript);
+        let quote = |s| (QUOTE, s);
+        check(
+            "я[^имя] 😀[^1]\n\n[^имя]: б **в**\n\n    г\n[^1]:д",
+            "яимя 😀1\n\nимя б в\n\n    г\n1д",
+            &[
+                (UP, "[^имя]"),
+                (LINK, "имя"),
+                (UP, "[^1]"),
+                (LINK, "1"),
+                (UP, "[^имя]:"),
+                (LINK, "имя"),
+                (BOLD, "**в**"),
+                (UP, "[^1]:"),
+                (LINK, "1"),
+            ],
+        );
+        // The next lines have four spaces, whatever the name is.
+        let code = "```\n      d\n    ```";
+        check(
+            &format!("[^long-name]: > a\n    > b\n\n    - > c\n      > d\n\n    {code}\n\n    ![e](u)"),
+            "long-name a\n    b\n\n    - c\n      d\n\n    \n      d\n    \n\n    {u}",
+            &[(UP, "[^long-name]:"), quote("> a\n    > b"), quote("> c\n      > d"), (CODE_BLOCK, code), (MONO, code)],
+        );
+        check(
+            "- [^1]: a\n\n      > b\n      > c",
+            "- 1 a\n\n      b\n      c",
+            &[(UP, "[^1]:"), quote("> b\n      > c")],
+        );
+        check(
+            "> [^1]:\t> a\n>\t\t> b",
+            "1\ta\n\t\tb",
+            &[quote("> [^1]:\t> a\n>\t\t> b"), (UP, "[^1]:"), quote("> a\n>\t\t> b")],
+        );
+        check("[^1]: - [ ] a", "1 - ☐ a", &[(UP, "[^1]:")]);
+        check("|[^1]|\n|-|\n\n[^1]: a", "|1|\n|-|\n\n1 a", &[(UP, "[^1]"), (LINK, "1"), (UP, "[^1]:"), (LINK, "1")]);
+        stays("a[^нет] [^1]\n\n    [^1]: a", &[(CODE_BLOCK, "[^1]: a"), (MONO, "[^1]: a")]);
+    }
+
+    #[test]
+    fn names_of_headings() {
+        check("### я **б** {#в}", "я б", &[(heading(3), "### я **б** {#в}"), (BOLD, "**б**")]);
+        check("# D {#d} #", "D", &[(heading(1), "# D {#d} #")]);
+        check("> a\n> b {#s}\n> ===", "a\nb\n", &[(QUOTE, "> a\n> b {#s}\n> ==="), (heading(1), "a\n> b {#s}\n> ===")]);
+        stays("a {#b}", &[]);
+        check("# {#b}\n## a {b=c}", "{#b}\na {b=c}", &[(heading(1), "# {#b}"), (heading(2), "## a {b=c}")]);
+    }
+
+    /// FR-S15 for footnotes: there and back.
+    #[test]
+    fn links_of_footnotes() {
+        let text = "a[^я%] b\n\n[^я%]: c [d](u) e\n\n    f\n\n[^2]: g\n";
+        let at = |part: &str| link_at(text, text[..text.find(part).unwrap()].encode_utf16().count() as u32);
+        assert_eq!(at("я%] b").as_deref(), Some("#fn:я%25"));
+        for part in ["я%]:", "c [", " e\n", "f\n"] {
+            assert_eq!(at(part).as_deref(), if part == " e\n" { Some("u") } else { Some("#fnref:я%25") }, "{part}");
+        }
+        assert_eq!(at("d](").as_deref(), Some("u"));
+        assert_eq!((at(" b\n").is_some(), at("b\n"), at("g\n")), (true, None, None));
+    }
+
     /// The space before the closing mark is a part of the quote or of the indent, not of the code.
     #[test]
     fn code_that_ends_at_the_start_of_a_line() {
@@ -1032,6 +1146,7 @@ pub mod tests {
                 NodeValue::Text(t) => out += t,
                 NodeValue::Code(c) => out += &c.literal,
                 NodeValue::HtmlInline(h) => out += h,
+                NodeValue::FootnoteReference(_) => out += source(n).trim_start_matches("[^").trim_end_matches(']'),
                 NodeValue::Image(_) => {
                     out += &source(n);
                     edges.by_ref().find(|e| matches!(e, NodeEdge::End(e) if e.same_node(n)));
@@ -1048,7 +1163,7 @@ pub mod tests {
     /// is exactly what the parser reads as text: not a character more is hidden and not a mark less.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 59] = [
+        const PIECES: [&str; 64] = [
             "а",
             "б в",
             "c",
@@ -1108,6 +1223,11 @@ pub mod tests {
             "\\",
             "<b>",
             "http://a.b",
+            "[^1]",
+            "[^1]",
+            "[^я]",
+            "\n\n[^1]: ",
+            " {#a}",
         ];
         let mut random = random();
         let (mut hidden, mut in_tables) = (0, 0);
@@ -1164,6 +1284,21 @@ pub mod tests {
                 };
                 assert_eq!(left(r.clone()), want, "{text:?} {:?}", data.value);
                 rest[r].fill(false);
+            }
+            // The name of a footnote stands before its first block.
+            for n in root.descendants() {
+                let r = map.bytes(n.data.borrow().sourcepos);
+                if let (NodeValue::FootnoteDefinition(_), Some(n)) =
+                    (&n.data.borrow().value, note_label(&text[r.start..]))
+                {
+                    let hidden = |at: usize| gone[at];
+                    assert!(
+                        (r.start..r.start + 2).all(hidden) && (r.start + n - 2..r.start + n).all(hidden),
+                        "{text:?}"
+                    );
+                    assert!(!(r.start + 2..r.start + n - 2).any(hidden), "{text:?}");
+                    rest[r.start..r.start + n].fill(false);
+                }
             }
             // Outside of them only marks of quotes and check boxes are hidden.
             let other: String = text.char_indices().filter(|c| rest[c.0]).map(|c| c.1).collect();
