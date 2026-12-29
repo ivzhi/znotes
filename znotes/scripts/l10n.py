@@ -56,6 +56,8 @@ SKIPPED = ("Sources/ZNotesCore/Localization/", "Sources/ZNotesPluginKit/")
 # Windows shown only in the languages that come with znotes: every text there is `LOwn`.
 OWN_ONLY = ("Sources/ZNotesApp/Plugins/PluginQuestions.swift",)
 
+# Plugins that do not come with znotes: a translation of znotes does not reach them, they carry all their languages themselves.
+SEPARATE_PLUGINS = {"dev.znotes.csv"}
 # The languages that come with znotes besides Russian and English, in plugins/lang-<code>/. All of them must be complete.
 BUNDLED = ("es", "pt-BR", "pt-PT")
 # Forms whole numbers need, by CLDR.
@@ -525,7 +527,7 @@ def plugin_labels(plugins: Path, problems: list[str]) -> dict[str, list[Label]]:
     out = {}
     for file in sorted(plugins.glob("*/plugin.json")):
         manifest = json.loads(file.read_text(encoding="utf-8"))
-        if manifest.get("type") == "language":
+        if manifest.get("type") == "language" or manifest["id"] in SEPARATE_PLUGINS:
             continue
         folder = file.parent
         place = folder.relative_to(plugins.parent).as_posix()
