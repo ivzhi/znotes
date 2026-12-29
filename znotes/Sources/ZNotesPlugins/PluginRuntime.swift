@@ -702,6 +702,11 @@ public final class PluginRuntime {
 // plugin is the plugin's crash. Compute the value first, then write it: no other host code inside.
 
 func withZnStr<R>(_ s: String, _ body: (ZnStr) -> R) -> R {
+    // A text of the editor is an NSString: `withUTF8` converts it character by character, slowly for a large one.
+    // nil: half of a surrogate pair, `withUTF8` replaces it.
+    if !s.isContiguousUTF8, let d = (s as NSString).data(using: String.Encoding.utf8.rawValue) {
+        return d.withUnsafeBytes { b in body(ZnStr(ptr: b.baseAddress?.assumingMemoryBound(to: CChar.self), len: b.count)) }
+    }
     var s = s
     return s.withUTF8 { b in body(ZnStr(ptr: UnsafeRawPointer(b.baseAddress)?.assumingMemoryBound(to: CChar.self), len: b.count)) }
 }
@@ -712,16 +717,11 @@ func string(_ s: ZnStr) -> String? {
     guard let p = s.ptr else { return nil }
     return CrashGuard.pluginMemory {
         let bytes = UnsafeRawBufferPointer(start: p, count: s.len).bindMemory(to: UInt8.self)
-        var it = bytes.makeIterator()
-        var utf8 = UTF8()
-        var out = String.UnicodeScalarView()
-        while true {
-            switch utf8.decode(&it) {
-            case .scalarValue(let v): out.append(v)
-            case .emptyInput: return String(out)
-            case .error: return nil
-            }
-        }
+        // Fast also for 50 MB. Invalid bytes are replaced, so the result differs from them; the BOM stays, unlike with
+        // the decoders of Foundation.
+        var text = String(decoding: bytes, as: UTF8.self)
+        let isValid = text.withUTF8 { $0.count == bytes.count && memcmp($0.baseAddress!, bytes.baseAddress!, bytes.count) == 0 }
+        return isValid ? text : nil
     }
 }
 
