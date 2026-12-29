@@ -119,8 +119,13 @@ final class TableCellTests: TableTestCase {
         func at<T>(_ key: NSAttributedString.Key, _ i: Int, _: T.Type) -> T? { cell.attribute(key, at: i, effectiveRange: nil) as? T }
         XCTAssertEqual(at(.font, 0, NSFont.self)?.fontDescriptor.symbolicTraits.contains(.bold), true)
         XCTAssertEqual(at(.strikethroughStyle, 4, Int.self), 1)
-        XCTAssertNotNil(at(.backgroundColor, 6, NSColor.self))
-        XCTAssertEqual(at(.foregroundColor, 8, NSColor.self), .linkColor)
+        // The marks of code are there without a width, to hold the room for its paddings.
+        XCTAssertEqual(cell.string, "b i s `c` l")
+        XCTAssertNil(at(.codeInCell, 6, CodeInCell.self))
+        XCTAssertEqual(at(.codeInCell, 7, CodeInCell.self)?.code.font.pointSize ?? 0, 0.92 * tv.font!.pointSize, accuracy: 0.01)
+        XCTAssertGreaterThan(try XCTUnwrap(at(.kern, 6, CGFloat.self)), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(at(.kern, 8, CGFloat.self)), 0)
+        XCTAssertEqual(at(.foregroundColor, 10, NSColor.self), .linkColor)
         XCTAssertEqual(at(.paragraphStyle, 0, NSParagraphStyle.self)?.alignment, .center)
         XCTAssertEqual((grid.attributedText(of: 3).attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment, .right)
         XCTAssertGreaterThan(grid.rect(of: 3).height, grid.rect(of: 1).height * 1.5, "two lines")
@@ -128,6 +133,32 @@ final class TableCellTests: TableTestCase {
         XCTAssertEqual(cellEditor?.string, "**b** *i* ~~s~~ `c` [l](u)")
         enter(after: "x\\|y")
         XCTAssertEqual(cellEditor?.string, "x\\|y<br>z")
+    }
+
+    /// The text stays where it is when the caret enters the cell, and the paddings of code are not over the letters.
+    func testNothingMovesInACell() throws {
+        for size in [9.0, 13, 24] {
+            var s = AppSettings()
+            s.fontSize = size
+            try open("| a | b |\n|---|---|\n| **c** | `d` |\n|  | x`e`y ==f== |\n\nend", caret: 60)
+            editor.apply(settings: s)
+            settle()
+            let grid = try XCTUnwrap(grid), rows = (0..<6).map(grid.rect)
+            let line = (1.55 * size).rounded(.down), height = line + 0.6 * size + 1
+            for (i, r) in rows.enumerated() { XCTAssertEqual(r.height + 1, height, accuracy: 1, "cell \(i), \(size)") }
+            for cell in 0..<6 {
+                decorations.enter(cell, of: grid)
+                settle()
+                let editor = try XCTUnwrap(cellEditor), manager = try XCTUnwrap(editor.layoutManager)
+                XCTAssertEqual((0..<6).map(grid.rect).map(\.minY), rows.map(\.minY), "cell \(cell), \(size)")
+                XCTAssertEqual(editor.frame, grid.textRect(of: cell))
+                XCTAssertEqual(editor.caretRect(at: tv.selectedRange().location).height, line, accuracy: 0.1)
+                guard !editor.string.isEmpty else { continue }
+                // The same baseline whatever the letters are.
+                let font = try XCTUnwrap(tv.font)
+                XCTAssertEqual(manager.location(forGlyphAt: 0).y, ((line - font.ascender + font.descender) / 2 + font.ascender).rounded(), accuracy: 0.01, "cell \(cell), \(size)")
+            }
+        }
     }
 
     // An index in a cell; the row is as high as without it.

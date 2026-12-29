@@ -40,7 +40,11 @@ final class TableGridView: NSView {
         var height: (width: CGFloat, height: CGFloat)?
     }
 
-    static let padding = NSSize(width: 8, height: 4)
+    /// Around the text of a cell, in whole points: the text stands on them.
+    private var padding: NSSize {
+        NSSize(width: (PageLook.cellPadding.width * font.pointSize).rounded(), height: (PageLook.cellPadding.height * font.pointSize).rounded())
+    }
+    private var font: NSFont = .systemFont(ofSize: 13)
     private static let line: CGFloat = 1, narrowest: CGFloat = 24
     /// A higher table gets a view only for a part of it.
     private static let tallest: CGFloat = 4_000
@@ -88,11 +92,15 @@ final class TableGridView: NSView {
         let sameShape = new.cells.count == looks.count && new.alignments == grid.alignments
         let oldActive = self.active
         if new.columns != grid.columns || new.rows != grid.rows { cells = nil }
+        if font != style.font {
+            font = style.font
+            isMeasured = false
+        }
         grid = new
         self.start = start
         self.active = active
         var stale: [Int]
-        if let changed, sameShape {
+        if let changed, sameShape, !isRestyled {
             var set = IndexSet(changed.flatMap(cells(touching:)))
             for i in [oldActive?.cell, active?.cell] { if let i, grid.cells.indices.contains(i) { set.insert(i) } }
             stale = Array(set)
@@ -206,7 +214,7 @@ final class TableGridView: NSView {
     private func measure() {
         isMeasured = true
         let oldColumns = columns, oldRows = rows, count = grid.columns
-        let edges = CGFloat(count) * (2 * Self.padding.width + Self.line) + Self.line, free = max(0, room - edges)
+        let edges = CGFloat(count) * (2 * padding.width + Self.line) + Self.line, free = max(0, room - edges)
         var widths = [CGFloat](repeating: Self.narrowest, count: count)
         for (i, look) in looks.enumerated() { widths[i % count] = max(widths[i % count], look.width) }
         if widths.reduce(0, +) > free {
@@ -230,12 +238,14 @@ final class TableGridView: NSView {
             }
         }
         columns = [0]
-        for w in widths { columns.append(columns[columns.count - 1] + w + 2 * Self.padding.width + Self.line) }
+        for w in widths { columns.append(columns[columns.count - 1] + w + 2 * padding.width + Self.line) }
         rows = [0]
         for row in 0..<grid.rows {
             var height: CGFloat = 0
             for column in 0..<count { height = max(height, self.height(of: row * count + column, width: widths[column])) }
-            rows.append(rows[rows.count - 1] + height + 2 * Self.padding.height + Self.line)
+            // Of the exact numbers: the paddings around the text are rounded.
+            let row = (height + 2 * PageLook.cellPadding.height * font.pointSize + Self.line).rounded()
+            rows.append(rows[rows.count - 1] + max(row, height.rounded(.up) + padding.height + Self.line))
         }
         if columns != oldColumns { needsDisplay = true }
         else if rows != oldRows {
@@ -246,9 +256,7 @@ final class TableGridView: NSView {
 
     private func height(of i: Int, width: CGFloat) -> CGFloat {
         if let known = looks[i].height, known.width == width { return known.height }
-        let font = looks[i].text.length > 0 ? looks[i].text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
-        let empty = CellTypesetter.shared.lineHeight(font ?? owner?.cellStyle.font ?? .systemFont(ofSize: 13))
-        let height = looks[i].text.length == 0 ? empty : max(empty, CellTypesetter.shared.height(of: looks[i].text, width: width, isOneLine: looks[i].isOneLine && looks[i].width <= width))
+        let height = CellTypesetter.shared.height(of: looks[i].text, font: font, width: width, isOneLine: looks[i].isOneLine && looks[i].width <= width)
         looks[i].height = (width, height)
         return height
     }
@@ -266,8 +274,15 @@ final class TableGridView: NSView {
     /// Of the text in the cell.
     func textRect(of i: Int) -> NSRect {
         let r = rect(of: i)
-        return NSRect(x: r.minX + Self.padding.width, y: r.minY + Self.padding.height,
-                      width: max(0, r.width - 2 * Self.padding.width), height: max(0, r.height - 2 * Self.padding.height))
+        return NSRect(x: r.minX + padding.width, y: r.minY + padding.height,
+                      width: max(0, r.width - 2 * padding.width), height: max(0, r.height - padding.height))
+    }
+
+    /// The place of the first line of text in a row.
+    func firstLine(ofRow row: Int) -> NSRect {
+        var r = textRect(of: row * grid.columns)
+        r.size.height = PageLook.lineHeight(font)
+        return r
     }
 
     /// The nearest cell.
@@ -312,11 +327,17 @@ final class TableGridView: NSView {
             owner.selectionColor.setFill()
             all.intersection(dirty).fill()
         }
-        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        Theme.color(token: Decoration.Color.codeBackground.rawValue)?.setFill()
         NSRect(x: 0, y: 0, width: all.width, height: headerHeight).intersection(dirty).fill(using: .sourceOver)
-        NSColor.separatorColor.setFill()
-        for y in rows where y + Self.line > dirty.minY && y < dirty.maxY { NSRect(x: 0, y: y, width: all.width, height: Self.line).fill(using: .sourceOver) }
-        for x in columns where x + Self.line > dirty.minX && x < dirty.maxX { NSRect(x: x, y: 0, width: Self.line, height: all.height).intersection(dirty).fill(using: .sourceOver) }
+        // All at once: the color is transparent, and the places where two of them cross would be darker.
+        let lines = NSBezierPath()
+        for y in rows where y + Self.line > dirty.minY && y < dirty.maxY { lines.appendRect(NSRect(x: 0, y: y, width: all.width, height: Self.line)) }
+        for x in columns where x + Self.line > dirty.minX && x < dirty.maxX {
+            let line = NSRect(x: x, y: 0, width: Self.line, height: all.height).intersection(dirty)
+            if !line.isEmpty { lines.appendRect(line) }
+        }
+        Theme.color(token: Decoration.Color.quoteBar.rawValue)?.setFill()
+        lines.fill()
         guard looks.count == grid.cells.count, rows.count == grid.rows + 1 else { return }
         let first = max(0, (rows.firstIndex { $0 > dirty.minY } ?? rows.count) - 1)
         for row in first..<grid.rows {
@@ -325,7 +346,7 @@ final class TableGridView: NSView {
                 let i = row * grid.columns + column, r = textRect(of: i)
                 // The active one is drawn by its editor.
                 guard i != active?.cell, looks[i].text.length > 0, rect(of: i).intersects(dirty) else { continue }
-                CellTypesetter.shared.draw(looks[i].text, in: r)
+                CellTypesetter.shared.draw(looks[i].text, font: font, in: r)
             }
         }
     }
@@ -348,7 +369,13 @@ final class TableGridView: NSView {
     private var cells: [CellElement]?
 
     /// VoiceOver reads the text without markup.
-    func shownText(of i: Int) -> String { looks.indices.contains(i) ? looks[i].text.string : "" }
+    func shownText(of i: Int) -> String {
+        guard looks.indices.contains(i) else { return "" }
+        let text = looks[i].text, whole = NSRange(location: 0, length: text.length)
+        var out = ""
+        text.enumerateAttribute(.codeEdge, in: whole) { value, r, _ in if value == nil { out += (text.string as NSString).substring(with: r) } }
+        return out
+    }
 
     func attributedText(of i: Int) -> NSAttributedString { looks.indices.contains(i) ? looks[i].text : NSAttributedString() }
 
@@ -411,7 +438,7 @@ final class TableGridView: NSView {
 private final class CellTypesetter {
     nonisolated(unsafe) static let shared = CellTypesetter()
 
-    private let storage = NSTextStorage(), manager = NSLayoutManager(), container = NSTextContainer()
+    private let storage = NSTextStorage(), manager = CellLayoutManager(), container = NSTextContainer()
     private var heights: [NSFont: CGFloat] = [:]
 
     init() {
@@ -420,30 +447,36 @@ private final class CellTypesetter {
         storage.addLayoutManager(manager)
     }
 
-    func lineHeight(_ font: NSFont) -> CGFloat {
+    private func naturalHeight(_ font: NSFont) -> CGFloat {
         if let known = heights[font] { return known }
-        let height = ceil(manager.defaultLineHeight(for: font))
+        let height = manager.defaultLineHeight(for: font)
         if heights.count > 200 { heights = [:] }
         heights[font] = height
         return height
     }
 
-    private func lay(_ s: NSAttributedString, width: CGFloat) {
+    private func lay(_ s: NSAttributedString, font: NSFont, width: CGFloat) {
+        manager.font = font
         container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
         storage.setAttributedString(s)
         manager.ensureLayout(for: container)
     }
 
-    func height(of s: NSAttributedString, width: CGFloat, isOneLine: Bool) -> CGFloat {
+    /// `font`: of the table.
+    func height(of s: NSAttributedString, font: NSFont, width: CGFloat, isOneLine: Bool) -> CGFloat {
+        manager.font = font
+        let line = manager.lineHeight
+        guard s.length > 0 else { return line }
         var range = NSRange()
-        if isOneLine, let font = s.attribute(.font, at: 0, longestEffectiveRange: &range, in: NSRange(location: 0, length: s.length)) as? NSFont,
-           range.length == s.length, !s.string.utf16.contains(where: { $0 >= 0x2000 }) { return lineHeight(font) }
-        lay(s, width: width)
-        return ceil(manager.usedRect(for: container).height)
+        // Known without a layout: one font that is not higher than that of the table.
+        if isOneLine, let own = s.attribute(.font, at: 0, longestEffectiveRange: &range, in: NSRange(location: 0, length: s.length)) as? NSFont,
+           range.length == s.length, naturalHeight(own) <= naturalHeight(font), !s.string.utf16.contains(where: { $0 >= 0x2000 }) { return line }
+        lay(s, font: font, width: width)
+        return max(line, manager.usedRect(for: container).height)
     }
 
-    func draw(_ s: NSAttributedString, in r: NSRect) {
-        lay(s, width: r.width)
+    func draw(_ s: NSAttributedString, font: NSFont, in r: NSRect) {
+        lay(s, font: font, width: r.width)
         let glyphs = manager.glyphRange(for: container)
         manager.drawBackground(forGlyphRange: glyphs, at: r.origin)
         manager.drawGlyphs(forGlyphRange: glyphs, at: r.origin)

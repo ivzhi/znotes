@@ -337,8 +337,7 @@ final class EditorDecorations {
             }
             for w in look.widgets where w.kind == .rule && NSLocationInRange(row.paragraph.location + w.at, row.range) {
                 let (left, right, _) = edges(look.wide), x = left + look.indent
-                NSColor.separatorColor.setFill()
-                NSRect(x: x, y: (row.minY + (row.height - look.ruleWidth + 1) / 2).rounded(), width: right - x - look.tail, height: look.ruleWidth).fill(using: .sourceOver)
+                fill(NSRect(x: x, y: (row.minY + (row.height - look.ruleWidth + 1) / 2).rounded(), width: right - x - look.tail, height: look.ruleWidth), Decoration.Color.quoteBar.rawValue)
             }
         }
     }
@@ -778,6 +777,7 @@ final class EditorDecorations {
         editor.insertionPointColor = textView.insertionPointColor
         editor.selectedTextAttributes[.backgroundColor] = textView.selectionColor
         placeCellEditor()
+        editor.cellFont = cellStyle.font
         editor.show(grid.attributedText(of: cell.index), at: cell.shown, selection: textView.selectedRange(), typing: typing)
         editor.needsDisplay = true
         takeFocus()

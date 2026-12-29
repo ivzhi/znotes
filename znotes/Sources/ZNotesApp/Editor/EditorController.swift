@@ -324,6 +324,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// The text itself is recolored by `applyTypography`.
     private func applyColors(ofText: Bool = true) {
         let background = Theme.editorBackground(settings.colors)
+        Theme.setBackgrounds(settings.colors)
         if ofText {
             textColor = Theme.editorText(settings.colors)
             textView.textColor = textColor // sets it in the whole storage
@@ -1049,7 +1050,7 @@ enum Theme {
         NSColor(srgbRed: CGFloat(c.red) / 255, green: CGFloat(c.green) / 255, blue: CGFloat(c.blue) / 255, alpha: 1)
     }
 
-    private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+    static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
 

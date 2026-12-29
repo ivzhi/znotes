@@ -1214,6 +1214,10 @@ enum TestHooks {
             "text": linesOnScreen(editor).map { [Double($0.line), $0.y] },
             "heights": linesOnScreen(editor).map(\.height),
             "top": topRowOnScreen(editor).map { [Double($0.line), Double($0.column), $0.y] } ?? [],
+            // The middle of the first line of text in every row of the grids.
+            "grids": editor.textView.subviews.compactMap { $0 as? TableGridView }.filter { !$0.isHidden }.sorted { $0.start < $1.start }.map { grid in
+                (0..<grid.grid.rows).map { row in Double(editor.textView.convert(grid.firstLine(ofRow: row), from: grid).midY) }
+            },
             "numbers": editor.ruler.visibleLines().map { [Double($0.line), Double($0.row.minY)] },
         ]
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) {
