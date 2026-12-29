@@ -104,6 +104,40 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertFalse(try value("words").contains("подключает"))
     }
 
+    // IVZH-320: with only a height the place is as wide as the picture, as for an ordinary image; a width works as before.
+    func testHeightOfAnImage() throws {
+        _ = try file("x.puml", "Alice -> Bob : a message that is long enough")
+        let sizes = ["height=\"30\"", "height=\"9000\"", "width=\"50\"", "width=\"50\" height=\"30\"", "width=\"50%\" height=\"30\""]
+        let url = try file("a.md", sizes.map { "<img src=\"x.puml\" \($0)>\n" }.joined(separator: "\n"))
+        // Of every picture: its own size, the shown size, the width of the sheet around it.
+        let shown = """
+            [...document.querySelectorAll('.pic .diagram img')].map(i => { const r = i.getBoundingClientRect();
+              return [i.getAttribute('width'), i.getAttribute('height'), r.width, r.height,
+                i.parentElement.getBoundingClientRect().width].join(' '); }).join()
+            """
+        let press = { (act: String) in "document.querySelector('.pic .diagram button[data-act=\(act)]').click(), 1" }
+        try launch([open(url), command("mode-split"), until(pictures, "5", timeout: 40), eval(shown, "first"),
+                    eval(press("in"), "x"), pause(300), eval(shown, "larger"),
+                    eval(press("fit"), "x"), pause(300), eval(shown, "fitted")])
+        let numbers = { (name: String) in
+            try self.value(name).trimmingCharacters(in: ["\""]).split(separator: ",").map { $0.split(separator: " ").compactMap { Double($0) } }
+        }
+        let all = try numbers("first")
+        XCTAssertEqual(all.map(\.count), [5, 5, 5, 5, 5])
+        let (width, height) = (all[0][0], all[0][1])
+        XCTAssertGreaterThan(height, 30)
+        XCTAssertEqual(all[0][3], 30, accuracy: 0.5)
+        XCTAssertEqual(all[0][2], 30 * width / height, accuracy: 0.5)
+        XCTAssertEqual(all[0][4], all[0][2], accuracy: 0.5)
+        XCTAssertEqual(all[1][2], width, accuracy: 0.5, "not larger than itself")
+        XCTAssertEqual(all[2][2], 50, accuracy: 0.5)
+        XCTAssertEqual(all[2][3], 50 * height / width, accuracy: 0.5)
+        XCTAssertEqual(all[3][2], 50, accuracy: 0.5)
+        XCTAssertEqual(all[4][2], min(width, all[4][4]), accuracy: 0.5)
+        XCTAssertGreaterThan(try numbers("larger")[0][2], all[0][2] + 1)
+        XCTAssertEqual(try numbers("fitted"), all)
+    }
+
     // A file too long for the preview opens as its source, whatever was chosen before.
     func testABigFile() throws {
         let big = try file("big.puml", String(repeating: "' a comment\n", count: 200_000))

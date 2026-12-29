@@ -1794,6 +1794,14 @@
         "en": "Open settings.json",
         "text": ""
       },
+      "Open the link in “{0}”?": {
+        "ru": "Открыть ссылку в программе «{0}»?",
+        "en": "Open the link in “{0}”?",
+        "values": {
+          "{0}": "name of the application"
+        },
+        "text": ""
+      },
       "Open the tab's find bar with the same pattern, replacement and flags": {
         "ru": "Открыть поиск во вкладке с тем же выражением, заменой и флагами",
         "en": "Open the tab's find bar with the same pattern, replacement and flags",

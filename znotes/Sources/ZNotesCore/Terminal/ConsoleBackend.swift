@@ -63,6 +63,8 @@ public protocol ConsolePanel: AnyObject {
     var onSelectionChange: (() -> Void)? { get set }
     /// Files dropped on the terminal were not inserted, because a path has a control character.
     var onFilesRejected: (() -> Void)? { get set }
+    /// A link was ⌘-clicked. The panel itself opens nothing; nil: the link is not one to open.
+    var onOpenLink: ((TerminalLink?) -> Void)? { get set }
     var state: ConsoleState { get }
     var tabInfos: [ConsoleTabInfo] { get }
     var activeIndex: Int { get }
