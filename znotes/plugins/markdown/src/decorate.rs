@@ -1559,7 +1559,8 @@ pub mod tests {
     /// is exactly what the parser reads as text: not a character more is hidden and not a mark less.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 68] = [
+        const PIECES: [&str; 69] = [
+            "-\n  [ ] ",
             ":cat:",
             ":",
             "> [!NOTE]\n",
