@@ -48,6 +48,7 @@ znotes_plugin!(Upper);
 - `on_event` получает `Event`: `DocAttached`, `TextChanged { doc, rev, range, text }`, `SelectionChanged`, `ActiveDocChanged`, `DidSave`, `Scroll(doc)`, `PanelResized`, `PanelVisibility`, `PanelDestroyed`, `SettingsChanged { key }`, `Widget`, `HostCommandDone`, `AppWillTerminate`, а неизвестные типы — как `Other`.
 - `Err(Error::PLUGIN)` — «нечего делать», плагин остаётся включённым. Ошибки хоста (`Error::STALE_REV` и т. п.) тоже можно вернуть через `?`.
 - `host.report_error("…")` выключает плагин и показывает сообщение.
+- `Command::new(…).any_tab()` — команда доступна в любой вкладке и подключает к ней плагин ([правила](api.md#команды-и-шорткаты)). `doc.set_status("…")` показывает строку в строке состояния, пустая её убирает ([правила](api.md#строка-состояния)). Старый znotes отвечает на оба вызова `UNSUPPORTED`; спросите `has_capability("commands.any_tab")` и `has_capability("status")`.
 
 ## Панели и прокрутка
 
@@ -72,6 +73,7 @@ fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
 }
 ```
 
+- `PanelDesc::cover("table", "Таблица")` — панель на месте текста ([правила](api.md#панель-на-месте-текста)). На старом znotes `create_panel` отвечает `UNSUPPORTED`; спросите `has_capability("panels.cover")`.
 - `panel.view()` (с `appkit`) возвращает `Retained<NSView>` из `objc2-app-kit`; крейты `objc2` и `objc2_app_kit` той же версии доступны как `znotes_plugin::appkit`. Без `appkit` у SDK по-прежнему нет зависимостей, а `panel.native_view()` даёт указатель.
 - `doc.scroll_to(offset, center)` прокручивает текст и тоже вызывает `Event::Scroll`.
 - Полный пример — `examples/uppercase/src/panels.rs`: счётчик слов в боковой панели и сплит, который следует за прокруткой, справа и слева.
