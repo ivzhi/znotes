@@ -79,7 +79,7 @@ fn content(line: &str) -> &str {
 }
 
 /// The text for the parser.
-fn as_fences<'a>(text: &'a str, all: &[Directive]) -> Cow<'a, str> {
+pub fn as_fences<'a>(text: &'a str, all: &[Directive]) -> Cow<'a, str> {
     let mut out = Cow::Borrowed(text);
     for (at, length) in all.iter().flat_map(|d| [d.open, d.close]) {
         out.to_mut().replace_range(at..at + length, &FENCE.to_string().repeat(length));
@@ -89,6 +89,9 @@ fn as_fences<'a>(text: &'a str, all: &[Directive]) -> Cow<'a, str> {
 
 /// How many of them, from the first one, the parser has taken for whole blocks.
 fn are_blocks(root: Node, all: &[Directive]) -> usize {
+    if all.is_empty() {
+        return 0;
+    }
     let mut found = HashSet::new();
     for n in root.descendants() {
         let data = n.data.borrow();
@@ -97,6 +100,11 @@ fn are_blocks(root: Node, all: &[Directive]) -> usize {
         }
     }
     all.iter().take_while(|d| found.contains(&d.lines)).count()
+}
+
+/// Whether the parser has read all of them as blocks.
+pub fn are_all_blocks(root: Node, all: &[Directive]) -> bool {
+    are_blocks(root, all) == all.len()
 }
 
 /// Lines where no block can start: they are in code or in HTML.
@@ -114,41 +122,56 @@ fn taken(root: Node) -> HashSet<usize> {
     out
 }
 
-/// So many times a text is looked at again.
-const ROUNDS: usize = 8;
+/// So many times the parser looks for these blocks in a document, whatever is in it.
+const LOOKS: usize = 12;
 
-/// The document with these blocks as code; `parse` is the parser. A block that is none hides from the parser what stands
-/// after it. So only the first wrong one is taken away at a time, and the parser says where code is without it.
-pub fn parse<'a>(text: &str, parse: impl Fn(&str) -> Node<'a>) -> Node<'a> {
+/// These blocks of the document. `look` shows a tree of a text, which is dropped then. A block that is none hides from
+/// the parser what stands after it. So only the first wrong one is taken away at a time, and the parser says where code
+/// is without it.
+pub fn blocks(text: &str, look: impl Fn(&str, &mut dyn FnMut(Node))) -> Vec<Directive> {
     if !text.contains(":::") {
-        return parse(text);
+        return Vec::new();
     }
+    let see = |all: &[Directive]| {
+        let mut seen = (0, HashSet::new());
+        look(&as_fences(text, all), &mut |root| seen = (are_blocks(root, all), taken(root)));
+        seen
+    };
     let (mut wrong, mut code) = (HashSet::new(), HashSet::new());
     let mut all = find(text, |_| false);
-    for _ in 0..ROUNDS {
-        let root = parse(&as_fences(text, &all));
-        let good = are_blocks(root, &all);
-        if let Some(first) = all.get(good) {
-            wrong.insert(first.lines.0);
-            all.truncate(good);
-            code = taken(parse(&as_fences(text, &all)));
-        } else if code.is_empty() {
-            return root;
-        } else {
-            // What stands in blocks that were not known yet has been read as Markdown, so there was less code than it said.
-            code = taken(root);
-            let again = find(text, |line| wrong.contains(&line) || code.contains(&line));
-            if again == all {
-                return root;
+    let mut left = LOOKS;
+    while left > 0 && !all.is_empty() {
+        left -= 1;
+        let (good, seen) = see(&all);
+        let first = all.get(good).map(|d| d.lines.0);
+        match first {
+            Some(line) => {
+                wrong.insert(line);
+                all.truncate(good);
+                if left == 0 {
+                    break;
+                }
+                // In code there may be more of them.
+                if seen.contains(&line) {
+                    left -= 1;
+                    code = see(&all).1;
+                }
             }
-            all = again;
-            continue;
+            None if code.is_empty() => break,
+            // What stands in blocks that were not known yet has been read as Markdown, so there was less code than it said.
+            None => code = seen,
         }
-        all = find(text, |line| wrong.contains(&line) || code.contains(&line));
+        let again = find(text, |line| wrong.contains(&line) || code.contains(&line));
+        if first.is_none() && again == all {
+            break;
+        }
+        if left == 0 {
+            // Only those that are blocks for sure.
+            break;
+        }
+        all = again;
     }
-    // Only those that are blocks for sure.
-    let good = are_blocks(parse(&as_fences(text, &all)), &all);
-    parse(&as_fences(text, &all[..good]))
+    all
 }
 
 /// Is it the last line of such a block?
