@@ -111,10 +111,38 @@ extension EditorController {
         hiddenTop = HiddenTop(offset: row.range.location, dy: clip.minY - row.minY, y: clip.minY)
     }
 
+    /// A panel stands in place of the text, or does not any more. The text keeps its row as in a hidden tab: a view that is
+    /// hidden has no visible rows to ask for.
+    func setCovered(_ on: Bool) {
+        guard scrollView.isHidden != on else { return }
+        if on {
+            willHide()
+            restored = nil // the row is known, nothing is left to check in a hidden text
+            scrollView.isHidden = true
+        } else {
+            _ = topWhileHidden() // a plugin may have scrolled the text
+            scrollView.isHidden = false
+            putHiddenTopBack()
+        }
+    }
+
+    /// Called when the tab leaves the screen. A covered text has its row already; it will be covered again if it has to.
+    func leaveScreen() {
+        if !scrollView.isHidden { willHide() }
+        scrollView.removeFromSuperview()
+        scrollView.isHidden = false
+    }
+
     /// The row the tab had when it was hidden, until it is put back; nil on the screen and in a tab nobody has seen.
     func topWhileHidden() -> HiddenTop? {
         guard hiddenTop != nil else { return nil }
-        if !isAtHiddenTop { willHide() } // scrolled since
+        if !isAtHiddenTop { // scrolled since
+            // Behind a panel: a hidden view lays out no rows. Nothing is drawn in between.
+            let isCovered = scrollView.isHidden
+            if isCovered { scrollView.isHidden = false }
+            willHide()
+            if isCovered { scrollView.isHidden = true }
+        }
         return hiddenTop
     }
 

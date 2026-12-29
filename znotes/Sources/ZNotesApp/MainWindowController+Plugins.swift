@@ -109,6 +109,8 @@ extension MainWindowController {
             editorHost.addSubview(view, positioned: .below, relativeTo: findBar)
         }
         layoutEditorArea()
+        // When tabs change, the panel is placed before the other tab's editor, which is covered when it appears.
+        if let shownEditor, shownEditor === activeDocument?.editor { shownEditor.setCovered(view != nil) }
         if hadFocus { focusText() }
         // Plugins that follow the visible lines had none to follow.
         if view == nil, let doc = activeDocument, doc.editor === shownEditor { runtime?.scrolled(doc) }

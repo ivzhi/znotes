@@ -284,6 +284,35 @@ final class CoverPanelTests: XCTestCase {
         XCTAssertEqual(doc.pluginVisibleRange()?.location, top)
     }
 
+    /// The window gets narrower, the text changes and a plugin scrolls it, all behind the panel.
+    func testTheTextMovesBehindTheCover() throws {
+        let line = String(repeating: "word ", count: 30)
+        wc.addDocument(app.makeUntitledDocument(text: (0..<500).map { "\($0) \(line)" }.joined(separator: "\n")))
+        layout()
+        let text = doc.text as NSString, start = { (n: Int) in text.range(of: "\n\(n) ").location + 1 }
+        doc.pluginScroll(to: start(200), center: false)
+        layout()
+        func top() -> Int? { doc.top.map { $0.line } }
+        XCTAssertEqual(top(), 200)
+        run("cover")
+        XCTAssertEqual(top(), 200)
+        wc.window!.setFrame(NSRect(x: 100, y: 100, width: 700, height: 500), display: true)
+        layout()
+        XCTAssertEqual(top(), 200, "another width")
+        XCTAssertTrue(doc.editor!.textView.apply([TextEdit(NSRange(location: 0, length: 0), "new\n")]))
+        layout()
+        XCTAssertEqual(top(), 201, "a line above")
+        run("cover-hide")
+        for _ in 0..<15 { layout() }
+        XCTAssertEqual(doc.pluginVisibleRange()?.location, start(200) + 4)
+        run("cover")
+        doc.pluginScroll(to: start(300) + 4, center: false)
+        XCTAssertEqual(top(), 301, "scrolled by a plugin")
+        run("cover-hide")
+        for _ in 0..<15 { layout() }
+        XCTAssertEqual(doc.pluginVisibleRange()?.location, start(300) + 4)
+    }
+
     // MARK: Status bar
 
     func testStatusIsShownInItsTab() throws {

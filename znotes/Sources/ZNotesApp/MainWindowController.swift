@@ -451,7 +451,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         findBar.needsLayout = true
         let rest = NSRect(x: 0, y: 0, width: b.width, height: b.height - h)
         shownEditor?.scrollView.frame = rest
-        shownEditor?.scrollView.isHidden = cover != nil
         cover?.frame = rest
     }
 
@@ -507,8 +506,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     func index(of doc: Document) -> Int? { documents.firstIndex { $0 === doc } }
 
     private func hideShownEditor() {
-        shownEditor?.willHide()
-        shownEditor?.scrollView.removeFromSuperview()
+        shownEditor?.leaveScreen()
     }
 
     private func showActiveEditor() {
@@ -528,6 +526,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             layoutEditorArea()
             findBar.editor = editor
         }
+        editor.setCovered(false)
         editor.willShow()
         editor.onSelectionChange = { [weak self, weak doc] in
             self?.scheduleStatusUpdate()
@@ -555,6 +554,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             widthAtRestore = hasPlace ? editor.scrollView.contentView.frame.width : nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.widthAtRestore = nil }
         }
+        // Last: the scroll position is restored in a text that is not hidden.
+        editor.setCovered(cover != nil)
         focusText()
         scheduleStatusUpdate()
         if doc.needsDiskCheckOnShow {
