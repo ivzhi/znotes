@@ -330,7 +330,7 @@ final class PluginHost: PluginHostUI {
             }
             if case .global = inst.manifest.activation {} else if let doc {
                 if !sub.items.isEmpty { sub.addItem(.separator()) }
-                let manual = runtime.tabStates[doc.id]?[inst.id]?.attached == true || runtime.isAttachedByCommand(inst, doc)
+                let manual = runtime.tabStates[doc.id]?[inst.id]?.attached == true || runtime.isAttachedByCommand(inst.id, doc)
                 let t = ClosureMenuItem(title: L("Включить для вкладки", "Enable for This Tab")) { [weak self, weak doc] in
                     guard let self, let doc else { return }
                     self.runtime.setManuallyAttached(inst.id, doc, !manual)

@@ -93,6 +93,49 @@ final class CoverE2ETests: XCTestCase {
         XCTAssertEqual(calls.filter { $0 == "1" }.count, 1, "\(lines)")
     }
 
+    /// The text behind the panel keeps its place over restarts, also when nobody looks at it in between.
+    func testTheTextKeepsItsPlaceOverRestarts() throws {
+        let csv = try file("a.csv", (0..<3000).map { "\($0),some text,\($0 * 7)" }.joined(separator: "\n") + "\n")
+        let other = try file("b.txt", "other\n")
+        try launch([
+            ["op": "installPlugin", "path": try fixture().path], ["op": "open", "path": csv.path],
+            ["op": "scroll", "at": 0.6], ["op": "wait", "ms": 300], state("start"), command("cover"), ["op": "wait", "ms": 300],
+        ])
+        try launch([["op": "wait", "ms": 700], state("second")])
+        try launch([["op": "wait", "ms": 700], command("cover-hide"), ["op": "wait", "ms": 500], state("third"), command("cover")])
+        // Behind another tab, and a closed tab and window that come back.
+        try launch([
+            ["op": "wait", "ms": 700], ["op": "open", "path": other.path], ["op": "wait", "ms": 200],
+        ])
+        try launch([
+            ["op": "wait", "ms": 700], ["op": "select-tab", "index": 0], ["op": "wait", "ms": 500], state("tab"),
+            ["op": "action", "name": "closeTab:"], ["op": "action", "name": "reopenClosedTab:"], ["op": "wait", "ms": 500], state("closed"),
+            ["op": "action", "name": "closeWindow:"], ["op": "reopen"], ["op": "wait", "ms": 500], state("reopened"),
+            command("cover-hide"), ["op": "wait", "ms": 500], state("end"),
+        ])
+        for name in ["second", "tab", "closed", "reopened"] { try assertCovered(name) }
+        let start = try XCTUnwrap(json("start")["visibleRange"] as? [Int])
+        XCTAssertGreaterThan(start[0], 10_000)
+        XCTAssertEqual(try json("third")["visibleRange"] as? [Int], start)
+        XCTAssertEqual(try json("end")["visibleRange"] as? [Int], start)
+    }
+
+    /// A restart keeps the panel a command opened in another file. A closed tab does not, and no other command shows it.
+    func testThePanelOfAnotherFileAfterRestartAndInAReopenedTab() throws {
+        let txt = try file("a.txt", "a,b\n")
+        try launch([["op": "installPlugin", "path": try fixture().path], ["op": "open", "path": txt.path], command("cover")])
+        try launch([
+            ["op": "wait", "ms": 300], state("restarted"), command("cover-hide"), command("status", text: "x"), state("hidden"),
+            command("cover"),
+            ["op": "action", "name": "closeTab:"], ["op": "action", "name": "reopenClosedTab:"], ["op": "wait", "ms": 200], state("closed"),
+            command("status"), ["op": "wait", "ms": 100], state("status"),
+        ])
+        try launch([["op": "wait", "ms": 300], state("last")])
+        try assertCovered("restarted")
+        for name in ["hidden", "closed", "status", "last"] { XCTAssertEqual(try cover(name)["textHidden"] as? Bool, false, name) }
+        XCTAssertEqual(try json("hidden")["status"] as? String, "x")
+    }
+
     // MARK: Helpers
 
     private func assertCovered(_ name: String, line: UInt = #line) throws {

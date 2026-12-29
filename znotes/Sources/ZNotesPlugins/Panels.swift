@@ -136,6 +136,14 @@ extension PluginRuntime {
 
     // MARK: Internals
 
+    /// Panels of a plugin that is not attached to the tab: they are not shown again when it is.
+    func hidePanelRecords(of plugin: String, in doc: PluginDocument) {
+        for var r in tabStates[doc.pluginDocumentID]?[plugin]?.panels ?? [] where r.visible {
+            r.visible = false
+            updatePanelRecord(doc, plugin, r.id, r)
+        }
+    }
+
     private func show(_ panel: PluginPanel) {
         guard let doc = panel.document else { return }
         // There is one place next to the text and one over it: whatever was there is hidden, also for plugins that are off now.

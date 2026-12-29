@@ -178,17 +178,85 @@ final class CoverAndStatusTests: PluginTestCase {
         XCTAssertEqual(log(), [event(ZN_EV_DID_SAVE)], "still attached under a new name")
         runtime.didSave(other)
         XCTAssertEqual(log(), [], "only this tab")
-        XCTAssertNil(runtime.tabStateForSession(d.pluginDocumentID)?[id]?.attached, "not for the session")
+        XCTAssertNil(runtime.tabStateForSession(d.pluginDocumentID)?[id]?.attached, "not by hand")
+        XCTAssertEqual(runtime.tabStateForSession(d.pluginDocumentID)?[id]?.attachedByCommand, true)
 
         // Closed and opened again: as before the command.
         ui.docs.removeAll { $0 === d }
         runtime.documentClosed(d)
+        runtime.tabGivenUp(d)
         XCTAssertEqual(log(), [event(ZN_EV_PANEL_DESTROYED), event(ZN_EV_DOC_DETACHED)])
         ui.docs.append(d)
         runtime.documentOpened(d)
         XCTAssertFalse(runtime.isTold(inst, d))
         XCTAssertEqual(log(), [])
-        XCTAssertTrue(inst.attachedByCommand.isEmpty)
+        XCTAssertNil(runtime.tabStateForSession(d.pluginDocumentID))
+    }
+
+    /// The attachment and the panel are kept together or not at all: a command never brings a panel nobody asked for.
+    func testTheAttachmentAndThePanelsAreKeptTogether() throws {
+        var inst = try enable(activation: csv)
+        let d = doc("a,b", path: "/tmp/a.txt")
+        func covered(_ d: FakeDoc) -> Bool { runtime.visiblePanel(for: d, cover: true) != nil }
+        run("cover", d)
+        let saved = try JSONEncoder().encode(XCTUnwrap(runtime.tabStateForSession(d.pluginDocumentID)))
+
+        // The next launch: the tabs are restored, then the plugins are loaded.
+        runtime.disable(id)
+        let restored = FakeDoc("a,b")
+        restored.pluginFilePath = "/tmp/a.txt"
+        runtime.restoreTabState(restored.pluginDocumentID, try JSONDecoder().decode([String: TabPluginState].self, from: saved))
+        ui.docs.append(restored)
+        inst = try runtime.enable(id)
+        XCTAssertTrue(runtime.isTold(inst, restored))
+        XCTAssertTrue(covered(restored))
+        XCTAssertTrue(covered(d), "enabled again")
+        run("cover-hide", restored)
+        run("status", restored)
+        XCTAssertFalse(covered(restored))
+
+        // The window was closed: the tabs come back as they were.
+        runtime.documentClosed(d)
+        runtime.documentOpened(d)
+        XCTAssertTrue(covered(d))
+        // The tab was.
+        runtime.documentClosed(d)
+        runtime.tabGivenUp(d)
+        runtime.documentOpened(d)
+        XCTAssertFalse(runtime.isTold(inst, d))
+        run("status", d)
+        XCTAssertFalse(covered(d), "another command")
+
+        // Detached in the menu.
+        run("cover", d)
+        runtime.setManuallyAttached(id, d, false)
+        XCTAssertFalse(covered(d))
+        run("status", d)
+        XCTAssertFalse(covered(d))
+        runtime.setManuallyAttached(id, d, false)
+
+        // Detached by another name of the file, which keeps the panel for the old one.
+        d.pluginFilePath = "/tmp/a.csv"
+        runtime.documentPathChanged(d)
+        run("cover", d)
+        d.pluginFilePath = "/tmp/a.txt"
+        runtime.documentPathChanged(d)
+        XCTAssertFalse(runtime.isTold(inst, d))
+        run("status", d)
+        XCTAssertFalse(covered(d))
+    }
+
+    /// The plugin is attached by the name of the file, too: closing the tab leaves its panel alone.
+    func testAPanelOfAnOwnFileSurvivesTheTab() throws {
+        _ = try enable(activation: csv)
+        let d = doc("a,b", path: "/tmp/a.txt")
+        run("cover", d)
+        d.pluginFilePath = "/tmp/a.csv"
+        runtime.documentPathChanged(d)
+        runtime.documentClosed(d)
+        runtime.tabGivenUp(d)
+        runtime.documentOpened(d)
+        XCTAssertNotNil(runtime.visiblePanel(for: d, cover: true))
     }
 
     func testAnOrdinaryCommandDoesNotAttach() throws {
@@ -202,15 +270,11 @@ final class CoverAndStatusTests: PluginTestCase {
         let inst = try enable(activation: csv), d = doc("a", path: "/tmp/a.txt")
         run("status", d)
         run("status:x", d)
-        XCTAssertTrue(runtime.isAttachedByCommand(inst, d))
+        XCTAssertTrue(runtime.isAttachedByCommand(id, d))
         runtime.setManuallyAttached(id, d, false)
         XCTAssertFalse(runtime.isTold(inst, d))
         XCTAssertNil(runtime.status(for: d))
-        // A plugin that is enabled again starts anew.
-        run("status", d)
-        runtime.disable(id)
-        let again = try runtime.enable(id)
-        XCTAssertFalse(runtime.isTold(again, d))
+        XCTAssertFalse(runtime.isAttachedByCommand(id, d))
     }
 
     // MARK: Long texts

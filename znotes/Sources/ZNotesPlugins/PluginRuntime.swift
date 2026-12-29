@@ -170,8 +170,6 @@ public final class PluginInstance {
     var callDepth = 0
     /// Documents (handles) this plugin got DOC_ATTACHED for and not yet DOC_DETACHED.
     var attached: Set<UInt64> = []
-    /// Documents (handles) a command for any tab attached the plugin to: until the tab closes.
-    var attachedByCommand: Set<UInt64> = []
     /// Texts in the status bar by document handle.
     var statuses: [UInt64: String] = [:]
     /// `deinit` is running.
@@ -263,7 +261,7 @@ public final class PluginRuntime {
 
     /// What the manifest and the user say. Who actually is attached: `attachedPlugins`.
     private func shouldAttach(_ inst: PluginInstance, _ doc: PluginDocument) -> Bool {
-        if isAttachedByCommand(inst, doc) { return true }
+        if isAttachedByCommand(inst.id, doc) { return true }
         switch inst.manifest.activation {
         case .global: return true
         case .extensions(let exts):
@@ -273,9 +271,20 @@ public final class PluginRuntime {
         }
     }
 
-    /// Did a command for any tab attach the plugin?
-    public func isAttachedByCommand(_ inst: PluginInstance, _ doc: PluginDocument) -> Bool {
-        !inst.attachedByCommand.isEmpty && inst.attachedByCommand.contains(handle(for: doc))
+    /// Did a command for any tab attach the plugin? The session remembers it together with the panels: a restart does not
+    /// close the tab.
+    public func isAttachedByCommand(_ pluginID: String, _ doc: PluginDocument) -> Bool {
+        tabStates[doc.pluginDocumentID]?[pluginID]?.attachedByCommand == true
+    }
+
+    /// Ends what a command for any tab began. The panels do not come back by themselves the next time, unless the plugin
+    /// stays attached for another reason.
+    private func forgetCommandAttachment(_ pluginID: String, _ doc: PluginDocument) {
+        guard isAttachedByCommand(pluginID, doc), var s = tabStates[doc.pluginDocumentID]?[pluginID] else { return }
+        s.attachedByCommand = nil
+        setTabState(doc.pluginDocumentID, pluginID, s)
+        if !(instances[pluginID].map { shouldAttach($0, doc) } ?? (s.attached == true)) { hidePanelRecords(of: pluginID, in: doc) }
+        onTabStateChange?()
     }
 
     /// Did the plugin get DOC_ATTACHED for this document?
@@ -319,8 +328,8 @@ public final class PluginRuntime {
         var s = tabStates[doc.pluginDocumentID]?[pluginID] ?? TabPluginState()
         s.attached = on ? true : nil
         setTabState(doc.pluginDocumentID, pluginID, s)
+        if !on { forgetCommandAttachment(pluginID, doc) }
         guard let inst = instances[pluginID], inst.alive else { return }
-        if !on { inst.attachedByCommand.remove(handle(for: doc)) }
         updateAttachments(doc, only: inst)
         ui?.pluginUIChanged()
     }
@@ -541,11 +550,19 @@ public final class PluginRuntime {
         let target = doc ?? ui?.pluginActiveDocument()
         let h = target.map { handle(for: $0) } ?? 0
         if let target, !isTold(inst, target), commands.commands(of: pluginID).contains(where: { $0.id == commandID && $0.anyTab }) {
-            inst.attachedByCommand.insert(h)
+            // A panel left from an earlier attachment (the file had another name) is not what this command asks for.
+            hidePanelRecords(of: pluginID, in: target)
+            var s = tabStates[target.pluginDocumentID]?[pluginID] ?? TabPluginState()
+            s.attachedByCommand = true
+            setTabState(target.pluginDocumentID, pluginID, s)
+            onTabStateChange?()
             updateAttachments(target, only: inst)
             ui?.pluginUIChanged()
-            // DOC_ATTACHED may have ended with the plugin disabled.
-            guard inst.alive else { return ZnStatus(ZN_ERR_STALE) }
+            // DOC_ATTACHED may have ended with the plugin disabled: it must not happen again as soon as it is enabled.
+            guard inst.alive else {
+                forgetCommandAttachment(pluginID, target)
+                return ZnStatus(ZN_ERR_STALE)
+            }
         }
         commandDepth += 1
         defer { commandDepth -= 1 }
@@ -672,11 +689,13 @@ public final class PluginRuntime {
             lastScrollSent[h] = nil
             lastVisible[h] = nil
             visibleOutdated.remove(h)
-            for i in instances.values {
-                i.toolbars[h] = nil
-                i.attachedByCommand.remove(h)
-            }
+            for i in instances.values { i.toolbars[h] = nil }
         }
+    }
+
+    /// The user closed the tab itself, not its window, which would keep its tabs as they are. After `documentClosed`.
+    public func tabGivenUp(_ doc: PluginDocument) {
+        for plugin in (tabStates[doc.pluginDocumentID] ?? [:]).keys { forgetCommandAttachment(plugin, doc) }
     }
 
     public func settingsChanged(pluginID: String, key: String = "") {
