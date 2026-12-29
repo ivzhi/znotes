@@ -19,6 +19,9 @@ mkdir -p "$out"
 cp plugin.json "$out/"
 for file in "$lib" "$image" "$diagram"; do
     cp "${CARGO_TARGET_DIR:-target}/release/$file" "$out/$file"
+    # The linker writes into a library the folder it was built in: a neutral name instead. The app loads it by its path,
+    # not by this name. Before the signature, which the change would break.
+    if [ "$file" = "$lib" ]; then install_name_tool -id "@rpath/$lib" "$out/$file"; fi
     # The engine that draws compiles as it runs: this is the only thing the program is allowed.
     if [ "$file" = "$diagram" ]; then set -- --entitlements diagram.entitlements; else set --; fi
     codesign --force --options runtime "$@" --sign - "$out/$file" 2>/dev/null

@@ -52,11 +52,18 @@ cp THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"
 # Hardened runtime (ready for notarization) + disable-library-validation: plugins are signed by their authors.
 codesign --force --options runtime --entitlements Resources/znotes.entitlements --sign - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP"
+# No file of the published app names folders of the machine that built it: they can tell who did.
+# Only in release: a debug build keeps the paths of the sources for the debugger.
+if [ "$CONFIG" = release ] && leaked=$(grep -rlaF -e "$HOME/" -e "$(pwd)/" "$APP"); then
+  echo "bundle.sh: a path of this machine is in:" >&2
+  echo "$leaked" >&2
+  exit 1
+fi
 # The promise of README: the app stays small. The same code takes more place on Intel, by X86_64_EXTRA_KB. That app is not
 # published, but a pull request may be checked only there, so its limit catches the growth too. The number is the difference
-# of one commit on both runners of CI (892 KB), rounded down: with a smaller one the check on Intel is stricter, not later.
+# of one commit on both runners of CI (1076 KB), rounded down: with a smaller one the check on Intel is stricter, not later.
 LIMIT_KB=15360
-X86_64_EXTRA_KB=850
+X86_64_EXTRA_KB=1050
 if [ "$ARCH" = x86_64 ]; then LIMIT_KB=$((LIMIT_KB + X86_64_EXTRA_KB)); fi
 SIZE_KB=$(du -sk "$APP" | cut -f1)
 if [ "$CONFIG" = release ] && [ "$SIZE_KB" -gt "$LIMIT_KB" ]; then
