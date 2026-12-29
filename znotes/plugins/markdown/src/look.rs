@@ -27,6 +27,12 @@ pub const HEADING_RULE: f32 = 1.0;
 pub const LOOSE: f32 = 0.4;
 /// Under a definition.
 pub const DETAILS: f32 = 0.4;
+/// From the text around to the text of a list item, a definition and a footnote. Its mark is in between.
+pub const ITEM_INDENT: f32 = 1.8;
+pub const DETAILS_INDENT: f32 = 1.8;
+pub const NOTE_INDENT: f32 = 1.4;
+/// Marks of lists inside each other, as browsers draw them. Deeper ones have the last.
+pub const BULLETS: [&str; 3] = ["•", "◦", "▪"];
 /// Under the name of an alert.
 pub const ALERT_TITLE: f32 = 0.4;
 pub const QUOTE_PAD: f32 = 1.0;
@@ -64,6 +70,19 @@ pub enum Of {
     },
     /// Only what is above: the lines are laid out by the blocks inside.
     Nothing,
+}
+
+/// A list item, a definition or a footnote; or only a line inside of them that does not start at the edge of the window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hang {
+    /// From the text around.
+    pub indent: f32,
+    /// So many UTF-16 units from the start of the line are to the left of its text.
+    pub chars: u32,
+}
+
+pub fn hang(h: Hang) -> Layout {
+    Layout { indent: h.indent, hang: h.chars, ..Layout::default() }
 }
 
 pub fn heading(level: u8) -> usize {
@@ -156,7 +175,12 @@ mod tests {
 
         assert_eq!(numbers("li > p", "margin"), [LOOSE, 0.0]);
         assert_eq!(css("li > ul, li > ol", "margin"), "0");
-        assert_eq!(numbers("dd", "margin")[2], DETAILS);
+        assert_eq!(numbers("dd", "margin"), [0.0, 0.0, DETAILS, DETAILS_INDENT]);
+        assert_eq!(numbers("ul, ol", "padding-left"), [ITEM_INDENT]);
+        assert_eq!(numbers("[data-note]", "padding-left"), [NOTE_INDENT]);
+        // The number is to the left of the text, and a task has a check box instead of the mark.
+        assert_eq!(numbers("[data-note] > p:first-child > sup:first-child", "margin-left"), [-NOTE_INDENT]);
+        assert_eq!(css("li.task", "list-style"), "none");
         assert_eq!(numbers(".alert-title", "margin-bottom"), [ALERT_TITLE]);
         assert_eq!(css(".alert-title", "font-weight"), "600");
         assert_eq!(numbers("blockquote", "padding"), [0.0, QUOTE_PAD]);

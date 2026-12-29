@@ -8,7 +8,7 @@ use crate::alert::Alert;
 use crate::diagram_wire::Language;
 use crate::directives;
 use crate::html::{diagram_language, diagram_text};
-use crate::look::Lines;
+use crate::look::{self, Hang, Lines};
 use crate::parse::{
     heading_name, is_note, note_address, note_back_address, note_label, parse, plain_text, SourceMap, HIGHLIGHT,
     SUBSCRIPT, SUPERSCRIPT,
@@ -16,7 +16,7 @@ use crate::parse::{
 use crate::rows::rows;
 use crate::table::{self, Table};
 use comrak::arena_tree::NodeEdge;
-use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue, TableAlignment};
+use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeTaskItem, NodeValue, TableAlignment};
 use comrak::Arena;
 use core::cmp::Reverse;
 use core::ops::{Range, RangeInclusive};
@@ -28,6 +28,8 @@ type Bytes = Range<usize>;
 
 /// Deeper quotes look like this one.
 const DEEPEST_QUOTE: usize = 8;
+/// Items inside more others than this one have no indent of their own.
+const DEEPEST_ITEM: usize = 16;
 /// znotes shows longer lines (UTF-16 units) without decorations.
 const LONGEST_LINE: u32 = 10_000;
 
@@ -48,10 +50,15 @@ pub enum What {
     Block(Block),
     /// The room of whole lines, an empty one with its line break.
     Lines(Lines),
+    /// All of a list item, a definition or a footnote, or one more line of them: what is to the left of the text.
+    Hang(Hang),
     /// Marks. Never more than a part of one line, without its line break.
     Hide,
     /// `[!NOTE]` before a title: seen in znotes that has no colors for it.
     HideAlert,
+    /// The mark of a task or a definition, and the spaces after any mark of a list but one. They are seen in znotes that
+    /// cannot put them to the left of the text.
+    HideMarker,
     /// Stands in place of the source. Also inside one line.
     Widget(Widget),
 }
@@ -97,6 +104,8 @@ pub enum Widget {
     CheckBox {
         checked: bool,
     },
+    /// The mark of a list in place of `-`, `*` or `+`. 0: the list is not in another one.
+    Bullet(u8),
     Rule,
     /// The name of an alert in place of `[!NOTE]`.
     Alert(Alert),
@@ -181,7 +190,19 @@ struct Line {
 enum Marker {
     Quote,
     Item,
+    /// With a check box, and where that ends.
+    Task(usize),
+    Details,
     Note,
+}
+
+/// Where a container starts.
+struct Start {
+    /// Lines.
+    first: usize,
+    last: usize,
+    bytes: Bytes,
+    marker: Marker,
 }
 
 /// A quote, a list item, a definition or a footnote, open at the current line.
@@ -189,6 +210,8 @@ struct Container {
     last: usize,
     /// Columns before the text of an item. `None`: a quote.
     indent: Option<usize>,
+    /// An item of a list.
+    list: bool,
 }
 
 /// A place in a line and its column: a tab goes to the next multiple of four, and a mark can take a part of it.
@@ -349,12 +372,15 @@ impl<'a> Page<'a> {
             let data = n.data.borrow();
             let marker = match data.value {
                 NodeValue::BlockQuote | NodeValue::Alert(_) => Marker::Quote,
-                NodeValue::Item(_) | NodeValue::TaskItem(_) | NodeValue::DescriptionDetails => Marker::Item,
+                NodeValue::TaskItem(ref t) => self.check_box(t).map_or(Marker::Item, |r| Marker::Task(r.end)),
+                NodeValue::Item(_) => Marker::Item,
+                NodeValue::DescriptionDetails => Marker::Details,
                 NodeValue::FootnoteDefinition(_) => Marker::Note,
                 _ => continue,
             };
             let at = data.sourcepos;
-            starts.push((at.start.line - 1, at.end.line.max(at.start.line) - 1, self.map.bytes(at).start, marker));
+            let (first, last) = (at.start.line - 1, at.end.line.max(at.start.line) - 1);
+            starts.push(Start { first, last, bytes: self.map.bytes(at), marker });
         }
         let mut starts = starts.into_iter().peekable();
         let mut open: Vec<Container> = Vec::new();
@@ -376,9 +402,13 @@ impl<'a> Page<'a> {
                 _ => marks.push(r),
             };
             // A line may leave out the marks of the inner containers: it goes on with their paragraph.
-            open.iter().all(|c| cursor.enter(c, &mut hide));
-            while let Some((_, last, at, marker)) = starts.next_if(|s| s.0 == number) {
+            let entered = open.iter().all(|c| cursor.enter(c, &mut hide));
+            let is_inside = open.iter().any(|c| c.indent.is_some());
+            let units = |at: usize| self.map.index.range16(line.start..at).len;
+            let mut found: Vec<(Bytes, What)> = Vec::new();
+            while let Some(Start { last, bytes, marker, .. }) = starts.next_if(|s| s.first == number) {
                 let offset = cursor.spaces(usize::MAX);
+                let at = bytes.start;
                 cursor.at = at;
                 self.lines[number].item |= marker != Marker::Quote;
                 let indent = match marker {
@@ -386,14 +416,63 @@ impl<'a> Page<'a> {
                         hide(cursor.quote());
                         None
                     }
-                    Marker::Item => Some(offset + cursor.item()),
+                    Marker::Item | Marker::Task(_) | Marker::Details => Some(offset + cursor.item()),
                     Marker::Note => Some(cursor.note()),
                 };
-                open.push(Container { last, indent });
+                if marker != Marker::Quote {
+                    let depth = open.iter().filter(|c| c.indent.is_some()).count();
+                    let indent = match marker {
+                        _ if depth >= DEEPEST_ITEM => 0.0,
+                        Marker::Details => look::DETAILS_INDENT,
+                        Marker::Note => look::NOTE_INDENT,
+                        _ => look::ITEM_INDENT,
+                    };
+                    if indent > 0.0 || !found.iter().any(|f| matches!(f.1, What::Hang(_))) {
+                        let end = bytes.end.min(self.text.len());
+                        let text_at = match marker {
+                            // With the space after it.
+                            Marker::Task(end) => end + usize::from(self.text[end..line.end].starts_with([' ', '\t'])),
+                            _ => cursor.at,
+                        };
+                        found.push((at..end, What::Hang(Hang { indent, chars: units(text_at) })));
+                    }
+                    let source = &self.text[at..cursor.at];
+                    let mark = source.trim_end().len();
+                    match marker {
+                        Marker::Task(_) => found.push((at..cursor.at, What::HideMarker)),
+                        Marker::Details if source.starts_with(':') => found.push((at..cursor.at, What::HideMarker)),
+                        Marker::Item => {
+                            if source.starts_with(['-', '*', '+']) {
+                                let level = open.iter().filter(|c| c.list).count().min(look::BULLETS.len() - 1);
+                                found.push((at..at + mark, What::Widget(Widget::Bullet(level as u8))));
+                            }
+                            found.push(((at + mark + 1).min(cursor.at)..cursor.at, What::HideMarker));
+                        }
+                        _ => {}
+                    }
+                }
+                open.push(Container { last, indent, list: matches!(marker, Marker::Item | Marker::Task(_)) });
+            }
+            if is_inside && !self.lines[number].item {
+                // A paragraph goes on in a line with fewer spaces; those are not seen on the page.
+                let text = &self.text[cursor.at..line.end];
+                let spaces = if entered { 0 } else { text.len() - text.trim_start().len() };
+                let at = cursor.at + spaces;
+                if at > line.start && !text.trim().is_empty() {
+                    found.push((at..line.end, What::Hang(Hang { indent: 0.0, chars: units(at) })));
+                }
             }
             self.lines[number].content = cursor.at;
+            found.into_iter().for_each(|(r, what)| self.add(r, what, None));
             marks.into_iter().for_each(|m| self.hide(m));
         }
+    }
+
+    /// `[ ]` or `[x]` of a task.
+    fn check_box(&self, task: &NodeTaskItem) -> Option<Bytes> {
+        let symbol = self.map.bytes(task.symbol_sourcepos);
+        let r = symbol.start.saturating_sub(1)..symbol.end + 1;
+        matches!(self.text.get(r.clone()), Some("[ ]" | "[x]" | "[X]")).then_some(r)
     }
 
     /// Before the blocks: where both start in one place, the lines are around them.
@@ -452,9 +531,7 @@ impl<'a> Page<'a> {
                     self.add(r, What::Widget(Widget::Rule), None);
                 }
                 NodeValue::TaskItem(t) => {
-                    let symbol = self.map.bytes(t.symbol_sourcepos);
-                    let r = symbol.start.saturating_sub(1)..symbol.end + 1;
-                    if matches!(self.text.get(r.clone()), Some("[ ]" | "[x]" | "[X]")) {
+                    if let Some(r) = self.check_box(t) {
                         self.add(r, What::Widget(Widget::CheckBox { checked: t.symbol.is_some() }), None);
                     }
                 }
@@ -726,7 +803,7 @@ pub mod tests {
     }
 
     fn replaces(d: &Decoration) -> bool {
-        matches!(d.what, What::Hide | What::HideAlert | What::Widget(_)) && !is_table(d)
+        matches!(d.what, What::Hide | What::HideAlert | What::HideMarker | What::Widget(_)) && !is_table(d)
     }
 
     fn is_table(d: &Decoration) -> bool {
@@ -737,7 +814,7 @@ pub mod tests {
     pub fn seen(text: &str) -> String {
         let mut out = text.to_string();
         let index = znotes_plugin::TextIndex::new(text);
-        for d in decorations(text).iter().rev().filter(|d| replaces(d)) {
+        for d in decorations(text).iter().rev().filter(|d| replaces(d) && !is_hanging(d)) {
             let widget = match &d.what {
                 What::Widget(Widget::CheckBox { checked }) => if *checked { "☑" } else { "☐" }.to_string(),
                 What::Widget(Widget::Rule) => "―".to_string(),
@@ -752,10 +829,16 @@ pub mod tests {
         out
     }
 
+    /// Only znotes that puts marks to the left of the text gets it.
+    fn is_hanging(d: &Decoration) -> bool {
+        matches!(d.what, What::Hang(_) | What::HideMarker | What::Widget(Widget::Bullet(_)))
+    }
+
     /// Without what only znotes with `decorations.layout` gets.
     fn looks(text: &str) -> Vec<Decoration> {
-        let is_new =
-            |d: &Decoration| matches!(d.what, What::Lines(_) | What::Style(Style::Quote | Style::AlertInQuote));
+        let is_new = |d: &Decoration| {
+            matches!(d.what, What::Lines(_) | What::Style(Style::Quote | Style::AlertInQuote)) || is_hanging(d)
+        };
         decorations(text).into_iter().filter(|d| !is_new(d)).collect()
     }
 
@@ -1032,7 +1115,7 @@ pub mod tests {
             let text = "😀\n> ```\n> a\n> ```\n\n- b\n  c\n  ===\n\n**d** [e](u)\n---\n\n***".replace('\n', eol);
             let got: Vec<_> = decorations(&text)
                 .into_iter()
-                .filter(replaces)
+                .filter(|d| replaces(d) && !is_hanging(d))
                 .map(|d| (units(&text, d.range), d.reveal.map(|r| units(&text, r).replace(eol, "\n"))))
                 .collect();
             let code = Some("> ```\n> a\n> ```".to_string());
@@ -1112,6 +1195,93 @@ pub mod tests {
     #[test]
     fn lists() {
         stays("- a\n* b\n+ c\n\n1. d\n   - e\n2) f\n\n-\n- - g", &[]);
+    }
+
+    /// Every line as it is seen without the cursor: what is to the left of the text, `|`, and the text. The number is the
+    /// indent of the text, in em.
+    #[track_caller]
+    fn hangs(text: &str, want: &[(&str, f32)]) {
+        for eol in EOLS {
+            let text = text.replace('\n', eol);
+            let index = znotes_plugin::TextIndex::new(&text);
+            let all = decorations(&text);
+            let mut start = 0;
+            let mut found = Vec::new();
+            for line in text.split(eol) {
+                let end = start + line.len();
+                let place = |d: &Decoration| index.to_utf8(d.range.start)..index.to_utf8(d.range.end());
+                let (mut indent, mut chars) = (0.0, 0);
+                for d in &all {
+                    let r = place(d);
+                    if let (What::Hang(h), true) = (&d.what, r.start <= end && r.end > start) {
+                        indent += h.indent;
+                        chars = if r.start >= start { chars.max(h.chars) } else { chars };
+                    }
+                }
+                let text_at = index.to_utf8(index.to_utf16(start) + chars);
+                let mut shown = line.to_string();
+                shown.insert(text_at - start, '|');
+                let inside = |d: &&Decoration| place(d).start >= start && place(d).end <= end && replaces(d);
+                for d in all.iter().rev().filter(inside) {
+                    let r = place(d);
+                    let new = match &d.what {
+                        What::Widget(Widget::Bullet(level)) => look::BULLETS[usize::from(*level)],
+                        What::Widget(Widget::CheckBox { .. }) => "☐",
+                        _ => "",
+                    };
+                    let after = usize::from(r.start >= text_at);
+                    shown.replace_range(r.start - start + after..r.end - start + after, new);
+                }
+                found.push((shown, indent));
+                start = end + eol.len();
+            }
+            let same = found.len() == want.len()
+                && found.iter().zip(want).all(|(f, w)| f.0 == w.0 && (f.1 - w.1).abs() < 0.001);
+            assert!(same, "{text:?}\n{found:?}\n{want:?}");
+        }
+    }
+
+    #[test]
+    fn marks_are_to_the_left_of_the_text() {
+        hangs(
+            "a\n- b\n  - c\n    * d\n      + e\n  f",
+            &[("a|", 0.0), ("• |b", 1.8), ("  ◦ |c", 3.6), ("    ▪ |d", 5.4), ("      ▪ |e", 7.2), ("  |f", 7.2)]
+                .map(|(s, i)| if s == "a|" { ("|a", i) } else { (s, i) }),
+        );
+        // Numbers stay as they are written, and one space is left after a mark.
+        hangs("1. a\n10) b\n-   c\n    d", &[("1. |a", 1.8), ("10) |b", 1.8), ("• |c", 1.8), ("    |d", 1.8)]);
+        hangs("1. a\n   - b", &[("1. |a", 1.8), ("   ◦ |b", 3.6)]);
+        // Two in one line, tabs, and nothing but a mark.
+        hangs("- - a\n-\tb\n\t- c\n-", &[("• ◦ |a", 3.6), ("•\t|b", 1.8), ("\t◦ |c", 3.6), ("•|", 1.8)]);
+        hangs("- [ ] я 😀\n  1. [x] b", &[("☐ |я 😀", 1.8), ("  ☐ |b", 3.6)]);
+    }
+
+    #[test]
+    fn marks_in_quotes_and_quotes_in_items() {
+        hangs("> - a\n>   b\n>\n> c", &[("• |a", 1.8), ("  |b", 1.8), ("|", 0.0), ("|c", 0.0)]);
+        hangs("- > a\n  > b\n\n  c", &[("• |a", 1.8), ("  |b", 1.8), ("|", 1.8), ("  |c", 1.8)]);
+        // Lines of code keep their own spaces, and a paragraph goes on without those of the item.
+        hangs(
+            "- a\n b\n\n  ```\n    c\n  ```",
+            &[("• |a", 1.8), (" |b", 1.8), ("|", 1.8), ("  |", 1.8), ("  |  c", 1.8), ("  |", 1.8)],
+        );
+    }
+
+    #[test]
+    fn definitions_and_footnotes() {
+        hangs("a\n: b\n  c\n\nd", &[("|a", 0.0), ("|b", 1.8), ("  |c", 1.8), ("|", 0.0), ("|d", 0.0)]);
+        hangs("a[^1]\n\n[^1]: b\n\n    c", &[("|a1", 0.0), ("|", 0.0), ("1 |b", 1.4), ("|", 1.4), ("    |c", 1.4)]);
+    }
+
+    /// The indents end somewhere, and so does the time it takes.
+    #[test]
+    fn deep_lists() {
+        let indent = |text: &str| -> f32 {
+            decorations(text).iter().map(|d| if let What::Hang(h) = d.what { h.indent } else { 0.0 }).sum()
+        };
+        for text in ["- ".repeat(4_000) + "a", (0..200).map(|i| "  ".repeat(i) + "- a\n").collect()] {
+            assert!((indent(&text) - DEEPEST_ITEM as f32 * look::ITEM_INDENT).abs() < 0.01);
+        }
     }
 
     #[test]
@@ -1452,6 +1622,7 @@ pub mod tests {
             let map = SourceMap::new(&text);
             // Every byte that is replaced.
             let mut gone = vec![false; text.len()];
+            let mut marks: Vec<Bytes> = Vec::new();
             let all = decorations(&text);
             let tables: Vec<Range16> = all.iter().filter(|d| is_table(d)).map(|d| d.range).collect();
             for d in all {
@@ -1469,6 +1640,11 @@ pub mod tests {
                 in_tables += usize::from(tables.iter().any(|t| t.start <= d.range.start && d.range.end() <= t.end()));
                 assert!(!text[r.clone()].contains(['\r', '\n']), "{text:?} {d:?}");
                 assert!(gone[r.clone()].iter().all(|g| !g), "{text:?} {d:?}");
+                if is_hanging(&d) {
+                    let mark = text[r.clone()].trim().trim_start_matches(|c: char| c.is_ascii_digit());
+                    assert!(matches!(mark, "" | "-" | "*" | "+" | "." | ")" | ":"), "{text:?} {d:?}");
+                    marks.push(r.clone());
+                }
                 // Images are read as their source.
                 gone[r].fill(!matches!(d.what, What::Widget(Widget::Image { .. })));
             }
@@ -1524,7 +1700,8 @@ pub mod tests {
                     rest[r.start..r.start + n].fill(false);
                 }
             }
-            // Outside of them only marks of quotes and check boxes are hidden.
+            // Outside of them only marks of quotes and lists and check boxes are hidden.
+            marks.into_iter().for_each(|m| rest[m].fill(false));
             let other: String = text.char_indices().filter(|c| rest[c.0]).map(|c| c.1).collect();
             let other = ["[ ]", "[x]"].iter().fold(other, |s, b| s.replace(b, ""));
             assert!(other.chars().all(|c| matches!(c, '>' | ' ' | '\t')), "{text:?} {other:?}");

@@ -125,6 +125,46 @@ final class MarkdownLayoutE2ETests: MarkdownTestCase {
 
         """,
         """
+        - w0 `code` ==mark==
+          - `code` w1
+            - w2
+        - [ ] w3 `code`
+          - [x] w4
+
+        10. w5
+            - w6
+
+        > - w7
+        >   - w8
+
+        w9
+        : w10
+        : w11
+
+        w12[^1]
+
+        [^1]: w13
+
+        """,
+        """
+        - :tent: w0
+          - :tent: w1
+            - :tent: w2
+
+        1. :joy: w3
+        2. w4
+
+        - [ ] :cat: w5
+
+        w6
+        : :cat: w7
+
+        w8[^1]
+
+        [^1]: :cat: w9
+
+        """,
+        """
         # :tent: w0
 
         w1

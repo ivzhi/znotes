@@ -125,6 +125,94 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
         }
     }
 
+    private let lists: [(line: String, text: String)] = {
+        let long = String(repeating: "word ", count: 30)
+        return [("- ", "one " + long), ("  - ", "two " + long), ("    - ", "three " + long), ("      ", "goes on " + long), ("1. ", "four " + long),
+                ("10. ", "five " + long), ("- [ ] ", "six " + long), ("  - [x] ", "seven " + long), ("- ", "`code` " + long), ("- ", ":tent: short"),
+                ("> - ", "eight " + long), (">   - ", "nine " + long), (">     ", "goes on " + long), ("\n", ""), ("Term\n", ""), (": ", "ten " + long),
+                ("  ", "goes on " + long), ("\n", ""), ("Note[^1]\n\n", ""), ("[^1]: ", "eleven " + long), ("\n", ""), ("end", "")]
+    }()
+
+    /// Rows of an item start under its text, on three levels and in a quote, and the caret does not move the text.
+    func testTextOfItemsStaysInItsPlace() throws {
+        for eol in ["\n", "\r\n"] {
+            let source = lists.map { $0.line + $0.text + ($0.text.isEmpty ? "" : "\n") }.joined().replacingOccurrences(of: "\n", with: eol)
+            try open(source, size: NSSize(width: 700, height: 4000))
+            for monospaced in [false, true] {
+                doc.formattedMonospaced = monospaced
+                for size in eol == "\n" ? [13.0, 24, 9] : [13] {
+                    try apply(size: size)
+                    select(tv.text.length)
+                    var places: [(at: Int, x: CGFloat, y: CGFloat, name: String)] = [], from = 0
+                    for (mark, text) in lists where !text.isEmpty {
+                        let r = tv.text.range(of: mark + text, options: .literal, range: NSRange(location: from, length: tv.text.length - from))
+                        let at = r.location + mark.utf16.count, x = left(of: at), name = "\(mark)\(text.prefix(8)) \(size) \(monospaced)"
+                        from = NSMaxRange(r)
+                        places.append((at, x, point(at).y, name))
+                        let start = editor.lineIndex.start(ofLine: editor.lineIndex.line(at: at))
+                        for row in tv.drawnRows where row.paragraph.location == start && row.range.location > start {
+                            XCTAssertEqual(left(of: row.range.location), x, accuracy: 0.5, name)
+                        }
+                    }
+                    for p in places {
+                        for at in [editor.lineIndex.start(ofLine: editor.lineIndex.line(at: p.at)), p.at, p.at + 5] {
+                            select(at)
+                            for other in places {
+                                XCTAssertEqual(left(of: other.at), other.x, accuracy: 0.5, "\(other.name), caret in \(p.name)")
+                                XCTAssertEqual(point(other.at, dx: 0).y, other.y, accuracy: 1, "\(other.name), caret in \(p.name)")
+                            }
+                        }
+                    }
+                    let em = CGFloat(size), edge = left(of: range("end").location)
+                    if !monospaced {
+                        let want: [CGFloat] = [1.8, 3.6, 5.4, 5.4, 1.8, 1.8, 1.8, 3.6, 1.8, 1.8]
+                        // The box is a part of the item's mark: the text is where the page has it.
+                        for (p, w) in zip(places, want) { XCTAssertEqual(p.x, edge + w * em, accuracy: 1, p.name) }
+                        for (p, w) in zip(places.suffix(6), [1.8, 3.6, 3.6]) { XCTAssertEqual(p.x, edge + 3 + (1 + w) * em, accuracy: 0.5, p.name) }
+                        for (p, w) in zip(places.suffix(3), [1.8, 1.8, 1.4]) { XCTAssertEqual(p.x, edge + w * em, accuracy: 1, p.name) }
+                    }
+                }
+            }
+            XCTAssertEqual(tv.string, source)
+            XCTAssertFalse(doc.isDirty)
+        }
+    }
+
+    /// `•` and the like without the caret, the source with it; a task has only its box.
+    func testMarks() throws {
+        try open("- a\n  * b\n    + c\n- [ ] d\n\nT\n: e\n\nend", caret: 0)
+        select(tv.text.length)
+        func marks() -> [String] {
+            (0..<editor.lineIndex.lineCount).compactMap { paragraph(at: editor.lineIndex.start(ofLine: $0))?.look }
+                .flatMap(\.widgets).map { $0.text?.string ?? "box" }
+        }
+        XCTAssertEqual(marks(), ["•", "◦", "▪", "box"])
+        for part in ["- [", ": e"] { XCTAssertTrue(isHidden(range(part).location), part) }
+        select(range("b").location)
+        XCTAssertEqual(marks(), ["•", "▪", "box"])
+        XCTAssertFalse(isHidden(range("*").location))
+        select(range("d").location)
+        XCTAssertEqual(marks(), ["•", "◦", "▪"])
+        select(range("e").location)
+        XCTAssertFalse(isHidden(range(": e").location))
+    }
+
+    /// znotes from before `decorations.layout.hang`: the source of the marks.
+    func testMarksWithoutTheCapability() throws {
+        let all = PluginRuntime.hostCapabilities
+        defer { PluginRuntime.hostCapabilities = all }
+        PluginRuntime.hostCapabilities.remove("decorations.layout.hang")
+        try open("- a\n- [ ] b\n\nT\n: c\n\nend", caret: 0)
+        select(tv.text.length)
+        for part in ["- a", "- [", ": c"] {
+            XCTAssertFalse(isHidden(range(part).location), part)
+            let p = try XCTUnwrap(paragraph(at: range(part).location))
+            XCTAssertEqual(p.look?.indent ?? 0, 0, part)
+            XCTAssertEqual(p.look?.widgets.compactMap(\.text).count ?? 0, 0, part)
+        }
+        XCTAssertEqual(paragraph(at: range("- [").location)?.look?.widgets.count, 1)
+    }
+
     /// The quote and the alert: the text is dimmed in the first one only, also when one is in the other.
     func testQuotesAndAlerts() throws {
         try open("> quote [link](u)\n> > [!TIP]\n> > inside\n\n> [!NOTE]\n> alert\n\nend", caret: 0)
