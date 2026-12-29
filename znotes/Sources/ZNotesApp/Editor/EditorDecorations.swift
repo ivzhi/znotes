@@ -337,8 +337,7 @@ final class EditorDecorations {
             }
             for w in look.widgets where w.kind == .rule && NSLocationInRange(row.paragraph.location + w.at, row.range) {
                 let (left, right, _) = edges(look.wide), x = left + look.indent
-                NSColor.separatorColor.setFill()
-                NSRect(x: x, y: (row.minY + (row.height - look.ruleWidth + 1) / 2).rounded(), width: right - x - look.tail, height: look.ruleWidth).fill(using: .sourceOver)
+                fill(NSRect(x: x, y: (row.minY + (row.height - look.ruleWidth + 1) / 2).rounded(), width: right - x - look.tail, height: look.ruleWidth), Decoration.Color.quoteBar.rawValue)
             }
         }
     }
@@ -664,10 +663,11 @@ final class EditorDecorations {
         flush()
     }
 
-    /// Only the background of the editor is another: the tables draw it, their cells stay as they are.
+    /// Only the background of the editor is another: the tables draw it and the colors that depend on it, their cells stay as they are.
     func backgroundChanged() {
         style = nil
         for grid in grids.values { grid.needsDisplay = true }
+        cellEditor?.needsDisplay = true
     }
 
     private var style: TableGridView.Style?
@@ -778,6 +778,7 @@ final class EditorDecorations {
         editor.insertionPointColor = textView.insertionPointColor
         editor.selectedTextAttributes[.backgroundColor] = textView.selectionColor
         placeCellEditor()
+        editor.cellFont = cellStyle.font
         editor.show(grid.attributedText(of: cell.index), at: cell.shown, selection: textView.selectedRange(), typing: typing)
         editor.needsDisplay = true
         takeFocus()

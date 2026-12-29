@@ -6,7 +6,7 @@ final class MarkdownLayoutE2ETests: MarkdownTestCase {
     /// Every word `w<n>` stands in one row in both modes, and the empty lines are those that are written most often.
     /// Each document fits a window of the usual size: on the machines of GitHub the screen has no room for a higher one.
     /// Not here, as the plan of the layout says: a gap smaller than an empty line (after `###`, between loose items), several
-    /// empty lines, and what is not drawn from the same numbers (tables, images, diagrams).
+    /// empty lines, and what is not drawn from the same numbers (images, diagrams). Tables have a test of their own.
     private let documents = [
         """
         # w0
@@ -233,6 +233,55 @@ final class MarkdownLayoutE2ETests: MarkdownTestCase {
                 // Lines next to each other in a block or in a list have no gap.
                 let isOneBlock = b.line == a.line + 1 && page < 25
                 XCTAssertEqual(editor, page, accuracy: isOneBlock ? 1 : 2, "document \(i), \(a.name) – \(b.name)")
+            }
+        }
+    }
+
+    /// The rows of a table are as high as on the page, whatever is in the cells, also in the cell with the caret.
+    func testRowsOfTablesAreAsHigh() throws {
+        let text = """
+        w0
+
+        | w1 | `h` |
+        |---|--:|
+        | w2 | `a` b `c` |
+        | w3 | :cat: |
+        | w4 | текст :tent: текст |
+        | w5 | `:cat:` |
+        | w6 | x^2^ ==a== **b** |
+        | w7 | a<br>b<br>c |
+        | w8 |  |
+        | w9 | a |
+
+        """
+        let js = """
+        (() => [...document.querySelectorAll('main tr')].map(r => r.getBoundingClientRect().height))()
+        """
+        let url = try file("a.md", text)
+        for size in [9, 13, 24] {
+            try FileManager.default.createDirectory(atPath: path("support"), withIntermediateDirectories: true)
+            try "{\"fontSize\":\(size)}".write(toFile: path("support/settings.json"), atomically: true, encoding: .utf8)
+            var steps = [open(url), command("mode-wysiwyg"), state("\"formatted\":true"), ["op": "select", "range": [0, 0]], pause(200),
+                         ["op": "top-state", "path": path("\(size).top")]]
+            for (i, cell) in ["`a` b", ":cat:", "текст :te", "`:cat:"].enumerated() {
+                steps += [["op": "select", "range": [NSMaxRange((text as NSString).range(of: "| " + cell)), 0]], pause(200),
+                          ["op": "top-state", "path": path("\(size)-\(i).top")], ui("\(size)-\(i)")]
+            }
+            steps += [["op": "select", "range": [0, 0]], command("mode-split"), until("document.querySelector('main').innerText", "w9"), pause(200), eval(js, "\(size)"),
+                      command("mode-source"), pause(100)]
+            try launch(steps)
+            let page = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(value("\(size)").utf8)) as? [Double])
+            func rows(_ name: String) throws -> [Double] { try XCTUnwrap((json(name + ".top")["grids"] as? [[Double]])?.first) }
+            let tops = try rows("\(size)")
+            XCTAssertEqual([page.count, tops.count], [9, 9])
+            for (i, height) in page.dropLast().enumerated() { XCTAssertEqual(tops[i + 1] - tops[i], height, accuracy: 1, "row \(i), size \(size), \(page) \(tops)") }
+            for i in 0..<4 {
+                XCTAssertEqual(try json("\(size)-\(i).ui")["focus"] as? String, "TableCellEditor")
+                XCTAssertEqual(try rows("\(size)-\(i)"), tops, "the caret in a cell moves nothing")
+                let cells = try XCTUnwrap(json("\(size)-\(i).ui")["tables"] as? [[String]]).first
+                XCTAssertEqual(cells?[5], i == 1 ? ":cat:" : "🐱")
+                XCTAssertEqual(cells?[7], i == 2 ? "текст :tent: текст" : "текст ⛺ текст")
+                XCTAssertEqual(cells?[9], i == 3 ? "`:cat:`" : ":cat:")
             }
         }
     }

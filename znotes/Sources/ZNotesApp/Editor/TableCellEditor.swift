@@ -15,7 +15,7 @@ final class TableCellEditor: NSTextView {
     init(owner: ZTextView) {
         self.owner = owner
         // TextKit 1, as `TableGridView` measures.
-        let storage = NSTextStorage(), manager = NSLayoutManager(), container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
+        let storage = NSTextStorage(), manager = CellLayoutManager(), container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         container.widthTracksTextView = true
         manager.addTextContainer(container)
@@ -42,6 +42,11 @@ final class TableCellEditor: NSTextView {
         isAutomaticDataDetectionEnabled = false
         isAutomaticTextCompletionEnabled = false
         smartInsertDeleteEnabled = false
+    }
+
+    /// Of the text of the table: the rows are laid out by it.
+    var cellFont: NSFont? {
+        didSet { if let cellFont { (layoutManager as? CellLayoutManager)?.font = cellFont } }
     }
 
     /// With TextKit 1 nobody else keeps it.
@@ -172,7 +177,7 @@ final class TableCellEditor: NSTextView {
     func caretRect(at location: Int) -> NSRect {
         guard let manager = layoutManager, let container = textContainer, let length = textStorage?.length else { return bounds }
         manager.ensureLayout(for: container)
-        let i = min(max(0, location - place.location), length), height = manager.defaultLineHeight(for: font ?? .systemFont(ofSize: 13))
+        let i = min(max(0, location - place.location), length), height = (manager as? CellLayoutManager)?.lineHeight ?? 0
         guard length > 0 else {
             let x: CGFloat = switch (typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.alignment { case .center: bounds.midX; case .right: bounds.maxX; default: 0 }
             return NSRect(x: x, y: 0, width: 0, height: height)

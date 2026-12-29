@@ -49,9 +49,31 @@ public struct HexColor: Equatable, Hashable, Sendable {
         return mix(low)
     }
 
-    private var luminance: Double {
-        func linear(_ v: UInt8) -> Double {
-            let c = Double(v) / 255
+    /// How much of `self` over `background` gives this contrast between the two. `most`, when even that much gives less.
+    public func opacity(on background: HexColor, contrast wanted: Double, atMost most: Double = 1) -> Double {
+        func contrast(_ share: Double) -> Double {
+            func channel(_ from: UInt8, _ to: UInt8) -> Double { Double(from) + (Double(to) - Double(from)) * share }
+            let mixed = Self.luminance(channel(background.red, red), channel(background.green, green), channel(background.blue, blue))
+            return (max(mixed, background.luminance) + 0.05) / (min(mixed, background.luminance) + 0.05)
+        }
+        guard contrast(most) > wanted else { return most }
+        var low = 0.0, high = most
+        for _ in 0..<16 {
+            let middle = (low + high) / 2
+            if contrast(middle) < wanted { low = middle } else { high = middle }
+        }
+        return high
+    }
+
+    /// Dark letters read on it better than light ones.
+    public var isLight: Bool { contrast(with: HexColor(rgb: 0)) > contrast(with: HexColor(rgb: 0xFFFFFF)) }
+
+    private var luminance: Double { Self.luminance(Double(red), Double(green), Double(blue)) }
+
+    /// Of channels from 0 to 255.
+    private static func luminance(_ red: Double, _ green: Double, _ blue: Double) -> Double {
+        func linear(_ v: Double) -> Double {
+            let c = v / 255
             return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
         }
         return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
