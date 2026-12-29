@@ -51,6 +51,7 @@ final class EditorToolbarTests: XCTestCase {
         // Without a running app the animation of a new window never ends and keeps a background thread. After 64 windows
         // there are none left: files are not read and spelling is not checked.
         UserDefaults.standard.register(defaults: ["NSAutomaticWindowAnimationsEnabled": false])
+        MainActor.assumeIsolated { releaseClosedWindows }
         return []
     }()
     var support: URL!
