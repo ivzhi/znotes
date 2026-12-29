@@ -4421,6 +4421,15 @@
         "en": "Load Images",
         "text": ""
       },
+      "Loading will send the text of the diagram to {}": {
+        "ru": "Загрузка отправит текст схемы на {}",
+        "en": "Loading will send the text of the diagram to {}",
+        "note": "on the frame of a picture from the web whose address has the whole text of a diagram; {} is the server",
+        "values": {
+          "{}": "server, such as mermaid.ink"
+        },
+        "text": ""
+      },
       "Markdown Preview": {
         "ru": "Рендер Markdown",
         "en": "Markdown Preview",
@@ -4771,6 +4780,12 @@
         },
         "text": ""
       },
+      "The address of the image has the text of the diagram. Drawn here, without a request to plantuml.com": {
+        "ru": "Адрес картинки содержит текст схемы. Нарисовано здесь, без запроса к plantuml.com",
+        "en": "The address of the image has the text of the diagram. Drawn here, without a request to plantuml.com",
+        "note": "under a diagram drawn from the address of a picture; the server is not asked",
+        "text": ""
+      },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
         "en": "The cursor is not on a link",
@@ -4859,6 +4874,12 @@
         },
         "text": ""
       },
+      "The file of the diagram is outside the folder of the document:": {
+        "ru": "Файл схемы лежит не в папке документа:",
+        "en": "The file of the diagram is outside the folder of the document:",
+        "note": "before the path of the file of a picture that is a diagram; under it is the button \"Allow\"",
+        "text": ""
+      },
       "The last correct version of the diagram is shown": {
         "ru": "Показан последний верный вариант диаграммы",
         "en": "The last correct version of the diagram is shown",
@@ -4892,6 +4913,11 @@
       "The picture is saved": {
         "ru": "Картинка сохранена",
         "en": "The picture is saved",
+        "text": ""
+      },
+      "The plantuml.com address is damaged: the diagram cannot be read": {
+        "ru": "Адрес plantuml.com повреждён: схему не прочитать",
+        "en": "The plantuml.com address is damaged: the diagram cannot be read",
         "text": ""
       },
       "The preview is not responding.": {

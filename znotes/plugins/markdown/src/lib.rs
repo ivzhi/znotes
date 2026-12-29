@@ -34,6 +34,7 @@ mod links;
 mod modes;
 mod nesting;
 mod parse;
+mod picture;
 mod raster;
 mod read;
 mod spawn;

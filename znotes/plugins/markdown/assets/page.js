@@ -107,10 +107,9 @@
 
   /**
    * Set by view.rs. folder: the document has one, so relative paths lead somewhere; web: images from the web are allowed;
-   * version: another one means that files have to be read again; load, save, back,
-   * alert_…: texts.
+   * version: another one means that files have to be read again; load, save, back, sends, alert_…: texts.
    */
-  let images = { folder: false, web: false, version: 0, load: '', save: '', back: '' };
+  let images = { folder: false, web: false, version: 0, load: '', save: '', back: '', sends: '' };
 
   /** An image lives in a holder, which shows the image itself or a frame instead of it. */
   function image(source) {
@@ -151,6 +150,46 @@
     if (size(height) && !height.includes('%')) img.style.maxHeight = size(height);
   }
 
+  // Images that are diagrams: the same ones as for picture.rs.
+  const DIAGRAM_FILE = /\.(puml|plantuml|pu|mmd|mermaid)$/i;
+  const ENCODED = /^\/plantuml\/(png|svg|img|uml|txt|utxt|pdf|eps|dpng|dsvg)\/./;
+  const decoded = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+
+  /** Host and path of an address from the web, as they would be asked for. */
+  function server(path) {
+    try {
+      const { hostname, pathname } = new URL(path);
+      return [hostname.replace(/\.$/, ''), pathname];
+    } catch { return ['', '']; }
+  }
+
+  /** A file of a diagram, or an address of plantuml.com with the text in it: the server is never asked for it. */
+  function isDiagram(path, scheme) {
+    if (!scheme) return DIAGRAM_FILE.test(decoded(path.split(/[?#]/)[0])) || DIAGRAM_FILE.test(decoded(path));
+    const [host, rest] = server(path);
+    return (host === 'plantuml.com' || host === 'www.plantuml.com') && ENCODED.test(rest);
+  }
+
+  /** The warning for an address that has the text of a diagram in it, which loading would send. */
+  function warning(path) {
+    const [host, rest] = server(path);
+    return host === 'mermaid.ink' && /^\/(img|svg|pdf)\//.test(rest) ? images.sends.replace('{}', host) : undefined;
+  }
+
+  /** The holder of such an image has a diagram, which reads its text before it asks for the drawing. */
+  function picture(holder, path) {
+    let made = holder.querySelector(':scope > .diagram');
+    if (!made) {
+      made = diagramHolder({ language: '', text: '' });
+      made.picture = path;
+      holder.replaceChildren(made);
+    }
+    made.measured = holder.image;
+    // Also when files are to be read again: what is there stays until the answer.
+    made.reread = true;
+    made.asked = null;
+  }
+
   /** What a holder shows now stays until the new image is loaded, so nothing blinks. */
   function draw(holder) {
     const { src, alt, title, width, height, align } = holder.image, path = src.trim();
@@ -158,7 +197,8 @@
     const show = (node) => { if (holder.turn === turn) put(holder, node); };
     const scheme = /^([a-z][a-z\d+.-]*):/i.exec(path)?.[1].toLowerCase();
     const web = scheme === 'http' || scheme === 'https';
-    if (web && !images.web) return show(loadButton(frame(holder.image)));
+    if ((web || !scheme) && isDiagram(path, scheme)) return picture(holder, path);
+    if (web && !images.web) return show(loadButton(frame(holder.image, warning(path))));
     if (!path || (scheme && !web)) return show(frame(holder.image));
     if (!web && !images.folder && !path.startsWith('/')) return show(frame(holder.image, images.save));
     const img = new Image();
@@ -232,11 +272,16 @@
   const night = matchMedia('(prefers-color-scheme: dark)');
 
   function diagram(source) {
+    const holder = diagramHolder({ language: source.getAttribute('lang') ?? '', text: source.textContent });
+    for (const name of ['l', 'n']) if (source.dataset[name]) holder.dataset[name] = source.dataset[name];
+    return holder;
+  }
+
+  function diagramHolder(source) {
     const holder = document.createElement('div');
     holder.className = 'diagram';
-    for (const name of ['l', 'n']) if (source.dataset[name]) holder.dataset[name] = source.dataset[name];
     Object.assign(holder, {
-      source: { language: source.getAttribute('lang') ?? '', text: source.textContent },
+      source,
       number: ++lastHolder, turn: 0, seen: 0, good: null, bad: null, asked: null, tries: 0,
       zoom: null, // pixels of the page in a point of the picture; null: fitted
       sources: new Map(), // the source of each request that has no answer yet
@@ -246,7 +291,7 @@
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ number, source, good, bad, zoom }) {
+  function parts({ number, source, good, bad, zoom, note, measured }) {
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -279,7 +324,7 @@
       sheet.setAttribute('role', 'group');
       sheet.setAttribute('aria-label', good.label);
       sheet.appendChild(good.image);
-      size(good, zoom);
+      size(good, zoom, measured);
       const tools = add('div', 'tools', '', figure);
       for (const [act, sign] of ACTS) {
         const button = add('button', '', sign, tools);
@@ -291,7 +336,8 @@
         button.dataset.holder = number;
       }
       for (const text of good.captions) add('figcaption', '', text, figure);
-    } else {
+      if (note) add('figcaption', '', note, figure);
+    } else if (source.text) {
       add('code', '', source.text, add('pre', ''));
     }
     return out;
@@ -303,9 +349,17 @@
   const ACTS = [['in', '+'], ['out', '−'], ['fit', '↔'], ['open', '⤢'], ['copy', '⧉'], ['save', '↓'], ['svg', '⤓']];
   const STEP = 1.25, LARGEST_ZOOM = 4, SMALLEST_ZOOM = 0.25;
 
-  function size(good, zoom) {
-    good.image.style.maxWidth = zoom ? 'none' : '';
-    good.image.style.width = zoom ? good.width * zoom + 'px' : '';
+  /** `measured`: what the author of an image says about its size. */
+  function size(good, zoom, measured) {
+    const { image } = good, sheet = image.parentElement;
+    image.style.maxWidth = zoom ? 'none' : '';
+    image.style.maxHeight = '';
+    image.style.width = zoom ? good.width * zoom + 'px' : '';
+    if (!measured) return;
+    // A percentage is of the panel, and the sheet is as wide as its picture: it takes the percentage.
+    const share = !zoom && measured.width.includes('%');
+    if (sheet) sheet.style.width = share ? `${parseInt(measured.width) || 100}%` : '';
+    if (!zoom) limit(image, share ? '' : measured.width, measured.height);
   }
 
   /** 'in', 'out' or 'fit'. The reader stays at the same place. */
@@ -322,7 +376,7 @@
     look();
     const at_top = pin();
     holder.zoom = next;
-    size(good, next);
+    size(good, next, holder.measured);
     if (at_top) restore(at_top);
     remember();
     color();
@@ -336,10 +390,14 @@
     else if (!it.good) post('figure unready');
     else if (name === 'in' || name === 'out' || name === 'fit') zoomed(it, name);
     else {
-      const { language, text } = it.good.source;
-      post(`figure ${name} ${Number(night.matches)} ${language}\n${text}`);
+      const { text } = it.good.source;
+      post(`figure ${name} ${Number(night.matches)} ${from(it.good.source)}\n${text}`);
     }
   }
+
+  /** The language of a source, and where the file of a picture is. */
+  const from = ({ language, base }) => (base ? `${language} ${encodeURIComponent(base)}` : language);
+  const isPicture = (holder) => Boolean(holder.parentElement?.classList.contains('pic'));
 
   const holderOf = (node) => (node instanceof Element ? node.closest('.diagram') : null);
 
@@ -350,8 +408,10 @@
     if (focused) return focused;
     if (at && sections[at[0]]) {
       for (const holder of sections[at[0]].getElementsByClassName('diagram')) {
-        const l = Number(holder.dataset.l) || 0;
-        if (at[1] >= l && at[1] < l + (Number(holder.dataset.n) || 1)) return holder;
+        // The diagram of an image stands where the block of its text does.
+        const place = holder.closest('[data-l]')?.dataset ?? {};
+        const l = Number(place.l) || 0;
+        if (at[1] >= l && at[1] < l + (Number(place.n) || 1)) return holder;
       }
     }
     return [...document.getElementsByClassName('diagram')].find((h) => {
@@ -389,11 +449,20 @@
   function ask(holder) {
     holder.asked = night.matches;
     holders.set(holder.number, new WeakRef(holder));
-    const { language, text } = holder.source;
     holder.sources.set(++holder.turn, holder.source);
-    post(`diagram ${holder.number} ${holder.turn} ${Number(night.matches)} ${language}\n${text}`);
+    const request = `${holder.number} ${holder.turn} ${Number(night.matches)}`;
+    if (holder.reread) post(`picture ${request} ${holder.picture}`);
+    else post(`diagram ${request} ${from(holder.source)}\n${holder.source.text}`);
   }
   night.addEventListener('change', askNear);
+
+  /** The text of an image that is a diagram (picture.rs). */
+  function read(number, turn, { note, ...source }) {
+    const holder = holders.get(number)?.deref();
+    if (!holder || turn !== holder.turn) return;
+    Object.assign(holder, { reread: false, note, source });
+    ask(holder);
+  }
 
   /** The answer of diagram.rs. One to an older text is better than nothing if it is a picture. */
   function drawn(number, turn, answer) {
@@ -427,7 +496,8 @@
 
   /** The same diagram stays as it is. One with a new text shows its old picture until there is a new one. */
   function keepDiagrams(gone, made) {
-    const all = (list) => list.flatMap((s) => [...s.getElementsByClassName('diagram')]);
+    // Those of images go over with their images.
+    const all = (list) => list.flatMap((s) => [...s.getElementsByClassName('diagram')]).filter((h) => !isPicture(h));
     let old = all(gone);
     const left = [];
     for (const holder of all(made)) {
@@ -648,6 +718,7 @@
       report('self');
     },
     drawn,
+    read,
     /** Size of the font and the margins, as in the editor; the width of the text, in 'characters', 'percent' or 'none'. */
     sizes(font, margin, unit = 'none', width = 0) {
       look();
@@ -722,7 +793,8 @@
       const button = holder && e.target.closest('button[data-act]');
       // A click on the picture goes to its code; one on a button does only what the button says. Other things in
       // a diagram, such as «Allow», are like anywhere else.
-      if (holder && (button || e.target.closest('.sheet'))) {
+      // An image that is a diagram has no code to go to.
+      if (holder && (button || (e.target.closest('.sheet') && !isPicture(holder)))) {
         if (type === 'click' && button) act(button.dataset.act, holder);
         else if (type === 'click') {
           const section = sections.findIndex((s) => s.contains(holder));

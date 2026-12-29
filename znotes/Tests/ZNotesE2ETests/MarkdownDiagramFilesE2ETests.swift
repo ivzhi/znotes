@@ -1,0 +1,166 @@
+import AppKit
+import XCTest
+
+/// Files of diagrams and images that are diagrams (IVZH-263).
+final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
+    private let pictures = "document.querySelectorAll('.pic .diagram img').length"
+    private let errors = "document.querySelectorAll('.pic .diagram .bad').length"
+    private let width = "document.querySelector('.pic .diagram img').getAttribute('width')"
+    private let words = "document.querySelector('main').innerText"
+    private let fromServers = "[...document.images].filter(i => /plantuml\\.com|127\\.0\\.0\\.1/.test(i.src)).length"
+    /// "@startuml\nAlice -> Bob: Привет\n@enduml\n", as the code of the documentation of PlantUML makes it.
+    private let encoded = "https://www.plantuml.com/plantuml/png/SoWkIImgAStDuNBCoKnELT2rKt3AJx9Ik33_OiE57HSsNTXwiOdB8JKl1QG40000"
+
+    private func images(_ name: String) throws -> [String: String] { try XCTUnwrap(json(name + ".md")["images"] as? [String: String]) }
+    private func requests(_ name: String) throws -> [String] { try XCTUnwrap(json(name + ".md")["requests"] as? [String]) }
+
+    /// Raw DEFLATE in the 64 signs of PlantUML.
+    private func pack(_ data: Data) throws -> String {
+        let signs = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
+        let bytes = [UInt8](try (data as NSData).compressed(using: .zlib) as Data)
+        var out = ""
+        for i in stride(from: 0, to: bytes.count, by: 3) {
+            let n = (0..<3).reduce(0) { $0 << 8 | (i + $1 < bytes.count ? Int(bytes[i + $1]) : 0) }
+            for shift in [18, 12, 6, 0] { out.append(signs[n >> shift & 63]) }
+        }
+        return out
+    }
+
+    // FR-D7, FR-D25: a file of every extension is its text and its diagram, and no rule of Markdown touches it.
+    func testFilesOfEveryExtension() throws {
+        let uml = "@startuml\r\nA -> B : # **not** markdown\r\n@enduml\r\n", mermaid = "graph TD\n  A-->B\n"
+        let files = [("a.puml", uml), ("b.plantuml", uml.replacingOccurrences(of: "\r", with: "")), ("c.pu", "A -> B : **x**\n"),
+                     ("d.mmd", mermaid), ("e.mermaid", mermaid)]
+        for (name, text) in files {
+            let url = try file(name, text)
+            let comment = name.hasSuffix("mmd") || name.hasSuffix("mermaid") ? "%% note\n" : "' note\n"
+            try launch([open(url), state("\"mode\":\"split\""), until("document.querySelectorAll('.diagram img').length", "1", timeout: 40),
+                        eval("[document.querySelectorAll('h1, strong').length, document.querySelectorAll('.diagram').length].join()", "made"),
+                        command("mode-wysiwyg"), pause(500), md("asked"),
+                        ["op": "save"], pause(300), ["op": "write-file", "path": path("untouched"), "text": ""],
+                        ["op": "select", "range": [0, 0]], ["op": "type", "text": comment], pause(300), ["op": "save"], pause(500)])
+            XCTAssertEqual(try value("made"), "\"0,1\"", name)
+            XCTAssertEqual(try json("asked.md")["mode"] as? String, "split", name)
+            let lines = text.contains("\r\n") ? comment.replacingOccurrences(of: "\n", with: "\r\n") : comment
+            XCTAssertEqual(try Data(contentsOf: url), Data((lines + text).utf8), name)
+        }
+    }
+
+    // FR-D8, FR-D9, FR-D23: images of files and of plantuml.com in the preview; nothing is asked from a server.
+    func testImagesInThePreview() throws {
+        let server = try CountingServer(answer: try png("", 4, 4))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc/sub"), withIntermediateDirectories: true)
+        _ = try file("doc/x.puml", "A -> B")
+        _ = try file("doc/sub/y.mmd", "graph TD; A-->B")
+        _ = try file("outside.puml", "class Outside")
+        let include = "!include http://127.0.0.1:\(server.port)/a.puml\nA -> B".utf8.map { String(format: "%02x", $0) }.joined()
+        let bomb = try pack(Data(repeating: 65, count: 8 << 20))
+        let text = ["x.puml", "sub/y.mmd", encoded, "https://plantuml.com/plantuml/png/~h\(include)",
+                    "https://www.plantuml.com/plantuml/png/!!!!", "https://plantuml.com/plantuml/svg/\(bomb)", "../outside.puml",
+                    "https://mermaid.ink/img/abc"].map { "![a](\($0))\n" }.joined(separator: "\n")
+        let url = try file("doc/a.md", text)
+        try launch([open(url), command("mode-split"), until(pictures, "3", timeout: 40), until(errors, "4", timeout: 40),
+                    eval(words, "words"), md("before"),
+                    eval("document.querySelector('.pic .diagram .bad button[type=button]') && 1", "x")])
+        let shown = try value("words")
+        XCTAssertTrue(shown.contains("Адрес plantuml.com повреждён"), shown)
+        XCTAssertTrue(shown.contains("Адрес картинки содержит текст схемы. Нарисовано здесь"), shown)
+        XCTAssertTrue(shown.contains("Загрузка отправит текст схемы на mermaid.ink"), shown)
+        XCTAssertEqual(try requests("before"), [])
+        XCTAssertEqual(server.stop(), 0)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
+    // AC-D7, FR-D9: a file outside the folder after "Allow"; "Load" of images never asks plantuml.com.
+    func testAllowRefreshAndLoad() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        _ = try file("doc/x.puml", "A -> B")
+        _ = try file("outside.puml", "class Outside")
+        let text = "![a](x.puml)\n\n![b](../outside.puml)\n\n![c](\(encoded))\n"
+        let url = try file("doc/a.md", text)
+        try launch([open(url), command("mode-split"), until(pictures, "2", timeout: 40), until(errors, "1"), eval(width, "narrow"),
+                    eval("document.querySelector('.pic .diagram .bad button').click(), 1", "x"), until(pictures, "3", timeout: 40),
+                    ["op": "write-file", "path": path("doc/x.puml"), "text": "Alice -> Bob : a much longer message than before"],
+                    command("refresh"), pause(3000), eval(width, "wide"),
+                    command("load-images"), pause(1000), eval(pictures, "after"), eval(fromServers, "asked"), md("loaded")])
+        XCTAssertNotEqual(try value("narrow"), try value("wide"))
+        XCTAssertEqual(try value("after"), "3")
+        XCTAssertEqual(try value("asked"), "0")
+        XCTAssertEqual(try requests("loaded"), [])
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
+    // The size that the author of an <img> says, and the words for a file of a picture outside the folder.
+    func testSizeOfAnImageAndAFileOutside() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        _ = try file("doc/x.puml", "Alice -> Bob : a message that is long enough")
+        _ = try file("outside.puml", "class Outside")
+        let url = try file("doc/a.md", "<img src=\"x.puml\" width=\"50\">\n\n![b](../outside.puml)\n")
+        let shownWidth = "Math.round(document.querySelector('.pic .diagram img').getBoundingClientRect().width)"
+        try launch([open(url), command("mode-split"), until(pictures, "1", timeout: 40), until(errors, "1"),
+                    eval(shownWidth, "small"), eval(words, "words")])
+        XCTAssertEqual(try value("small"), "50")
+        XCTAssertTrue(try value("words").contains("Файл схемы лежит не в папке документа"))
+        XCTAssertFalse(try value("words").contains("подключает"))
+    }
+
+    // A file too long for the preview opens as its source, whatever was chosen before.
+    func testABigFile() throws {
+        let big = try file("big.puml", String(repeating: "' a comment\n", count: 200_000))
+        try launch([open(try file("a.md", "a")), command("mode-split"), command("mode-source"), open(big), pause(2000), md("big")])
+        XCTAssertEqual(try json("big.md")["big"] as? Bool, true)
+        XCTAssertEqual(try json("big.md")["mode"] as? String, "source")
+    }
+
+    // With IVZH-265: a file shows all its diagrams, as a block and a picture of the same text do.
+    func testSeveralDiagramsInAFile() throws {
+        let uml = "@startuml\nA -> B\n@enduml\n@startuml\n!include y.iuml\n@enduml\n"
+        _ = try file("y.iuml", "class Included")
+        let puml = try file("x.puml", uml)
+        let doc = "![a](x.puml)\n\n```uml\n\(uml)```\n"
+        let a = try file("a.md", doc)
+        let mmd = "::: mermaid\ngraph TD; A-->B\n:::\n"
+        let size = "[...document.querySelectorAll('.diagram img')].map(i => i.getAttribute('width') + 'x' + i.getAttribute('height')).join()"
+        let drawn = "document.querySelectorAll('.diagram img').length"
+        let svg = "document.querySelectorAll('.diagram button[data-act=svg]').length"
+        let end = (uml as NSString).range(of: "@enduml", options: .backwards).location
+        try launch([open(a), command("mode-split"), until(drawn, "2", timeout: 40), eval(size, "both"), eval(svg, "buttons"), eval(words, "doc"),
+                    open(puml), until(drawn, "1", timeout: 40), eval(size, "file"), eval(words, "shown"),
+                    ["op": "select", "range": [end, 0]], ["op": "type", "text": "this is no diagram\n"],
+                    until(errors.replacingOccurrences(of: ".pic ", with: ""), "1", timeout: 40), eval(drawn, "kept"),
+                    open(try file("x.mmd", mmd)), until(errors.replacingOccurrences(of: ".pic ", with: ""), "1", timeout: 40),
+                    eval("document.querySelectorAll('.diagram').length", "colons")])
+        let sizes = try value("both").trimmingCharacters(in: ["\""]).split(separator: ",")
+        XCTAssertEqual(Set(sizes).count, 1, "\(sizes)")
+        XCTAssertEqual(try value("file"), "\"\(sizes[0])\"")
+        XCTAssertEqual(try value("buttons"), "2")
+        XCTAssertFalse(try value("doc").contains("Показано"))
+        XCTAssertFalse(try value("shown").contains("Показано"))
+        XCTAssertEqual(try value("kept"), "1")
+        XCTAssertEqual(try value("colons"), "1")
+        XCTAssertEqual(try String(contentsOf: a, encoding: .utf8), doc)
+        XCTAssertEqual(try String(contentsOf: puml, encoding: .utf8), uml)
+    }
+
+    // FR-D8, FR-D9: in the formatted text such an image is an image, with its menu, or a frame with the reason.
+    func testImagesInTheFormattedText() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        _ = try file("doc/x.puml", "A -> B")
+        _ = try file("outside.puml", "class Outside")
+        let damaged = "https://www.plantuml.com/plantuml/png/!!!!", ink = "https://mermaid.ink/img/abc"
+        let text = ["x.puml", encoded, damaged, "../outside.puml", ink].map { "![a](\($0))\n" }.joined(separator: "\n") + "\nend\n"
+        let url = try file("doc/a.md", text)
+        let end = (text as NSString).range(of: "end").location
+        try launch([["op": "window-grow", "size": 400], open(url), command("mode-wysiwyg"), ["op": "select", "range": [end, 0]],
+                    state("\"x.puml\":\"image", timeout: 40), state("\"\(encoded)\":\"image", timeout: 40),
+                    state("\"../outside.puml\":\"frame+", timeout: 40), pause(500), md("shown"), ["op": "save"], pause(300)])
+        let shown = try images("shown")
+        let menu = "[Открыть крупно, Копировать картинку, Сохранить PNG…, Сохранить SVG…]"
+        XCTAssertTrue(shown["x.puml"]?.contains(menu) == true, "\(shown)")
+        XCTAssertTrue(shown[encoded]?.contains(menu) == true, "\(shown)")
+        XCTAssertTrue(shown[damaged]?.contains("Адрес plantuml.com повреждён") == true, "\(shown)")
+        XCTAssertTrue(shown[ink]?.contains("Загрузка отправит текст схемы на mermaid.ink") == true, "\(shown)")
+        XCTAssertEqual(try requests("shown"), [])
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+}

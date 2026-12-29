@@ -554,7 +554,7 @@ fn talk(
 }
 
 /// `size` in points.
-fn shown(bitmap: &NSBitmapImageRep, size: (f64, f64)) -> Retained<NSImage> {
+pub fn shown(bitmap: &NSBitmapImageRep, size: (f64, f64)) -> Retained<NSImage> {
     let size = NSSize::new(size.0, size.1);
     bitmap.setSize(size);
     let image = NSImage::initWithSize(NSImage::alloc(), size);

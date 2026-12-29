@@ -3184,6 +3184,10 @@
         "ru": "Загрузить картинки",
         "text": "Cargar imágenes"
       },
+      "Loading will send the text of the diagram to {}": {
+        "ru": "Загрузка отправит текст схемы на {}",
+        "text": "La carga enviará el texto del diagrama a {}"
+      },
       "Markdown Preview": {
         "ru": "Рендер Markdown",
         "text": "Vista previa de Markdown"
@@ -3420,6 +3424,10 @@
         "ru": "Адрес собран из подключённого файла, znotes его не загружает: {}",
         "text": "La dirección se ha formado a partir de un archivo incluido y znotes no la carga: {}"
       },
+      "The address of the image has the text of the diagram. Drawn here, without a request to plantuml.com": {
+        "ru": "Адрес картинки содержит текст схемы. Нарисовано здесь, без запроса к plantuml.com",
+        "text": "La dirección de la imagen contiene el texto del diagrama. Dibujado aquí, sin petición a plantuml.com"
+      },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
         "text": "El cursor no está en un enlace"
@@ -3476,6 +3484,10 @@
         "ru": "Файл больше 1 МБ: {}",
         "text": "El archivo ocupa más de 1 MB: {}"
       },
+      "The file of the diagram is outside the folder of the document:": {
+        "ru": "Файл схемы лежит не в папке документа:",
+        "text": "El archivo del diagrama está fuera de la carpeta del documento:"
+      },
       "The last correct version of the diagram is shown": {
         "ru": "Показан последний верный вариант диаграммы",
         "text": "Se muestra la última versión correcta del diagrama"
@@ -3499,6 +3511,10 @@
       "The picture is saved": {
         "ru": "Картинка сохранена",
         "text": "Imagen guardada"
+      },
+      "The plantuml.com address is damaged: the diagram cannot be read": {
+        "ru": "Адрес plantuml.com повреждён: схему не прочитать",
+        "text": "La dirección de plantuml.com está dañada: no se puede leer el diagrama"
       },
       "The preview is not responding.": {
         "ru": "Рендер не отвечает.",

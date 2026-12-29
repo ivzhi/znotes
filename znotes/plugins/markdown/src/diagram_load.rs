@@ -61,6 +61,8 @@ pub enum Trouble {
     /// Something that the diagram includes is not there.
     Include(Problem),
     TooLong,
+    /// The address of a picture has no text of a diagram that can be read (picture.rs).
+    BadLink,
     /// The process did not start.
     NoProcess(String),
     /// It ended, or its answer was wrong.

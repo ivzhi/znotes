@@ -5,7 +5,8 @@
 //! worker, and an idle thread would never learn that. New work starts a new thread.
 
 use crate::decorate::{decorations, link_at, Decoration};
-use crate::html::{render, Section};
+use crate::diagram_wire::Language;
+use crate::html::{render, render_file, Section};
 use crate::parse::heading;
 use crate::sync::Lines;
 use crate::toolbox::Buttons;
@@ -61,7 +62,8 @@ struct State {
     /// First and last change not reported yet.
     touched: HashMap<Key, (Instant, Instant)>,
     later: Vec<(Instant, Key, u64)>,
-    jobs: VecDeque<(Key, u64, String)>,
+    /// Texts for the page. With a language: the text of the file of a diagram.
+    jobs: VecDeque<(Key, u64, String, Option<Language>)>,
     searches: VecDeque<(Key, u64, String, Goal)>,
     /// Texts with their revisions, for the formatted view.
     looks: VecDeque<(Key, u64, u64, Arc<String>)>,
@@ -150,11 +152,11 @@ impl Worker {
     }
 
     /// Replaces an older job of this tab that has not started yet.
-    pub fn parse(&mut self, key: Key, job: u64, text: String) {
+    pub fn parse(&mut self, key: Key, job: u64, text: String, file: Option<Language>) {
         self.add(|s| {
             s.touched.remove(&key);
             s.jobs.retain(|j| j.0 != key);
-            s.jobs.push_back((key, job, text));
+            s.jobs.push_back((key, job, text, file));
         });
     }
 
@@ -274,11 +276,11 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
                 Goal::Link(at) => Out::Link { key, href: catch_unwind(|| link_at(&text, at)).unwrap_or(None) },
             });
         }
-        if let Some((key, job, text)) = job {
+        if let Some((key, job, text, file)) = job {
             let panic_now = shared.panic_next.swap(false, Ordering::Relaxed);
             let page = catch_unwind(AssertUnwindSafe(|| {
                 assert!(!panic_now, "asked for by a test");
-                (render(&text), Lines::new(&text))
+                (file.map_or_else(|| render(&text), |l| render_file(&text, l)), Lines::new(&text))
             }));
             work.push(Out::Rendered { key, job, page: page.ok() });
         }
@@ -344,9 +346,9 @@ mod tests {
     fn a_panic_is_an_answer() {
         let (mut w, rx) = worker();
         w.panic_next();
-        w.parse(1, 1, "a".into());
+        w.parse(1, 1, "a".into(), None);
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 1, page: None, .. })));
-        w.parse(1, 2, "a".into());
+        w.parse(1, 2, "a".into(), None);
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { job: 2, page: Some((s, _)), .. }) if s.len() == 1));
     }
 
@@ -379,7 +381,7 @@ mod tests {
             assert!(start.elapsed() < LONG);
             std::thread::sleep(Duration::from_millis(1));
         }
-        w.parse(2, 1, "a".into());
+        w.parse(2, 1, "a".into(), None);
         let first = rx.recv_timeout(HARD);
         assert!(matches!(first, Ok(Out::Buttons { key: 1, buttons: Some(Buttons::UNKNOWN) })), "{first:?}");
         assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { key: 2, job: 1, page: Some(_) })));
@@ -420,7 +422,7 @@ mod tests {
         for key in [1, 2] {
             s.touch(key, now);
             s.later.push((now, key, 7));
-            s.jobs.push_back((key, 1, String::new()));
+            s.jobs.push_back((key, 1, String::new(), None));
         }
         s.forget(1);
         let work = s.ready(now + LONGEST_WAIT);
