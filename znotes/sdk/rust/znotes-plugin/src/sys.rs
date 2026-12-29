@@ -7,6 +7,7 @@ pub const ZN_ABI_VERSION: u32 = 1;
 pub const ZN_ABI_DRAFT_REVISION: u32 = 4;
 pub const ZN_DOC_STATE_MAX: u32 = 4096;
 pub const ZN_WIDGET_TEXT_MAX: u32 = 256;
+pub const ZN_STATUS_MAX: u32 = 1024;
 pub type ZnStatus = i32;
 pub const ZN_OK: _bindgen_ty_1 = 0;
 pub const ZN_ERR_INVALID_ARG: _bindgen_ty_1 = -1;
@@ -92,6 +93,8 @@ pub struct ZnSelection {
     pub ranges: ZnArray,
     pub block: ZnBlockRect,
 }
+pub const ZN_CMD_ANY_TAB: _bindgen_ty_2 = 1;
+pub type _bindgen_ty_2 = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct ZnCommandDesc {
@@ -107,13 +110,13 @@ pub const ZN_TB_TOGGLE: ZnToolbarKind = 1;
 pub const ZN_TB_DROPDOWN: ZnToolbarKind = 2;
 pub const ZN_TB_SEPARATOR: ZnToolbarKind = 3;
 pub type ZnToolbarKind = ::core::ffi::c_uint;
-pub const ZN_TB_STATE_DISABLED: _bindgen_ty_2 = 1;
-pub const ZN_TB_STATE_ON: _bindgen_ty_2 = 2;
-pub const ZN_TB_STATE_TITLE_ONLY: _bindgen_ty_2 = 4;
-pub type _bindgen_ty_2 = ::core::ffi::c_uint;
-pub const ZN_TB_STATE_SELECTED_SHIFT: _bindgen_ty_3 = 8;
-pub const ZN_TB_STATE_SELECTED_MASK: _bindgen_ty_3 = 16776960;
+pub const ZN_TB_STATE_DISABLED: _bindgen_ty_3 = 1;
+pub const ZN_TB_STATE_ON: _bindgen_ty_3 = 2;
+pub const ZN_TB_STATE_TITLE_ONLY: _bindgen_ty_3 = 4;
 pub type _bindgen_ty_3 = ::core::ffi::c_uint;
+pub const ZN_TB_STATE_SELECTED_SHIFT: _bindgen_ty_4 = 8;
+pub const ZN_TB_STATE_SELECTED_MASK: _bindgen_ty_4 = 16776960;
+pub type _bindgen_ty_4 = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct ZnToolbarItem {
@@ -127,6 +130,7 @@ pub struct ZnToolbarItem {
 }
 pub const ZN_PANEL_SIDE: ZnPanelKind = 0;
 pub const ZN_PANEL_SPLIT: ZnPanelKind = 1;
+pub const ZN_PANEL_COVER: ZnPanelKind = 2;
 pub type ZnPanelKind = ::core::ffi::c_uint;
 pub const ZN_EDGE_RIGHT: ZnEdge = 0;
 pub const ZN_EDGE_LEFT: ZnEdge = 1;
@@ -147,19 +151,19 @@ pub const ZN_DECO_HIDE: ZnDecorationKind = 1;
 pub const ZN_DECO_BLOCK: ZnDecorationKind = 2;
 pub const ZN_DECO_WIDGET: ZnDecorationKind = 3;
 pub type ZnDecorationKind = ::core::ffi::c_uint;
-pub const ZN_DECO_REVEAL_ON_CARET_LINE: _bindgen_ty_4 = 1;
-pub const ZN_DECO_WIDE: _bindgen_ty_4 = 2;
-pub const ZN_DECO_LAYOUT: _bindgen_ty_4 = 4;
-pub type _bindgen_ty_4 = ::core::ffi::c_uint;
-pub const ZN_STYLE_BOLD: _bindgen_ty_5 = 1;
-pub const ZN_STYLE_ITALIC: _bindgen_ty_5 = 2;
-pub const ZN_STYLE_MONO: _bindgen_ty_5 = 4;
-pub const ZN_STYLE_STRIKE: _bindgen_ty_5 = 8;
-pub const ZN_STYLE_UNDERLINE: _bindgen_ty_5 = 16;
-pub const ZN_STYLE_SUPERSCRIPT: _bindgen_ty_5 = 32;
-pub const ZN_STYLE_SUBSCRIPT: _bindgen_ty_5 = 64;
-pub const ZN_STYLE_SEMIBOLD: _bindgen_ty_5 = 128;
+pub const ZN_DECO_REVEAL_ON_CARET_LINE: _bindgen_ty_5 = 1;
+pub const ZN_DECO_WIDE: _bindgen_ty_5 = 2;
+pub const ZN_DECO_LAYOUT: _bindgen_ty_5 = 4;
 pub type _bindgen_ty_5 = ::core::ffi::c_uint;
+pub const ZN_STYLE_BOLD: _bindgen_ty_6 = 1;
+pub const ZN_STYLE_ITALIC: _bindgen_ty_6 = 2;
+pub const ZN_STYLE_MONO: _bindgen_ty_6 = 4;
+pub const ZN_STYLE_STRIKE: _bindgen_ty_6 = 8;
+pub const ZN_STYLE_UNDERLINE: _bindgen_ty_6 = 16;
+pub const ZN_STYLE_SUPERSCRIPT: _bindgen_ty_6 = 32;
+pub const ZN_STYLE_SUBSCRIPT: _bindgen_ty_6 = 64;
+pub const ZN_STYLE_SEMIBOLD: _bindgen_ty_6 = 128;
+pub type _bindgen_ty_6 = ::core::ffi::c_uint;
 pub const ZN_WIDGET_CHECKBOX: ZnWidgetKind = 0;
 pub const ZN_WIDGET_HRULE: ZnWidgetKind = 1;
 pub const ZN_WIDGET_CUSTOM: ZnWidgetKind = 2;
@@ -167,15 +171,15 @@ pub const ZN_WIDGET_IMAGE: ZnWidgetKind = 3;
 pub const ZN_WIDGET_TABLE: ZnWidgetKind = 4;
 pub const ZN_WIDGET_TEXT: ZnWidgetKind = 5;
 pub type ZnWidgetKind = ::core::ffi::c_uint;
-pub const ZN_WIDGET_CHECKED: _bindgen_ty_6 = 1;
-pub type _bindgen_ty_6 = ::core::ffi::c_uint;
+pub const ZN_WIDGET_CHECKED: _bindgen_ty_7 = 1;
+pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 pub const ZN_TABLE_ALIGN_NONE: ZnTableAlign = 0;
 pub const ZN_TABLE_ALIGN_LEFT: ZnTableAlign = 1;
 pub const ZN_TABLE_ALIGN_CENTER: ZnTableAlign = 2;
 pub const ZN_TABLE_ALIGN_RIGHT: ZnTableAlign = 3;
 pub type ZnTableAlign = ::core::ffi::c_uint;
-pub const ZN_TABLE_CELL_MISSING: _bindgen_ty_7 = 1;
-pub type _bindgen_ty_7 = ::core::ffi::c_uint;
+pub const ZN_TABLE_CELL_MISSING: _bindgen_ty_8 = 1;
+pub type _bindgen_ty_8 = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct ZnTableCell {
@@ -467,6 +471,9 @@ pub struct ZnHostApiV1 {
     >,
     pub set_text_column: ::core::option::Option<
         unsafe extern "C" fn(self_: ZnPlugin, doc: ZnDoc, on: bool) -> ZnStatus,
+    >,
+    pub set_status: ::core::option::Option<
+        unsafe extern "C" fn(self_: ZnPlugin, doc: ZnDoc, text: ZnStr) -> ZnStatus,
     >,
 }
 #[repr(C)]

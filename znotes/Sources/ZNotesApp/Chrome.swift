@@ -233,18 +233,25 @@ final class InWindowMenuBar: NSView {
 final class StatusBarView: NSView {
     static let height: CGFloat = 22
     private let position = NSTextField(labelWithString: "")
+    /// What plugins say about the tab.
+    let pluginStatus = NSTextField(labelWithString: "")
     let encodingButton = NSPopUpButton(frame: .zero, pullsDown: true)
     let lineEndingButton = NSPopUpButton(frame: .zero, pullsDown: true)
     let indentButton = NSPopUpButton(frame: .zero, pullsDown: true)
     let languageButton = NSPopUpButton(frame: .zero, pullsDown: true)
-    /// Right edge belongs to the terminal stage: shows or hides the console. Plugins get a segment left of the encoding.
+    /// Right edge belongs to the terminal stage: shows or hides the console.
     let consoleButton = NSButton(title: L("Терминал", "Terminal"), target: nil, action: #selector(ZNotesActions.toggleConsole(_:)))
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         position.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         position.textColor = .secondaryLabelColor
+        pluginStatus.font = .systemFont(ofSize: 11)
+        pluginStatus.textColor = .secondaryLabelColor
+        pluginStatus.lineBreakMode = .byTruncatingTail
+        pluginStatus.isHidden = true
         addSubview(position)
+        addSubview(pluginStatus)
         for b in [encodingButton, lineEndingButton, indentButton, languageButton] {
             b.isBordered = false
             b.font = .systemFont(ofSize: 11)
@@ -291,7 +298,26 @@ final class StatusBarView: NSView {
         // In a narrow window the caret position is more important than the language.
         languageButton.isHidden = languageButton.frame.minX < 140
         let right = languageButton.isHidden ? indentButton.frame.minX : languageButton.frame.minX
-        position.frame = NSRect(x: 10, y: (h - 15) / 2, width: max(0, min(700, right - 14)), height: 15)
+        let y = (h - 15) / 2, room = max(0, right - 14)
+        guard !pluginStatus.isHidden else {
+            position.frame = NSRect(x: 10, y: y, width: min(700, room), height: 15)
+            return
+        }
+        // The caret position is short; only with a long message after it the two share the room.
+        let gap: CGFloat = 12, wanted = pluginStatus.fittingSize.width.rounded(.up)
+        let positionWidth = min(position.fittingSize.width.rounded(.up), max(room - gap - wanted, room / 2))
+        position.frame = NSRect(x: 10, y: y, width: positionWidth, height: 15)
+        pluginStatus.frame = NSRect(x: 10 + positionWidth + gap, y: y, width: max(0, min(wanted, room - positionWidth - gap)), height: 15)
+    }
+
+    private func showPluginStatus(_ text: String) {
+        // The caret position before it changes its width, too.
+        if !text.isEmpty { needsLayout = true }
+        guard pluginStatus.stringValue != text else { return }
+        pluginStatus.stringValue = text
+        pluginStatus.toolTip = text.isEmpty ? nil : text // the whole of it, also when it is cut off
+        pluginStatus.isHidden = text.isEmpty
+        needsLayout = true
     }
 
     func update(line: Int, column: Int, selected: Int, document: Document?) {
@@ -301,6 +327,7 @@ final class StatusBarView: NSView {
         if let error = document?.editor?.jsonDiagnostics.error { s += "  · " + error.message }
         if document?.editor?.caretLineHasNoColors == true { s += L("  · длинная строка без подсветки", "  · long line, no highlighting") }
         position.stringValue = s
+        showPluginStatus(document.flatMap { PluginHost.shared?.runtime.status(for: $0) } ?? "")
         guard let doc = document else { return }
         let language = doc.language?.name ?? LanguageMenu.plainTitle
         // The menus have the same items every time, and checkmarks are set when a menu opens. This runs on every key, so a

@@ -25,6 +25,10 @@ final class FindBar: NSView, NSTextFieldDelegate {
     /// "In selection" scope captured when the option was turned on.
     private(set) var scope: NSRange?
     var onLayoutChange: (() -> Void)?
+    /// A search or a replacement is about to show its place in the text.
+    var onNeedsText: (() -> Void)?
+    /// The bar closed: the focus goes back.
+    var onLeave: (() -> Void)?
     /// The state of `specialsBox` is remembered between launches: called when it changes.
     var onSpecialsChange: ((Bool) -> Void)?
     weak var editor: EditorController? {
@@ -204,6 +208,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     func show(replace: Bool) { show(replace: replace, takingSelection: true) }
 
     private func show(replace: Bool, takingSelection: Bool) {
+        onNeedsText?()
         let wasHidden = isHidden
         replaceMode = replace || (replaceMode && !wasHidden)
         isHidden = false
@@ -237,7 +242,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         cancelAll()
         editor?.searchHighlight = nil
         onLayoutChange?()
-        if let tv = editor?.textView { window?.makeFirstResponder(tv) }
+        onLeave?()
     }
 
     private func setSpecials(_ on: Bool) {
@@ -559,6 +564,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     @discardableResult
     func find(forward: Bool) -> Task<Void, Never>? {
         guard let tv = editor?.textView else { return nil }
+        onNeedsText?()
         if isHidden && findField.stringValue.isEmpty { show(replace: false); return nil }
         guard let search = makeSearch() else { NSSound.beep(); return nil }
         let sel = tv.selectedRange()
@@ -609,6 +615,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     @discardableResult
     func replaceCurrent() -> Task<Void, Never>? {
+        onNeedsText?()
         guard let tv = editor?.textView, let search = makeSearch() else { NSSound.beep(); return nil }
         let sel = tv.selectedRange()
         let expr = expression
@@ -650,6 +657,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     @discardableResult
     func startReplaceAll() -> Task<Void, Never>? {
+        onNeedsText?()
         guard editor != nil, let search = makeSearch() else { NSSound.beep(); return nil }
         let scope = range
         let expr = expression
@@ -699,6 +707,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     func useSelectionForFind() {
         guard let tv = editor?.textView else { return }
+        onNeedsText?()
         let sel = tv.selectedRange()
         guard sel.length > 0 else { return }
         findField.value = tv.text.substring(with: sel)
@@ -724,6 +733,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         refresh()
         // Incremental search: jump to the first match from the caret while typing the pattern.
+        if (obj.object as? NSTextField) === findField { onNeedsText?() }
         if (obj.object as? NSTextField) === findField, let tv = editor?.textView, let search = makeSearch(),
            tv.text.length < 20_000_000, !isTooSlow {
             navigate(search, from: tv.selectedRange().location, forward: true, incremental: true)

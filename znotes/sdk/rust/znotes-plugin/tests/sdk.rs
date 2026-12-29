@@ -26,8 +26,33 @@ unsafe extern "C" fn report_error(_: ZnPlugin, msg: ZnStr) {
 unsafe extern "C" fn register_command(_: ZnPlugin, d: *const ZnCommandDesc) -> ZnStatus {
     let d = unsafe { &*d };
     assert_eq!(d.struct_size as usize, std::mem::size_of::<ZnCommandDesc>());
+    FLAGS.lock().unwrap().push(d.flags);
     COMMANDS.lock().unwrap().push(unsafe { (s(d.id), s(d.title_ru), s(d.title_en), s(d.shortcut)) });
     ZN_OK
+}
+
+static FLAGS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static STATUSES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static PANELS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn set_status(_: ZnPlugin, doc: ZnDoc, text: ZnStr) -> ZnStatus {
+    assert_eq!(doc, 7);
+    STATUSES.lock().unwrap().push(unsafe { s(text) });
+    ZN_OK
+}
+
+unsafe extern "C" fn panel_create(_: ZnPlugin, _: ZnDoc, d: *const ZnPanelDesc, out: *mut ZnPanel) -> ZnStatus {
+    PANELS.lock().unwrap().push(unsafe { (*d).kind });
+    unsafe { *out = 9 };
+    ZN_OK
+}
+
+unsafe extern "C" fn has_capability(name: ZnStr) -> bool {
+    ["panels.cover", "commands.any_tab"].contains(&unsafe { s(name) }.as_str())
+}
+
+unsafe extern "C" fn has_no_capability(_: ZnStr) -> bool {
+    false
 }
 
 /// `host.language` and `translate` of a plugin that is built in (instances from 100 on) or not.
@@ -60,6 +85,9 @@ fn host_table() -> &'static ZnHostApiV1 {
     t.register_command = Some(register_command);
     t.setting_string = Some(setting_string);
     t.translate = Some(translate);
+    t.set_status = Some(set_status);
+    t.panel_create = Some(panel_create);
+    t.has_capability = Some(has_capability);
     Box::leak(Box::new(t))
 }
 
@@ -72,8 +100,11 @@ impl Plugin for Test {
         host.register_command(&Command::new("go", "Пуск", "Go").shortcut("cmd+shift+k"))?;
         Ok(Test { n: INITS.fetch_add(1, Ordering::SeqCst) })
     }
-    fn on_command(&mut self, host: Host, id: &str, _: Option<Doc>) -> Result<()> {
+    fn on_command(&mut self, host: Host, id: &str, doc: Option<Doc>) -> Result<()> {
         match id {
+            "status" => doc.unwrap().set_status("2, имя"),
+            "cover" => doc.unwrap().create_panel(&PanelDesc::cover("table", "Table")).map(|_| ()),
+            "any" => host.register_command(&Command::titled("any-tab", "Any").any_tab()),
             "go" => Ok(()),
             "texts" => {
                 let pick = |texts: &[(&str, &str)]| host.text(texts).into_owned();
@@ -175,6 +206,33 @@ fn lifecycle_commands_and_panics() {
     assert_eq!(cmd(&b, "go"), ZN_ERR_PLUGIN);
 
     texts_of_a_plugin();
+    additions_after_the_final_revision();
+}
+
+fn additions_after_the_final_revision() {
+    let new = new_instance(4);
+    for id in ["status", "cover", "any"] {
+        assert_eq!(cmd(&new, id), ZN_OK, "{id}");
+    }
+    assert_eq!(STATUSES.lock().unwrap().as_slice(), ["2, имя"]);
+    assert_eq!(PANELS.lock().unwrap().as_slice(), [ZN_PANEL_COVER]);
+    assert_eq!(FLAGS.lock().unwrap().last(), Some(&ZN_CMD_ANY_TAB));
+    assert_eq!(FLAGS.lock().unwrap()[0], 0, "an ordinary command");
+
+    // An older znotes: a shorter table and no such capabilities. It would refuse the panel and ignore the flag.
+    let mut old: ZnHostApiV1 = *host_table();
+    old.struct_size = std::mem::offset_of!(ZnHostApiV1, set_status) as u32;
+    old.has_capability = Some(has_no_capability);
+    let old = new_instance_of(Box::leak(Box::new(old)), 5);
+    let registered = FLAGS.lock().unwrap().len();
+    for id in ["status", "cover", "any"] {
+        assert_eq!(cmd(&old, id), ZN_ERR_UNSUPPORTED, "{id}");
+    }
+    assert_eq!(FLAGS.lock().unwrap().len(), registered);
+    assert_eq!((STATUSES.lock().unwrap().len(), PANELS.lock().unwrap().len()), (1, 1));
+    for t in [new, old] {
+        unsafe { t.deinit.unwrap()(t.ctx) };
+    }
 }
 
 #[test]

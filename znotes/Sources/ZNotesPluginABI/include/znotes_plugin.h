@@ -128,9 +128,15 @@ typedef struct ZnSelection {
 
 /* ---- Commands, toolbar ------------------------------------------------------------------------------------- */
 
+enum {
+    ZN_CMD_ANY_TAB = 1u << 0 /* capability "commands.any_tab": the command works in every tab. Run in a tab the plugin is not
+                              * attached to, it attaches the plugin until the tab closes: DOC_ATTACHED, then on_command.
+                              * Older hosts ignore it */
+};
+
 typedef struct ZnCommandDesc {
     uint32_t struct_size;
-    uint32_t flags;    /* reserved, 0 */
+    uint32_t flags;    /* ZN_CMD_* */
     ZnStr id;          /* unique within the plugin, e.g. "uppercase" */
     ZnStr title_ru;    /* may be empty: title_en is used for every language */
     ZnStr title_en;    /* may be empty: title_ru is used for every language */
@@ -162,7 +168,11 @@ typedef struct ZnToolbarItem {
 
 /* ---- Panels (capability "panels") -------------------------------------------------------------------------- */
 
-typedef enum ZnPanelKind { ZN_PANEL_SIDE = 0, ZN_PANEL_SPLIT = 1 } ZnPanelKind;
+typedef enum ZnPanelKind {
+    ZN_PANEL_SIDE = 0, ZN_PANEL_SPLIT = 1,
+    ZN_PANEL_COVER = 2 /* in place of the text; `edge` and `size` mean nothing. Capability "panels.cover"; older hosts answer
+                        * ZN_ERR_INVALID_ARG */
+} ZnPanelKind;
 typedef enum ZnEdge { ZN_EDGE_RIGHT = 0, ZN_EDGE_LEFT = 1 } ZnEdge;
 
 typedef struct ZnPanelDesc {
@@ -387,7 +397,8 @@ typedef struct ZnHostApiV1 {
     ZnStatus (*scroll_to)(ZnPlugin self, ZnDoc doc, uint32_t offset, uint32_t align /* 0 top, 1 center */);
 
     /* Panels: NSView container owned by the host (+0); the plugin only adds/removes subviews. A new panel is hidden
-     * unless the session remembers it as visible; a tab shows one panel at a time. Rules: api.md, "Panels". */
+     * unless the session remembers it as visible; a tab shows one panel next to the text and one COVER at a time. Rules:
+     * api.md, "Panels". */
     ZnStatus (*panel_create)(ZnPlugin self, ZnDoc doc, const ZnPanelDesc *desc, ZnPanel *out);
     void *(*panel_native_view)(ZnPlugin self, ZnPanel panel);
     ZnStatus (*panel_set_visible)(ZnPlugin self, ZnPanel panel, bool visible);
@@ -429,6 +440,10 @@ typedef struct ZnHostApiV1 {
      * Formatted text also has its own choice of the font, at first the main one and not the monospaced one: call it with no
      * limit in the settings, too. Detaching and disabling the plugin take it back. */
     ZnStatus (*set_text_column)(ZnPlugin self, ZnDoc doc, bool on);
+
+    /* Capability "status". One line in the status bar while this tab is active, up to ZN_STATUS_MAX bytes; it replaces the
+     * plugin's previous one, empty: none. Detaching and disabling the plugin remove it. */
+    ZnStatus (*set_status)(ZnPlugin self, ZnDoc doc, ZnStr text);
 } ZnHostApiV1;
 
 /* ---- Plugin table (filled by znotes_plugin_entry_v1) ------------------------------------------------------- */
@@ -462,6 +477,7 @@ typedef struct ZnPluginApiV1 {
 #define ZN_DECORATION_MIN_SIZE (offsetof(ZnDecoration, bar_token) + sizeof(uint32_t))
 #define ZN_DOC_STATE_MAX 4096
 #define ZN_WIDGET_TEXT_MAX 256
+#define ZN_STATUS_MAX 1024
 
 /* ---- Symbols a plugin exports ------------------------------------------------------------------------------ */
 

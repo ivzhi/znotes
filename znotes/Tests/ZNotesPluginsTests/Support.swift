@@ -148,6 +148,8 @@ final class FakeUI: PluginHostUI {
     /// Panel containers, and those whose subviews were removed.
     final class Container { let title: String; var cleared = false; init(_ t: String) { title = t } }
     func pluginPanelsChanged(_ doc: PluginDocument) { panelChanges += 1 }
+    var statusChanges = 0
+    func pluginStatusChanged(_ doc: PluginDocument) { statusChanges += 1 }
     var makePanelView: (String) -> AnyObject = { Container($0) }
     func pluginMakePanelView(title: String) -> AnyObject { makePanelView(title) }
     func pluginRemovePanelSubviews(_ view: AnyObject) { (view as? Container)?.cleared = true }

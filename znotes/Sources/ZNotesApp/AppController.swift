@@ -377,6 +377,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     func documentClosed(_ doc: Document) {
         doc.keepViewState()
         detach(doc)
+        plugins?.runtime.tabGivenUp(doc)
         closed.add(doc)
         markSessionChanged()
     }

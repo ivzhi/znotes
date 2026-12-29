@@ -1,4 +1,4 @@
-//! Panels next to the text of a tab (docs/plugins/api.md, "Панели").
+//! Panels next to the text of a tab or in its place (docs/plugins/api.md, "Панели").
 
 use crate::{sys, zstr, Doc, Error, Host, Result};
 use core::ffi::c_void;
@@ -10,6 +10,9 @@ pub enum PanelKind {
     Side = 0,
     /// Shares the width with the text: half by default.
     Split = 1,
+    /// In place of the text; `edge` and `size` mean nothing. An older znotes answers [`Error::UNSUPPORTED`]; ask
+    /// `has_capability("panels.cover")`.
+    Cover = 2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +39,9 @@ impl<'a> PanelDesc<'a> {
     }
     pub fn split(id: &'a str, title: &'a str) -> Self {
         PanelDesc { kind: PanelKind::Split, ..Self::side(id, title) }
+    }
+    pub fn cover(id: &'a str, title: &'a str) -> Self {
+        PanelDesc { kind: PanelKind::Cover, ..Self::side(id, title) }
     }
     pub fn edge(mut self, edge: Edge) -> Self {
         self.edge = edge;
@@ -65,6 +71,9 @@ impl Doc {
     /// Creates a hidden panel; if the session remembers a visible panel with this id, it is shown with the edge and
     /// width the user left. [`Error::CONFLICT`]: the tab already has a live panel with this id.
     pub fn create_panel(&self, desc: &PanelDesc<'_>) -> Result<Panel> {
+        if desc.kind == PanelKind::Cover && !self.host.has_capability("panels.cover") {
+            return Err(Error::UNSUPPORTED);
+        }
         let d = sys::ZnPanelDesc {
             struct_size: core::mem::size_of::<sys::ZnPanelDesc>() as u32,
             kind: desc.kind as u32,
@@ -89,7 +98,8 @@ impl Panel {
         self.handle
     }
 
-    /// Shows or hides the panel. Showing hides the panel that was visible in the tab.
+    /// Shows or hides the panel. Showing hides the panel that was visible in its place: next to the text, or
+    /// over it ([`PanelKind::Cover`]).
     pub fn set_visible(&self, visible: bool) -> Result<()> {
         Error::check(call!(self.host.api, panel_set_visible(self.host.me, self.handle, visible)))
     }

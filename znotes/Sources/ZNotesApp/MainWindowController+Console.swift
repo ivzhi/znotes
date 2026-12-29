@@ -136,7 +136,7 @@ extension MainWindowController {
         guard !bottomSplit.state.collapsed else { return }
         console?.pollCwd()
         bottomSplit.state.collapsed = true
-        if let tv = activeDocument?.editor?.textView { window?.makeFirstResponder(tv) }
+        focusText()
         app.markSessionChanged()
     }
 

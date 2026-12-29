@@ -29,7 +29,8 @@ extension MenuBuilder {
 }
 
 extension MainWindowController: ZNotesListActions {
-    private var listTextView: ZTextView? { activeDocument?.editor?.textView }
+    /// nil: a panel stands in place of the text, there is no line to see.
+    private var listTextView: ZTextView? { cover == nil ? activeDocument?.editor?.textView : nil }
 
     func toggleChecklist(_ sender: Any?) { listTextView?.performListCommand(.toggle(.checklist)) }
     func toggleBulletedList(_ sender: Any?) { listTextView?.performListCommand(.toggle(.bulleted)) }

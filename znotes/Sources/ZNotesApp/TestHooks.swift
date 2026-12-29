@@ -632,11 +632,14 @@ enum TestHooks {
         case "system-key":
             // Like `key`, but the event is as the system makes it from a key of the keyboard: menus take an event made by hand
             // for ⌘K as ⇧⌘K, too.
-            let codes: [String: CGKeyCode] = ["b": 11, "i": 34, "k": 40, "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22]
+            let codes: [String: CGKeyCode] = ["b": 11, "i": 34, "k": 40, "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22,
+                                             "s": 1, "f": 3, "z": 6]
             if let sc = step.name.flatMap(Shortcut.init(parsing:)), let code = codes[sc.key], let w = wc.window,
                let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) {
                 e.flags = CGEventFlags(rawValue: UInt64(PluginHost.keyEquivalent(sc).1.rawValue))
+                let restore = aimMenus(at: w)
                 if let event = NSEvent(cgEvent: e) { _ = w.performKeyEquivalent(with: event) }
+                restore()
             }
             next(0.05)
         case "pluginCommand":
@@ -1147,6 +1150,8 @@ enum TestHooks {
             if let r = doc.pluginVisibleRange() { json["visibleRange"] = [r.location, r.length] }
         }
         json["panel"] = wc.panelDump()
+        json["cover"] = wc.coverDump()
+        json["status"] = wc.statusBar.pluginStatus.stringValue
         json["languages"] = InterfaceLanguage.choices.map { [$0.code, InterfaceLanguage.name($0)] }
         return json
     }
