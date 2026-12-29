@@ -40,6 +40,8 @@ const TO_COLLECT: f64 = 0.3;
 const TO_DRAW: f64 = 0.6;
 /// Texts whose addresses the engine has put together: the last ones are remembered.
 const COLLECTED: usize = 16;
+/// How long a program may take to end after it has closed its pipes.
+const TO_END: Duration = Duration::from_secs(1);
 /// How soon a thread sees that the plugin is gone.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -417,6 +419,7 @@ impl Asking<'_> {
         if self.process.as_mut().is_some_and(|p| p.silence().is_err()) {
             *self.process = None;
         }
+        let mut crashed = false;
         loop {
             // One that has worked before may have ended since, and that says nothing about this text.
             let used = self.process.is_some();
@@ -436,10 +439,16 @@ impl Asking<'_> {
                 Ok(answer) => return Ok(answer),
                 Err(e) => e.kind(),
             };
+            let ended = matches!(error, ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof);
+            // JavaScriptCore of macOS crashes once in a long while when its threads take memory at the same time
+            // (https://bugs.webkit.org/show_bug.cgi?id=311776). A second crash is about the text.
+            let by_chance =
+                ended && !used && !crashed && self.process.as_mut().is_some_and(|p| p.child.crashed(TO_END));
+            crashed |= by_chance;
             *self.process = None;
             match error {
                 ErrorKind::TimedOut => return Err(Trouble::TooLong),
-                ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof if used => {}
+                _ if by_chance || ended && used => {}
                 _ => return Err(Trouble::NoAnswer),
             }
         }
