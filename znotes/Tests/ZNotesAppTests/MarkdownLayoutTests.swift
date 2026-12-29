@@ -129,9 +129,18 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
         let long = String(repeating: "word ", count: 30)
         return [("- ", "one " + long), ("  - ", "two " + long), ("    - ", "three " + long), ("      ", "goes on " + long), ("1. ", "four " + long),
                 ("10. ", "five " + long), ("- [ ] ", "six " + long), ("  - [x] ", "seven " + long), ("- ", "`code` " + long), ("- ", ":tent: short"),
+                ("- ", "a `code` ==mark== " + long), ("  - ", "b `code` ==mark== " + long), ("    - ", "c `code` ==mark== " + long),
+                ("    - ", "`deep` " + long), ("- [ ] ", "`task` " + long),
                 ("> - ", "eight " + long), (">   - ", "nine " + long), (">     ", "goes on " + long), ("\n", ""), ("Term\n", ""), (": ", "ten " + long),
                 ("  ", "goes on " + long), ("\n", ""), ("Note[^1]\n\n", ""), ("[^1]: ", "eleven " + long), ("\n", ""), ("end", "")]
     }()
+
+    /// Where the text at `location` starts. Code starts with its background: the hidden mark holds the room of the padding, and
+    /// the caret at it may be a little to the side.
+    private func start(of location: Int) -> CGFloat {
+        guard isHidden(location), tv.text.character(at: location) == 0x60, let font = attribute(.font, at: location + 1, as: NSFont.self) else { return left(of: location) }
+        return left(of: location + 1) - PageLook.codePadding.width * font.pointSize
+    }
 
     /// Rows of an item start under its text, on three levels and in a quote, and the caret does not move the text.
     func testTextOfItemsStaysInItsPlace() throws {
@@ -146,7 +155,7 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
                     var places: [(at: Int, x: CGFloat, y: CGFloat, name: String)] = [], from = 0
                     for (mark, text) in lists where !text.isEmpty {
                         let r = tv.text.range(of: mark + text, options: .literal, range: NSRange(location: from, length: tv.text.length - from))
-                        let at = r.location + mark.utf16.count, x = left(of: at), name = "\(mark)\(text.prefix(8)) \(size) \(monospaced)"
+                        let at = r.location + mark.utf16.count, x = start(of: at), name = "\(mark)\(text.prefix(8)) \(size) \(monospaced)"
                         from = NSMaxRange(r)
                         places.append((at, x, point(at).y, name))
                         let start = editor.lineIndex.start(ofLine: editor.lineIndex.line(at: at))
@@ -157,15 +166,20 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
                     for p in places {
                         for at in [editor.lineIndex.start(ofLine: editor.lineIndex.line(at: p.at)), p.at, p.at + 5] {
                             select(at)
+                            // The marks inside a text make it longer when they are seen, in any paragraph: it may take one more row,
+                            // and all that is below goes down together.
+                            let next = places.first { $0.at > p.at }, hasMarks = tv.text.substring(with: NSRange(location: p.at, length: 17)).hasSuffix("==mark==")
+                            let row = hasMarks ? next.map { point($0.at, dx: 0).y - $0.y } ?? 0 : 0
+                            XCTAssertLessThan(abs(row), 2 * CGFloat(size), p.name)
                             for other in places {
-                                XCTAssertEqual(left(of: other.at), other.x, accuracy: 0.5, "\(other.name), caret in \(p.name)")
-                                XCTAssertEqual(point(other.at, dx: 0).y, other.y, accuracy: 1, "\(other.name), caret in \(p.name)")
+                                XCTAssertEqual(start(of: other.at), other.x, accuracy: 0.5, "\(other.name), caret in \(p.name)")
+                                XCTAssertEqual(point(other.at, dx: 0).y, other.y + (other.at > p.at ? row : 0), accuracy: 1, "\(other.name), caret in \(p.name)")
                             }
                         }
                     }
                     let em = CGFloat(size), edge = left(of: range("end").location)
                     if !monospaced {
-                        let want: [CGFloat] = [1.8, 3.6, 5.4, 5.4, 1.8, 1.8, 1.8, 3.6, 1.8, 1.8]
+                        let want: [CGFloat] = [1.8, 3.6, 5.4, 5.4, 1.8, 1.8, 1.8, 3.6, 1.8, 1.8, 1.8, 3.6, 5.4, 5.4, 1.8]
                         // The box is a part of the item's mark: the text is where the page has it.
                         for (p, w) in zip(places, want) { XCTAssertEqual(p.x, edge + w * em, accuracy: 1, p.name) }
                         for (p, w) in zip(places.suffix(6), [1.8, 3.6, 3.6]) { XCTAssertEqual(p.x, edge + 3 + (1 + w) * em, accuracy: 0.5, p.name) }
