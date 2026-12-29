@@ -39,7 +39,8 @@ pub const RULE: f32 = 2.0;
 /// The part of `RULE_GAP` that belongs to the row of the line: so much is left for an empty line.
 pub const RULE_ROW: f32 = RULE_GAP - GAP;
 
-/// Size of the text of a block of code. What follows is in em of it.
+/// Size of the text of code, in a line and in a block. What follows is about blocks, in em of it; znotes itself draws the
+/// background of code in a line and the cells of tables (`PageLook` in its sources, with the same test).
 pub const CODE: f32 = 0.92;
 pub const CODE_LINE: f32 = 1.45;
 pub const CODE_PAD: (f32, f32) = (0.8, 1.0);

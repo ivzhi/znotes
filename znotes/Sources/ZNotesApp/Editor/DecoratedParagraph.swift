@@ -64,8 +64,16 @@ struct ParagraphLook {
     var rules: [Rule] = []
     /// Thickness of a `rule` widget.
     var ruleWidth: CGFloat = 1
-    /// Backgrounds of styles. They are not attributes: TextKit would draw them over the matches of a search.
-    var backgrounds: [(range: NSRange, color: UInt32)] = []
+    /// The background of a style.
+    struct Background {
+        var range: NSRange
+        var color: UInt32
+        /// It has the background of code. `range` is then without the marks that are hidden.
+        var code: PageLook.Code?
+    }
+
+    /// They are not attributes: TextKit would draw them over the matches of a search.
+    var backgrounds: [Background] = []
     /// Characters that take no place, those behind a widget too.
     var hidden: [NSRange] = []
     var widgets: [Widget] = []
@@ -227,6 +235,7 @@ struct DecorationStyler {
             default: break
             }
         }
+        padCode(placed, s, range, &look)
         if placed.contains(where: { $0.decoration.layout != nil }) { layOut(placed, s, range, content, em, insets, &look) }
         // The empty row after the last line break belongs to the same paragraph: the room is above that row, not below it.
         if isLast, look.below > 0, range.length > content.length {
@@ -236,6 +245,31 @@ struct DecorationStyler {
             look.margin = 0
         } else { look.margin = look.below }
         return look
+    }
+
+    /// The marks of code are hidden, and take the room of its paddings.
+    private func padCode(_ placed: [DecorationStore.Placed], _ s: NSMutableAttributedString, _ range: NSRange, _ look: inout ParagraphLook) {
+        for p in placed where p.decoration.kind == .style && p.decoration.background == Decoration.Color.codeBackground.rawValue {
+            let all = p.decoration.range, own = NSIntersectionRange(all, range)
+            let place = NSRange(location: own.location - range.location, length: own.length)
+            guard let i = look.backgrounds.firstIndex(where: { $0.code == nil && $0.color == p.decoration.background && $0.range == place }) else { continue }
+            let (code, inner) = Self.code(look.backgrounds[i].range, starts: all.location >= range.location, ends: NSMaxRange(all) <= NSMaxRange(range), hidden: look.hidden, in: s, mono)
+            if code.padsStart { s.addAttribute(.kern, value: code.padding.width, range: NSRange(location: inner.location - 1, length: 1)) }
+            if code.padsEnd { s.addAttribute(.kern, value: code.padding.width, range: NSRange(location: NSMaxRange(inner), length: 1)) }
+            look.backgrounds[i].range = inner
+            look.backgrounds[i].code = code
+        }
+    }
+
+    /// Code at `r` of the text, and its part between the hidden marks.
+    private static func code(_ r: NSRange, starts: Bool, ends: Bool, hidden: [NSRange], in s: NSAttributedString, _ mono: NSFont) -> (PageLook.Code, inner: NSRange) {
+        let before = starts ? hidden.first { $0.location == r.location } : nil, after = ends ? hidden.first { NSMaxRange($0) == NSMaxRange(r) } : nil
+        let from = before.map(NSMaxRange) ?? r.location, to = after?.location ?? NSMaxRange(r)
+        // Nothing is left of it, as behind a widget.
+        let isSeen = from < to, inner = isSeen ? NSRange(location: from, length: to - from) : r
+        let font = s.attribute(.font, at: inner.location, effectiveRange: nil) as? NSFont ?? mono
+        let raise = s.attribute(.baselineOffset, at: inner.location, effectiveRange: nil) as? CGFloat ?? 0
+        return (.init(font: font, raise: raise, padsStart: isSeen && before != nil, padsEnd: isSeen && after != nil, starts: starts, ends: ends), inner)
     }
 
     /// Heights of the rows, and the room above and below them (`ZnLayout`).
@@ -350,9 +384,9 @@ struct DecorationStyler {
         guard whole.length > 0 else { return }
         var look = ParagraphLook()
         if isHeader {
-            var bold = Decoration(.style, whole)
-            bold.styleFlags = Decoration.Styles.bold.rawValue
-            style(bold, whole, s, &look)
+            var header = Decoration(.style, whole)
+            header.styleFlags = Decoration.Styles.semibold.rawValue
+            style(header, whole, s, &look)
         }
         var gone: [(range: NSRange, new: NSAttributedString)] = [], texts: [(range: NSRange, mark: Decoration)] = [], code: [NSRange] = []
         for d in marks {
@@ -364,7 +398,21 @@ struct DecorationStyler {
             } else if d.kind == .hide { gone.append((r, NSAttributedString())) }
             else if d.text != nil { texts.append((r, d)) }
         }
-        for b in look.backgrounds { if let color = Theme.color(token: b.color) { s.addAttribute(.backgroundColor, value: color, range: b.range) } }
+        let hidden = showsSource ? [] : gone.map(\.range)
+        for b in look.backgrounds {
+            guard b.color == Decoration.Color.codeBackground.rawValue else {
+                s.addAttribute(.backgroundInCell, value: b.color, range: b.range)
+                continue
+            }
+            let (code, inner) = Self.code(b.range, starts: true, ends: true, hidden: hidden, in: s, mono)
+            s.addAttribute(.codeInCell, value: CodeInCell(code, at: b.range.location), range: inner)
+            // Not all of the marks goes: a letter without a width of its own holds the room of a padding.
+            let paragraph = s.attribute(.paragraphStyle, at: b.range.location, effectiveRange: nil) ?? NSParagraphStyle.default
+            let edge = NSMutableAttributedString(string: "`", attributes: [.font: Self.hiddenFont, .foregroundColor: NSColor.clear, .kern: code.padding.width, .codeEdge: true, .paragraphStyle: paragraph])
+            // Code in a highlight: the highlight goes on under the padding.
+            if let around = s.attribute(.backgroundInCell, at: b.range.location, effectiveRange: nil) { edge.addAttribute(.backgroundInCell, value: around, range: NSRange(location: 0, length: 1)) }
+            for i in gone.indices where code.padsStart && gone[i].range.location == b.range.location || code.padsEnd && NSMaxRange(gone[i].range) == NSMaxRange(b.range) { gone[i].new = edge }
+        }
         guard !showsSource else { return }
         for (r, d) in texts {
             // One that began in another cell is shown there.
@@ -430,7 +478,7 @@ struct DecorationStyler {
             }
         }
         if let color = Theme.color(token: d.foreground) { s.addAttribute(.foregroundColor, value: color, range: r) }
-        if d.background != 0 { look.backgrounds.append((r, d.background)) }
+        if d.background != 0 { look.backgrounds.append(.init(range: r, color: d.background)) }
         if d.styles.contains(.strike) { s.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
         if d.styles.contains(.underline) { s.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: r) }
     }
@@ -496,6 +544,25 @@ struct DecorationStyler {
 }
 
 extension Theme {
+    /// For the background of the editor in the settings, which are the same for all the tabs.
+    nonisolated(unsafe) private static var onPage = pageColors(AppSettings().colors)
+    nonisolated(unsafe) private static var backgrounds = [ThemeColors.light, .dark].map(\.editorBackground)
+
+    private static func pageColors(_ c: ColorSettings) -> (soft: NSColor, line: NSColor, mark: NSColor) {
+        func color(_ key: KeyPath<PageLook.Colors, HexColor>) -> NSColor {
+            dynamic(light: PageLook.color(key, on: c.light.editorBackground), dark: PageLook.color(key, on: c.dark.editorBackground))
+        }
+        return (color(\.soft), color(\.line), color(\.mark))
+    }
+
+    /// Everything drawn from now on stands on these backgrounds.
+    static func setBackgrounds(_ c: ColorSettings) {
+        let new = [c.light.editorBackground, c.dark.editorBackground]
+        guard new != backgrounds else { return }
+        backgrounds = new
+        onPage = pageColors(c)
+    }
+
     /// Backgrounds are transparent: the selection is under them.
     static func color(token: UInt32) -> NSColor? {
         switch Decoration.Color(rawValue: token) {
@@ -503,9 +570,9 @@ extension Theme {
         case .secondary: return .secondaryLabelColor
         case .accent: return .controlAccentColor
         case .link: return .linkColor
-        case .codeBackground: return .labelColor.withAlphaComponent(0.07)
-        case .quoteBar: return .tertiaryLabelColor
-        case .highlight: return .systemYellow.withAlphaComponent(0.3)
+        case .codeBackground: return onPage.soft
+        case .quoteBar: return onPage.line
+        case .highlight: return onPage.mark
         case .warning: return .systemOrange
         case .error: return .systemRed
         case .success: return .systemGreen

@@ -119,8 +119,13 @@ final class TableCellTests: TableTestCase {
         func at<T>(_ key: NSAttributedString.Key, _ i: Int, _: T.Type) -> T? { cell.attribute(key, at: i, effectiveRange: nil) as? T }
         XCTAssertEqual(at(.font, 0, NSFont.self)?.fontDescriptor.symbolicTraits.contains(.bold), true)
         XCTAssertEqual(at(.strikethroughStyle, 4, Int.self), 1)
-        XCTAssertNotNil(at(.backgroundColor, 6, NSColor.self))
-        XCTAssertEqual(at(.foregroundColor, 8, NSColor.self), .linkColor)
+        // The marks of code are there without a width, to hold the room for its paddings.
+        XCTAssertEqual(cell.string, "b i s `c` l")
+        XCTAssertNil(at(.codeInCell, 6, CodeInCell.self))
+        XCTAssertEqual(at(.codeInCell, 7, CodeInCell.self)?.code.font.pointSize ?? 0, 0.92 * tv.font!.pointSize, accuracy: 0.01)
+        XCTAssertGreaterThan(try XCTUnwrap(at(.kern, 6, CGFloat.self)), 0)
+        XCTAssertGreaterThan(try XCTUnwrap(at(.kern, 8, CGFloat.self)), 0)
+        XCTAssertEqual(at(.foregroundColor, 10, NSColor.self), .linkColor)
         XCTAssertEqual(at(.paragraphStyle, 0, NSParagraphStyle.self)?.alignment, .center)
         XCTAssertEqual((grid.attributedText(of: 3).attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.alignment, .right)
         XCTAssertGreaterThan(grid.rect(of: 3).height, grid.rect(of: 1).height * 1.5, "two lines")
@@ -128,6 +133,32 @@ final class TableCellTests: TableTestCase {
         XCTAssertEqual(cellEditor?.string, "**b** *i* ~~s~~ `c` [l](u)")
         enter(after: "x\\|y")
         XCTAssertEqual(cellEditor?.string, "x\\|y<br>z")
+    }
+
+    /// The text stays where it is when the caret enters the cell, and the paddings of code are not over the letters.
+    func testNothingMovesInACell() throws {
+        for size in [9.0, 13, 24] {
+            var s = AppSettings()
+            s.fontSize = size
+            try open("| a | b |\n|---|---|\n| **c** | `d` |\n|  | x`e`y ==f== |\n\nend", caret: 60)
+            editor.apply(settings: s)
+            settle()
+            let grid = try XCTUnwrap(grid), rows = (0..<6).map(grid.rect)
+            let line = (1.55 * size).rounded(.down), height = line + 0.6 * size + 1
+            for (i, r) in rows.enumerated() { XCTAssertEqual(r.height + 1, height, accuracy: 1, "cell \(i), \(size)") }
+            for cell in 0..<6 {
+                decorations.enter(cell, of: grid)
+                settle()
+                let editor = try XCTUnwrap(cellEditor), manager = try XCTUnwrap(editor.layoutManager)
+                XCTAssertEqual((0..<6).map(grid.rect).map(\.minY), rows.map(\.minY), "cell \(cell), \(size)")
+                XCTAssertEqual(editor.frame, grid.textRect(of: cell))
+                XCTAssertEqual(editor.caretRect(at: tv.selectedRange().location).height, line, accuracy: 0.1)
+                guard !editor.string.isEmpty else { continue }
+                // The same baseline whatever the letters are.
+                let font = try XCTUnwrap(tv.font)
+                XCTAssertEqual(manager.location(forGlyphAt: 0).y, ((line - font.ascender + font.descender) / 2 + font.ascender).rounded(), accuracy: 0.01, "cell \(cell), \(size)")
+            }
+        }
     }
 
     // An index in a cell; the row is as high as without it.
@@ -219,6 +250,56 @@ final class TableCellTests: TableTestCase {
         settle()
         XCTAssertLessThanOrEqual(try XCTUnwrap(self.grid).frame.maxX, tv.bounds.maxX)
         XCTAssertGreaterThan(y(ofLine: 5), below)
+    }
+
+    /// The heights kept for a range of widths are those of a table laid out anew.
+    func testHeightsAfterManyWidths() throws {
+        let words = "one three seven words and some `code` more "
+        try open("\n| a | b | c |\n|---|:-:|--:|\n| \(words) | \(words)\(words) | **x** \(words) |\n| b | \(words) | c |\n\nend", size: NSSize(width: 600, height: 900))
+        let grid = try XCTUnwrap(grid), widths = Array(stride(from: 520.0, to: 180, by: -7)) + Array(stride(from: 183.0, to: 520, by: 11))
+        let kept = widths.map { grid.size(in: $0).height }
+        XCTAssertGreaterThan(Set(kept).count, 5)
+        for (width, height) in zip(widths, kept) {
+            decorations.stylesChanged()
+            XCTAssertEqual(grid.size(in: width).height, height, accuracy: 0.01, "\(width)")
+        }
+    }
+
+    /// A highlight in a cell is as high as its letters and has the color for the background of now; the cells are not made anew.
+    func testHighlightInACell() throws {
+        defer { Theme.setBackgrounds(AppSettings().colors) }
+        try open("| a | b |\n|---|---|\n| ==mark== | ==m `c` k== |\n\nend", caret: 50)
+        let grid = try XCTUnwrap(grid), font = try XCTUnwrap(tv.font), made = grid.cellsMade
+        /// Beside the left edge of the first letter, from the upper line of the cell to the lower one.
+        func colors() -> [NSColor] {
+            let r = tv.convert(grid.rect(of: 2), from: grid), x = tv.convert(grid.textRect(of: 2), from: grid).minX, picture = Picture(tv)
+            return stride(from: r.minY + 0.5, to: r.maxY - 0.5, by: 0.5).map { picture.color(x + 0.25, $0) }
+        }
+        var seen: [NSColor] = []
+        for rgb: UInt32 in [0xFFFFFF, 0x102030, 0xFDF6E3] {
+            var s = AppSettings()
+            s.colors.light.editorBackground = HexColor(rgb: rgb)
+            editor.apply(settings: s)
+            settle()
+            let drawn = colors(), marked = drawn.indices.filter { drawn[$0] != drawn[0] }
+            let first = try XCTUnwrap(marked.first), last = try XCTUnwrap(marked.last)
+            XCTAssertEqual(CGFloat(last - first + 1) / 2, font.ascender - font.descender, accuracy: 1.5)
+            XCTAssertEqual(grid.cellsMade, made + 4 * seen.count)
+            // The same as in cells made now.
+            decorations.stylesChanged()
+            settle()
+            XCTAssertEqual(colors(), drawn, String(rgb, radix: 16))
+            seen.append(drawn[first + 1])
+        }
+        XCTAssertEqual(Set(seen).count, 3)
+        // It goes on under the paddings of code.
+        let around = grid.attributedText(of: 3)
+        XCTAssertEqual(around.string, "m `c` k")
+        var all = NSRange()
+        XCTAssertNotNil(around.attribute(.backgroundInCell, at: 0, longestEffectiveRange: &all, in: NSRange(location: 0, length: around.length)))
+        XCTAssertEqual(all.length, around.length)
+        enter(after: "==mark")
+        XCTAssertNotNil(cellEditor?.textStorage?.attribute(.backgroundInCell, at: 3, effectiveRange: nil))
     }
 
     // 56, FR-W23: one number, of the first line, at the top edge; the next line has the right one.
