@@ -135,9 +135,11 @@ impl Reader {
         })
     }
 
-    /// The text as it is written, parsed once: `==`, `^`, `~` and definitions stay a text.
+    /// The text as it is written, parsed once: `==`, `^` and definitions stay a text.
     fn without_marks<'a>(&self, arena: &'a Arena<'a>, text: &str) -> Node<'a> {
         let mut o = options();
+        // Without it one `~` would strike out.
+        o.extension.subscript = text.contains(SUBSCRIPT);
         o.extension.shortcodes = has_emoji(text);
         blocks_of(text, &mut o);
         o.extension.description_lists = false;
@@ -890,6 +892,20 @@ mod tests {
             let grid = |d: &crate::decorate::Decoration| format!("{d:?}").contains("Table(");
             assert!(!crate::decorate::decorations(&text).iter().any(grid));
         }
+    }
+
+    /// With every character that could stand for `==` in the text, a definition is not one in the end, and the block
+    /// seen in it is none.
+    #[test]
+    fn blocks_that_the_last_parse_does_not_see() {
+        let taken: String = FOR_HIGHLIGHT.collect();
+        let text = format!("a==b c==d H~2~O {taken}\n\nterm\n\n: ::: mermaid\n  A\n  :::\n");
+        let arena = Arena::new();
+        let root = parse(&arena, &text);
+        let count = |want: fn(&NodeValue) -> bool| root.descendants().filter(|n| want(&n.data.borrow().value)).count();
+        assert_eq!(count(|v| matches!(v, NodeValue::CodeBlock(_) | NodeValue::DescriptionList)), 0);
+        assert_eq!(count(|v| matches!(v, NodeValue::Highlight | NodeValue::Strikethrough(_))), 0);
+        assert_eq!(count(|v| matches!(v, NodeValue::Subscript)), 1);
     }
 
     /// Source text of every node of the wanted kind.
