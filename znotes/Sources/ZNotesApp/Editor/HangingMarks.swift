@@ -26,8 +26,10 @@ struct HangingMarks {
 
     /// Of the first row.
     private(set) var start: CGFloat = 0
-    /// Of the text. It is the edge of the last hang, or further to the right when the marks have no room, such as a long number.
+    /// Of the text. It is to the right of the edge of the last hang by what is around the blocks inside.
     private(set) var edge: CGFloat
+    /// The text is so much further to the right: the marks have no room, such as a long number.
+    let shift: CGFloat
     /// What to add to the distances after characters.
     private(set) var kerns: [(range: NSRange, kern: CGFloat)] = []
 
@@ -35,12 +37,14 @@ struct HangingMarks {
     private static let leastSpace: CGFloat = 0.25
 
     /// `atRest`: covers without the caret. The edge depends only on them, so the text stays when the caret comes: then the
-    /// marks are pressed together if there is no other way.
-    init(_ s: NSAttributedString, hangs: [Hang], atRest: [Cover], now: [Cover], em: CGFloat) {
+    /// marks are pressed together if there is no other way. `inner`: from the edge of the last hang to the text, such as the
+    /// bar of a quote that starts an item. The marks stay to the left of it.
+    init(_ s: NSAttributedString, hangs: [Hang], inner: CGFloat, atRest: [Cover], now: [Cover], em: CGFloat) {
         let rest = Self.marks(s, hangs, atRest, em).map { $0.reduce(0) { $0 + $1.least } }
         let shift = max(0, -Self.starts(rest, hangs)[0])
+        self.shift = shift
         let hangs = hangs.map { Hang(end: $0.end, edge: $0.edge + shift) }
-        edge = hangs[hangs.count - 1].edge
+        edge = hangs[hangs.count - 1].edge + inner
 
         var marks = Self.marks(s, hangs, now, em)
         func start(_ width: (Mark) -> CGFloat) -> CGFloat { Self.starts(marks.map { $0.reduce(0) { $0 + width($1) } }, hangs)[0] }
@@ -63,14 +67,22 @@ struct HangingMarks {
         }
         let widths = marks.map { $0.reduce(0) { $0 + $1.width } }, starts = Self.starts(widths, hangs)
         self.start = max(0, starts[0])
+        /// What to move away from what follows it. None: nothing of the marks is seen, as `:` of a definition.
+        var place: Int?
         for (i, hang) in hangs.enumerated() where hang.end > 0 {
             let next = i + 1 < hangs.count ? starts[i + 1] : edge
             let gap = next - max(0, starts[i]) - widths[i]
+            let first = i > 0 ? hangs[i - 1].end : 0
+            func isMovable(_ at: Int) -> Bool { at >= first && !now.contains { NSLocationInRange(at, $0.range) } }
+            if widths[i] > 0 {
+                // What is covered cannot be moved.
+                let last = (first..<max(first, hang.end)).last(where: isMovable) ?? hang.end - 1
+                // The caret before a character stands in the middle of what is added before it, and the one at the start of the
+                // text has to be next to the text: the last space is moved instead.
+                place = isMovable(last - 1) ? last - 1 : last
+            }
             guard gap > 0.01 else { continue }
-            // The caret before a character stands in the middle of what is added before it, and the one at the start of the text
-            // has to be next to the text: the last space is moved instead. What is covered cannot be moved.
-            let before = hang.end - 2, canMove = before >= 0 && !now.contains { NSLocationInRange(before, $0.range) }
-            kerns.append((NSRange(location: canMove ? before : hang.end - 1, length: 1), gap))
+            if let place { kerns.append((NSRange(location: place, length: 1), gap)) } else { self.start += gap }
         }
     }
 

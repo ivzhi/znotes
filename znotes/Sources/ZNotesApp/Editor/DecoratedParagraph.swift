@@ -163,6 +163,8 @@ struct DecorationStyler {
         var insets: [(left: CGFloat, right: CGFloat)] = []
         /// What stands to the left of the text in this line: up to which character, and the edge of the text there.
         var hangs: [HangingMarks.Hang] = []
+        /// So many blocks are around the text of the last of them.
+        var outer = 0
         for p in placed {
             guard let r = local(p.decoration.range) else {
                 if p.decoration.kind == .block { insets.append((look.indent, look.tail)) }
@@ -176,6 +178,7 @@ struct DecorationStyler {
                 insets.append((look.indent, look.tail))
                 if let hang = d.layout?.hang, hang > 0, d.range.location >= range.location {
                     hangs.append(.init(end: min(hang, content.length), edge: look.indent))
+                    outer = look.blocks.count
                 }
                 if d.isSeenBlock {
                     look.blocks.append(.init(x: look.indent, right: look.tail, background: d.background, bar: d.bar, radius: d.layout.map { CGFloat($0.cornerRadius) }))
@@ -187,7 +190,7 @@ struct DecorationStyler {
             default: break
             }
         }
-        let first = hangs.isEmpty ? nil : hang(hangs, placed, s, range, em, &look)
+        let first = hangs.isEmpty ? nil : hang(hangs, outer, placed, s, range, em, &look)
         let column = column()
         look.wide = column.flatMap { wide(placed, in: $0, content: content) }
         var start: CGFloat = 0
@@ -349,10 +352,8 @@ struct DecorationStyler {
     }
 
     /// Puts what `hangs` name to the left of the text. Returns where the first row starts; `look.indent` is where its text does.
-    private func hang(_ hangs: [HangingMarks.Hang], _ placed: [DecorationStore.Placed], _ s: NSMutableAttributedString, _ range: NSRange,
+    private func hang(_ hangs: [HangingMarks.Hang], _ outer: Int, _ placed: [DecorationStore.Placed], _ s: NSMutableAttributedString, _ range: NSRange,
                       _ em: CGFloat, _ look: inout ParagraphLook) -> CGFloat {
-        var hangs = hangs
-        hangs[hangs.count - 1].edge = look.indent
         let string = s.string as NSString, end = hangs.map(\.end).max() ?? 0
         for i in 0..<end where string.character(at: i) == 0x09 {
             s.replaceCharacters(in: NSRange(location: i, length: 1), with: " ")
@@ -368,8 +369,9 @@ struct DecorationStyler {
                 return .init(range: at, width: WidgetAttachment.width(d, font: font, text: d.text.map { widgetText($0, d, [.font: font]) }))
             }
         }
-        let marks = HangingMarks(s, hangs: hangs, atRest: covers(true), now: covers(false), em: em)
+        let marks = HangingMarks(s, hangs: hangs, inner: look.indent - hangs[hangs.count - 1].edge, atRest: covers(true), now: covers(false), em: em)
         look.indent = marks.edge
+        for i in look.blocks.indices.dropFirst(outer) { look.blocks[i].x += marks.shift }
         for (at, kern) in marks.kerns {
             let old = s.attribute(.kern, at: at.location, effectiveRange: nil) as? CGFloat ?? 0
             s.addAttribute(.kern, value: old + kern, range: at)

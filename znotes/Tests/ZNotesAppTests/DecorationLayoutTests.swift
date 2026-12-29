@@ -287,6 +287,28 @@ final class DecorationLayoutTests: DecorationTestCase {
         XCTAssertLessThan(point(0, dx: 0).x, left + 2 * size)
         XCTAssertEqual(point(range("b").location, dx: 0).x, left + 3 * size + 3, accuracy: 0.5)
         XCTAssertEqual(paragraph(at: range("b").location)?.look?.blocks.map(\.x), [2 * size])
+        XCTAssertLessThan(try end(ofMarkAt: range("- > ").location), left + 2 * size)
+    }
+
+    /// Where the drawn part of a one-character mark ends.
+    private func end(ofMarkAt location: Int) throws -> CGFloat {
+        let p = try XCTUnwrap(paragraph(at: location))
+        let glyph = NSMutableAttributedString(attributedString: p.text.attributedSubstring(from: NSRange(location: location - p.start, length: 1)))
+        glyph.removeAttribute(.kern, range: NSRange(location: 0, length: 1))
+        return point(location, dx: 0).x + CTLineGetTypographicBounds(CTLineCreateWithAttributedString(glyph), nil, nil, nil)
+    }
+
+    /// Marks that have no room move the block inside of the item, too.
+    func testALongMarkBeforeAQuote() throws {
+        make("100000. > b\nend")
+        let left = point(range("end").location, dx: 0).x
+        set([block(lines(0, 0)) { ($0.indent, $0.hang) = (2, 8) }, block(range("> b"), bar: quote) { $0.padX = 1 },
+             Decoration(.hide, range("> "), reveal: .onItsLines)])
+        select(tv.text.length)
+        let bar = left + (try XCTUnwrap(paragraph(at: 0)?.look?.blocks.first?.x))
+        XCTAssertGreaterThan(bar, left + 2 * size)
+        XCTAssertLessThan(try end(ofMarkAt: 6), bar)
+        XCTAssertEqual(point(range("b").location, dx: 0).x, bar + size + 3, accuracy: 0.5)
     }
 
     /// The invisibles show a tab before a mark, though the layout has a space there.

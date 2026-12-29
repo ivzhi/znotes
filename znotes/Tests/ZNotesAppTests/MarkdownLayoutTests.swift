@@ -178,6 +178,45 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
         }
     }
 
+    /// A quote, an alert or code at the start of an item: the mark is to the left of its bar or background, with the caret or
+    /// without it.
+    func testMarksBeforeBlocksInItems() throws {
+        for eol in ["\n", "\r\n"] {
+            for (mark, block) in [("- ", "> text"), ("1. ", "> text"), ("10. ", "> text"), ("- ", "> [!NOTE]\n  > text"), ("- ", "```\n  text\n  ```"),
+                                  ("- ", "    text"), ("- - ", "> text"), ("> - ", "> text"), ("[^1]: ", "> text")] {
+                let source = ("plain[^1]\n\n" + mark + block + "\n\nend").replacingOccurrences(of: "\n", with: eol), name = mark + block + eol
+                try open(source, size: NSSize(width: 700, height: 900))
+                select(tv.text.length)
+                let edge = left(of: range("end").location), at = range(mark + block.prefix(1)).location, text = range("text").location
+                let place = left(of: text)
+                for caret in [tv.text.length, at] {
+                    select(caret)
+                    let p = try XCTUnwrap(paragraph(at: at)), look = try XCTUnwrap(p.look), bar = try XCTUnwrap(look.blocks.last?.x, name)
+                    XCTAssertGreaterThan(bar, 10, name)
+                    // The last character of the mark but the space after it.
+                    let last = (mark as NSString).length - 2
+                    let end = look.hidden.contains { NSLocationInRange(last, $0) } ? point(at + last + 1, dx: 0).x : point(at + last, dx: 0).x + 3
+                    XCTAssertLessThan(end, edge + bar + 0.5, "\(name) \(caret)")
+                }
+                select(tv.text.length)
+                XCTAssertEqual(left(of: text), place, accuracy: 0.5, name)
+                XCTAssertEqual(tv.string, source)
+            }
+        }
+    }
+
+    /// A box in the line after the mark: the document keeps its look.
+    func testABoxInTheNextLine() throws {
+        for text in ["# A\n\n-\n  [ ] a\n\nend", "# A\n\n1.\n   [ ] a\n\nend", "# A\n\n> -\n>   [ ] a\n\nend"] {
+            for eol in ["\n", "\r\n"] {
+                try open(text.replacingOccurrences(of: "\n", with: eol), size: NSSize(width: 700, height: 900))
+                select(tv.text.length)
+                XCTAssertTrue(isHidden(range("# A").location), text)
+                XCTAssertEqual(paragraph(at: range("[ ] a").location)?.look?.widgets.map(\.kind), [.checkbox], text)
+            }
+        }
+    }
+
     /// `•` and the like without the caret, the source with it; a task has only its box.
     func testMarks() throws {
         try open("- a\n  * b\n    + c\n- [ ] d\n\nT\n: e\n\nend", caret: 0)
