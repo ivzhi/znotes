@@ -104,12 +104,17 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         fill(shown, with: Theme.searchMatch, inset: look?.lift ?? 0, marksBreaks: true, at: point, in: context)
     }
 
-    /// The place of `shown`, ranges relative to the fragment in the order of the text. `inset`: from the edges of a row.
     private func fill(_ shown: [NSRange], with color: NSColor, inset: CGFloat, marksBreaks: Bool, at point: CGPoint, in context: CGContext) {
-        guard !shown.isEmpty, let manager = textLayoutManager, let content = manager.textContentManager else { return }
+        guard !shown.isEmpty else { return }
         context.saveGState()
         defer { context.restoreGState() }
         context.setFillColor(color.cgColor)
+        places(of: shown, marksBreaks: marksBreaks) { rect, _ in context.fill(rect.insetBy(dx: 0, dy: inset).offsetBy(dx: point.x, dy: point.y)) }
+    }
+
+    /// The places of `shown` in the rows, ranges relative to the fragment in the order of the text.
+    private func places(of shown: [NSRange], marksBreaks: Bool, _ body: (CGRect, NSTextLineFragment) -> Void) {
+        guard !shown.isEmpty, let manager = textLayoutManager, let content = manager.textContentManager else { return }
         let edge = layoutFragmentFrame.minX
         var i = 0
         for line in textLineFragments {
@@ -134,7 +139,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 for u in f...c { (left[u], right[u]) = (left[f], right[c]) }
                 first = nil
             }
-            let box = line.typographicBounds.insetBy(dx: 0, dy: inset)
+            let box = line.typographicBounds
             if marksBreaks { markBreaks(of: line, left: &left, right: &right) }
             var k = i
             while k < shown.count, shown[k].location < NSMaxRange(r) {
@@ -146,11 +151,11 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                     let part = CGRect(x: min(left[c], right[c]), y: box.minY, width: abs(right[c] - left[c]), height: box.height)
                     if rect.isNull || rect.contains(part) || abs(part.minX - rect.maxX) < 0.5 || abs(part.maxX - rect.minX) < 0.5 { rect = rect.union(part) }
                     else {
-                        context.fill(rect.offsetBy(dx: point.x, dy: point.y))
+                        body(rect, line)
                         rect = part
                     }
                 }
-                if !rect.isNull { context.fill(rect.offsetBy(dx: point.x, dy: point.y)) }
+                if !rect.isNull { body(rect, line) }
             }
         }
     }
@@ -182,6 +187,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// What decorations of plugins add to the paragraph.
     private var look: ParagraphLook? { (textElement as? ColoredParagraph)?.look }
 
+    /// It draws colors that depend on the background of the editor.
+    var hasBackgrounds: Bool { look?.backgrounds.isEmpty == false }
+
     override var topMargin: CGFloat { look?.above ?? super.topMargin }
     override var bottomMargin: CGFloat { look?.margin ?? super.bottomMargin }
 
@@ -191,7 +199,18 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
         drawings += 1
         let look = look, lift = look?.lift ?? 0
         for background in look?.backgrounds ?? [] {
-            if let color = Theme.color(token: background.color) {
+            if let code = background.code {
+                var parts: [(left: CGFloat, right: CGFloat, baseline: CGFloat)] = []
+                // The left edge is that of the hidden mark: the place between it and the first letter is the middle of the padding.
+                let mark = code.padsStart ? 1 : 0
+                places(of: [NSRange(location: background.range.location - mark, length: background.range.length + mark)], marksBreaks: false) { rect, line in
+                    parts.append((point.x + rect.minX, point.x + rect.maxX, point.y + line.typographicBounds.minY + line.glyphOrigin.y - lift))
+                }
+                // The code begins in the next row, and the mark was left alone.
+                if mark > 0, parts.count > 1, parts[0].right - parts[0].left <= code.padding.width { parts.removeFirst() }
+                if code.padsEnd, !parts.isEmpty { parts[parts.count - 1].right += code.padding.width }
+                code.fill(parts, in: context)
+            } else if let color = Theme.color(token: background.color) {
                 fill([background.range], with: color, inset: lift, marksBreaks: false, at: point, in: context)
             }
         }
@@ -289,8 +308,13 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
 
     // Symbols and matched line breaks may stick out of a line ending; allow drawing a little beyond the text.
     override var renderingSurfaceBounds: CGRect {
-        guard let flag else { return super.renderingSurfaceBounds }
-        return super.renderingSurfaceBounds.insetBy(dx: -(flag.on ? max(flag.labelWidth, 2 * flag.spaceWidth) : 2 * flag.spaceWidth), dy: 0)
+        var bounds = super.renderingSurfaceBounds
+        if let code = look?.backgrounds.compactMap(\.code).max(by: { $0.font.pointSize < $1.font.pointSize }) {
+            // In a heading it is higher than the row.
+            bounds = bounds.insetBy(dx: -code.padding.width, dy: -(code.padding.height + (look?.lift ?? 0) + 2).rounded(.up))
+        }
+        guard let flag else { return bounds }
+        return bounds.insetBy(dx: -(flag.on ? max(flag.labelWidth, 2 * flag.spaceWidth) : 2 * flag.spaceWidth), dy: 0)
     }
 }
 

@@ -611,7 +611,7 @@ fn style(s: Style, scripts: bool, layouts: bool) -> DecorationKind {
         Style::Superscript | Style::Subscript if !scripts => (0, SCRIPT, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Superscript => (ZN_STYLE_SUPERSCRIPT, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Subscript => (ZN_STYLE_SUBSCRIPT, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
-        Style::Code => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_CODE_BG),
+        Style::Code => (ZN_STYLE_MONO, if layouts { look::CODE } else { 0.0 }, ZN_COLOR_NONE, ZN_COLOR_CODE_BG),
         Style::Mono => (ZN_STYLE_MONO, if layouts { look::CODE } else { 0.0 }, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Link => (0, 0.0, ZN_COLOR_LINK, ZN_COLOR_NONE),
         Style::AlertTitle(a) => (alert_title(layouts), 0.0, a.color(), ZN_COLOR_NONE),
@@ -1180,6 +1180,20 @@ mod tests {
         for (i, a) in Alert::ALL.into_iter().enumerate() {
             assert_eq!(a as usize, i, "the labels are taken by it");
         }
+    }
+
+    /// Code in a line is as small as in a block; an older znotes gets it in the size of the text.
+    #[test]
+    fn code_in_a_line() {
+        let scale = |l: Look| {
+            let of = |d: Decoration| match d.kind {
+                DecorationKind::Style { font_scale, bg: ZN_COLOR_CODE_BG, .. } => Some(font_scale),
+                _ => None,
+            };
+            l.layer().into_iter().find_map(of)
+        };
+        assert_eq!(scale(look("a `b`")), Some(0.0));
+        assert_eq!(scale(look("a `b`").with_layouts(true)), Some(look::CODE));
     }
 
     /// FR-W4: headings of six levels differ, and every construction has its look.

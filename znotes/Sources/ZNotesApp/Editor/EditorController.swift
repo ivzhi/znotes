@@ -229,6 +229,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         // The text has its color in the storage; the backgrounds and the terminal do not touch it.
         let recolored = ColorTheme.allCases.contains { old.colors[$0].editorText != s.colors[$0].editorText }
         if old.colors != s.colors { applyColors(ofText: recolored) }
+        // Each editor looks at its own old settings: the colors of the theme are changed by the first one.
+        if !initial, ColorTheme.allCases.contains(where: { old.colors[$0].editorBackground != s.colors[$0].editorBackground }) { redrawBackgrounds() }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
             || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.showsMonospaced
         let limit = columnLimit(s), hadColumn = textView.columnLimit != nil, columnFlips = hadColumn != (limit != nil)
@@ -324,6 +326,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// The text itself is recolored by `applyTypography`.
     private func applyColors(ofText: Bool = true) {
         let background = Theme.editorBackground(settings.colors)
+        Theme.setBackgrounds(settings.colors)
         if ofText {
             textColor = Theme.editorText(settings.colors)
             textView.textColor = textColor // sets it in the whole storage
@@ -873,6 +876,19 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         redraw(outdated)
     }
 
+    /// Code, highlights and blocks have other colors on another background.
+    private func redrawBackgrounds() {
+        // Only paragraphs in the viewport have views with a drawing.
+        guard let tlm = textView.textLayoutManager, let shown = tlm.textViewportLayoutController.viewportRange else { return }
+        var outdated: [InvisiblesLayoutFragment] = []
+        tlm.enumerateTextLayoutFragments(from: shown.location, options: []) { fragment in
+            guard fragment.rangeInElement.location.compare(shown.endLocation) == .orderedAscending else { return false }
+            if let f = fragment as? InvisiblesLayoutFragment, f.hasBackgrounds { outdated.append(f) }
+            return true
+        }
+        redraw(outdated)
+    }
+
     private func redraw(_ outdated: [InvisiblesLayoutFragment]) {
         guard !outdated.isEmpty, let tlm = textView.textLayoutManager else { return }
         // Every fragment is drawn into a view of its own, and nothing in TextKit asks for drawing without a new layout.
@@ -1049,7 +1065,7 @@ enum Theme {
         NSColor(srgbRed: CGFloat(c.red) / 255, green: CGFloat(c.green) / 255, blue: CGFloat(c.blue) / 255, alpha: 1)
     }
 
-    private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+    static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
 
