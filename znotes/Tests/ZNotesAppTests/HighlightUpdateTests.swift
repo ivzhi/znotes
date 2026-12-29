@@ -379,13 +379,28 @@ final class HighlightUpdateTests: XCTestCase {
         checkDrawnAgain("no pair", lines: [0, 3]) { tv.setSelectedRange(NSRange(location: tv.text.length, length: 0)) }
     }
 
+    /// Draws frames until `done`: the run loop of a loaded machine draws one much later than `settle` returns.
+    private func draw(until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        func frame() {
+            settle()
+            CATransaction.flush()
+        }
+        repeat { frame() } while !done() && Date() < deadline
+        frame() // and what the last one asked for
+    }
+
     /// Only the lines whose colors change are drawn again.
     func testNothingElseIsDrawnAgain() {
         make("f(a,\nb,\nc,\nd);\ne;\n")
-        let before = paragraphsOnScreen().map { ($0, $0.drawings) }
+        let paragraphs = paragraphsOnScreen()
+        draw { paragraphs.allSatisfy { $0.drawings > 0 } }
+        let before = paragraphs.map(\.drawings)
+        XCTAssertFalse(before.contains(0), "every line is drawn after the opening: \(before)")
         tv.setSelectedRange(NSRange(location: 2, length: 0))
-        settle()
-        XCTAssertEqual(before.filter { [1, 2].contains(editor.lineIndex.line(at: $0.0.characterRange!.location)) }.map { $0.0.drawings - $0.1 }, [0, 0])
+        // The lines of the bracket pair: without them there would be nothing to tell the other ones from.
+        draw { paragraphs[0].drawings > before[0] && paragraphs[3].drawings > before[3] }
+        XCTAssertEqual(zip(paragraphs, before).map { $0.drawings - $1 }, [1, 0, 0, 1, 0])
     }
 
     // MARK: Brackets and matches
