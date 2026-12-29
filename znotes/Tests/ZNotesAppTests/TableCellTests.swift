@@ -265,6 +265,43 @@ final class TableCellTests: TableTestCase {
         }
     }
 
+    /// A highlight in a cell is as high as its letters and has the color for the background of now; the cells are not made anew.
+    func testHighlightInACell() throws {
+        defer { Theme.setBackgrounds(AppSettings().colors) }
+        try open("| a | b |\n|---|---|\n| ==mark== | ==m `c` k== |\n\nend", caret: 50)
+        let grid = try XCTUnwrap(grid), font = try XCTUnwrap(tv.font), made = grid.cellsMade
+        /// Beside the left edge of the first letter, from the upper line of the cell to the lower one.
+        func colors() -> [NSColor] {
+            let r = tv.convert(grid.rect(of: 2), from: grid), x = tv.convert(grid.textRect(of: 2), from: grid).minX, picture = Picture(tv)
+            return stride(from: r.minY + 0.5, to: r.maxY - 0.5, by: 0.5).map { picture.color(x + 0.25, $0) }
+        }
+        var seen: [NSColor] = []
+        for rgb: UInt32 in [0xFFFFFF, 0x102030, 0xFDF6E3] {
+            var s = AppSettings()
+            s.colors.light.editorBackground = HexColor(rgb: rgb)
+            editor.apply(settings: s)
+            settle()
+            let drawn = colors(), marked = drawn.indices.filter { drawn[$0] != drawn[0] }
+            let first = try XCTUnwrap(marked.first), last = try XCTUnwrap(marked.last)
+            XCTAssertEqual(CGFloat(last - first + 1) / 2, font.ascender - font.descender, accuracy: 1.5)
+            XCTAssertEqual(grid.cellsMade, made + 4 * seen.count)
+            // The same as in cells made now.
+            decorations.stylesChanged()
+            settle()
+            XCTAssertEqual(colors(), drawn, String(rgb, radix: 16))
+            seen.append(drawn[first + 1])
+        }
+        XCTAssertEqual(Set(seen).count, 3)
+        // It goes on under the paddings of code.
+        let around = grid.attributedText(of: 3)
+        XCTAssertEqual(around.string, "m `c` k")
+        var all = NSRange()
+        XCTAssertNotNil(around.attribute(.backgroundInCell, at: 0, longestEffectiveRange: &all, in: NSRange(location: 0, length: around.length)))
+        XCTAssertEqual(all.length, around.length)
+        enter(after: "==mark")
+        XCTAssertNotNil(cellEditor?.textStorage?.attribute(.backgroundInCell, at: 3, effectiveRange: nil))
+    }
+
     // 56, FR-W23: one number, of the first line, at the top edge; the next line has the right one.
     func testLineNumbers() throws {
         try open(Self.text)

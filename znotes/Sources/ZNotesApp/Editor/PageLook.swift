@@ -82,6 +82,8 @@ enum PageLook {
 extension NSAttributedString.Key {
     /// Code in the text of a cell: `CodeInCell`.
     static let codeInCell = NSAttributedString.Key("znotes.code")
+    /// Another background in a cell: its token. The color is taken when it is drawn, as it depends on the background of the editor.
+    static let backgroundInCell = NSAttributedString.Key("znotes.background")
     /// A mark that is only there to hold the room for the padding of code: nobody reads it.
     static let codeEdge = NSAttributedString.Key("znotes.codeEdge")
 }
@@ -150,21 +152,36 @@ final class CellLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     override func drawBackground(forGlyphRange glyphs: NSRange, at origin: NSPoint) {
         super.drawBackground(forGlyphRange: glyphs, at: origin)
         guard let storage = textStorage, let context = NSGraphicsContext.current?.cgContext else { return }
-        // From its first letter: a part of the text may be drawn alone.
-        storage.enumerateAttribute(.codeInCell, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            guard let mark = value as? CodeInCell, NSIntersectionRange(range, characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)).length > 0 else { return }
-            let own = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            var parts: [(left: CGFloat, right: CGFloat, baseline: CGFloat)] = []
-            enumerateLineFragments(forGlyphRange: own) { row, _, container, line, _ in
-                let part = NSIntersectionRange(line, own)
-                guard part.length > 0 else { return }
-                let place = self.boundingRect(forGlyphRange: part, in: container)
-                parts.append((origin.x + place.minX, origin.x + place.maxX, origin.y + row.minY + self.location(forGlyphAt: part.location).y))
+        let whole = NSRange(location: 0, length: storage.length), drawn = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        // As high as the letters, not as the row.
+        storage.enumerateAttribute(.backgroundInCell, in: whole) { value, range, _ in
+            guard let token = value as? UInt32, NSIntersectionRange(range, drawn).length > 0, let color = Theme.color(token: token) else { return }
+            context.setFillColor(color.cgColor)
+            for part in parts(of: range, at: origin) {
+                context.fill(CGRect(x: part.left, y: part.baseline - font.ascender, width: part.right - part.left, height: font.ascender - font.descender))
             }
+        }
+        // From its first letter: a part of the text may be drawn alone.
+        storage.enumerateAttribute(.codeInCell, in: whole) { value, range, _ in
+            guard let mark = value as? CodeInCell, NSIntersectionRange(range, drawn).length > 0 else { return }
+            var parts = parts(of: range, at: origin)
             guard !parts.isEmpty else { return }
             if mark.code.padsStart { parts[0].left -= mark.code.padding.width }
             if mark.code.padsEnd { parts[parts.count - 1].right += mark.code.padding.width }
             mark.code.fill(parts, in: context)
         }
+    }
+
+    /// The places of these characters in the rows, and the baselines.
+    private func parts(of range: NSRange, at origin: NSPoint) -> [(left: CGFloat, right: CGFloat, baseline: CGFloat)] {
+        let own = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        var parts: [(left: CGFloat, right: CGFloat, baseline: CGFloat)] = []
+        enumerateLineFragments(forGlyphRange: own) { row, _, container, line, _ in
+            let part = NSIntersectionRange(line, own)
+            guard part.length > 0 else { return }
+            let place = self.boundingRect(forGlyphRange: part, in: container)
+            parts.append((origin.x + place.minX, origin.x + place.maxX, origin.y + row.minY + self.location(forGlyphAt: part.location).y))
+        }
+        return parts
     }
 }

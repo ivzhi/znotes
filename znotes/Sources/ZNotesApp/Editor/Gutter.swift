@@ -187,6 +187,9 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// What decorations of plugins add to the paragraph.
     private var look: ParagraphLook? { (textElement as? ColoredParagraph)?.look }
 
+    /// It draws colors that depend on the background of the editor.
+    var hasBackgrounds: Bool { look?.backgrounds.isEmpty == false }
+
     override var topMargin: CGFloat { look?.above ?? super.topMargin }
     override var bottomMargin: CGFloat { look?.margin ?? super.bottomMargin }
 

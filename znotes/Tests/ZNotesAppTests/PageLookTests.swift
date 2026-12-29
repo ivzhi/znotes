@@ -54,12 +54,22 @@ final class PageLookTests: DecorationTestCase {
     /// `color` over the background, in channels from 0 to 255.
     private func over(_ background: HexColor, _ color: NSColor) throws -> [Double] {
         let c = try XCTUnwrap(color.usingColorSpace(.sRGB))
-        return zip([c.redComponent, c.greenComponent, c.blueComponent], [background.red, background.green, background.blue]).map {
-            Double($0 * c.alphaComponent) * 255 + Double($1) * (1 - Double(c.alphaComponent))
+        let opacity = Double(c.alphaComponent)
+        // Step by step: in one expression it takes the compiler too long.
+        func channel(_ top: CGFloat, _ bottom: Double) -> Double {
+            let own: Double = Double(top) * 255 * opacity
+            let under: Double = bottom * (1 - opacity)
+            return own + under
         }
+        let under: [Double] = hexChannels(background)
+        return [channel(c.redComponent, under[0]), channel(c.greenComponent, under[1]), channel(c.blueComponent, under[2])]
     }
 
-    private func hex(_ c: [Double]) -> HexColor { HexColor(rgb: c.reduce(0) { $0 << 8 | UInt32($1.rounded()) }) }
+    private func hex(_ c: [Double]) -> HexColor {
+        var rgb: UInt32 = 0
+        for channel in c { rgb = rgb << 8 | UInt32(channel.rounded()) }
+        return HexColor(rgb: rgb)
+    }
 
     func testOnWhiteTheColorsAreThoseOfThePage() throws {
         for (name, key) in keys {
@@ -100,6 +110,31 @@ final class PageLookTests: DecorationTestCase {
         editor.apply(settings: s)
         XCTAssertNotEqual(try shown(.aqua), PageLook.light.soft)
         XCTAssertEqual(try shown(.darkAqua), dark)
+    }
+
+    /// Not only what is drawn later follows the background. Pictures would not show it: they draw everything. A paragraph without colors is not drawn again.
+    func testParagraphsAreDrawnAgainOnAnotherBackground() throws {
+        defer { Theme.setBackgrounds(AppSettings().colors) }
+        var s = AppSettings()
+        s.highlightCurrentLine = false
+        make("`nn` a\nmark\nplain\nx", settings: s)
+        select(tv.text.length)
+        var mark = Decoration(.style, range("mark"))
+        mark.background = Decoration.Color.highlight.rawValue
+        set(code() + [mark])
+        func fragment(_ part: String) throws -> InvisiblesLayoutFragment {
+            let tlm = try XCTUnwrap(tv.textLayoutManager), at = try XCTUnwrap(tlm.location(tlm.documentRange.location, offsetBy: range(part).location))
+            return try XCTUnwrap(tlm.textLayoutFragment(for: at) as? InvisiblesLayoutFragment)
+        }
+        let all = try ["nn", "mark", "plain"].map(fragment), before = all.map(\.drawings), layouts = InvisiblesLayoutFragment.layouts
+        for background in [0x102030, 0xFDF6E3, 0xFFFFFF].map({ HexColor(rgb: $0) }) {
+            s.colors.light.editorBackground = background
+            editor.apply(settings: s)
+            settle()
+        }
+        for (f, n) in zip(all.prefix(2), before) { XCTAssertEqual(f.drawings, n + 3) }
+        XCTAssertEqual(all[2].drawings, before[2])
+        XCTAssertEqual(InvisiblesLayoutFragment.layouts, layouts)
     }
 
     // MARK: Code in a line

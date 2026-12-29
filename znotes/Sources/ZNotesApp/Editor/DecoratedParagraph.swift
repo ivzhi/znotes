@@ -401,14 +401,16 @@ struct DecorationStyler {
         let hidden = showsSource ? [] : gone.map(\.range)
         for b in look.backgrounds {
             guard b.color == Decoration.Color.codeBackground.rawValue else {
-                if let color = Theme.color(token: b.color) { s.addAttribute(.backgroundColor, value: color, range: b.range) }
+                s.addAttribute(.backgroundInCell, value: b.color, range: b.range)
                 continue
             }
             let (code, inner) = Self.code(b.range, starts: true, ends: true, hidden: hidden, in: s, mono)
             s.addAttribute(.codeInCell, value: CodeInCell(code, at: b.range.location), range: inner)
             // Not all of the marks goes: a letter without a width of its own holds the room of a padding.
             let paragraph = s.attribute(.paragraphStyle, at: b.range.location, effectiveRange: nil) ?? NSParagraphStyle.default
-            let edge = NSAttributedString(string: "`", attributes: [.font: Self.hiddenFont, .foregroundColor: NSColor.clear, .kern: code.padding.width, .codeEdge: true, .paragraphStyle: paragraph])
+            let edge = NSMutableAttributedString(string: "`", attributes: [.font: Self.hiddenFont, .foregroundColor: NSColor.clear, .kern: code.padding.width, .codeEdge: true, .paragraphStyle: paragraph])
+            // Code in a highlight: the highlight goes on under the padding.
+            if let around = s.attribute(.backgroundInCell, at: b.range.location, effectiveRange: nil) { edge.addAttribute(.backgroundInCell, value: around, range: NSRange(location: 0, length: 1)) }
             for i in gone.indices where code.padsStart && gone[i].range.location == b.range.location || code.padsEnd && NSMaxRange(gone[i].range) == NSMaxRange(b.range) { gone[i].new = edge }
         }
         guard !showsSource else { return }

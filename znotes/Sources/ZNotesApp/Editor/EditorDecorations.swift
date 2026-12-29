@@ -663,10 +663,11 @@ final class EditorDecorations {
         flush()
     }
 
-    /// Only the background of the editor is another: the tables draw it, their cells stay as they are.
+    /// Only the background of the editor is another: the tables draw it and the colors that depend on it, their cells stay as they are.
     func backgroundChanged() {
         style = nil
         for grid in grids.values { grid.needsDisplay = true }
+        cellEditor?.needsDisplay = true
     }
 
     private var style: TableGridView.Style?

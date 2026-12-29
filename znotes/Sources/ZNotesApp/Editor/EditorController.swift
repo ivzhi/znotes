@@ -229,6 +229,8 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         // The text has its color in the storage; the backgrounds and the terminal do not touch it.
         let recolored = ColorTheme.allCases.contains { old.colors[$0].editorText != s.colors[$0].editorText }
         if old.colors != s.colors { applyColors(ofText: recolored) }
+        // Each editor looks at its own old settings: the colors of the theme are changed by the first one.
+        if !initial, ColorTheme.allCases.contains(where: { old.colors[$0].editorBackground != s.colors[$0].editorBackground }) { redrawBackgrounds() }
         let rowsMove = old.showInvisibles != s.showInvisibles || old.fontName != s.fontName || old.textFontName != s.textFontName
             || old.fontSize != s.fontSize || old.tabWidth != s.tabWidth || typographyMonospaced != document.showsMonospaced
         let limit = columnLimit(s), hadColumn = textView.columnLimit != nil, columnFlips = hadColumn != (limit != nil)
@@ -869,6 +871,19 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
             guard let f = fragment as? InvisiblesLayoutFragment, let range = f.characterRange, range.location < to else { return false }
             while i < changed.count, NSMaxRange(changed[i]) <= range.location { i += 1 }
             if i < changed.count, changed[i].location < NSMaxRange(range), f.shownMatches != nil { outdated.append(f) }
+            return true
+        }
+        redraw(outdated)
+    }
+
+    /// Code, highlights and blocks have other colors on another background.
+    private func redrawBackgrounds() {
+        // Only paragraphs in the viewport have views with a drawing.
+        guard let tlm = textView.textLayoutManager, let shown = tlm.textViewportLayoutController.viewportRange else { return }
+        var outdated: [InvisiblesLayoutFragment] = []
+        tlm.enumerateTextLayoutFragments(from: shown.location, options: []) { fragment in
+            guard fragment.rangeInElement.location.compare(shown.endLocation) == .orderedAscending else { return false }
+            if let f = fragment as? InvisiblesLayoutFragment, f.hasBackgrounds { outdated.append(f) }
             return true
         }
         redraw(outdated)
