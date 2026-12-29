@@ -7,6 +7,7 @@ use std::io::{Error, ErrorKind};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const F_GETFL: c_int = 3;
 const F_SETFL: c_int = 4;
@@ -74,6 +75,27 @@ impl Child {
             }
         }
         Some(self.reaped)
+    }
+
+    /// Whether a signal has ended it, as a crash does, and not the program itself. Its pipes are closed a moment before
+    /// that is known: `patience` is how long to wait.
+    #[allow(dead_code)] // of the program that draws
+    pub fn crashed(&mut self, patience: Duration) -> bool {
+        let start = Instant::now();
+        while !self.reaped {
+            let mut status = 0;
+            // SAFETY: a child of this process and a place for how it ended.
+            match unsafe { waitpid(self.pid, &raw mut status, WNOHANG) } {
+                0 if start.elapsed() < patience => std::thread::sleep(Duration::from_millis(1)),
+                pid if pid == self.pid => {
+                    self.reaped = true;
+                    // `WTERMSIG`: zero is an end by `exit`.
+                    return status & 0x7f != 0;
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Its memory in bytes, as Activity Monitor counts it. Zero: it is not known.

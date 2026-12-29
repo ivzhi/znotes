@@ -1012,6 +1012,25 @@ fn a_program_that_ends() {
     );
 }
 
+/// JavaScriptCore of macOS crashes once in a long while, whatever the text is: https://bugs.webkit.org/show_bug.cgi?id=311776
+#[test]
+fn a_program_that_crashes() {
+    let crash = "head -c 1 >/dev/null; kill -TRAP $$";
+    let fake = Fake::new("crashes-once", &format!("if [ $(wc -l <pids) = 1 ]; then {crash}; fi; cat answer; cat"));
+    std::fs::write(fake.folder.join("answer"), good().bytes()).unwrap();
+    let (d, rx) = drawer(&fake.path);
+    d.draw(1, source("x"));
+    let (job, drawn) = rx.recv_timeout(LONG).unwrap();
+    assert!(job == 1 && drawn.is_ok(), "{drawn:?}");
+    assert_eq!(fake.started(), 2);
+    // The text may be the reason after all.
+    let fake = Fake::new("crashes-always", crash);
+    let (d, rx) = drawer(&fake.path);
+    d.draw(1, source("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap(), (1, Err(Trouble::NoAnswer)));
+    assert_eq!(fake.started(), 2);
+}
+
 /// The real program ends without work, and is started again.
 #[test]
 fn an_idle_program_ends() {
