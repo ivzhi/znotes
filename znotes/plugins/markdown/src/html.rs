@@ -279,6 +279,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
                 }
                 NodeValue::Text(t) if enter => escape(t, out),
                 NodeValue::Code(c) if enter => escape(&c.literal, out),
+                NodeValue::ShortCode(s) if enter => out.push_str(&s.emoji),
                 NodeValue::SoftBreak | NodeValue::LineBreak if enter => out.push(' '),
                 _ => {}
             }
@@ -430,6 +431,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
                 column += !enter as usize;
             }
             NodeValue::Text(t) if enter => escape(t, out),
+            NodeValue::ShortCode(s) if enter => out.push_str(&s.emoji),
             NodeValue::Code(c) if enter => {
                 out.push_str("<code>");
                 escape(&c.literal, out);

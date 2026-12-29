@@ -337,6 +337,8 @@ enum SpanKind {
     Script(&'static str),
     /// `[^name]`.
     Note,
+    /// `:name:`, one sign for the reader.
+    Emoji,
     Html,
 }
 
@@ -819,6 +821,10 @@ impl<'a> Page<'a> {
             NodeValue::Image(l) => (SpanKind::Image(l.url.clone(), l.title.clone()), bracketed("![")?),
             NodeValue::FootnoteReference(_) if is_note(source) => (SpanKind::Note, whole),
             NodeValue::HtmlInline(_) => (SpanKind::Html, whole),
+            // All of it is its text: it has no marks.
+            NodeValue::ShortCode(s) if source.strip_prefix(':').and_then(|t| t.strip_suffix(':')) == Some(&s.code) => {
+                (SpanKind::Emoji, outer.clone())
+            }
             _ => return None,
         };
         Some(Span { kind, outer, inner, parent: None })
@@ -1393,6 +1399,10 @@ impl<'a> Page<'a> {
             if !word.is_empty() {
                 return word;
             }
+            // An emoji is a word of one sign.
+            if let Some(s) = spans.iter().find(|s| s.kind == SpanKind::Emoji && edge(s).0 == near) {
+                return s.outer.clone();
+            }
         }
         at..at
     }
@@ -1529,28 +1539,31 @@ impl<'a> Page<'a> {
 
     /// `==` is also a comparison: around `x==1` the parser would highlight only `x`, and the next press would take `==` out
     /// of the text. Nothing is changed when the marks of highlights would be others than the old ones that stay and the
-    /// new ones. Nor when an index would be lost: `~~` next to `~` is not read. Code shows everything inside as it is.
+    /// new ones. Nor when an index or an emoji would be lost: `~~` next to `~` is not read, and `*a*:cat:` without its
+    /// `*` is the text `a:cat:`. Code shows everything inside as it is.
     fn finish_style(&self, style: Style, mut ops: Ops, selection: &[Bytes]) -> Result<Option<Change>, TooHard> {
         let want = (style == Style::Highlight).then(|| ops.highlights(self.highlights()));
         // An empty pair changes no index, but at the start of a line `~~~~` is a fence until something is typed inside.
         let has_pair = ops.inserted.iter().any(|i| matches!(i.1, Side::Pair(_)));
-        let scripts = if style == Style::Code || has_pair { 0 } else { self.scripts() };
+        let kept = if style == Style::Code || has_pair { 0 } else { self.kept() };
         let Some(change) = ops.finish(self, selection) else {
             // Nothing but `=` and marks is selected.
             return if style == Style::Highlight { Err(TooHard) } else { Ok(None) };
         };
-        if want.is_some() || scripts > 0 {
+        if want.is_some() || kept > 0 {
             let text = self.applied(&change);
             let new = Page::with_steps(&text, &[], self.left.clone());
-            if want.is_some_and(|w| w != new.highlights()) || scripts > new.scripts() {
+            if want.is_some_and(|w| w != new.highlights()) || kept > new.kept() {
                 return Err(TooHard);
             }
         }
         Ok(Some(change))
     }
 
-    fn scripts(&self) -> usize {
-        self.blocks.iter().flat_map(|b| &b.spans).filter(|s| matches!(s.kind, SpanKind::Script(_))).count()
+    /// Indexes and emoji: no button may break them.
+    fn kept(&self) -> usize {
+        let spans = self.blocks.iter().flat_map(|b| &b.spans);
+        spans.filter(|s| matches!(s.kind, SpanKind::Script(_) | SpanKind::Emoji)).count()
     }
 
     /// Where the marks of highlights start.
@@ -2766,7 +2779,7 @@ mod tests {
                     let after = Page::new(&new, &change.selection);
                     let shown = write(&new, &change.selection);
                     assert_ne!(after.pressed(button), page.pressed(button), "{button:?} {marked} {shown}");
-                    assert_eq!(after.scripts(), page.scripts(), "{button:?} {marked} {shown}");
+                    assert_eq!(after.kept(), page.kept(), "{button:?} {marked} {shown}");
                 }
             }
         }
@@ -2850,6 +2863,22 @@ mod tests {
         press(BOLD, "==‹а›==", "==**‹а›**==");
         // Comparisons are not touched.
         press(HIGHLIGHTER, "a==b and c==d ‹е›", "a==b and c==d ==‹е›==");
+    }
+
+    /// An emoji is one sign: a style takes all of it.
+    #[test]
+    fn styles_and_emoji() {
+        press(BOLD, ":te¦nt:", "**:te¦nt:**");
+        press(BOLD, "а :cat:¦", "а **:cat:¦**");
+        press(ITALIC, "¦**:cat:** б", "¦***:cat:*** б");
+        press(BOLD, ":te‹nt›: б", "**:te‹nt›:** б");
+        press(BOLD, "‹а :c›at:", "**‹а :c›at:**");
+        press(BOLD, "**‹:cat:›**", "‹:cat:›");
+        press(BOLD, "**:ca¦t:**", ":ca¦t:");
+        press(HIGHLIGHTER, "‹:cat:›", "==‹:cat:›==");
+        // Without its marks it would be the text `a:cat:`.
+        let selection = [Range16::new(1, 1)];
+        assert!(Page::new("*a*:cat:", &selection).press(ITALIC).is_err());
     }
 
     // ---- Definition lists --------------------------------------------------------------------------------------
@@ -3908,7 +3937,9 @@ mod tests {
     /// Any text and any selection, mostly broken Markdown: all the letters stay, and so do the selected ones.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 55] = [
+        const PIECES: [&str; 57] = [
+            ":cat:",
+            ":",
             "> [!NOTE]\n",
             "> [!tip] ",
             "а",
@@ -3978,7 +4009,7 @@ mod tests {
                     None => page.press(button),
                 };
                 // Around some of `==` there would be another highlight, and in broken Markdown none.
-                if (button == HIGHLIGHTER || page.scripts() > 0) && change.is_err() {
+                if (button == HIGHLIGHTER || page.kept() > 0) && change.is_err() {
                     continue;
                 }
                 let change = change.unwrap();
@@ -3999,7 +4030,9 @@ mod tests {
     /// Correct Markdown: a press turns a style on or off for the parser too, and the other styles stay as they were.
     #[test]
     fn random_styles() {
-        const PIECES: [&str; 29] = [
+        const PIECES: [&str; 31] = [
+            ":cat:",
+            "**:cat:** :+1:!",
             "a==b",
             "x==1",
             "f(x)==1",

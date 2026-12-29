@@ -24,7 +24,7 @@ path = "src/bin/znotes-diagram/main.rs"
 
 [dependencies]
 znotes-plugin = { path = "../../sdk/rust/znotes-plugin", features = ["appkit"] }
-comrak = { version = "1.4", default-features = false }
+comrak = { version = "1.4", default-features = false, features = ["shortcodes"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = "0.3"

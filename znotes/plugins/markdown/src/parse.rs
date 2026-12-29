@@ -59,8 +59,13 @@ const FOR_SUPERSCRIPT_AT_LAST: core::ops::RangeInclusive<char> = '\u{e}'..='\u{1
 /// in their order. The name `{#name}` of a heading is not in its text, see `heading_name`.
 ///
 /// `::: mermaid` is a fence of code (directives.rs).
+///
+/// `:name:` of an emoji is a `ShortCode` only where nothing is glued to it, see `refuse_emoji`.
 pub fn parse<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
     let root = directives::parse(text, |text| parse_marks(arena, text));
+    if has_emoji(text) {
+        refuse_emoji(root, text);
+    }
     if text.contains(NAME_START) {
         take_names(root, text);
     }
@@ -77,6 +82,7 @@ fn parse_marks<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
     o.extension.description_lists = has_definition(text);
     o.extension.footnotes = has_note(text);
     o.extension.alerts = text.contains("[!");
+    o.extension.shortcodes = has_emoji(text);
     o.parse.leave_footnote_definitions = true;
     let root = parse_document(arena, text, &o);
     let e = &o.extension;
@@ -178,6 +184,60 @@ fn has_definition(text: &str) -> bool {
                 .rfind(|b| !matches!(b, b' ' | b'\t'))
                 .is_none_or(|b| matches!(b, b'\r' | b'\n' | b'>' | b'-' | b'+' | b'*' | b'.' | b')' | b':'))
     })
+}
+
+/// There may be `:name:` of an emoji.
+fn has_emoji(text: &str) -> bool {
+    let name =
+        |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'_'));
+    let mut parts = text.split(':').skip(1).peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_some() && name(part) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `:name:` with a letter or a digit right next to it is a text: `a:b:c`, `10:30:45`. So is one after a `:` that does not
+/// close another emoji: `std::b::c`.
+fn refuse_emoji(root: Node, text: &str) {
+    let lines = line_starts(text);
+    // Where the last emoji ends.
+    let mut last = 0;
+    for n in root.descendants() {
+        let mut data = n.data.borrow_mut();
+        let NodeValue::ShortCode(s) = &data.value else { continue };
+        let r = bytes_at(&lines, data.sourcepos);
+        let source = format!(":{}:", s.code);
+        let refused = text.get(r.clone()) == Some(&source) && {
+            let before = text[..r.start].chars().next_back();
+            let after = text[r.end..].chars().next();
+            before.is_some_and(is_word) || after.is_some_and(is_word) || before == Some(':') && r.start != last
+        };
+        if refused {
+            data.value = NodeValue::Text(source.into());
+        } else {
+            last = r.end;
+        }
+    }
+}
+
+/// The text of a node and of all inside it, as `collect_text` of the parser gives it, but with emoji: themselves, or
+/// their `:name:` as in the source.
+pub fn plain_text(node: Node, names: bool) -> String {
+    let mut out = String::new();
+    for n in node.descendants() {
+        match &n.data.borrow().value {
+            NodeValue::Text(t) => out.push_str(t),
+            NodeValue::Code(c) => out.push_str(&c.literal),
+            NodeValue::SoftBreak | NodeValue::LineBreak => out.push(' '),
+            NodeValue::ShortCode(s) if names => out.extend([":", &s.code, ":"]),
+            NodeValue::ShortCode(s) => out.push_str(&s.emoji),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// There may be a definition of a footnote: `[^name]:`. Without one, `[^name]` is a text.
@@ -600,7 +660,8 @@ pub fn heading(text: &str, name: &str) -> Option<u32> {
         if own == Some(name) {
             return Some(map.range(at).start);
         }
-        let id = names.anchorize(&n.collect_text());
+        // Names of emoji stay in the name of a heading, as on GitHub.
+        let id = names.anchorize(&plain_text(n, true));
         if found.is_none() && id == name {
             found = Some(at);
         }
@@ -808,6 +869,44 @@ mod tests {
             let arena = Arena::new();
             each_string(parse(&arena, text), |s| assert!(!s.contains(char::is_control), "{text:?} {s:?}"));
         }
+    }
+
+    fn emoji(text: &str) -> Vec<String> {
+        sources(text, |v| matches!(v, NodeValue::ShortCode(_)))
+    }
+
+    /// `:name:` is an emoji with nothing glued to it.
+    #[test]
+    fn emoji_by_name() {
+        for (text, want) in [
+            (":tent:", vec![":tent:"]),
+            (":+1: :-1:", vec![":+1:", ":-1:"]),
+            (":tent::cat::dog:", vec![":tent:", ":cat:", ":dog:"]),
+            (":joy:! (:cat:) «:dog:»", vec![":joy:", ":cat:", ":dog:"]),
+            (":cat::dog:x", vec![":cat:"]),
+            ("# :tent:\n\n[:cat:](u) **:dog:**", vec![":tent:", ":cat:", ":dog:"]),
+            ("|:tent:|a\\|b :cat:|\n|-|-|\n|\\| :dog:|:joy:|", vec![":tent:", ":cat:", ":dog:", ":joy:"]),
+            ("> - a\n:cat:\n\n  :dog:", vec![":cat:", ":dog:"]),
+            ("a\n   :cat:\n\t:dog:\n===", vec![":cat:", ":dog:"]),
+            // Texts.
+            ("a:b:c std::b::c 10:30:45 1:100:5 :nope: `:cat:` \\:cat:", vec![]),
+            ("a:cat: :cat:b 1:cat: :cat:1 и\u{306}:cat:", vec![]),
+            ("::cat: x:cat::dog: :nope::cat:", vec![]),
+            ("http://a.b:100:/c:cat: <http://a.b/:cat:> [x](/:cat:) localhost:8080:100:", vec![]),
+            ("```\n:cat:\n```\n\n    :cat:\n\n<b a=\":cat:\">", vec![]),
+        ] {
+            assert_eq!(emoji(text), want, "{text:?}");
+            assert_eq!(emoji(&text.replace('\n', "\r\n")), want, "{text:?}");
+        }
+    }
+
+    /// Emoji do not change the name of a heading.
+    #[test]
+    fn headings_with_emoji() {
+        let text = "[a](#tent-поход)\n\n# :tent: Поход\n\n## :cat: {#кот}\n";
+        assert_eq!(heading(text, "tent-поход"), Some(18));
+        assert_eq!(heading(text, "кот"), Some(34));
+        assert_eq!(heading(text, "поход"), None);
     }
 
     fn scripts(text: &str) -> Vec<String> {

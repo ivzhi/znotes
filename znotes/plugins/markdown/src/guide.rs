@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 /// What is not supported yet: the element, its source, and what the page has for it now. Whoever adds one moves it to
 /// `tests/guide.txt`.
-const UNSUPPORTED: [(&str, &str, &str); 1] = [("Emoji by name", "Поход :tent:", ":tent:")];
+const UNSUPPORTED: [(&str, &str, &str); 0] = [];
 
 fn page(text: &str) -> String {
     render(text).into_iter().map(|s| s.html).collect()
@@ -37,6 +37,12 @@ fn every_element() {
     } else {
         assert_eq!(got, known);
     }
+}
+
+/// The whole Guide is supported, and stays so.
+#[test]
+fn nothing_is_left_out() {
+    assert!(UNSUPPORTED.is_empty(), "{UNSUPPORTED:?}");
 }
 
 #[test]
