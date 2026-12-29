@@ -273,6 +273,8 @@ struct Page<'a> {
     map: SourceMap,
     lines: Vec<Line>,
     out: Vec<Decoration>,
+    /// In the grids so far, with the first one over the limit.
+    cells: usize,
 }
 
 impl<'a> Page<'a> {
@@ -284,7 +286,7 @@ impl<'a> Page<'a> {
             Line { text: start..start + len, content: start, item: false }
         });
         let lines = lines.collect();
-        Page { text, map, lines, out: Vec::new() }
+        Page { text, map, lines, out: Vec::new(), cells: 0 }
     }
 
     fn add(&mut self, r: Bytes, what: What, reveal: Option<Bytes>) {
@@ -467,7 +469,16 @@ impl<'a> Page<'a> {
 
     /// Puts a grid in place of a table. Returns the backslashes in its cells. `None`: it stays as it is.
     fn table(&mut self, node: &'a AstNode<'a>) -> Option<Vec<Range16>> {
+        // The first grid over the limit closes the list: a smaller one after it stays the source, too. Tables that are
+        // shown as the source anyway do not count.
+        if self.cells > table::MOST_CELLS_IN_ALL {
+            return None;
+        }
         let table = Table::new(self.text, &self.map, node)?;
+        self.cells += table.rows.len() * table.align.len();
+        if self.cells > table::MOST_CELLS_IN_ALL {
+            return None;
+        }
         let (range, escapes) = (table.range(), table.escapes());
         let what = What::Widget(Widget::Table(Arc::new(grid(table))));
         self.out.push(Decoration { range, what, reveal: None, wide: is_outer(node) });
@@ -1170,6 +1181,66 @@ pub mod tests {
         let missing: Vec<_> = tables.flat_map(|t| &t.cells).filter_map(|c| c.missing.as_ref()).collect();
         assert_eq!(missing.len(), 72 * 999);
         assert!(missing.iter().all(|m| m.iter().all(|t| matches!(t, std::borrow::Cow::Borrowed(_)))));
+    }
+
+    /// The cells of every grid.
+    fn grids(text: &str) -> Vec<usize> {
+        let all = decorations(text).into_iter();
+        let cells = all.filter_map(|d| match d.what {
+            What::Widget(Widget::Table(t)) => Some(t.cells.len()),
+            _ => None,
+        });
+        cells.collect()
+    }
+
+    /// A table of so many columns and rows with the header, and an empty line.
+    fn full(columns: usize, rows: usize) -> String {
+        format!(
+            "{}\n{}\n{}\n",
+            "a|".repeat(columns),
+            "-|".repeat(columns),
+            ("b|".repeat(columns) + "\n").repeat(rows - 1)
+        )
+    }
+
+    #[test]
+    fn cells_in_all_grids() {
+        const MOST: usize = table::MOST_CELLS_IN_ALL;
+        // Short rows.
+        let short = format!("{}\n{}\n{}\n", "a|".repeat(31), "-|".repeat(31), "a\n".repeat(63));
+        let all = grids(&short.repeat(1_900_000 / short.len()));
+        assert_eq!(all, vec![31 * 64; MOST / (31 * 64)]);
+        // Exactly the limit, and one cell more.
+        let most = full(20, 100).repeat(MOST / 2_000);
+        assert_eq!(grids(&most).iter().sum::<usize>(), MOST);
+        assert_eq!(grids(&format!("{most}{}", full(1, 1))).len(), MOST / 2_000);
+        // The first one that does not fit closes the list, also for those that would fit.
+        let almost = full(20, 100).repeat(MOST / 2_000 - 1) + &full(20, 99);
+        assert_eq!(grids(&format!("{almost}{}", full(1, 20))).iter().sum::<usize>(), MOST);
+        assert_eq!(grids(&format!("{almost}{}{}", full(1, 21), full(1, 1))).iter().sum::<usize>(), MOST - 20);
+    }
+
+    /// They are shown as the source anyway.
+    #[test]
+    fn tables_that_do_not_count() {
+        let most = table::MOST_CELLS_IN_ALL;
+        let inside = |first: &str, next: &str| {
+            let table = full(20, 100);
+            format!("{first}{}\n\n", table.trim_end().replace('\n', &format!("\n{next}")))
+        };
+        let extra = full(20, 100).trim_end().to_string() + "b|\n\n";
+        let long = full(20, 99).trim_end().to_string() + "\n" + &"b".repeat(10_001) + "\n\n";
+        for (table, cells) in [
+            (full(20, 101), 2_020),
+            (inside("- ", "  "), 2_000),
+            (inside("> ", "> "), 2_000),
+            (extra, 2_000),
+            (long, 2_000),
+        ] {
+            // Text between them: otherwise the lists and the quotes would be one block.
+            let text = format!("{table}text\n\n").repeat(most / cells + 1);
+            assert_eq!(grids(&format!("{text}{}", full(2, 2))), [4], "{:?}", &table[..50]);
+        }
     }
 
     /// Only blocks of the document itself: the others keep the indent of the list or the quote.

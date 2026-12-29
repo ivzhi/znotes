@@ -175,6 +175,29 @@ final class TableCellTests: TableTestCase {
         XCTAssertNil(grid)
     }
 
+    // The grids of a document have 200 000 cells at most; the tables after them are the source, and the commands work there.
+    func testMostCellsInADocument() throws {
+        func row(_ cell: String) -> String { String(repeating: cell + "|", count: 31) + "\n" }
+        let short = row("a") + row("-") + String(repeating: "a\n", count: 63) + "\n"
+        let text = String(repeating: short, count: 1_900_000 / short.utf16.count)
+        try open(text)
+        let grids = decorations.placed(in: NSRange(location: 0, length: text.utf16.count)).compactMap(\.decoration.table)
+        XCTAssertEqual(grids.count, 200_000 / (31 * 64))
+        XCTAssertLessThanOrEqual(grids.map(\.cells.count).reduce(0, +), 200_000)
+
+        let full = (String(repeating: "a|", count: 20) + "\n" + String(repeating: "-|", count: 20) + "\n"
+            + String(repeating: String(repeating: "b|", count: 20) + "\n", count: 99) + "\n")
+        let before = String(repeating: full, count: 100)
+        let last = "|x|y|\n|-|-|\n|1|2|\n"
+        for (command, after) in [("table-row-below", last + "|  |  |\n"), ("table-delete-column", "|y|\n|-|\n|2|\n")] {
+            try open(before + last)
+            select(tv.text.length - 4)
+            XCTAssertNil(tv.tableCell)
+            run(command)
+            XCTAssertEqual(tv.text.substring(from: before.utf16.count), after, command)
+        }
+    }
+
     // A column is not narrower than its longest word while the grid fits; the text wraps and the rows grow.
     func testWidths() throws {
         let long = String(repeating: "word ", count: 60)

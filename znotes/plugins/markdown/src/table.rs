@@ -15,6 +15,8 @@ use znotes_plugin::{utf16_len, Edit, Range16, TextIndex};
 
 /// A larger table stays as it is in the source.
 const MOST_CELLS: usize = 2_000;
+/// In all grids of a document. The tables after that stay as they are in the source.
+pub const MOST_CELLS_IN_ALL: usize = 200_000;
 /// Columns and rows of a new table.
 pub const NEW_SIZE: core::ops::RangeInclusive<usize> = 1..=10;
 const EMPTY: &str = "  ";
@@ -109,15 +111,29 @@ type Patch = (usize, Range<usize>, String);
 /// The table with the selection, and the cell where it starts.
 pub fn at<'a>(text: &'a str, selection: &[Range16]) -> Option<(Table<'a>, (usize, usize))> {
     let [selected] = selection else { return None };
-    let table =
-        tables(text).into_iter().find(|t| t.range().start <= selected.start && selected.end() <= t.range().end())?;
+    let table = find(text, selected.start).filter(|t| selected.end() <= t.range().end())?;
     let cell = table.cell_at(selected.start)?;
     Some((table, cell))
 }
 
+/// The table with this place, also one after the limit of the document. The cells of the others are not read.
+fn find(text: &str, at: u32) -> Option<Table<'_>> {
+    let arena = Arena::new();
+    let root = parse(&arena, text);
+    let map = SourceMap::new(text);
+    let line = map.lines.partition_point(|start| map.index.to_utf16(*start) <= at);
+    let node = root.children().find(|n| {
+        let data = n.data.borrow();
+        matches!(data.value, NodeValue::Table(_))
+            && (data.sourcepos.start.line..=data.sourcepos.end.line).contains(&line)
+    })?;
+    Table::new(text, &map, node).filter(|t| t.range().start <= at && at <= t.range().end())
+}
+
 /// Tables of the document that can be shown as grids. Those in lists and quotes, with extra cells in a row or with too
 /// many cells are left out.
-pub fn tables(text: &str) -> Vec<Table<'_>> {
+#[cfg(test)]
+fn tables(text: &str) -> Vec<Table<'_>> {
     let arena = Arena::new();
     let root = parse(&arena, text);
     let map = SourceMap::new(text);
@@ -141,8 +157,8 @@ pub fn insert(text: &str, selection: &[Range16], columns: usize, rows: usize) ->
     let start = map.index.to_utf16(at) + utf16_len(&before);
     // After an unclosed comment, for example, it would not be a table.
     let whole = format!("{}{new}{}", &text[..at], &text[at..]);
-    if !tables(&whole).iter().any(|t| t.lines[0].start == start && t.align.len() == columns && t.rows.len() == rows + 1)
-    {
+    let same = |t: &Table| t.lines[0].start == start && t.align.len() == columns && t.rows.len() == rows + 1;
+    if !find(&whole, start).as_ref().is_some_and(same) {
         return None;
     }
     let at = map.index.to_utf16(at);
@@ -188,7 +204,7 @@ impl<'a> Table<'a> {
                 return None;
             }
             if i != 1 {
-                rows.push((0..columns).map(|c| row.cell(line, c)).collect());
+                rows.push(row.grid(line, columns));
             }
         }
         let filled = |l: usize| {
@@ -360,7 +376,7 @@ impl<'a> Table<'a> {
         let same = |t: &Table| {
             t.lines[0].start == self.lines[0].start && t.align.len() == left && t.rows.len() == self.rows.len()
         };
-        tables(&whole).iter().any(same).then_some(done)
+        find(&whole, self.lines[0].start).as_ref().is_some_and(same).then_some(done)
     }
 
     /// The width of the cell stays the same when it can.
@@ -533,18 +549,30 @@ impl<'a> Row<'a> {
         start..start + text.len()
     }
 
-    fn cell(&self, line: &Line, column: usize) -> Cell {
-        let r = self.content(column);
-        let range = Range16::new(line.start + utf16_len(&line.text[..r.start]), utf16_len(&line.text[r]));
-        let place = self.places().get(column).map_or(range, |p| {
-            Range16::new(line.start + utf16_len(&line.text[..p.start]), utf16_len(&line.text[p.clone()]))
-        });
-        let missing = column.checked_sub(self.cells.len()).map(|empty| {
+    /// Its cells in the document, with the missing ones up to `columns`.
+    fn grid(&self, line: &Line, columns: usize) -> Vec<Cell> {
+        let mut cells = Vec::with_capacity(columns);
+        let mut start = line.start + utf16_len(self.indent) + u32::from(self.open);
+        for cell in &self.cells {
+            let (text, len) = (trim(cell), utf16_len(cell));
+            let before = if text.is_empty() {
+                len.min(1)
+            } else {
+                (cell.len() - cell.trim_start_matches(is_space).len()) as u32
+            };
+            let range = Range16::new(start + before, utf16_len(text));
+            cells.push(Cell { place: Range16::new(start, len), range, missing: None });
+            start += len + 1;
+        }
+        // After the last cell, and after its `|` when it has one.
+        let end = Range16::new(start - u32::from(!self.closed), 0);
+        for empty in 0..columns.saturating_sub(self.cells.len()) {
             // An open row needs a `|` before them, too: the end of one more empty cell.
             let (len, after) = if self.closed { (3 * empty + 1, " |") } else { (3 * empty + 3, "") };
-            [FILL[FILL.len() - len..].into(), after.into()]
-        });
-        Cell { place, range, missing }
+            let missing = Some([FILL[FILL.len() - len..].into(), after.into()]);
+            cells.push(Cell { place: end, range: end, missing });
+        }
+        cells
     }
 
     /// Adds `|` at the edges of a changed line where the table would break without them. `line`: its number in the
@@ -748,8 +776,8 @@ mod tests {
         let lines = [Line { start: 0, text: "|a|", eol: "\n" }, Line { start: 0, text: "a", eol: "\n" }];
         for (line, before, after) in [(&lines[0], "", " |"), (&lines[1], " |", "")] {
             let row = Row::read(line.text);
-            for empty in 0..columns - 1 {
-                let missing = row.cell(line, 1 + empty).missing.unwrap();
+            for (empty, cell) in row.grid(line, columns).into_iter().skip(1).enumerate() {
+                let missing = cell.missing.unwrap();
                 let want = [format!("{before}{} ", "  |".repeat(empty)), after.to_string()];
                 assert_eq!(missing[..], want, "{empty}");
                 assert!(missing.iter().all(|t| matches!(t, Cow::Borrowed(_))), "{empty}");
@@ -777,6 +805,41 @@ mod tests {
             };
             assert_eq!((grids(&table(20, 100)), grids(&table(3, 667))), (1, 0));
             assert_eq!((grids(&table(2, 1000)), grids(&table(1, 2001))), (1, 0));
+        }
+    }
+
+    /// The actions do not need a grid on the screen.
+    #[test]
+    fn actions_after_the_limit() {
+        let table = |rows: &str| format!("|a|b|\n|-|-|\n{rows}\n");
+        let before = table(&"|1|2|\n".repeat(999)).repeat(MOST_CELLS_IN_ALL / 2_000);
+        let act = |action| {
+            let text = format!("{before}{}", table("|3|4|\n"));
+            let place = Range16::new(utf16_len(&text) - 4, 0);
+            let (table, cell) = at(&text, &[place]).unwrap();
+            assert_eq!(cell, (1, 1));
+            let cell = table.cell_for(action, Shown::Source, cell, place.start).unwrap();
+            let new = apply(&text, &table.change(action, cell, place).unwrap().change);
+            new.strip_prefix(&before).unwrap().to_string()
+        };
+        assert_eq!(act(RowBelow), table("|3|4|\n|  |  |\n"));
+        assert_eq!(act(DeleteColumn), "|a|\n|-|\n|3|\n\n");
+    }
+
+    /// The place of the selection decides, up to the ends of the table.
+    #[test]
+    fn the_table_with_the_selection() {
+        for eol in EOLS {
+            let text = "\u{feff}|a|\n|-|\nб\n\n|c|\n|-|\n\n- |d|\n  |-|\n".replace('\n', eol);
+            let all = tables(&text);
+            for start in 0..=utf16_len(&text) {
+                for end in start..=utf16_len(&text) {
+                    let want = all.iter().find(|t| t.range().start <= start && end <= t.range().end());
+                    let want = want.and_then(|t| Some((t.range(), t.cell_at(start)?)));
+                    let got = at(&text, &[Range16::new(start, end - start)]).map(|(t, cell)| (t.range(), cell));
+                    assert_eq!(got, want, "{start} {end} with {eol:?}");
+                }
+            }
         }
     }
 
