@@ -35,9 +35,10 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         let url = try file("a.md", text)
         let fence = at("```mermaid", text)
         try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), formatted,
-                    drawn(2), pause(1000), md("0"), ui("0"),
+                    drawn(2), pause(1000), md("0"), ui("0"), ["op": "top-state", "path": path("0.top")],
                     select(at("above", text)), view("0"), click(fence), pause(300), ui("open"), md("open"), view("open"),
-                    select(at("between", text)), pause(300), ui("back"), md("back"), action("saveDocument"), pause(300)])
+                    select(at("between", text)), pause(300), ui("back"), md("back"), ["op": "top-state", "path": path("back.top")],
+                    action("saveDocument"), pause(300)])
         let both = try diagrams("0")
         XCTAssertEqual(both.map { $0["label"] as? String }, ["Диаграмма последовательности", "Диаграмма C4"])
         for d in both {
@@ -53,7 +54,15 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("open.ui")["focus"] as? String, "ZTextView")
         XCTAssertEqual(try diagrams("open").map(isVisible), [false, true])
         XCTAssertEqual(try json("open.view")["scrollY"] as? Double, try json("0.view")["scrollY"] as? Double, "the text above stays")
-        XCTAssertEqual(try shown("back"), try shown("0").replacingOccurrences(of: "# Title", with: "Title"))
+        let again = try shown("back"), end = "Title\n\nabove\n\n\nbetween\n"
+        XCTAssertTrue(again.hasPrefix(end) && (end + "\n\nend\n").hasPrefix(again), again)
+        // The lines are where they were. One of them may have come over the edge of the window.
+        let rows = try ["0.top", "back.top"].map { try XCTUnwrap(json($0)["text"] as? [[Double]]) }
+        XCTAssertGreaterThan(rows[0].count, 10)
+        for (old, new) in zip(rows[0], rows[1]) {
+            XCTAssertEqual(old[0], new[0])
+            XCTAssertEqual(old[1], new[1], accuracy: 1, "line \(old[0])")
+        }
         XCTAssertEqual(try diagrams("back").map(isVisible), [true, true])
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }
