@@ -324,6 +324,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     private(set) var shownEditor: EditorController?
     /// Plugin panel on screen (see +Plugins).
     var shownPanel: PluginPanel?
+    /// The panel in place of the text (see +Plugins).
+    var cover: PluginPanelView?
     /// Default width of new side panels: the last one the user chose in this window.
     var sidePanelDefaults: PanelState
     /// The last tab whose scroll position was restored from the session.
@@ -379,6 +381,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         sideSplit.autoresizingMask = [.width, .height]
         editorHost.addSubview(findBar)
         findBar.onLayoutChange = { [weak self] in self?.layoutEditorArea() }
+        findBar.onNeedsText = { [weak self] in self?.uncoverText() }
+        findBar.onLeave = { [weak self] in self?.focusText() }
         findBar.specialsBox.state = app.settings.searchSpecialCharacters ? .on : .off
         findBar.onSpecialsChange = { [weak app] in app?.rememberSearchSpecialCharacters($0) }
         window.contentView = rootView
@@ -438,14 +442,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     var activeDocument: Document? { documents.indices.contains(activeIndex) ? documents[activeIndex] : nil }
     var editorHost: NSView { sideSplit.primary }
 
-    /// Find bar on top of the editor area, the editor below it.
+    /// Find bar on top of the editor area, below it the editor or the panel in its place.
     func layoutEditorArea() {
         let b = editorHost.bounds
         let h = findBar.height(forWidth: b.width)
         findBar.frame = NSRect(x: 0, y: b.height - h, width: b.width, height: h)
         findBar.autoresizingMask = [.width, .minYMargin]
         findBar.needsLayout = true
-        shownEditor?.scrollView.frame = NSRect(x: 0, y: 0, width: b.width, height: b.height - h)
+        let rest = NSRect(x: 0, y: 0, width: b.width, height: b.height - h)
+        shownEditor?.scrollView.frame = rest
+        shownEditor?.scrollView.isHidden = cover != nil
+        cover?.frame = rest
     }
 
     // MARK: Tabs
@@ -548,7 +555,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             widthAtRestore = hasPlace ? editor.scrollView.contentView.frame.width : nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.widthAtRestore = nil }
         }
-        window?.makeFirstResponder(editor.textView)
+        focusText()
         scheduleStatusUpdate()
         if doc.needsDiskCheckOnShow {
             doc.needsDiskCheckOnShow = false
@@ -908,6 +915,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         guard e != doc.encoding else { return }
         if !TextCodec.canEncode(doc.text, as: e) {
             if let bad = TextCodec.firstUnencodable(in: doc.text, as: e) {
+                uncoverText()
                 app.showError(bad.message(for: e), in: self)
                 if let view = doc.editor?.textView {
                     view.setSelectedRange(NSRange(location: bad.utf16Offset, length: bad.scalar.utf16.count))
@@ -939,6 +947,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     @objc func goToLine(_ sender: Any?) {
         guard let doc = activeDocument, let editor = doc.editor, let window else { return }
+        uncoverText()
         let alert = NSAlert()
         alert.messageText = L("Перейти к строке", "Go to Line")
         alert.informativeText = L("Строка 1–\(editor.lineIndex.lineCount). Можно указать колонку: 120:5",
@@ -979,7 +988,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             return doc != nil
         case #selector(ZNotesListActions.toggleChecklist(_:)), #selector(ZNotesListActions.toggleBulletedList(_:)),
              #selector(ZNotesListActions.toggleNumberedList(_:)), #selector(ZNotesListActions.toggleListItemDone(_:)):
-            return doc?.editor?.textView.isEditable == true && doc?.editor?.textView.isInTableCell != true
+            return cover == nil && doc?.editor?.textView.isEditable == true && doc?.editor?.textView.isInTableCell != true
         case #selector(ZNotesActions.setLineEnding(_:)):
             item.state = (doc.map { LineEnding.allCases.indices.contains(item.tag) && LineEnding.allCases[item.tag] == $0.lineEnding } ?? false) ? .on : .off
             return doc != nil

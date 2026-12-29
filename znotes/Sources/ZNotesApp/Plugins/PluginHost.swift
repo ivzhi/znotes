@@ -189,6 +189,10 @@ final class PluginHost: PluginHostUI {
         app.windowControllers.first { $0.activeDocument === doc }?.refreshPluginPanel()
     }
 
+    func pluginStatusChanged(_ doc: PluginDocument) {
+        app.windowControllers.first { $0.activeDocument === doc }?.scheduleStatusUpdate()
+    }
+
     func pluginPanelOpened(_ doc: PluginDocument) {
         app.windowControllers.first { $0.activeDocument === doc }?.pluginPanelOpened()
     }
@@ -321,12 +325,12 @@ final class PluginHost: PluginHostUI {
                     item.keyEquivalent = key
                     item.keyEquivalentModifierMask = mods
                 }
-                item.isEnabled = attached
+                item.isEnabled = attached || c.anyTab && doc != nil
                 sub.addItem(item)
             }
             if case .global = inst.manifest.activation {} else if let doc {
                 if !sub.items.isEmpty { sub.addItem(.separator()) }
-                let manual = runtime.tabStates[doc.id]?[inst.id]?.attached == true
+                let manual = runtime.tabStates[doc.id]?[inst.id]?.attached == true || runtime.isAttachedByCommand(inst, doc)
                 let t = ClosureMenuItem(title: L("Включить для вкладки", "Enable for This Tab")) { [weak self, weak doc] in
                     guard let self, let doc else { return }
                     self.runtime.setManuallyAttached(inst.id, doc, !manual)
@@ -350,13 +354,15 @@ final class PluginHost: PluginHostUI {
         return first == last ? first : "\(first)…\(last)"
     }
 
-    /// Shortcuts of a plugin work in the text of the active tab and in the plugin's own panel. In the terminal, the find bar
+    /// Shortcuts of a plugin work in the text of the active tab and in the plugin's own panels. In the terminal, the find bar
     /// and other fields the same keys mean something else.
     func mayTakeKeys(_ pluginID: String, in wc: MainWindowController) -> Bool {
         guard let doc = wc.activeDocument, let focus = wc.window?.firstResponder as? NSView else { return false }
         if doc.editor?.textView.hasTextFocus == true { return true }
-        guard let panel = runtime.visiblePanel(for: doc), panel.pluginID == pluginID, let view = panel.view as? NSView else { return false }
-        return focus.isDescendant(of: view)
+        return [false, true].contains { cover in
+            guard let panel = runtime.visiblePanel(for: doc, cover: cover), panel.pluginID == pluginID, let view = panel.view as? NSView else { return false }
+            return focus.isDescendant(of: view)
+        }
     }
 
     func toolbarItems(for doc: Document) -> [PluginToolbarItem] { runtime.toolbarItems(for: doc) }
