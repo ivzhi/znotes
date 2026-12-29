@@ -46,6 +46,24 @@ final class DecorationLayoutTests: DecorationTestCase {
         }
     }
 
+    /// All the lines of a paragraph stand the same, also one that begins with a small raised letter, with code or with an emoji.
+    func testTheFirstLetterDoesNotMoveItsRow() throws {
+        for size in [9.0, 13, 24] {
+            var s = AppSettings()
+            s.fontSize = size
+            make("text word\nsup word\nword sup\ncode word\n😀 word\nword 😀\nsup", settings: s)
+            func style(_ r: NSRange, _ styles: Decoration.Styles) -> Decoration {
+                var d = Decoration(.style, r)
+                d.styleFlags = styles.rawValue
+                return d
+            }
+            set([block(NSRange(location: 0, length: editor.lineIndex.length)) { $0.lineHeight = 1.55 }]
+                + (0...2).map { style(range("sup", $0), .superscript) } + [style(range("code"), .mono)])
+            func look(_ line: Int) throws -> CGFloat { try XCTUnwrap(paragraph(at: editor.lineIndex.start(ofLine: line))?.look).lift }
+            for line in 1...5 { XCTAssertEqual(try look(line), try look(0), "line \(line), size \(size)") }
+        }
+    }
+
     /// The row is not lower than its text, and the text is in its middle: ink at the same distance from both edges.
     func testTextIsInTheMiddleOfItsRow() throws {
         make("HHHH\nHHHH")

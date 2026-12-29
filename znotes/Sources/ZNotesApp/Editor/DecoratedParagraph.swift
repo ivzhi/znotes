@@ -294,7 +294,8 @@ struct DecorationStyler {
         guard !isBehindView else { return }
 
         func innermost(_ height: KeyPath<Decoration.Layout, Float>) -> CGFloat {
-            CGFloat(placed.last { ($0.decoration.layout?[keyPath: height] ?? 0) > 0 }?.decoration.layout?[keyPath: height] ?? 0) * em
+            let heights = placed.compactMap { $0.decoration.layout?[keyPath: height] }
+            return CGFloat(heights.last { $0 > 0 } ?? 0) * em
         }
         let whole = NSRange(location: 0, length: s.length)
         func set(_ least: CGFloat, _ most: CGFloat) {
@@ -318,13 +319,14 @@ struct DecorationStyler {
             guard let widget = s.attribute(.attachment, at: w.at, effectiveRange: nil) as? WidgetAttachment else { continue }
             s.addAttribute(.font, value: widget.font, range: NSRange(location: w.at, length: 1))
         }
-        var at = 0
-        while at < content.length, !look.widgets.contains(where: { $0.at == at }), let r = look.hidden.first(where: { NSLocationInRange(at, $0) }) {
-            // A widget hides what is under it.
-            at = look.widgets.first { NSLocationInRange($0.at, r) && $0.at > at }?.at ?? NSMaxRange(r)
+        // The highest of the fonts that are seen: a raised letter at the start of the line is small, but the line is not.
+        var tallest: CGFloat = 0
+        s.enumerateAttribute(.font, in: content.length > 0 ? NSRange(location: 0, length: content.length) : whole) { value, _, _ in
+            guard let font = value as? NSFont, font != Self.hiddenFont else { return }
+            tallest = max(tallest, font.ascender - font.descender + font.leading)
         }
-        guard let font = s.attribute(.font, at: min(at, s.length - 1), effectiveRange: nil) as? NSFont, font != Self.hiddenFont else { return }
-        look.lift = max(0, ((height - font.ascender + font.descender - font.leading) / 2).rounded())
+        guard tallest > 0 else { return }
+        look.lift = max(0, ((height - tallest) / 2).rounded())
         for i in look.widgets.indices where [.checkbox, .text].contains(look.widgets[i].kind) { look.widgets[i].lift = look.lift }
     }
 

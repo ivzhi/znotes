@@ -384,14 +384,15 @@ final class EditorDecorations {
     }
 
     private func measured(_ range: NSRange) -> CGFloat {
-        let styles = store.decorations(in: NSRange(location: range.location, length: 1)).map(\.decoration).filter { $0.kind == .style }
+        let decorations = store.decorations(in: NSRange(location: range.location, length: 1)).map(\.decoration)
+        let styles = decorations.filter { $0.kind == .style }
         let text = textView.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
         let scale = styles.reduce(1) { $0 * ($1.fontScale > 0 ? CGFloat($1.fontScale) : 1) }
         let base = styles.contains { $0.styles.contains(.mono) } ? editor?.styler.mono ?? text : text
         let font = scale == 1 ? base : NSFont(descriptor: base.fontDescriptor, size: text.pointSize * scale) ?? base
         if measure?.font != font { measure = (font, LineMeasure(font: font, tab: textView.defaultParagraphStyle?.defaultTabInterval ?? 0)) }
-        let padding = store.decorations(in: NSRange(location: range.location, length: 1)).map(\.decoration)
-            .filter { $0.kind == .block }.reduce(0) { $0 + 2 * CGFloat($1.layout?.padX ?? 0) * text.pointSize }
+        var padding: CGFloat = 0
+        for block in decorations where block.kind == .block { padding += CGFloat(block.layout?.padX ?? 0) * text.pointSize * 2 }
         let widest = measure?.lines.widest(in: textView.text, NSIntersectionRange(range, NSRange(location: 0, length: textView.text.length)), enough: TextColumn.widest) ?? 0
         return min(TextColumn.widest, ceil((widest + padding + 1 + (editor?.lineBreakLabelWidth ?? 0)) / 64) * 64)
     }
