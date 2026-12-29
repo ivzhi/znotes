@@ -8,10 +8,12 @@ use crate::alert::Alert;
 use crate::diagram_wire::Language;
 use crate::directives;
 use crate::html::{diagram_language, diagram_text};
+use crate::look::Lines;
 use crate::parse::{
     heading_name, is_note, note_address, note_back_address, note_label, parse, plain_text, SourceMap, HIGHLIGHT,
     SUBSCRIPT, SUPERSCRIPT,
 };
+use crate::rows::rows;
 use crate::table::{self, Table};
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{AstNode, NodeCodeBlock, NodeHeading, NodeLink, NodeValue, TableAlignment};
@@ -29,7 +31,7 @@ const DEEPEST_QUOTE: usize = 8;
 /// znotes shows longer lines (UTF-16 units) without decorations.
 const LONGEST_LINE: u32 = 10_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Decoration {
     pub range: Range16,
     pub what: What,
@@ -40,10 +42,12 @@ pub struct Decoration {
     pub wide: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum What {
     Style(Style),
     Block(Block),
+    /// The room of whole lines, an empty one with its line break.
+    Lines(Lines),
     /// Marks. Never more than a part of one line, without its line break.
     Hide,
     /// `[!NOTE]` before a title: seen in znotes that has no colors for it.
@@ -71,6 +75,10 @@ pub enum Style {
     Marker,
     /// What the author wrote after `[!NOTE]`.
     AlertTitle(Alert),
+    /// All of a quote.
+    Quote,
+    /// All of an alert that is in a quote: it does not look like the quote.
+    AlertInQuote,
 }
 
 /// Whole lines.
@@ -128,6 +136,7 @@ pub fn decorations(text: &str) -> Vec<Decoration> {
     let root = parse(&arena, text);
     let mut page = Page::new(text);
     page.containers(root);
+    page.rows(root);
     page.nodes(root);
     page.out.sort_by_key(|d| (d.range.start, Reverse(d.range.end())));
     page.out
@@ -387,6 +396,15 @@ impl<'a> Page<'a> {
         }
     }
 
+    /// Before the blocks: where both start in one place, the lines are around them.
+    fn rows(&mut self, root: &'a AstNode<'a>) {
+        let ends: Vec<usize> = self.lines.iter().map(|l| l.text.end).collect();
+        let is_blank = |line: usize| !self.lines[line].item && self.content(line).is_empty();
+        for (r, lines) in rows(root, &self.map, &ends, is_blank) {
+            self.add(r, What::Lines(lines), None);
+        }
+    }
+
     // ---- Everything else -----------------------------------------------------------------------------------
 
     fn nodes(&mut self, root: &'a AstNode<'a>) {
@@ -412,7 +430,8 @@ impl<'a> Page<'a> {
                 NodeValue::BlockQuote => {
                     quotes += 1;
                     if quotes <= DEEPEST_QUOTE {
-                        self.add(r, What::Block(Block::Quote), None);
+                        self.add(r.clone(), What::Block(Block::Quote), None);
+                        self.style(r, Style::Quote);
                     }
                 }
                 NodeValue::Alert(a) => {
@@ -420,6 +439,9 @@ impl<'a> Page<'a> {
                     quotes += 1;
                     if quotes <= DEEPEST_QUOTE {
                         self.add(r.clone(), What::Block(Block::Alert(alert)), None);
+                        if quotes > 1 {
+                            self.style(r.clone(), Style::AlertInQuote);
+                        }
                     }
                     self.alert(r.start, alert);
                 }
@@ -730,9 +752,16 @@ pub mod tests {
         out
     }
 
+    /// Without what only znotes with `decorations.layout` gets.
+    fn looks(text: &str) -> Vec<Decoration> {
+        let is_new =
+            |d: &Decoration| matches!(d.what, What::Lines(_) | What::Style(Style::Quote | Style::AlertInQuote));
+        decorations(text).into_iter().filter(|d| !is_new(d)).collect()
+    }
+
     /// Styles and blocks with their source.
     pub fn styled(text: &str) -> Vec<(What, String)> {
-        decorations(text)
+        looks(text)
             .into_iter()
             .filter(|d| !replaces(d) && !is_table(d))
             .map(|d| (d.what, units(text, d.range)))
@@ -1126,7 +1155,7 @@ pub mod tests {
         check("a\n  ![b](u)  \n![r]\nc\n\n[r]: v", "a\n  {u}  \n{v}\nc\n\n[r]: v", &[]);
         check("> ![](u)", "{u}", &[(QUOTE, "> ![](u)")]);
         check("- a\n\n  ![b](u)", "- a\n\n  {u}", &[]);
-        let image = decorations("![я **б**](u \"t\")").remove(0).what;
+        let image = looks("![я **б**](u \"t\")").remove(0).what;
         let (url, title, alt) = ("u".into(), "t".into(), "я б".into());
         assert_eq!(image, What::Widget(Widget::Image { url, title, alt }));
         // Not alone in the line.
@@ -1163,7 +1192,7 @@ pub mod tests {
             &[(BOLD, "**a**"), (CODE, "`b\\|c`"), (BOLD, "**d**"), (LINK, "e"), (STRIKE, "~~j~~"), (BOLD, "**k**")],
         );
         let text = "😀\n\n| а | б |\n|:--|--:|\n| 1 |\n\nв";
-        let all = decorations(text);
+        let all = looks(text);
         let [Decoration { range, what: What::Widget(Widget::Table(t)), reveal: None, wide: true }] = &all[..] else {
             panic!("{all:?}")
         };
@@ -1174,7 +1203,7 @@ pub mod tests {
         assert_eq!(cells, want.map(|(a, b)| (a.to_string(), b.to_string())));
         assert_eq!(t.cells[3].missing, Some([" ".into(), " |".into()]));
         // znotes shows nothing in place of such lines.
-        let long = |n: usize| decorations(&format!("|{}|\n|-|", "a".repeat(n - 2))).len();
+        let long = |n: usize| looks(&format!("|{}|\n|-|", "a".repeat(n - 2))).len();
         assert_eq!((long(10_000), long(10_001)), (1, 0));
     }
 
@@ -1336,10 +1365,10 @@ pub mod tests {
         check("|:tent:|\n|-|", "|⛺|\n|-|", &[]);
         // The source is shown in the line of the cursor.
         let all = decorations("a :cat:");
-        assert_eq!(all[0].what, What::Widget(Widget::Emoji("🐱".into())));
-        assert_eq!((all[0].range, all[0].reveal), (Range16::new(2, 5), None));
-        let image = decorations("![a :cat:](u)").swap_remove(0).what;
-        assert!(matches!(image, What::Widget(Widget::Image { alt, .. }) if alt == "a 🐱"));
+        let cat = all.iter().find(|d| d.what == What::Widget(Widget::Emoji("🐱".into()))).unwrap();
+        assert_eq!((cat.range, cat.reveal), (Range16::new(2, 5), None));
+        let image = decorations("![a :cat:](u)");
+        assert!(image.iter().any(|d| matches!(&d.what, What::Widget(Widget::Image { alt, .. }) if alt == "a 🐱")));
     }
 
     /// Any text, mostly broken Markdown. What is hidden lies inside the document and does not overlap, and what is left
@@ -1566,7 +1595,7 @@ pub mod tests {
         for eol in EOLS {
             let block = "```mermaid\ngraph TD\n  A-->B\n```".replace('\n', eol);
             let text = format!("a{eol}{eol}{block}{eol}b");
-            let all = decorations(&text);
+            let all = looks(&text);
             let widget = &all[0];
             assert_eq!(units(&text, widget.range), block, "{eol:?}");
             assert_eq!((widget.reveal, widget.wide), (Some(widget.range), true));

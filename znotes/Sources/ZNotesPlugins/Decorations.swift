@@ -43,6 +43,10 @@ extension PluginRuntime {
                 guard let text = readWidgetText(d.widget_data) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
                 decoration.text = text
             }
+            if decoration.kind == .block, d.flags & UInt32(ZN_DECO_LAYOUT) != 0 {
+                guard let raw = readSized(d.widget_data, minSize: Self.minLayoutSize, as: ZnLayout.self) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                decoration.layout = Decoration.Layout(raw)
+            }
             decorations.append(decoration)
         }
         do {
@@ -165,6 +169,8 @@ public extension Decoration {
         public static let bold = Styles(rawValue: UInt32(ZN_STYLE_BOLD)), italic = Styles(rawValue: UInt32(ZN_STYLE_ITALIC))
         /// The monospaced font of the settings.
         public static let mono = Styles(rawValue: UInt32(ZN_STYLE_MONO))
+        /// Bold in a font that has no such weight.
+        public static let semibold = Styles(rawValue: UInt32(ZN_STYLE_SEMIBOLD))
         public static let strike = Styles(rawValue: UInt32(ZN_STYLE_STRIKE)), underline = Styles(rawValue: UInt32(ZN_STYLE_UNDERLINE))
         /// Smaller, above or below the line. Both: only smaller.
         public static let superscript = Styles(rawValue: UInt32(ZN_STYLE_SUPERSCRIPT)), `subscript` = Styles(rawValue: UInt32(ZN_STYLE_SUBSCRIPT))
@@ -183,6 +189,23 @@ public extension Decoration {
 /// Where the texts of a missing cell are in the memory of the plugin. Cells that share them are read once in a call.
 private struct LentText: Hashable {
     var before: UnsafePointer<CChar>?, beforeLength: Int, after: UnsafePointer<CChar>?, afterLength: Int
+}
+
+extension Decoration.Layout {
+    init(_ l: ZnLayout) {
+        // Nobody needs more than that many font sizes or points.
+        func length(_ v: Float) -> Float { v.isFinite && v > 0 ? min(v, 100) : 0 }
+        self.init()
+        rule = l.rule_token
+        lineHeight = length(l.line_height)
+        emptyHeight = length(l.empty_height)
+        spaceBefore = length(l.space_before)
+        padX = length(l.pad_x)
+        padY = length(l.pad_y)
+        cornerRadius = length(l.corner_radius)
+        ruleGap = length(l.rule_gap)
+        ruleWidth = length(l.rule_width)
+    }
 }
 
 extension Decoration {

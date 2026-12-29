@@ -501,6 +501,33 @@ final class RawWidgetText {
     }
 }
 
+/// The room the lines of a block take, in sizes of the font of the tab (`ZnLayout` tells more). Ask for the capability
+/// `decorations.layout`: an older znotes shows the block without it.
+public struct ZNotesLayout: Equatable {
+    /// The least height of a row.
+    public var lineHeight: Float = 0
+    /// The exact height of a line with nothing to see.
+    public var emptyHeight: Float = 0
+    /// Above the first line.
+    public var spaceBefore: Float = 0
+    /// From the edge of the background or from the bar to the text.
+    public var padX: Float = 0, padY: Float = 0
+    /// In points.
+    public var cornerRadius: Float = 0
+    /// Of a line under the last row.
+    public var rule = ZN_COLOR_NONE
+    public var ruleGap: Float = 0
+    /// In points, 0 = 1. Also of a `rule` widget in the block.
+    public var ruleWidth: Float = 0
+
+    public init() {}
+
+    var raw: ZnLayout {
+        ZnLayout(struct_size: UInt32(MemoryLayout<ZnLayout>.size), rule_token: rule.rawValue, line_height: lineHeight, empty_height: emptyHeight,
+                 space_before: spaceBefore, pad_x: padX, pad_y: padY, corner_radius: cornerRadius, rule_gap: ruleGap, rule_width: ruleWidth)
+    }
+}
+
 /// How a part of the text looks in the editor, see `ZNotesDoc.setDecorations`. The text itself does not change.
 public struct ZNotesDecoration: Equatable {
     /// When what is hidden shows its source.
@@ -529,7 +556,7 @@ public struct ZNotesDecoration: Equatable {
 
     public enum Kind: Equatable {
         /// `flags`: `ZN_STYLE_*`. `fontScale` 0 = 1. For `ZN_STYLE_SUPERSCRIPT` and `ZN_STYLE_SUBSCRIPT` ask for the capability
-        /// `decorations.style.script`.
+        /// `decorations.style.script`, for `ZN_STYLE_SEMIBOLD` for `decorations.layout`.
         case style(flags: UInt32, fontScale: Float = 0, foreground: ZnColorToken = ZN_COLOR_NONE,
                    background: ZnColorToken = ZN_COLOR_NONE)
         case hide(Reveal)
@@ -546,6 +573,8 @@ public struct ZNotesDecoration: Equatable {
 
     /// A block or a widget may be wider than the column of text (`ZNotesDoc.setTextColumn`). An older znotes ignores it.
     public var isWide = false
+    /// Of a block.
+    public var layout: ZNotesLayout?
 
     public init(id: UInt64, range: ZNotesRange, kind: Kind) {
         self.id = id
@@ -553,7 +582,7 @@ public struct ZNotesDecoration: Equatable {
         self.kind = kind
     }
 
-    /// `widget_data` is empty: see `RawTable` and `RawWidgetText`.
+    /// `widget_data` is empty: see `RawTable`, `RawWidgetText` and `setDecorations`.
     var raw: ZnDecoration {
         var d = ZnDecoration()
         d.deco_id = id
@@ -600,6 +629,7 @@ public struct ZNotesDecoration: Equatable {
             d.reveal_range = r.raw
         }
         if isWide { d.flags |= UInt32(ZN_DECO_WIDE) }
+        if layout != nil, d.kind == ZN_DECO_BLOCK.rawValue { d.flags |= UInt32(ZN_DECO_LAYOUT) }
         return d
     }
 }
@@ -630,8 +660,15 @@ public extension ZNotesDoc {
     /// Puts `decorations` in place of everything `layer` had. A layer made for an older revision is dropped.
     func setDecorations(_ decorations: [ZNotesDecoration], layer: UInt32, revision: UInt64) throws {
         var tables: [RawTable] = [], texts: [RawWidgetText] = []
-        let raw = decorations.map { d in
+        let layouts = UnsafeMutableBufferPointer<ZnLayout>.allocate(capacity: decorations.count)
+        defer { layouts.deallocate() }
+        let raw = decorations.indices.map { i in
+            let d = decorations[i]
             var raw = d.raw
+            if case .block = d.kind, let layout = d.layout {
+                layouts.initializeElement(at: i, to: layout.raw)
+                raw.widget_data = UnsafeRawPointer(layouts.baseAddress! + i)
+            }
             if case let .widget(.table(table), _, _, _) = d.kind {
                 tables.append(RawTable(table))
                 raw.widget_data = UnsafeRawPointer(tables[tables.count - 1].table)

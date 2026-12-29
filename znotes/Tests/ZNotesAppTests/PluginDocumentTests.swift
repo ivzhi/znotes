@@ -16,7 +16,8 @@ final class PluginTestUI: PluginHostUI {
     func pluginRemovePanelSubviews(_ view: AnyObject) {}
     func pluginWasDisabled(id: String, name: String, reason: String) {}
     func pluginSettingValue(pluginID: String, key: String) -> JSONValue? { nil }
-    func pluginEditorFontSize() -> Double { 13 }
+    /// Of the text of the first document, as in the app.
+    func pluginEditorFontSize() -> Double { docs.first?.editor?.settings.fontSize ?? 13 }
     func pluginTextMargin() -> Double { 9 }
     func pluginWasDisabledAfterCrash(id: String, name: String, hostTwice: Bool) {}
 }

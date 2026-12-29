@@ -29,15 +29,28 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
     /// Every diagram that has been on the screen has its picture, and those there have their pixels.
     private func isVisible(_ d: [String: Any]) -> Bool { d["visible"] as? Bool == true }
 
+    /// The lines on the screen: their numbers from 0 and their places in the document.
+    private func places(_ name: String) throws -> [Int: Double] {
+        var places: [Int: Double] = [:]
+        for line in try XCTUnwrap(json(name)["text"] as? [[Double]]) { places[Int(line[0])] = line[1] }
+        return places
+    }
+
     // AC-D1, FR-D14, FR-D25: the picture is in place of the code, a click opens the code, and the picture is back after that.
-    func testThePictureIsInPlaceOfTheCode() throws {
+    func testThePictureIsInPlaceOfTheCode() throws { try checkThePictureIsInPlaceOfTheCode(grow: 300) }
+
+    /// The screen of the machines of GitHub has no room for a high window.
+    func testThePictureIsInPlaceOfTheCodeInALowWindow() throws { try checkThePictureIsInPlaceOfTheCode(grow: -60) }
+
+    private func checkThePictureIsInPlaceOfTheCode(grow: Int) throws {
         let text = "# Title\n\nabove\n\n" + block("sequenceDiagram\n  Alice->>Bob: Hello") + "\nbetween\n\n" + block(c4, "plantuml") + "\nend\n"
         let url = try file("a.md", text)
         let fence = at("```mermaid", text)
-        try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), formatted,
-                    drawn(2), pause(1000), md("0"), ui("0"),
+        try launch([["op": "window-grow", "size": grow], open(url), command("mode-wysiwyg"), formatted,
+                    drawn(2), pause(1000), md("0"), ui("0"), ["op": "top-state", "path": path("0.top")],
                     select(at("above", text)), view("0"), click(fence), pause(300), ui("open"), md("open"), view("open"),
-                    select(at("between", text)), pause(300), ui("back"), md("back"), action("saveDocument"), pause(300)])
+                    select(at("between", text)), pause(300), ui("back"), md("back"), ["op": "top-state", "path": path("back.top")],
+                    action("saveDocument"), pause(300)])
         let both = try diagrams("0")
         XCTAssertEqual(both.map { $0["label"] as? String }, ["Диаграмма последовательности", "Диаграмма C4"])
         for d in both {
@@ -53,7 +66,16 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("open.ui")["focus"] as? String, "ZTextView")
         XCTAssertEqual(try diagrams("open").map(isVisible), [false, true])
         XCTAssertEqual(try json("open.view")["scrollY"] as? Double, try json("0.view")["scrollY"] as? Double, "the text above stays")
-        XCTAssertEqual(try shown("back"), try shown("0").replacingOccurrences(of: "# Title", with: "Title"))
+        // A low window scrolls to keep the line with the caret, so the first lines may be out of it, and the last one in it.
+        let again = try shown("back")
+        XCTAssertTrue(again.contains("\nbetween\n"), again)
+        for code in ["```", "Alice", "@startuml"] { XCTAssertFalse(again.contains(code), again) }
+        // The lines are where they were in the document.
+        let old = try places("0.top"), new = try places("back.top")
+        let common = old.keys.filter { new[$0] != nil }.sorted()
+        let between = text.components(separatedBy: "\n").firstIndex(of: "between") ?? -1
+        XCTAssertTrue(common.contains(between) && common.count > 3, "\(common)")
+        for line in common { XCTAssertEqual(try XCTUnwrap(old[line]), try XCTUnwrap(new[line]), accuracy: 1, "line \(line)") }
         XCTAssertEqual(try diagrams("back").map(isVisible), [true, true])
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }

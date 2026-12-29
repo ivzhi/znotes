@@ -41,17 +41,35 @@ final class EditorDecorations {
         let views = placed.filter { $0.decoration.kind == .widget && $0.decoration.widgetKind == .custom && !$0.isRevealed }
         if !views.isEmpty {
             placed.removeAll { p in
-                p.decoration.kind != .widget && views.contains { NSUnionRange($0.decoration.range, p.decoration.range) == $0.decoration.range }
+                p.decoration.kind != .widget && p.decoration.layout == nil
+                    && views.contains { NSUnionRange($0.decoration.range, p.decoration.range) == $0.decoration.range }
+            }
+            placed = placed.map { p in
+                let isUnder = views.contains { NSUnionRange($0.decoration.range, p.decoration.range) == $0.decoration.range }
+                return isUnder && p.decoration.kind == .block ? Self.spaceOnly(p) : p
             }
         }
         guard store.hasTables else { return placed }
         // A grid stands for everything in it. Its source is shown with all of its markup.
         let tables = placed.filter(\.decoration.isTable)
         guard !tables.isEmpty else { return placed }
-        return placed.filter { p in
-            guard !p.decoration.isTable, let table = tables.first(where: { NSIntersectionRange($0.decoration.range, p.decoration.range).length > 0 }) else { return true }
-            return table.isRevealed && p.decoration.kind != .hide
+        return placed.compactMap { p in
+            let d = p.decoration
+            guard !d.isTable, let table = tables.first(where: { NSIntersectionRange($0.decoration.range, d.range).length > 0 }) else { return p }
+            if table.isRevealed { return d.kind == .hide ? nil : p }
+            guard d.layout != nil else { return nil }
+            // What is around the grid stays around it.
+            return NSUnionRange(table.decoration.range, d.range) == table.decoration.range ? Self.spaceOnly(p) : p
         }
+    }
+
+    /// A block that is behind a view: only the space before it is left.
+    private static func spaceOnly(_ placed: DecorationStore.Placed) -> DecorationStore.Placed {
+        var placed = placed, layout = Decoration.Layout()
+        layout.spaceBefore = placed.decoration.layout?.spaceBefore ?? 0
+        placed.decoration.layout = layout
+        (placed.decoration.background, placed.decoration.bar, placed.decoration.isWide) = (0, 0, false)
+        return placed
     }
 
     /// Lines with decorations in `range`: sorted, without gaps between neighbors.
@@ -286,21 +304,57 @@ final class EditorDecorations {
             while i < rows.endIndex {
                 guard let blocks = rows[i].look?.blocks, level < blocks.count else { i += 1; continue }
                 let block = blocks[level], first = i, wide = rows[i].look?.wide
-                while i < rows.endIndex, let look = rows[i].look, level < look.blocks.count, look.blocks[level] == block, look.wide == wide { i += 1 }
-                let y = rows[first].minY.rounded(), height = rows[i - 1].maxY.rounded() - y
+                while i < rows.endIndex, let look = rows[i].look, level < look.blocks.count, look.blocks[level] == block, look.wide == wide {
+                    // Another block, as in two blocks of code one after the other.
+                    if i > first, rows[i].isFirst, look.reach(level)?.starts == true { break }
+                    i += 1
+                }
+                let last = rows[i - 1], start = rows[first].look?.reach(level), end = last.look?.reach(level)
+                // The room above and below the rows between them is a part of the block, too.
+                let isTop = rows[first].isFirst, isBottom = last.isLast
+                let y = (rows[first].minY - (isTop ? start?.above ?? 0 : 0)).rounded()
+                let height = (last.maxY + (isBottom ? end?.below ?? 0 : 0)).rounded() - y
                 let (left, right, around) = edges(wide)
-                fill(NSRect(x: left - around + block.x, y: y, width: right - left + 2 * around - block.x, height: height), block.background)
+                if let radius = block.radius {
+                    let box = NSRect(x: left + block.x, y: y, width: right - left - block.x - block.right, height: height)
+                    if let color = Theme.color(token: block.background), box.intersects(dirty) {
+                        color.setFill()
+                        Self.path(box, radius: radius, top: isTop && start?.starts == true, bottom: isBottom && end?.ends == true).fill()
+                    }
+                } else {
+                    fill(NSRect(x: left - around + block.x, y: y, width: right - left + 2 * around - block.x, height: height), block.background)
+                }
                 fill(NSRect(x: left + block.x, y: y, width: ParagraphLook.barWidth, height: height), block.bar)
             }
         }
         for row in rows {
             guard let look = row.look else { continue }
+            if row.isLast {
+                let (left, right, _) = edges(look.wide)
+                for rule in look.rules {
+                    fill(NSRect(x: left + rule.x, y: (row.maxY + rule.below).rounded(), width: right - left - rule.x - rule.right, height: rule.width), rule.color)
+                }
+            }
             for w in look.widgets where w.kind == .rule && NSLocationInRange(row.paragraph.location + w.at, row.range) {
                 let (left, right, _) = edges(look.wide), x = left + look.indent
                 NSColor.separatorColor.setFill()
-                NSRect(x: x, y: (row.minY + row.height / 2).rounded(), width: right - x, height: 1).fill(using: .sourceOver)
+                NSRect(x: x, y: (row.minY + (row.height - look.ruleWidth + 1) / 2).rounded(), width: right - x - look.tail, height: look.ruleWidth).fill(using: .sourceOver)
             }
         }
+    }
+
+    /// Only the corners at the edges of the block are round: the rest of it may be above or below the screen.
+    private static func path(_ box: NSRect, radius: CGFloat, top: Bool, bottom: Bool) -> NSBezierPath {
+        let r = min(radius, box.width / 2, box.height / 2)
+        guard r > 0, top || bottom else { return NSBezierPath(rect: box) }
+        let path = NSBezierPath(), (a, b) = (top ? r : 0, bottom ? r : 0)
+        path.move(to: NSPoint(x: box.minX, y: box.minY + a))
+        path.appendArc(from: NSPoint(x: box.minX, y: box.minY), to: NSPoint(x: box.midX, y: box.minY), radius: a)
+        path.appendArc(from: NSPoint(x: box.maxX, y: box.minY), to: NSPoint(x: box.maxX, y: box.midY), radius: a)
+        path.appendArc(from: NSPoint(x: box.maxX, y: box.maxY), to: NSPoint(x: box.midX, y: box.maxY), radius: b)
+        path.appendArc(from: NSPoint(x: box.minX, y: box.maxY), to: NSPoint(x: box.minX, y: box.midY), radius: b)
+        path.close()
+        return path
     }
 
     // MARK: Width
@@ -330,14 +384,17 @@ final class EditorDecorations {
     }
 
     private func measured(_ range: NSRange) -> CGFloat {
-        let styles = store.decorations(in: NSRange(location: range.location, length: 1)).map(\.decoration).filter { $0.kind == .style }
+        let decorations = store.decorations(in: NSRange(location: range.location, length: 1)).map(\.decoration)
+        let styles = decorations.filter { $0.kind == .style }
         let text = textView.font ?? .monospacedSystemFont(ofSize: 13, weight: .regular)
         let scale = styles.reduce(1) { $0 * ($1.fontScale > 0 ? CGFloat($1.fontScale) : 1) }
         let base = styles.contains { $0.styles.contains(.mono) } ? editor?.styler.mono ?? text : text
         let font = scale == 1 ? base : NSFont(descriptor: base.fontDescriptor, size: text.pointSize * scale) ?? base
         if measure?.font != font { measure = (font, LineMeasure(font: font, tab: textView.defaultParagraphStyle?.defaultTabInterval ?? 0)) }
+        var padding: CGFloat = 0
+        for block in decorations where block.kind == .block { padding += CGFloat(block.layout?.padX ?? 0) * text.pointSize * 2 }
         let widest = measure?.lines.widest(in: textView.text, NSIntersectionRange(range, NSRange(location: 0, length: textView.text.length)), enough: TextColumn.widest) ?? 0
-        return min(TextColumn.widest, ceil((widest + 1 + (editor?.lineBreakLabelWidth ?? 0)) / 64) * 64)
+        return min(TextColumn.widest, ceil((widest + padding + 1 + (editor?.lineBreakLabelWidth ?? 0)) / 64) * 64)
     }
 
     /// Blocks with a changed text.
@@ -424,7 +481,7 @@ final class EditorDecorations {
               let fragment = manager.textLayoutFragment(for: at) else { return nil }
         let r = fragment.frameForTextAttachment(at: at), origin = textView.textContainerOrigin
         guard !r.isEmpty, r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else { return nil }
-        return r.offsetBy(dx: fragment.layoutFragmentFrame.minX + origin.x, dy: fragment.layoutFragmentFrame.minY + origin.y)
+        return r.offsetBy(dx: fragment.layoutFragmentFrame.minX + origin.x, dy: fragment.layoutFragmentFrame.minY + origin.y - widget.lift)
     }
 
     func used(_ widget: ParagraphLook.Widget) {

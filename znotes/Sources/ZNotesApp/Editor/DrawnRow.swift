@@ -13,6 +13,9 @@ struct DrawnRow {
     var look: ParagraphLook?
 
     var maxY: CGFloat { minY + height }
+    /// Of its paragraph.
+    var isFirst: Bool { range.location == paragraph.location }
+    var isLast: Bool { NSMaxRange(range) >= NSMaxRange(paragraph) }
 
     /// The same row after an edit elsewhere; nil when the edit replaced its start.
     func moved(byEdit edited: NSRange, changeInLength delta: Int) -> DrawnRow? {
@@ -41,6 +44,8 @@ struct DrawnRow {
             let top = origin + fragment.layoutFragmentFrame.minY
             let look = (fragment.textElement as? ColoredParagraph)?.look
             for line in fragment.textLineFragments {
+                // The empty row after the last line break is not a part of that line for the reader.
+                let look = line.characterRange.length > 0 ? look : nil
                 rows.append(DrawnRow(range: NSRange(location: start + line.characterRange.location, length: line.characterRange.length), paragraph: paragraph,
                                      minY: top + line.typographicBounds.minY, height: line.typographicBounds.height, look: look))
             }

@@ -1,0 +1,282 @@
+import AppKit
+import XCTest
+import ZNotesPluginABI
+@testable import ZNotesApp
+@testable import ZNotesCore
+@testable import ZNotesPlugins
+
+/// The room blocks take (`ZnLayout`): heights of rows, paddings, spaces and lines under the text.
+final class DecorationLayoutTests: DecorationTestCase {
+    private func block(_ r: NSRange, background: UInt32 = 0, bar: UInt32 = 0, _ change: (inout Decoration.Layout) -> Void) -> Decoration {
+        var d = Decoration(.block, r), layout = Decoration.Layout()
+        change(&layout)
+        (d.background, d.bar, d.layout) = (background, bar, layout)
+        return d
+    }
+
+    private let code = UInt32(ZN_COLOR_CODE_BG.rawValue), quote = UInt32(ZN_COLOR_QUOTE_BAR.rawValue)
+    private var size: CGFloat { tv.font!.pointSize }
+    private func row(_ line: Int, file: StaticString = #filePath, _ at: UInt = #line) throws -> DrawnRow {
+        let start = editor.lineIndex.start(ofLine: line)
+        return try XCTUnwrap(tv.drawnRows.first { $0.range.location == start && $0.range.length > 0 }, "line \(line)", file: file, line: at)
+    }
+    /// Lines from `first` to `last` with their breaks.
+    private func lines(_ first: Int, _ last: Int) -> NSRange {
+        let start = editor.lineIndex.start(ofLine: first), index = editor.lineIndex
+        return NSRange(location: start, length: (last + 1 < index.lineCount ? index.start(ofLine: last + 1) : index.length) - start)
+    }
+
+    func testHeightsAndSpaces() throws {
+        for size in [9.0, 13, 24] {
+            var s = AppSettings()
+            s.fontSize = size
+            make("a\nb\n\n\nc\nd", settings: s)
+            set([block(range("a")) { $0.lineHeight = 2 }, block(range("b")) { ($0.lineHeight, $0.spaceBefore) = (3, 1) },
+                 block(lines(2, 2)) { $0.emptyHeight = 0.5 }, block(lines(3, 3)) { ($0.emptyHeight, $0.lineHeight) = (4, 5) }])
+            XCTAssertEqual(try row(0).height, 2 * size, accuracy: 0.1)
+            XCTAssertEqual(try row(1).minY - row(0).maxY, size, accuracy: 0.1, "\(size)")
+            XCTAssertEqual(try row(1).height, 3 * size, accuracy: 0.1)
+            XCTAssertEqual(try row(2).height, 0.5 * size, accuracy: 0.1)
+            XCTAssertEqual(try row(3).height, 4 * size, accuracy: 0.1, "exactly, also when a row of text is higher")
+            XCTAssertEqual(try row(4).minY, try row(3).maxY, accuracy: 0.1)
+            // The numbers stand at their rows.
+            let numbers = editor.ruler.visibleLines()
+            XCTAssertEqual(numbers.map(\.line), Array(0...5))
+            for n in numbers { XCTAssertEqual(n.row.minY, try row(n.line).minY, accuracy: 0.1) }
+        }
+    }
+
+    /// All the lines of a paragraph stand the same, also one that begins with a small raised letter, with code or with an emoji.
+    func testTheFirstLetterDoesNotMoveItsRow() throws {
+        for size in [9.0, 13, 24] {
+            var s = AppSettings()
+            s.fontSize = size
+            make("text word\nsup word\nword sup\ncode word\n😀 word\nword 😀\nsup", settings: s)
+            func style(_ r: NSRange, _ styles: Decoration.Styles) -> Decoration {
+                var d = Decoration(.style, r)
+                d.styleFlags = styles.rawValue
+                return d
+            }
+            set([block(NSRange(location: 0, length: editor.lineIndex.length)) { $0.lineHeight = 1.55 }]
+                + (0...2).map { style(range("sup", $0), .superscript) } + [style(range("code"), .mono)])
+            func look(_ line: Int) throws -> CGFloat { try XCTUnwrap(paragraph(at: editor.lineIndex.start(ofLine: line))?.look).lift }
+            for line in 1...5 { XCTAssertEqual(try look(line), try look(0), "line \(line), size \(size)") }
+        }
+    }
+
+    /// The row is not lower than its text, and the text is in its middle: ink at the same distance from both edges.
+    func testTextIsInTheMiddleOfItsRow() throws {
+        make("HHHH\nHHHH")
+        set([block(range("HHHH")) { $0.lineHeight = 4 }, block(range("HHHH", 1)) { $0.lineHeight = 0.1 }])
+        XCTAssertGreaterThan(try row(1).height, size)
+        let first = try row(0), picture = Picture(tv), x = point(1, dx: 0).x
+        let ink = stride(from: first.minY, to: first.maxY, by: 0.5).filter { y in
+            stride(from: x - 6, to: x + 6, by: 0.5).contains { picture.color($0, y).brightnessComponent < 0.5 }
+        }
+        let above = try XCTUnwrap(ink.first) - first.minY, below = try first.maxY - XCTUnwrap(ink.last)
+        XCTAssertEqual(above, below, accuracy: 3)
+        // The match and the text move together.
+        let font = try XCTUnwrap(tv.font)
+        XCTAssertEqual(try XCTUnwrap(paragraph(at: 0)?.look).lift, (4 * size - font.ascender + font.descender) / 2, accuracy: 1)
+    }
+
+    func testPaddingsMoveTheTextAndAddUp() throws {
+        make("x\nab\ny")
+        let before = point(range("ab").location, dx: 0).x, plain = try row(1).minY
+        set([block(range("ab"), bar: quote) { $0.padX = 1 }, block(range("ab"), background: code) { ($0.padX, $0.padY, $0.spaceBefore) = (0.5, 0.75, 0.25) }])
+        XCTAssertEqual(point(range("ab").location, dx: 0).x, before + 3 + 1.5 * size, accuracy: 0.5)
+        XCTAssertEqual(try row(1).minY, plain + size, accuracy: 0.5)
+        XCTAssertEqual(try row(2).minY - row(1).maxY, 0.75 * size, accuracy: 0.5)
+        // The background is around the text, the space is outside of it, and the bar is beside both.
+        let picture = Picture(tv), line = try row(1), x = before + 3 + 1.25 * size
+        let back = picture.color(tv.visibleRect.maxX - 1, line.maxY - 1)
+        XCTAssertNotEqual(picture.color(x, line.minY - 0.6 * size), back)
+        XCTAssertNotEqual(picture.color(x, line.maxY + 0.6 * size), back)
+        XCTAssertEqual(picture.color(x, line.minY - 0.9 * size), back)
+        XCTAssertNotEqual(picture.color(before + 1.5, line.minY - 0.9 * size), back)
+    }
+
+    /// A long line wraps before the right padding, and only its first and last rows are at the edges of the block.
+    func testPaddingsOfAWrappedLine() throws {
+        make(String(repeating: "word ", count: 60) + "\nx")
+        set([block(range("word"), background: code) { _ in }])
+        let free = tv.drawnRows.filter { $0.paragraph.location == 0 }
+        set([block(lines(0, 0), background: code) { ($0.padX, $0.padY, $0.lineHeight) = (4, 1, 2) }])
+        let rows = tv.drawnRows.filter { $0.paragraph.location == 0 }
+        XCTAssertGreaterThan(rows.count, free.count)
+        XCTAssertLessThan(rows.map(\.range.length).max()!, free.map(\.range.length).max()!)
+        for (a, b) in zip(rows, rows.dropFirst()) { XCTAssertEqual(a.maxY, b.minY, accuracy: 0.1) }
+        XCTAssertEqual(try row(1).minY - rows.last!.maxY, size, accuracy: 0.5)
+    }
+
+    /// The padding stands in place of a hidden first or last line, and goes while that line is shown.
+    func testPaddingInPlaceOfHiddenLines() throws {
+        make("a\n```\nb\n  ```\nc")
+        let all = NSRange(location: 2, length: range("  ```").location + 5 - 2)
+        let marks = [range("```"), range("```", 1)].map { Decoration(.hide, $0, reveal: .inside(all)) }
+        set([block(all, background: code) { ($0.padY, $0.lineHeight, $0.emptyHeight) = (1, 2, 2) }] + marks)
+        XCTAssertEqual(try row(2).minY - row(0).maxY, size, accuracy: 0.5)
+        XCTAssertEqual(try row(4).minY - row(2).maxY, size, accuracy: 0.5)
+        XCTAssertEqual(editor.ruler.visibleLines().map(\.line), [0, 2, 4])
+        select(range("b").location)
+        XCTAssertEqual(try row(1).minY - row(0).maxY, 0, accuracy: 0.5)
+        XCTAssertEqual(try row(1).height, 2 * size, accuracy: 0.1)
+        XCTAssertEqual(try row(3).height, 2 * size, accuracy: 0.1)
+        XCTAssertEqual(try row(4).minY - row(3).maxY, 0, accuracy: 0.5)
+    }
+
+    /// The empty row after the last break is under the padding.
+    func testPaddingAtTheEndOfTheText() throws {
+        make("a\nb\n")
+        set([block(lines(1, 1), background: code) { $0.padY = 2 }])
+        let last = try XCTUnwrap(tv.drawnRows.last)
+        XCTAssertEqual(last.range.length, 0)
+        XCTAssertEqual(last.minY - (try row(1).maxY), 2 * size, accuracy: 0.5)
+        XCTAssertNil(last.look)
+        select(4)
+        type("c")
+        XCTAssertEqual(try row(2).minY - row(1).maxY, 2 * size, accuracy: 0.5)
+    }
+
+    /// A line that has only marks has the height of an empty one, whether they are seen or not.
+    func testALineWithOnlyMarks() throws {
+        make("a\n> \nb")
+        set([block(lines(1, 1)) { ($0.emptyHeight, $0.lineHeight) = (0.9, 3) }, Decoration(.hide, range("> "), reveal: .onItsLines)])
+        XCTAssertEqual(try row(1).height, 0.9 * size, accuracy: 0.1)
+        select(range("> ").location)
+        XCTAssertFalse(isHidden(2))
+        XCTAssertEqual(try row(1).height, 0.9 * size, accuracy: 0.1)
+        // A widget is not nothing.
+        set([block(lines(1, 1)) { ($0.emptyHeight, $0.lineHeight) = (0.9, 3) }, widget(.checkbox, range(">"))])
+        XCTAssertEqual(try row(1).height, 3 * size, accuracy: 0.1)
+    }
+
+    func testLineUnderTheText() throws {
+        make("a\nb")
+        set([block(range("a")) { ($0.rule, $0.ruleGap, $0.ruleWidth, $0.padY) = (quote, 0.5, 2, 1) }])
+        let a = try row(0), y = a.maxY + 1.5 * size
+        XCTAssertEqual(try row(1).minY, y + 2, accuracy: 0.5)
+        let picture = Picture(tv), x = tv.visibleRect.midX
+        let ink = stride(from: a.maxY, to: y + 6, by: 0.5).filter { picture.color(x, $0) != picture.color(x, a.maxY) }
+        XCTAssertEqual(try XCTUnwrap(ink.first), y.rounded(), accuracy: 0.6)
+        XCTAssertEqual(CGFloat(ink.count) / 2, 2, accuracy: 0.5)
+    }
+
+    /// Two blocks one right after the other are two rectangles with round corners.
+    func testNeighborsAreNotOneBlock() throws {
+        make("a\nb")
+        let layout = { (l: inout Decoration.Layout) in (l.padX, l.padY, l.cornerRadius) = (1, 1, 8) }
+        set([block(range("a"), background: code, layout), block(range("b"), background: code, layout)])
+        let a = try row(0), picture = Picture(tv), left = point(0, dx: 0).x - size
+        let y = a.maxY + size
+        XCTAssertNotEqual(picture.color(left + 20, y - 1), picture.color(left + 0.5, y - 1), "the corner below the first")
+        XCTAssertNotEqual(picture.color(left + 20, y + 1.5), picture.color(left + 0.5, y + 1.5), "the corner above the second")
+    }
+
+    /// The selection fills the space between the blocks.
+    func testSelectionHasNoGaps() throws {
+        make("aaaa\nbbbb\ncccc")
+        set([block(range("aaaa"), background: code) { ($0.padY, $0.padX) = (1, 1) }, block(range("bbbb")) { ($0.spaceBefore, $0.lineHeight) = (1, 2) },
+             block(range("cccc"), bar: quote) { ($0.spaceBefore, $0.padX) = (2, 1) }])
+        let x = point(range("cccc").location + 1).x
+        window.key = true
+        let before = Picture(tv)
+        select(0, tv.text.length)
+        let picture = Picture(tv)
+        for y in stride(from: try row(0).minY + 1, to: try row(1).maxY, by: 1) {
+            XCTAssertNotEqual(picture.color(x + 200, y), before.color(x + 200, y), "\(y)")
+        }
+        // The last line has no break: only its text is selected, and the space above it.
+        for y in stride(from: try row(1).maxY, to: try row(2).minY + 2, by: 1) {
+            XCTAssertNotEqual(picture.color(x, y), before.color(x, y), "\(y)")
+        }
+    }
+
+    /// A match is as high as its letters, not as the row.
+    func testMatchesAreInsideTheRow() throws {
+        make("aaaa word")
+        set([block(range("aaaa word")) { $0.lineHeight = 4 }])
+        editor.searchHighlight = try TextSearch(pattern: "word", replacement: "", options: SearchOptions(caseSensitive: true, wholeWord: false, regex: false))
+        settle()
+        let r = try row(0), picture = Picture(tv), x = point(range("word").location + 4, dx: -1).x
+        XCTAssertEqual(picture.color(x, r.minY + 3), picture.color(x + 100, r.minY + 3))
+        XCTAssertEqual(picture.color(x, r.maxY - 3), picture.color(x + 100, r.maxY - 3))
+        XCTAssertNotEqual(picture.color(x, r.minY + r.height / 2 + 4), picture.color(x + 100, r.minY + r.height / 2 + 4))
+    }
+
+    /// Every row that is seen, down and up again; and a click in the room around a row goes to a row next to it.
+    func testArrowsAndClicks() throws {
+        make("one\ntwo\n\n###\nfive\nsix\n")
+        set([block(range("one")) { $0.lineHeight = 2 }, block(range("two"), background: code) { ($0.padY, $0.spaceBefore) = (1.5, 1) },
+             block(lines(2, 2)) { $0.emptyHeight = 0.9 }, Decoration(.hide, range("###")), block(range("five")) { $0.spaceBefore = 3 }])
+        var seen: [Int] = []
+        for _ in 0..<5 { press(#selector(NSResponder.moveDown(_:))); seen.append(editor.caretPosition().line) }
+        XCTAssertEqual(seen, [2, 3, 5, 6, 7])
+        seen = []
+        for _ in 0..<5 { press(#selector(NSResponder.moveUp(_:))); seen.append(editor.caretPosition().line) }
+        XCTAssertEqual(seen, [6, 5, 3, 2, 1])
+        let two = try row(1), x = point(range("two").location + 1).x
+        for y in [two.minY - 1.2 * size, two.minY - 2, two.maxY + 2, two.maxY + 1.2 * size] {
+            select(tv.text.length)
+            drag([NSPoint(x: x, y: y)])
+            XCTAssertEqual(editor.caretPosition().line, 2, "\(y)")
+        }
+        let five = try row(4)
+        drag([NSPoint(x: x, y: five.minY - size)])
+        XCTAssertEqual(editor.caretPosition().line, 5)
+    }
+
+    /// Lines behind a view get only the space before the block.
+    func testBehindAView() throws {
+        make("a\n1\n2\n3\nb")
+        let all = NSRange(location: 2, length: 5)
+        let around = block(all, background: code) { ($0.spaceBefore, $0.padY, $0.lineHeight, $0.emptyHeight, $0.padX) = (1, 2, 3, 3, 1) }
+        set([around, widget(.custom, all, height: 80, reveal: .inside(all))])
+        XCTAssertEqual(try row(1).minY - row(0).maxY, size, accuracy: 0.5)
+        XCTAssertEqual(try row(1).height, 80, accuracy: 0.5)
+        XCTAssertEqual(try row(4).minY, try row(1).maxY, accuracy: 0.5)
+        XCTAssertEqual(editor.ruler.visibleLines().map(\.line), [0, 1, 4])
+        XCTAssertEqual(paragraph(at: 2)?.look?.blocks, [])
+        select(2)
+        XCTAssertEqual(try row(1).height, 3 * size, accuracy: 0.1)
+        XCTAssertEqual(paragraph(at: 2)?.look?.blocks.count, 1)
+    }
+
+    /// A picture is higher than its row: it is not cut, and nothing under it moves into it.
+    func testAPictureInARow() throws {
+        make("a b\nc")
+        set([block(range("a b")) { $0.lineHeight = 2 }, widget(.custom, range("b"), height: 90, width: 50)])
+        let look = try XCTUnwrap(paragraph(at: 0)?.look), w = try XCTUnwrap(look.widgets.first)
+        let rect = try XCTUnwrap(editor.decorations.rect(of: w, inParagraphAt: 0))
+        XCTAssertEqual(rect.height, 90, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(rect.minY, try row(0).minY - 0.5)
+        XCTAssertLessThanOrEqual(rect.maxY, try row(1).minY + 0.5)
+    }
+
+    /// Between the ordinary and the bold weight, together with other styles; bold in a font that has nothing there.
+    func testSemibold() throws {
+        make("aa bb cc dd")
+        func style(_ part: String, _ styles: Decoration.Styles) -> Decoration {
+            var d = Decoration(.style, range(part))
+            d.styleFlags = styles.rawValue
+            return d
+        }
+        func font(_ part: String) throws -> NSFont { try XCTUnwrap(attribute(.font, at: range(part).location, as: NSFont.self)) }
+        func weight(_ part: String) throws -> CGFloat {
+            (try font(part).fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0
+        }
+        let all = [style("aa bb cc", .semibold), style("bb", .italic), style("cc", .bold)]
+        doc.monospaced = false
+        for (name, semibold) in [(nil, 0.3), ("Avenir Next", 0.3), ("Georgia", 0.4)] as [(String?, CGFloat)] {
+            var s = AppSettings()
+            if let name { s.textFontName = name }
+            editor.apply(settings: s)
+            set(all)
+            XCTAssertEqual(try weight("aa"), semibold, accuracy: 0.01, name ?? "")
+            XCTAssertEqual(try weight("bb"), semibold, accuracy: 0.01, name ?? "")
+            XCTAssertTrue(try font("bb").fontDescriptor.symbolicTraits.contains(.italic), name ?? "")
+            XCTAssertEqual(try weight("cc"), 0.4, accuracy: 0.01, name ?? "")
+            XCTAssertEqual(try weight("dd"), 0, accuracy: 0.01, name ?? "")
+        }
+    }
+}

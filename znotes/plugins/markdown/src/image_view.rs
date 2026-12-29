@@ -371,9 +371,9 @@ impl Area {
         (width >= 1.0 && height >= 1.0).then_some(Area { width, column, height, scale })
     }
 
-    /// For an image that has to stay in the column.
-    pub fn of_column(&self) -> Self {
-        Area { width: self.column, ..*self }
+    /// For an image that has to stay in the column, less what is around the text there.
+    pub fn of_column(&self, around: f64) -> Self {
+        Area { width: (self.column - around).max(1.0), ..*self }
     }
 
     /// Not wider than the text, not higher than its visible part, not larger than the image itself.
@@ -410,7 +410,8 @@ mod tests {
             assert_eq!(area.fit(size), want, "{size:?}");
         }
         assert_eq!(area.pixels(), (800, 600));
-        assert_eq!(area.of_column().fit((800.0, 100.0)), (200.0, 25.0));
+        assert_eq!(area.of_column(0.0).fit((800.0, 100.0)), (200.0, 25.0));
+        assert_eq!(area.of_column(40.0).fit((800.0, 100.0)), (160.0, 20.0));
         for (size, pixels, want) in [
             ((400.0, 3000.0), (80, 600), false),
             ((400.0, 3000.0), (79, 600), true),

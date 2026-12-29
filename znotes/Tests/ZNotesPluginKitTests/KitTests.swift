@@ -90,6 +90,29 @@ final class KitTests: XCTestCase {
         try doc.setDecorations(["Note", "Tip"].map { ZNotesDecoration(id: 1, range: range, kind: .widget(.text($0))) }, layer: 0, revision: 1)
     }
 
+    /// Only a block has a layout, and every one points to its own while the host reads it.
+    func testLayoutsReachTheHost() throws {
+        table.pointee.set_decorations = { _, _, _, _, list in
+            let d = UnsafeBufferPointer(start: list.ptr.assumingMemoryBound(to: ZnDecoration.self), count: list.n)
+            let heights = d.map { x -> Float in
+                guard x.flags & UInt32(ZN_DECO_LAYOUT) != 0, let data = x.widget_data else { return -1 }
+                let l = data.assumingMemoryBound(to: ZnLayout.self).pointee
+                return l.struct_size == UInt32(MemoryLayout<ZnLayout>.size) && l.rule_token == ZN_COLOR_LINK.rawValue && l.rule_width == 2 ? l.line_height : -2
+            }
+            return ZnStatus(heights == [1, -1, 3, -1] ? ZN_OK : ZN_ERR_INVALID_ARG)
+        }
+        func block(_ height: Float?, _ kind: ZNotesDecoration.Kind = .block()) -> ZNotesDecoration {
+            var d = ZNotesDecoration(id: 1, range: range, kind: kind)
+            d.layout = height.map {
+                var l = ZNotesLayout()
+                (l.lineHeight, l.rule, l.ruleWidth) = ($0, ZN_COLOR_LINK, 2)
+                return l
+            }
+            return d
+        }
+        try doc.setDecorations([block(1), block(nil), block(3), block(4, .style(flags: 0))], layer: 0, revision: 1)
+    }
+
     func testStyleFields() {
         let d = raw(.style(flags: UInt32(ZN_STYLE_ITALIC), fontScale: 1.5, foreground: ZN_COLOR_LINK, background: ZN_COLOR_CODE_BG))
         XCTAssertEqual(d.kind, ZN_DECO_STYLE.rawValue)
