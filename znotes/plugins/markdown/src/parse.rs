@@ -4,7 +4,8 @@ use crate::directives;
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{Node, NodeValue, Sourcepos};
 use comrak::options::BrokenLinkReference;
-use comrak::{parse_document, Anchorizer, Arena, Options, ResolvedReference};
+use comrak::{parse_document, try_parse_document, Anchorizer, Arena, Options, ResolvedReference};
+use core::cell::Cell;
 use core::ops::Range;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -62,7 +63,13 @@ const FOR_SUPERSCRIPT_AT_LAST: core::ops::RangeInclusive<char> = '\u{e}'..='\u{1
 ///
 /// `:name:` of an emoji is a `ShortCode` only where nothing is glued to it, see `refuse_emoji`.
 pub fn parse<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
-    let root = directives::parse(text, |text| parse_marks(arena, text));
+    let reader = Reader { tables: Cell::new(true) };
+    let blocks = directives::blocks(text, |text, see| see(reader.look(&Arena::new(), text)));
+    let mut root = reader.marks(arena, &directives::as_fences(text, &blocks));
+    // With other definitions than in `look` there may be other blocks.
+    if !directives::are_all_blocks(root, &blocks) {
+        root = reader.without_marks(arena, text);
+    }
     if has_emoji(text) {
         refuse_emoji(root, text);
     }
@@ -72,29 +79,96 @@ pub fn parse<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
     root
 }
 
-fn parse_marks<'a>(arena: &'a Arena<'a>, text: &str) -> Node<'a> {
-    let mut o = options();
-    // An ordinary document takes no more time than without them.
-    o.extension.highlight = text.contains(HIGHLIGHT);
-    o.extension.superscript = text.contains(SUPERSCRIPT);
-    // Without it one `~` would strike out.
-    o.extension.subscript = text.contains(SUBSCRIPT);
+/// Nodes that a document may have: for a byte of its text, and besides. Every written cell takes at least a byte, but the
+/// parser also adds the missing ones.
+const NODES: usize = 2;
+const SPARE_NODES: usize = 50_000;
+
+/// The parser with the options of one document.
+struct Reader {
+    /// `false`: its tables have far more cells than are written, and stay a text.
+    tables: Cell<bool>,
+}
+
+impl Reader {
+    fn read<'a>(&self, arena: &'a Arena<'a>, text: &str, o: &mut Options) -> Node<'a> {
+        if self.tables.get() && text.contains('|') {
+            let most = arena.len() + text.len() * NODES + SPARE_NODES;
+            count_call();
+            if let Ok(root) = try_parse_document(arena, text, o, &|| arena.len() > most) {
+                return root;
+            }
+            self.tables.set(false);
+        }
+        o.extension.table = self.tables.get();
+        count_call();
+        parse_document(arena, text, o)
+    }
+
+    /// Only for the places of blocks: marks in their texts are not read.
+    fn look<'a>(&self, arena: &'a Arena<'a>, text: &str) -> Node<'a> {
+        let mut o = options();
+        blocks_of(text, &mut o);
+        let text = if o.extension.description_lists { hide_definitions(text) } else { Cow::Borrowed(text) };
+        self.read(arena, &text, &mut o)
+    }
+
+    fn marks<'a>(&self, arena: &'a Arena<'a>, text: &str) -> Node<'a> {
+        let mut o = options();
+        // An ordinary document takes no more time than without them.
+        o.extension.highlight = text.contains(HIGHLIGHT);
+        o.extension.superscript = text.contains(SUPERSCRIPT);
+        // Without it one `~` would strike out.
+        o.extension.subscript = text.contains(SUBSCRIPT);
+        o.extension.shortcodes = has_emoji(text);
+        blocks_of(text, &mut o);
+        let root = self.read(arena, text, &mut o);
+        let e = &o.extension;
+        if !(e.highlight || e.superscript || e.subscript || e.description_lists) || !has_new(root) {
+            return root;
+        }
+        self.by_rules(arena, text, root, &mut o).unwrap_or_else(|| {
+            o.extension.highlight = false;
+            o.extension.superscript = false;
+            o.extension.description_lists = false;
+            self.read(arena, text, &mut o)
+        })
+    }
+
+    /// The text as it is written, parsed once: `==`, `^`, `~` and definitions stay a text.
+    fn without_marks<'a>(&self, arena: &'a Arena<'a>, text: &str) -> Node<'a> {
+        let mut o = options();
+        o.extension.shortcodes = has_emoji(text);
+        blocks_of(text, &mut o);
+        o.extension.description_lists = false;
+        self.read(arena, text, &mut o)
+    }
+}
+
+/// Every call of the parser is counted in tests.
+fn count_call() {
+    #[cfg(test)]
+    tests::CALLS.with(|c| c.set(c.get() + 1));
+}
+
+/// Blocks that not every document has.
+fn blocks_of(text: &str, o: &mut Options) {
     o.extension.description_lists = has_definition(text);
     o.extension.footnotes = has_note(text);
     o.extension.alerts = text.contains("[!");
-    o.extension.shortcodes = has_emoji(text);
     o.parse.leave_footnote_definitions = true;
-    let root = parse_document(arena, text, &o);
-    let e = &o.extension;
-    if !(e.highlight || e.superscript || e.subscript || e.description_lists) || !has_new(root) {
-        return root;
+}
+
+/// `~ text` is never a definition.
+fn hide_definitions(text: &str) -> Cow<'_, str> {
+    let mut out = Cow::Borrowed(text);
+    for (at, _) in text.match_indices(SUBSCRIPT) {
+        let after = text.as_bytes().get(at + 1);
+        if matches!(after, None | Some(b' ' | b'\t' | b'\r' | b'\n')) && !text[..at].ends_with(SUBSCRIPT) {
+            out.to_mut().replace_range(at..at + 1, "\u{1}");
+        }
     }
-    parse_by_rules(arena, text, root, &mut o).unwrap_or_else(|| {
-        o.extension.highlight = false;
-        o.extension.superscript = false;
-        o.extension.description_lists = false;
-        parse_document(arena, text, &o)
-    })
+    out
 }
 
 /// What stands for every kind of marks.
@@ -132,46 +206,56 @@ impl Masks {
     }
 }
 
-/// `None`: nothing to put in place of the marks.
-fn parse_by_rules<'a>(arena: &'a Arena<'a>, text: &str, first: Node<'a>, o: &mut Options) -> Option<Node<'a>> {
-    let lines = line_starts(text);
-    let mut wrong = wrong_marks(first, text, &lines, false);
-    if wrong.is_empty() {
-        return Some(first);
-    }
-    let masks = Masks::new(text, first)?;
-    // The definition `[a==b]: u` is not in the text of a paragraph, and its name stays as it is.
-    let mut links = HashMap::new();
-    for n in first.descendants() {
-        if let NodeValue::Link(l) | NodeValue::Image(l) = &n.data.borrow().value {
-            if let Some(name) = l.reference.as_ref().filter(|r| masks.0.iter().any(|m| r.contains(m.0))) {
-                links.entry(name.clone()).or_insert_with(|| (l.url.clone(), l.title.clone()));
+impl Reader {
+    /// `None`: nothing to put in place of the marks.
+    fn by_rules<'a>(&self, arena: &'a Arena<'a>, text: &str, first: Node<'a>, o: &mut Options) -> Option<Node<'a>> {
+        let lines = line_starts(text);
+        let mut wrong = wrong_marks(first, text, &lines, false);
+        if wrong.is_empty() {
+            return Some(first);
+        }
+        let masks = Masks::new(text, first)?;
+        // The definition `[a==b]: u` is not in the text of a paragraph, and its name stays as it is.
+        let mut links = HashMap::new();
+        for n in first.descendants() {
+            if let NodeValue::Link(l) | NodeValue::Image(l) = &n.data.borrow().value {
+                if let Some(name) = l.reference.as_ref().filter(|r| masks.0.iter().any(|m| r.contains(m.0))) {
+                    links.entry(name.clone()).or_insert_with(|| (l.url.clone(), l.title.clone()));
+                }
             }
         }
-    }
-    let names = masks.clone();
-    o.parse.broken_link_callback = Some(Arc::new(move |link: BrokenLinkReference| {
-        let name = names.restored(link.normalized);
-        let (url, title) = links.get(name.as_deref().unwrap_or(link.normalized))?;
-        Some(ResolvedReference::new(url.clone(), title.clone()))
-    }));
-    let mut masked = text.to_string();
-    for round in 2..=ROUNDS {
-        for (at, mark) in wrong {
-            masked.replace_range(at..at + mark.len(), masks.of(mark));
-        }
-        let root = parse_document(arena, &masked, o);
-        wrong = wrong_marks(root, &masked, &lines, round + 1 >= ROUNDS);
-        if wrong.is_empty() {
-            each_string(root, |s| {
-                if let Some(restored) = masks.restored(s) {
-                    *s = Cow::Owned(restored);
+        let names = masks.clone();
+        o.parse.broken_link_callback = Some(Arc::new(move |link: BrokenLinkReference| {
+            let name = names.restored(link.normalized);
+            let (url, title) = links.get(name.as_deref().unwrap_or(link.normalized))?;
+            Some(ResolvedReference::new(url.clone(), title.clone()))
+        }));
+        let mut masked = text.to_string();
+        for round in 2..=ROUNDS {
+            for (at, mark) in wrong {
+                masked.replace_range(at..at + mark.len(), masks.of(mark));
+            }
+            let all = round + 1 >= ROUNDS;
+            // Mostly the second time is the last one. If not, trees that are not the last one do not stay in memory.
+            if round > 2 {
+                wrong = wrong_marks(self.read(&Arena::new(), &masked, o), &masked, &lines, all);
+                if !wrong.is_empty() {
+                    continue;
                 }
-            });
-            return Some(root);
+            }
+            let root = self.read(arena, &masked, o);
+            wrong = wrong_marks(root, &masked, &lines, all);
+            if wrong.is_empty() {
+                each_string(root, |s| {
+                    if let Some(restored) = masks.restored(s) {
+                        *s = Cow::Owned(restored);
+                    }
+                });
+                return Some(root);
+            }
         }
+        None
     }
-    None
 }
 
 /// There may be a line that starts with `:` and a space, after the marks of quotes and lists.
@@ -736,6 +820,77 @@ pub fn line_starts(text: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// How many times the parser has read a text.
+        pub static CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Calls of the parser, nodes that stay in memory, and tables.
+    fn work(text: &str) -> (usize, usize, usize) {
+        CALLS.with(|c| c.set(0));
+        let arena = Arena::new();
+        let root = parse(&arena, text);
+        let tables = root.descendants().filter(|n| matches!(n.data.borrow().value, NodeValue::Table(_))).count();
+        (CALLS.with(Cell::get), arena.len(), tables)
+    }
+
+    #[test]
+    fn work_for_one_document() {
+        assert_eq!(work("a").0, 1);
+        assert_eq!(work("::: mermaid\nA\n:::\n").0, 2);
+        for wrong in ["> ::: mermaid\n> A\n\n:::\n\n", "```\n::: mermaid\nA\n:::\n```\n\n> ::: mermaid\n\n:::\n\n"] {
+            for marks in ["", "a==b c==d\n\n", ":tent: a:b:c\n\n", "==a ^b==c^ ~d ==e^ f==g~ ==h\n\n"] {
+                for count in [1, 9, 100] {
+                    let calls = work(&format!("{marks}{}", wrong.repeat(count))).0;
+                    assert!(calls <= 20, "{calls} {count} {wrong:?} {marks:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tables_with_many_missing_cells() {
+        let table = |columns: usize, rows: usize| {
+            format!("{}\n{}\n{}\n", "a|".repeat(columns), "-|".repeat(columns), "b\n".repeat(rows))
+        };
+        let (_, nodes, tables) = work(&table(100, 100));
+        assert!(tables == 1 && nodes > 10_000);
+        // Over the limit the parser is stopped and called again: both calls are counted. Emoji and blocks stay.
+        let over = format!("{}\n:tent:\n\n::: mermaid\nA\n:::\n", table(700, 700));
+        let arena = Arena::new();
+        CALLS.with(|c| c.set(0));
+        let root = parse(&arena, &over);
+        let has = |want: fn(&NodeValue) -> bool| root.descendants().any(|n| want(&n.data.borrow().value));
+        assert!(!has(|v| matches!(v, NodeValue::Table(_))));
+        assert!(has(|v| matches!(v, NodeValue::ShortCode(_))));
+        assert!(has(|v| matches!(v, NodeValue::CodeBlock(c) if c.fenced && c.closed)));
+        assert_eq!(CALLS.with(Cell::get), 3);
+        // The document has no tables then.
+        let text = table(700, 700);
+        let (calls, nodes, tables) = work(&text);
+        assert!(calls == 2 && tables == 0 && nodes < 100_000, "{calls} {nodes} {tables}");
+        // As many cells that are written.
+        let (_, _, tables) =
+            work(&format!("{}{}", table(700, 0).trim_end(), format!("\n{}", "b|".repeat(700)).repeat(700)));
+        assert_eq!(tables, 1);
+    }
+
+    /// Every step of the search for blocks and marks on a document with a table over the limit: its source is seen.
+    #[test]
+    fn a_table_over_the_limit_with_blocks_around() {
+        let table = format!("{}\n{}\n{}", "a|".repeat(716), "-|".repeat(716), "a\n".repeat(716));
+        let blocks = "> ::: mermaid\n> A\n\n:::\n\n".repeat(9);
+        for marks in ["", "a==b c==d\n\n", ":tent: a==b c==d\n\n"] {
+            let text = format!("{table}\n{blocks}{marks}");
+            let (calls, nodes, tables) = work(&text);
+            assert!(calls <= 20 && nodes < 100_000 && tables == 0, "{calls} {nodes} {tables}");
+            let html: String = crate::html::render(&text).into_iter().map(|s| s.html).collect();
+            assert!(!html.contains("<table") && html.contains("a|a|"));
+            let grid = |d: &crate::decorate::Decoration| format!("{d:?}").contains("Table(");
+            assert!(!crate::decorate::decorations(&text).iter().any(grid));
+        }
+    }
 
     /// Source text of every node of the wanted kind.
     fn sources(text: &str, want: fn(&NodeValue) -> bool) -> Vec<String> {
