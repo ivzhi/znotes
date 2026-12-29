@@ -20,6 +20,8 @@ scripts/bench-typing.sh --lists  # 200 нажатий Enter в начале ну
 scripts/bench-typing.sh --one-line 50 json  # то же для файла из одной строки: размер в МБ и вид (txt, json, swift, emoji)
 make bench-actions  # скорость частых действий редактора рядом с целями: перенос, шрифт, набор, прокрутка (release-сборка)
 make markdown  # встроенный плагин Markdown: fmt, clippy, тесты, лицензии, сборка
+make csv       # плагин CSV, отдельный от приложения: fmt, clippy, тесты, лицензии, сборка в plugins/csv/dist
+make bench-csv  # плагин CSV на файле 50 МБ: проверка и набор с плагином и без него (release-сборка)
 make bench-markdown  # набор, обновление рендера и WYSIWYG на 5 000 строк, документы 1–12 млн символов (release-сборка)
 scripts/bench-markdown.sh --column  # то же с ограниченной шириной текста
 make install   # /Applications/znotes.app и команда znotes в /usr/local/bin (APPDIR=… BINDIR=… меняют пути)
@@ -77,6 +79,7 @@ PR, который ждёт `macos-15` дольше 20 минут, перехо�
 | `ZNotesPluginKit` | Swift-обёртка над ABI для плагинов на Swift |
 | `znotes` | исполняемый файл |
 | `plugins/markdown` | встроенный плагин Markdown (Rust, `comrak`, `WKWebView`) |
+| `plugins/csv` | [плагин CSV](plugins/csv/README.md) (Rust): проверка CSV и TSV; в приложение не входит, ставится из папки |
 | `sdk/rust` | Rust SDK `znotes-plugin`, пример `uppercase`, шаблон `cargo generate` |
 
 Служебные файлы лежат в `~/Library/Application Support/znotes/`:
@@ -463,6 +466,7 @@ WYSIWYG не меняет текст: плагин разбирает докум
 - `plugins/markdown/tests/diagram_program.rs`, `src/bin/znotes-diagram/tests.rs`, `src/svg_clean.rs` и `Tests/ZNotesE2ETests/MarkdownDiagramE2ETests` и `MarkdownDiagramFilesE2ETests` (файлы схем и картинки-схемы) — диаграммы: примеры для вставки на всех языках, эталонные наборы всех видов (`tests/diagrams`, `tests/plantuml`; второй сверяется с тем, что тот же движок рисует в WebKit), C4 по адресам, ошибки PlantUML, память, песочница изнутри и снаружи, код из строк, очистка SVG на враждебных и случайных данных, программа, которая врёт, зависает, падает или просит лишнего, темы, ошибки при наборе, прокрутка; подключения (`address`, `include_scan`, `includes`): выход из папки, устройства, круги, пределы, утечка в адресе, запросы до «Загрузить», отдельные разрешения.
 - `Tests/ZNotesE2ETests/MarkdownDiagramWysiwygE2ETests` — диаграммы в тексте WYSIWYG: вход щелчком и стрелками и выход, правка одной строки, ошибки, разрешения, темы, поиск и замена в скрытом коде, выделение и несколько курсоров, масштаб и копия, выгрузка из памяти.
 - `plugins/markdown` (`cargo test`, процесс для картинок — `tests/image_helper.rs`) и `Tests/ZNotesE2ETests/MarkdownE2ETests` — плагин Markdown: эталонный HTML, сравнение блоков, режимы; в настоящем приложении — кнопки, перезапуск и `kill -9`, байт-в-байт, враждебный HTML и счётчик запросов, обновление, прокрутка в обе стороны (ширина, правки, концы, поиск, загрузка картинок), картинки и счётчик запросов до «Загрузить», все виды ссылок, чек-боксы, клавиатура, сбои рендера. `scripts/check-bundle-markdown.sh` проверяет рендер, локальную картинку и картинку по `http` в обоих режимах в подписанном приложении.
+- `plugins/csv` (`cargo test`), `Tests/ZNotesAppTests/CSVPluginTests` и `Tests/ZNotesE2ETests/CSVE2ETests` — плагин CSV: разбор и замечания, случайные тексты, фоновый поток; в настоящем приложении — установка, обновление и выключение без перезапуска, разделитель, окно итога, проверка выделения, остановка, языки, старый znotes. `scripts/check-bundle-csv.sh` проверяет, что в `znotes.app` плагина нет и что он туда ставится.
 - `Tests/ZNotesCoreTests/DateCalcTests`, `Tests/ZNotesAppTests/DateCalcWindowTests` — калькулятор дат: порядок по региону, формы ввода, разница, прибавление и вычитание, «Сегодня», календарь, копирование.
 - `Tests/ZNotesAppTests/ColorsPaneTests` — раздел «Цвета» окна настроек: схемы, свои цвета и вопрос о замене, предупреждение о контрасте, неверный ввод, частота применения, закрытие палитры.
 - `Tests/ZNotesCoreTests/ColorSettingsTests`, `Tests/ZNotesAppTests/ColorSettingsAppTests`, `Tests/ZNotesTerminalTests/ConsoleColorsTests` — раздел `colors` (нет раздела или ключа, неверное значение, добавление в существующий файл, повреждённый файл), контраст палитры, цвета редактора, номеров строк и вкладки, выделение в тёмной теме (`SelectionColorTests`), перекраска уже выведенного в терминал.
