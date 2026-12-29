@@ -69,6 +69,12 @@ func onEvent(_ event: ZNotesEvent) throws {
 
 `panel.setVisible(true)` показывает панель, `panel.destroy()` убирает, `doc.scroll(to:center:)` прокручивает текст.
 
+- Панель на месте текста — `kind: ZN_PANEL_COVER` ([правила](api.md#панель-на-месте-текста)).
+- `host.registerCommand(…, anyTab: true)` — команда доступна в любой вкладке и подключает к ней плагин ([правила](api.md#команды-и-шорткаты)).
+- `doc.setStatus("…")` показывает строку в строке состояния, пустая её убирает ([правила](api.md#строка-состояния)).
+
+Старый znotes на все три вызова бросает `.unsupported`. Заранее их проверяет `host.hasCapability("panels.cover")`, `"commands.any_tab"` и `"status"`.
+
 ## Оформление текста и команды znotes
 
 Правила — в [api.md](api.md#декорации).

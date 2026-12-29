@@ -301,11 +301,14 @@ impl Host {
 
     /// Adds a command to "Plugins › <plugin>". A shortcut taken by znotes or another plugin is dropped and this
     /// still returns `Ok` (the manager shows the conflict); a malformed shortcut is [`Error::INVALID_ARG`],
-    /// a duplicate id [`Error::CONFLICT`].
+    /// a duplicate id [`Error::CONFLICT`]. An older znotes answers [`Error::UNSUPPORTED`] to [`Command::any_tab`].
     pub fn register_command(&self, c: &Command<'_>) -> Result<()> {
+        if c.any_tab && !self.has_capability("commands.any_tab") {
+            return Err(Error::UNSUPPORTED);
+        }
         let d = sys::ZnCommandDesc {
             struct_size: core::mem::size_of::<sys::ZnCommandDesc>() as u32,
-            flags: 0,
+            flags: if c.any_tab { sys::ZN_CMD_ANY_TAB } else { 0 },
             id: zstr(c.id),
             title_ru: zstr(c.title_ru),
             title_en: zstr(c.title_en),
@@ -602,6 +605,16 @@ impl Doc {
         Error::check(call!(self.host.api, set_text_column(self.host.me, self.handle, on)))
     }
 
+    /// One line in the status bar while this tab is active, up to `sys::ZN_STATUS_MAX` bytes; it replaces the previous one,
+    /// empty: none. An older znotes answers [`Error::UNSUPPORTED`]; ask `has_capability("status")`.
+    pub fn set_status(&self, text: &str) -> Result<()> {
+        const END: usize = core::mem::offset_of!(sys::ZnHostApiV1, set_status) + core::mem::size_of::<usize>();
+        if (self.host.api.struct_size as usize) < END {
+            return Err(Error::UNSUPPORTED);
+        }
+        Error::check(call!(self.host.api, set_status(self.host.me, self.handle, zstr(text))))
+    }
+
     /// Sets the selection: one range or several (multi-selection).
     pub fn set_selection(&self, ranges: &[Range16]) -> Result<()> {
         let raw: Vec<sys::ZnRange> = ranges.iter().map(|r| r.raw()).collect();
@@ -675,11 +688,13 @@ pub struct Command<'a> {
     pub title_en: &'a str,
     /// e.g. "ctrl+cmd+u"; `None` = no shortcut.
     pub shortcut: Option<&'a str>,
+    /// See [`Command::any_tab`].
+    pub any_tab: bool,
 }
 
 impl<'a> Command<'a> {
     pub fn new(id: &'a str, title_ru: &'a str, title_en: &'a str) -> Self {
-        Command { id, title_ru, title_en, shortcut: None }
+        Command { id, title_ru, title_en, shortcut: None, any_tab: false }
     }
     /// A title that is already in the language of the interface (see [`Host::text`]).
     pub fn titled(id: &'a str, title: &'a str) -> Self {
@@ -687,6 +702,12 @@ impl<'a> Command<'a> {
     }
     pub fn shortcut(mut self, s: &'a str) -> Self {
         self.shortcut = Some(s);
+        self
+    }
+    /// The command also works in tabs the plugin is not attached to. Running it there attaches the plugin until the tab
+    /// closes: [`Event::DocAttached`], then `on_command`. Ask `has_capability("commands.any_tab")`.
+    pub fn any_tab(mut self) -> Self {
+        self.any_tab = true;
         self
     }
 }

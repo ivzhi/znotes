@@ -61,6 +61,8 @@ public struct PluginCommand: Equatable, Sendable {
     /// Requested shortcut, and whether it was granted.
     public var requestedShortcut: Shortcut?
     public var shortcut: Shortcut?
+    /// Also works in tabs the plugin is not attached to (`ZN_CMD_ANY_TAB`).
+    public var anyTab = false
 }
 
 /// Commands of all plugins, and who owns which shortcut.

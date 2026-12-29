@@ -18,7 +18,7 @@ ENDS_WITH(ZnWidgetText, text);
 ENDS_WITH(ZnLayout, hang);
 ENDS_WITH(ZnDecoration, reserved);
 ENDS_WITH(ZnEvent, key);
-ENDS_WITH(ZnHostApiV1, set_text_column);
+ENDS_WITH(ZnHostApiV1, set_status);
 ENDS_WITH(ZnPluginApiV1, will_release_widget_view);
 
 #define ROW(T, F) { #T "." #F, offsetof(T, F) }
@@ -46,6 +46,7 @@ static const ZnLayoutRow rows[] = {
     ROW(ZnHostApiV1, panel_create), ROW(ZnHostApiV1, set_decorations), ROW(ZnHostApiV1, setting_string),
     ROW(ZnHostApiV1, translate), ROW(ZnHostApiV1, run_host_command),
     ROW(ZnHostApiV1, table_cursor_get), ROW(ZnHostApiV1, table_cursor_set), ROW(ZnHostApiV1, set_text_column),
+    ROW(ZnHostApiV1, set_status),
     { "ZnPluginApiV1", sizeof(ZnPluginApiV1) }, ROW(ZnPluginApiV1, ctx), ROW(ZnPluginApiV1, on_command),
     ROW(ZnPluginApiV1, will_release_widget_view),
     { "ZN_PLUGIN_API_V1_MIN_SIZE", ZN_PLUGIN_API_V1_MIN_SIZE }, { "ZN_TOOLBAR_ITEM_MIN_SIZE", ZN_TOOLBAR_ITEM_MIN_SIZE },

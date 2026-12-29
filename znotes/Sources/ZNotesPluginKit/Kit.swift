@@ -222,6 +222,9 @@ public struct ZNotesHost {
     /// Disables the plugin after the current call and shows `message`.
     public func reportError(_ message: String) { withZnStr(message) { table.report_error(me, $0) } }
 
+    /// Whether this znotes implements an optional capability, e.g. `panels.cover`.
+    public func hasCapability(_ name: String) -> Bool { withZnStr(name) { table.has_capability?($0) ?? false } }
+
     public func activeDoc() throws -> ZNotesDoc? {
         var d: ZnDoc = 0
         try ZNotesError.check(table.active_doc(me, &d))
@@ -268,15 +271,19 @@ public struct ZNotesHost {
     // MARK: Commands and toolbar
 
     /// A command whose title is already in the language of the interface (see `text(_:)`).
-    public func registerCommand(id: String, title: String, shortcut: String? = nil) throws {
-        try registerCommand(id: id, titleRu: "", titleEn: title, shortcut: shortcut)
+    /// `anyTab`: it also works in tabs the plugin is not attached to. Running it there attaches the plugin until the tab
+    /// closes: `.docAttached`, then `onCommand`. An older znotes throws `.unsupported`; ask `hasCapability("commands.any_tab")`.
+    public func registerCommand(id: String, title: String, shortcut: String? = nil, anyTab: Bool = false) throws {
+        try registerCommand(id: id, titleRu: "", titleEn: title, shortcut: shortcut, anyTab: anyTab)
     }
 
     /// A command with a Russian and an English title; in other languages the English one is shown.
-    public func registerCommand(id: String, titleRu: String, titleEn: String = "", shortcut: String? = nil) throws {
+    public func registerCommand(id: String, titleRu: String, titleEn: String = "", shortcut: String? = nil, anyTab: Bool = false) throws {
+        if anyTab, !hasCapability("commands.any_tab") { throw ZNotesError.unsupported }
         let pool = StringPool()
         var d = ZnCommandDesc()
         d.struct_size = UInt32(MemoryLayout<ZnCommandDesc>.size)
+        d.flags = anyTab ? UInt32(ZN_CMD_ANY_TAB) : 0
         d.id = pool.str(id)
         d.title_ru = pool.str(titleRu)
         d.title_en = pool.str(titleEn)
@@ -724,6 +731,13 @@ public extension ZNotesDoc {
     func setTextColumn(_ on: Bool) throws {
         guard let set = host.table.set_text_column else { throw ZNotesError.unsupported }
         try ZNotesError.check(set(host.me, handle, on))
+    }
+
+    /// One line in the status bar while this tab is active, up to `ZN_STATUS_MAX` bytes; it replaces the previous one, empty:
+    /// none. An older znotes throws `.unsupported`; ask `hasCapability("status")`.
+    func setStatus(_ text: String) throws {
+        guard let set = host.table.set_status else { throw ZNotesError.unsupported }
+        try withZnStr(text) { try ZNotesError.check(set(host.me, handle, $0)) }
     }
 
     /// Runs a command of znotes on `target`, or on the current selection (`nil`; `baseRevision` is then not checked).

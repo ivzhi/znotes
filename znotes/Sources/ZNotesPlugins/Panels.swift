@@ -2,9 +2,9 @@ import Foundation
 import ZNotesCore
 import ZNotesPluginABI
 
-/// A panel a plugin created next to the text of one tab. The view is made by the app on first use.
+/// A panel a plugin created next to the text of one tab, or in its place. The view is made by the app on first use.
 public final class PluginPanel {
-    public enum Kind: UInt32, Sendable { case side = 0, split = 1 }
+    public enum Kind: UInt32, Sendable { case side = 0, split = 1, cover = 2 }
     public enum Edge: UInt32, Sendable { case right = 0, left = 1 }
 
     public let handle: UInt64
@@ -15,12 +15,13 @@ public final class PluginPanel {
     public let pluginID: String
     /// Width in points; 0 = the host's default (side: the window's last chosen width, split: half).
     public internal(set) var size: Double
-    /// At most one panel of a tab is visible.
+    /// At most one panel next to the text and one cover of a tab are visible.
     public internal(set) var isVisible = false
     public internal(set) weak var document: PluginDocument?
     /// The container (NSView), owned by the host; nil until it is needed.
     public internal(set) var view: AnyObject?
     let owner: PluginInstance
+    var isCover: Bool { kind == .cover }
     /// Width of the last PANEL_RESIZED, and the one to report next.
     var reportedWidth: Double?
     var pendingWidth: Double?
@@ -81,7 +82,8 @@ extension PluginRuntime {
     }
 
     func setPanelVisible(_ panel: PluginPanel, _ on: Bool) {
-        if on, commandDepth > 0, let doc = panel.document { ui?.pluginPanelOpened(doc) }
+        // A cover needs no room next to the text.
+        if on, panel.kind != .cover, commandDepth > 0, let doc = panel.document { ui?.pluginPanelOpened(doc) }
         guard panel.isVisible != on else { return }
         if on { show(panel) } else { hide(panel) }
     }
@@ -95,9 +97,14 @@ extension PluginRuntime {
 
     // MARK: From the app
 
-    /// The panel to show next to the document's text.
-    public func visiblePanel(for doc: PluginDocument) -> PluginPanel? {
-        panels.isEmpty ? nil : panels.values.first { $0.isVisible && $0.document === doc }
+    /// The panel to show next to the document's text or, with `cover`, in its place.
+    public func visiblePanel(for doc: PluginDocument, cover: Bool = false) -> PluginPanel? {
+        panels.isEmpty ? nil : panels.values.first { $0.isVisible && $0.isCover == cover && $0.document === doc }
+    }
+
+    /// A command of znotes needs the text itself.
+    public func uncoverText(of doc: PluginDocument) {
+        if let cover = visiblePanel(for: doc, cover: true) { setPanelVisible(cover, false) }
     }
 
     /// The user closed the panel with the divider.
@@ -129,12 +136,21 @@ extension PluginRuntime {
 
     // MARK: Internals
 
+    /// Panels of a plugin that is not attached to the tab: they are not shown again when it is.
+    func hidePanelRecords(of plugin: String, in doc: PluginDocument) {
+        for var r in tabStates[doc.pluginDocumentID]?[plugin]?.panels ?? [] where r.visible {
+            r.visible = false
+            updatePanelRecord(doc, plugin, r.id, r)
+        }
+    }
+
     private func show(_ panel: PluginPanel) {
         guard let doc = panel.document else { return }
-        // There is one place next to the text: whatever was there is hidden, also for plugins that are off now.
-        if let other = visiblePanel(for: doc), other !== panel { hide(other, refresh: false) }
+        // There is one place next to the text and one over it: whatever was there is hidden, also for plugins that are off now.
+        if let other = visiblePanel(for: doc, cover: panel.isCover), other !== panel { hide(other, refresh: false) }
         for (plugin, state) in tabStates[doc.pluginDocumentID] ?? [:] {
-            for r in state.panels ?? [] where r.visible && !(plugin == panel.pluginID && r.id == panel.id) {
+            for r in state.panels ?? [] where r.visible && (r.kind == PluginPanel.Kind.cover.name) == panel.isCover
+                && !(plugin == panel.pluginID && r.id == panel.id) {
                 var hidden = r
                 hidden.visible = false
                 updatePanelRecord(doc, plugin, r.id, hidden)
@@ -203,7 +219,13 @@ extension PluginRuntime {
 
 extension PluginPanel.Kind {
     /// In session.json.
-    var name: String { self == .side ? "side" : "split" }
+    var name: String {
+        switch self {
+        case .side: "side"
+        case .split: "split"
+        case .cover: "cover"
+        }
+    }
 }
 
 extension PluginPanel.Edge {

@@ -372,6 +372,7 @@ final class PluginStoreTests: PluginTestCase {
             "ZnHostApiV1.table_cursor_get": MemoryLayout<ZnHostApiV1>.offset(of: \.table_cursor_get)!,
             "ZnHostApiV1.table_cursor_set": MemoryLayout<ZnHostApiV1>.offset(of: \.table_cursor_set)!,
             "ZnHostApiV1.set_text_column": MemoryLayout<ZnHostApiV1>.offset(of: \.set_text_column)!,
+            "ZnHostApiV1.set_status": MemoryLayout<ZnHostApiV1>.offset(of: \.set_status)!,
             "ZnPluginApiV1": size(ZnPluginApiV1.self), "ZnPluginApiV1.ctx": MemoryLayout<ZnPluginApiV1>.offset(of: \.ctx)!,
             "ZnPluginApiV1.on_command": MemoryLayout<ZnPluginApiV1>.offset(of: \.on_command)!,
             "ZnPluginApiV1.will_release_widget_view": MemoryLayout<ZnPluginApiV1>.offset(of: \.will_release_widget_view)!,

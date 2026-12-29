@@ -158,13 +158,16 @@ public struct TabState: Codable, Equatable, Sendable {
 public struct TabPluginState: Codable, Equatable, Sendable {
     /// Attached by hand ("Plugins › X › Enable for This Tab"); nil for automatic activation.
     public var attached: Bool?
+    /// Attached by a command for any tab, until the tab is closed.
+    public var attachedByCommand: Bool?
     /// Opaque `doc_state` bytes (≤ 4 KB), base64.
     public var docState: String?
     /// Panels the plugin showed in this tab (nil: none, and in sessions written before panels existed).
     public var panels: [TabPanelState]?
 
-    public init(attached: Bool? = nil, docState: String? = nil, panels: [TabPanelState]? = nil) {
+    public init(attached: Bool? = nil, attachedByCommand: Bool? = nil, docState: String? = nil, panels: [TabPanelState]? = nil) {
         self.attached = attached
+        self.attachedByCommand = attachedByCommand
         self.docState = docState
         self.panels = panels
     }
@@ -172,12 +175,13 @@ public struct TabPluginState: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         attached = try c.decodeIfPresent(Bool.self, forKey: .attached)
+        attachedByCommand = try? c.decodeIfPresent(Bool.self, forKey: .attachedByCommand)
         docState = try c.decodeIfPresent(String.self, forKey: .docState)
         panels = try? c.decodeIfPresent([TabPanelState].self, forKey: .panels) // a bad record must not cost the session
     }
 
     /// Nothing worth keeping in the session.
-    public var isEmpty: Bool { attached == nil && docState == nil && panels == nil }
+    public var isEmpty: Bool { attached == nil && attachedByCommand == nil && docState == nil && panels == nil }
 }
 
 /// A plugin panel of one tab.

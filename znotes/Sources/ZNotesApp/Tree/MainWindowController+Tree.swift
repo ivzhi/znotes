@@ -71,7 +71,14 @@ extension MainWindowController {
         focusText()
     }
 
+    /// The text of the active tab, or the panel in its place.
     func focusText() {
+        if let view = coverFocus {
+            // The plugin may have chosen the view itself.
+            if let focus = window?.firstResponder as? NSView, focus !== cover, let cover, focus.isDescendant(of: cover) { return }
+            window?.makeFirstResponder(view)
+            return
+        }
         if let tv = activeDocument?.editor?.textView { window?.makeFirstResponder(tv) }
     }
 

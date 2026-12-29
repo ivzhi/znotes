@@ -11,6 +11,9 @@
  *   FIX_SHORTCUT="..."     shortcut of the "upper" command (default ctrl+cmd+u)
  *   FIX_PANELS             every attached tab gets two hidden panels, "side" and "split" (right edge); deinit
  *                          destroys them
+ *   FIX_COVER              every attached tab gets a hidden panel "cover" in place of the text. Only these commands, those
+ *                          marked with * work in any tab: cover*, cover-hide, status* ("status:<text>" sets the text in the
+ *                          status bar), swap (every ',' of the document becomes ';' in one edit). Commands are logged, too
  *   FIX_TEXTS              only two commands, "three" (ru, en, es) and "one" (a single string), and a toolbar button
  *                          named like "three": the texts are chosen by the plugin, as docs/plugins/api.md says
  *   FIX_BAD_INIT_LOG       init calls log() with a bad string pointer (0x10): crashes at every launch (CrashGuard E2E)
@@ -37,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include "znotes_plugin.h"
 
@@ -59,8 +63,8 @@ static char event_log[8192];
 static int posts_run, posts_dropped, inits, deinits;
 
 /* Panels per document. */
-static struct { ZnDoc doc; ZnPanel panel[2]; } slots[64];
-static const char *const panel_ids[2] = { "side", "split" };
+static struct { ZnDoc doc; ZnPanel panel[3]; } slots[64];
+static const char *const panel_ids[3] = { "side", "split", "cover" };
 
 static ZnStr S(const char *s) { ZnStr r = { s, strlen(s) }; return r; }
 
@@ -191,6 +195,16 @@ static ZnStatus register_all(void) {
     d.id = S("one"); d.title_ru = S("Одна"); d.title_en = S("");
     return host->register_command(self_handle, &d);
 #endif
+#ifdef FIX_COVER
+    static const struct { const char *id; uint32_t flags; } cover[] = {
+        { "cover", ZN_CMD_ANY_TAB }, { "cover-hide", 0 }, { "status", ZN_CMD_ANY_TAB }, { "swap", 0 } };
+    for (size_t i = 0; i < sizeof cover / sizeof cover[0]; i++) {
+        d.id = d.title_en = S(cover[i].id); d.flags = cover[i].flags;
+        ZnStatus rc = host->register_command(self_handle, &d);
+        if (rc != ZN_OK) return rc;
+    }
+    return ZN_OK;
+#endif
     d.id = S("upper"); d.title_ru = S("В верхний регистр"); d.title_en = S("Uppercase"); d.shortcut = S(FIX_SHORTCUT);
     host->register_command(self_handle, &d);
     const char *others[] = { "panic", "fail", "weird", "marker", "post", "nested", "report",
@@ -232,6 +246,14 @@ static void fx_deinit(void *ctx) {
 #endif
 }
 
+static void log_to_file(const char *line) {
+    const char *path = getenv("FIXTURE_EVENT_LOG");
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (!f) return;
+    fputs(line, f);
+    fclose(f);
+}
+
 static ZnStatus fx_event(void *ctx, const ZnEvent *e) {
     (void)ctx;
     char buf[64];
@@ -252,12 +274,11 @@ static ZnStatus fx_event(void *ctx, const ZnEvent *e) {
         snprintf(buf, sizeof buf, "%.*s=%g", (int)e->key.len, e->key.ptr, e->value);
         logf_(buf);
     }
-    const char *path = getenv("FIXTURE_EVENT_LOG");
-    FILE *f = path ? fopen(path, "a") : NULL;
-    if (f) {
-        fprintf(f, "%u doc=%llu value=%g\n", e->type, (unsigned long long)e->doc, e->value);
-        fclose(f);
-    }
+    snprintf(buf, sizeof buf, "%u doc=%llu value=%g\n", e->type, (unsigned long long)e->doc, e->value);
+    log_to_file(buf);
+#ifdef FIX_COVER
+    if (e->type == ZN_EV_DOC_ATTACHED) return create_panel(e->doc, ZN_PANEL_COVER, ZN_EDGE_RIGHT);
+#endif
 #ifdef FIX_PANELS
     if (e->type == ZN_EV_DOC_ATTACHED) {
         ZnStatus rc = create_panel(e->doc, 0, ZN_EDGE_RIGHT);
@@ -307,8 +328,55 @@ static ZnStatus uppercase(ZnDoc doc) {
     return rc;
 }
 
+#ifdef FIX_COVER
+static double now_ms(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
+
+static ZnStatus swap_commas(ZnDoc doc) {
+    ZnDocInfo info;
+    memset(&info, 0, sizeof info);
+    info.struct_size = sizeof info;
+    ZnStatus rc = host->doc_info(self_handle, doc, &info);
+    if (rc != ZN_OK) return rc;
+    host->buf_free(info.path.ptr);
+    ZnRange all = { 0, info.length };
+    ZnBuf text;
+    double start = now_ms();
+    if ((rc = host->doc_text(self_handle, doc, all, &text)) != ZN_OK) return rc;
+    double read = now_ms();
+    for (size_t i = 0; i < text.len; i++) if (text.ptr[i] == ',') text.ptr[i] = ';';
+    ZnEdit e = { all, { (const char *)text.ptr, text.len } };
+    ZnArray a = { &e, 1, sizeof e };
+    double swapped = now_ms();
+    rc = host->apply_edits(self_handle, doc, info.rev, a, S("Swap"));
+    char line[128];
+    snprintf(line, sizeof line, "swap read=%.0f apply=%.0f rc=%d\n", read - start, now_ms() - swapped, rc);
+    log_to_file(line);
+    host->buf_free(text.ptr);
+    return rc;
+}
+
+static ZnStatus cover_command(ZnStr id, ZnDoc doc) {
+    char line[128];
+    snprintf(line, sizeof line, "command %.*s doc=%llu\n", (int)id.len, id.ptr, (unsigned long long)doc);
+    log_to_file(line);
+    logf_("command");
+    if (id.len == 5 && !memcmp(id.ptr, "cover", 5)) return host->panel_set_visible(self_handle, *panel_slot(doc, ZN_PANEL_COVER), true);
+    if (id.len == 10 && !memcmp(id.ptr, "cover-hide", 10)) return host->panel_set_visible(self_handle, *panel_slot(doc, ZN_PANEL_COVER), false);
+    if (id.len == 4 && !memcmp(id.ptr, "swap", 4)) return swap_commas(doc);
+    if (id.len >= 6 && !memcmp(id.ptr, "status", 6)) {
+        size_t skip = id.len > 6 ? 7 : 6;
+        ZnStr text = { id.ptr + skip, id.len - skip };
+        return host->set_status(self_handle, doc, text);
+    }
+    return ZN_ERR_NOT_FOUND;
+}
+#endif
+
 static ZnStatus fx_command(void *ctx, ZnStr id, ZnDoc doc) {
     (void)ctx;
+#ifdef FIX_COVER
+    return cover_command(id, doc);
+#endif
     char name[64] = { 0 };
     memcpy(name, id.ptr, id.len < 63 ? id.len : 63);
     if (!strcmp(name, "upper")) return uppercase(doc);

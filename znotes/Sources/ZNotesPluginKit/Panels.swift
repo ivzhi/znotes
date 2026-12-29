@@ -16,8 +16,10 @@ public extension ZNotesDoc {
     }
 
     /// Creates a hidden panel; one the session remembers as visible is shown with the edge and width the user left.
-    /// `size` is the width in points, 0 = the host's default.
+    /// `size` is the width in points, 0 = the host's default. `ZN_PANEL_COVER` stands in place of the text, without `edge` and
+    /// `size`; an older znotes throws `.unsupported`, ask `hasCapability("panels.cover")`.
     func createPanel(id: String, title: String, kind: ZnPanelKind, edge: ZnEdge = ZN_EDGE_RIGHT, size: Double = 0) throws -> ZNotesPanel {
+        if kind == ZN_PANEL_COVER, !host.hasCapability("panels.cover") { throw ZNotesError.unsupported }
         let pool = StringPool()
         var d = ZnPanelDesc()
         d.struct_size = UInt32(MemoryLayout<ZnPanelDesc>.size)
@@ -42,7 +44,7 @@ public struct ZNotesPanel: Equatable, Hashable {
         doc.host.table.panel_native_view(doc.host.me, handle).map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() }
     }
 
-    /// Showing a panel hides the one that was visible in the tab.
+    /// Showing a panel hides the one that was visible in its place: next to the text, or over it (`ZN_PANEL_COVER`).
     public func setVisible(_ visible: Bool) throws {
         try ZNotesError.check(doc.host.table.panel_set_visible(doc.host.me, handle, visible))
     }

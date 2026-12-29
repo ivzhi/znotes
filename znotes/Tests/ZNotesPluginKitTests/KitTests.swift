@@ -143,6 +143,31 @@ final class KitTests: XCTestCase {
         XCTAssertThrowsError(try doc.setTextColumn(false)) { XCTAssertEqual($0 as? ZNotesError, .stale) }
     }
 
+    /// What came after the final revision: an older znotes has a shorter table and none of the capabilities.
+    func testCoverStatusAndCommandsOfAnyTab() throws {
+        func add() throws {
+            _ = try doc.createPanel(id: "table", title: "Table", kind: ZN_PANEL_COVER)
+        }
+        func register() throws { try doc.host.registerCommand(id: "check", title: "Check", anyTab: true) }
+        table.pointee.has_capability = { _ in false }
+        table.pointee.panel_create = { _, _, d, out in
+            out?.pointee = 5
+            return ZnStatus(d?.pointee.kind == ZN_PANEL_COVER.rawValue ? ZN_OK : ZN_ERR_INVALID_ARG)
+        }
+        table.pointee.register_command = { _, d in ZnStatus(d?.pointee.flags == UInt32(ZN_CMD_ANY_TAB) ? ZN_OK : ZN_ERR_CONFLICT) }
+        for call in [add, register, { try self.doc.setStatus("x") }] {
+            XCTAssertThrowsError(try call()) { XCTAssertEqual($0 as? ZNotesError, .unsupported) }
+        }
+        table.pointee.has_capability = { ["panels.cover", "commands.any_tab"].contains(string($0)) }
+        table.pointee.set_status = { _, _, text in ZnStatus(string(text) == "2, имя" ? ZN_OK : ZN_ERR_STALE) }
+        XCTAssertTrue(doc.host.hasCapability("panels.cover"))
+        XCTAssertFalse(doc.host.hasCapability("status"))
+        XCTAssertNoThrow(try add())
+        XCTAssertNoThrow(try register())
+        XCTAssertNoThrow(try doc.setStatus("2, имя"))
+        XCTAssertThrowsError(try doc.host.registerCommand(id: "own", title: "Own")) { XCTAssertEqual($0 as? ZNotesError, .conflict, "no flag") }
+    }
+
     func testRevealOfHidden() {
         for (reveal, flags) in [(ZNotesDecoration.Reveal.never, 0), (.onCaretLine, UInt32(ZN_DECO_REVEAL_ON_CARET_LINE))] {
             let d = raw(.hide(reveal))

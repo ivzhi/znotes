@@ -305,6 +305,16 @@ extension PluginRuntime {
                 return ZnStatus(ZN_OK)
             }
         }
+        h.set_status = { self_, d, text in
+            withDoc(self_, d, load: false) { inst, rt, doc in
+                guard text.len <= Int(ZN_STATUS_MAX) else { return ZnStatus(ZN_ERR_TOO_LARGE) }
+                guard let s = string(text) else { return ZnStatus(ZN_ERR_INVALID_UTF8) }
+                // As with the column: nothing would ever remove it.
+                guard rt.isTold(inst, doc), !inst.stopping else { return ZnStatus(ZN_ERR_STALE) }
+                rt.setStatus(inst, doc, s.oneLine(limit: Int(ZN_STATUS_MAX)))
+                return ZnStatus(ZN_OK)
+            }
+        }
         h.run_host_command = { self_, d, baseRev, id, target in
             withDoc(self_, d) { inst, rt, doc in rt.runHostCommand(inst, doc, baseRev: baseRev, id: id, target: target) }
         }
@@ -355,7 +365,7 @@ extension PluginRuntime {
                                                                "decorations.widget.table.cursor", "host.commands", "editor.text_column",
                                                                "decorations.style.script", "decorations.widget.text",
                                                                "decorations.color.alerts", "decorations.layout",
-                                                               "decorations.layout.hang"]
+                                                               "decorations.layout.hang", "panels.cover", "status", "commands.any_tab"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in
@@ -455,7 +465,8 @@ extension PluginRuntime {
         }
         // One title of the two: the plugin has chosen the text itself, it is shown in every language.
         let title: LocalizedText = ru.isEmpty ? .single(en) : en.isEmpty ? .single(ru) : LocalizedText(ru: ru, en: en)
-        let outcome = commands.register(PluginCommand(pluginID: inst.id, id: id, title: title, requestedShortcut: shortcut, shortcut: nil))
+        let outcome = commands.register(PluginCommand(pluginID: inst.id, id: id, title: title, requestedShortcut: shortcut, shortcut: nil,
+                                                      anyTab: d.flags & UInt32(ZN_CMD_ANY_TAB) != 0))
         ui?.pluginUIChanged()
         switch outcome {
         // A taken shortcut is not an error: the command is in the menu without it, the manager shows the conflict.
