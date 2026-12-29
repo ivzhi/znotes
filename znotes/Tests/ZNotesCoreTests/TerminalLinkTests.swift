@@ -51,7 +51,8 @@ final class TerminalLinkTests: XCTestCase {
 
     /// The question shows `absoluteString`: nothing in it may change how the rest looks.
     func testAskedAddressIsPlainASCII() {
-        guard case .ask(let url)? = TerminalLink("ssh://h/a\u{202e}b\nc д") else { return } // not an address before macOS 14
+        let link = TerminalLink("ssh://h/a\u{202e}b\nc д")
+        guard case .ask(let url)? = link else { return XCTFail("not asked about: \(String(describing: link))") }
         XCTAssertTrue(url.absoluteString.unicodeScalars.allSatisfy { (0x21...0x7E).contains($0.value) }, url.absoluteString)
     }
 }
