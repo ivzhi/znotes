@@ -18,8 +18,10 @@
 #   make example-plugin  build the Rust example into sdk/rust/examples/uppercase/dist/uppercase/
 #   make gen-abi   regenerate the Rust bindings from znotes_plugin.h (bindgen-cli version pinned in the script)
 #   make leak-check  look for secrets and personal data in the repository and in new commits (TEXT=file: also in that text)
-#   make quick     debug build and the tests that open no window; GitHub runs it on every push to agent/**
-#   make ci        what CI runs: Rust SDK, build, tests (E2E required), app bundle
+#   make quick     debug build and the tests that open no window
+#   make which-tests  which tests the changes of this branch need and why (scripts/select_tests.py), runs nothing
+#   make check     before a pull request: what CI runs for the changes of this branch
+#   make ci        everything CI can run: Rust SDK, build, tests (E2E required), app bundle
 #   make clean
 
 SHELL := /bin/sh
@@ -27,7 +29,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check quick ci clean
+.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
 
 build:
 	@$(ENV) swift build --arch $$ARCH
@@ -36,6 +38,8 @@ test: l10n-check build
 	@python3 -B scripts/test_command.py --quiet
 	@python3 -B scripts/test_retry_tests.py --quiet
 	@python3 -B scripts/test_bench_actions.py --quiet
+	@python3 -B scripts/test_select_tests.py --quiet
+	@python3 -B scripts/select_tests.py --check-map
 	@python3 -B scripts/test_clean_test_temp.py --quiet
 	@python3 -B scripts/clean_test_temp.py
 	@$(ENV) swift test --arch $$ARCH
@@ -98,6 +102,12 @@ leak-check:
 
 quick:
 	@scripts/quick.sh
+
+which-tests:
+	@python3 -B scripts/select_tests.py
+
+check:
+	@scripts/ci.sh --changed
 
 ci:
 	@scripts/ci.sh

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Quick check of a branch: the debug build with all the tests, then only the tests that open no window.
-# On GitHub (znotes-quick) it shows the errors of the CI compiler in a few minutes. scripts/ci.sh is still the full check.
+# Shows errors of the compiler in a few minutes. Before a pull request: make check.
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/env.sh
