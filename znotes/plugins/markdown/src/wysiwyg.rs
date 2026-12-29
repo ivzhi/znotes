@@ -44,6 +44,8 @@ pub const HIDDEN_IMAGES: usize = 128 << 20;
 const KEPT_FILES: usize = 100 << 20;
 /// Text above or below the line, in znotes that cannot move it there.
 const SCRIPT: f32 = 0.7;
+/// Numbers of emoji. They are counted apart: an emoji can be inside a table, and objects of `Identity` do not overlap.
+const EMOJI: u64 = 1 << 63;
 
 /// State of an image, common for all its places in the document.
 enum Load {
@@ -141,10 +143,13 @@ pub struct Look {
     /// Names of alerts, in the order of `Alert::ALL`. `None`: znotes cannot show a text in place of the source or has no
     /// colors for them. They look like quotes there.
     alerts: Option<[Cow<'static, str>; 5]>,
+    /// znotes can show a text in place of the source. An older one shows `:name:` of an emoji.
+    texts: bool,
+    emoji: Identity,
 }
 
 impl Look {
-    pub fn new(font: f64, scripts: bool, alerts: Option<[Cow<'static, str>; 5]>) -> Look {
+    pub fn new(font: f64, scripts: bool, texts: bool, alerts: Option<[Cow<'static, str>; 5]>) -> Look {
         Look {
             rev: 0,
             marks: Vec::new(),
@@ -163,6 +168,8 @@ impl Look {
             scripts,
             layouts: false,
             alerts,
+            texts,
+            emoji: Identity::default(),
         }
     }
 
@@ -180,6 +187,7 @@ impl Look {
     pub fn edited(&mut self, rev: u64, range: Range16, length: u32) {
         if rev > self.rev {
             self.identity.edited(range, length);
+            self.emoji.edited(range, length);
         }
     }
 
@@ -190,13 +198,21 @@ impl Look {
             What::Widget(w) => Some((m.range, kind(w))),
             _ => None,
         });
-        let widgets: Vec<_> = widgets.collect();
+        let (emoji, widgets): (Vec<_>, Vec<_>) = widgets.partition(|w| w.1 == Kind::Emoji);
         let last = self.identity.last();
         let made = |(range, kind): &(Range16, Kind)| {
             self.rev != 0 && *kind == Kind::Table && !self.identity.is_new(*range) && touches(*range, selection)
         };
         let made: Vec<bool> = widgets.iter().map(made).collect();
-        self.ids = self.identity.assign(widgets);
+        let mut others = self.identity.assign(widgets).into_iter();
+        let mut emoji = self.emoji.assign(emoji).into_iter();
+        // In the order of the widgets among `marks`.
+        let ids = marks.iter().filter_map(|m| match &m.what {
+            What::Widget(Widget::Emoji(_)) => emoji.next().map(|id| EMOJI | id),
+            What::Widget(_) => others.next(),
+            _ => None,
+        });
+        self.ids = ids.collect();
         self.sources.retain(|id| self.ids.contains(id));
         self.sources.extend(self.ids.iter().zip(made).filter(|(id, made)| *made && **id > last).map(|i| i.0));
         self.diagrams.retain(|id, _| self.ids.contains(id));
@@ -264,8 +280,15 @@ impl Look {
                     quotes.retain(|end| *end > m.range.start);
                     quotes.push(m.range.end());
                 }
-                if m.what == What::Hide && m.range.start < source {
-                    return None;
+                if m.range.start < source {
+                    match m.what {
+                        What::Hide => return None,
+                        What::Widget(Widget::Emoji(_)) => {
+                            ids.next();
+                            return None;
+                        }
+                        _ => {}
+                    }
                 }
                 let reveal = m.reveal.map_or(Reveal::OnCaretLine, Reveal::Inside);
                 let (id, kind) = match &m.what {
@@ -297,6 +320,14 @@ impl Look {
                         let widget = WidgetKind::Text { text, flags: alert_title(self.layouts), fg: a.color() };
                         (id, DecorationKind::Widget { widget, reveal, width: 0.0, height: 0.0 })
                     }
+                    What::Widget(Widget::Emoji(emoji)) => {
+                        let id = ids.next().copied().unwrap_or_default();
+                        if !self.texts {
+                            return None;
+                        }
+                        let widget = WidgetKind::Text { text: emoji.clone().into(), flags: 0, fg: ZN_COLOR_NONE };
+                        (id, DecorationKind::Widget { widget, reveal, width: 0.0, height: 0.0 })
+                    }
                     What::Widget(w) => {
                         let id = ids.next().copied().unwrap_or_default();
                         let (widget, (width, height)) = match w {
@@ -308,7 +339,7 @@ impl Look {
                                 (WidgetKind::Custom, self.size(url, m.wide, around))
                             }
                             Widget::Diagram { text, .. } => (WidgetKind::Custom, self.size_of_diagram(id, text)),
-                            Widget::Table(_) | Widget::Alert(_) => unreachable!("above"),
+                            Widget::Table(_) | Widget::Alert(_) | Widget::Emoji(_) => unreachable!("above"),
                         };
                         (id, DecorationKind::Widget { widget, reveal, width, height })
                     }
@@ -541,6 +572,7 @@ fn kind(w: &Widget) -> Kind {
         Widget::CheckBox { .. } => Kind::CheckBox,
         Widget::Rule => Kind::Rule,
         Widget::Alert(_) => Kind::Alert,
+        Widget::Emoji(_) => Kind::Emoji,
         Widget::Image { url, .. } => Kind::Image(url.clone()),
         Widget::Table(_) => Kind::Table,
         Widget::Diagram { language, .. } => Kind::Diagram(*language),
@@ -1031,7 +1063,7 @@ mod tests {
     use crate::alert::Alert;
 
     fn look(text: &str) -> Look {
-        let mut look = Look::new(13.0, true, Some(Alert::ALL.map(|a| a.label().en.into())));
+        let mut look = Look::new(13.0, true, true, Some(Alert::ALL.map(|a| a.label().en.into())));
         look.take(1, decorate::decorations(text), &[]);
         look
     }
@@ -1247,7 +1279,7 @@ mod tests {
             l.take(rev, decorate::decorations(text), &cursor(at));
         };
         // An opened file, wherever the cursor is.
-        let mut l = Look::new(13.0, true, None);
+        let mut l = Look::new(13.0, true, true, None);
         l.take(1, decorate::decorations(TABLE), &cursor(2));
         assert_eq!(grids(&l), [true]);
 
@@ -1262,7 +1294,7 @@ mod tests {
         assert_eq!(grids(&l), [true, true]);
 
         // The delimiter row becomes right: the source until the cursor leaves it. Nothing is hidden in it.
-        let mut l = Look::new(13.0, true, None);
+        let mut l = Look::new(13.0, true, true, None);
         l.take(1, decorate::decorations("|**a**|\n|*|\n|1|\n"), &cursor(10));
         assert_eq!(grids(&l), [] as [bool; 0]);
         edited(&mut l, 2, Range16::new(9, 1), 1, TABLE, 10);
@@ -1273,13 +1305,13 @@ mod tests {
         assert_eq!(grids(&l), [true]);
 
         // The cursor is somewhere else.
-        let mut l = Look::new(13.0, true, None);
+        let mut l = Look::new(13.0, true, true, None);
         l.take(1, decorate::decorations("```\n|a|\n|-|\n"), &cursor(1));
         edited(&mut l, 2, Range16::new(0, 4), 0, "\n|a|\n|-|\n", 0);
         assert_eq!(grids(&l), [true]);
 
         // The command opens only its own table, also after an edit in it.
-        let mut l = Look::new(13.0, true, None);
+        let mut l = Look::new(13.0, true, true, None);
         l.take(1, decorate::decorations(&two), &cursor(2));
         assert!(
             l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length + 3)) && !l.open_table(&cursor(length))
@@ -1289,6 +1321,36 @@ mod tests {
         assert_eq!(grids(&l), [true, false]);
         assert!(l.left(&cursor(0)));
         assert_eq!(grids(&l), [true, true]);
+    }
+
+    /// Emoji are numbered apart from tables and other objects, which may be around them.
+    #[test]
+    fn emoji_are_texts() {
+        let text = ":cat:\n\n|:tent:|\n|-|\n";
+        let shown = |l: &Look| {
+            let of = |d: &Decoration| match plain(&d.kind) {
+                DecorationKind::Widget { widget: WidgetKind::Text { text, .. }, .. } => Some((d.id, text.to_string())),
+                DecorationKind::Widget { widget: WidgetKind::Table(_), .. } => Some((d.id, "table".into())),
+                _ => None,
+            };
+            l.layer().iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let all = |ids: [u64; 3]| [(ids[0], "🐱".into()), (ids[1], "table".into()), (ids[2], "⛺".to_string())];
+        let mut l = Look::new(13.0, true, true, None);
+        l.take(1, decorate::decorations(text), &[]);
+        assert_eq!(shown(&l), all([EMOJI | 1, 1, EMOJI | 2]));
+        // A text above: the same objects.
+        l.edited(2, Range16::new(0, 0), 2);
+        l.take(2, decorate::decorations(&format!("a\n{text}")), &[]);
+        assert_eq!(shown(&l), all([EMOJI | 1, 1, EMOJI | 2]));
+        // The source of a table has its emoji as they are written.
+        assert!(l.open_table(&[Range16::new(12, 0)]));
+        assert_eq!(shown(&l), [(EMOJI | 1, "🐱".to_string())]);
+
+        // znotes cannot show a text in place of the source.
+        let mut l = Look::new(13.0, true, false, None);
+        l.take(1, decorate::decorations(text), &[]);
+        assert_eq!(shown(&l), [(1, "table".to_string())]);
     }
 
     /// An unloaded image leaves its place as it was, and is wanted again.

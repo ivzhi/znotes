@@ -10,8 +10,8 @@ use crate::directives;
 use crate::html::{diagram_language, diagram_text};
 use crate::look::Lines;
 use crate::parse::{
-    heading_name, is_note, note_address, note_back_address, note_label, parse, SourceMap, HIGHLIGHT, SUBSCRIPT,
-    SUPERSCRIPT,
+    heading_name, is_note, note_address, note_back_address, note_label, parse, plain_text, SourceMap, HIGHLIGHT,
+    SUBSCRIPT, SUPERSCRIPT,
 };
 use crate::rows::rows;
 use crate::table::{self, Table};
@@ -100,6 +100,8 @@ pub enum Widget {
     Rule,
     /// The name of an alert in place of `[!NOTE]`.
     Alert(Alert),
+    /// The emoji in place of its `:name:`.
+    Emoji(String),
     /// An image alone in its line.
     Image {
         url: String,
@@ -472,6 +474,12 @@ impl<'a> Page<'a> {
                 NodeValue::Highlight => self.framed(r, &[HIGHLIGHT], Style::Highlight),
                 NodeValue::Superscript => self.framed(r, &[SUPERSCRIPT], Style::Superscript),
                 NodeValue::Subscript => self.framed(r, &[SUBSCRIPT], Style::Subscript),
+                NodeValue::ShortCode(s) => {
+                    let source = self.text.get(r.clone()).and_then(|t| t.strip_prefix(':')?.strip_suffix(':'));
+                    if source == Some(&s.code) {
+                        self.add(r, What::Widget(Widget::Emoji(s.emoji.clone())), None);
+                    }
+                }
                 NodeValue::Code(c) => self.framed(r, &[&"`".repeat(c.num_backticks)], Style::Code),
                 NodeValue::Link(l) => self.link(r, l, node),
                 NodeValue::Image(_) | NodeValue::Table(_) => {
@@ -686,7 +694,7 @@ impl<'a> Page<'a> {
         }
         let end = node.last_child().map_or(r.start + 2, |c| self.map.bytes(c.data.borrow().sourcepos).end);
         if self.bracketed("![", &r, end, l).is_some() {
-            let image = Widget::Image { url: l.url.clone(), title: l.title.clone(), alt: node.collect_text() };
+            let image = Widget::Image { url: l.url.clone(), title: l.title.clone(), alt: plain_text(node, false) };
             self.add_block(r, What::Widget(image), paragraph);
         }
     }
@@ -734,6 +742,7 @@ pub mod tests {
                 What::Widget(Widget::CheckBox { checked }) => if *checked { "☑" } else { "☐" }.to_string(),
                 What::Widget(Widget::Rule) => "―".to_string(),
                 What::Widget(Widget::Alert(a)) => format!("‹{}›", a.name()),
+                What::Widget(Widget::Emoji(emoji)) => emoji.clone(),
                 What::Widget(Widget::Image { url, .. }) => format!("{{{url}}}"),
                 What::Widget(Widget::Diagram { text, .. }) => format!("<{text}>"),
                 _ => String::new(),
@@ -1348,11 +1357,27 @@ pub mod tests {
         dense(&out)
     }
 
+    #[test]
+    fn emoji_by_name() {
+        check(":tent::cat: a:b:c :nope: `:cat:`", "⛺🐱 a:b:c :nope: :cat:", &[(CODE, "`:cat:`")]);
+        check("# :tent: Поход", "⛺ Поход", &[(heading(1), "# :tent: Поход")]);
+        check("[:joy:!](u)\n\n> (:cat:)", "😂!\n\n(🐱)", &[(LINK, ":joy:!"), (QUOTE, "> (:cat:)")]);
+        check("|:tent:|\n|-|", "|⛺|\n|-|", &[]);
+        // The source is shown in the line of the cursor.
+        let all = decorations("a :cat:");
+        let cat = all.iter().find(|d| d.what == What::Widget(Widget::Emoji("🐱".into()))).unwrap();
+        assert_eq!((cat.range, cat.reveal), (Range16::new(2, 5), None));
+        let image = decorations("![a :cat:](u)");
+        assert!(image.iter().any(|d| matches!(&d.what, What::Widget(Widget::Image { alt, .. }) if alt == "a 🐱")));
+    }
+
     /// Any text, mostly broken Markdown. What is hidden lies inside the document and does not overlap, and what is left
     /// is exactly what the parser reads as text: not a character more is hidden and not a mark less.
     #[test]
     fn random_texts() {
-        const PIECES: [&str; 66] = [
+        const PIECES: [&str; 68] = [
+            ":cat:",
+            ":",
             "> [!NOTE]\n",
             "> [!tip] ",
             "а",

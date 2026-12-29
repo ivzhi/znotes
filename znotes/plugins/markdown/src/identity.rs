@@ -14,6 +14,7 @@ pub enum Kind {
     CheckBox,
     Rule,
     Alert,
+    Emoji,
     /// With its address.
     Image(String),
     Table,

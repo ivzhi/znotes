@@ -157,6 +157,88 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
         for (a, b) in zip(sorted, sorted.dropFirst()) { XCTAssertEqual(a.maxY, b.minY, accuracy: 0.1) }
     }
 
+    private let emoji = """
+    # :tent: Heading
+
+    :tent:
+
+    Words
+
+    > :cat: quote
+
+    > [!NOTE]
+    > :cat: alert
+
+    ```
+    :cat:
+    ```
+
+    :cat: and `code`
+
+    The end
+    """
+
+    /// An emoji in place of its name is text: a line that has nothing else is not an empty one.
+    func testEmoji() throws {
+        try open(emoji, size: NSSize(width: 600, height: 1400))
+        for size in [13.0, 9, 24] {
+            try apply(size: size)
+            select(tv.text.length)
+            let rest = rows(), words = try XCTUnwrap(rest[4])
+            for l in [2, 6, 9, 15] {
+                let row = try XCTUnwrap(rest[l], "line \(l + 1), \(size)")
+                XCTAssertEqual(row.height, words.height, accuracy: 1, "line \(l + 1), \(size)")
+                let look = try XCTUnwrap(paragraph(at: editor.lineIndex.start(ofLine: l))?.look), widget = try XCTUnwrap(look.widgets.first)
+                // Not cut, and it stands where the text does.
+                XCTAssertLessThanOrEqual(try XCTUnwrap(widget.text).size().height, row.height + 1, "line \(l + 1), \(size)")
+                XCTAssertEqual(look.lift, try XCTUnwrap(paragraph(at: editor.lineIndex.start(ofLine: 4))?.look).lift, accuracy: 1)
+                XCTAssertEqual(widget.lift, look.lift)
+            }
+            XCTAssertEqual(try XCTUnwrap(rest[2]).minY, words.minY - words.height - 0.9 * size, accuracy: 1.5, "\(size)")
+            let numbers = editor.ruler.visibleLines().map(\.line)
+            XCTAssertEqual(numbers, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 15, 16, 17], "\(size)")
+            let heading = try XCTUnwrap(paragraph(at: 0)?.look)
+            XCTAssertEqual(heading.rules.count, 1)
+            let font = try XCTUnwrap(heading.widgets.first?.text?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+            XCTAssertEqual(font.pointSize, 2 * size, accuracy: 0.1)
+            XCTAssertTrue(shownText.contains("\n:cat:\n"), "the source in a block of code")
+            for l in [0, 2, 6, 8, 9, 15] {
+                select(editor.lineIndex.start(ofLine: l))
+                let now = rows()
+                for (n, row) in rest { XCTAssertEqual(try XCTUnwrap(now[n]).minY, row.minY, accuracy: 1, "caret in \(l + 1), line \(n + 1), \(size)") }
+            }
+        }
+        XCTAssertEqual(tv.string, emoji)
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// The document is a little higher than the window: the caret goes down and up, and the text does not creep.
+    func testCaretDoesNotScroll() throws {
+        for text in [emoji, text] {
+            try open(text, size: NSSize(width: 600, height: 1400))
+            try apply(size: 24)
+            select(tv.text.length)
+            let height = try XCTUnwrap(tv.drawnRows.last).maxY
+            for less in [5.0, 40] {
+                window.setContentSize(NSSize(width: 600, height: height - less))
+                select(0)
+                let clip = try XCTUnwrap(tv.enclosingScrollView).contentView
+                clip.scroll(to: .zero)
+                settle()
+                let count = editor.lineIndex.lineCount
+                var place: CGFloat = 0, wasCode = false
+                for l in Array(0..<count) + Array((0..<count).reversed()) {
+                    let start = editor.lineIndex.start(ofLine: l)
+                    select(start)
+                    // The fences of a block of code are shown while the caret is in it.
+                    let isCode = paragraph(at: start)?.look?.blocks.contains { $0.background != 0 } == true
+                    if !isCode, !wasCode { XCTAssertEqual(clip.bounds.minY, place, accuracy: 0.1, "line \(l + 1), lower by \(less)") }
+                    (place, wasCode) = (clip.bounds.minY, isCode)
+                }
+            }
+        }
+    }
+
     /// A table, a diagram and an image: the space before them, no number and no height for the lines behind them.
     func testViews() throws {
         let text = "a\n\n| b | c |\n|---|---|\n| d | e |\n\n```mermaid\ngraph TD\nA-->B\n```\n\n![x](none.png)\n\nend"

@@ -757,3 +757,10 @@ Style(AlertTitle(Warning)) "Заморозки"
 ‹caution›
 @> styles
 Block(Alert(Caution)) "> [!caution]"
+@@ Emoji by name
+Поход :tent: и :joy:!
+@> html
+<p data-l="0">Поход ⛺ и 😂!</p>
+@> look
+Поход ⛺ и 😂!
+@> styles

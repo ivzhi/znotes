@@ -124,6 +124,30 @@ final class MarkdownLayoutE2ETests: MarkdownTestCase {
         w7
 
         """,
+        """
+        # :tent: w0
+
+        w1
+
+        :tent:
+
+        w2 :cat:
+
+        > :cat: w3
+
+        w4
+
+        > [!NOTE]
+        > :cat: w5
+
+        ```
+        :cat:
+        w6
+        ```
+
+        w7
+
+        """,
     ]
 
     func testBothModesTakeTheSamePlace() throws {
