@@ -467,7 +467,7 @@ fn code_height(lines: usize, font: f64) -> f64 {
     (font * 1.2).ceil() * lines as f64
 }
 
-fn height_of(text: &NSTextField, width: f64) -> f64 {
+pub fn height_of(text: &NSTextField, width: f64) -> f64 {
     let room = NSRect::new(NSPoint::ZERO, NSSize::new(width.max(1.0), 1e6));
     text.cell().map_or(0.0, |c| c.cellSizeForBounds(room).height.ceil())
 }

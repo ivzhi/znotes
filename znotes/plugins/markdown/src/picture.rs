@@ -12,6 +12,7 @@ use crate::diagram_wire::{Backing, Failure, Fault, Language, Part, LARGEST_TEXT,
 use crate::figures::{Act, Wanted};
 use crate::files;
 use crate::image_load::{self, address, Picture};
+use crate::image_view::{Allows, Button};
 use crate::includes::{self, Access, Problem};
 use crate::modes;
 use crate::strings;
@@ -339,14 +340,10 @@ impl App {
     }
 
     /// The button of a frame: "Allow" or "Load" of a diagram, otherwise images from the web.
-    pub fn picture_button(&mut self, key: u64, id: u64) {
-        let needs = self.tabs.get(&key).and_then(|t| t.look.as_ref()).and_then(|l| l.needs_of(id));
-        match needs {
-            Some(needs) => {
-                let what = if needs.addresses.is_empty() { "files" } else { "web" };
-                self.grant(key, needs, what);
-            }
-            None => self.load_images(key),
+    pub fn picture_button(&mut self, key: u64, allows: Allows) {
+        match allows {
+            Allows::Include { needs, what } => self.grant(key, needs, what),
+            Allows::Images => self.load_images(key),
         }
     }
 
@@ -430,11 +427,15 @@ impl App {
 }
 
 /// Why an image that is a diagram is a frame: the reason, or what has to be allowed with its button.
-pub fn explain(host: znotes_plugin::Host, trouble: &Trouble) -> (String, Option<String>) {
+pub fn explain(host: znotes_plugin::Host, trouble: &Trouble) -> (String, Option<Button>) {
     let explained = diagram::explain(host, trouble);
-    match explained.needs.first() {
-        Some(need) => (format!("{}\n{}", need.text, need.list.join("\n")), Some(need.button.clone())),
-        None => (explained.reason, None),
+    match (explained.needs.first(), trouble) {
+        (Some(need), Trouble::Include(Problem::Needs(needs))) => {
+            let allows = Allows::Include { needs: needs.clone(), what: need.what };
+            let button = Button { title: need.button.clone(), allows };
+            (format!("{}\n{}", need.text, need.list.join("\n")), Some(button))
+        }
+        _ => (explained.reason, None),
     }
 }
 

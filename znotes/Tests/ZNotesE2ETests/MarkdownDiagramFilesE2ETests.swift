@@ -197,4 +197,94 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertEqual(try requests("shown"), [])
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }
+
+    private func press(_ picture: String, _ how: String = "") -> [String: Any] { command("test-press-load", "\(picture)\n\(how)") }
+    private let files = "Диаграмма подключает файлы не из папки документа:", web = "Диаграмма подключает файлы из интернета:"
+
+    // FR-D24: a frame asks one question at a time, and its button is about what stands there. An address after a redirect is a new question.
+    func testAFrameAsksOneQuestionAtATime() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        let first = "https://example.com/t.puml", second = "https://example.org/moved.puml"
+        _ = try file("doc/a.puml", "!include ../common.puml\n!include \(first)\nA -> B")
+        let common = try file("common.puml", "class Common")
+        let url = try file("doc/a.md", "x\n\n![](a.puml)\n")
+        try launch([open(url), command("test-web", "\(first)\nmoved\n\(second)"), command("test-web", "\(second)\ntext\nclass Far"),
+                    command("mode-wysiwyg"), state("\"a.puml\":\"frame+", timeout: 40), pause(300), md("files"),
+                    press("a.puml"), pause(1500), md("web"), press("a.puml"), pause(1500), md("moved"),
+                    press("a.puml"), pause(1500), state("\"a.puml\":\"image", timeout: 40), md("drawn")])
+        let frames = try ["files", "web", "moved"].map { try XCTUnwrap(images($0)["a.puml"], $0) }
+        XCTAssertTrue(frames[0].hasPrefix("frame+ \(files)\n") && frames[0].contains(common.lastPathComponent), frames[0])
+        XCTAssertFalse(frames[0].contains("https:"), frames[0])
+        XCTAssertEqual(try requests("files"), [])
+        XCTAssertTrue(frames[1].hasPrefix("frame+ \(web)\n\(first) ("), frames[1])
+        XCTAssertEqual(try requests("web"), [])
+        XCTAssertTrue(frames[2].hasPrefix("frame+ \(web)\n\(second) ("), frames[2])
+        XCTAssertEqual(try requests("moved"), [first])
+        XCTAssertEqual(try requests("drawn"), [first, second])
+    }
+
+    // FR-D24: what a frame asks for after the press has not been seen.
+    func testTheButtonOfAFrameIsAboutWhatWasSeen() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        let seen = "https://example.com/seen.puml", unseen = "https://example.org/unseen.puml"
+        _ = try file("doc/a.puml", "!include ../common.puml\nA -> B")
+        _ = try file("doc/b.puml", "!include \(seen)\nA -> B")
+        _ = try file("common.puml", "class Common")
+        let url = try file("doc/a.md", "x\n\n![](a.puml)\n\n![](b.puml)\n")
+        try launch([open(url), command("mode-wysiwyg"), state("\"a.puml\":\"frame+", timeout: 40), state("\"b.puml\":\"frame+", timeout: 40),
+                    pause(300), press("a.puml", unseen), pause(500), md("files"), state("\"a.puml\":\"image", timeout: 40),
+                    press("b.puml", unseen), pause(1000), md("web")])
+        XCTAssertEqual(try requests("files"), [])
+        XCTAssertEqual(try requests("web"), [seen])
+    }
+
+    // Pressed twice, a frame is answered once. "Load" of an ordinary image is for all images, and not for what diagrams include.
+    func testAFrameAndImagesFromTheWeb() throws {
+        let server = try CountingServer(answer: try png("", 200, 100))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        let one = "http://127.0.0.1:\(server.port)/1.png", two = "http://127.0.0.1:\(server.port)/2.png"
+        _ = try file("doc/a.puml", "!include ../common.puml\nA -> B")
+        _ = try file("doc/b.puml", "!include https://example.com/t.puml\nA -> B")
+        _ = try file("common.puml", "class Common")
+        let url = try file("doc/a.md", "x\n\n![](a.puml)\n\n![](b.puml)\n\n![](\(one))\n\n![](\(two))\n")
+        try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), state("\"a.puml\":\"frame+", timeout: 40),
+                    state("\"b.puml\":\"frame+", timeout: 40), state("1.png\":\"frame+"), state("2.png\":\"frame+"), pause(300),
+                    press("a.puml", "twice"), state("\"a.puml\":\"image", timeout: 40), pause(1000), md("twice"),
+                    ["op": "mark", "path": path("load")], press(one), state("1.png\":\"image"), state("2.png\":\"image"), pause(300), md("loaded")])
+        for image in [one, two] { XCTAssertTrue(try XCTUnwrap(images("twice")[image]).hasPrefix("frame+"), image) }
+        let load = try XCTUnwrap(Double(String(contentsOfFile: path("load"), encoding: .utf8)))
+        XCTAssertEqual(server.times.filter { $0 < load }, [])
+        XCTAssertGreaterThan(server.stop(), 0)
+        XCTAssertTrue(try XCTUnwrap(images("loaded")["b.puml"]).hasPrefix("frame+ \(web)"))
+        XCTAssertEqual(try requests("loaded"), [])
+    }
+
+    // All that a frame asks for is seen, wherever it stands and however wide the window is.
+    func testAFrameShowsAllItAsksFor() throws {
+        let address = { (i: Int) in "https://example.com/\(i)" + String(repeating: "W", count: 179) }
+        let lists = ["one": 1, "ten": 10]
+        for (name, count) in lists {
+            _ = try file(name + ".puml", (0..<count).map { "!include \(address($0))\n" }.joined() + "A -> B")
+        }
+        let places = ["![](%)", "- item\n\n  ![](%)", "- a\n  - b\n    - c\n      - d\n\n        ![](%)", "> > ![](%)", "> - item\n>\n>   ![](%)"]
+        var steps: [[String: Any]] = [["op": "window-grow", "size": 300]]
+        var names: [(String, String)] = []
+        for (i, place) in places.enumerated() {
+            for picture in lists.keys.sorted() {
+                steps.append(open(try file("\(i)\(picture).md", "x\n\n" + place.replacingOccurrences(of: "%", with: picture + ".puml") + "\n")))
+                if i == 0, picture == "one" { steps.append(command("mode-wysiwyg")) }
+                steps.append(state("\"\(picture).puml\":\"frame+", timeout: 40))
+                for width in [420, 1000] {
+                    steps += [["op": "window-width", "size": width], pause(250), md("\(i)\(picture)\(width)")]
+                    names.append(("\(i)\(picture)\(width)", picture))
+                }
+            }
+        }
+        try launch(steps)
+        for (name, picture) in names {
+            let frame = try XCTUnwrap(images(name)[picture + ".puml"], name)
+            XCTAssertTrue(frame.hasPrefix("frame+ \(web)\n\((0..<lists[picture]!).map(address).joined(separator: "\n")) ("), "\(name): \(frame)")
+            XCTAssertFalse(frame.hasSuffix(" cut"), "\(name): \(frame.suffix(40))")
+        }
+    }
 }

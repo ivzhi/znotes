@@ -3,9 +3,11 @@
 //! A command that answers gets the file for the answer in its id: `test-state:<file>`, `test-eval:<file>\n<JavaScript>`.
 //! An empty answer says that there is nothing to ask yet.
 
-use crate::app::App;
+use crate::address::Address;
+use crate::app::{later, App};
 use crate::bytes::Bytes;
 use crate::image_load::Loaded;
+use crate::includes::Needs;
 use crate::modes::Mode;
 use crate::tab::{quote, Fail};
 use crate::view::PANIC_NEXT;
@@ -89,8 +91,7 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         return Ok(());
     }
     if name == "test-press-load" {
-        app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?.press();
-        return Ok(());
+        return press_load(app, key, arg);
     }
     if name == "test-eval" {
         return eval(app, key, arg);
@@ -119,6 +120,29 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         "test-picture" => view.picture(arg.to_string()),
         "test-press" => view.press(arg == "stop"),
         _ => return Err(Error::NOT_FOUND),
+    }
+    Ok(())
+}
+
+/// The button of a frame: `[<address of the image>[\n<how>]]`. How: `twice`, or an address that the frame asks for from
+/// the moment between the press and its handling.
+fn press_load(app: &mut App, key: u64, arg: &str) -> Result<()> {
+    let (url, how) = arg.split_once('\n').unwrap_or((arg, ""));
+    let look = app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?;
+    let one = Some(url).filter(|u| !u.is_empty());
+    if !how.is_empty() && how != "twice" {
+        let needs = Needs { addresses: [Address::written(how).ok_or(Error::INVALID_ARG)?].into(), ..Needs::default() };
+        let url = url.to_string();
+        later(app.host, move |a| {
+            if let Some(look) = a.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
+                look.ask_instead(&url, needs);
+            }
+            a.send_layer(key);
+        });
+    }
+    look.press(one);
+    if how == "twice" {
+        look.press(one);
     }
     Ok(())
 }

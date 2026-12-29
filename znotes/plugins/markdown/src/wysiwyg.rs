@@ -12,7 +12,7 @@ use crate::diagram_wire::Language;
 use crate::figures::Act;
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
-use crate::image_view::{Area, ImageView, Shown, CAPTION, FRAME};
+use crate::image_view::{height_of_frame, Allows, Area, Button, ImageView, Shown, CAPTION, FRAME};
 use crate::includes::{Needs, Problem};
 use crate::look;
 use crate::modes::Mode;
@@ -76,11 +76,13 @@ struct Loaded {
     seen: u64,
     /// What the pixels of a diagram have been made of last.
     diagram: Option<Source>,
+    /// The text and the title of the button of a frame that asks for something.
+    question: Option<(String, String)>,
 }
 
 impl Loaded {
     fn new(load: Load, web: bool) -> Loaded {
-        Loaded { load, web, task: 0, data: None, place: (0, 0), seen: 0, diagram: None }
+        Loaded { load, web, task: 0, data: None, place: (0, 0), seen: 0, diagram: None, question: None }
     }
 
     /// The theme is another one than the diagram was drawn for.
@@ -361,16 +363,37 @@ impl Look {
         match self.images.get(url).map(|i| &i.load) {
             Some(Load::Ready(p)) => picture(p.size),
             Some(Load::Unloaded(size)) => picture(*size),
-            // All that is to be allowed is seen: about so many lines of the small font.
+            // All that is asked for is seen.
             Some(Load::Undrawn(DiagramTrouble::Include(Problem::Needs(n)))) => {
-                let files = n.files.iter().map(|f| f.as_os_str().len());
-                let addresses = n.addresses.iter().map(|a| a.as_str().len());
-                let in_line = (area.width / 8.0).max(20.0) as usize;
-                let lines: usize = files.chain(addresses).map(|l| l.div_ceil(in_line)).sum();
-                (0.0, FRAME + 16.0 * lines as f32)
+                let question = self.images.get(url).and_then(|i| i.question.as_ref());
+                let height = question.and_then(|(note, title)| height_of_frame(note, title, area.width));
+                let guess = || {
+                    let in_line = (area.width / 8.0).max(20.0) as usize;
+                    let lines = |l: usize| l.div_ceil(in_line);
+                    let lines: usize = match n.files.is_empty() {
+                        true => n.addresses.iter().map(|a| lines(a.as_str().len())).sum(),
+                        false => n.files.iter().map(|f| lines(f.as_os_str().len())).sum(),
+                    };
+                    FRAME + 16.0 * lines as f32
+                };
+                // Without a width it would be as wide as the spaces before it leave, less than was measured.
+                (area.width as f32, height.unwrap_or_else(guess))
             }
             Some(Load::Blocked) if picture::sends_text(url).is_some() => (0.0, FRAME + 16.0),
             _ => (0.0, FRAME),
+        }
+    }
+
+    /// Notes what the frames ask: `size` measures that.
+    fn note_questions(&mut self, host: Host) {
+        for image in self.images.values_mut() {
+            image.question = match &image.load {
+                Load::Undrawn(trouble @ DiagramTrouble::Include(Problem::Needs(_))) => {
+                    let (note, button) = picture::explain(host, trouble);
+                    button.map(|b| (note, b.title))
+                }
+                _ => None,
+            };
         }
     }
 
@@ -398,7 +421,8 @@ impl Look {
                         _ if alt.is_empty() => url.to_string(),
                         _ => format!("{alt}\n{url}"),
                     };
-                    let button = blocked.then(|| strings::LOAD.get(host).into_owned());
+                    let button =
+                        blocked.then(|| Button { title: strings::LOAD.get(host).into_owned(), allows: Allows::Images });
                     Shown::Frame { note, button, whole: false }
                 }
             };
@@ -499,17 +523,26 @@ impl Look {
             };
             let (caption, menu) = view.texts();
             let about = if menu.is_empty() { String::new() } else { format!(" [{}] {caption}", menu.join(", ")) };
-            Some((url.to_string(), format!("{what} {:?}{about}", view.size())))
+            let cut = if view.is_cut() { " cut" } else { "" };
+            Some((url.to_string(), format!("{what} {:?}{about}{cut}", view.size())))
         };
         self.pictures().filter_map(|(id, url, _)| of(id, url)).collect()
     }
 
-    pub fn press(&self) {
-        self.views
-            .values()
-            .filter(|v| matches!(v.shown(), Some(Shown::Frame { button: Some(_), .. })))
-            .take(1)
-            .for_each(ImageView::press);
+    /// Tests: the button of the first frame that has one, or of the one of this image.
+    pub fn press(&self, url: Option<&str>) {
+        let views = self.pictures().filter(|p| url.is_none_or(|u| u == p.1)).filter_map(|p| self.views.get(&p.0));
+        let mut asking = views.filter(|v| matches!(v.shown(), Some(Shown::Frame { button: Some(_), .. })));
+        if let Some(view) = asking.next() {
+            view.press();
+        }
+    }
+
+    /// Tests: this image asks for something else from now on.
+    pub fn ask_instead(&mut self, url: &str, needs: Needs) {
+        if let Some(image) = self.images.get_mut(url) {
+            image.load = Load::Undrawn(DiagramTrouble::Include(Problem::Needs(needs)));
+        }
     }
 }
 
@@ -541,14 +574,6 @@ impl Look {
 
     fn image_of(&self, id: u64) -> Option<&Loaded> {
         self.pictures().find(|p| p.0 == id).and_then(|p| self.images.get(p.1))
-    }
-
-    /// What this widget has to be allowed before it can be drawn.
-    pub fn needs_of(&self, id: u64) -> Option<Needs> {
-        match &self.image_of(id)?.load {
-            Load::Undrawn(DiagramTrouble::Include(Problem::Needs(needs))) => Some(needs.clone()),
-            _ => None,
-        }
     }
 
     /// What the picture of this widget is a drawing of.
@@ -730,6 +755,7 @@ impl App {
     pub fn send_layer(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         let (doc, Some(look)) = (tab.doc, &mut tab.look) else { return };
+        look.note_questions(self.host);
         match doc.set_decorations(look.rev, LAYER, &look.layer()) {
             // A newer text is on its way.
             Ok(()) | Err(Error::STALE_REV) => {}
@@ -812,8 +838,8 @@ impl App {
             return self.make_diagram(key, id);
         }
         look.pictures().find(|p| p.0 == id)?;
-        let load = Rc::new(move || {
-            crate::app::later(host, move |a| a.picture_button(key, id));
+        let load = Rc::new(move |allows| {
+            crate::app::later(host, move |a| a.picture_button(key, allows));
         });
         let act = Rc::new(move |act| {
             crate::app::later(host, move |a| a.picture_act(key, id, act));
