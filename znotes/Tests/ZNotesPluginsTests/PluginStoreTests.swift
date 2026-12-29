@@ -354,6 +354,7 @@ final class PluginStoreTests: PluginTestCase {
             "ZnWidgetText": size(ZnWidgetText.self), "ZnWidgetText.text": MemoryLayout<ZnWidgetText>.offset(of: \.text)!,
             "ZnLayout": size(ZnLayout.self), "ZnLayout.rule_token": MemoryLayout<ZnLayout>.offset(of: \.rule_token)!,
             "ZnLayout.line_height": MemoryLayout<ZnLayout>.offset(of: \.line_height)!, "ZnLayout.rule_width": MemoryLayout<ZnLayout>.offset(of: \.rule_width)!,
+            "ZnLayout.indent": MemoryLayout<ZnLayout>.offset(of: \.indent)!, "ZnLayout.hang": MemoryLayout<ZnLayout>.offset(of: \.hang)!,
             "ZN_WIDGET_TEXT_MIN_SIZE": PluginRuntime.minWidgetTextSize, "ZN_LAYOUT_MIN_SIZE": PluginRuntime.minLayoutSize,
             "ZN_EDIT_MIN_SIZE": PluginRuntime.minEditSize, "ZN_TABLE_MIN_SIZE": PluginRuntime.minTableSize,
             "ZN_TABLE_CELL_MIN_SIZE": MemoryLayout<ZnTableCell>.offset(of: \.after)! + size(ZnStr.self),
