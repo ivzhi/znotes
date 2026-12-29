@@ -251,7 +251,8 @@ struct DecorationStyler {
     private func padCode(_ placed: [DecorationStore.Placed], _ s: NSMutableAttributedString, _ range: NSRange, _ look: inout ParagraphLook) {
         for p in placed where p.decoration.kind == .style && p.decoration.background == Decoration.Color.codeBackground.rawValue {
             let all = p.decoration.range, own = NSIntersectionRange(all, range)
-            guard let i = look.backgrounds.firstIndex(where: { $0.code == nil && $0.color == p.decoration.background && $0.range == NSRange(location: own.location - range.location, length: own.length) }) else { continue }
+            let place = NSRange(location: own.location - range.location, length: own.length)
+            guard let i = look.backgrounds.firstIndex(where: { $0.code == nil && $0.color == p.decoration.background && $0.range == place }) else { continue }
             let (code, inner) = Self.code(look.backgrounds[i].range, starts: all.location >= range.location, ends: NSMaxRange(all) <= NSMaxRange(range), hidden: look.hidden, in: s, mono)
             if code.padsStart { s.addAttribute(.kern, value: code.padding.width, range: NSRange(location: inner.location - 1, length: 1)) }
             if code.padsEnd { s.addAttribute(.kern, value: code.padding.width, range: NSRange(location: NSMaxRange(inner), length: 1)) }
@@ -267,7 +268,8 @@ struct DecorationStyler {
         // Nothing is left of it, as behind a widget.
         let isSeen = from < to, inner = isSeen ? NSRange(location: from, length: to - from) : r
         let font = s.attribute(.font, at: inner.location, effectiveRange: nil) as? NSFont ?? mono
-        return (.init(font: font, padsStart: isSeen && before != nil, padsEnd: isSeen && after != nil, starts: starts, ends: ends), inner)
+        let raise = s.attribute(.baselineOffset, at: inner.location, effectiveRange: nil) as? CGFloat ?? 0
+        return (.init(font: font, raise: raise, padsStart: isSeen && before != nil, padsEnd: isSeen && after != nil, starts: starts, ends: ends), inner)
     }
 
     /// Heights of the rows, and the room above and below them (`ZnLayout`).
@@ -397,7 +399,6 @@ struct DecorationStyler {
             else if d.text != nil { texts.append((r, d)) }
         }
         let hidden = showsSource ? [] : gone.map(\.range)
-        var edges: Set<NSRange> = []
         for b in look.backgrounds {
             guard b.color == Decoration.Color.codeBackground.rawValue else {
                 if let color = Theme.color(token: b.color) { s.addAttribute(.backgroundColor, value: color, range: b.range) }
@@ -405,13 +406,10 @@ struct DecorationStyler {
             }
             let (code, inner) = Self.code(b.range, starts: true, ends: true, hidden: hidden, in: s, mono)
             s.addAttribute(.codeInCell, value: CodeInCell(code, at: b.range.location), range: inner)
-            if code.padsStart { edges.insert(NSRange(location: b.range.location, length: inner.location - b.range.location)) }
-            if code.padsEnd { edges.insert(NSRange(location: NSMaxRange(inner), length: NSMaxRange(b.range) - NSMaxRange(inner))) }
-            for i in gone.indices where edges.contains(gone[i].range) {
-                gone[i].new = NSAttributedString(string: "`", attributes: [.font: Self.hiddenFont, .foregroundColor: NSColor.clear, .codeEdge: true, .kern: code.padding.width,
-                                                                          .paragraphStyle: s.attribute(.paragraphStyle, at: b.range.location, effectiveRange: nil) ?? NSParagraphStyle.default])
-            }
-            edges = []
+            // Not all of the marks goes: a letter without a width of its own holds the room of a padding.
+            let paragraph = s.attribute(.paragraphStyle, at: b.range.location, effectiveRange: nil) ?? NSParagraphStyle.default
+            let edge = NSAttributedString(string: "`", attributes: [.font: Self.hiddenFont, .foregroundColor: NSColor.clear, .kern: code.padding.width, .codeEdge: true, .paragraphStyle: paragraph])
+            for i in gone.indices where code.padsStart && gone[i].range.location == b.range.location || code.padsEnd && NSMaxRange(gone[i].range) == NSMaxRange(b.range) { gone[i].new = edge }
         }
         guard !showsSource else { return }
         for (r, d) in texts {

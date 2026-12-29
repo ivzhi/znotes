@@ -47,6 +47,8 @@ enum PageLook {
     /// Code in a line, without the marks that are hidden.
     struct Code: Equatable {
         var font: NSFont
+        /// Above the baseline of the row, in an index.
+        var raise: CGFloat = 0
         /// Hidden marks beside it hold the room for the padding.
         var padsStart: Bool, padsEnd: Bool
         /// It does not go on in the paragraph before or after.
@@ -62,7 +64,7 @@ enum PageLook {
             context.setFillColor(color.cgColor)
             for (i, part) in parts.enumerated() {
                 let isFirst = i == 0, isLast = i == parts.count - 1
-                let top = part.baseline - font.ascender - padding.height, bottom = part.baseline - font.descender + padding.height
+                let baseline = part.baseline - raise, top = baseline - font.ascender - padding.height, bottom = baseline - font.descender + padding.height
                 let box = CGRect(x: part.left, y: top, width: part.right - part.left, height: bottom - top)
                 guard box.width > 0 else { continue }
                 let radius = min(codeRadius, box.width / 2, box.height / 2), path = CGMutablePath()

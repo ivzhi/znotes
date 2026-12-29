@@ -203,6 +203,8 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
                 places(of: [NSRange(location: background.range.location - mark, length: background.range.length + mark)], marksBreaks: false) { rect, line in
                     parts.append((point.x + rect.minX, point.x + rect.maxX, point.y + line.typographicBounds.minY + line.glyphOrigin.y - lift))
                 }
+                // The code begins in the next row, and the mark was left alone.
+                if mark > 0, parts.count > 1, parts[0].right - parts[0].left <= code.padding.width { parts.removeFirst() }
                 if code.padsEnd, !parts.isEmpty { parts[parts.count - 1].right += code.padding.width }
                 code.fill(parts, in: context)
             } else if let color = Theme.color(token: background.color) {
