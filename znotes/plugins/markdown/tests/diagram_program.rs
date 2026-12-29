@@ -927,6 +927,66 @@ fn wrong_answers() {
     });
 }
 
+/// Pixels as they come to the plugin: the width, the height and all the bytes.
+fn pixels(d: &Drawer, svg: &str) -> Result<(u32, u32, Vec<u8>), Trouble> {
+    let (tx, rx) = channel();
+    let part = Part { svg: svg.into(), scale: 1.0, area: [0.0, 0.0, 2.0, 1.0], background: [255; 4] };
+    d.raster(Language::Mermaid, part, Box::new(move |got| _ = tx.send(got)));
+    rx.recv_timeout(LONG).unwrap().map(|p| (p.raster.width, p.raster.height, p.data.to_vec()))
+}
+
+/// The program says why there are no pixels, and goes on with its work.
+#[test]
+fn a_drawing_without_pixels() {
+    let copy = std::env::temp_dir().join(format!("znotes-pixels-{}", std::process::id()));
+    std::fs::copy(&*PROGRAM, &copy).unwrap();
+    let name = copy.file_name().unwrap().to_str().unwrap();
+    let (d, _rx) = drawer(&copy);
+    let white = (2, 1, vec![255; 8]);
+    let empty = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"/>"#;
+    assert_eq!(pixels(&d, empty), Ok(white.clone()));
+    let before = children(name);
+    assert_eq!(before.len(), 1);
+    let got = pixels(&d, "<svg");
+    assert!(matches!(&got, Err(Trouble::Failed(f)) if f.fault == Fault::Engine && !f.message.is_empty()), "{got:?}");
+    assert_eq!(pixels(&d, empty), Ok(white));
+    assert_eq!(children(name), before, "it is the same process");
+    std::fs::remove_file(&copy).unwrap();
+}
+
+/// Only pixels that are right in everything are taken, and only an error that is.
+#[test]
+fn wrong_pixels() {
+    let ask = |name: &str, answer: &[u8]| {
+        let fake = Fake::answering(name, answer);
+        let (d, _rx) = drawer(&fake.path);
+        let got = pixels(&d, "x");
+        assert!(got != Err(Trouble::NoAnswer) || wait(|| fake.running() == 0), "{name}: it is stopped");
+        got
+    };
+    let raster = |width: u32, height: u32| {
+        let pixels = vec![7; width as usize * height as usize * 4];
+        let raster = Raster { width, height, size: (2.0, 1.0), whole: false, wide: false, pixels };
+        [&raster.header()[..], &raster.pixels].concat()
+    };
+    let bytes = raster(2, 1);
+    assert_eq!(ask("pixels", &bytes), Ok((2, 1, vec![7; 8])));
+    let failure = Failure::new(Fault::Engine, 0, "no memory");
+    let failed = failure.bytes();
+    assert_eq!(ask("no-pixels", &failed), Err(Trouble::Failed(failure)));
+    for (name, answer) in [
+        ("pixels-more", [&bytes[..], b"x"].concat()),
+        ("pixels-of-another-size", raster(1, 1)),
+        ("pixels-another-sign", [b"X", &bytes[1..]].concat()),
+        ("pixels-a-drawing", good().bytes()),
+        ("pixels-old-error", [&failed[..3], b"1", &failed[4..], &[0; 30]].concat()),
+        ("pixels-fault", [&failed[..4], b"\x09", &failed[5..]].concat()),
+        ("pixels-more-after-an-error", [&failed[..], b"x"].concat()),
+    ] {
+        assert_eq!(ask(name, &answer), Err(Trouble::NoAnswer), "{name}");
+    }
+}
+
 /// The program asks for what it likes. It gets files of the folder, and no address and no question comes of that.
 #[test]
 fn a_program_that_asks_for_too_much() {

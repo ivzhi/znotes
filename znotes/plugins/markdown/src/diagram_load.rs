@@ -7,6 +7,7 @@
 use crate::bytes::Bytes;
 use crate::diagram_wire::{
     read_drawing, read_failure, read_paths, Bounds, Drawing, Failure, Fault, Language, Part, Paths, Request, ALL,
+    FAILED,
 };
 use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
@@ -345,7 +346,7 @@ fn raster(shared: &Arc<Shared>, process: &mut Option<Process>, part: Part, lockd
 fn read_raster(mut from: &mut dyn Read, size: (u32, u32)) -> Result<Result<Pixels, Failure>, Error> {
     let mut head = [0; Raster::HEADER];
     from.read_exact(&mut head[..4])?;
-    if &head[..4] == b"ZNE1" {
+    if &head[..4] == FAILED {
         return read_failure(&mut from).map(Err);
     }
     from.read_exact(&mut head[4..])?;

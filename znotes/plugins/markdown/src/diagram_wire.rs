@@ -34,7 +34,8 @@ const COLLECT: &[u8; 4] = b"ZNC2";
 const RASTER: &[u8; 4] = b"ZNP1";
 const DRAWN: &[u8; 4] = b"ZNS1";
 const PATHS: &[u8; 4] = b"ZNI2";
-const FAILED: &[u8; 4] = b"ZNE2";
+/// An error, whatever was asked for.
+pub const FAILED: &[u8; 4] = b"ZNE2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
