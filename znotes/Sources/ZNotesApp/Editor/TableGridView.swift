@@ -37,7 +37,8 @@ final class TableGridView: NSView {
         /// The longest word. Measured when the table does not fit.
         var word: CGFloat?
         var isOneLine = true
-        var height: (width: CGFloat, height: CGFloat)?
+        /// The same for all these widths: the lines break at the same places.
+        var height: (widths: ClosedRange<CGFloat>, height: CGFloat)?
     }
 
     /// Around the text of a cell, in whole points: the text stands on them.
@@ -255,9 +256,14 @@ final class TableGridView: NSView {
     }
 
     private func height(of i: Int, width: CGFloat) -> CGFloat {
-        if let known = looks[i].height, known.width == width { return known.height }
-        let height = CellTypesetter.shared.height(of: looks[i].text, font: font, width: width, isOneLine: looks[i].isOneLine && looks[i].width <= width)
-        looks[i].height = (width, height)
+        if let known = looks[i].height, known.widths.contains(width) { return known.height }
+        let (height, least) = CellTypesetter.shared.height(of: looks[i].text, font: font, width: width, isOneLine: looks[i].isOneLine && looks[i].width <= width)
+        var widths = min(least, width)...width
+        // Every letter typed in one column may move the others by a point or two.
+        if let known = looks[i].height, known.height == height {
+            widths = min(known.widths.lowerBound, widths.lowerBound)...max(known.widths.upperBound, widths.upperBound)
+        }
+        looks[i].height = (widths, height)
         return height
     }
 
@@ -462,17 +468,27 @@ private final class CellTypesetter {
         manager.ensureLayout(for: container)
     }
 
-    /// `font`: of the table.
-    func height(of s: NSAttributedString, font: NSFont, width: CGFloat, isOneLine: Bool) -> CGFloat {
+    /// `font`: of the table. `least`: down to this width the height is the same.
+    func height(of s: NSAttributedString, font: NSFont, width: CGFloat, isOneLine: Bool) -> (height: CGFloat, least: CGFloat) {
         manager.font = font
         let line = manager.lineHeight
-        guard s.length > 0 else { return line }
-        var range = NSRange()
-        // Known without a layout: one font that is not higher than that of the table.
-        if isOneLine, let own = s.attribute(.font, at: 0, longestEffectiveRange: &range, in: NSRange(location: 0, length: s.length)) as? NSFont,
-           range.length == s.length, naturalHeight(own) <= naturalHeight(font), !s.string.utf16.contains(where: { $0 >= 0x2000 }) { return line }
+        guard s.length > 0 else { return (line, 0) }
+        // Known without a layout, which takes long for a large table: the fonts are not higher than that of the table.
+        if isOneLine, !s.string.utf16.contains(where: { $0 >= 0x2000 }) {
+            let most = naturalHeight(font)
+            var fits = true
+            s.enumerateAttributes(in: NSRange(location: 0, length: s.length), options: .longestEffectiveRangeNotRequired) { attributes, _, stop in
+                guard attributes[.baselineOffset] == nil, let own = attributes[.font] as? NSFont, own === font || naturalHeight(own) <= most else {
+                    fits = false
+                    stop.pointee = true
+                    return
+                }
+            }
+            if fits { return (line, width) }
+        }
         lay(s, font: font, width: width)
-        return max(line, manager.usedRect(for: container).height)
+        let used = manager.usedRect(for: container)
+        return (max(line, used.height), used.width.rounded(.up))
     }
 
     func draw(_ s: NSAttributedString, font: NSFont, in r: NSRect) {

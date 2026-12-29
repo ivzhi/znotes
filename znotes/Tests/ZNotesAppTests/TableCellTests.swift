@@ -252,6 +252,19 @@ final class TableCellTests: TableTestCase {
         XCTAssertGreaterThan(y(ofLine: 5), below)
     }
 
+    /// The heights kept for a range of widths are those of a table laid out anew.
+    func testHeightsAfterManyWidths() throws {
+        let words = "one three seven words and some `code` more "
+        try open("\n| a | b | c |\n|---|:-:|--:|\n| \(words) | \(words)\(words) | **x** \(words) |\n| b | \(words) | c |\n\nend", size: NSSize(width: 600, height: 900))
+        let grid = try XCTUnwrap(grid), widths = Array(stride(from: 520.0, to: 180, by: -7)) + Array(stride(from: 183.0, to: 520, by: 11))
+        let kept = widths.map { grid.size(in: $0).height }
+        XCTAssertGreaterThan(Set(kept).count, 5)
+        for (width, height) in zip(widths, kept) {
+            decorations.stylesChanged()
+            XCTAssertEqual(grid.size(in: width).height, height, accuracy: 0.01, "\(width)")
+        }
+    }
+
     // 56, FR-W23: one number, of the first line, at the top edge; the next line has the right one.
     func testLineNumbers() throws {
         try open(Self.text)

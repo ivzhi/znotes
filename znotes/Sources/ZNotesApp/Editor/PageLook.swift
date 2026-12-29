@@ -107,11 +107,19 @@ final class CellLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// Of the text of the table.
     var font = NSFont.systemFont(ofSize: 13) {
         didSet {
-            guard font != oldValue else { return }
+            guard font !== oldValue, font != oldValue else { return }
+            (lineHeight, baseline) = Self.metrics(font)
             invalidateLayout(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0), actualCharacterRange: nil)
         }
     }
-    var lineHeight: CGFloat { PageLook.lineHeight(font) }
+    private(set) lazy var lineHeight = Self.metrics(font).height
+    private lazy var baseline = Self.metrics(font).baseline
+
+    /// The letters stand in the middle of the row.
+    private static func metrics(_ font: NSFont) -> (height: CGFloat, baseline: CGFloat) {
+        let height = PageLook.lineHeight(font)
+        return (height, ((height - font.ascender + font.descender) / 2 + font.ascender).rounded())
+    }
 
     override init() {
         super.init()
@@ -124,9 +132,8 @@ final class CellLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     func layoutManager(_ layoutManager: NSLayoutManager, shouldSetLineFragmentRect rect: UnsafeMutablePointer<NSRect>,
                        lineFragmentUsedRect used: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
                        in container: NSTextContainer, forGlyphRange glyphs: NSRange) -> Bool {
-        let height = lineHeight, below = rect.pointee.height - baselineOffset.pointee
-        let baseline = max(baselineOffset.pointee, ((height - font.ascender + font.descender) / 2 + font.ascender).rounded())
-        rect.pointee.size.height = max(height, baseline + below)
+        let below = rect.pointee.height - baselineOffset.pointee, baseline = max(baselineOffset.pointee, baseline)
+        rect.pointee.size.height = max(lineHeight, baseline + below)
         used.pointee.size.height = rect.pointee.height
         used.pointee.origin.y = rect.pointee.minY
         baselineOffset.pointee = baseline
