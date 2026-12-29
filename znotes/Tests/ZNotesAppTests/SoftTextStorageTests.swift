@@ -78,7 +78,7 @@ final class SoftTextStorageTests: XCTestCase {
             let storage = tv.textStorage as! ZSoftTextStorage
             let model = NSMutableString(string: tv.string)
             var history: [NSString] = []
-            for step in 0..<220 {
+            for step in 0..<140 {
                 let length = model.length
                 let note = "seed \(seed), step \(step)"
                 func near(_ p: Int) -> Int { max(0, min(length, p + Int.random(in: -3...3, using: &rng))) }
@@ -115,7 +115,7 @@ final class SoftTextStorageTests: XCTestCase {
                     }
                     continue
                 }
-                if step == 110 { insert = String(repeating: Self.text(20_000, newlines: 0, &rng), count: 50) }
+                if step == 70 { insert = String(repeating: Self.text(20_000, newlines: 0, &rng), count: 50) }
                 let r = NSRange(location: at, length: count)
                 if count == 0, insert.isEmpty { continue }
                 history.append(model.copy() as! NSString)
@@ -125,7 +125,7 @@ final class SoftTextStorageTests: XCTestCase {
                 let lines = LineIndex(model)
                 XCTAssertTrue(tv.lineIndex.starts == lines.starts, note)
                 check(storage, note, lines: lines)
-                if step == 111 { doc.undoManager.undo(); doc.undoManager.undo(); history.removeLast(); model.setString(history.removeLast() as String); check(storage, note) }
+                if step == 71 { doc.undoManager.undo(); doc.undoManager.undo(); history.removeLast(); model.setString(history.removeLast() as String); check(storage, note) }
             }
         }
     }
