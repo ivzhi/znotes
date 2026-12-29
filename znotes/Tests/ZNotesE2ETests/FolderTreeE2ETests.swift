@@ -113,9 +113,10 @@ final class FolderTreeE2ETests: LanguageE2ECase {
         let before = try XCTUnwrap(part("console", "before.json")["activeText"] as? String).replacingOccurrences(of: "\n", with: "")
         XCTAssertTrue(before.contains("a.txt "), before)
         XCTAssertFalse(before.contains("No such file"))
+        let screen = try part("console", "after.json")["activeText"] as? String ?? ""
         let two = try String(contentsOfFile: path("two"), encoding: .utf8).split(separator: "\n").map(String.init)
-        XCTAssertEqual(Set(two), [a, b], "exactly the two files, after ↩")
-        XCTAssertEqual(try String(contentsOfFile: path("folder"), encoding: .utf8), "inside.txt\n")
+        XCTAssertEqual(Set(two), [a, b], "exactly the two files, after ↩\n\(screen)")
+        XCTAssertEqual(try String(contentsOfFile: path("folder"), encoding: .utf8), "inside.txt\n", screen)
         for f in [a, b, inside] { XCTAssertTrue(FileManager.default.fileExists(atPath: f)) }
         XCTAssertEqual(try dump("after.json")["alerts"] as? [String], [], "nothing is moved and nothing is asked")
     }

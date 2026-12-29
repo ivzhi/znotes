@@ -34,7 +34,8 @@ extension MainWindowController {
         return ConsoleContext(settings: s.terminal, colors: s.colors, editorFontName: s.fontName, editorFontSize: s.fontSize,
                               restored: restored,
                               defaultCwd: { [weak self] in self?.consoleFolder ?? ConsoleState.homeDirectory },
-                              appVersion: version, localeIdentifier: SystemLanguages.atLaunch.locale)
+                              appVersion: version, localeIdentifier: SystemLanguages.atLaunch.locale,
+                              activatesAppOnDrop: !TestHooks.isActive)
     }
 
     /// Creates the panel on first use (nothing is created, and no process started, while the console stays collapsed).
