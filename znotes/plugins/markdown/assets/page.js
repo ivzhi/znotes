@@ -359,7 +359,11 @@
     // A percentage is of the panel, and the sheet is as wide as its picture: it takes the percentage.
     const share = !zoom && measured.width.includes('%');
     if (sheet) sheet.style.width = share ? `${parseInt(measured.width) || 100}%` : '';
-    if (!zoom) limit(image, share ? '' : measured.width, measured.height);
+    if (zoom) return;
+    limit(image, share ? '' : measured.width, measured.height);
+    // Only a height: the attributes of the picture would keep its whole width.
+    const { maxWidth, maxHeight } = image.style;
+    if (!share && !maxWidth && maxHeight) image.style.width = Math.min(good.width, parseInt(maxHeight) * good.width / good.height) + 'px';
   }
 
   /** 'in', 'out' or 'fit'. The reader stays at the same place. */
