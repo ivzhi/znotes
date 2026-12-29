@@ -217,6 +217,8 @@ pub struct ZnLayout {
     pub corner_radius: f32,
     pub rule_gap: f32,
     pub rule_width: f32,
+    pub indent: f32,
+    pub hang: u32,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

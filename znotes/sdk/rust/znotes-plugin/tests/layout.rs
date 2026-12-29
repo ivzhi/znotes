@@ -93,6 +93,8 @@ fn rust_layout_matches_c() {
         ("ZnLayout.rule_token", offset_of!(ZnLayout, rule_token)),
         ("ZnLayout.line_height", offset_of!(ZnLayout, line_height)),
         ("ZnLayout.rule_width", offset_of!(ZnLayout, rule_width)),
+        ("ZnLayout.indent", offset_of!(ZnLayout, indent)),
+        ("ZnLayout.hang", offset_of!(ZnLayout, hang)),
         ("ZnEvent", size_of::<ZnEvent>()),
         ("ZnEvent.doc", offset_of!(ZnEvent, doc)),
         ("ZnEvent.range", offset_of!(ZnEvent, range)),

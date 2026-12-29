@@ -519,12 +519,18 @@ public struct ZNotesLayout: Equatable {
     public var ruleGap: Float = 0
     /// In points, 0 = 1. Also of a `rule` widget in the block.
     public var ruleWidth: Float = 0
+    /// On the left, outside of the background and the bar. This and `hang`: the capability `decorations.layout.hang`.
+    public var indent: Float = 0
+    /// So many first UTF-16 units of the line where the block starts stand to the left of its text: the marks and the spaces
+    /// of a list item, counted from the start of that line.
+    public var hang: UInt32 = 0
 
     public init() {}
 
     var raw: ZnLayout {
         ZnLayout(struct_size: UInt32(MemoryLayout<ZnLayout>.size), rule_token: rule.rawValue, line_height: lineHeight, empty_height: emptyHeight,
-                 space_before: spaceBefore, pad_x: padX, pad_y: padY, corner_radius: cornerRadius, rule_gap: ruleGap, rule_width: ruleWidth)
+                 space_before: spaceBefore, pad_x: padX, pad_y: padY, corner_radius: cornerRadius, rule_gap: ruleGap, rule_width: ruleWidth,
+                 indent: indent, hang: hang)
     }
 }
 

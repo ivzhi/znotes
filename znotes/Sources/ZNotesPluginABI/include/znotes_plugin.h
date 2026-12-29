@@ -251,7 +251,8 @@ typedef struct ZnWidgetText {
 /* `widget_data` of a BLOCK with ZN_DECO_LAYOUT: the room its lines take. Lengths are in em, the font size of the tab, except
  * corner_radius and rule_width, which are in points. 0 = as without the field; a number that is not finite or is below 0 is 0.
  * Blocks inside each other: pad_x, pad_y and space_before add up, line_height and empty_height are those of the innermost block
- * that has them. Lines behind a CUSTOM or TABLE widget get only space_before. */
+ * that has them, indent adds up too. Lines behind a CUSTOM or TABLE widget get only space_before.
+ * indent and hang: capability "decorations.layout.hang", older hosts do not read them. */
 typedef struct ZnLayout {
     uint32_t struct_size;
     uint32_t rule_token;    /* ZnColorToken of a line under the last row, as wide as the text; 0 = none */
@@ -264,6 +265,10 @@ typedef struct ZnLayout {
     float corner_radius;    /* of the background */
     float rule_gap;         /* from the last row to the line under it */
     float rule_width;       /* of that line, 0 = 1; also of an HRULE inside the block */
+    float indent;           /* on the left, outside of the background and the bar; for every line of the block */
+    uint32_t hang;          /* so many first UTF-16 units of the line where the block starts stand to the left of its text: the
+                             * marks and the spaces of a list item, counted from the start of that line. The text does not move
+                             * when they are hidden, shown or replaced by a widget */
 } ZnLayout;
 
 /* The cell of a TABLE that has the cursor on the screen (table_cursor_get). */
