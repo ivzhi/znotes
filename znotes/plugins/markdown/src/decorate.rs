@@ -370,15 +370,18 @@ impl<'a> Page<'a> {
         let mut starts = Vec::new();
         for n in root.descendants() {
             let data = n.data.borrow();
+            let at = data.sourcepos;
             let marker = match data.value {
                 NodeValue::BlockQuote | NodeValue::Alert(_) => Marker::Quote,
-                NodeValue::TaskItem(ref t) => self.check_box(t).map_or(Marker::Item, |r| Marker::Task(r.end)),
-                NodeValue::Item(_) => Marker::Item,
+                // The box may be in the line after the mark: then the mark is shown as one of any other item.
+                NodeValue::TaskItem(ref t) if t.symbol_sourcepos.start.line == at.start.line => {
+                    self.check_box(t).map_or(Marker::Item, |r| Marker::Task(r.end))
+                }
+                NodeValue::TaskItem(_) | NodeValue::Item(_) => Marker::Item,
                 NodeValue::DescriptionDetails => Marker::Details,
                 NodeValue::FootnoteDefinition(_) => Marker::Note,
                 _ => continue,
             };
-            let at = data.sourcepos;
             let (first, last) = (at.start.line - 1, at.end.line.max(at.start.line) - 1);
             starts.push(Start { first, last, bytes: self.map.bytes(at), marker });
         }
@@ -440,7 +443,12 @@ impl<'a> Page<'a> {
                     let mark = source.trim_end().len();
                     match marker {
                         Marker::Task(_) => found.push((at..cursor.at, What::HideMarker)),
-                        Marker::Details if source.starts_with(':') => found.push((at..cursor.at, What::HideMarker)),
+                        // A line of nothing but `:` stays: without it nothing would be left of the line.
+                        Marker::Details
+                            if source.starts_with(':') && !self.text[cursor.at..line.end].trim().is_empty() =>
+                        {
+                            found.push((at..cursor.at, What::HideMarker));
+                        }
                         Marker::Item => {
                             if source.starts_with(['-', '*', '+']) {
                                 let level = open.iter().filter(|c| c.list).count().min(look::BULLETS.len() - 1);
@@ -1254,6 +1262,10 @@ pub mod tests {
         // Two in one line, tabs, and nothing but a mark.
         hangs("- - a\n-\tb\n\t- c\n-", &[("• ◦ |a", 3.6), ("•\t|b", 1.8), ("\t◦ |c", 3.6), ("•|", 1.8)]);
         hangs("- [ ] я 😀\n  1. [x] b", &[("☐ |я 😀", 1.8), ("  ☐ |b", 3.6)]);
+        // The box is in the line after the mark.
+        hangs("-\n  [ ] a\n\n# b", &[("•|", 1.8), ("  |☐ a", 1.8), ("|", 0.0), ("|b", 0.0)]);
+        hangs("1.\n   [ ] a", &[("1.|", 1.8), ("   |☐ a", 1.8)]);
+        hangs("> -\n>   [ ] a", &[("•|", 1.8), ("  |☐ a", 1.8)]);
     }
 
     #[test]
@@ -1270,6 +1282,8 @@ pub mod tests {
     #[test]
     fn definitions_and_footnotes() {
         hangs("a\n: b\n  c\n\nd", &[("|a", 0.0), ("|b", 1.8), ("  |c", 1.8), ("|", 0.0), ("|d", 0.0)]);
+        // Something is left of a line with nothing but the mark.
+        hangs("a\n:\n\nb", &[("|a", 0.0), (":|", 1.8), ("|", 0.0), ("|b", 0.0)]);
         hangs("a[^1]\n\n[^1]: b\n\n    c", &[("|a1", 0.0), ("|", 0.0), ("1 |b", 1.4), ("|", 1.4), ("    |c", 1.4)]);
     }
 
