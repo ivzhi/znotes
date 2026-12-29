@@ -158,6 +158,7 @@ mod tests {
         assert_eq!(css("li > ul, li > ol", "margin"), "0");
         assert_eq!(numbers("dd", "margin")[2], DETAILS);
         assert_eq!(numbers(".alert-title", "margin-bottom"), [ALERT_TITLE]);
+        assert_eq!(css(".alert-title", "font-weight"), "600");
         assert_eq!(numbers("blockquote", "padding"), [0.0, QUOTE_PAD]);
         assert_eq!(css("blockquote", "border-left"), format!("{QUOTE_BAR}px solid var(--line)"));
         assert_eq!(css("blockquote", "color"), "var(--dim)");

@@ -294,7 +294,7 @@ impl Look {
                     What::Widget(Widget::Alert(a)) => {
                         let id = ids.next().copied().unwrap_or_default();
                         let text = self.alerts.as_ref()?[*a as usize].clone();
-                        let widget = WidgetKind::Text { text, flags: ZN_STYLE_BOLD, fg: a.color() };
+                        let widget = WidgetKind::Text { text, flags: alert_title(self.layouts), fg: a.color() };
                         (id, DecorationKind::Widget { widget, reveal, width: 0.0, height: 0.0 })
                     }
                     What::Widget(w) => {
@@ -560,6 +560,15 @@ fn laid(block: DecorationKind, layout: Layout) -> DecorationKind {
     DecorationKind::Laid(Box::new(block), layout)
 }
 
+/// The weight of the name of an alert.
+fn alert_title(layouts: bool) -> u32 {
+    if layouts {
+        ZN_STYLE_SEMIBOLD
+    } else {
+        ZN_STYLE_BOLD
+    }
+}
+
 fn style(s: Style, scripts: bool, layouts: bool) -> DecorationKind {
     let (flags, font_scale, fg, bg) = match s {
         Style::Bold => (ZN_STYLE_BOLD, 0.0, ZN_COLOR_NONE, ZN_COLOR_NONE),
@@ -573,7 +582,7 @@ fn style(s: Style, scripts: bool, layouts: bool) -> DecorationKind {
         Style::Code => (ZN_STYLE_MONO, 0.0, ZN_COLOR_NONE, ZN_COLOR_CODE_BG),
         Style::Mono => (ZN_STYLE_MONO, if layouts { look::CODE } else { 0.0 }, ZN_COLOR_NONE, ZN_COLOR_NONE),
         Style::Link => (0, 0.0, ZN_COLOR_LINK, ZN_COLOR_NONE),
-        Style::AlertTitle(a) => (ZN_STYLE_BOLD, 0.0, a.color(), ZN_COLOR_NONE),
+        Style::AlertTitle(a) => (alert_title(layouts), 0.0, a.color(), ZN_COLOR_NONE),
         Style::Marker => (0, 0.0, ZN_COLOR_SECONDARY, ZN_COLOR_NONE),
         Style::Quote => (0, 0.0, ZN_COLOR_SECONDARY, ZN_COLOR_NONE),
         Style::AlertInQuote => (0, 0.0, ZN_COLOR_TEXT, ZN_COLOR_NONE),
@@ -1122,6 +1131,16 @@ mod tests {
             (2, rule.clone()),
         ];
         assert_eq!(kinds(&look), want);
+        // The weight of the page.
+        look.layouts = true;
+        let of_name = |d: Decoration| match d.kind {
+            DecorationKind::Widget { widget: WidgetKind::Text { flags, .. }, .. } => Some(flags),
+            DecorationKind::Style { flags, fg: ZN_COLOR_WARNING, .. } => Some(flags),
+            _ => None,
+        };
+        let names: Vec<u32> = look.layer().into_iter().filter_map(of_name).collect();
+        assert_eq!(names, [ZN_STYLE_SEMIBOLD; 2]);
+        look.layouts = false;
         look.alerts = None;
         let quote = block(ZN_COLOR_NONE, ZN_COLOR_QUOTE_BAR);
         let want = [(0, quote.clone()), (0, hide.clone()), (0, hide.clone()), (0, quote), (0, hide.clone()), (2, rule)];
