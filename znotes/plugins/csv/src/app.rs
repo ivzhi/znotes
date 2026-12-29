@@ -257,8 +257,10 @@ impl App {
 
     /// The tab is on the screen, so its file is read anyway. Nothing is asked about a tab in the background: znotes would
     /// have to read it from the disk.
+    ///
+    /// The name is looked at every time: znotes does not tell when a file is renamed in the tree of folders.
     fn wake(&mut self, key: Key) -> Result<()> {
-        let Some(tab) = self.tabs.get_mut(&key).filter(|t| !t.is_awake) else { return Ok(()) };
+        let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         tab.is_awake = true;
         self.look_at_name(key)
     }
@@ -374,7 +376,7 @@ impl App {
         let of_tab = tab.choice.delimiter.filter(|_| tab.own || part.is_none());
         let reading = match (chosen.or(of_tab), &tab.columns) {
             (Some(d), _) => Reading::By(Some(d)),
-            (None, Some(c)) if inside => Reading::By(c.delimiter),
+            (None, Some(c)) if inside && !tab.is_stale => Reading::By(c.delimiter),
             _ => Reading::Detect { tsv: tab.tsv, in_whole: inside },
         };
         let start = part.map_or(0, |p| p.start);
@@ -530,8 +532,14 @@ impl App {
     fn go(&mut self, key: Key, forward: bool) -> Result<()> {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         let doc = tab.doc;
-        let Some(issues) = tab.part.as_mut().or(tab.whole.as_mut()) else {
+        // A part without issues says nothing about the rest of the file.
+        let part = tab.part.as_mut().filter(|p| !p.findings.is_empty() || (!tab.own && tab.whole.is_none()));
+        let Some(issues) = part.or(tab.whole.as_mut()) else {
             // Nothing is known yet: the check goes to the first one itself.
+            if tab.part.is_some() {
+                self.start(key, Duration::ZERO, true, None, None);
+                return Ok(());
+            }
             return self.check(key);
         };
         let ranges = doc.selection()?.ranges;
@@ -575,11 +583,10 @@ impl App {
             parts.push(strings::CHECKING.with(host, &[&percent.to_string()]));
         }
         parts.extend(tab.note.iter().map(|n| n.0.clone()));
-        let issues = tab.part.as_ref().or(tab.whole.as_ref());
-        if tab.own || issues.is_some() {
+        if tab.own || tab.part.is_some() || tab.whole.is_some() {
             let cursor = tab.doc.selection()?.ranges.first().map_or(0, |r| r.start);
             // The status bar may be too narrow for both: the issue under the cursor comes before the column.
-            let here = issues.and_then(|i| i.under(cursor));
+            let here = [&tab.part, &tab.whole].into_iter().flatten().find_map(|i| i.under(cursor));
             parts.extend(here.map(|f| doc::describe(host, f)));
             if let Some(column) = tab.column(cursor).filter(|_| tab.own) {
                 let name = tab.columns.as_ref().filter(|_| tab.choice.header).and_then(|c| c.name(column));

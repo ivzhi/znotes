@@ -310,25 +310,26 @@ fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<Repor
     let Work { job, task, text, clock, stopped, .. } = w;
     let slow = shared.slow.load(Ordering::Relaxed);
     pause(slow, stopped);
-    let start = byte_at(text, task.start);
-    let part = &text[start..];
-    let delimiter = match task.reading {
-        Reading::By(d) => d,
-        Reading::Detect { tsv, in_whole } => detect(if in_whole { text } else { part }, tsv),
-    };
-    let first = sep_line(text).map_or(0, |l| l.end);
-    let header = task.header && (!task.inside || start <= first);
-    let length = part.len().max(1);
-    let mut tick = |done: usize| {
-        if clock.is_time(Instant::now()) {
-            let percent = 50 + (done * 50 / length) as u8;
-            sink(Out::Progress { key, job: *job, percent });
-        }
-        !stopped.load(Ordering::Relaxed)
-    };
     let panic_now = shared.panic_next.swap(false, Ordering::Relaxed);
+    // All that reads the text: a panic outside would end the thread, and no check would start any more.
     catch_unwind(AssertUnwindSafe(|| {
         assert!(!panic_now, "asked for by a test");
+        let start = byte_at(text, task.start);
+        let part = &text[start..];
+        let delimiter = match task.reading {
+            Reading::By(d) => d,
+            Reading::Detect { tsv, in_whole } => detect(if in_whole { text } else { part }, tsv),
+        };
+        let first = sep_line(text).map_or(0, |l| l.end);
+        let header = task.header && (!task.inside || start <= first);
+        let length = part.len().max(1);
+        let mut tick = |done: usize| {
+            if clock.is_time(Instant::now()) {
+                let percent = 50 + (done * 50 / length) as u8;
+                sink(Out::Progress { key, job: *job, percent });
+            }
+            !stopped.load(Ordering::Relaxed)
+        };
         check(text, start..text.len(), delimiter, header, &mut tick)
     }))
     .unwrap_or(None)

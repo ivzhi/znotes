@@ -65,7 +65,9 @@ pub struct Finding {
 impl Finding {
     /// Is the cursor in it?
     pub fn has(&self, cursor: u32) -> bool {
-        self.at == cursor || (self.mark.0..=self.mark.1).contains(&cursor)
+        // An empty line ends where the next one begins, and the cursor there is in the next one.
+        let is_at_end = cursor == self.mark.1 && self.kind != Kind::Blank;
+        self.at == cursor || (self.mark.0..self.mark.1).contains(&cursor) || is_at_end
     }
 }
 
@@ -556,6 +558,9 @@ mod tests {
         assert_eq!(found("a,b\n\nc,d\n\n"), [(Kind::Blank, 2, 2, 1)]);
         assert_eq!(found("\na,b\nc,d\n"), [(Kind::Blank, 1, 1, 1)]);
         assert_eq!(report("a,b\n\n\nc,d\n\n").records, 4);
+        // The cursor before `c` is not in the empty line.
+        let f = &report("a,b\r\n\r\nc,d\r\n").findings[0];
+        assert_eq!([4, 5, 7].map(|cursor| f.has(cursor)), [false, true, false]);
     }
 
     #[test]

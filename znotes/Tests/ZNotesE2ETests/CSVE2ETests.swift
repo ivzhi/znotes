@@ -182,6 +182,58 @@ final class CSVE2ETests: XCTestCase {
         XCTAssertEqual(try json("cursor")["selection"] as? [Int], [8, 0])
     }
 
+    /// The result of a part does not hide what is known about the rest of the file.
+    func testIssuesOfTheFileAfterACheckOfASelection() throws {
+        let csv = try file("a.csv", "a;b\n1\n2;3\n4;5\n6\n7;8\n")
+        func at(_ name: String) -> [[String: Any]] { [["op": "select", "range": [14, 0]], pause(100), ui(name)] }
+        func checkPart(_ range: [Int], _ want: String) -> [[String: Any]] {
+            [["op": "select", "range": range], command("check"), window(want), command("test-done"), pause(100)]
+        }
+        try launch([install(), open(csv), checked(2, "semicolon")] + at("before") + checkPart([6, 8], "Замечаний нет") + at("after") + [
+            ["op": "select", "range": [6, 0]], command("next"), pause(100), ui("next"), command("next"), pause(100), ui("first"),
+        ] + checkPart([4, 10], "предупреждений: 1") + at("bad"))
+        let want = "Предупреждение: число полей — 1, а обычно их 2 (строка 5, запись 5, столбец 1) · Столбец 1, a"
+        for name in ["before", "after", "next", "bad"] {
+            XCTAssertEqual(try json(name)["status"] as? String, want, name)
+            XCTAssertEqual(try json(name)["selection"] as? [Int], [14, 0], name)
+        }
+        XCTAssertEqual(try json("first")["selection"] as? [Int], [4, 0])
+    }
+
+    /// Nothing is known about the file: it is not called good because a part of it is.
+    func testNextIssueAfterACheckOfASelectionWithoutChecksWhileTyping() throws {
+        let csv = try file("a.csv", "a;b\n1;2\n3\n4;5\n")
+        try launch([
+            install(), ["op": "pluginSettings", "name": id, "text": "{\"check_typing\": false}"], open(csv), checked(0, "semicolon"),
+            ["op": "select", "range": [0, 8]], command("check"), window("Замечаний нет"), command("test-done"), pause(100),
+            command("next"), window("предупреждений: 1"), command("test-done"), pause(100), ui("next"),
+        ])
+        XCTAssertEqual(try json("next")["selection"] as? [Int], [8, 0])
+    }
+
+    /// The delimiter of the text before is not that of the new one.
+    func testASelectionInAReplacedText() throws {
+        let csv = try file("a.csv", "a,b\n1,2\n")
+        try launch([
+            install(), open(csv), checked(0, "comma"), ["op": "select", "range": [0, 8]], type("x;y\n1;2\n3;4\n"),
+            ["op": "select", "range": [4, 8]], command("check"), window("Замечаний нет", "part"), command("test-done"),
+        ])
+        XCTAssertTrue(try window("part")[1].contains("Разделитель: точка с запятой (;)\nПереводы строк: LF\nЗаписей: 2, столбцов: 2"))
+    }
+
+    /// znotes sends no event about it when a command has already brought the plugin into the tab.
+    func testARenameInTheTree() throws {
+        let txt = try file("a.txt", "a;b\n1\n2;3\n")
+        try launch([
+            install(), open(txt), command("next"), window("предупреждений: 1"), command("test-done"), pause(100), ui("txt"),
+            ["op": "tree-toggle"], ["op": "tree-wait", "path": txt.path], ["op": "tree-rename", "path": txt.path, "text": "a.csv"],
+            ["op": "tree-wait", "path": path("a.csv"), "name": "open"], ["op": "select", "range": [0, 0]], checked(1, "semicolon"),
+            has("status", "Столбец 1, a · Предупреждение"), ui("csv"),
+        ])
+        XCTAssertEqual(try toolbar("txt"), [])
+        XCTAssertEqual(try toolbar("csv").count, 5)
+    }
+
     /// The check of the selection replaces the one that waits for a pause in typing, but does not cancel it for good.
     func testASelectionRightAfterAnEdit() throws {
         let csv = try file("a.csv", "a;b\n1;2\n3;4\n")
