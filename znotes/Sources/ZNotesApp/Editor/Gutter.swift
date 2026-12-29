@@ -86,6 +86,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
 
     /// How many times it was drawn (tests).
     private(set) var drawings = 0
+    nonisolated(unsafe) static var trace: [String]?
 
     /// Nothing on the screen shows the fragment any more.
     func forgetDrawing() { shownMatches = nil }
@@ -189,6 +190,10 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
     /// and texts of widgets, invisibles.
     override func draw(at point: CGPoint, in context: CGContext) {
         drawings += 1
+        if Self.trace != nil {
+            let calls = Thread.callStackSymbols.dropFirst().map { $0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).joined(separator: " ") }
+            Self.trace?.append("draw at \(characterRange?.location ?? -1) n=\(drawings): " + calls.prefix(30).joined(separator: " | "))
+        }
         let look = look, lift = look?.lift ?? 0
         for background in look?.backgrounds ?? [] {
             if let color = Theme.color(token: background.color) {

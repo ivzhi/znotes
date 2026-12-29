@@ -380,6 +380,29 @@ final class HighlightUpdateTests: XCTestCase {
     }
 
     /// Only the lines whose colors change are drawn again.
+    /// Temporary: what is drawn before the first measurement, without any action, and after the caret moves.
+    func testZDrawingAfterOpen() {
+        var tally: [String: Int] = [:], first: [String] = []
+        for i in 0..<600 {
+            window?.close()
+            let start = Date()
+            make("f(a,\nb,\nc,\nd);\ne;\n")
+            let paragraphs = paragraphsOnScreen(), before = paragraphs.map(\.drawings)
+            InvisiblesLayoutFragment.trace = []
+            settle()
+            let idle = paragraphs.map(\.drawings)
+            tv.setSelectedRange(NSRange(location: 2, length: 0))
+            settle()
+            let key = "before \(before) idle \(idle) after \(paragraphs.map(\.drawings))"
+            tally[key, default: 0] += 1
+            if first.isEmpty, before != [1, 1, 1, 1, 1] || idle != before {
+                first = ["iteration \(i), \(Date().timeIntervalSince(start)) s: \(key)"] + InvisiblesLayoutFragment.trace!
+            }
+            InvisiblesLayoutFragment.trace = nil
+        }
+        XCTFail("DIAG\n" + (tally.map { "\($0.value) x \($0.key)" } + first).joined(separator: "\n"))
+    }
+
     func testNothingElseIsDrawnAgain() {
         make("f(a,\nb,\nc,\nd);\ne;\n")
         let before = paragraphsOnScreen().map { ($0, $0.drawings) }
