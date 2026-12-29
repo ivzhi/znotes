@@ -88,6 +88,13 @@ final class CoverPanelTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.03))
     }
 
+    /// For what the app does later on the main queue: on a busy machine that is later than one `layout()`.
+    private func wait(_ message: String, line: UInt = #line, until isDone: () -> Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        repeat { layout() } while !isDone() && Date() < deadline
+        XCTAssertTrue(isDone(), message, line: line)
+    }
+
     private func run(_ command: String, plugin: String? = nil) {
         XCTAssertEqual(runtime.runCommand(pluginID: plugin ?? id, commandID: command, doc: doc), ZnStatus(ZN_OK), command)
         layout()
@@ -171,8 +178,7 @@ final class CoverPanelTests: XCTestCase {
         cover.addSubview(box)
         box.addSubview(NSTextField(labelWithString: "label"))
         box.addSubview(keys)
-        layout()
-        XCTAssertTrue(focus === keys)
+        wait("the view inside has the focus") { focus === keys }
         press("x")
         XCTAssertEqual(keys.keys, 1)
         XCTAssertEqual(doc.text, text)
@@ -303,14 +309,12 @@ final class CoverPanelTests: XCTestCase {
         layout()
         XCTAssertEqual(top(), 201, "a line above")
         run("cover-hide")
-        for _ in 0..<15 { layout() }
-        XCTAssertEqual(doc.pluginVisibleRange()?.location, start(200) + 4)
+        wait("the row is back") { doc.pluginVisibleRange()?.location == start(200) + 4 }
         run("cover")
         doc.pluginScroll(to: start(300) + 4, center: false)
         XCTAssertEqual(top(), 301, "scrolled by a plugin")
         run("cover-hide")
-        for _ in 0..<15 { layout() }
-        XCTAssertEqual(doc.pluginVisibleRange()?.location, start(300) + 4)
+        wait("the scrolled row is back") { doc.pluginVisibleRange()?.location == start(300) + 4 }
     }
 
     // MARK: Status bar
@@ -320,9 +324,11 @@ final class CoverPanelTests: XCTestCase {
         XCTAssertTrue(label.isHidden)
         run("status")
         XCTAssertTrue(label.isHidden)
+        func waitForStatus(_ text: String, _ message: String, line: UInt = #line) {
+            wait(message, line: line) { label.stringValue == text && label.isHidden == text.isEmpty }
+        }
         run("status:2, name")
-        XCTAssertEqual(label.stringValue, "2, name")
-        XCTAssertFalse(label.isHidden)
+        waitForStatus("2, name", "shown")
         let position = try XCTUnwrap(wc.statusBar.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Стр") || $0.stringValue.hasPrefix("Ln") })
         XCTAssertGreaterThanOrEqual(label.frame.minX, position.frame.maxX)
         XCTAssertGreaterThanOrEqual(position.frame.width, position.fittingSize.width.rounded(.down), "the caret position is whole")
@@ -330,6 +336,7 @@ final class CoverPanelTests: XCTestCase {
 
         let long = String(repeating: "a long reason ", count: 40).trimmingCharacters(in: .whitespaces)
         run("status:\(long)")
+        waitForStatus(long, "a long text")
         wc.statusBar.layoutSubtreeIfNeeded()
         XCTAssertEqual(label.toolTip, long)
         XCTAssertEqual(label.accessibilityValue(), long)
@@ -338,18 +345,16 @@ final class CoverPanelTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(position.frame.width, position.fittingSize.width.rounded(.down))
 
         wc.addDocument(app.makeUntitledDocument(text: "second"))
-        layout()
-        XCTAssertTrue(label.isHidden, "another tab")
+        waitForStatus("", "another tab")
         wc.activate(0)
-        layout()
-        XCTAssertEqual(label.stringValue, long)
+        waitForStatus(long, "the first tab again")
         run("status")
-        XCTAssertTrue(label.isHidden)
+        waitForStatus("", "removed")
         XCTAssertNil(label.toolTip)
         run("status:x")
+        waitForStatus("x", "set again")
         runtime.disable(id)
-        layout()
-        XCTAssertTrue(label.isHidden, "the plugin is off")
+        waitForStatus("", "the plugin is off")
     }
 
     // MARK: Commands for any tab
