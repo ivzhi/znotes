@@ -43,7 +43,9 @@ PR, который ждёт `macos-15` дольше 20 минут, перехо�
 
 Замеры скорости в `make ci` не входят. На GitHub их каждую ночь и по ручному запуску делает отдельный workflow `znotes-bench`. Если ночью раннер не выдан, прогон повторяется, всего до четырёх попыток.
 
-`make app` требует `cargo` (stable, [rustup.rs](https://rustup.rs)): встроенный плагин Markdown написан на Rust. Приложение вместе с ним не больше 15 МБ, иначе `scripts/bundle.sh` завершается с ошибкой. Для сборки под Intel (`ZNOTES_ARCH=x86_64`) этого предела нет: она нужна только для проверок в CI. Время сборки (UTC) записывается в `Info.plist` приложения и видно в [окне «О программе znotes»](docs/images/about.png); у `swift run` и `make build` его нет. E2E-тестам плагина нужен собранный `plugins/markdown/dist` (`make markdown`), без него они пропускаются.
+`make app` требует `cargo` (stable, [rustup.rs](https://rustup.rs)): встроенный плагин Markdown написан на Rust. Приложение вместе с ним не больше 15 МБ (15 360 КБ), иначе `scripts/bundle.sh` завершается с ошибкой, а когда до предела меньше 300 КБ — предупреждает. Сборка под Intel (`ZNOTES_ARCH=x86_64`) нужна только для проверок в CI. Тот же код занимает в ней больше места, поэтому её предел выше на `X86_64_EXTRA_KB` из `scripts/bundle.sh`: так рост размера виден и в PR, который проверен только на Intel. Время сборки (UTC) записывается в `Info.plist` приложения и видно в [окне «О программе znotes»](docs/images/about.png); у `swift run` и `make build` его нет. E2E-тестам плагина нужен собранный `plugins/markdown/dist` (`make markdown`), без него они пропускаются.
+
+Имена эмодзи (`:tent:`) плагин берёт из `plugins/markdown/emojis`: это замена крейта `emojis`, из которого `comrak` нужны только пары «имя → знак». Если `comrak` перейдёт на другую версию `emojis`, `make markdown` остановится; обновить таблицу — `scripts/vendor-emoji.sh`.
 
 Для Rust SDK нужен ещё `cargo-generate`; для `make gen-abi` — `bindgen-cli` версии из `scripts/gen-abi.sh`.
 

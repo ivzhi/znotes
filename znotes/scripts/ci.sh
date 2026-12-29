@@ -32,7 +32,8 @@ logs=$(mktemp -d)
 rust() { scripts/sdk.sh && scripts/markdown.sh; }
 # shellcheck disable=SC2086 # several options
 tests() { swift build $TEST_BUILD && swift build $TEST_BUILD --build-tests; }
-release() { swift build -c release --arch "$ARCH" --product znotes --scratch-path "$RELEASE_BUILD"; }
+# shellcheck disable=SC2086 # several options
+release() { swift build -c release --arch "$ARCH" $RELEASE_LINK --product znotes --scratch-path "$RELEASE_BUILD"; }
 rust >"$logs/rust" 2>&1 & rust_pid=$!
 tests >"$logs/tests" 2>&1 & tests_pid=$!
 release >"$logs/release" 2>&1 & release_pid=$!

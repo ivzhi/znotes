@@ -1,0 +1,8 @@
+[package]
+name = "emojis"
+version = "0.9.1"
+description = "The names of emoji for comrak, instead of the crate with the same name: only what comrak asks for"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT AND Unicode-3.0"
+publish = false

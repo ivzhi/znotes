@@ -21,6 +21,12 @@ name = "znotes-diagram"
 path = "src/bin/znotes-diagram/main.rs"
 
 [workspace]
+members = ["emojis"]
+
+# Only the names of emoji, without the rest of that crate (emojis/src/lib.rs). It works while comrak asks for the same
+# version: scripts/markdown.sh checks that.
+[patch.crates-io]
+emojis = { path = "emojis" }
 
 [dependencies]
 znotes-plugin = { path = "../../sdk/rust/znotes-plugin", features = ["appkit"] }
@@ -42,3 +48,21 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = "symbols"
+
+# What draws the pictures of diagrams: there the smaller code is not slower.
+[profile.release.package.resvg]
+opt-level = "z"
+[profile.release.package.usvg]
+opt-level = "z"
+[profile.release.package.harfrust]
+opt-level = "z"
+[profile.release.package.read-fonts]
+opt-level = "z"
+[profile.release.package.fontdb]
+opt-level = "z"
+[profile.release.package.image-webp]
+opt-level = "z"
+[profile.release.package.zune-jpeg]
+opt-level = "z"
+[profile.release.package.gif]
+opt-level = "z"
