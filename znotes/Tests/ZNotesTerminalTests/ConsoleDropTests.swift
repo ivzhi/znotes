@@ -37,8 +37,10 @@ private final class Drag: NSObject, NSDraggingInfo {
 /// Records what the terminal sends to its program.
 private final class RecordingConsoleView: ZConsoleView {
     var sent: [UInt8] = []
+    var activations = 0
     var text: String { String(decoding: sent, as: UTF8.self) }
     override func send(source: TerminalView, data: ArraySlice<UInt8>) { sent += data }
+    override func activateApp() { activations += 1 }
 }
 
 /// Files and folders dragged onto the terminal: what is typed, what is refused, and how real shells read it.
@@ -89,6 +91,26 @@ final class ConsoleDropTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(other))
         XCTAssertTrue(view.performDragOperation(Drag([try file("a")])))
         XCTAssertTrue(window.firstResponder === view)
+        XCTAssertEqual(view.activations, 1, "also after a drag from another program")
+    }
+
+    /// Otherwise what somebody types on this computer during an end-to-end test gets into its terminal.
+    func testDropInATestDoesNotActivateTheApp() throws {
+        let view = recordingView()
+        view.activatesAppOnDrop = false
+        XCTAssertTrue(view.performDragOperation(Drag([try file("a")])))
+        XCTAssertEqual(view.activations, 0)
+        XCTAssertEqual(view.text, "\(folder.path)/a")
+
+        for activates in [true, false] {
+            let panel = ConsolePanelController(context: ConsoleContext(
+                settings: TerminalSettings(), editorFontName: nil, editorFontSize: 13, restored: nil,
+                defaultCwd: { "/" }, appVersion: "0", localeIdentifier: "en_US", activatesAppOnDrop: activates))
+            defer { panel.terminateAll() }
+            panel.startIfNeeded()
+            let tab = try XCTUnwrap(panel.root.subviews.compactMap { $0 as? ZConsoleView }.first)
+            XCTAssertEqual(tab.activatesAppOnDrop, activates, "every tab of the panel")
+        }
     }
 
     func testDropIsABracketedPasteWhenTheProgramAskedForIt() throws {
@@ -151,7 +173,7 @@ final class ConsoleDropTests: XCTestCase {
         let cwd = folder.path
         let panel = ConsolePanelController(context: ConsoleContext(
             settings: settings, editorFontName: nil, editorFontSize: 13, restored: nil,
-            defaultCwd: { cwd }, appVersion: "0", localeIdentifier: "en_US"))
+            defaultCwd: { cwd }, appVersion: "0", localeIdentifier: "en_US", activatesAppOnDrop: false))
         var refused = 0
         panel.onFilesRejected = { refused += 1 }
         defer { panel.terminateAll() }

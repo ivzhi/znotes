@@ -17,9 +17,12 @@ public struct ConsoleContext {
     public var defaultCwd: () -> String
     public var appVersion: String
     public var localeIdentifier: String
+    /// Files dropped on the terminal make znotes the active program. Not in tests: the keys somebody types on this
+    /// computer meanwhile would go to the terminal of the test.
+    public var activatesAppOnDrop: Bool
 
     public init(settings: TerminalSettings, colors: ColorSettings = ColorSettings(), editorFontName: String?, editorFontSize: Double, restored: ConsoleState?,
-                defaultCwd: @escaping () -> String, appVersion: String, localeIdentifier: String) {
+                defaultCwd: @escaping () -> String, appVersion: String, localeIdentifier: String, activatesAppOnDrop: Bool = true) {
         self.settings = settings
         self.colors = colors
         self.editorFontName = editorFontName
@@ -28,6 +31,7 @@ public struct ConsoleContext {
         self.defaultCwd = defaultCwd
         self.appVersion = appVersion
         self.localeIdentifier = localeIdentifier
+        self.activatesAppOnDrop = activatesAppOnDrop
     }
 }
 

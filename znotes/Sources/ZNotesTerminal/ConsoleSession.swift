@@ -43,6 +43,9 @@ class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
     var acceptsFiles: () -> Bool = { true }
     /// A dropped path cannot be typed (see `ShellPath`); nothing of the drop was inserted.
     var onFilesRejected: (() -> Void)?
+    /// See `ConsoleContext.activatesAppOnDrop`.
+    var activatesAppOnDrop = true
+    func activateApp() { NSApp.activate(ignoringOtherApps: true) }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { dropOperation(sender) }
@@ -60,7 +63,7 @@ class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
         // So that the next ↩ reaches the terminal, also after a drag from another program, which is still the active one.
         window?.makeFirstResponder(self)
         window?.makeKey()
-        NSApp.activate(ignoringOtherApps: true)
+        if activatesAppOnDrop { activateApp() }
         insert(text)
         return true
     }
