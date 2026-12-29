@@ -56,6 +56,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     }
     /// Tests replace the NSWorkspace-backed external terminal launcher.
     var externalTerminalHostOverride: ExternalTerminalHost?
+    /// Opens the links of the terminal.
+    var linkSystem = LinkSystem()
 
     // Session journal
     let store = SessionStore(directory: AppPaths.sessionDirectory, preservesLineEndings: true)

@@ -27,6 +27,7 @@ final class FakeConsolePanel: ConsolePanel {
     var onCollapseRequested: (() -> Void)?
     var onSelectionChange: (() -> Void)?
     var onFilesRejected: (() -> Void)?
+    var onOpenLink: ((TerminalLink?) -> Void)?
     var state: ConsoleState { ConsoleState(tabs: [], activeIndex: 0) }
     var tabInfos: [ConsoleTabInfo] { [] }
     var activeIndex: Int { 0 }

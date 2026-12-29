@@ -77,6 +77,16 @@ class ZConsoleView: LocalProcessTerminalView, ConsoleFocusMarker {
         sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLsOnly) as? [URL] ?? []
     }
 
+    // MARK: Links
+
+    /// A link was ⌘-clicked; nil: it is not one to open.
+    var onOpenLink: ((TerminalLink?) -> Void)?
+
+    /// `super` is not called: it would open the link itself. What happens to a link is decided by `TerminalLink`.
+    override func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        onOpenLink?(TerminalLink(link))
+    }
+
     /// Called on the main thread when the selection appears, changes or disappears.
     var onSelectionChange: (() -> Void)?
 

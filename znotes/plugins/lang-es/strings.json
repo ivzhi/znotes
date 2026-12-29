@@ -1314,6 +1314,10 @@
         "ru": "Открыть settings.json",
         "text": "Abrir settings.json"
       },
+      "Open the link in “{0}”?": {
+        "ru": "Открыть ссылку в программе «{0}»?",
+        "text": "¿Abrir el enlace en «{0}»?"
+      },
       "Open the tab's find bar with the same pattern, replacement and flags": {
         "ru": "Открыть поиск во вкладке с тем же выражением, заменой и флагами",
         "text": "Abrir la búsqueda de la pestaña con la misma expresión, sustitución y opciones"

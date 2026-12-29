@@ -113,6 +113,7 @@ final class ConsolePanelController: NSObject, ConsolePanel {
     var onCollapseRequested: (() -> Void)?
     var onSelectionChange: (() -> Void)?
     var onFilesRejected: (() -> Void)?
+    var onOpenLink: ((TerminalLink?) -> Void)?
     var view: AnyObject { root }
 
     init(context: ConsoleContext) {
@@ -187,6 +188,7 @@ final class ConsolePanelController: NSObject, ConsolePanel {
         s.onMetaChange = { [weak self] _ in self?.refreshStrip(); self?.onChange?() }
         s.view.onSelectionChange = { [weak self] in self?.onSelectionChange?() }
         s.view.onFilesRejected = { [weak self] in self?.onFilesRejected?() }
+        s.view.onOpenLink = { [weak self] in self?.onOpenLink?($0) }
         sessions.append(s)
         s.start(settings: context.settings, localeIdentifier: context.localeIdentifier, appVersion: context.appVersion)
     }
