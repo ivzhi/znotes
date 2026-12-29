@@ -68,6 +68,9 @@ struct ParagraphLook {
     var backgrounds: [(range: NSRange, color: UInt32)] = []
     /// Characters that take no place, those behind a widget too.
     var hidden: [NSRange] = []
+    /// Tabs to the left of the text of a list item. A tab goes to the next stop of the row, wherever that is, so the layout
+    /// has spaces there.
+    var tabs: Set<Int> = []
     var widgets: [Widget] = []
 
     func reach(_ level: Int) -> Reach? { reaches.indices.contains(level) ? reaches[level] : nil }
@@ -107,12 +110,20 @@ final class WidgetAttachment: NSTextAttachment {
         let room = max(1, min(line.width, visibleWidth()))
         if let size = tableSize?(room) { return CGRect(x: 0, y: 0, width: min(size.width, room), height: size.height) }
         let width: CGFloat = switch decoration.widgetKind {
-        case .checkbox: ceil(font.pointSize * 1.4)
-        case .text: min(ceil(text?.size().width ?? 0), room)
+        case .checkbox, .text: min(Self.width(decoration, font: font, text: text), room)
         case .rule: 1 // drawn up to the edge of the text, see `drawBlocks`
         default: decoration.widgetWidth > 0 ? min(CGFloat(decoration.widgetWidth), room) : max(1, room - max(0, position.x - start))
         }
         return CGRect(x: 0, y: font.descender, width: width, height: height)
+    }
+
+    /// Of a check box or a text: they do not depend on the room.
+    static func width(_ d: Decoration, font: NSFont, text: NSAttributedString?) -> CGFloat {
+        switch d.widgetKind {
+        case .checkbox: ceil(font.pointSize * 1.4)
+        case .text: ceil(text?.size().width ?? 0)
+        default: 0
+        }
     }
 
     override func image(for bounds: CGRect, attributes: [NSAttributedString.Key: Any], location: NSTextLocation,
@@ -150,6 +161,8 @@ struct DecorationStyler {
         }
         /// Of what is around every block, from both edges of the text.
         var insets: [(left: CGFloat, right: CGFloat)] = []
+        /// What stands to the left of the text in this line: up to which character, and the edge of the text there.
+        var hangs: [HangingMarks.Hang] = []
         for p in placed {
             guard let r = local(p.decoration.range) else {
                 if p.decoration.kind == .block { insets.append((look.indent, look.tail)) }
@@ -158,8 +171,12 @@ struct DecorationStyler {
             switch p.decoration.kind {
             case .style: style(p.decoration, r, s, &look)
             case .block:
-                insets.append((look.indent, look.tail))
                 let d = p.decoration, hasBar = Theme.color(token: d.bar) != nil
+                look.indent += CGFloat(d.layout?.indent ?? 0) * em
+                insets.append((look.indent, look.tail))
+                if let hang = d.layout?.hang, hang > 0, d.range.location >= range.location {
+                    hangs.append(.init(end: min(hang, content.length), edge: look.indent))
+                }
                 if d.isSeenBlock {
                     look.blocks.append(.init(x: look.indent, right: look.tail, background: d.background, bar: d.bar, radius: d.layout.map { CGFloat($0.cornerRadius) }))
                 }
@@ -170,13 +187,14 @@ struct DecorationStyler {
             default: break
             }
         }
+        let first = hangs.isEmpty ? nil : hang(hangs, placed, s, range, em, &look)
         let column = column()
         look.wide = column.flatMap { wide(placed, in: $0, content: content) }
         var start: CGFloat = 0
-        if look.indent > 0 || look.tail > 0 || look.wide != nil {
+        if look.indent > 0 || look.tail > 0 || look.wide != nil || first != nil {
             let old = s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle ?? .default
             let shifted = old.mutableCopy() as! NSMutableParagraphStyle
-            shifted.firstLineHeadIndent += look.indent + (look.wide?.shift ?? 0)
+            shifted.firstLineHeadIndent += (first ?? look.indent) + (look.wide?.shift ?? 0)
             shifted.headIndent += look.indent + (look.wide?.shift ?? 0)
             let left = shifted.headIndent
             if let column, let wide = look.wide { shifted.tailIndent = left - look.indent + wide.width - labelWidth - column.containerWidth }
@@ -260,7 +278,7 @@ struct DecorationStyler {
         let marks = placed.filter { $0.decoration.kind == .hide }.map { p in
             NSRange(location: p.decoration.range.location - range.location, length: p.decoration.range.length)
         }
-        let hasWidget = placed.contains { $0.decoration.kind == .widget }
+        let widgets = placed.filter { $0.decoration.kind == .widget }.map(\.decoration.range), hasWidget = !widgets.isEmpty
         let isLineSeen = !look.widgets.isEmpty || isSeen(in: content, without: look.hidden)
 
         look.reaches = look.blocks.map { _ in .init(starts: false, ends: false) }
@@ -271,7 +289,7 @@ struct DecorationStyler {
             let starts = d.range.location >= range.location, ends = NSMaxRange(d.range) <= NSMaxRange(range)
             if layout.padY > 0, starts || ends, !isBehindView {
                 let own = NSIntersectionRange(d.range, content)
-                let isMark = own.length > 0 && !hasWidget && !isSeen(in: own, without: marks)
+                let isMark = own.length > 0 && !widgets.contains { NSIntersectionRange($0, own).length > 0 } && !isSeen(in: own, without: marks)
                 if !isMark || !isLineSeen {
                     if starts { look.above += CGFloat(layout.padY) * em }
                     if ends { look.below += CGFloat(layout.padY) * em }
@@ -328,6 +346,35 @@ struct DecorationStyler {
         guard tallest > 0 else { return }
         look.lift = max(0, ((height - tallest) / 2).rounded())
         for i in look.widgets.indices where [.checkbox, .text].contains(look.widgets[i].kind) { look.widgets[i].lift = look.lift }
+    }
+
+    /// Puts what `hangs` name to the left of the text. Returns where the first row starts; `look.indent` is where its text does.
+    private func hang(_ hangs: [HangingMarks.Hang], _ placed: [DecorationStore.Placed], _ s: NSMutableAttributedString, _ range: NSRange,
+                      _ em: CGFloat, _ look: inout ParagraphLook) -> CGFloat {
+        var hangs = hangs
+        hangs[hangs.count - 1].edge = look.indent
+        let string = s.string as NSString, end = hangs.map(\.end).max() ?? 0
+        for i in 0..<end where string.character(at: i) == 0x09 {
+            s.replaceCharacters(in: NSRange(location: i, length: 1), with: " ")
+            look.tabs.insert(i)
+        }
+        func covers(_ isRevealed: Bool) -> [HangingMarks.Cover] {
+            placed.compactMap { p in
+                let d = p.decoration, r = NSIntersectionRange(d.range, NSRange(location: range.location, length: end))
+                guard d.kind == .hide || d.kind == .widget, r.length > 0, isRevealed || !p.isRevealed else { return nil }
+                let at = NSRange(location: r.location - range.location, length: r.length)
+                guard d.kind == .widget else { return .init(range: at, width: 0) }
+                let around = s.attributes(at: at.location, effectiveRange: nil), font = around[.font] as? NSFont ?? mono
+                return .init(range: at, width: WidgetAttachment.width(d, font: font, text: d.text.map { widgetText($0, d, [.font: font]) }))
+            }
+        }
+        let marks = HangingMarks(s, hangs: hangs, atRest: covers(true), now: covers(false), em: em)
+        look.indent = marks.edge
+        for (at, kern) in marks.kerns {
+            let old = s.attribute(.kern, at: at.location, effectiveRange: nil) as? CGFloat ?? 0
+            s.addAttribute(.kern, value: old + kern, range: at)
+        }
+        return marks.start
     }
 
     /// The place of a paragraph with a block that is wider than the column. The source of a widget is in the column.

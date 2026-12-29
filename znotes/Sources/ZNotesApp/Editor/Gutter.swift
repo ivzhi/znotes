@@ -217,7 +217,7 @@ final class InvisiblesLayoutFragment: NSTextLayoutFragment {
             let origin = line.typographicBounds.origin
             for i in r.location..<NSMaxRange(r) {
                 if let look, look.hidden.contains(where: { NSLocationInRange(i, $0) }) { continue }
-                let c = str.character(at: i)
+                let c = look?.tabs.contains(i) == true ? 0x09 : str.character(at: i)
                 guard let kind = Invisibles.kind(of: c) else { continue }
                 if c == 0x0A, i > 0, str.character(at: i - 1) == 0x0D { continue } // the CR has the label of the pair
                 let ending: LineEnding = c != 0x0D ? .lf : i + 1 < str.length && str.character(at: i + 1) == 0x0A ? .crlf : .cr
