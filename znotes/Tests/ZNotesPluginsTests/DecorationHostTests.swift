@@ -210,16 +210,18 @@ final class DecorationHostTests: PluginTestCase {
             }
         }
         let good = ZnLayout(struct_size: UInt32(MemoryLayout<ZnLayout>.size), rule_token: ZN_COLOR_QUOTE_BAR.rawValue, line_height: 1.5, empty_height: 0.5,
-                            space_before: 2, pad_x: 1, pad_y: 0.25, corner_radius: 6, rule_gap: 0.75, rule_width: 3)
+                            space_before: 2, pad_x: 1, pad_y: 0.25, corner_radius: 6, rule_gap: 0.75, rule_width: 3,
+                            indent: 1.75, hang: 2)
         XCTAssertEqual(send(good), ZnStatus(ZN_OK))
         var want = Decoration.Layout()
         (want.lineHeight, want.emptyHeight, want.spaceBefore, want.padX, want.padY) = (1.5, 0.5, 2, 1, 0.25)
         (want.cornerRadius, want.rule, want.ruleGap, want.ruleWidth) = (6, Decoration.Color.quoteBar.rawValue, 0.75, 3)
+        (want.indent, want.hang) = (1.75, 2)
         XCTAssertEqual(layer()?.first?.layout, want)
         XCTAssertEqual(layer()?.first?.bar, Decoration.Color.quoteBar.rawValue)
 
         // A part of the structure or none: refused, and the layer stays.
-        for size in [0, 4, Int(MemoryLayout<ZnLayout>.size) - 1] {
+        for size in [0, 4, PluginRuntime.minLayoutSize - 1] {
             var short = good
             short.struct_size = UInt32(size)
             XCTAssertEqual(send(short), ZnStatus(ZN_ERR_INVALID_ARG), "\(size)")
@@ -229,13 +231,23 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertEqual(self.send([x]), ZnStatus(ZN_ERR_INVALID_ARG), "no data")
         XCTAssertEqual(layer()?.first?.layout, want, "a refused layer changes nothing")
 
+        // A plugin built before `indent` and `hang`: what is after its structure is not read.
+        var before = good
+        before.struct_size = UInt32(PluginRuntime.minLayoutSize)
+        XCTAssertEqual(PluginRuntime.minLayoutSize, 40)
+        XCTAssertEqual(send(before), ZnStatus(ZN_OK))
+        (want.indent, want.hang) = (0, 0)
+        XCTAssertEqual(layer()?.first?.layout, want)
+
         // A structure of a later version, and numbers that are none.
         var odd = good
         odd.struct_size += 64
         (odd.line_height, odd.empty_height, odd.space_before, odd.pad_x) = (.nan, .infinity, -1, 1e9)
+        (odd.indent, odd.hang) = (.nan, .max)
         XCTAssertEqual(send(odd), ZnStatus(ZN_OK))
         let read = try XCTUnwrap(layer()?.first?.layout)
-        XCTAssertEqual([read.lineHeight, read.emptyHeight, read.spaceBefore, read.padX], [0, 0, 0, 100])
+        XCTAssertEqual([read.lineHeight, read.emptyHeight, read.spaceBefore, read.padX, read.indent], [0, 0, 0, 100, 0])
+        XCTAssertEqual(read.hang, Int(UInt32.max))
 
         // Without the flag, or not of a block, the pointer is not read.
         XCTAssertEqual(send(good, flags: 0), ZnStatus(ZN_OK))

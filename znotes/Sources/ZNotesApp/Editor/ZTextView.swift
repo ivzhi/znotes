@@ -1667,13 +1667,14 @@ final class ZTextView: PlainTextView {
 
     // MARK: Geometry
 
-    /// Caret rectangle at a character location, in view coordinates.
+    /// Caret rectangle at a character location, in view coordinates. For segments that are not `.selection` TextKit forgets
+    /// that the rows of a list item start further than its first one.
     func caretRect(at location: Int) -> NSRect? {
         if let inTable = decorations?.caretRectInTable(at: location) { return inTable }
         guard let tlm = textLayoutManager, let tcm = tlm.textContentManager,
               let loc = tcm.location(tcm.documentRange.location, offsetBy: location) else { return nil }
         var rect: NSRect?
-        tlm.enumerateTextSegments(in: NSTextRange(location: loc), type: .standard, options: [.rangeNotRequired]) { _, frame, _, _ in
+        tlm.enumerateTextSegments(in: NSTextRange(location: loc), type: .selection, options: [.rangeNotRequired]) { _, frame, _, _ in
             rect = frame
             return false
         }

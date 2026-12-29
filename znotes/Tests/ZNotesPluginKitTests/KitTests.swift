@@ -97,7 +97,8 @@ final class KitTests: XCTestCase {
             let heights = d.map { x -> Float in
                 guard x.flags & UInt32(ZN_DECO_LAYOUT) != 0, let data = x.widget_data else { return -1 }
                 let l = data.assumingMemoryBound(to: ZnLayout.self).pointee
-                return l.struct_size == UInt32(MemoryLayout<ZnLayout>.size) && l.rule_token == ZN_COLOR_LINK.rawValue && l.rule_width == 2 ? l.line_height : -2
+                return l.struct_size == UInt32(MemoryLayout<ZnLayout>.size) && l.rule_token == ZN_COLOR_LINK.rawValue && l.rule_width == 2
+                    && l.indent == 1.5 && l.hang == 3 ? l.line_height : -2
             }
             return ZnStatus(heights == [1, -1, 3, -1] ? ZN_OK : ZN_ERR_INVALID_ARG)
         }
@@ -105,7 +106,7 @@ final class KitTests: XCTestCase {
             var d = ZNotesDecoration(id: 1, range: range, kind: kind)
             d.layout = height.map {
                 var l = ZNotesLayout()
-                (l.lineHeight, l.rule, l.ruleWidth) = ($0, ZN_COLOR_LINK, 2)
+                (l.lineHeight, l.rule, l.ruleWidth, l.indent, l.hang) = ($0, ZN_COLOR_LINK, 2, 1.5, 3)
                 return l
             }
             return d

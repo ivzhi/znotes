@@ -226,6 +226,99 @@ final class DecorationLayoutTests: DecorationTestCase {
         XCTAssertEqual(editor.caretPosition().line, 5)
     }
 
+    private func text(_ s: String, _ r: NSRange) -> Decoration {
+        var d = widget(.text, r, reveal: .onItsLines)
+        d.text = s
+        return d
+    }
+
+    /// The marks stand to the left of the text, and rows of a long item start under its text, with the caret and without it.
+    func testMarksAreToTheLeftOfTheText() throws {
+        let long = String(repeating: "word ", count: 40)
+        for (name, monospaced) in [("system", false), ("mono", true)] {
+            for size in [9.0, 13, 24] {
+                // The mark, its range in the layout, and what is hidden or replaced in it.
+                for (mark, change) in [("- ", "-"), ("1. ", ""), ("10. ", ""), ("    - ", "-"), ("\t- ", "-"), ("- [ ] ", "- "), (": ", ": "), ("-    ", "-")] {
+                    var s = AppSettings()
+                    s.fontSize = size
+                    make(mark + long + "\nend", settings: s)
+                    doc.monospaced = monospaced
+                    editor.apply(settings: s)
+                    let label = "\(name) \(size) \"\(mark)\""
+                    let n = mark.utf16.count
+                    var all = [block(lines(0, 0)) { ($0.indent, $0.hang, $0.lineHeight) = (mark.hasPrefix(" ") || mark.hasPrefix("\t") ? 3.6 : 1.8, n, 1.55) }]
+                    if change == "-" { all.append(text("•", range("-"))) } else if !change.isEmpty { all.append(Decoration(.hide, range(change), reveal: .onItsLines)) }
+                    if mark.contains("[") { all.append(widget(.checkbox, range("[ ]"), reveal: .onItsLines)) }
+                    set(all)
+                    select(tv.text.length)
+                    let rows = tv.drawnRows.filter { $0.paragraph.location == 0 }
+                    XCTAssertGreaterThan(rows.count, 1, label)
+                    let x = left(of: n), wrapped = left(of: rows[1].range.location)
+                    XCTAssertEqual(wrapped, x, accuracy: 0.5, label)
+                    // As asked, but for a long number in a wide font.
+                    let asked = left(of: range("end").location) + CGFloat(all[0].layout?.indent ?? 0) * size
+                    if mark == "10. " { XCTAssertGreaterThanOrEqual(x, asked - 0.5, label) } else { XCTAssertEqual(x, asked, accuracy: 0.5, label) }
+                    let height = rows.map(\.height)
+                    for at in [0, n, n + 5] {
+                        select(at)
+                        XCTAssertEqual(left(of: n), x, accuracy: 0.5, "\(label), caret at \(at)")
+                        let now = tv.drawnRows.filter { $0.paragraph.location == 0 }
+                        XCTAssertEqual(now.map(\.range), rows.map(\.range), label)
+                        for (a, b) in zip(now.map(\.height), height) { XCTAssertEqual(a, b, accuracy: 0.1, label) }
+                        // Nothing is over what is before it.
+                        let places = (0...n).map { point($0, dx: 0).x }
+                        for (a, b) in zip(places, places.dropFirst()) { XCTAssertGreaterThanOrEqual(b, a - 0.5, "\(label) \(places)") }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `- - a` and a quote in an item: every mark is next to its own edge.
+    func testSeveralMarksInALine() throws {
+        make("- - a\n- > b\nend")
+        let left = point(range("end").location, dx: 0).x
+        set([block(lines(0, 0)) { ($0.indent, $0.hang) = (2, 2) }, block(range("- a")) { ($0.indent, $0.hang) = (2, 4) },
+             block(lines(1, 1)) { ($0.indent, $0.hang) = (2, 2) }, block(range("> b"), bar: quote) { $0.padX = 1 },
+             Decoration(.hide, range("> "), reveal: .onItsLines)])
+        select(tv.text.length)
+        XCTAssertEqual(point(range("a").location, dx: 0).x, left + 4 * size, accuracy: 0.5)
+        XCTAssertEqual(point(2, dx: 0).x - point(0, dx: 0).x, 2 * size, accuracy: 0.5)
+        XCTAssertLessThan(point(0, dx: 0).x, left + 2 * size)
+        XCTAssertEqual(point(range("b").location, dx: 0).x, left + 3 * size + 3, accuracy: 0.5)
+        XCTAssertEqual(paragraph(at: range("b").location)?.look?.blocks.map(\.x), [2 * size])
+        XCTAssertLessThan(try end(ofMarkAt: range("- > ").location), left + 2 * size)
+    }
+
+    /// Where the drawn part of a one-character mark ends.
+    private func end(ofMarkAt location: Int) throws -> CGFloat {
+        let p = try XCTUnwrap(paragraph(at: location))
+        let glyph = NSMutableAttributedString(attributedString: p.text.attributedSubstring(from: NSRange(location: location - p.start, length: 1)))
+        glyph.removeAttribute(.kern, range: NSRange(location: 0, length: 1))
+        return point(location, dx: 0).x + CTLineGetTypographicBounds(CTLineCreateWithAttributedString(glyph), nil, nil, nil)
+    }
+
+    /// Marks that have no room move the block inside of the item, too.
+    func testALongMarkBeforeAQuote() throws {
+        make("100000. > b\nend")
+        let left = point(range("end").location, dx: 0).x
+        set([block(lines(0, 0)) { ($0.indent, $0.hang) = (2, 8) }, block(range("> b"), bar: quote) { $0.padX = 1 },
+             Decoration(.hide, range("> "), reveal: .onItsLines)])
+        select(tv.text.length)
+        let bar = left + (try XCTUnwrap(paragraph(at: 0)?.look?.blocks.first?.x))
+        XCTAssertGreaterThan(bar, left + 2 * size)
+        XCTAssertLessThan(try end(ofMarkAt: 6), bar)
+        XCTAssertEqual(point(range("b").location, dx: 0).x, bar + size + 3, accuracy: 0.5)
+    }
+
+    /// The invisibles show a tab before a mark, though the layout has a space there.
+    func testATabBeforeAMark() throws {
+        make("\t- a")
+        set([block(lines(0, 0)) { ($0.indent, $0.hang) = (3, 3) }])
+        XCTAssertEqual(paragraph(at: 0)?.look?.tabs, [0])
+        XCTAssertEqual(tv.string, "\t- a")
+    }
+
     /// Lines behind a view get only the space before the block.
     func testBehindAView() throws {
         make("a\n1\n2\n3\nb")
