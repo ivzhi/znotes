@@ -61,9 +61,9 @@ if [ "$CONFIG" = release ] && leaked=$(grep -rlaF -e "$HOME/" -e "$(pwd)/" "$APP
 fi
 # The promise of README: the app stays small. The same code takes more place on Intel, by X86_64_EXTRA_KB. That app is not
 # published, but a pull request may be checked only there, so its limit catches the growth too. The number is the difference
-# of one commit on both runners of CI (892 KB), rounded down: with a smaller one the check on Intel is stricter, not later.
+# of one commit on both runners of CI (1076 KB), rounded down: with a smaller one the check on Intel is stricter, not later.
 LIMIT_KB=15360
-X86_64_EXTRA_KB=850
+X86_64_EXTRA_KB=1050
 if [ "$ARCH" = x86_64 ]; then LIMIT_KB=$((LIMIT_KB + X86_64_EXTRA_KB)); fi
 SIZE_KB=$(du -sk "$APP" | cut -f1)
 if [ "$CONFIG" = release ] && [ "$SIZE_KB" -gt "$LIMIT_KB" ]; then
