@@ -126,14 +126,28 @@ final class PageLookTests: DecorationTestCase {
             let tlm = try XCTUnwrap(tv.textLayoutManager), at = try XCTUnwrap(tlm.location(tlm.documentRange.location, offsetBy: range(part).location))
             return try XCTUnwrap(tlm.textLayoutFragment(for: at) as? InvisiblesLayoutFragment)
         }
-        let all = try ["nn", "mark", "plain"].map(fragment), before = all.map(\.drawings), layouts = InvisiblesLayoutFragment.layouts
+        /// macOS 15 does not draw in `displayIfNeeded` a window that was never shown.
+        func waitUntil(_ isDrawn: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            repeat {
+                window.displayIfNeeded()
+                CATransaction.flush()
+                settle()
+            } while !isDrawn() && Date() < deadline
+        }
+        let all = try ["nn", "mark", "plain"].map(fragment)
+        waitUntil { all.allSatisfy { $0.drawings > 0 } }
+        XCTAssertTrue(all.allSatisfy { $0.drawings > 0 })
+        let plain = all[2].drawings, layouts = InvisiblesLayoutFragment.layouts
         for background in [0x102030, 0xFDF6E3, 0xFFFFFF].map({ HexColor(rgb: $0) }) {
+            let before = all.map(\.drawings)
             s.colors.light.editorBackground = background
             editor.apply(settings: s)
-            settle()
+            waitUntil { all[0].drawings > before[0] && all[1].drawings > before[1] }
+            XCTAssertGreaterThan(all[0].drawings, before[0], "code, \(background.string)")
+            XCTAssertGreaterThan(all[1].drawings, before[1], "a highlight, \(background.string)")
         }
-        for (f, n) in zip(all.prefix(2), before) { XCTAssertEqual(f.drawings, n + 3) }
-        XCTAssertEqual(all[2].drawings, before[2])
+        XCTAssertEqual(all[2].drawings, plain)
         XCTAssertEqual(InvisiblesLayoutFragment.layouts, layouts)
     }
 
@@ -170,7 +184,8 @@ final class PageLookTests: DecorationTestCase {
         for size in [9.0, 13, 24] {
             var s = AppSettings()
             (s.fontSize, s.highlightCurrentLine) = (size, false)
-            make("`nn` a\na`nn`a\na `nn`\nx", settings: s)
+            // With lines between them: in a small font the backgrounds of two rows touch.
+            make("`nn` a\n\na`nn`a\n\na `nn`\nx", settings: s)
             select(tv.text.length)
             set((0..<3).flatMap(code))
             let pad = 0.35 * 0.92 * size
@@ -180,7 +195,7 @@ final class PageLookTests: DecorationTestCase {
                 XCTAssertEqual(drawn.font.pointSize, 0.92 * size, accuracy: 0.01)
                 XCTAssertEqual(look.range, NSRange(location: open + 1 - paragraph(at: open)!.start, length: 2))
                 XCTAssertTrue(drawn.padsStart && drawn.padsEnd && drawn.starts && drawn.ends)
-                let edges = try box(n, row: n), letter = ("a" as NSString).size(withAttributes: [.font: tv.font!]).width
+                let edges = try box(n, row: 2 * n), letter = ("a" as NSString).size(withAttributes: [.font: tv.font!]).width
                 XCTAssertEqual(edges.left, first - pad, accuracy: 1.5, "\(n), \(size)")
                 XCTAssertEqual(edges.right, last + pad, accuracy: 1.5, "\(n), \(size)")
                 // The text around starts after them.
