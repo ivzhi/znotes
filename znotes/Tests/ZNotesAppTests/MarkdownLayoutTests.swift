@@ -136,7 +136,7 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
         XCTAssertNotEqual(color("alert"), .secondaryLabelColor)
         let look = try XCTUnwrap(paragraph(at: range("inside").location)?.look)
         XCTAssertEqual(look.blocks.map(\.bar), [Decoration.Color.quoteBar, .success].map(\.rawValue))
-        XCTAssertEqual(look.blocks.map(\.x), [0, 3 + 13])
+        XCTAssertEqual(look.blocks.map(\.x), [0, 3 + 13] as [CGFloat])
         XCTAssertEqual(look.indent, 2 * (3 + 13))
     }
 
