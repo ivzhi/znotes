@@ -260,9 +260,11 @@ final class LanguageTests: PluginTestCase {
         """
         XCTAssertTrue(header.contains(later))
         let column = "    ZnStatus (*set_text_column)(ZnPlugin self, ZnDoc doc, bool on);\n"
+        let status = "    ZnStatus (*set_status)(ZnPlugin self, ZnDoc doc, ZnStr text);\n"
+        XCTAssertTrue(header.contains(status))
         XCTAssertTrue(header.contains(last))
         XCTAssertTrue(header.contains(column))
-        let old = [field, later, last, column].reduce(header) { $0.replacingOccurrences(of: $1, with: "") } + "\n_Static_assert(sizeof(ZnHostApiV1) == 248, \"old table\");\n"
+        let old = [field, later, last, column, status].reduce(header) { $0.replacingOccurrences(of: $1, with: "") } + "\n_Static_assert(sizeof(ZnHostApiV1) == 248, \"old table\");\n"
         try old.write(to: include.appendingPathComponent("znotes_plugin.h"), atomically: true, encoding: .utf8)
         try install(try Fixture.build(include: include, in: root))
         let d = doc("abc")

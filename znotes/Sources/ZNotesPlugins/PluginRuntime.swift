@@ -86,6 +86,8 @@ public protocol PluginHostUI: AnyObject {
     func pluginUIChanged()
     /// Only toolbars changed. A plugin may do it on every key.
     func pluginToolbarsChanged()
+    /// The text of plugins in the status bar of a document changed (`PluginRuntime.status`). A plugin may do it on every key.
+    func pluginStatusChanged(_ doc: PluginDocument)
     /// znotes disabled a plugin because of an error; tell the user.
     func pluginWasDisabled(id: String, name: String, reason: String)
     /// User value of a plugin setting from settings.json (nil: use the manifest default).
@@ -113,6 +115,7 @@ public protocol PluginHostUI: AnyObject {
 
 public extension PluginHostUI {
     func pluginPanelOpened(_ doc: PluginDocument) {}
+    func pluginStatusChanged(_ doc: PluginDocument) {}
     func pluginTextColumn() -> (unit: String, value: Double)? { nil }
     func pluginToolbarsChanged() { pluginUIChanged() }
 }
@@ -167,6 +170,10 @@ public final class PluginInstance {
     var callDepth = 0
     /// Documents (handles) this plugin got DOC_ATTACHED for and not yet DOC_DETACHED.
     var attached: Set<UInt64> = []
+    /// Documents (handles) a command for any tab attached the plugin to: until the tab closes.
+    var attachedByCommand: Set<UInt64> = []
+    /// Texts in the status bar by document handle.
+    var statuses: [UInt64: String] = [:]
     /// `deinit` is running.
     var stopping = false
 
@@ -256,6 +263,7 @@ public final class PluginRuntime {
 
     /// What the manifest and the user say. Who actually is attached: `attachedPlugins`.
     private func shouldAttach(_ inst: PluginInstance, _ doc: PluginDocument) -> Bool {
+        if isAttachedByCommand(inst, doc) { return true }
         switch inst.manifest.activation {
         case .global: return true
         case .extensions(let exts):
@@ -263,6 +271,11 @@ public final class PluginRuntime {
             return exts.contains(ext) || tabStates[doc.pluginDocumentID]?[inst.id]?.attached == true
         case .manual: return tabStates[doc.pluginDocumentID]?[inst.id]?.attached == true
         }
+    }
+
+    /// Did a command for any tab attach the plugin?
+    public func isAttachedByCommand(_ inst: PluginInstance, _ doc: PluginDocument) -> Bool {
+        !inst.attachedByCommand.isEmpty && inst.attachedByCommand.contains(handle(for: doc))
     }
 
     /// Did the plugin get DOC_ATTACHED for this document?
@@ -295,17 +308,19 @@ public final class PluginRuntime {
     /// Decorations and panels go first (PANEL_DESTROYED), then DOC_DETACHED.
     private func detach(_ inst: PluginInstance, _ doc: PluginDocument) {
         inst.attached.remove(handle(for: doc))
+        setStatus(inst, doc, "")
         removeDecorations(of: inst, in: doc)
         removePanels(of: inst, in: doc)
         send(ZN_EV_DOC_DETACHED, doc: doc, to: [inst])
     }
 
-    /// "Plugins › X › Enable for This Tab" (manual activation).
+    /// "Plugins › X › Enable for This Tab" (manual activation). Off: also what a command for any tab attached.
     public func setManuallyAttached(_ pluginID: String, _ doc: PluginDocument, _ on: Bool) {
         var s = tabStates[doc.pluginDocumentID]?[pluginID] ?? TabPluginState()
         s.attached = on ? true : nil
         setTabState(doc.pluginDocumentID, pluginID, s)
         guard let inst = instances[pluginID], inst.alive else { return }
+        if !on { inst.attachedByCommand.remove(handle(for: doc)) }
         updateAttachments(doc, only: inst)
         ui?.pluginUIChanged()
     }
@@ -451,6 +466,9 @@ public final class PluginRuntime {
         commands.removeAll(pluginID: inst.id)
         inst.toolbars = [:]
         inst.attached = []
+        let statuses = inst.statuses
+        inst.statuses = [:]
+        for h in statuses.keys { document(h).map { ui?.pluginStatusChanged($0) } }
         removeDecorations(of: inst)
         removePanels(of: inst)
         // Queued main-thread callbacks never run; their data is released by drop_fn.
@@ -522,9 +540,32 @@ public final class PluginRuntime {
         guard let inst = instances[pluginID], inst.alive, let onCommand = inst.api.on_command else { return ZnStatus(ZN_ERR_STALE) }
         let target = doc ?? ui?.pluginActiveDocument()
         let h = target.map { handle(for: $0) } ?? 0
+        if let target, !isTold(inst, target), commands.commands(of: pluginID).contains(where: { $0.id == commandID && $0.anyTab }) {
+            inst.attachedByCommand.insert(h)
+            updateAttachments(target, only: inst)
+            ui?.pluginUIChanged()
+            // DOC_ATTACHED may have ended with the plugin disabled.
+            guard inst.alive else { return ZnStatus(ZN_ERR_STALE) }
+        }
         commandDepth += 1
         defer { commandDepth -= 1 }
         return withZnStr(commandID) { s in callPlugin(inst) { onCommand(inst.api.ctx, s, h) } }
+    }
+
+    /// What plugins say about the document in the status bar; nil: nothing.
+    public func status(for doc: PluginDocument) -> String? {
+        guard instances.values.contains(where: { !$0.statuses.isEmpty }) else { return nil }
+        let h = handle(for: doc)
+        let texts = attachedPlugins(doc).compactMap { $0.statuses[h] }
+        return texts.isEmpty ? nil : texts.joined(separator: "  · ")
+    }
+
+    /// `text`: one line; empty: none.
+    func setStatus(_ inst: PluginInstance, _ doc: PluginDocument, _ text: String) {
+        let h = handle(for: doc)
+        guard inst.statuses[h] ?? "" != text else { return }
+        inst.statuses[h] = text.isEmpty ? nil : text
+        ui?.pluginStatusChanged(doc)
     }
 
     public func toolbarItems(for doc: PluginDocument) -> [PluginToolbarItem] {
@@ -631,7 +672,10 @@ public final class PluginRuntime {
             lastScrollSent[h] = nil
             lastVisible[h] = nil
             visibleOutdated.remove(h)
-            for i in instances.values { i.toolbars[h] = nil }
+            for i in instances.values {
+                i.toolbars[h] = nil
+                i.attachedByCommand.remove(h)
+            }
         }
     }
 
