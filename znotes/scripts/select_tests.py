@@ -9,8 +9,9 @@
   select_tests.py --steps FILE  what ci.sh has to do for a written choice, as shell variables
 
 Everything runs whenever it is not certain which tests belong to a change: an unknown path, a file without a row in the map,
-a new class without an area, an error of git. In CI every 4th run of a pull request of the day (UTC, all pull requests are
-counted) is a full one if it changes the app. Runs of main and those started by hand are always full.
+an error of git. A new class without an area is an error: test_select_tests.py stops ci.sh before the build. In CI every 4th
+run of a pull request of the day (UTC, all pull requests are counted) is a full one if it changes the app. Runs of main and
+those started by hand are always full.
 """
 from __future__ import annotations
 
@@ -44,6 +45,8 @@ NOT_IN_CI = ("znotes/scripts/bench-*", "znotes/scripts/measure*")  # started by 
 MARKDOWN = ("znotes/plugins/markdown/", "znotes/plugins/lang-*", "znotes/scripts/l10n-values.json",
             "znotes/scripts/l10n-exceptions.txt")
 CSV = ("znotes/plugins/csv/",)
+# The own package of a plugin. A change of nothing but its version or description does not run everything: see only_version.
+PLUGIN_CARGO = re.compile(r"(znotes/plugins/[^/]+/)Cargo\.(toml|lock)")
 # The areas of the changes that have no rows in the map.
 PLUGIN_AREAS = {"markdown": ("language", "split", "wysiwyg"), "csv": ("csv", "language")}
 
@@ -288,13 +291,40 @@ def fits(path: str, rules: tuple[str, ...]) -> bool:
     return any(path.startswith(rule) if rule.endswith("/") else fnmatch.fnmatchcase(path, rule) for rule in rules)
 
 
-def kind_of(path: str) -> str | None:
+def without_version(tree: Commit | WorkingTree, folder: str, file: str) -> str:
+    """Cargo.toml or Cargo.lock of a plugin without the version and the description of its own package. ValueError, KeyError
+    or TypeError: the file is not as expected."""
+    import tomllib  # Python 3.11: an older one runs everything
+
+    manifest = tomllib.loads(tree.read(folder + "Cargo.toml") or "")
+    package = manifest["package"]
+    if file == "toml":
+        content, texts = manifest, [package.pop("version"), package.pop("description", "")]
+    else:
+        content = tomllib.loads(tree.read(folder + "Cargo.lock") or "")
+        own, = [one for one in content["package"] if one["name"] == package["name"] and "source" not in one]
+        texts = [own.pop("version")]
+    if not all(isinstance(text, str) for text in texts):
+        raise TypeError("a version or a description that is not a string")
+    return repr(content)  # not the values themselves: for Python 1 == True
+
+
+def only_version(path: str, old: Commit | WorkingTree, new: Commit | WorkingTree) -> bool:
+    """Nothing but the version or the description of a plugin has changed in its Cargo.toml or Cargo.lock."""
+    found = PLUGIN_CARGO.fullmatch(path)
+    try:
+        return bool(found) and without_version(old, *found.groups()) == without_version(new, *found.groups())
+    except (ImportError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def kind_of(path: str, only_version: bool = False) -> str | None:
     """None: nobody knows what the file is for."""
     if path == MAP:
         return "map"
     if fits(path, DOCS) or fits(path, NOT_IN_CI):
         return "docs"
-    if fits(path.rsplit("/", 1)[-1], FULL_NAMES):
+    if fits(path.rsplit("/", 1)[-1], FULL_NAMES) and not only_version:
         return "full"
     if fits(path, MARKDOWN):
         return "markdown"
@@ -324,7 +354,7 @@ def choose(files: list[str], old: Commit, new: Commit | WorkingTree, tests: Test
     """The set by files. `current`: the map to use when the commits are older than it."""
     kinds: dict[str, list[str]] = {}
     for path in files:
-        kinds.setdefault(kind_of(path) or "unknown", []).append(path)
+        kinds.setdefault(kind_of(path, only_version(path, old, new)) or "unknown", []).append(path)
     if not files:
         raise Unsure("no changed files")
     if "unknown" in kinds:

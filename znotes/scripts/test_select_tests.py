@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -42,6 +43,41 @@ App/Hooks.swift = e2e
 """
 
 
+TOML = """[package]
+name = "plug"
+version = "0.1.0"
+description = "Old"
+edition = "2021"
+
+[dependencies]
+block2 = "0.6"
+sdk = { path = "../sdk", version = "0.1.0", features = ["appkit"] }
+
+[profile.release]
+codegen-units = 1
+"""
+LOCK = """version = 4
+
+[[package]]
+name = "block2"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+
+[[package]]
+name = "plug"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "sdk",
+]
+
+[[package]]
+name = "sdk"
+version = "0.1.0"
+"""
+
+
 def swift(name, base="XCTestCase", body="", tests=True):
     return f"final class {name}: {base} {{\n{body}" + ("    func testA() {}\n" if tests else "") + "}\n"
 
@@ -56,6 +92,11 @@ FILES = {
     "znotes/Sources/App/Hooks.swift": "enum Hooks {}\n",
     "znotes/plugins/markdown/src/lib.rs": "",
     "znotes/plugins/csv/src/lib.rs": "",
+    "znotes/plugins/csv/Cargo.toml": TOML,
+    "znotes/plugins/csv/Cargo.lock": LOCK,
+    "znotes/plugins/markdown/Cargo.toml": TOML,
+    "znotes/plugins/markdown/emojis/Cargo.toml": TOML,
+    "znotes/sdk/rust/znotes-plugin/Cargo.toml": TOML,
     "znotes/Tests/Fixtures/plug/a.c": "",
     CORE + "CoreTests.swift": swift("CoreTests"),
     APP + "FindTests.swift": swift("FindTests"),
@@ -182,6 +223,45 @@ class Sets(unittest.TestCase):
         self.assertEqual((app["kind"], app["steps"]["csv"]), ("app", True))
         self.assertEqual(names(app), ALWAYS | {"CSVTests", "LanguageTests", "FindTests", "OtherTests"})
         self.assert_full({**csv, "znotes/plugins/csv/Cargo.lock": "x"}, "CI, build")
+
+    @unittest.skipIf(sys.version_info < (3, 11), "no tomllib: everything runs")
+    def test_version_of_a_plugin(self):
+        toml, lock = "znotes/plugins/csv/Cargo.toml", "znotes/plugins/csv/Cargo.lock"
+        version = {toml: TOML.replace('"0.1.0"\ndesc', '"0.2.0"\ndesc'),
+                   lock: LOCK.replace('"plug"\nversion = "0.1.0"', '"plug"\nversion = "0.2.0"')}
+        described = {toml: TOML.replace("Old", "New")}
+        for changes in (version, described, {toml: version[toml].replace("Old", "New"), lock: version[lock]},
+                        {**version, "znotes/plugins/csv/src/lib.rs": "x", "znotes/plugins/csv/plugin.json": "x"}):
+            with self.subTest(changes=changes):
+                choice = choose(changes)
+                self.assertEqual((choice["kind"], names(choice)), ("csv", ALWAYS | {"CSVTests", "LanguageTests"}))
+                self.assertTrue(choice["steps"]["csv"])
+        markdown = choose({"znotes/plugins/markdown/Cargo.toml": version[toml]})
+        self.assertEqual((markdown["kind"], markdown["steps"]["markdown"]), ("markdown", True))
+        app = choose({**version, "znotes/Sources/App/FindBar.swift": ""})
+        self.assertEqual((app["kind"], app["areas"]), ("app", ["csv", "find", "language"]))
+        # Something else that needs everything still does.
+        self.assert_full({**version, "znotes/plugins/csv/build.sh": "x"}, "CI, build")
+
+        for file, old, new in ((toml, 'block2 = "0.6"', 'block2 = "0.7"'), (toml, '"../sdk", version = "0.1.0"', '"../sdk", version = "0.2.0"'),
+                               (toml, "appkit", "web"), (toml, "2021", "2024"), (toml, "units = 1", "units = 2"),
+                               (toml, "units = 1", "units = true"), (toml, 'name = "plug"', 'name = "other"'),
+                               (toml, 'version = "0.2.0"\n', ""), (toml, 'version = "0.2.0"', "version.workspace = true"),
+                               (toml, "[package]", "[package"), (toml, "[package]", "[project]"), (toml, version[toml], ""),
+                               (lock, '"0.6.1"', '"0.6.2"'), (lock, '"sdk"\nversion = "0.1.0"', '"sdk"\nversion = "0.2.0"'),
+                               (lock, '"aa"', '"bb"'), (lock, "version = 4", "version = 5"), (lock, ' "sdk",\n', ""),
+                               (lock, '"0.2.0"', '"0.2.0'), (lock, version[lock], ""), (lock, "[[package]]", "<<<<<<< HEAD\n[[package]]"),
+                               (lock, 'name = "plug"', 'name = "other"')):
+            with self.subTest(file=file, new=new):
+                self.assertIn(old, version[file])
+                self.assert_full({**version, file: version[file].replace(old, new)}, "CI, build")
+        self.assert_full({**version, lock: None}, "CI, build")
+        self.assert_full(version, "CI, build", {**FILES, lock: "broken"})
+        self.assert_full(version, "CI, build", {path: text for path, text in FILES.items() if path not in version})
+        for path in ("znotes/plugins/markdown/emojis/Cargo.toml", "znotes/sdk/rust/znotes-plugin/Cargo.toml"):
+            self.assert_full({path: version[toml]}, "CI, build")
+        with mock.patch.dict("sys.modules", tomllib=None):  # Python 3.9
+            self.assert_full(version, "CI, build")
 
     def test_app_with_markdown_and_tests(self):
         choice = choose({"znotes/Sources/App/FindBar.swift": "", "znotes/plugins/markdown/src/lib.rs": "x",
