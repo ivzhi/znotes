@@ -1,7 +1,8 @@
 #!/bin/sh
 # The Markdown split in the release app: typing latency with the preview open, time from a pause to the new preview,
 # first opening of the split, documents of 1, 2, 4 and 12 million characters. And WYSIWYG: typing and switching to it.
-# And tables: typing in a cell of a document of 5 000 lines with 20 tables, and of a table of 2 000 cells.
+# And tables: typing in a cell of a document of 5 000 lines with 20 tables, and of a table of 2 000 cells,
+# also in a narrow window.
 # And diagrams: typing between 20 of them, and how soon they are there.
 # Usage: scripts/bench-markdown.sh [--column] [--wysiwyg | --tables | --diagrams] [runs]   (default 5; typing takes min(runs, 3) runs
 # of 200 keys). Medians are printed. --wysiwyg, --tables, --diagrams: only that part. --column: with the width of the text limited.
@@ -180,14 +181,15 @@ def table(rows, columns, n=0):
     return "\n".join(lines) + "\n\n"
 
 
-def tables(name, text, cell, runs):
-    """Goal: typing p95 of 16 ms in a cell."""
+def tables(name, text, cell, runs, width=None):
+    """Goal: typing p95 of 16 ms in a cell. `width`: of the window."""
     p95, longest, around = [], [], []
     caret = text.index(cell) + len(cell)
     for _ in range(runs):
         r = Run(text)
         bench = {"op": "bench", "count": 200, "at": -1, "intervalMs": 30, "text": "some words | and "}
-        r.go([command("mode-wysiwyg"), r.state('"formatted":true'), {"op": "select", "range": [caret, 0]}, {"op": "wait", "ms": 300},
+        r.go(([{"op": "window-width", "size": width}] if width else [])
+             + [command("mode-wysiwyg"), r.state('"formatted":true'), {"op": "select", "range": [caret, 0]}, {"op": "wait", "ms": 300},
               {**bench, "path": r.path("cell.json")},
               {"op": "select", "range": [0, 0]}, {"op": "wait", "ms": 300}, {**bench, "path": r.path("text.json")}])
         b = r.read("cell.json")
@@ -273,7 +275,10 @@ if part in ("all", "tables"):
     # The other tables of the document are plain text here: just 20 are tables.
     parts = [("\n## ".join(lines[i * step:(i + 1) * step] if i < 19 else lines[i * step:]) + "\n\n" + table(10, 5, i)) for i in range(20)]
     tables("5 000 lines, 20 tables", "\n## ".join(parts), "cell **10**.4.0", min(RUNS, 3))
-    tables("a table of 2 000 cells", "Text\n\n" + table(200, 10) + "\nend\n", "cell **0**.5.3", min(RUNS, 3))
+    big = "Text\n\n" + table(200, 10) + "\nend\n"
+    tables("a table of 2 000 cells", big, "cell **0**.5.3", min(RUNS, 3))
+    # The columns do not fit: a wider one takes the room of the others, and their lines break elsewhere.
+    tables("2 000 cells, window of 700", big, "cell **0**.5.3", min(RUNS, 3), width=700)
 if part in ("all", "typing"):
     typing("5 000 lines", document(lines=5000), min(RUNS, 3), RUNS)
 if part in ("all", "wysiwyg"):

@@ -265,6 +265,34 @@ final class TableCellTests: TableTestCase {
         }
     }
 
+    /// A wider cell with as many rows may have its high letters in one row or in two, and is lower or higher.
+    func testHeightsWithHighLetters() throws {
+        let words = "wwwwwwwwwwww www wwwwwwwwww wwwww T wwwwww T wwwwwwwwww".replacingOccurrences(of: "T", with: "\u{0F67}\u{0FB1}\u{0F74}")
+        try open("\n| a |\n|---|\n| \(words) |\n\nend", size: NSSize(width: 600, height: 900))
+        let grid = try XCTUnwrap(grid), widths = Array(stride(from: 520.0, to: 120, by: -3)) + Array(stride(from: 121.0, to: 520, by: 2))
+        let kept = widths.map { grid.size(in: $0).height }
+        let anew = widths.map { width in
+            decorations.stylesChanged()
+            return grid.size(in: width).height
+        }
+        for i in widths.indices { XCTAssertEqual(kept[i], anew[i], accuracy: 0.01, "\(widths[i])") }
+        // The same height on both sides of another one.
+        var steps: [CGFloat] = []
+        for height in anew[134...] where height != steps.last { steps.append(height) }
+        XCTAssertLessThan(Set(steps).count, steps.count, "\(steps)")
+    }
+
+    /// The scroll bar goes and comes back while a letter is typed: only the first time costs anything.
+    func testHeightsInTwoRoomsInTurn() throws {
+        let row = "| some words here | and more words there | a few others too |\n"
+        try open("\n| a | b | c |\n|---|---|---|\n" + String(repeating: row, count: 20) + "\nend", size: NSSize(width: 600, height: 900))
+        let grid = try XCTUnwrap(grid), rooms: [CGFloat] = [260, 200], first = rooms.map { grid.size(in: $0).height }
+        XCTAssertNotEqual(first[0], first[1])
+        let measured = grid.heightsMeasured
+        for _ in 0..<3 { XCTAssertEqual(rooms.map { grid.size(in: $0).height }, first) }
+        XCTAssertEqual(grid.heightsMeasured, measured)
+    }
+
     /// A highlight in a cell is as high as its letters and has the color for the background of now; the cells are not made anew.
     func testHighlightInACell() throws {
         defer { Theme.setBackgrounds(AppSettings().colors) }
