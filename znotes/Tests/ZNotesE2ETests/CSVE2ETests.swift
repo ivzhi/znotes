@@ -189,9 +189,15 @@ final class CSVE2ETests: XCTestCase {
         func checkPart(_ range: [Int], _ want: String) -> [[String: Any]] {
             [["op": "select", "range": range], command("check"), window(want), command("test-done"), pause(100)]
         }
-        try launch([install(), open(csv), checked(2, "semicolon")] + at("before") + checkPart([6, 8], "Замечаний нет") + at("after") + [
-            ["op": "select", "range": [6, 0]], command("next"), pause(100), ui("next"), command("next"), pause(100), ui("first"),
-        ] + checkPart([4, 10], "предупреждений: 1") + at("bad"))
+        // Step by step: Swift 6.1 does not type-check the sum of these arrays in reasonable time.
+        var steps: [[String: Any]] = [install(), open(csv), checked(2, "semicolon")]
+        steps += at("before")
+        steps += checkPart([6, 8], "Замечаний нет")
+        steps += at("after")
+        steps += [["op": "select", "range": [6, 0]], command("next"), pause(100), ui("next"), command("next"), pause(100), ui("first")]
+        steps += checkPart([4, 10], "предупреждений: 1")
+        steps += at("bad")
+        try launch(steps)
         let want = "Предупреждение: число полей — 1, а обычно их 2 (строка 5, запись 5, столбец 1) · Столбец 1, a"
         for name in ["before", "after", "next", "bad"] {
             XCTAssertEqual(try json(name)["status"] as? String, want, name)
