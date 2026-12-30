@@ -153,8 +153,8 @@ pub struct Look<'a> {
     /// Number of the request that `trouble` answers.
     pub turn: u32,
     pub engine: String,
-    /// While there is no picture.
-    pub code: &'a str,
+    /// While there is no picture. `None`: the code stands above the block.
+    pub code: Option<&'a str>,
     pub captions: Vec<String>,
 }
 
@@ -321,13 +321,13 @@ impl BlockView {
         self.sheet.view().setAlphaValue(if is_wrong { OLD } else { 1.0 });
         self.sheet.canvas().setToolTip(Some(&NSString::from_str(&look.engine)));
         self.tools.setHidden(!has_picture);
-        self.code.setHidden(has_picture);
-        if has_picture {
-            self.lines = 0;
-        } else {
-            let code = look.code.trim_end_matches('\n');
-            self.lines = lines(code);
+        let code = look.code.filter(|_| !has_picture).map(|c| c.trim_end_matches('\n'));
+        self.code.setHidden(code.is_none());
+        self.lines = code.map_or(0, lines);
+        if let Some(code) = code {
             self.code.setStringValue(&NSString::from_str(code));
+        }
+        if !has_picture {
             self.root.setAccessibilityLabel(Some(&NSString::from_str(&strings::DIAGRAM.get(host))));
         }
     }
@@ -454,6 +454,11 @@ impl BlockView {
 
 fn lines(text: &str) -> usize {
     text.split('\n').count()
+}
+
+/// Of a block that has nothing to show under its code yet: the picture will come there.
+pub fn empty_size(area: Area) -> (f32, f32) {
+    (area.column.ceil() as f32, 1.0)
 }
 
 /// Of a block that has no picture yet, before it has been on the screen.

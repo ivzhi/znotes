@@ -62,9 +62,9 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         let seen = try shown("0"), start = "# Title\n\nabove\n\n\nbetween\n"
         XCTAssertTrue(seen.hasPrefix(start) && (start + "\n\nend\n").hasPrefix(seen), seen)
         XCTAssertEqual(try selection("open"), [at("sequenceDiagram", text), 0])
-        XCTAssertTrue(try shown("open").contains(block("sequenceDiagram\n  Alice->>Bob: Hello") + "\nbetween"))
+        XCTAssertTrue(try shown("open").contains(block("sequenceDiagram\n  Alice->>Bob: Hello")))
         XCTAssertEqual(try json("open.ui")["focus"] as? String, "ZTextView")
-        XCTAssertEqual(try diagrams("open").map(isVisible), [false, true])
+        XCTAssertEqual(try diagrams("open").first.map(isVisible), true, "it stands under the code")
         XCTAssertEqual(try json("open.view")["scrollY"] as? Double, try json("0.view")["scrollY"] as? Double, "the text above stays")
         // A low window scrolls to keep the line with the caret, so the first lines may be out of it, and the last one in it.
         let again = try shown("back")
@@ -167,7 +167,8 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), formatted, drawn(2), pause(500), md("0"), ui("0"),
                     click(at("::: mermaid", text)), pause(300), ui("open"), select(0), pause(200),
                     command("test-save-to", saved), command("diagram-svg"), uiUntil("toolbar", has: "Картинка сохранена"),
-                    click(at("```uml", text)), pause(200), select(end), type("\nfoo bar"), formatted, select(0), state("последний верный", timeout: 20), pause(300), md("bad")])
+                    click(at("```uml", text)), pause(200), select(end), type("\nfoo bar"), formatted, state("последний верный", timeout: 20), pause(300), md("live"),
+                    escape, pause(300), md("bad"), ui("bad")])
         let both = try diagrams("0")
         XCTAssertEqual(both.map { $0["label"] as? String }, ["Диаграмма последовательности", "Блок-схема"])
         XCTAssertEqual(both.map { $0["texts"] as? [String] }, [[], []], "nothing about one of two")
@@ -176,6 +177,9 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertTrue(try shown("open").contains("::: mermaid\n\(small)\n:::"))
         let svg = try String(contentsOf: URL(fileURLWithPath: saved), encoding: .utf8)
         XCTAssertTrue(svg.contains(">one<") && svg.contains(">two<"), svg)
+        XCTAssertTrue(isVisible(try diagram("live")))
+        XCTAssertEqual(try texts("live"), try texts("bad"))
+        XCTAssertFalse(try shown("bad").contains("```"))
         let bad = try diagram("bad")
         XCTAssertEqual(bad["picture"] as? Bool, true)
         XCTAssertEqual(bad["size"] as? [Double], both[0]["size"] as? [Double], "the old picture")
@@ -309,6 +313,118 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertFalse(try shown("end").contains("sequenceDiagram"))
         XCTAssertNotNil(board.data(forType: .png))
         XCTAssertEqual(try board.data(forType: .png), try Data(contentsOf: URL(fileURLWithPath: saved)))
+    }
+
+    // MARK: The diagram under its code (IVZH-262)
+
+    private var escape: [String: Any] { key("cancelOperation") }
+    private func source(_ name: String) throws -> String { try XCTUnwrap(diagram(name)["of"] as? String) }
+
+    // AC-D4, AC-D5, FR-D11, FR-D14: the diagram follows the code, an error leaves the last good one, Esc goes out.
+    func testTheDiagramStaysUnderItsCode() throws {
+        let code = "sequenceDiagram\n  Alice->>Bob: Hello", text = "x\n\n" + block(code) + "\nend\n"
+        let url = try file("a.md", text), word = at("Hello", text)
+        try launch([["op": "window-grow", "size": 200], open(url), command("mode-wysiwyg"), formatted, drawn, pause(500), md("0"),
+                    click(at("```mermaid", text)), pause(300), md("open"), ui("open"), snapshot("open"),
+                    select(word, 5), type("Hi"), state("Alice->>Bob: Hi", timeout: 20), pause(300), md("typed"), ui("typed"), view("typed"),
+                    select(at("->>", text), 3), type("-"), state("последний верный", timeout: 20), pause(300), md("bad"), snapshot("bad"),
+                    select(at("->>", text), 1), type("->>"), pause(1500), md("mended"),
+                    escape, pause(300), ui("out"), md("out"), action("saveDocument"), pause(300)])
+        for name in ["open", "typed", "bad", "mended", "out"] {
+            XCTAssertTrue(isVisible(try diagram(name)), name)
+            XCTAssertEqual(try diagram(name)["picture"] as? Bool, true, name)
+            XCTAssertEqual(try diagram(name)["id"] as? Int, try diagram("0")["id"] as? Int, "the same view, \(name)")
+        }
+        XCTAssertEqual(try diagram("open")["frame"] as? [Double], try diagram("0")["frame"] as? [Double])
+        XCTAssertTrue(try shown("open").contains(block(code)))
+        XCTAssertEqual(try texts("typed"), [])
+        XCTAssertEqual(try json("typed.view")["caretVisible"] as? Bool, true)
+        XCTAssertEqual(try source("bad"), try source("typed"), "the last good one")
+        XCTAssertTrue(try texts("bad").contains { $0.contains("последний верный") })
+        XCTAssertFalse(try texts("bad").contains { $0.hasPrefix("code: ") })
+        XCTAssertEqual(try texts("mended"), [])
+        XCTAssertFalse(try shown("out").contains("```"))
+        let new = text.replacingOccurrences(of: "Hello", with: "Hi")
+        XCTAssertEqual(try selection("out"), [at("```\n\nend", new) + 4, 0])
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), new, "only the edited line")
+    }
+
+    // FR-D10: a picture comes also while typing goes on, and a new block has nothing under it but its picture.
+    func testTheDiagramIsDrawnWhileTyping() throws {
+        let start = "x\n\n"
+        // Longer than the two seconds of the requirement.
+        let typing = (0..<25).flatMap { _ in [type("a"), pause(120)] }
+        try launch([open(try file("a.md", start + "\nend\n")), command("mode-wysiwyg"), formatted, select((start as NSString).length), type("```mermaid\n\n```"),
+                    select(at("mermaid", "x\n\n```mermaid") + 8), type("sequenceDiagram\n  A->>"), state("Mermaid", timeout: 20), md("first"), type("B: b"), drawn] + typing + [md("last")])
+        XCTAssertFalse(try texts("first").contains { $0.hasPrefix("code: ") }, "the code is above it")
+        let letters = try source("last").filter { $0 == "a" }.count
+        XCTAssertGreaterThan(letters, 4, "drawn only after the typing")
+    }
+
+    // A new picture comes while letters are being composed: they stay marked, and the text gets them once.
+    func testAPictureDoesNotStopAComposition() throws {
+        let text = "x\n\n" + block(small) + "\nend\n", compose = { (s: String) -> [String: Any] in ["op": "compose", "text": s] }
+        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, drawn, select(at("B\n```", text) + 1), pause(300),
+                    type("ar\n  C-->D"), compose("に"), pause(1500), md("in"), compose("にほ"), pause(600), compose("にほん"), ["op": "type", "text": "本", "flags": ["focus"]], pause(300), ui("out"), state("D本", timeout: 20), drawn])
+        XCTAssertTrue(isVisible(try diagram("in")))
+        XCTAssertEqual(try self.text("out"), text.replacingOccurrences(of: "-->B", with: "-->Bar\n  C-->D本"))
+    }
+
+    // AC-D15, FR-T6: the last block of a file, with a line break and without. The added line is a step of Undo of its own.
+    func testLeavingTheLastBlock() throws {
+        for (name, end) in [("bare", ""), ("eol", "\n")] {
+            let text = "x\n```mermaid\n\(small)\n```" + end, last = at("B\n```", text) + 5
+            try launch([open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, drawn, select(last), pause(300), md(name + "-in"),
+                        key("moveDown"), pause(300), ui(name + "-down"), md(name + "-down")]
+                       + (end.isEmpty ? [action("undo"), pause(300), ui(name + "-undone")] : [])
+                       + [select(at("A-->", text)), pause(100), escape, pause(300), ui(name + "-escape"), view(name + "-escape")])
+            XCTAssertTrue(isVisible(try diagram(name + "-in")))
+            let after = "x\n```mermaid\n\(small)\n```\n", caret = [(after as NSString).length, 0]
+            for step in ["-down", "-escape"] {
+                XCTAssertEqual(try self.text(name + step), after)
+                XCTAssertEqual(try selection(name + step), caret, name + step)
+            }
+            XCTAssertTrue(isVisible(try diagram(name + "-down")))
+            XCTAssertEqual(try json(name + "-escape.view")["caretVisible"] as? Bool, true)
+            if end.isEmpty { XCTAssertEqual(try self.text(name + "-undone"), text) }
+        }
+    }
+
+    // The document gets higher for the diagram under its last line. When that happened in the middle of the layout, the text was
+    // not drawn any more: there were only the pictures.
+    func testTheTextIsDrawnAboveTheLastDiagram() throws {
+        let code = "sequenceDiagram\n  Alice->>Bob: Hello\n  Bob-->>Alice: Hi"
+        let text = "# MMMM\n\nMMMM\n\n" + block(code) + "\nMMMM\n\n" + "```plantuml\n\(c4)\n```"
+        try launch([["op": "theme", "index": 1], ["op": "window-grow", "size": 300], open(try file("a.md", text)), command("mode-wysiwyg"), formatted, drawn(2), pause(800),
+                    select(at("Hello", text)), pause(800), type("\n  Al->"), state("Показан последний"), pause(800), snapshot("before"),
+                    select((text as NSString).length), pause(1000), snapshot("after"), ["op": "theme", "index": 0]])
+        /// Dark places in the text area to the right of the line numbers and to the left of what is in the pictures.
+        func ink(_ name: String) throws -> Int {
+            let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: root.appendingPathComponent(name + ".png"))))
+            let scale = CGFloat(image.pixelsWide) / 900
+            var count = 0
+            for y in Int(120 * scale)..<image.pixelsHigh - Int(40 * scale) {
+                for x in Int(44 * scale)..<Int(90 * scale) where image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.brightnessComponent ?? 1 < 0.2 { count += 1 }
+            }
+            return count
+        }
+        XCTAssertGreaterThan(try ink("after"), try ink("before") / 2)
+    }
+
+    // A picture of a file with a diagram is no block: its line shows only the source, and the block next to it does not touch it.
+    func testAPictureOfADiagramFileIsNotTouched() throws {
+        _ = try file("x.puml", "@startuml\nBob -> Alice : file\n@enduml\n")
+        let text = "x\n\n" + block(small) + "\n![](x.puml)\n\nend\n", url = try file("a.md", text)
+        try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), formatted, drawn, state("image", timeout: 40), pause(1000), md("0"),
+                    click(at("```mermaid", text)), pause(300), md("block"), select(at("-->", text) + 3), type("C"), state("-->CB", timeout: 20), pause(300), md("typed"),
+                    escape, pause(300), ui("out"), select(at("![]", text) + 1), pause(300), ui("picture"), md("picture"), select(0), pause(300), md("end")])
+        XCTAssertTrue(isVisible(try diagram("block")))
+        XCTAssertFalse(try shown("out").contains("```"))
+        XCTAssertTrue(try shown("picture").contains("![](x.puml)"))
+        for name in ["block", "typed", "end"] {
+            XCTAssertEqual(try json(name + ".md")["images"] as? NSObject, try json("0.md")["images"] as? NSObject, name)
+        }
+        XCTAssertNotNil(try json("0.md")["images"])
     }
 
     func testACommandWithoutADiagram() throws {
