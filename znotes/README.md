@@ -93,6 +93,14 @@ PR, который ждёт `macos-15` дольше 20 минут, перехо�
 
 То же одной командой: `xattr -dr com.apple.quarantine /Applications/znotes.app`. Делайте так, только если доверяете источнику образа.
 
+Имена эмодзи (`:tent:`) плагин берёт из `plugins/markdown/emojis`: это замена крейта `emojis`, из которого `comrak` нужны только пары «имя → знак». Если `comrak` перейдёт на другую версию `emojis`, `make markdown` остановится; обновить таблицу — `scripts/vendor-emoji.sh`.
+
+Для Rust SDK нужен ещё `cargo-generate`; для `make gen-abi` — `bindgen-cli` версии из `scripts/gen-abi.sh`.
+
+Если лицензия Xcode не принята (`xcodebuild -license`), `make` не соберётся через Xcode. Сборку и замеры тогда можно запускать с `DEVELOPER_DIR=/Library/Developer/CommandLineTools`, а XCTest — агентом `xctest` из Xcode напрямую.
+
+Проект описан только `Package.swift`, `.xcodeproj` в репозитории нет. Открыть в Xcode: `open Package.swift`.
+
 ### Как выпустить релиз
 
 Релиз GitHub с тегом `v<версия>` содержит образ, архив каждого плагина, который не входит в приложение, и `SHA256SUMS.txt`. Файлы собирает `make dist` (`scripts/dist.sh`), её же запускает CI.
@@ -106,14 +114,6 @@ PR, который ждёт `macos-15` дольше 20 минут, перехо�
 - Повторный запуск заменяет файлы того же черновика, а его заголовок и текст не трогает: их могли поправить руками. Чтобы получить текст заново, удалите черновик и перезапустите прогон. Опубликованный релиз не меняется, прогон завершится с ошибкой.
 - Текст релиза — `docs/release-notes.md`, на русском и английском. Список плагинов подставляет `scripts/draft_release.py` из корня репозитория: имя, версию и описание он берёт из `plugin.json`.
 - Новый отдельный плагин попадает в релиз сам, если есть `plugins/<папка>/plugin.json`, а `build.sh` рядом кладёт готовую папку в `dist/<id>`. У плагина с библиотекой там же должен быть `THIRD_PARTY_LICENSES.txt`. `scripts/dist.sh` проверяет архив: подпись, архитектуру, личные пути и установку в собранное приложение.
-
-Имена эмодзи (`:tent:`) плагин берёт из `plugins/markdown/emojis`: это замена крейта `emojis`, из которого `comrak` нужны только пары «имя → знак». Если `comrak` перейдёт на другую версию `emojis`, `make markdown` остановится; обновить таблицу — `scripts/vendor-emoji.sh`.
-
-Для Rust SDK нужен ещё `cargo-generate`; для `make gen-abi` — `bindgen-cli` версии из `scripts/gen-abi.sh`.
-
-Если лицензия Xcode не принята (`xcodebuild -license`), `make` не соберётся через Xcode. Сборку и замеры тогда можно запускать с `DEVELOPER_DIR=/Library/Developer/CommandLineTools`, а XCTest — агентом `xctest` из Xcode напрямую.
-
-Проект описан только `Package.swift`, `.xcodeproj` в репозитории нет. Открыть в Xcode: `open Package.swift`.
 
 ### PR, который меняет `Editor/`
 
