@@ -180,6 +180,19 @@ class Sets(unittest.TestCase):
         self.assert_full({APP + "Unused.swift": "struct Unused {}\n"}, "no class uses")
         self.assert_full({"znotes/Tests/Fixtures/new/a.c": ""}, "no class uses")
 
+    def test_data_of_a_test_class(self):
+        data = "    static let html = 1\n"
+        base = {**FILES, APP + "FindTests.swift": swift("FindTests", body=data),
+                APP + "TableTests.swift": swift("TableTests", "BaseCase", "    func testB() { use(FindTests.html) }\n"),
+                APP + "LanguageTests.swift": swift("LanguageTests", body="    // FindTests.html\n"),
+                APP + "TreeTests.swift": swift("TreeTests", "FindTests")}
+        for body, expected in ((data.replace("1", "2"), {"FindTests", "TableTests", "TreeTests"}),
+                               (data + "    func testOne() { a() }\n", {"FindTests"}),
+                               (data + "    @MainActor func testTwo() async {\n        if a {\n        }\n    }\n", {"FindTests"}),
+                               (data + "    func testOne() { a() }\n    static let big = 1\n", {"FindTests", "TableTests", "TreeTests"})):
+            with self.subTest(body=body):
+                self.assertEqual(names(choose({APP + "FindTests.swift": swift("FindTests", body=body)}, base)), expected)
+
     def test_members_of_an_extension(self):
         """Generic names, such as `rows`, count only for subclasses of the class that got them."""
         base = {**FILES, APP + "TreeTests.swift": swift("TreeTests", "BaseCase", "    let a = rows()\n"),

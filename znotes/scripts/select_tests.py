@@ -154,6 +154,8 @@ DECLARATION = re.compile(r"^(?:@\w+(?:\([^)\n]*\))?[ \t]+)*((?:(?:public|open|fi
 MEMBER = re.compile(r"^    (?:@\w+(?:\([^)\n]*\))?[ \t]+)*(?:(?:public|open|final|internal|static|class|override)[ \t]+)*(?:func|let|var)[ \t]+(\w+)",
                     re.MULTILINE)
 INTERFACE = re.compile(r"^@(?:interface|protocol)[ \t]+(\w+)", re.MULTILINE)
+# A test in a class: on one line or up to the closing brace of a member.
+TEST_BODY = re.compile(r"^    (?:@?\w+(?:\([^)\n]*\))?[ \t]+)*func[ \t]+test\w*[ \t]*\([^\n]*(?:\}|\n.*?^    \})$", re.MULTILINE | re.DOTALL)
 TEST = re.compile(r"\bfunc[ \t]+test\w*[ \t]*\(")
 COMMENT = re.compile(r"^[ \t]*//.*$", re.MULTILINE)
 TYPES = ("class", "struct", "enum", "protocol", "actor", "typealias")
@@ -162,6 +164,7 @@ TYPES = ("class", "struct", "enum", "protocol", "actor", "typealias")
 class Declaration:
     def __init__(self, modifiers: str, kind: str, name: str, base: str | None, body: str) -> None:
         self.kind, self.name, self.base = kind, name, base
+        self.body = body
         self.words = set(re.findall(r"\w+", body)) | ({base} if base else set())
         self.tested = kind in ("class", "extension") and bool(TEST.search(body))
         self.private = "private" in modifiers
@@ -181,6 +184,11 @@ class Source:
         self.types = set(INTERFACE.findall(text)) | {one.name for one in self.declarations if one.kind in TYPES and not one.private}
         self.bases = {one.name: one.base for one in self.declarations if one.kind == "class" and one.base}
         self.tested = {one.name for one in self.declarations if one.tested}  # classes with tests in this file
+
+    def without_tests(self, name: str) -> str:
+        """The rest of a test class: data and helpers, which other classes may use."""
+        rest = "\n".join(TEST_BODY.sub("", one.body) for one in self.declarations if one.name == name)
+        return "\n".join(line for line in rest.splitlines() if line.strip())
 
 
 class Tests:
@@ -228,7 +236,7 @@ class Tests:
         while queue:
             changed = queue.pop()
             if f"{module}.{changed.name}" in self.classes or not changed.shared:
-                continue  # a test class is named elsewhere only in passing
+                continue  # below: what other classes take from a test class
             # Members added to a class of the tests are seen only by its subclasses.
             family = changed.name if changed.kind == "extension" and changed.name in self.bases[module] else None
             for other, source in self.files.items():
@@ -246,7 +254,18 @@ class Tests:
                         found |= self.of_file(other)
                     else:
                         queue.append(one)
+        for test in self.of_file(path):
+            name = test.split(".")[1]
+            if len({version.without_tests(name) for version in versions}) > 1:
+                found |= self.taking_from(module, name)
         return found
+
+    def taking_from(self, module: str, name: str) -> set[str]:
+        """Classes that use data of a test class, as in `ViewportTests.html`, or inherit from it."""
+        member = re.compile(rf"\b{name}\.\w")
+        return {test for test, file in self.classes.items() if test.startswith(module + ".")
+                and any(member.search(one.body) or name in self.ancestors(module, one.name)
+                        for one in self.files[file].declarations if one.name == test.split(".")[1] or one.private)}
 
     def using_fixture(self, path: str) -> set[str]:
         name = path[len(TESTS + "Fixtures/"):].split("/")[0]
