@@ -1,7 +1,7 @@
 {
   "id": "dev.znotes.csv",
   "name": "CSV",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api_version": 1,
   "library": "libznotes_csv.dylib",
   "description": {
@@ -12,7 +12,7 @@
     "pt-PT": "Mostra CSV e TSV como tabela e verifica-os: aspas incorretas, número de campos, delimitador e coluna do cursor."
   },
   "authors": ["znotes"],
-  "permissions": ["editor.read", "ui"],
+  "permissions": ["editor.read", "editor.write", "ui"],
   "activation": { "extensions": ["csv", "tsv"] },
   "settings": [
     {

@@ -1,14 +1,17 @@
-//! The background thread: waits for a pause in typing, collects the text piece by piece, checks it.
+//! The background thread: waits for a pause in typing, collects the text piece by piece, checks it or changes its delimiter.
 //!
 //! It knows nothing about the host: it asks for pieces of the text and gives results through `Sink`, which returns `false`
 //! when the plugin is gone. The thread ends then, on `Worker::drop`, and after a while without work: after a panic of the
 //! plugin nobody drops the worker. New work starts a new thread.
 
-use crate::check::{check, Report};
+use crate::check::{check, utf16, Finding, Report};
+use crate::convert::{convert, edits, split_feeds};
 use crate::delimiter::detect;
 use crate::parse::{sep_line, Delimiter};
 use crate::table::data::Data;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
+use std::ops::Range;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -20,9 +23,13 @@ const IDLE: Duration = Duration::from_secs(10);
 const LONG: Duration = Duration::from_secs(1);
 const PROGRESS_STEP: Duration = Duration::from_millis(200);
 
+/// znotes takes no more bytes than this in one edit.
+const LARGEST_EDIT: usize = 64 << 20;
+
 /// A tab (its document handle).
 pub type Key = u64;
 
+#[derive(Debug)]
 pub enum Out {
     /// Give the text from this UTF-16 offset on.
     Read {
@@ -35,13 +42,72 @@ pub enum Out {
         job: u64,
         percent: u8,
     },
-    /// `None`: the check panicked.
+    /// `None`: the work panicked.
     Done {
         key: Key,
         job: u64,
-        report: Option<Box<Report>>,
-        /// For `Task::keep`.
-        table: Option<Box<Data>>,
+        done: Option<Done>,
+    },
+}
+
+/// A text as it can be known again: its length in UTF-16 units and a hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    pub length: u32,
+    pub hash: u64,
+}
+
+fn stamp(parts: &[&str]) -> Stamp {
+    let (mut hasher, mut length) = (DefaultHasher::new(), 0);
+    for part in parts {
+        hasher.write(part.as_bytes());
+        length += utf16(part.as_bytes()) as u32;
+    }
+    Stamp { length, hash: hasher.finish() }
+}
+
+/// The text with another delimiter, ready to be put into the document.
+#[derive(Debug)]
+pub struct Change {
+    /// UTF-16 offset, length and the new text, from the start of the document to its end.
+    pub edits: Vec<(u32, u32, String)>,
+    pub replaced: u32,
+    pub quoted: u32,
+    /// The whole text before and after.
+    pub before: Stamp,
+    pub after: Stamp,
+    /// The places of `Job::Convert::marks` in the new text.
+    pub marks: [u32; 2],
+    /// Where the changed part ends now.
+    pub end: u32,
+    /// The new delimiter is the one that is found in the new text.
+    pub is_detected: bool,
+}
+
+#[derive(Debug)]
+pub enum Done {
+    /// With `Job::Check::stamp`: the stamp of the text. With `Task::keep`: the text for the table.
+    Checked(Box<Report>, Option<Stamp>, Option<Box<Data>>),
+    Stamped(Stamp),
+    Converted(Box<Change>),
+    /// The text has an error: nothing is changed.
+    Refused(Box<Finding>),
+    /// A piece of the new text is larger than znotes takes.
+    TooLarge,
+}
+
+/// What is done with the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Job {
+    Check {
+        stamp: bool,
+    },
+    Stamp,
+    /// `marks`: places to follow, UTF-16 offsets of the document.
+    Convert {
+        to: Delimiter,
+        tsv: bool,
+        marks: [u32; 2],
     },
 }
 
@@ -63,8 +129,11 @@ pub struct Task {
     pub header: bool,
     /// The UTF-16 offset where the checked part starts. The text before it is needed for the numbers of lines.
     pub start: u32,
+    /// Where it ends, when the text behind it is given too. `None`: with the given text.
+    pub end: Option<u32>,
     /// The part of a CSV file: its first record is a header only at the start of the file.
     pub inside: bool,
+    pub job: Job,
     /// The text is needed after the check: a table shows it.
     pub keep: bool,
 }
@@ -262,10 +331,9 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
                 s.checked = Some((key, w.stopped.clone()));
                 drop(s);
                 w.text.push_str(&piece);
-                let (report, table) = examine(shared, sink, key, &mut w).unzip();
+                let done = examine(shared, sink, key, &mut w);
                 if !w.stopped.load(Ordering::Relaxed) {
-                    let (report, table) = (report.map(Box::new), table.flatten().map(Box::new));
-                    is_alive = sink(Out::Done { key, job, report, table });
+                    is_alive = sink(Out::Done { key, job, done });
                 }
                 s = shared.lock();
                 s.checked.take_if(|c| Arc::ptr_eq(&c.1, &w.stopped));
@@ -311,7 +379,7 @@ fn pause(ms: u64, stopped: &AtomicBool) {
     }
 }
 
-fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<(Report, Option<Data>)> {
+fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<Done> {
     let Work { job, task, text, clock, stopped, .. } = w;
     let slow = shared.slow.load(Ordering::Relaxed);
     pause(slow, stopped);
@@ -319,27 +387,89 @@ fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<(Repo
     // All that reads the text: a panic outside would end the thread, and no check would start any more.
     catch_unwind(AssertUnwindSafe(|| {
         assert!(!panic_now, "asked for by a test");
-        let start = byte_at(text, task.start);
-        let part = &text[start..];
-        let delimiter = match task.reading {
-            Reading::By(d) => d,
-            Reading::Detect { tsv, in_whole } => detect(if in_whole { text } else { part }, tsv),
-        };
-        let first = sep_line(text).map_or(0, |l| l.end);
-        let header = task.header && (!task.inside || start <= first);
-        let length = part.len().max(1);
-        let mut tick = |done: usize| {
+        // `from` and `to`: the percents that the step takes, `length`: the bytes it goes through.
+        let mut tell = |done: usize, length: usize, from: usize, to: usize| {
             if clock.is_time(Instant::now()) {
-                let percent = 50 + (done * 50 / length) as u8;
+                let percent = (from + done * (to - from) / length.max(1)) as u8;
                 sink(Out::Progress { key, job: *job, percent });
             }
             !stopped.load(Ordering::Relaxed)
         };
-        let report = check(text, start..text.len(), delimiter, header, &mut tick)?;
-        let table = task.keep.then(|| Data::new(std::mem::take(text), start, &report));
-        Some((report, table))
+        if task.job == Job::Stamp {
+            return Some(Done::Stamped(stamp(&[text])));
+        }
+        let start = byte_at(text, task.start);
+        let end = task.end.map_or(text.len(), |end| byte_at(text, end));
+        let part = &text[start..end];
+        let delimiter = match task.reading {
+            Reading::By(d) => d,
+            Reading::Detect { tsv, in_whole } => detect(if in_whole { text } else { part }, tsv),
+        };
+        match task.job {
+            Job::Convert { to, tsv, marks } => {
+                let report = check(text, start..end, delimiter, false, &mut |n| tell(n, part.len(), 50, 70))?;
+                if let Some(error) = report.findings.into_iter().find(|f| f.kind.is_error()) {
+                    return Some(Done::Refused(Box::new(error)));
+                }
+                let mut tick = |n| tell(n, part.len(), 70, 95);
+                change(text, start..end, delimiter, (to, tsv), marks, &mut tick)
+            }
+            _ => {
+                let first = sep_line(text).map_or(0, |l| l.end);
+                let header = task.header && (!task.inside || start <= first);
+                let report = check(text, start..end, delimiter, header, &mut |n| tell(n, part.len(), 50, 100))?;
+                let stamp = matches!(task.job, Job::Check { stamp: true }).then(|| stamp(&[text]));
+                let table = task.keep.then(|| Box::new(Data::new(std::mem::take(text), start, &report)));
+                Some(Done::Checked(Box::new(report), stamp, table))
+            }
+        }
     }))
     .unwrap_or(None)
+}
+
+fn change(
+    text: &str,
+    range: Range<usize>,
+    from: Option<Delimiter>,
+    (to, tsv): (Delimiter, bool),
+    marks: [u32; 2],
+    tick: &mut dyn FnMut(usize) -> bool,
+) -> Option<Done> {
+    let (head, part, tail) = (&text[..range.start], &text[range.clone()], &text[range.end..]);
+    let start = utf16(head.as_bytes()) as u32;
+    let length = utf16(part.as_bytes()) as u32;
+    let inside = |m: &u32| m.checked_sub(start).filter(|m| *m <= length);
+    let places: Vec<usize> = marks.iter().filter_map(inside).map(|m| byte_at(part, m)).collect();
+    let converted = convert(part, from, to, &places, tick)?;
+    let new_length = utf16(converted.text.as_bytes()) as u32;
+    let mut places = converted.marks.iter().map(|at| start + utf16(&converted.text.as_bytes()[..*at]) as u32);
+    let marks = marks.map(|m| match inside(&m) {
+        Some(_) => places.next().unwrap_or(start),
+        None if m < start => m,
+        None => m - length + new_length,
+    });
+    let split = split_feeds(text, part);
+    let (mut unit, mut byte) = (start, 0);
+    let mut out = Vec::new();
+    for (at, new) in edits(part, &converted, split, tail.starts_with('\n')) {
+        if new.len() > LARGEST_EDIT {
+            return Some(Done::TooLarge);
+        }
+        unit += utf16(&part.as_bytes()[byte..at.start]) as u32;
+        let len = utf16(&part.as_bytes()[at.clone()]) as u32;
+        out.push((unit, len, new.to_string()));
+        (unit, byte) = (unit + len, at.end);
+    }
+    Some(Done::Converted(Box::new(Change {
+        edits: out,
+        replaced: converted.replaced,
+        quoted: converted.quoted,
+        before: stamp(&[text]),
+        after: stamp(&[head, &converted.text, tail]),
+        marks,
+        end: start + new_length,
+        is_detected: detect(&converted.text, tsv) == Some(to),
+    })))
 }
 
 /// The byte of a UTF-16 offset.
@@ -368,7 +498,9 @@ mod tests {
         reading: Reading::Detect { tsv: false, in_whole: false },
         header: true,
         start: 0,
+        end: None,
         inside: false,
+        job: Job::Check { stamp: false },
         keep: false,
     };
 
@@ -395,8 +527,8 @@ mod tests {
 
     fn report(out: Out) -> (Key, u64, Report) {
         match out {
-            Out::Done { key, job, report: Some(r), .. } => (key, job, *r),
-            _ => panic!("no report"),
+            Out::Done { key, job, done: Some(Done::Checked(r, ..)) } => (key, job, *r),
+            other => panic!("{other:?}"),
         }
     }
 
@@ -450,10 +582,12 @@ mod tests {
     fn a_table_gets_the_text() {
         let (mut w, rx) = worker();
         w.start(1, 1, Task { keep: true, start: 5, ..TASK });
-        let Out::Done { table: Some(d), .. } = serve(&mut w, &rx, "note\na;b\n1;2\n", 3) else { panic!() };
+        let out = serve(&mut w, &rx, "note\na;b\n1;2\n", 3);
+        let Out::Done { done: Some(Done::Checked(_, _, Some(d))), .. } = out else { panic!("{out:?}") };
         assert_eq!((d.rows(), d.value((0, 1)), d.unit_of((0, 1))), (1, Some("2".into()), Some(11)));
         w.start(1, 2, TASK);
-        assert!(matches!(serve(&mut w, &rx, "a;b\n", 3), Out::Done { table: None, .. }));
+        let out = serve(&mut w, &rx, "a;b\n", 3);
+        assert!(matches!(out, Out::Done { done: Some(Done::Checked(_, _, None)), .. }), "{out:?}");
     }
 
     #[test]
@@ -480,11 +614,32 @@ mod tests {
     }
 
     #[test]
+    fn a_part_is_changed() {
+        let (mut w, rx) = worker();
+        let text = "я,я\r\n😀;\"b\nc\"\r\nd;e\r\n";
+        let job = Job::Convert { to: Delimiter::Pipe, tsv: false, marks: [14, 17] };
+        let part = Task { reading: Reading::By(Some(Delimiter::Semicolon)), start: 5, end: Some(15), job, ..TASK };
+        w.start(1, 1, part);
+        let Out::Done { done: Some(Done::Converted(c)), .. } = serve(&mut w, &rx, text, 4) else { panic!() };
+        assert_eq!((c.replaced, c.quoted, c.marks, c.end), (1, 0, [14, 17], 15));
+        // The line feed in the cell of a file with CRLF is not in the edit.
+        assert_eq!(c.edits, [(5, 5, "😀|\"b".to_string())]);
+        assert_eq!(c.before.length, c.after.length);
+        assert_ne!(c.before.hash, c.after.hash);
+        w.start(1, 2, Task { start: 0, end: None, job: Job::Stamp, ..part });
+        let Out::Done { done: Some(Done::Stamped(s)), .. } = serve(&mut w, &rx, text, 4) else { panic!() };
+        assert_eq!(s, c.before);
+        w.start(1, 3, Task { start: 0, end: None, ..part });
+        let out = serve(&mut w, &rx, "a;\"b", 4);
+        assert!(matches!(out, Out::Done { done: Some(Done::Refused(_)), .. }), "{out:?}");
+    }
+
+    #[test]
     fn a_panic_is_an_answer() {
         let (mut w, rx) = worker();
         w.panic_next();
         w.start(1, 1, TASK);
-        assert!(matches!(serve(&mut w, &rx, "a", 1), Out::Done { report: None, .. }));
+        assert!(matches!(serve(&mut w, &rx, "a", 1), Out::Done { done: None, .. }));
         w.start(1, 2, TASK);
         assert_eq!(report(serve(&mut w, &rx, "a", 1)).1, 2);
     }

@@ -25,6 +25,7 @@ const PARSED: usize = 512;
 /// Row and column.
 pub type Cell = (usize, usize);
 
+#[derive(Debug)]
 pub struct Data {
     /// Only the part of the document that is shown.
     text: String,
