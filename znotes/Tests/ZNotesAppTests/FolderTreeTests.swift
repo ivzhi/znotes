@@ -181,6 +181,91 @@ final class FolderTreeTests: XCTestCase {
         XCTAssertFalse(tree.view.showCurrent.isEnabled)
     }
 
+    private func type(_ text: String = "x", in w: MainWindowController? = nil) {
+        (w ?? wc).activeDocument!.editor!.textView.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+    }
+
+    func testEditingGoesToTheFile() throws {
+        try folder(".hidden/deep")
+        let a = try file(".hidden/deep/a.txt"), b = try file("b.txt")
+        open(b, a)
+        showRoot()
+        XCTAssertEqual(selected, [root])
+        let doc = wc.activeDocument!, text = doc.editor!.textView
+        wc.window?.makeFirstResponder(text)
+        // All keys before the folders on the way are read: no key is lost.
+        for c in ["1", "2", "3"] { text.insertText(c, replacementRange: text.selectedRange()) }
+        waitForTree(tree, "the edited file") { selected == [a] }
+        XCTAssertTrue(text.string.hasPrefix("123"), text.string)
+        XCTAssertTrue(wc.window!.firstResponder === text)
+        XCTAssertTrue(outline.rows(in: outline.visibleRect).contains(row(a)!))
+        // Selected already: nothing is read and nothing moves.
+        let reads = tree.monitor.readPaths.count
+        type()
+        XCTAssertEqual(tree.monitor.readPaths.count, reads)
+        XCTAssertFalse(tree.model.isRevealing)
+        // Something else chosen in the tree: the next edit goes back, also undo and redo.
+        select(b)
+        wc.window?.makeFirstResponder(text)
+        doc.undoManager.undo()
+        waitForTree(tree, "after undo") { selected == [a] }
+        select(b)
+        doc.undoManager.redo()
+        waitForTree(tree, "after redo") { selected == [a] }
+    }
+
+    func testOnlyEditingMovesTheTree() throws {
+        let a = try file("a.txt"), b = try file("b.txt")
+        open(a, b)
+        showRoot()
+        select(b)
+        let doc = wc.activeDocument!
+        XCTAssertEqual(doc.fileURL?.path, b)
+        // Another tab, the caret, a selection, saving, the file changed by another program.
+        wc.activate(wc.documents.firstIndex { $0.fileURL?.path == a }!)
+        let text = wc.activeDocument!.editor!.textView
+        text.setSelectedRange(NSRange(location: 2, length: 0))
+        text.setSelectedRange(NSRange(location: 0, length: 3))
+        wc.saveDocument(nil)
+        try file("a.txt", "from another program")
+        app.reload(wc.activeDocument!, in: wc, encoding: nil, confirm: false)
+        XCTAssertEqual(text.string, "from another program")
+        pause(0.1)
+        XCTAssertEqual(selected, [b])
+        // An edit of a tab that is not the active one.
+        doc.editor!.textView.insertText("x", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(selected, [b])
+        type()
+        waitForTree(tree, "the edit") { selected == [a] }
+    }
+
+    func testEditingWithoutAFileOrATreeMovesNothing() throws {
+        let a = try file("a.txt"), b = try file("b.txt")
+        open(a)
+        type()
+        XCTAssertNil(wc.folderTree, "a closed tree is not made")
+        showRoot()
+        select(b)
+        let second = window()
+        open(b, in: second)
+        second.toggleTree(nil)
+        waitForTree(second.folderTree!, "the file of the second window") { second.folderTree!.testRow(b) != nil && !second.folderTree!.model.isRevealing }
+        type()
+        waitForTree(tree, "the edit") { selected == [a] }
+        XCTAssertEqual(second.folderTree!.outline.selectedRowIndexes, [second.folderTree!.testRow(b)!])
+        select(b)
+        wc.newDocument(nil)
+        type()
+        pause(0.1)
+        XCTAssertEqual(selected, [b])
+        // Closed again: nothing is read.
+        wc.activate(wc.documents.firstIndex { $0.fileURL?.path == a }!)
+        wc.toggleTree(nil)
+        let reads = tree.monitor.readPaths.count
+        type()
+        XCTAssertEqual(tree.monitor.readPaths.count, reads)
+    }
+
     /// AC-6.
     func testTabWithoutAFileLeavesTheTreeAsItWas() throws {
         try folder("a")
