@@ -837,7 +837,8 @@
     read,
     view(number) {
       const holder = holders.get(number)?.deref();
-      if (holder) viewChanged(holder);
+      // One that is gone from the page has a text of before.
+      if (holder?.isConnected) viewChanged(holder);
     },
     /** The keyboard goes to the list of views; `at` and `keyboard` as for `command`. */
     list(at, keyboard) {

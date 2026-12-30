@@ -655,6 +655,7 @@ impl App {
         }
         self.set_strip(key);
         self.source_moved(key); // while it was not on the screen
+        self.refresh_views(key, None); // chosen while it was not
     }
 
     /// The side is fixed when a panel is made: after a change of the setting the panel is replaced.
@@ -1199,14 +1200,19 @@ impl App {
                     self.update(key);
                 }
             }
-            Out::Rendered { key, job, page } => {
+            Out::Rendered { key, job, page, blocks } => {
                 let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.job == job) else { return };
                 tab.job = 0;
+                // Before the page asks for them.
+                if let Some(blocks) = blocks {
+                    tab.views.sync(&blocks);
+                }
                 match page {
                     Some((sections, lines)) => {
                         tab.fail = None;
                         let js = tab.show(sections, lines);
                         self.send(key, js);
+                        self.refresh_views(key, None);
                     }
                     None => tab.fail = Some(Fail::Parser),
                 }
@@ -1218,7 +1224,7 @@ impl App {
             Out::Heading { key, job, at } => self.found(key, job, at),
             Out::Link { key, href: Some(href) } => self.follow(key, &href),
             Out::Link { key, href: None } => self.tell(key, strings::NO_LINK.get(self.host).into_owned()),
-            Out::Decorated { key, job, rev, look, took } => self.decorated(key, job, rev, look, took),
+            Out::Decorated { key, job, rev, look, blocks, took } => self.decorated(key, job, rev, look, &blocks, took),
             Out::Buttons { key, buttons } => self.buttons_found(key, buttons),
             Out::Later { key, tag } => {
                 if self.diagrams_waited(key, tag) {

@@ -469,6 +469,20 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
     }
 }
 
+/// The texts of the blocks with lists of views, in their order: what the reader has chosen follows them.
+pub fn view_blocks(text: &str) -> Vec<String> {
+    // Most documents have none, and need no second look of the parser.
+    if !text.as_bytes().windows(11).any(|w| w.eq_ignore_ascii_case(b"structurizr")) {
+        return Vec::new();
+    }
+    let arena = Arena::new();
+    let blocks = parse(&arena, text).descendants().filter_map(|node| match &node.data.borrow().value {
+        NodeValue::CodeBlock(c) if diagram_language(c) == Some(Language::Structurizr) => Some(diagram_text(c)),
+        _ => None,
+    });
+    blocks.collect()
+}
+
 /// The name of the language after the fence, as the author wrote it.
 pub fn code_language(block: &NodeCodeBlock) -> &str {
     block.info.split_whitespace().next().unwrap_or("")
@@ -813,6 +827,13 @@ mod tests {
         let (old, new) = (render(&"- a\n".repeat(1200)), render(&("- b\n".to_string() + &"- a\n".repeat(1199))));
         assert_ne!(old[0].hash, new[0].hash);
         assert_eq!(old[1..], new[1..]);
+    }
+
+    #[test]
+    fn blocks_with_lists_of_views() {
+        let text = "```structurizr\r\na\r\n```\n- x\n\n  ```Structurizr-DSL\n  b\n  ```\n```mermaid\nc\n```\n```structurizr\nd\n";
+        assert_eq!(view_blocks(text), ["a\n", "b\n"]);
+        assert_eq!(view_blocks("```mermaid\nc\n```\n"), [""; 0]);
     }
 
     #[test]

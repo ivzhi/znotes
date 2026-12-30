@@ -276,4 +276,52 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
             XCTAssertTrue(texts.contains(part), texts)
         }
     }
+
+    private var annAt: (String) -> Int { { ($0 as NSString).range(of: "\"Ann").location + 4 } }
+    private var shopText: String { "top\n\n" + block(shop) + "\nend\n" }
+    /// The source mode: a name in the block gets more letters.
+    private func editInSource(_ text: String) -> [[String: Any]] {
+        [command("mode-source"), pause(300), ["op": "select", "range": [annAt(text), 0]], ["op": "type", "text": "abel"],
+         ["op": "select", "range": [0, 0]], pause(300)]
+    }
+
+    // FR-26: what nobody has asked a picture for while the text changed keeps its choice.
+    func testAChoiceOfTheTextStaysThroughTheSource() throws {
+        try launch([open(try file("a.md", shopText)), command("mode-wysiwyg"), formatted, drawn("Контейнеры"), sharp,
+                    take(0), drawn("Контекст системы"), sharp] + editInSource(shopText)
+            + [command("mode-wysiwyg"), formatted, sharp, pause(1000), md("again")])
+        XCTAssertEqual(try diagram("again")["view"] as? Int, 0)
+    }
+
+    func testAChoiceOfThePageStaysThroughTheSource() throws {
+        try launch([open(try file("a.md", shopText)), command("mode-split"), until(label, "Контейнеры"), choose(0),
+                    until(label, "Контекст системы")] + editInSource(shopText)
+            + [command("mode-wysiwyg"), formatted, sharp, pause(500), md("again")])
+        XCTAssertEqual(try diagram("again")["view"] as? Int, 0)
+    }
+
+    func testTheSecondOfTwoSameBlocksKeepsItsChoice() throws {
+        let tiny = "workspace {\n model {\n  a = person \"Ann\"\n }\n views {\n  systemLandscape one {\n   include *\n  }\n  systemLandscape two {\n   include *\n  }\n }\n}"
+        let text = block(tiny) + "\n" + block(tiny) + "\nend\n", url = try file("a.md", text)
+        let all = "[...document.querySelectorAll('.diagram select')].map(s => s.value).join()"
+        let second = eval("(s => { s.value = 1; s.dispatchEvent(new Event('change', { bubbles: true })); return 1 })(document.querySelectorAll('.diagram')[1].querySelector('select'))", "x")
+        try launch([open(url), command("mode-split"), until(all, "0,0"), second, until(all, "0,1"), pause(300),
+                    ["op": "select", "range": [annAt(text), 0]], ["op": "type", "text": "abel"], pause(1000),
+                    ["op": "select", "range": [(text as NSString).length, 0]], eval(all, "split"),
+                    command("mode-wysiwyg"), formatted, pause(3000), md("again")])
+        let shown = try XCTUnwrap(json("again.md")["diagrams"] as? [[String: Any]])
+        XCTAssertEqual(try value("split"), "\"0,1\"")
+        XCTAssertEqual(shown.map { $0["view"] as? Int }, [0, 1])
+    }
+
+    // The page has the same text as before and does not ask by itself.
+    func testThePageSeesAChoiceMadeWhileItsTextWasAnother() throws {
+        try launch([open(try file("a.md", shopText)), command("mode-split"), until(label, "Контейнеры"), command("mode-wysiwyg"),
+                    formatted, drawn("Контейнеры"), sharp, ["op": "select", "range": [annAt(shopText), 0]], ["op": "type", "text": "x"],
+                    pause(1500), take(0), drawn("Контекст системы"), pause(300), ["op": "select", "range": [annAt(shopText), 1]],
+                    ["op": "action", "name": "delete:"], pause(1500), ["op": "select", "range": [0, 0]], pause(700), sharp, md("chosen"),
+                    command("mode-split"), until(label, "Контекст системы"), eval(chosen, "page")])
+        XCTAssertEqual(try diagram("chosen")["view"] as? Int, 0)
+        XCTAssertEqual(try value("page"), "\"0\"")
+    }
 }

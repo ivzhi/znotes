@@ -10,6 +10,7 @@ use crate::diagram_load::{Source, Trouble as DiagramTrouble};
 use crate::diagram_sheet::is_app_dark;
 use crate::diagram_wire::Language;
 use crate::figures::Act;
+use crate::html::view_blocks;
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
 use crate::image_view::{height_of_frame, Allows, Area, Button, ImageView, Shown, CAPTION, FRAME};
@@ -838,7 +839,8 @@ impl App {
         let start = Instant::now();
         let marks = std::panic::catch_unwind(|| decorate::decorations(&text)).ok();
         look.took = start.elapsed();
-        self.take_marks(key, rev, marks);
+        let blocks = std::panic::catch_unwind(|| view_blocks(&text)).unwrap_or_default();
+        self.take_marks(key, rev, marks, &blocks);
     }
 
     /// The worker has parsed a text.
@@ -848,6 +850,7 @@ impl App {
         job: u64,
         rev: u64,
         marks: Option<Vec<decorate::Decoration>>,
+        blocks: &[String],
         took: Duration,
     ) {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
@@ -855,20 +858,22 @@ impl App {
         look.job = 0;
         look.took = took;
         if tab.doc.info().is_ok_and(|i| i.rev == rev) {
-            self.take_marks(key, rev, marks);
+            self.take_marks(key, rev, marks, blocks);
         } else {
             self.decorate(key);
         }
     }
 
     /// `None`: the parser panicked. The source is shown then.
-    fn take_marks(&mut self, key: u64, rev: u64, marks: Option<Vec<decorate::Decoration>>) {
+    fn take_marks(&mut self, key: u64, rev: u64, marks: Option<Vec<decorate::Decoration>>, blocks: &[String]) {
         if marks.is_none() {
             self.host.log(LogLevel::Error, "the text cannot be formatted: the parser panicked");
         }
         let Some(tab) = self.tabs.get_mut(&key) else { return };
         let doc = tab.doc;
         if let Some(look) = &mut tab.look {
+            // Before the diagrams ask for their views.
+            tab.views.sync(blocks);
             let tasks = look.take(rev, marks.unwrap_or_default(), &selected(doc));
             self.diagrams.forget_places(key, IN_TEXT, |holder| look.has_holder(holder));
             self.forget_tasks(tasks);

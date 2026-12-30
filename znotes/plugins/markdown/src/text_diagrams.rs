@@ -615,9 +615,6 @@ impl App {
         let found = look.and_then(|l| l.diagrams.iter_mut().find(|d| d.1.holder == place.holder));
         let Some((&id, d)) = found else { return };
         if d.answered(host, place.turn, answer) {
-            if let Some(tab) = self.tabs.get_mut(&place.tab) {
-                tab.views.offer(Holder::Text(place.holder), place.turn, views::of(answer));
-            }
             self.lay_diagram_out(place.tab, id);
             self.pixels_of(place.tab, id);
         }
