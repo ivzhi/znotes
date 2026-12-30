@@ -38,18 +38,12 @@ final class FontE2ETests: XCTestCase {
         return p
     }
 
-    private func wait(_ timeout: TimeInterval = 30, until condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        return condition()
-    }
-
     /// Restarts the app, shows both tabs (a tab gets its editor, and so its font, when first shown) and returns them.
     private func restoredTabs() throws -> [[String: Any]] {
         let dump = root.appendingPathComponent("dump-\(UUID().uuidString).json")
         let p = try launch([["op": "select-tab", "index": 0], ["op": "select-tab", "index": 1],
                             ["op": "dump", "path": dump.path], ["op": "quit"]])
-        if !wait(until: { !p.isRunning }) { p.terminate(); XCTFail("app did not finish") }
+        if !exits(p) { p.terminate(); XCTFail("app did not finish") }
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dump)) as? [String: Any]
         let windows = try XCTUnwrap(json?["windows"] as? [[String: Any]])
         return try XCTUnwrap(windows.first?["tabs"] as? [[String: Any]])
@@ -60,7 +54,7 @@ final class FontE2ETests: XCTestCase {
         let app = try launch([["op": "type", "text": "first"], ["op": "new"], ["op": "type", "text": "second"],
                               ["op": "select-tab", "index": 0], ["op": "action", "name": "toggleMonospacedFont:"],
                               ["op": "mark", "path": done.path]])
-        XCTAssertTrue(wait { FileManager.default.fileExists(atPath: done.path) }, "script did not finish")
+        XCTAssertTrue(appears(done.path, from: app), "script did not finish")
         Thread.sleep(forTimeInterval: 2) // the usual delay of the session writer (1 s) is a part of the check: no quit writes it here
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
@@ -78,7 +72,7 @@ final class FontE2ETests: XCTestCase {
         try Data(#"{"settingsVersion":1,"fontName":"Menlo","fontSize":14}"#.utf8)
             .write(to: support.appendingPathComponent("settings.json"))
         let first = try launch([["op": "type", "text": "a"], ["op": "new"], ["op": "type", "text": "b"], ["op": "quit"]])
-        if !wait(until: { !first.isRunning }) { first.terminate(); XCTFail("app did not finish") }
+        if !exits(first) { first.terminate(); XCTFail("app did not finish") }
         // The previous version did not write the key.
         let session = support.appendingPathComponent("session")
         let journal = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: session, includingPropertiesForKeys: nil)

@@ -42,22 +42,13 @@ final class SyntaxE2ETests: XCTestCase {
         return url.path
     }
 
-    private func waitFor(_ path: String, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if FileManager.default.fileExists(atPath: path) { return true }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        return false
-    }
-
     /// Starts the app, restores the session and returns the tabs it dumped.
     private func restoredTabs() throws -> [[String: Any]] {
         let dump = root.appendingPathComponent("dump-\(UUID().uuidString).json")
         let p = try launch(["ZNOTES_TEST_DUMP": dump.path])
         let deadline = Date().addingTimeInterval(30)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { p.terminate(); XCTFail("restore run did not finish") }
+        if p.isRunning { reportStuck(p); p.terminate(); XCTFail("restore run did not finish") }
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dump)) as? [String: Any]
         return (json?["windows"] as? [[String: Any]] ?? []).flatMap { $0["tabs"] as? [[String: Any]] ?? [] }
     }
@@ -78,7 +69,7 @@ final class SyntaxE2ETests: XCTestCase {
             ["op": "type", "text": "select 1"],
             ["op": "mark", "path": done],
         ])])
-        XCTAssertTrue(waitFor(done, timeout: 30))
+        XCTAssertTrue(appears(done, from: app, within: 30))
         Thread.sleep(forTimeInterval: 1.6) // the usual delay of the session writer (1 s) is a part of the check: no quit writes it here
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()

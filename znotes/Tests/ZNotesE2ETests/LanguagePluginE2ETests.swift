@@ -15,7 +15,7 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
                              env: ["ZNOTES_TEST_ALERT_ANSWER": answer, "ZNOTES_BUILTIN_PLUGINS_DIR": path("builtin"),
                                    "ZNOTES_LANG_TEMPLATE_DIR": template.path].merging(env) { $1 })
         let result = try (dump("s-\(id)", file: file, line: line), dump("d-\(id)", file: file, line: line))
-        XCTAssertTrue(wait { !app.isRunning }, file: file, line: line)
+        XCTAssertTrue(exits(app), file: file, line: line)
         return result
     }
 
@@ -127,7 +127,7 @@ final class LanguagePluginE2ETests: LanguageE2ECase {
     private func texts(_ steps: [[String: Any]], env: [String: String]) throws -> [[String: String]] {
         let app = try launch(system: "en", steps + [["op": "ui-open"], ["op": "ui-texts", "path": path("ui.json")], ["op": "quit"]], env: env)
         var out: [[String: String]] = []
-        XCTAssertTrue(wait(60) { !app.isRunning })
+        XCTAssertTrue(exits(app, within: 60))
         out = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("ui.json"))) as? [[String: String]])
         return out
     }

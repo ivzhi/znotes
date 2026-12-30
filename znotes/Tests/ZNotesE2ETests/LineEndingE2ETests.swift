@@ -44,7 +44,7 @@ final class LineEndingE2ETests: XCTestCase {
         let p = try launch(steps + [["op": "quit"]])
         let deadline = Date().addingTimeInterval(30)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("the script did not finish", line: line) }
+        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); XCTFail("the script did not finish", line: line) }
         p.waitUntilExit()
         XCTAssertEqual(p.terminationStatus, 0, line: line)
     }
@@ -53,9 +53,7 @@ final class LineEndingE2ETests: XCTestCase {
     private func runAndKill(_ steps: [[String: Any]]) throws {
         let mark = root.appendingPathComponent("mark-\(UUID().uuidString)").path
         let p = try launch(steps + [["op": "mark", "path": mark]])
-        let deadline = Date().addingTimeInterval(30)
-        while !FileManager.default.fileExists(atPath: mark), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: mark), "the script did not finish")
+        XCTAssertTrue(appears(mark, from: p), "the script did not finish")
         Thread.sleep(forTimeInterval: 1.6)
         kill(p.processIdentifier, SIGKILL)
         p.waitUntilExit()

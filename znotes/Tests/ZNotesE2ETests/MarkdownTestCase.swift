@@ -136,9 +136,9 @@ class MarkdownTestCase: XCTestCase {
         try p.run()
         if let killWhen {
             wait(for: killWhen)
+            if !FileManager.default.fileExists(atPath: path(killWhen)) { reportStuck(p) }
             during?(p.processIdentifier)
-            kill(p.processIdentifier, SIGKILL)
-            p.waitUntilExit()
+            killAndWait(p)
             return
         }
         let deadline = Date().addingTimeInterval(90)
@@ -146,7 +146,7 @@ class MarkdownTestCase: XCTestCase {
             during?(p.processIdentifier)
             Thread.sleep(forTimeInterval: 0.05)
         }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit", file: file, line: line) }
+        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit", file: file, line: line) }
         let why = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").filter { $0.contains("znotes") }.suffix(4).joined(separator: "\n") ?? ""
         XCTAssertEqual(p.terminationReason, .exit, why, file: file, line: line)
         XCTAssertEqual(p.terminationStatus, 0, "a wait step timed out: \(why)", file: file, line: line)

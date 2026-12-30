@@ -42,22 +42,13 @@ final class IndentE2ETests: XCTestCase {
         return url.path
     }
 
-    private func waitFor(_ path: String, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if FileManager.default.fileExists(atPath: path) { return true }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        return false
-    }
-
     /// Starts the app, restores the session and returns the tabs it dumped.
     private func restoredTabs() throws -> [[String: Any]] {
         let dump = root.appendingPathComponent("dump-\(UUID().uuidString).json")
         let p = try launch(["ZNOTES_TEST_DUMP": dump.path])
         let deadline = Date().addingTimeInterval(30)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { p.terminate(); XCTFail("restore run did not finish") }
+        if p.isRunning { reportStuck(p); p.terminate(); XCTFail("restore run did not finish") }
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dump)) as? [String: Any]
         return (json?["windows"] as? [[String: Any]] ?? []).flatMap { $0["tabs"] as? [[String: Any]] ?? [] }
     }
@@ -94,11 +85,11 @@ final class IndentE2ETests: XCTestCase {
             let app = try launch(["ZNOTES_TEST_SCRIPT": try script(themes + [
                 ["op": "mark", "path": changed], ending == "quit" ? ["op": "quit"] : ["op": "wait", "ms": 20_000], // ended by SIGTERM
             ])])
-            XCTAssertTrue(waitFor(changed, timeout: 30), ending)
+            XCTAssertTrue(appears(changed, from: app, within: 30), ending)
             if ending == "SIGTERM" { kill(app.processIdentifier, SIGTERM) }
             let deadline = Date().addingTimeInterval(15)
             while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-            if app.isRunning { app.terminate(); XCTFail("\(ending): the app did not finish") }
+            if app.isRunning { reportStuck(app); app.terminate(); XCTFail("\(ending): the app did not finish") }
             let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
             XCTAssertEqual(raw?["theme"] as? String, "dark", ending)
             try FileManager.default.removeItem(at: settingsURL)
@@ -120,7 +111,7 @@ final class IndentE2ETests: XCTestCase {
             ["op": "session-wait"], // the usual write a second after a change: no quit writes it here
             ["op": "mark", "path": done],
         ])])
-        XCTAssertTrue(waitFor(done, timeout: 30))
+        XCTAssertTrue(appears(done, from: app, within: 30))
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
         let tabs = try restoredTabs()
