@@ -3,6 +3,7 @@
 use crate::check::{shift, Finding, Kind, Report};
 use crate::parse::{Break, Delimiter};
 use crate::strings::{self, Text};
+use std::sync::Arc;
 use znotes_plugin::sys::{ZN_COLOR_HIGHLIGHT, ZN_COLOR_WARNING, ZN_STYLE_UNDERLINE};
 use znotes_plugin::*;
 
@@ -82,7 +83,7 @@ pub fn title(delimiter: Option<Delimiter>) -> &'static Text {
 pub struct Columns {
     pub delimiter: Option<Delimiter>,
     first: u32,
-    starts: Vec<u32>,
+    starts: Arc<Vec<u32>>,
     names: Vec<String>,
     names_end: u32,
     /// Starts of records from here on are out of date.
@@ -174,8 +175,8 @@ pub struct Summary {
 
 /// What a check has found, for the different uses.
 pub fn split(report: Report) -> (Columns, Issues, Summary) {
-    let Report { delimiter, records, columns, breaks, first, starts, names, names_end, findings, errors, warnings } =
-        report;
+    let Report { delimiter, records, columns, breaks, first, starts, names, names_end, .. } = report;
+    let Report { findings, errors, warnings, .. } = report;
     let kept = findings.len() as u32;
     let first_issue = findings.first().cloned();
     let summary = Summary { delimiter, records, columns, breaks, errors, warnings, kept, first: first_issue };
@@ -233,7 +234,7 @@ pub fn describe_column(host: Host, column: u32, name: Option<&str>) -> String {
     }
 }
 
-fn short(name: &str) -> String {
+pub fn short(name: &str) -> String {
     match name.char_indices().nth(NAME) {
         Some((end, _)) => format!("{}…", &name[..end]),
         None => name.to_string(),

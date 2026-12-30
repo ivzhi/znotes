@@ -7,6 +7,7 @@
 use crate::check::{check, Report};
 use crate::delimiter::detect;
 use crate::parse::{sep_line, Delimiter};
+use crate::table::data::Data;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,7 +23,6 @@ const PROGRESS_STEP: Duration = Duration::from_millis(200);
 /// A tab (its document handle).
 pub type Key = u64;
 
-#[derive(Debug)]
 pub enum Out {
     /// Give the text from this UTF-16 offset on.
     Read {
@@ -40,6 +40,8 @@ pub enum Out {
         key: Key,
         job: u64,
         report: Option<Box<Report>>,
+        /// For `Task::keep`.
+        table: Option<Box<Data>>,
     },
 }
 
@@ -63,6 +65,8 @@ pub struct Task {
     pub start: u32,
     /// The part of a CSV file: its first record is a header only at the start of the file.
     pub inside: bool,
+    /// The text is needed after the check: a table shows it.
+    pub keep: bool,
 }
 
 pub type Sink = Arc<dyn Fn(Out) -> bool + Send + Sync>;
@@ -258,9 +262,10 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
                 s.checked = Some((key, w.stopped.clone()));
                 drop(s);
                 w.text.push_str(&piece);
-                let report = examine(shared, sink, key, &mut w);
+                let (report, table) = examine(shared, sink, key, &mut w).unzip();
                 if !w.stopped.load(Ordering::Relaxed) {
-                    is_alive = sink(Out::Done { key, job, report: report.map(Box::new) });
+                    let (report, table) = (report.map(Box::new), table.flatten().map(Box::new));
+                    is_alive = sink(Out::Done { key, job, report, table });
                 }
                 s = shared.lock();
                 s.checked.take_if(|c| Arc::ptr_eq(&c.1, &w.stopped));
@@ -306,7 +311,7 @@ fn pause(ms: u64, stopped: &AtomicBool) {
     }
 }
 
-fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<Report> {
+fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<(Report, Option<Data>)> {
     let Work { job, task, text, clock, stopped, .. } = w;
     let slow = shared.slow.load(Ordering::Relaxed);
     pause(slow, stopped);
@@ -330,7 +335,9 @@ fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<Repor
             }
             !stopped.load(Ordering::Relaxed)
         };
-        check(text, start..text.len(), delimiter, header, &mut tick)
+        let report = check(text, start..text.len(), delimiter, header, &mut tick)?;
+        let table = task.keep.then(|| Data::new(std::mem::take(text), start, &report));
+        Some((report, table))
     }))
     .unwrap_or(None)
 }
@@ -362,6 +369,7 @@ mod tests {
         header: true,
         start: 0,
         inside: false,
+        keep: false,
     };
 
     fn worker() -> (Worker, Receiver<Out>) {
@@ -387,8 +395,8 @@ mod tests {
 
     fn report(out: Out) -> (Key, u64, Report) {
         match out {
-            Out::Done { key, job, report: Some(r) } => (key, job, *r),
-            other => panic!("{other:?}"),
+            Out::Done { key, job, report: Some(r), .. } => (key, job, *r),
+            _ => panic!("no report"),
         }
     }
 
@@ -435,7 +443,17 @@ mod tests {
         assert_eq!(report(serve(&mut w, &rx, "b", 1)).1, 4);
         w.start(1, 5, Task { after: Duration::from_millis(50), ..TASK });
         w.stop(1);
-        assert_eq!(rx.recv_timeout(Duration::from_millis(150)).unwrap_err(), RecvTimeoutError::Timeout);
+        assert_eq!(rx.recv_timeout(Duration::from_millis(150)).err(), Some(RecvTimeoutError::Timeout));
+    }
+
+    #[test]
+    fn a_table_gets_the_text() {
+        let (mut w, rx) = worker();
+        w.start(1, 1, Task { keep: true, start: 5, ..TASK });
+        let Out::Done { table: Some(d), .. } = serve(&mut w, &rx, "note\na;b\n1;2\n", 3) else { panic!() };
+        assert_eq!((d.rows(), d.value((0, 1)), d.unit_of((0, 1))), (1, Some("2".into()), Some(11)));
+        w.start(1, 2, TASK);
+        assert!(matches!(serve(&mut w, &rx, "a;b\n", 3), Out::Done { table: None, .. }));
     }
 
     #[test]
