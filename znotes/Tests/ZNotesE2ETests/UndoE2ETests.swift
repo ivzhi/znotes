@@ -30,7 +30,7 @@ final class UndoE2ETests: XCTestCase {
                 if killed {
                     try? FileManager.default.removeItem(atPath: path("before.json"))
                     let p = try launch(all, answers: nil)
-                    XCTAssertTrue(waitUntil { FileManager.default.fileExists(atPath: self.path("before.json")) }, message)
+                    XCTAssertTrue(appears(path("before.json"), from: p, within: 60), message)
                     Thread.sleep(forTimeInterval: 2) // longer than the usual delay of the session writer
                     kill(p.processIdentifier, SIGKILL)
                     p.waitUntilExit()
@@ -101,15 +101,9 @@ final class UndoE2ETests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path(name + ".json")))) as? [String: Any], name)
     }
 
-    private func waitUntil(_ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(60)
-        while !condition(), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        return condition()
-    }
-
     private func run(_ steps: [[String: Any]], answers: String? = nil, line: UInt = #line) throws {
         let p = try launch(steps + [["op": "quit"]], answers: answers, sessionDelay: 50)
-        XCTAssertTrue(waitUntil { !p.isRunning }, "the app did not quit", line: line)
+        XCTAssertTrue(exits(p, within: 60), "the app did not quit", line: line)
         if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
         XCTAssertEqual(p.terminationReason, .exit, line: line)
         XCTAssertEqual(p.terminationStatus, 0, "a wait step timed out", line: line)

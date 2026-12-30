@@ -47,15 +47,6 @@ final class SessionRestoreE2ETests: XCTestCase {
         return url.path
     }
 
-    private func waitFor(_ path: String, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if FileManager.default.fileExists(atPath: path) { return true }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        return false
-    }
-
     private func killHard(_ p: Process) {
         kill(p.processIdentifier, SIGKILL)
         p.waitUntilExit()
@@ -68,7 +59,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         let p = try launch(["ZNOTES_TEST_DUMP": dump.path])
         let deadline = Date().addingTimeInterval(30)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { p.terminate(); XCTFail("restore run did not finish") }
+        if p.isRunning { reportStuck(p); p.terminate(); XCTFail("restore run did not finish") }
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dump)) as? [String: Any]
         let windows = json?["windows"] as? [[String: Any]] ?? []
         return windows.flatMap { $0["tabs"] as? [[String: Any]] ?? [] }
@@ -93,7 +84,7 @@ final class SessionRestoreE2ETests: XCTestCase {
             let app = try launch(["ZNOTES_TEST_SCRIPT": script])
             let deadline = Date().addingTimeInterval(15)
             while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-            if app.isRunning { killHard(app); return XCTFail("Save did not finish") }
+            if app.isRunning { reportStuck(app); killHard(app); return XCTFail("Save did not finish") }
             XCTAssertEqual(app.terminationStatus, 0)
             XCTAssertEqual(try Data(contentsOf: file), Data("a\(separator)b\(separator)".utf8))
         }
@@ -108,7 +99,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         let app = try launch(["ZNOTES_TEST_SCRIPT": script])
         let deadline = Date().addingTimeInterval(15)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if app.isRunning { killHard(app); return XCTFail("Save did not finish") }
+        if app.isRunning { reportStuck(app); killHard(app); return XCTFail("Save did not finish") }
         XCTAssertEqual(try Data(contentsOf: file), original)
     }
 
@@ -126,7 +117,7 @@ final class SessionRestoreE2ETests: XCTestCase {
             ["op": "mark", "path": typed],
         ])
         let app = try launch(["ZNOTES_TEST_SCRIPT": script])
-        XCTAssertTrue(waitFor(typed, timeout: 30), "script did not finish")
+        XCTAssertTrue(appears(typed, from: app, within: 30), "script did not finish")
         Thread.sleep(forTimeInterval: 1.6) // > session write delay (1 s)
         killHard(app)
 
@@ -155,7 +146,7 @@ final class SessionRestoreE2ETests: XCTestCase {
             steps.append(["op": "mark", "path": root.appendingPathComponent("chunk-\(i)").path])
         }
         let app = try launch(["ZNOTES_TEST_SCRIPT": try writeScript(steps)])
-        XCTAssertTrue(waitFor(root.appendingPathComponent("chunk-2").path, timeout: 30))
+        XCTAssertTrue(appears(root.appendingPathComponent("chunk-2").path, from: app, within: 30))
         Thread.sleep(forTimeInterval: 1.5) // the app is typing: the kill must come in the middle of it
         let killedAt = Date().timeIntervalSince1970
         killHard(app)
@@ -179,7 +170,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         let app = try launch(env.merging(["ZNOTES_TEST_SCRIPT": try writeScript(steps + [["op": "quit"]])]) { $1 })
         let deadline = Date().addingTimeInterval(60)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if app.isRunning { killHard(app); return XCTFail("the script did not finish", file: file, line: line) }
+        if app.isRunning { reportStuck(app); killHard(app); return XCTFail("the script did not finish", file: file, line: line) }
         XCTAssertEqual(app.terminationStatus, 0, file: file, line: line)
     }
 
@@ -194,11 +185,11 @@ final class SessionRestoreE2ETests: XCTestCase {
             ["op": "mark", "path": shown], ["op": "wait", "ms": 1500], ["op": "save"],
             ["op": "dump", "path": after.path], ["op": "quit"],
         ])])
-        XCTAssertTrue(waitFor(shown, timeout: 30))
+        XCTAssertTrue(appears(shown, from: app, within: 30))
         try repair()
         let deadline = Date().addingTimeInterval(30)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if app.isRunning { killHard(app); XCTFail("Save did not finish") }
+        if app.isRunning { reportStuck(app); killHard(app); XCTFail("Save did not finish") }
         let windows = try json(after)["windows"] as? [[String: Any]]
         return try XCTUnwrap((windows?.first?["tabs"] as? [[String: Any]])?.first)
     }
@@ -377,11 +368,11 @@ final class SessionRestoreE2ETests: XCTestCase {
             ["op": "type", "text": "до выхода"],
             ["op": "mark", "path": done],
         ])])
-        XCTAssertTrue(waitFor(done, timeout: 30))
+        XCTAssertTrue(appears(done, from: app, within: 30))
         app.terminate() // SIGTERM right away, before the 1 s timer: AppKit flushes on terminate
         let deadline = Date().addingTimeInterval(10)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if app.isRunning { kill(app.processIdentifier, SIGKILL) }
+        if app.isRunning { reportStuck(app); kill(app.processIdentifier, SIGKILL) }
         let texts = try restoredTabs().compactMap { $0["text"] as? String }
         XCTAssertEqual(texts, ["до выхода"])
     }
@@ -399,7 +390,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         let deadline = Date().addingTimeInterval(30)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertFalse(app.isRunning, "quit must not stop at a question")
-        if app.isRunning { kill(app.processIdentifier, SIGKILL) }
+        if app.isRunning { reportStuck(app); kill(app.processIdentifier, SIGKILL) }
         XCTAssertEqual(app.terminationReason, .exit)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "на диске\n", "quit does not save files")
         let tabs = try restoredTabs()
