@@ -16,15 +16,14 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
     }
     /// The same diagram wherever a block may stand.
     private var documents: [(name: String, text: String)] {
-        let list = inside("  ", "- ", block(code))
+        let list = inside("  ", "- ", block(code)), both = "top\n\n" + inside("> ", "> ", list) + "\nend\n"
         return [("plain", "top\n\n" + block(code) + "\nend\n"),
                 ("list", "top\n\n" + list + "\nend\n"),
                 ("quote", "top\n\n" + inside("> ", "> ", block(code)) + "\nend\n"),
-                ("both", "top\n\n" + inside("> ", "> ", list) + "\nend\n"),
-                ("crlf", ("top\n\n" + block(code) + "\nend\n").replacingOccurrences(of: "\n", with: "\r\n"))]
+                ("both", both),
+                ("crlf", ("top\n\n" + block(code) + "\nend\n").replacingOccurrences(of: "\n", with: "\r\n")),
+                ("both-crlf", both.replacingOccurrences(of: "\n", with: "\r\n"))]
     }
-    /// In lists and quotes the formatted text shows the code.
-    private var ownBlocks: [(name: String, text: String)] { documents.filter { ["plain", "crlf"].contains($0.name) } }
     private func at(_ part: String, _ text: String) -> Int { (text as NSString).range(of: part).location }
     private func select(_ location: Int) -> [String: Any] { ["op": "select", "range": [location, 0]] }
     private func selection(_ name: String) throws -> Int { try XCTUnwrap(json(name + ".ui")["selection"] as? [Int])[0] }
@@ -58,7 +57,7 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
             XCTAssertEqual(try selection(name + "-miss"), at(first, text), name)
             XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(name + ".md")), Data(text.utf8), name)
         }
-        XCTAssertEqual(try selection("zoomed"), at("B[Two]", documents[4].text))
+        XCTAssertEqual(try selection("zoomed"), at("B[Two]", documents[documents.count - 1].text))
         XCTAssertEqual(try value("engine"), "true")
         XCTAssertTrue(try value("title").contains(link), "the address is seen before the click")
         XCTAssertEqual(try selection("link"), 0, "a link does not move the cursor")
@@ -117,7 +116,7 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
     // AC-D11, FR-D26: in the text, with the code closed and open above the picture. Esc leaves, the file stays as it was.
     func testElementsInTheFormattedText() throws {
         var steps: [[String: Any]] = [["op": "window-grow", "size": 300]]
-        for (name, text) in ownBlocks {
+        for (name, text) in documents {
             let end = at("end", text)
             steps += [open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, ready, pause(300),
                       mouse("click", middle), pause(300), ui(name + "-two"), select(end), pause(300),
@@ -128,7 +127,7 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
                       select(end), pause(200), ["op": "action", "name": "saveDocument:"], pause(200)]
         }
         try launch(steps)
-        for (name, text) in ownBlocks {
+        for (name, text) in documents {
             XCTAssertEqual(try selection(name + "-two"), at("B[Two]", text), name)
             XCTAssertEqual(try selection(name + "-miss"), at(first, text), name)
             XCTAssertEqual(try selection(name + "-one"), at("A[One]", text), name)
@@ -137,36 +136,48 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
         }
     }
 
-    // The map is where the picture is, at 400 % and in a narrow window too.
+    // The map is where the picture is, at 400 % in a narrow window too.
     func testAZoomedDiagramInTheFormattedText() throws {
-        let text = documents[0].text, end = at("end", text)
-        try launch([["op": "window-grow", "size": 300], open(try file("a.md", text)), command("mode-wysiwyg"), formatted, ready, select(at("A[One]", text))]
-                   + (0..<8).map { _ in command("diagram-in") }
-                   + [select(end), pause(500), ready, mouse("click", middle), pause(300), ui("zoomed"), md("zoomed")])
-        XCTAssertEqual(try selection("zoomed"), at("B[Two]", text))
-        let diagram = try XCTUnwrap((try json("zoomed.md")["diagrams"] as? [[String: Any]])?.first)
-        XCTAssertGreaterThan(try XCTUnwrap(diagram["zoom"] as? Double), 2)
+        var steps: [[String: Any]] = [["op": "window-grow", "size": 300], ["op": "window-width", "size": 480]]
+        for (name, text) in documents {
+            let end = at("end", text)
+            steps += [open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, ready, select(at("A[One]", text))]
+            steps += (0..<12).map { _ in command("diagram-in") }
+            steps += [select(end), pause(500), ready, mouse("click", middle), pause(300), ui(name), md(name)]
+        }
+        try launch(steps)
+        for (name, text) in documents {
+            XCTAssertEqual(try selection(name), at("B[Two]", text), name)
+            let diagram = try XCTUnwrap((try json(name + ".md")["diagrams"] as? [[String: Any]])?.first, name)
+            XCTAssertEqual(try XCTUnwrap(diagram["zoom"] as? Double), 4, name)
+        }
     }
 
     // FR-D26: a link opens from the menu, and the code stays closed. A click goes to the line.
     func testALinkInTheFormattedText() throws {
-        let text = documents[0].text
-        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, ready, pause(300),
-                    mouse("menu", middle, "plain"), mouse("menu", bottom, "link"), mouse("link", bottom), state(opened), pause(200), ui("link"),
-                    mouse("click", bottom), pause(300), ui("click"), md("click")])
-        XCTAssertEqual(try menu("plain").first, "Крупнее")
-        XCTAssertEqual(try menu("link").first, "Открыть ссылку")
-        XCTAssertEqual(Array(try menu("link").dropFirst()), try menu("plain"))
-        XCTAssertEqual(try selection("link"), 0)
-        XCTAssertEqual(try selection("click"), at("C[Three]", text))
-        XCTAssertEqual(try json("click.md")["opened"] as? [String], [link], "a click opens no link here")
+        for (name, text) in documents where ["plain", "both"].contains(name) {
+            try launch([["op": "window-grow", "size": 300], open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, ready, pause(300),
+                        mouse("menu", middle, name + "-plain"), mouse("menu", bottom, name + "-link"), mouse("link", bottom), state(opened), pause(200),
+                        ui(name + "-link"), mouse("click", bottom), pause(300), ui(name + "-click"), md(name + "-click")])
+            XCTAssertEqual(try menu(name + "-plain").first, "Крупнее")
+            XCTAssertEqual(try menu(name + "-link").first, "Открыть ссылку")
+            XCTAssertEqual(Array(try menu(name + "-link").dropFirst()), try menu(name + "-plain"))
+            XCTAssertEqual(try selection(name + "-link"), 0, name)
+            XCTAssertEqual(try selection(name + "-click"), at("C[Three]", text), name)
+            XCTAssertEqual(try json(name + "-click.md")["opened"] as? [String], [link], "a click opens no link here")
+        }
     }
 
     func testTheLineOfAnErrorInTheFormattedText() throws {
-        let text = "top\n\n" + block("@startuml\nA -> B\nwhat is this\n@enduml", "plantuml") + "\nend\n"
-        try launch([open(try file("a.md", text)), command("mode-wysiwyg"), formatted, state("Строка 3", timeout: 40), pause(300),
-                    mouse("line"), pause(300), ui("line")])
-        XCTAssertEqual(try selection("line"), at("what is this", text))
+        let bad = block("@startuml\nA -> B\nwhat is this\n@enduml", "plantuml")
+        let texts = ["plain": bad, "quote": inside("> ", "> ", bad), "both": inside(">   ", "> - ", bad)].mapValues { "top\n\n" + $0 + "\nend\n" }
+        var steps: [[String: Any]] = []
+        for (name, text) in texts {
+            steps += [open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, state("Строка 3", timeout: 40), pause(300),
+                      mouse("line"), pause(300), ui(name)]
+        }
+        try launch(steps)
+        for (name, text) in texts { XCTAssertEqual(try selection(name), at("what is this", text), name) }
     }
 
     // MARK: The large window
