@@ -313,12 +313,15 @@ impl App {
             Event::Sheet(sheet::Event::Click(_)) => {}
             Event::Sheet(sheet::Event::Closed) => {}
             Event::Click(at) => {
-                let d = self.text_diagram(key, id);
-                let line = d.map_or(0, |d| {
+                let look = self.tabs.get(&key).and_then(|t| t.look.as_ref());
+                let line = look.and_then(|look| {
+                    let (_, _, _, text) = look.drawn().find(|d| d.0 == id)?;
+                    let d = look.diagrams.get(&id)?;
                     // Lines of an older picture are not those of the code.
-                    let is_new = d.good.as_ref().is_some_and(|g| g.0.text == d.text);
-                    d.view.sheet.spot(at).filter(|_| is_new).map_or(0, |s| s.line)
+                    d.good.as_ref().filter(|g| g.0.text == *text)?;
+                    Some(d.view.sheet.spot(at)?.line)
                 });
+                let line = line.unwrap_or(0);
                 self.open_code(key, id, line);
             }
             Event::Line(line) => self.open_code(key, id, line),
