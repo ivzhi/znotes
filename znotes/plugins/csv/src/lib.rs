@@ -4,6 +4,7 @@
 
 mod app;
 mod check;
+mod colors;
 mod convert;
 mod delimiter;
 mod doc;

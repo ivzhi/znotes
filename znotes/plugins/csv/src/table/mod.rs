@@ -154,7 +154,7 @@ impl App {
         // A part in the middle of a CSV file says nothing about the header of the file.
         if delimiter.is_none() && !own {
             tab.choice.header = header;
-            let _ = tab.doc.set_state(tab.choice.encode().as_bytes());
+            let _ = tab.save();
         }
         self.load_table(key);
         true

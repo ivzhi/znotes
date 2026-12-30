@@ -93,6 +93,11 @@ texts! {
     SEVERAL_TABLES: "Чтобы показать фрагмент таблицей, выделите его одним куском", "To show a part as a table, select it in one piece", "Para mostrar un fragmento como tabla, selecciónelo de una sola vez", "Para mostrar um trecho como tabela, selecione-o de uma só vez", "Para mostrar um excerto como tabela, selecione-o de uma só vez";
     NO_TABLE: "Сначала откройте таблицу", "First open the table", "Primero abra la tabla", "Primeiro abra a tabela", "Primeiro abra a tabela";
     TOO_MUCH: "Выделено слишком много ячеек, скопировать их нельзя", "Too many cells are selected to copy them", "Hay demasiadas celdas seleccionadas para copiarlas", "Há células demais selecionadas para copiar", "Há demasiadas células selecionadas para copiar";
+    // Colors of the columns.
+    COLORS: "Раскрасить столбцы", "Color Columns", "Colorear columnas", "Colorir colunas", "Colorir colunas";
+    COLORS_ON: "Столбцы раскрашены", "The columns are colored", "Las columnas están coloreadas", "As colunas estão coloridas", "As colunas estão coloridas";
+    COLORS_OFF: "Раскраска столбцов выключена", "The columns are not colored", "Las columnas no están coloreadas", "As colunas não estão coloridas", "As colunas não estão coloridas";
+    COLORS_ONLY_CSV: "Столбцы раскрашиваются только в файлах .csv и .tsv", "Columns are colored only in .csv and .tsv files", "Las columnas solo se colorean en archivos .csv y .tsv", "As colunas são coloridas somente em arquivos .csv e .tsv", "As colunas são coloridas apenas em ficheiros .csv e .tsv";
     // An issue: what it is, where, why.
     ERROR: "Ошибка: {3} (строка {0}, запись {1}, столбец {2})", "Error: {3} (line {0}, record {1}, column {2})", "Error: {3} (línea {0}, registro {1}, columna {2})", "Erro: {3} (linha {0}, registro {1}, coluna {2})", "Erro: {3} (linha {0}, registo {1}, coluna {2})";
     WARNING: "Предупреждение: {3} (строка {0}, запись {1}, столбец {2})", "Warning: {3} (line {0}, record {1}, column {2})", "Advertencia: {3} (línea {0}, registro {1}, columna {2})", "Aviso: {3} (linha {0}, registro {1}, coluna {2})", "Aviso: {3} (linha {0}, registo {1}, coluna {2})";

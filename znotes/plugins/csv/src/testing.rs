@@ -40,11 +40,13 @@ fn state(app: &App, key: u64) -> String {
     }
     let _ = write!(
         out,
-        "\"checks\":{},\"longest\":{},\"typing\":{},\"applying\":{},",
+        "\"checks\":{},\"longest\":{},\"typing\":{},\"applying\":{},\"painting\":{},\"colored\":{},",
         app.checks,
         app.longest.as_secs_f64() * 1000.0,
         app.typing.as_secs_f64() * 1000.0,
-        app.applying.as_secs_f64() * 1000.0
+        app.applying.as_secs_f64() * 1000.0,
+        app.painting.as_secs_f64() * 1000.0,
+        app.tabs.get(&key).filter(|t| t.painted.is_some()).map_or(0, |t| t.colored)
     );
     let table = app.tabs.get(&key).and_then(|t| t.table.as_ref());
     let _ = write!(out, "\"table\":{},", table.map_or("null".to_string(), |t| t.state()));
