@@ -296,6 +296,7 @@ final class FolderTree: NSObject {
         let changed = model.setListing(listing)
         if model.isRevealing { advance(model.continueReveal()); return }
         guard changed else { return }
+        forgetMissedEdit(under: listing.path)
         sync([listing.path])
         if showWhenRead == listing.path {
             showWhenRead = nil
@@ -303,6 +304,13 @@ final class FolderTree: NSObject {
         }
         // A folder may be gone, or be there again.
         monitor.show(model.shownFolders)
+    }
+
+    /// The edited file was not there to be selected, and something came or went on its way: the next edit looks again.
+    private func forgetMissedEdit(under folder: String) {
+        guard let last = followedEdit, last.arrived, last.selected?.caseInsensitiveCompare(last.path) != .orderedSame,
+              FilePath.isInside(last.path, folder) else { return }
+        followedEdit = nil
     }
 
     private func folderSetChanged() {

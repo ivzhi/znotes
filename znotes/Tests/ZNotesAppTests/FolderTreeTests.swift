@@ -214,6 +214,40 @@ final class FolderTreeTests: XCTestCase {
         waitForTree(tree, "after redo") { selected == [a] }
     }
 
+    /// As on a switch of a git branch: the file goes and comes back.
+    func testEditingGoesToAFileThatCameBack() throws {
+        try folder("d")
+        let a = try file("d/a.txt")
+        open(a)
+        showRoot()
+        try FileManager.default.removeItem(atPath: a)
+        type()
+        waitForTree(tree, "as far as there is") { selected == [root + "/d"] && !tree.model.isRevealing }
+        try file("d/a.txt")
+        waitUntil("it is back") { row(a) != nil }
+        type()
+        waitForTree(tree, "the file") { selected == [a] }
+    }
+
+    func testEditingWaitsForANameBeingTyped() throws {
+        let a = try file("a.txt"), b = try file("b.txt")
+        open(a)
+        showRoot()
+        select(b)
+        press(36)
+        let rename = try XCTUnwrap(tree.rename)
+        rename.field.stringValue = "typed.txt"
+        type()
+        pause(0.1)
+        XCTAssertTrue(tree.rename === rename)
+        XCTAssertEqual(rename.field.stringValue, "typed.txt")
+        XCTAssertEqual(selected, [b])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: b), "not renamed by the edit")
+        rename.close()
+        type()
+        waitForTree(tree, "the next edit") { selected == [a] }
+    }
+
     func testOnlyEditingMovesTheTree() throws {
         let a = try file("a.txt"), b = try file("b.txt")
         open(a, b)
