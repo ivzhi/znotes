@@ -278,8 +278,9 @@ final class PluginPanelTests: XCTestCase {
     /// Drags the divider with real mouse events, step by step, so that the panel gets about these widths: in some
     /// sessions macOS hands out posted events with a shifted location, so tests must not expect the exact numbers.
     /// The windows are on screen and the queue also gets the mouse of whoever sits at the computer. `queuedBehind`
-    /// is what arrives there after the events of the drag.
-    private func dragWithMouse(to widths: [CGFloat], queuedBehind: [NSEvent] = [], file: StaticString = #filePath, line: UInt = #line) {
+    /// is what arrives there after the events of the drag. Without `release` the button release of the drag is lost.
+    private func dragWithMouse(to widths: [CGFloat], release: Bool = true, queuedBehind: [NSEvent] = [], deadline: TimeInterval = 5,
+                               file: StaticString = #filePath, line: UInt = #line) {
         let split = wc.sideSplit, thickness = split.dividerThickness
         func event(_ type: NSEvent.EventType, _ width: CGFloat) -> NSEvent {
             let x = split.panelFirst ? width + thickness / 2 : split.bounds.width - width - thickness / 2
@@ -289,9 +290,12 @@ final class PluginPanelTests: XCTestCase {
         // A button release already waiting in the queue would end the drag before its first step.
         _ = takeMouseEvents()
         for w in widths { NSApp.postEvent(event(.leftMouseDragged, w), atStart: false) }
-        NSApp.postEvent(event(.leftMouseUp, widths.last!), atStart: false)
+        let end = event(.leftMouseUp, widths.last!)
+        if release { NSApp.postEvent(end, atStart: false) }
         for e in queuedBehind { NSApp.postEvent(e, atStart: false) }
-        split.mouseDown(with: start)
+        withDragDeadline(deadline, releaseAt: end.locationInWindow, in: wc.window!, file: file, line: line) {
+            split.mouseDown(with: start)
+        }
         XCTAssertTrue(takeMouseEvents().allSatisfy { $0.eventNumber != Self.ownEventNumber },
                       "the drag was tracked to the end", file: file, line: line)
         layout()
@@ -304,9 +308,21 @@ final class PluginPanelTests: XCTestCase {
         dragWithMouse(to: [300], queuedBehind: [mouse(.leftMouseDragged, x: 20, number: 18), mouse(.leftMouseUp, x: 20, number: 19)])
         XCTAssertLessThan(split.panel.frame.width, split.bounds.width / 2 - 20)
         // An event of the drag itself that nobody took is still a failure.
-        XCTExpectFailure("the drag was not tracked to the end") {
+        let notTracked = XCTExpectedFailure.Options()
+        notTracked.issueMatcher = { $0.compactDescription.contains("tracked to the end") } // not a drag that never ends
+        XCTExpectFailure("the drag was not tracked to the end", options: notTracked) {
             dragWithMouse(to: [300], queuedBehind: [mouse(.leftMouseDragged, x: 20, number: Self.ownEventNumber)])
         }
+    }
+
+    func testDragWhoseReleaseIsLostFailsInsteadOfWaiting() {
+        run("panel-split-right")
+        let lost = XCTExpectedFailure.Options()
+        lost.issueMatcher = { $0.compactDescription.contains("its button release never arrived") }
+        XCTExpectFailure("the drag never ends by itself", options: lost) {
+            dragWithMouse(to: [300], release: false, deadline: 1)
+        }
+        XCTAssertLessThan(wc.sideSplit.panel.frame.width, wc.sideSplit.bounds.width / 2 - 20, "the drag up to there was tracked")
     }
 
     /// The widths on the way to the edge are not the user's choice: the panel comes back as wide as before the drag.
@@ -680,7 +696,8 @@ final class PluginPanelTests: XCTestCase {
             // The press goes to the view under it, not through the window: within a few points of its edge the window may take
             // it to resize, and then the app never sees it.
             let down = try event(.leftMouseDown, x)
-            try XCTUnwrap(window.contentView?.hitTest(down.locationInWindow)).mouseDown(with: down)
+            let view = try XCTUnwrap(window.contentView?.hitTest(down.locationInWindow))
+            withDragDeadline(releaseAt: try event(.leftMouseUp, end).locationInWindow, in: window) { view.mouseDown(with: down) }
             while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil {}
             layout()
         }
@@ -800,8 +817,9 @@ final class PluginPanelTests: XCTestCase {
         let from = split.primary.frame.maxY + split.dividerThickness / 2, start = try event(.leftMouseDown, from)
         _ = takeMouseEvents()
         NSApp.postEvent(try event(.leftMouseDragged, from - 30.3), atStart: false)
-        NSApp.postEvent(try event(.leftMouseUp, from - 30.3), atStart: false)
-        split.mouseDown(with: start)
+        let end = try event(.leftMouseUp, from - 30.3)
+        NSApp.postEvent(end, atStart: false)
+        withDragDeadline(releaseAt: end.locationInWindow, in: wc.window!) { split.mouseDown(with: start) }
         _ = takeMouseEvents()
         XCTAssertGreaterThan(split.panel.frame.height, 160, "dragged") // about 180: see `dragWithMouse`
         assertWhole(split.panel.frame.height, "dragged")

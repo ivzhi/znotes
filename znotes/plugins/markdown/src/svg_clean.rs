@@ -174,7 +174,13 @@ const CALLS: [&str; 11] =
     ["translate", "scale", "rotate", "skewX", "skewY", "matrix", "rgb", "rgba", "hsl", "hsla", "oklch"];
 
 /// A new SVG of this size in points. `None`: it is no SVG, or there is too much of it.
+#[allow(dead_code)] // the plugin needs more
 pub fn clean(svg: &str, size: (f64, f64)) -> Option<String> {
+    clean_and(svg, size, |_| ()).map(|c| c.0)
+}
+
+/// `see` is given the SVG as it was, if there is not too much of it.
+pub fn clean_and<T>(svg: &str, size: (f64, f64), see: impl FnOnce(Node) -> T) -> Option<(String, T)> {
     let body = outline(svg)?;
     let options = ParsingOptions { allow_dtd: false, nodes_limit: 4 * MOST_ELEMENTS as u32, ..Default::default() };
     let document = Document::parse_with_options(body, options).ok()?;
@@ -221,7 +227,8 @@ pub fn clean(svg: &str, size: (f64, f64)) -> Option<String> {
             open.push((node, node.first_child(), true));
         }
     }
-    out.is_small().then_some(out.svg).filter(|s| s.len() <= LARGEST)
+    let svg = out.is_small().then_some(out.svg).filter(|s| s.len() <= LARGEST)?;
+    Some((svg, see(root)))
 }
 
 const TEXTS: [&str; 2] = ["text", "tspan"];
