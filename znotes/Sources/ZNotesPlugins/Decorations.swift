@@ -205,6 +205,8 @@ extension Decoration.Layout {
         cornerRadius = length(l.corner_radius)
         ruleGap = length(l.rule_gap)
         ruleWidth = length(l.rule_width)
+        indent = length(l.indent)
+        hang = Int(l.hang)
     }
 }
 

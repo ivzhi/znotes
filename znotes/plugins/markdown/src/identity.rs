@@ -12,6 +12,8 @@ const SHORTEST_TABLE: u32 = 3;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     CheckBox,
+    /// Of a list item.
+    Bullet,
     Rule,
     Alert,
     Emoji,

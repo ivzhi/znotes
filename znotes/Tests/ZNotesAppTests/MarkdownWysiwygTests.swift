@@ -65,7 +65,7 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
     // FR-W4, FR-W6: every construction has its look; the code is monospaced also in a proportional font.
     func testLooks() throws {
         try open("\n~~s~~ *i* `c` [l](u)\n\n> q\n\n```\nk\n```\n\n- [x] d\n\n---\n\n###### h6\n\n##### h5\n")
-        XCTAssertEqual(shownText, "\ns i c l\n\nq\n\n\nk\n\n\n- ▢ d\n\n▢\n\nh6\n\nh5\n")
+        XCTAssertEqual(shownText, "\ns i c l\n\nq\n\n\nk\n\n\n▢ d\n\n▢\n\nh6\n\nh5\n")
         XCTAssertEqual(attribute(.strikethroughStyle, at: range("s").location, as: Int.self), NSUnderlineStyle.single.rawValue)
         let italic = range("*i*").location + 1
         XCTAssertTrue(attribute(.font, at: italic, as: NSFont.self)?.fontDescriptor.symbolicTraits.contains(.italic) == true || attribute(.obliqueness, at: italic, as: Double.self) != nil)
@@ -78,10 +78,10 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
                              try XCTUnwrap(attribute(.font, at: range("h6").location, as: NSFont.self)).pointSize)
     }
 
-    // A highlight is hidden marks and a color. The term of a definition is bold, and its `:` stays, as markers of lists do.
+    // A highlight is hidden marks and a color. The term of a definition is bold, its `:` is hidden. `~` is not a mark of a definition.
     func testHighlightsAndDefinitions() throws {
         try open("\n==h== a==b and c==d\n\nterm\n: > one\n  > two\n\nlength\n~ 5 km\n")
-        XCTAssertEqual(shownText, "\nh a==b and c==d\n\nterm\n: one\n  two\n\nlength\n~ 5 km\n")
+        XCTAssertEqual(shownText, "\nh a==b and c==d\n\nterm\none\n  two\n\nlength\n~ 5 km\n")
         let backgrounds = try XCTUnwrap(paragraph(at: range("h").location)?.look?.backgrounds)
         XCTAssertEqual(backgrounds.map(\.color), [Decoration.Color.highlight.rawValue])
         XCTAssertEqual(backgrounds.map(\.range), [NSRange(location: 0, length: 5)], "with its hidden marks")
@@ -179,7 +179,7 @@ final class MarkdownWysiwygTests: MarkdownEditorTestCase {
                 + "- item\n  > [!TIP]\n  > > quote\n  >\n  > - [ ] b\n\n> [!NOTE] Own **title**\n> x\n\n> [!NOPE]\n> y\n")
             try open(text, size: NSSize(width: 600, height: 900))
             let shown = "plain\n\n" + kinds.map { "▢\n\($0.0.lowercased()) text\n\n" }.joined()
-            XCTAssertEqual(shownText, lines(shown + "- item\n  ▢\n  quote\n  \n  - ▢ b\n\nOwn **title**\nx\n\n[!NOPE]\ny\n"))
+            XCTAssertEqual(shownText, lines(shown + "▢ item\n  ▢\n  quote\n  \n  ▢ b\n\nOwn **title**\nx\n\n[!NOPE]\ny\n"))
             for (i, kind) in kinds.enumerated() {
                 let at = range(kind.0).location, look = try XCTUnwrap(paragraph(at: at)?.look), label = try XCTUnwrap(look.widgets.first?.text)
                 XCTAssertEqual(look.blocks.map(\.bar), [kind.1.rawValue], kind.0)
