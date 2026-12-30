@@ -1,0 +1,147 @@
+//! Texts of the interface in all languages of znotes. The plugin is not built into znotes, so its language plugins do not
+//! translate it: every text is here in Russian, English, Spanish, Brazilian and European Portuguese.
+
+use std::borrow::Cow;
+use znotes_plugin::Host;
+
+pub const LANGUAGES: [&str; 5] = ["ru", "en", "es", "pt-BR", "pt-PT"];
+
+pub struct Text(pub [&'static str; 5]);
+
+impl Text {
+    /// In the language of the interface.
+    pub fn get(&self, host: Host) -> Cow<'static, str> {
+        let mut texts = [("", ""); 5];
+        for (i, text) in texts.iter_mut().enumerate() {
+            *text = (LANGUAGES[i], self.0[i]);
+        }
+        host.text(&texts)
+    }
+
+    /// With values in the places of `{0}`, `{1}`…
+    pub fn with(&self, host: Host, values: &[&str]) -> String {
+        fill(&self.get(host), values)
+    }
+}
+
+/// In one walk: a value may have braces of its own.
+fn fill(template: &str, values: &[&str]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some((open, close)) = rest.find('{').and_then(|o| Some((o, o + rest[o..].find('}')?))) {
+        out.push_str(&rest[..open]);
+        let value = rest[open + 1..close].parse::<usize>().ok().and_then(|n| values.get(n));
+        out.push_str(value.unwrap_or(&&rest[open..=close]));
+        rest = &rest[close + 1..];
+    }
+    out + rest
+}
+
+macro_rules! texts {
+    ($($name:ident: $($text:literal),*;)*) => {
+        $(pub const $name: Text = Text([$($text),*]);)*
+        #[cfg(test)]
+        const ALL: &[(&str, &Text)] = &[$((stringify!($name), &$name)),*];
+    };
+}
+
+texts! {
+    // Commands and buttons.
+    CHECK: "Проверить CSV", "Check CSV", "Comprobar CSV", "Verificar CSV", "Verificar CSV";
+    NEXT: "Следующее замечание", "Next Issue", "Problema siguiente", "Próximo problema", "Problema seguinte";
+    PREVIOUS: "Предыдущее замечание", "Previous Issue", "Problema anterior", "Problema anterior", "Problema anterior";
+    HEADER: "Первая строка — заголовки", "First Row Is Headers", "La primera fila son encabezados", "A primeira linha é o cabeçalho", "A primeira linha é o cabeçalho";
+    STOP: "Остановить", "Stop", "Detener", "Parar", "Parar";
+    DELIMITER: "Разделитель CSV", "CSV Delimiter", "Delimitador de CSV", "Delimitador do CSV", "Delimitador do CSV";
+    DELIMITER_IS: "Разделитель: {0}", "Delimiter: {0}", "Delimitador: {0}", "Delimitador: {0}", "Delimitador: {0}";
+    // Values of the delimiter.
+    AUTO: "авто", "auto", "automático", "automático", "automático";
+    AUTO_IS: "авто: {0}", "auto: {0}", "automático: {0}", "automático: {0}", "automático: {0}";
+    COMMA: "запятая (,)", "comma (,)", "coma (,)", "vírgula (,)", "vírgula (,)";
+    SEMICOLON: "точка с запятой (;)", "semicolon (;)", "punto y coma (;)", "ponto e vírgula (;)", "ponto e vírgula (;)";
+    TAB: "табуляция (Tab)", "tab", "tabulación (Tab)", "tabulação (Tab)", "tabulação (Tab)";
+    PIPE: "вертикальная черта (|)", "vertical bar (|)", "barra vertical (|)", "barra vertical (|)", "barra vertical (|)";
+    ONE_COLUMN: "нет, один столбец", "none, one column", "ninguno, una columna", "nenhum, uma coluna", "nenhum, uma coluna";
+    // The status bar.
+    COLUMN: "Столбец {0}", "Column {0}", "Columna {0}", "Coluna {0}", "Coluna {0}";
+    COLUMN_NAMED: "Столбец {0}, {1}", "Column {0}, {1}", "Columna {0}, {1}", "Coluna {0}, {1}", "Coluna {0}, {1}";
+    CHECKING: "Проверка CSV: {0} %", "Checking CSV: {0}%", "Comprobando CSV: {0} %", "Verificando CSV: {0}%", "A verificar CSV: {0}%";
+    CHANGED: "Текст изменился, проверка CSV остановлена", "The text has changed, the CSV check is stopped", "El texto ha cambiado, la comprobación de CSV se ha detenido", "O texto mudou, a verificação do CSV foi interrompida", "O texto mudou, a verificação do CSV foi interrompida";
+    STOPPED: "Проверка CSV остановлена", "The CSV check is stopped", "La comprobación de CSV se ha detenido", "A verificação do CSV foi interrompida", "A verificação do CSV foi interrompida";
+    TOO_LARGE: "Текст слишком большой для проверки CSV: больше {0} млн символов", "The text is too large for a CSV check: more than {0} million characters", "El texto es demasiado grande para comprobar CSV: más de {0} millones de caracteres", "O texto é grande demais para verificar o CSV: mais de {0} milhões de caracteres", "O texto é demasiado grande para verificar o CSV: mais de {0} milhões de carateres";
+    SEVERAL: "Чтобы проверить фрагмент CSV, выделите его одним куском", "To check a part of the CSV, select it in one piece", "Para comprobar un fragmento de CSV, selecciónelo de una sola vez", "Para verificar um trecho do CSV, selecione-o de uma só vez", "Para verificar um excerto do CSV, selecione-o de uma só vez";
+    FAILED: "Проверить CSV не удалось", "The CSV could not be checked", "No se ha podido comprobar el CSV", "Não foi possível verificar o CSV", "Não foi possível verificar o CSV";
+    // An issue: what it is, where, why.
+    ERROR: "Ошибка: {3} (строка {0}, запись {1}, столбец {2})", "Error: {3} (line {0}, record {1}, column {2})", "Error: {3} (línea {0}, registro {1}, columna {2})", "Erro: {3} (linha {0}, registro {1}, coluna {2})", "Erro: {3} (linha {0}, registo {1}, coluna {2})";
+    WARNING: "Предупреждение: {3} (строка {0}, запись {1}, столбец {2})", "Warning: {3} (line {0}, record {1}, column {2})", "Advertencia: {3} (línea {0}, registro {1}, columna {2})", "Aviso: {3} (linha {0}, registro {1}, coluna {2})", "Aviso: {3} (linha {0}, registo {1}, coluna {2})";
+    UNCLOSED: "кавычка не закрыта", "the quote is not closed", "las comillas no están cerradas", "as aspas não foram fechadas", "as aspas não foram fechadas";
+    AFTER_QUOTE: "лишние символы после закрывающей кавычки", "extra characters after the closing quote", "hay caracteres de más después de las comillas de cierre", "há caracteres a mais depois das aspas de fechamento", "há carateres a mais depois das aspas de fecho";
+    FIELDS: "число полей — {0}, а обычно их {1}", "the number of fields is {0}, usually it is {1}", "el número de campos es {0}, lo habitual es {1}", "o número de campos é {0}, o habitual é {1}", "o número de campos é {0}, o habitual é {1}";
+    QUOTE: "кавычка внутри поля без кавычек", "a quote inside a field without quotes", "hay comillas dentro de un campo sin entrecomillar", "há aspas dentro de um campo sem aspas", "há aspas dentro de um campo sem aspas";
+    SPACE_BEFORE_QUOTE: "пробел перед кавычкой, поэтому кавычки — часть значения", "a space before the quote makes the quotes a part of the value", "hay un espacio antes de las comillas, por eso forman parte del valor", "há um espaço antes das aspas, por isso elas fazem parte do valor", "há um espaço antes das aspas, por isso fazem parte do valor";
+    BLANK: "пустая строка", "an empty line", "línea vacía", "linha vazia", "linha vazia";
+    BREAKS: "перевод строки {0}, а обычно {1}", "the line break is {0}, usually it is {1}", "el salto de línea es {0}, lo habitual es {1}", "a quebra de linha é {0}, o habitual é {1}", "a quebra de linha é {0}, o habitual é {1}";
+    NO_NAME: "у столбца нет названия", "the column has no name", "la columna no tiene nombre", "a coluna não tem nome", "a coluna não tem nome";
+    SAME_NAME: "название «{0}» уже есть у столбца {1}", "column {1} already has the name “{0}”", "la columna {1} ya tiene el nombre «{0}»", "a coluna {1} já tem o nome “{0}”", "a coluna {1} já tem o nome «{0}»";
+    // The window with the result.
+    GOOD: "Замечаний нет", "No Issues", "No hay problemas", "Nenhum problema", "Nenhum problema";
+    COUNTS: "Ошибок: {0}, предупреждений: {1}", "Errors: {0}, warnings: {1}", "Errores: {0}, advertencias: {1}", "Erros: {0}, avisos: {1}", "Erros: {0}, avisos: {1}";
+    PART: "Проверен выделенный фрагмент.", "The selected part was checked.", "Se ha comprobado el fragmento seleccionado.", "O trecho selecionado foi verificado.", "O excerto selecionado foi verificado.";
+    LINE_BREAKS: "Переводы строк: {0}", "Line breaks: {0}", "Saltos de línea: {0}", "Quebras de linha: {0}", "Quebras de linha: {0}";
+    NO_BREAKS: "нет", "none", "ninguno", "nenhuma", "nenhuma";
+    SIZE: "Записей: {0}, столбцов: {1}", "Records: {0}, columns: {1}", "Registros: {0}, columnas: {1}", "Registros: {0}, colunas: {1}", "Registos: {0}, colunas: {1}";
+    SHOWN: "Показаны первые {0}.", "The first {0} are shown.", "Se muestran los primeros {0}.", "São mostrados os primeiros {0}.", "São mostrados os primeiros {0}.";
+    DONE: "Готово", "Done", "Listo", "Concluído", "Concluído";
+    AGAIN: "Проверить снова", "Check Again", "Comprobar de nuevo", "Verificar novamente", "Verificar novamente";
+    // The version of znotes is too old.
+    UPDATE: "Плагину CSV нужна более новая версия znotes. Обновите znotes и включите плагин снова.", "The CSV plugin needs a newer version of znotes. Update znotes and enable the plugin again.", "El complemento CSV necesita una versión más reciente de znotes. Actualice znotes y vuelva a activar el complemento.", "O plug-in CSV precisa de uma versão mais recente do znotes. Atualize o znotes e ative o plug-in novamente.", "O plug-in CSV precisa de uma versão mais recente do znotes. Atualize o znotes e volte a ativar o plug-in.";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn is_cyrillic(s: &str) -> bool {
+        s.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap()))
+    }
+
+    #[test]
+    fn every_text_is_in_every_language() {
+        for (name, Text(texts)) in ALL {
+            let places = |s: &str| (0..9).map(|n| s.matches(&format!("{{{n}}}")).count()).collect::<Vec<_>>();
+            for (language, text) in LANGUAGES.iter().zip(texts) {
+                assert!(!text.trim().is_empty(), "{name}: {language}");
+                assert_eq!(is_cyrillic(text), *language == "ru", "{name}: {language}");
+                assert_eq!(places(text), places(texts[0]), "{name}: {language}");
+            }
+            // English that was left in the place of a translation. These words are the same.
+            let same = ["ERROR", "TAB"].contains(name);
+            assert!(same || texts[2..].iter().all(|t| *t != texts[1]), "{name}");
+        }
+    }
+
+    /// The name, the description and the settings are in the manifest.
+    #[test]
+    fn the_manifest_is_in_every_language() {
+        let manifest = include_str!("../plugin.json");
+        let count = |key: &str| manifest.matches(&format!("\"{key}\":")).count();
+        let texts = count("description") + count("title");
+        assert!(texts >= 2);
+        for language in LANGUAGES {
+            assert_eq!(count(language), texts, "{language}");
+        }
+    }
+
+    /// An update without a restart of znotes needs a new version.
+    #[test]
+    fn one_version() {
+        let version = concat!("\"version\": \"", env!("CARGO_PKG_VERSION"), "\"");
+        assert!(include_str!("../plugin.json").contains(version), "Cargo.toml and plugin.json");
+    }
+
+    #[test]
+    fn values_go_into_their_places() {
+        assert_eq!(fill("{1}-{0}-{1}.", &["a", "{0}"]), "{0}-a-{0}.");
+        assert_eq!(fill("{0}{7}{", &["я"]), "я{7}{");
+    }
+}
