@@ -11,6 +11,7 @@ Left to wait for macos-15: main, a run started again by hand, pull requests that
 from __future__ import annotations
 
 import datetime
+import fnmatch
 import http.client
 import os
 import sys
@@ -29,8 +30,11 @@ MAX_ATTEMPTS = 4  # as in rerun-unacquired.yml, which goes on if Intel gives no 
 ARM_ONLY = (".github/", "scripts/", "znotes/scripts/", "znotes/Resources/Info.plist", "znotes/Resources/znotes.entitlements")
 ARM_ONLY_NAMES = ("Makefile", "Package.swift", "Package.resolved", "Cargo.toml", "Cargo.lock", "build.rs", "build.sh",
                   "rust-toolchain", "rust-toolchain.toml")
-# Which tests a change runs: every pull request with a new test touches it, and Intel checks it as well.
-NOT_ARM_ONLY = ("znotes/scripts/test-map.ini",)
+# Exceptions in these folders: neither the build nor the run of the tests depends on the processor through them.
+# Which tests a change runs, notes for translators, benchmarks, the reference of Structurizr that is updated by hand.
+# A folder ends with a slash, `*` is any text.
+NOT_ARM_ONLY = ("znotes/scripts/test-map.ini", "znotes/scripts/l10n-values.json", "znotes/scripts/bench-*",
+                "znotes/scripts/structurizr-reference.sh", "znotes/scripts/structurizr-reference/")
 
 TICK = 180  # seconds; GITHUB_TOKEN has 1000 requests an hour for the whole repository
 IDLE_TICKS = 3  # a run that ended without a runner is started again a minute later (rerun-unacquired.yml)
@@ -103,11 +107,14 @@ def pull_request(api, run):
         page += 1
 
 
+def matches(path, rules):
+    return any(path.startswith(rule) if rule.endswith("/") else fnmatch.fnmatchcase(path, rule) for rule in rules)
+
+
 def arm_only(path):
-    if path in NOT_ARM_ONLY:
-        return False
-    return any(path.startswith(rule) if rule.endswith("/") else path == rule for rule in ARM_ONLY) \
-        or path.rsplit("/", 1)[-1] in ARM_ONLY_NAMES
+    if path.rsplit("/", 1)[-1] in ARM_ONLY_NAMES:
+        return True
+    return matches(path, ARM_ONLY) and not matches(path, NOT_ARM_ONLY)
 
 
 def needs_arm(api, number):

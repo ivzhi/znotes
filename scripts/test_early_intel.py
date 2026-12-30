@@ -80,6 +80,10 @@ class FakeGitHub:
 class WatchTests(unittest.TestCase):
     """Run 5 waited for 21 minutes and must be moved; each test changes one thing about it."""
 
+    EXCEPTIONS = ("znotes/scripts/test-map.ini", "znotes/scripts/l10n-values.json", "znotes/scripts/bench-markdown.sh",
+                  "znotes/scripts/bench-csv.py", "znotes/scripts/structurizr-reference.sh",
+                  "znotes/scripts/structurizr-reference/Dump.java")
+
     def setUp(self):
         self.github = FakeGitHub()
         self.github.add(5, waiting())
@@ -159,7 +163,10 @@ class WatchTests(unittest.TestCase):
     def test_files_that_need_arm(self):
         for path in (".github/workflows/znotes.yml", "scripts/early_intel.py", "znotes/scripts/ci.sh", "znotes/Makefile",
                      "znotes/Package.swift", "znotes/Package.resolved", "znotes/plugins/markdown/Cargo.lock",
-                     "znotes/sdk/rust/znotes-plugin/Cargo.toml", "znotes/plugins/markdown/build.sh", "znotes/Resources/Info.plist"):
+                     "znotes/sdk/rust/znotes-plugin/Cargo.toml", "znotes/plugins/markdown/build.sh", "znotes/Resources/Info.plist",
+                     "znotes/scripts/bundle.sh", "znotes/scripts/l10n.py", "znotes/scripts/test_bench_actions.py",
+                     "znotes/scripts/structurizr-reference-2.sh", "znotes/scripts/structurizr-reference/Cargo.toml",
+                     "scripts/bench-a.sh"):
             with self.subTest(path=path):
                 self.known = {}
                 self.github.files[5] = [{"filename": path}]
@@ -169,9 +176,21 @@ class WatchTests(unittest.TestCase):
 
     def test_files_that_do_not_need_arm(self):
         for path in ("znotes/Sources/scripts/a.swift", "znotes/README.md", "znotes/Sources/Makefile.swift", "znotes/Resources/a.plist",
-                     "znotes/scripts/test-map.ini"):
+                     *self.EXCEPTIONS):
             with self.subTest(path=path):
                 self.assertFalse(early_intel.arm_only(path))
+
+    def test_only_exceptions_in_the_scripts(self):
+        self.github.files[5] = [{"filename": path} for path in self.EXCEPTIONS]
+        self.assertEqual(self.tick(), self.moves(5))
+
+    def test_exceptions_next_to_a_file_that_needs_arm(self):
+        for path in (".github/workflows/znotes.yml", "znotes/scripts/ci.sh", "znotes/scripts/bundle.sh", "znotes/Package.resolved"):
+            with self.subTest(path=path):
+                self.known = {}
+                self.github.files[5] = [{"filename": name} for name in (*self.EXCEPTIONS, path)]
+                self.assertEqual(self.tick(), [])
+                self.assertIn("its files need macos-15", self.report[0])
 
     def test_file_moved_out_of_the_scripts_and_long_lists(self):
         plain = [{"filename": f"{i}.swift"} for i in range(100)]
