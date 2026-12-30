@@ -24,6 +24,8 @@ python3 -B scripts/test_bench_actions.py --quiet
 # Which tests a change needs; the map has no rows without files and no classes that are gone.
 python3 -B scripts/test_select_tests.py --quiet
 python3 -B scripts/select_tests.py --check-map
+# The look of the window of the disk image.
+python3 -B scripts/test_dmg_layout.py --quiet
 # What killed runs of the tests left in the temporary folder.
 python3 -B scripts/test_clean_test_temp.py --quiet
 python3 -B scripts/clean_test_temp.py
@@ -96,3 +98,5 @@ scripts/check-bundle-markdown.sh
 scripts/check-bundle-csv.sh
 # Texts of macOS in the signed app follow the language chosen in znotes, not the one of macOS.
 scripts/check-bundle-language.sh
+# The disk image, with its own checks: the app in it is the same.
+scripts/dmg.sh
