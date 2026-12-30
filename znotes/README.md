@@ -124,7 +124,7 @@ PR, который ждёт `macos-15` дольше 20 минут, перехо�
 | `ZNotesPluginKit` | Swift-обёртка над ABI для плагинов на Swift |
 | `znotes` | исполняемый файл |
 | `plugins/markdown` | встроенный плагин Markdown (Rust, `comrak`, `WKWebView`) |
-| `plugins/csv` | [плагин CSV](plugins/csv/README.md) (Rust): проверка CSV и TSV, просмотр таблицей; в приложение не входит, ставится из папки |
+| `plugins/csv` | [плагин CSV](plugins/csv/README.md) (Rust): проверка CSV и TSV, просмотр и правка таблицей; в приложение не входит, ставится из папки |
 | `sdk/rust` | Rust SDK `znotes-plugin`, пример `uppercase`, шаблон `cargo generate` |
 
 Служебные файлы лежат в `~/Library/Application Support/znotes/`:
