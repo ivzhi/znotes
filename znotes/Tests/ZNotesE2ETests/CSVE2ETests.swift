@@ -315,6 +315,22 @@ final class CSVE2ETests: XCTestCase {
         XCTAssertEqual(try cover("table"), "table")
     }
 
+    /// The line of Excel stays too, also when the new delimiter is the chosen one.
+    func testTheLineOfExcelStaysWhenTheDelimiterIsNotInTheText() throws {
+        let text = "sep=;\na;b\n1;2\n"
+        var steps = [install()]
+        for (name, choice) in [("other", "0,3"), ("same", "0,0")] {
+            steps += [open(try file("\(name).csv", text)), checked(0, "semicolon"), command("convert"), command("test-convert", nil, choice),
+                      has("status", "Менять нечего: разделителя, выбранного в «Из», в тексте нет"), checked(0, "semicolon"), ui(name)]
+        }
+        try launch(steps)
+        for name in ["other", "same"] {
+            XCTAssertEqual(try json(name)["text"] as? String, text, name)
+            XCTAssertEqual(try json(name)["dirty"] as? Bool, false, name)
+            XCTAssertEqual(try selected("delimiter", name), 0, "\(name): found by itself, as before")
+        }
+    }
+
     /// znotes does not take the edit: the check and the reading for the table that waited for it come back.
     func testTheCheckAndTheTableComeBackWhenTheEditIsRefused() throws {
         let csv = try file("a.csv", "a;b\n1;2\n3;4\n")

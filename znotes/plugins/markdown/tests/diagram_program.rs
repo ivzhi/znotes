@@ -106,7 +106,7 @@ fn drawer_with(program: &Path, longest: Duration, idle: Duration) -> (Drawer, An
 }
 
 fn source(text: &str) -> Source {
-    Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None }
+    Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None, view: None }
 }
 
 fn plantuml(text: &str) -> Source {
@@ -161,6 +161,10 @@ impl Raw {
     }
 
     fn draw(&mut self, text: &str) -> Result<Drawing, Failure> {
+        self.draw_view(text, None)
+    }
+
+    fn draw_view(&mut self, text: &str, view: Option<u64>) -> Result<Drawing, Failure> {
         let request = Request::Draw {
             dark: false,
             font: String::new(),
@@ -168,9 +172,10 @@ impl Raw {
             files: vec![],
             links: vec![],
             bounds: Bounds::NONE,
+            view,
         };
         send(self.0.stdin.as_mut().unwrap(), &request.bytes()).unwrap();
-        read_drawing(self.0.stdout.as_mut().unwrap()).unwrap()
+        read_view(self.0.stdout.as_mut().unwrap(), |_| ()).unwrap()
     }
 
     fn raster(&mut self, svg: &str, size: (f64, f64)) -> Raster {
@@ -645,7 +650,8 @@ fn elements_have_lines() {
     ];
     let mut wrong = Vec::new();
     for (language, text, elements) in all {
-        let drawing = drawn(&drawer, Source { language, dark: false, text: (&*text).into(), includes: None });
+        let drawing =
+            drawn(&drawer, Source { language, dark: false, text: (&*text).into(), includes: None, view: None });
         for (words, line) in elements {
             // All over the words: what is under them must not show through.
             let [x, y, w, h] = area_of(&drawing, words);
@@ -1110,6 +1116,275 @@ fn files_from_the_web() {
     assert_eq!(tab.draw(&d, "!include http://a.b/x"), include(Problem::BadAddress("http://a.b/x".into())));
 }
 
+// ---- Structurizr -----------------------------------------------------------------------------------------------
+
+fn structurizr(text: &str) -> Source {
+    Source { language: Language::Structurizr, ..source(text) }
+}
+
+/// Every view of the examples goes the way of any other picture, and its parts know their lines.
+#[test]
+fn views_of_structurizr() {
+    let mut raw = Raw::new(Language::Structurizr);
+    let mut kinds = BTreeMap::new();
+    for folder in ["structurizr/own", "structurizr/upstream"] {
+        for (file, text) in samples(folder, "dsl") {
+            let views = match raw.draw(&text) {
+                Ok(drawing) => drawing.views,
+                Err(failure) => {
+                    assert!(!failure.code.is_empty(), "{file:?}: {failure:?}");
+                    failure.views
+                }
+            };
+            for view in views.iter() {
+                let drawing = match raw.draw_view(&text, Some(view.id)) {
+                    Ok(drawing) => drawing,
+                    Err(failure) => {
+                        assert!(!failure.code.is_empty() && failure.views == views, "{file:?}: {failure:?}");
+                        continue;
+                    }
+                };
+                assert_eq!((&drawing.views, &*drawing.kind), (&views, view.kind.name()), "{file:?}");
+                let map = |root: roxmltree::Node| diagram_map::spots(root, drawing.size, Language::Structurizr, &text);
+                let (svg, spots) = svg_clean::clean_and(&drawing.svg, drawing.size, map).unwrap();
+                assert_eq!(svg.matches("<text").count(), drawing.svg.matches("<text").count(), "{file:?}");
+                assert!(spots.iter().any(|s| s.line > 0) && spots.iter().all(|s| s.link.is_none()), "{file:?}");
+                *kinds.entry(view.kind.name()).or_insert(0) += 1;
+            }
+        }
+    }
+    println!("{kinds:?}");
+    assert_eq!(
+        kinds.keys().copied().collect::<Vec<_>>(),
+        ["component", "container", "systemContext", "systemLandscape"]
+    );
+}
+
+/// A click leads to the line where the element or the relationship is declared; an implied one has the line of its own.
+#[test]
+fn parts_of_a_view_have_lines() {
+    let drawer = drawer(Path::new(&*PROGRAM));
+    let text = "workspace {\n  model {\n    u = person Ann\n    s = softwareSystem Shop {\n      w = container Web\n    }\n    u -> w \"Buys here\"\n  }\n}";
+    let drawing = drawn(&drawer, structurizr(text));
+    for (words, line) in [("Ann", 3), ("Shop", 4), ("Buys here", 7)] {
+        let [x, y, w, h] = area_of(&drawing, words);
+        let spot = diagram_map::spot(&drawing.spots, x + w / 2.0, y + h / 2.0);
+        assert_eq!(spot.map(|s| s.line), Some(line), "{words}");
+    }
+    let container = drawing.views.iter().find(|v| v.kind == ViewKind::Container).unwrap().id;
+    let drawing = drawn(&drawer, Source { view: Some(container), ..structurizr(text) });
+    let [x, y, w, h] = area_of(&drawing, "Web");
+    assert_eq!(diagram_map::spot(&drawing.spots, x + w / 2.0, y + h / 2.0).map(|s| s.line), Some(5));
+}
+
+/// The user changes to another view of 50 elements and 100 relationships: half a second in the app. A test may run on a
+/// busy machine and with a program that is not optimized.
+#[test]
+fn views_change_quickly() {
+    let people: String = (0..50).map(|i| format!("p{i} = softwareSystem \"System {i}\" \"What it does\"\n")).collect();
+    let related: String =
+        (0..100).map(|i| format!("p{} -> p{} \"Asks {i}\" HTTPS\n", i % 50, (i * 7 + 3) % 50)).collect();
+    let view = |key: &str| format!("systemLandscape {key} {{\ninclude *\n}}\n");
+    let views: String = ["a", "b", "c", "d", "e", "f"].map(view).concat();
+    let text = format!("workspace {{\nmodel {{\n{people}{related}}}\nviews {{\n{views}}}\n}}");
+    let drawer = drawer(Path::new(&*PROGRAM));
+    let all = drawn(&drawer, structurizr(&text)).views;
+    let mut best = LONG;
+    for view in &all[1..] {
+        let start = Instant::now();
+        let drawing = drawn(&drawer, Source { view: Some(view.id), ..structurizr(&text) });
+        println!("{}: {:?}, {} KB", view.key, start.elapsed(), drawing.svg.len() >> 10);
+        best = best.min(start.elapsed());
+    }
+    assert!(best < Duration::from_secs(2), "{best:?}");
+}
+
+/// None of these takes the program down, or more time than there is.
+#[test]
+fn texts_that_are_too_much() {
+    let drawer = drawer_with(Path::new(&*PROGRAM), LONGEST, NEVER_IDLE);
+    let model = |text: &str| format!("workspace {{\nmodel {{\n{text}\n}}\n}}");
+    let failure = |text: &str| {
+        drawer.0.draw(1, structurizr(text));
+        match drawer.1.recv_timeout(LONG).unwrap().1 {
+            Err(Trouble::Failed(f)) => (f.fault, f.code),
+            other => panic!("{other:?}"),
+        }
+    };
+    let long = "x".repeat(60_000);
+    for (text, code) in [
+        ("x {\n".repeat(60_000), "TooDeep"),
+        (
+            format!("a = person A\nb = person B\n{}", (0..15_000).map(|i| format!("a -> b {i}\n")).collect::<String>()),
+            "TooManyRelations",
+        ),
+        ((0..10_000).map(|i| format!("person {i}\n")).collect(), "TooManyElements"),
+        (format!("person {}", "a".repeat(250_000)), "TooLongText"),
+        (format!("!var A x\n{}", (0..64).map(|_| "!var A \"${A}${A}\"\n").collect::<String>()), "TooLongValues"),
+        (format!("!const A {long}\n{}", "person ${A}\n".repeat(10_000)), "TooLongText"),
+        (format!("!const A {long}\n{}", "!var B ${A}\n".repeat(10_000)), "TooLongValues"),
+    ] {
+        let text = if code == "TooDeep" {
+            format!("workspace {{\nmodel {{\ndeploymentEnvironment e {{\n{text}")
+        } else {
+            model(&text)
+        };
+        assert!(text.len() < LARGEST_TEXT, "{code}: {}", text.len());
+        assert_eq!(failure(&text), (Fault::Limit, code.to_string()));
+    }
+    let good = drawn(&drawer, structurizr(&model("person \"${HOME}\"")));
+    assert!(good.svg.contains("${HOME}"), "{}", good.svg);
+}
+
+/// The list of views comes from a program that nobody trusts.
+#[test]
+fn wrong_lists_of_views() {
+    type One<'a> = (u8, u8, &'a str, &'a str);
+    let list = |all: &[One]| {
+        let mut out = (all.len() as u32).to_le_bytes().to_vec();
+        for (i, (kind, marks, name, key)) in all.iter().enumerate() {
+            out.extend((i as u64).to_le_bytes());
+            out.extend([*kind, *marks]);
+            for text in [name, key] {
+                out.extend((text.len() as u32).to_le_bytes());
+                out.extend(text.as_bytes());
+            }
+        }
+        out
+    };
+    let picture = |views: &[u8]| {
+        let (bytes, svg) = (good().bytes(), good().svg.len() + 4);
+        let at = bytes.len() - svg;
+        read_drawing(&mut &*[&bytes[..at - 4], views, &bytes[at..]].concat())
+    };
+    let error = |views: &[u8]| {
+        let bytes = Failure::new(Fault::Text, 1, "x").bytes();
+        read_drawing(&mut &*[&bytes[..bytes.len() - 4], views].concat())
+    };
+    let (long, key) = ("Ж".repeat(LARGEST_VIEW_NAME / 2), "k".repeat(LARGEST_VIEW_KEY));
+    let mut most: Vec<One> = vec![(0, 0, &long, &key); MOST_VIEWS];
+    most[0].1 = 2;
+    assert!(list(&most).len() <= LARGEST_VIEWS);
+    assert_eq!(picture(&list(&most)).unwrap().unwrap().views.len(), MOST_VIEWS);
+    assert_eq!(error(&list(&most)).unwrap().unwrap_err().views.len(), MOST_VIEWS);
+    // What the program writes is always within the limits.
+    let names = "Ж".repeat(1000);
+    let view = |i: u64| View {
+        id: i,
+        kind: ViewKind::Image,
+        name: names.clone(),
+        key: names.clone(),
+        made: true,
+        first: i == 0,
+    };
+    let views: Views = (0..MOST_VIEWS as u64).map(view).collect();
+    let read = read_drawing(&mut &*Drawing { views: views.clone(), ..good() }.bytes()).unwrap().unwrap();
+    assert_eq!((read.views.len(), &*read.views[499].name), (MOST_VIEWS, &*long));
+    let failure = Failure { views, ..Failure::new(Fault::Text, 1, "x") };
+    assert_eq!(read_drawing(&mut &*failure.bytes()).unwrap().unwrap_err().views, read.views);
+
+    let longer = "x".repeat(LARGEST_VIEW_NAME + 1);
+    let large = "x".repeat(300);
+    let mut too_large: Vec<One> = vec![(0, 0, &large, ""); MOST_VIEWS];
+    too_large[0].1 = 2;
+    assert!(list(&too_large).len() > LARGEST_VIEWS);
+    let mut one_more = most.clone();
+    one_more.push(one_more[1]);
+    for (name, views) in [
+        ("501", list(&one_more)),
+        ("a count without views", u32::MAX.to_le_bytes().to_vec()),
+        ("128 KB", list(&too_large)),
+        ("a long name", list(&[(0, 2, &longer, "")])),
+        ("a long key", list(&[(0, 2, "", &longer[..LARGEST_VIEW_KEY + 1])])),
+        ("a kind", list(&[(9, 2, "a", "")])),
+        ("marks", list(&[(0, 6, "a", "")])),
+        ("no first", list(&[(0, 0, "a", "")])),
+        ("two first", list(&[(0, 2, "a", ""), (0, 2, "b", "")])),
+    ] {
+        assert!(picture(&views).is_err() && error(&views).is_err(), "{name}");
+    }
+    // And the plugin takes such an answer for none.
+    let fake = Fake::answering("views", &[&good().bytes()[..], b"x"].concat());
+    let (d, rx) = drawer(&fake.path);
+    d.draw(1, structurizr("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap().1, Err(Trouble::NoAnswer));
+}
+
+/// The list is there before the picture: a view that is not drawn does not take away the others.
+#[test]
+fn a_view_that_is_not_drawn_leaves_the_list() {
+    let views: Views = (0..2u64)
+        .map(|i| View {
+            id: i + 1,
+            kind: ViewKind::Container,
+            name: "a".into(),
+            key: "k".into(),
+            made: false,
+            first: i == 0,
+        })
+        .collect();
+    let of_view = |trouble| Err(Trouble::OfView(views.clone(), Box::new(trouble)));
+    // It ends, crashes twice, or says something wrong.
+    for (name, end) in [("ends", "exit 0"), ("crashes", "kill -TRAP $$"), ("lies", "echo wrong; cat")] {
+        let fake = Fake::new(&format!("view-{name}"), &format!("head -c 1 >/dev/null; cat answer; {end}"));
+        std::fs::write(fake.folder.join("answer"), views_bytes(&views)).unwrap();
+        let (d, rx) = drawer(&fake.path);
+        d.draw(1, structurizr("x"));
+        assert_eq!(rx.recv_timeout(LONG).unwrap().1, of_view(Trouble::NoAnswer), "{name}");
+        // In the other languages there is no list.
+        d.draw(2, source("x"));
+        assert_eq!(rx.recv_timeout(LONG).unwrap().1, Err(Trouble::NoAnswer), "{name}");
+    }
+    let fake = Fake::answering("view-hangs", &views_bytes(&views));
+    let (d, rx) = drawer_with(&fake.path, Duration::from_secs(2), NEVER_IDLE);
+    d.draw(1, structurizr("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap().1, of_view(Trouble::TooLong));
+    // Two lists, or a wrong one.
+    let twice = [views_bytes(&views), views_bytes(&views), good().bytes()].concat();
+    let fake = Fake::answering("view-twice", &twice);
+    let (d, rx) = drawer(&fake.path);
+    d.draw(1, structurizr("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap().1, of_view(Trouble::NoAnswer));
+    let fake = Fake::answering("view-wrong", b"ZNV1\xff\xff\xff\xff");
+    let (d, rx) = drawer(&fake.path);
+    d.draw(1, structurizr("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap().1, Err(Trouble::NoAnswer));
+}
+
+/// The same with the real program: its first view is too much, and the second one is drawn all the same.
+#[test]
+fn a_slow_first_view_does_not_hide_the_others() {
+    let drawer = drawer_with(Path::new(&*PROGRAM), Duration::from_secs(3), NEVER_IDLE);
+    let text = include_str!("structurizr/slow-first-view.dsl");
+    // The first process also loads the engine.
+    drawn(&drawer, structurizr("workspace {\nmodel {\nperson A\n}\n}"));
+    drawer.0.draw(1, structurizr(text));
+    let views = match drawer.1.recv_timeout(LONG).unwrap().1 {
+        Err(Trouble::OfView(views, trouble)) if *trouble == Trouble::TooLong => views,
+        other => panic!("{:?}", other.map(|d| d.size)),
+    };
+    assert_eq!(views.iter().map(|v| &*v.key).collect::<Vec<_>>(), ["all", "small"]);
+    assert!(views[0].first);
+    let small = drawn(&drawer, Source { view: Some(views[1].id), ..structurizr(text) });
+    assert_eq!((&*small.kind, small.views), ("systemContext", views));
+}
+
+/// Pictures of Structurizr are cleaned as all the others.
+#[test]
+fn a_view_of_a_bad_program_is_cleaned() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 4 2\">\
+               <script>alert(1)</script><foreignObject><b>x</b></foreignObject><image href=\"https://a.b/x.png\"/>\
+               <a xlink:href=\"https://a.b\"><rect width=\"4\" height=\"2\" fill=\"url(https://a.b/x)\" data-line=\"9\"/></a></svg>";
+    let fake = Fake::answering("evil-view", &Drawing { svg: svg.into(), ..good() }.bytes());
+    let d = drawer(&fake.path);
+    let drawing = drawn(&d, Source { view: Some(7), ..structurizr("workspace") });
+    for bad in ["script", "alert", "foreignObject", "a.b", "href", "data-line"] {
+        assert!(!drawing.svg.contains(bad), "{bad}: {}", drawing.svg);
+    }
+    assert!(drawing.svg.contains("<rect"));
+    assert!(drawing.spots.iter().all(|s| s.link.is_none() && s.line == 0), "{:?}", drawing.spots);
+}
+
 // ---- Programs that only say they are it ------------------------------------------------------------------------
 
 /// A script in a folder of its own. It is called `<name>-program`, and writes the numbers of its processes to `pids`.
@@ -1163,6 +1438,7 @@ fn good() -> Drawing {
         kind: "k".into(),
         title: "<b>t</b>".into(),
         warnings: vec![Warning { code: "c".into(), text: "<i>w</i>".into() }],
+        views: Views::default(),
         spots: vec![],
     }
 }
@@ -1260,7 +1536,7 @@ fn wrong_answers() {
             ("utf16", with(svg, b"<\0s\0v\0g\0")),
             ("no-svg", other("<html/>")),
             ("a-dtd", other("<!DOCTYPE svg><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>")),
-            ("fault", [b"ZNE2\x09", &failure.bytes()[5..]].concat()),
+            ("fault", [b"ZNE3\x09", &failure.bytes()[5..]].concat()),
             ("a-byte-more-after-an-error", [&failure.bytes()[..], b"x"].concat()),
         ] {
             s.spawn(move || assert_eq!(ask(name, &answer), Err(Trouble::NoAnswer), "{name}"));
@@ -1462,6 +1738,6 @@ fn the_program_does_not_outlive_its_reader() {
     drop(raw.0.stdin.take());
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.success())));
     let mut raw = Raw::new(Language::PlantUml);
-    raw.0.stdin.as_mut().unwrap().write_all(b"ZND4\0\0\0\xff\xff\xff\xff").unwrap();
+    raw.0.stdin.as_mut().unwrap().write_all(b"ZND5\0\0\0\xff\xff\xff\xff").unwrap();
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.code() == Some(1))));
 }

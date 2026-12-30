@@ -6,8 +6,8 @@
 
 use crate::bytes::Bytes;
 use crate::diagram_wire::{
-    read_drawing, read_failure, read_paths, Bounds, Drawing, Failure, Fault, Language, Part, Paths, Request, ALL,
-    FAILED,
+    read_drawing, read_failure, read_paths, read_view, Bounds, Drawing, Failure, Fault, Language, Part, Paths, Request,
+    Views, ALL, FAILED,
 };
 use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
@@ -16,6 +16,7 @@ use crate::{diagram_map, spawn, svg_clean};
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKWebpagePreferences;
 use roxmltree::Node;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{c_int, c_short, CString};
 use std::fs::File;
@@ -55,6 +56,8 @@ pub struct Source {
     pub text: Arc<str>,
     /// What the text may include. `None`: it includes nothing.
     pub includes: Option<Arc<Access>>,
+    /// `View::id`, if it is not the default one.
+    pub view: Option<u64>,
 }
 
 /// Why there is no picture.
@@ -71,6 +74,8 @@ pub enum Trouble {
     NoProcess(String),
     /// It ended, or its answer was wrong.
     NoAnswer,
+    /// One of the two above, after the list of views has come: another one may be drawn.
+    OfView(Views, Box<Trouble>),
 }
 
 /// Called on a background thread with the number of the job; `false`: the plugin is gone.
@@ -278,7 +283,7 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
-    let Source { language, dark, text, includes } = source;
+    let Source { language, dark, text, includes, view } = source;
     let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
     // Paths of the others are not known.
     let mut most = ALL;
@@ -298,8 +303,18 @@ fn draw(
     loop {
         let (files, links) = included.as_ref().map(|i| (i.files(), i.links())).unwrap_or_default();
         let bounds = Bounds { until: work.until(TO_DRAW), most };
-        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links, bounds };
-        let failure = match work.ask(&request.bytes(), |talk| read_drawing(talk))? {
+        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links, bounds, view };
+        // The list of the last try, if the first one crashed.
+        let views = RefCell::new(None);
+        let answer = work.ask(&request.bytes(), |talk| match language {
+            Language::Structurizr => read_view(talk, |v| _ = views.replace(Some(v))),
+            _ => read_drawing(talk),
+        });
+        let answer = answer.map_err(|trouble| match (trouble, views.take()) {
+            (it @ (Trouble::TooLong | Trouble::NoAnswer), Some(views)) => Trouble::OfView(views, Box::new(it)),
+            (it, _) => it,
+        });
+        let failure = match answer? {
             Ok(drawing) => {
                 let map = |root: Node| diagram_map::spots(root, drawing.size, language, &text);
                 let Some((svg, spots)) = svg_clean::clean_and(&drawing.svg, drawing.size, map) else {

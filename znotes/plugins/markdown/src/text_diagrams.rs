@@ -438,7 +438,7 @@ impl App {
         let look = self.tabs.get(&key).and_then(|t| t.look.as_ref());
         let view = look.and_then(|l| l.diagrams.values().next()).map(|d| &d.view);
         let dark = view.map_or_else(sheet::is_app_dark, BlockView::is_dark);
-        Source { language, dark, text, includes }
+        Source { language, dark, text, includes, view: None }
     }
 
     /// Asks for pictures and pixels of the diagrams on the screen, if they are not there.

@@ -1,0 +1,179 @@
+//! From a text to words: lines that go on, blocks of text, quotes, `${names}`.
+
+use super::{wrong, Result, Says};
+use std::collections::HashMap;
+
+/// Of a value and of a word with values in it, in bytes.
+const LONGEST_VALUE: usize = 64 << 10;
+/// All values that are put into a text.
+const MOST_VALUES: usize = 4 << 20;
+
+/// A line, together with those it goes on in.
+#[derive(Debug, PartialEq)]
+pub struct Line {
+    /// Where it starts, from 1.
+    pub number: u32,
+    pub text: String,
+    /// What stands between `"""` and `"""` after it.
+    pub block: Option<String>,
+}
+
+pub fn is_remark(line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with("//") || line.starts_with('#')
+}
+
+/// The number is that of a block of text without an end.
+pub fn lines(text: &str) -> std::result::Result<Vec<Line>, u32> {
+    const MARK: &str = "\"\"\"";
+    let mut out = Vec::new();
+    let mut line = Line { number: 0, text: String::new(), block: None };
+    // The first line of a block says how far all of them are moved.
+    let mut block: Option<Vec<&str>> = None;
+    let mut goes_on = false;
+    for (n, its) in text.trim_start_matches('\u{feff}').split('\n').enumerate() {
+        let its = its.strip_suffix('\r').unwrap_or(its);
+        if let Some(body) = &mut block {
+            if !its.ends_with(MARK) {
+                body.push(its);
+                continue;
+            }
+            let edge = body.first().map_or(0, |l| l.len() - l.trim_start().len());
+            let moved: Vec<&str> = body.iter().map(|l| l.get(edge..).unwrap_or("")).collect();
+            line.block = Some(moved.join("\n"));
+            block = None;
+            out.push(std::mem::replace(&mut line, Line { number: 0, text: String::new(), block: None }));
+            continue;
+        }
+        if !goes_on {
+            line = Line { number: n as u32 + 1, text: String::new(), block: None };
+        }
+        let more = if goes_on { its.trim_start() } else { its };
+        goes_on = false;
+        if is_remark(its) {
+            line.text.push_str(more);
+        } else if let Some(start) = more.strip_suffix('\\') {
+            line.text.push_str(start);
+            goes_on = true;
+            continue;
+        } else if let Some(start) = more.strip_suffix(MARK) {
+            line.text.push_str(start);
+            block = Some(Vec::new());
+            continue;
+        } else {
+            line.text.push_str(more);
+        }
+        out.push(std::mem::replace(&mut line, Line { number: 0, text: String::new(), block: None }));
+    }
+    if block.is_some() {
+        return Err(line.number);
+    }
+    if goes_on {
+        out.push(line);
+    }
+    Ok(out)
+}
+
+/// Words of a line. One in quotes may have spaces in it, `\"` and `\n`.
+pub fn words(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let (mut is_open, mut is_quoted) = (false, false);
+    let mut rest = line.trim().chars().peekable();
+    while let Some(c) = rest.next() {
+        if !is_open {
+            is_quoted = c == '"';
+            is_open = is_quoted || !c.is_whitespace();
+            if !is_open || is_quoted {
+                continue;
+            }
+        }
+        match c {
+            '\\' if rest.peek() == Some(&'"') => {
+                word.push('"');
+                rest.next();
+            }
+            '\\' if rest.peek() == Some(&'n') => {
+                word.push('\n');
+                rest.next();
+            }
+            _ if (is_quoted && c == '"') || (!is_quoted && c.is_whitespace()) => {
+                out.push(std::mem::take(&mut word));
+                is_open = false;
+            }
+            _ => word.push(c),
+        }
+    }
+    if is_open {
+        out.push(word);
+    }
+    out
+}
+
+fn is_of_name(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-_.".contains(c)
+}
+
+/// `!const` and `!var`. Nothing else has a value: variables of the environment are not looked at.
+#[derive(Default)]
+pub struct Values {
+    /// The second: may it change?
+    known: HashMap<String, (String, bool)>,
+    /// How many bytes they have been put into words.
+    put: usize,
+}
+
+impl Values {
+    pub fn set(&mut self, name: &str, value: String, may_change: bool) -> Result<()> {
+        if name.is_empty() || !name.chars().all(is_of_name) {
+            return wrong(Says::WrongName, &[name]);
+        }
+        if value.len() > LONGEST_VALUE {
+            return wrong(Says::TooLongValues, &[]);
+        }
+        if self.known.get(name).is_some_and(|old| !(may_change && old.1)) {
+            return wrong(Says::Exists, &[name]);
+        }
+        self.known.insert(name.into(), (value, may_change));
+        Ok(())
+    }
+
+    /// The word with values in the place of their names. A name in a value stays: it has been replaced where the value was
+    /// given. So does a name that nobody has declared.
+    pub fn put(&mut self, word: String) -> Result<String> {
+        if !word.contains("${") {
+            return Ok(word);
+        }
+        // The length is known before anything is put together.
+        let length = parts(&word, &self.known).try_fold(0, |sum: usize, p| sum.checked_add(p.len()));
+        let length = length.filter(|l| *l <= LONGEST_VALUE.max(word.len()) && self.put + l <= MOST_VALUES);
+        let Some(length) = length else { return wrong(Says::TooLongValues, &[]) };
+        self.put += length;
+        let mut out = String::with_capacity(length);
+        parts(&word, &self.known).for_each(|p| out.push_str(p));
+        Ok(out)
+    }
+}
+
+fn parts<'a>(word: &'a str, known: &'a HashMap<String, (String, bool)>) -> impl Iterator<Item = &'a str> {
+    let mut rest = word;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        if let Some(start) = rest.strip_prefix("${") {
+            let end = start.find(|c| !is_of_name(c)).unwrap_or(start.len());
+            let value = known.get(&start[..end]).filter(|_| start[end..].starts_with('}'));
+            if let Some((value, _)) = value {
+                rest = &start[end + 1..];
+                return Some(value.as_str());
+            }
+        }
+        // Up to the next name, at least one character.
+        let first = rest.chars().next().map_or(1, char::len_utf8);
+        let end = rest[first..].find("${").map_or(rest.len(), |i| i + first);
+        let part;
+        (part, rest) = rest.split_at(end);
+        Some(part)
+    })
+}

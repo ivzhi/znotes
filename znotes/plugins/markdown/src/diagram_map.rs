@@ -73,7 +73,7 @@ fn middle([x, y, width, height]: [f32; 4], part: f32) -> [f32; 4] {
 /// `size`: of the picture, in points. `text`: of its block.
 pub fn spots<'a>(root: Node<'a, '_>, size: (f64, f64), language: Language, text: &'a str) -> Vec<Spot> {
     let lines = match language {
-        Language::Mermaid => None,
+        Language::Mermaid | Language::Structurizr => None,
         Language::PlantUml => Some(Lines::new(root, text)),
     };
     let count = split(text).count() as u32;

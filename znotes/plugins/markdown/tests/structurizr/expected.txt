@@ -1,0 +1,619 @@
+FILE own/bad-no-element.dsl
+ERROR 9
+FILE own/bad-subject.dsl
+ERROR 8
+FILE own/bad-wrong-kind.dsl
+ERROR 9
+FILE own/expressions.dsl
+VIEW SystemLandscapeView	everything	System Landscape View			
+  E CustomElement	Terminal		In the shop		Element,Metal
+  E Person	Clerk				Element,Person,Staff,Internal
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Bank				Element,Software System,External
+  E SoftwareSystem	Mail				Element,Software System,External
+  E SoftwareSystem	Shop		Sells		Element,Software System
+  R Bank	Mail	Sends	
+  R Clerk	Shop	Uses	
+  R Clerk	Terminal	Touches	
+  R Customer	Shop	Visits	HTTPS
+  R Mail	Customer	Delivers	
+  R Shop	Bank	Charges	HTTPS
+  R Terminal	Bank	Is served by	
+VIEW SystemLandscapeView	byTag	System Landscape View			
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Bank				Element,Software System,External
+  E SoftwareSystem	Mail				Element,Software System,External
+  R Bank	Mail	Sends	
+  R Mail	Customer	Delivers	
+VIEW SystemLandscapeView	notTag	System Landscape View			
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Bank				Element,Software System,External
+  E SoftwareSystem	Mail				Element,Software System,External
+  R Bank	Mail	Sends	
+  R Mail	Customer	Delivers	
+VIEW SystemLandscapeView	byType	System Landscape View			
+  E Person	Clerk				Element,Person,Staff,Internal
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Bank				Element,Software System,External
+  E SoftwareSystem	Mail				Element,Software System,External
+  E SoftwareSystem	Shop		Sells		Element,Software System
+  R Bank	Mail	Sends	
+  R Clerk	Shop	Uses	
+  R Customer	Shop	Visits	HTTPS
+  R Mail	Customer	Delivers	
+VIEW SystemLandscapeView	both	System Landscape View			
+  E CustomElement	Terminal		In the shop		Element,Metal
+  E SoftwareSystem	Bank				Element,Software System,External
+  E SoftwareSystem	Mail				Element,Software System,External
+  E SoftwareSystem	Shop		Sells		Element,Software System
+  R Bank	Mail	Sends	
+  R Shop	Bank	Charges	HTTPS
+  R Terminal	Bank	Is served by	
+VIEW SystemContextView	reluctant	System Context View: Shop		Only its own relationships	
+  E Person	Clerk				Element,Person,Staff,Internal
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Bank				Element,Software System,External
+  E SoftwareSystem	Shop		Sells		Element,Software System
+  R Clerk	Shop	Uses	
+  R Customer	Shop	Visits	HTTPS
+  R Shop	Bank	Charges	HTTPS
+VIEW SystemContextView	before	System Context View: Shop			
+  E Person	Clerk				Element,Person,Staff,Internal
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Shop		Sells		Element,Software System
+  R Clerk	Shop	Uses	
+  R Customer	Shop	Visits	HTTPS
+VIEW SystemContextView	behind	System Context View: Shop			
+  E SoftwareSystem	Bank				Element,Software System,External
+  E SoftwareSystem	Shop		Sells		Element,Software System
+  R Shop	Bank	Charges	HTTPS
+VIEW SystemContextView	alone	System Context View: Shop			
+  E SoftwareSystem	Shop		Sells		Element,Software System
+VIEW ContainerView	usual	Container View: Shop			
+  E Container	Shop/API			Rust	Element,Container,Back
+  E Container	Shop/Database			PostgreSQL	Element,Container,Back,Storage
+  E Container	Shop/Web		Pages	JS	Element,Container,Front
+  E Person	Clerk				Element,Person,Staff,Internal
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Bank				Element,Software System,External
+  R Customer	Shop/Web	Visits	HTTPS
+  R Shop/API	Bank	Charges	HTTPS
+  R Shop/API	Shop/Database	Reads	
+  R Shop/API	Shop/Database	Writes	SQL
+  R Shop/Web	Shop/API	Calls	JSON
+VIEW ContainerView	byParent	Container View: Shop			
+  E Container	Shop/API			Rust	Element,Container,Back
+  E Container	Shop/Web		Pages	JS	Element,Container,Front
+  E Person	Customer		Buys		Element,Person,External
+  R Customer	Shop/Web	Visits	HTTPS
+  R Shop/Web	Shop/API	Calls	JSON
+VIEW ContainerView	between	Container View: Shop			
+  E Container	Shop/Web		Pages	JS	Element,Container,Front
+  E Person	Customer		Buys		Element,Person,External
+VIEW ContainerView	relation	Container View: Shop			
+  E Container	Shop/API			Rust	Element,Container,Back
+  E Container	Shop/Web		Pages	JS	Element,Container,Front
+  E SoftwareSystem	Bank				Element,Software System,External
+  R Shop/Web	Shop/API	Calls	JSON
+VIEW ContainerView	back	Container View: Shop			
+  E Container	Shop/API			Rust	Element,Container,Back
+  E Container	Shop/Web		Pages	JS	Element,Container,Front
+  E Person	Clerk				Element,Person,Staff,Internal
+  E Person	Customer		Buys		Element,Person,External
+  E SoftwareSystem	Bank				Element,Software System,External
+  R Customer	Shop/Web	Visits	HTTPS
+  R Shop/API	Bank	Charges	HTTPS
+VIEW ComponentView	inside	Component View: Shop - API			
+  E Component	Shop/API/Orders		Takes orders	Rust	Element,Component
+  E Component	Shop/API/Stock			Rust	Element,Component,Important
+  E Container	Shop/Database			PostgreSQL	Element,Container,Back,Storage
+  E Container	Shop/Web		Pages	JS	Element,Container,Front
+  E SoftwareSystem	Bank				Element,Software System,External
+  R Shop/API/Orders	Bank	Charges	HTTPS
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/API/Stock	Shop/Database	Reads	
+  R Shop/Web	Shop/API/Orders	Calls	JSON
+VIEW ComponentView	reluctantly	Component View: Shop - API			
+  E Component	Shop/API/Orders		Takes orders	Rust	Element,Component
+  E Component	Shop/API/Stock			Rust	Element,Component,Important
+  E Container	Shop/Database			PostgreSQL	Element,Container,Back,Storage
+  E Container	Shop/Web		Pages	JS	Element,Container,Front
+  E SoftwareSystem	Bank				Element,Software System,External
+  R Shop/API/Orders	Bank	Charges	HTTPS
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/API/Stock	Shop/Database	Reads	
+  R Shop/Web	Shop/API/Orders	Calls	JSON
+VIEW ComponentView	chosen	Component View: Shop - API			
+  E Component	Shop/API/Stock			Rust	Element,Component,Important
+VIEW ComponentView	couplings	Component View: Shop - API			
+  E Component	Shop/API/Orders		Takes orders	Rust	Element,Component
+  E Component	Shop/API/Stock			Rust	Element,Component,Important
+  E Container	Shop/Database			PostgreSQL	Element,Container,Back,Storage
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/API/Stock	Shop/Database	Reads	
+FILE own/groups.dsl
+VIEW SystemLandscapeView	one	System Landscape View			
+  E Person	C	Outer.Inner			Element,Person
+  E SoftwareSystem	A	Outer			Element,Software System
+  E SoftwareSystem	B	Outer.Inner			Element,Software System
+  R A	B		
+VIEW SystemLandscapeView	two	System Landscape View			
+  E CustomElement	M	Outer.Inner			Element
+  E SoftwareSystem	A	Outer			Element,Software System
+  E SoftwareSystem	D				Element,Software System
+  R D	A		
+  R M	A		
+VIEW SystemLandscapeView	three	System Landscape View			
+  E Person	C	Outer.Inner			Element,Person
+  E SoftwareSystem	A	Outer			Element,Software System
+  E SoftwareSystem	B	Outer.Inner			Element,Software System
+  E SoftwareSystem	D				Element,Software System
+  R A	B		
+  R C	D		
+  R D	A		
+FILE own/implied.dsl
+VIEW SystemLandscapeView	one	System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B	First	
+  R A	B	Second	
+  R B	A	Once	
+VIEW ContainerView	two	Container View: A			
+  E Container	A/A1				Element,Container
+  E SoftwareSystem	B				Element,Software System
+  R A/A1	B	First	
+  R A/A1	B	Second	
+  R B	A/A1	Once	
+VIEW ComponentView	three	Component View: A - A1			
+  E Component	A/A1/A2				Element,Component
+  E SoftwareSystem	B				Element,Software System
+  R A/A1/A2	B	First	
+  R A/A1/A2	B	Second	
+FILE own/made.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E CustomElement	Machine	Company			Element
+  E Person	User				Element,Person
+  E SoftwareSystem	Art	Company/Shop			Element,Software System
+  E SoftwareSystem	Zoo	Company/Shop			Element,Software System
+  R Art	Zoo	Looks	
+  R Machine	Art	Runs	
+  R User	Art	Reads	
+VIEW SystemContextView		System Context View: Art			
+  E CustomElement	Machine	Company			Element
+  E Person	User				Element,Person
+  E SoftwareSystem	Art	Company/Shop			Element,Software System
+  E SoftwareSystem	Zoo	Company/Shop			Element,Software System
+  R Art	Zoo	Looks	
+  R Machine	Art	Runs	
+  R User	Art	Reads	
+VIEW ContainerView		Container View: Art			
+  E Container	Art/App	Front			Element,Container
+  E Container	Art/Web	Front			Element,Container
+  E Person	User				Element,Person
+  E SoftwareSystem	Zoo	Company/Shop			Element,Software System
+  R Art/Web	Zoo	Looks	
+  R User	Art/Web	Reads	
+VIEW ComponentView		Component View: Art - App			
+  E Component	Art/App/Screen				Element,Component
+VIEW ComponentView		Component View: Art - Web			
+  E Component	Art/Web/Page	Pages			Element,Component
+  E Component	Art/Web/Page 2	Pages/More			Element,Component
+  E Person	User				Element,Person
+  E SoftwareSystem	Zoo	Company/Shop			Element,Software System
+  R Art/Web/Page	Zoo	Looks	
+  R User	Art/Web/Page	Reads	
+VIEW SystemContextView		System Context View: Zoo			
+  E SoftwareSystem	Art	Company/Shop			Element,Software System
+  E SoftwareSystem	Zoo	Company/Shop			Element,Software System
+  R Art	Zoo	Looks	
+VIEW ContainerView		Container View: Zoo			
+  E Container	Zoo/Inside				Element,Container
+  E SoftwareSystem	Art	Company/Shop			Element,Software System
+  R Art	Zoo/Inside	Looks	
+FILE own/names.dsl
+VIEW ContainerView		Container View: A first two and second	Containers of A	It has a title	
+  E Container	A first two and second/B			Added	Element,Container,Later,And later
+  E Container	A first two and second/Other				Element,Container
+  E SoftwareSystem	Z		Several\n  lines		Element,Software System
+  R A first two and second/B	A first two and second/Other	Back	HTTP
+  R A first two and second/B	Z	Out	
+  R A first two and second/Other	A first two and second/B	Across	
+  R Z	A first two and second/Other	Again	
+VIEW ContainerView		Container View: A first two and second			
+  E Container	A first two and second/B			Added	Element,Container,Later,And later
+  E Container	A first two and second/Other				Element,Container
+  E SoftwareSystem	Z		Several\n  lines		Element,Software System
+  R A first two and second/B	A first two and second/Other	Back	HTTP
+  R A first two and second/B	Z	Out	
+  R A first two and second/Other	A first two and second/B	Across	
+  R Z	A first two and second/Other	Again	
+VIEW ComponentView		Component View: A first two and second - B			
+  E Component	A first two and second/B/C				Element,Component
+  E Component	A first two and second/B/D				Element,Component,Tag one,Tag two
+  E Container	A first two and second/Other				Element,Container
+  E SoftwareSystem	Z		Several\n  lines		Element,Software System
+  R A first two and second/B/C	A first two and second/B/D	In	
+  R A first two and second/B/C	Z	Out	
+  R A first two and second/B/D	A first two and second/Other	Back	HTTP
+  R A first two and second/Other	A first two and second/B/C	Across	
+  R Z	A first two and second/Other	Again	
+VIEW ComponentView	other	Component View: A first two and second - Other		With a key	default
+  E Component	A first two and second/Other/C				Element,Component
+  E SoftwareSystem	Z		Several\n  lines		Element,Software System
+  R Z	A first two and second/Other/C	Again	
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A first two and second		one\ntwo ${NOBODY}		Element,Software System
+  E SoftwareSystem	Z		Several\n  lines		Element,Software System
+  R A first two and second	Z	Out	
+  R Z	A first two and second	Again	
+FILE upstream/amazon-web-services-local.dsl
+VIEW DeploymentView	AmazonWebServicesDeployment	Deployment View: Spring PetClinic - Live			
+FILE upstream/amazon-web-services.dsl
+VIEW DeploymentView	AmazonWebServicesDeployment	Deployment View: Spring PetClinic - Live			
+FILE upstream/big-bank-plc.dsl
+VIEW SystemLandscapeView	SystemLandscape	System Landscape View			
+  E Person	Back Office Staff	Big Bank plc	Administration and support staff within the bank.		Element,Person,Bank Staff
+  E Person	Customer Service Staff	Big Bank plc	Customer service staff within the bank.		Element,Person,Bank Staff
+  E Person	Personal Banking Customer		A customer of the bank, with personal bank accounts.		Element,Person,Customer
+  E SoftwareSystem	ATM	Big Bank plc	Allows customers to withdraw cash.		Element,Software System,Existing System
+  E SoftwareSystem	E-mail System	Big Bank plc	The internal Microsoft Exchange e-mail system.		Element,Software System,Existing System
+  E SoftwareSystem	Internet Banking System	Big Bank plc	Allows customers to view information about their bank accounts, and make payments.		Element,Software System
+  E SoftwareSystem	Mainframe Banking System	Big Bank plc	Stores all of the core banking information about customers, accounts, transactions, etc.		Element,Software System,Existing System
+  R ATM	Mainframe Banking System	Uses	
+  R Back Office Staff	Mainframe Banking System	Uses	
+  R Customer Service Staff	Mainframe Banking System	Uses	
+  R E-mail System	Personal Banking Customer	Sends e-mails to	
+  R Internet Banking System	E-mail System	Sends e-mail using	
+  R Internet Banking System	Mainframe Banking System	Gets account information from, and makes payments using	
+  R Personal Banking Customer	ATM	Withdraws cash using	
+  R Personal Banking Customer	Customer Service Staff	Asks questions to	Telephone
+  R Personal Banking Customer	Internet Banking System	Views account balances, and makes payments using	
+VIEW SystemContextView	SystemContext	System Context View: Internet Banking System			
+  E Person	Personal Banking Customer		A customer of the bank, with personal bank accounts.		Element,Person,Customer
+  E SoftwareSystem	E-mail System	Big Bank plc	The internal Microsoft Exchange e-mail system.		Element,Software System,Existing System
+  E SoftwareSystem	Internet Banking System	Big Bank plc	Allows customers to view information about their bank accounts, and make payments.		Element,Software System
+  E SoftwareSystem	Mainframe Banking System	Big Bank plc	Stores all of the core banking information about customers, accounts, transactions, etc.		Element,Software System,Existing System
+  R E-mail System	Personal Banking Customer	Sends e-mails to	
+  R Internet Banking System	E-mail System	Sends e-mail using	
+  R Internet Banking System	Mainframe Banking System	Gets account information from, and makes payments using	
+  R Personal Banking Customer	Internet Banking System	Views account balances, and makes payments using	
+VIEW ContainerView	Containers	Container View: Internet Banking System			
+  E Container	Internet Banking System/API Application		Provides Internet banking functionality via a JSON/HTTPS API.	Java and Spring MVC	Element,Container
+  E Container	Internet Banking System/Database		Stores user registration information, hashed authentication credentials, access logs, etc.	Oracle Database Schema	Element,Container,Database
+  E Container	Internet Banking System/Mobile App		Provides a limited subset of the Internet banking functionality to customers via their mobile device.	Xamarin	Element,Container,Mobile App
+  E Container	Internet Banking System/Single-Page Application		Provides all of the Internet banking functionality to customers via their web browser.	JavaScript and Angular	Element,Container,Web Browser
+  E Container	Internet Banking System/Web Application		Delivers the static content and the Internet banking single page application.	Java and Spring MVC	Element,Container
+  E Person	Personal Banking Customer		A customer of the bank, with personal bank accounts.		Element,Person,Customer
+  E SoftwareSystem	E-mail System	Big Bank plc	The internal Microsoft Exchange e-mail system.		Element,Software System,Existing System
+  E SoftwareSystem	Mainframe Banking System	Big Bank plc	Stores all of the core banking information about customers, accounts, transactions, etc.		Element,Software System,Existing System
+  R E-mail System	Personal Banking Customer	Sends e-mails to	
+  R Internet Banking System/API Application	E-mail System	Sends e-mail using	
+  R Internet Banking System/API Application	Internet Banking System/Database	Reads from and writes to	JDBC
+  R Internet Banking System/API Application	Mainframe Banking System	Makes API calls to	XML/HTTPS
+  R Internet Banking System/Mobile App	Internet Banking System/API Application	Makes API calls to	JSON/HTTPS
+  R Internet Banking System/Single-Page Application	Internet Banking System/API Application	Makes API calls to	JSON/HTTPS
+  R Internet Banking System/Web Application	Internet Banking System/Single-Page Application	Delivers to the customer's web browser	
+  R Personal Banking Customer	Internet Banking System/Mobile App	Views account balances, and makes payments using	
+  R Personal Banking Customer	Internet Banking System/Single-Page Application	Views account balances, and makes payments using	
+  R Personal Banking Customer	Internet Banking System/Web Application	Visits bigbank.com/ib using	HTTPS
+VIEW ComponentView	Components	Component View: Internet Banking System - API Application			
+  E Component	Internet Banking System/API Application/Accounts Summary Controller		Provides customers with a summary of their bank accounts.	Spring MVC Rest Controller	Element,Component
+  E Component	Internet Banking System/API Application/E-mail Component		Sends e-mails to users.	Spring Bean	Element,Component
+  E Component	Internet Banking System/API Application/Mainframe Banking System Facade		A facade onto the mainframe banking system.	Spring Bean	Element,Component
+  E Component	Internet Banking System/API Application/Reset Password Controller		Allows users to reset their passwords with a single use URL.	Spring MVC Rest Controller	Element,Component
+  E Component	Internet Banking System/API Application/Security Component		Provides functionality related to signing in, changing passwords, etc.	Spring Bean	Element,Component
+  E Component	Internet Banking System/API Application/Sign In Controller		Allows users to sign in to the Internet Banking System.	Spring MVC Rest Controller	Element,Component
+  E Container	Internet Banking System/Database		Stores user registration information, hashed authentication credentials, access logs, etc.	Oracle Database Schema	Element,Container,Database
+  E Container	Internet Banking System/Mobile App		Provides a limited subset of the Internet banking functionality to customers via their mobile device.	Xamarin	Element,Container,Mobile App
+  E Container	Internet Banking System/Single-Page Application		Provides all of the Internet banking functionality to customers via their web browser.	JavaScript and Angular	Element,Container,Web Browser
+  E SoftwareSystem	E-mail System	Big Bank plc	The internal Microsoft Exchange e-mail system.		Element,Software System,Existing System
+  E SoftwareSystem	Mainframe Banking System	Big Bank plc	Stores all of the core banking information about customers, accounts, transactions, etc.		Element,Software System,Existing System
+  R Internet Banking System/API Application/Accounts Summary Controller	Internet Banking System/API Application/Mainframe Banking System Facade	Uses	
+  R Internet Banking System/API Application/E-mail Component	E-mail System	Sends e-mail using	
+  R Internet Banking System/API Application/Mainframe Banking System Facade	Mainframe Banking System	Makes API calls to	XML/HTTPS
+  R Internet Banking System/API Application/Reset Password Controller	Internet Banking System/API Application/E-mail Component	Uses	
+  R Internet Banking System/API Application/Reset Password Controller	Internet Banking System/API Application/Security Component	Uses	
+  R Internet Banking System/API Application/Security Component	Internet Banking System/Database	Reads from and writes to	JDBC
+  R Internet Banking System/API Application/Sign In Controller	Internet Banking System/API Application/Security Component	Uses	
+  R Internet Banking System/Mobile App	Internet Banking System/API Application/Accounts Summary Controller	Makes API calls to	JSON/HTTPS
+  R Internet Banking System/Mobile App	Internet Banking System/API Application/Reset Password Controller	Makes API calls to	JSON/HTTPS
+  R Internet Banking System/Mobile App	Internet Banking System/API Application/Sign In Controller	Makes API calls to	JSON/HTTPS
+  R Internet Banking System/Single-Page Application	Internet Banking System/API Application/Accounts Summary Controller	Makes API calls to	JSON/HTTPS
+  R Internet Banking System/Single-Page Application	Internet Banking System/API Application/Reset Password Controller	Makes API calls to	JSON/HTTPS
+  R Internet Banking System/Single-Page Application	Internet Banking System/API Application/Sign In Controller	Makes API calls to	JSON/HTTPS
+VIEW DynamicView	SignIn	Dynamic View: Internet Banking System - API Application		Summarises how the sign in feature works in the single-page application.	
+VIEW DeploymentView	DevelopmentDeployment	Deployment View: Internet Banking System - Development			
+VIEW DeploymentView	LiveDeployment	Deployment View: Internet Banking System - Live			
+FILE upstream/color-schemes.dsl
+VIEW SystemLandscapeView		System Landscape View			
+FILE upstream/constant.dsl
+ERROR 3
+FILE upstream/constants-and-variables-from-workspace-extension-parent.dsl
+VIEW SystemLandscapeView		System Landscape View			
+FILE upstream/custom-view-animation.dsl
+VIEW CustomView		Custom View: 			
+VIEW CustomView		Custom View: 			
+FILE upstream/deployment-environment-empty.dsl
+VIEW SystemLandscapeView		System Landscape View			
+FILE upstream/deployment-groups-flat.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	Software System				Element,Software System
+VIEW SystemContextView		System Context View: Software System			
+  E SoftwareSystem	Software System				Element,Software System
+VIEW ContainerView		Container View: Software System			
+  E Container	Software System/API				Element,Container
+  E Container	Software System/DB				Element,Container
+  R Software System/API	Software System/DB	Uses	
+VIEW DeploymentView		Deployment View: Software System - WithDeploymentGroups			
+VIEW DeploymentView		Deployment View: Software System - WithoutDeploymentGroups			
+FILE upstream/deployment-groups-hierarchical.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	Software System				Element,Software System
+VIEW SystemContextView		System Context View: Software System			
+  E SoftwareSystem	Software System				Element,Software System
+VIEW ContainerView		Container View: Software System			
+  E Container	Software System/API				Element,Container
+  E Container	Software System/DB				Element,Container
+  R Software System/API	Software System/DB	Uses	
+VIEW DeploymentView		Deployment View: Software System - WithDeploymentGroups			
+VIEW DeploymentView		Deployment View: Software System - WithDeploymentGroupsAgain			
+VIEW DeploymentView		Deployment View: Software System - WithoutDeploymentGroups			
+FILE upstream/deployment-view-animation.dsl
+VIEW DeploymentView		Deployment View: Software System - Live			
+VIEW DeploymentView		Deployment View: Software System - Live			
+VIEW DeploymentView		Deployment View: Software System - Live			
+VIEW DeploymentView		Deployment View: Software System - Live			
+VIEW DeploymentView		Deployment View: Software System - Live			
+FILE upstream/dynamic-view-with-custom-elements.dsl
+VIEW DynamicView		Dynamic View			
+FILE upstream/dynamic-view-with-explicit-ordering.dsl
+VIEW DynamicView		Dynamic View			
+FILE upstream/dynamic-view-with-explicit-relationships.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B	Async	
+  R A	B	Sync	
+VIEW DynamicView		Dynamic View			
+FILE upstream/dynamic.dsl
+VIEW DynamicView		Dynamic View			
+VIEW DynamicView		Dynamic View			
+FILE upstream/enterprise.dsl
+ERROR 4
+FILE upstream/exclude-implied-relationship.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+FILE upstream/exclude-relationships.dsl
+VIEW SystemContextView		System Context View: Software System			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System				Element,Software System
+FILE upstream/filteredviews.dsl
+VIEW SystemLandscapeView	FullLandscape	System Landscape View		System Landscape, current and future	
+  E Person	Customer		A description of the user.		Element,Person
+  E SoftwareSystem	Software System A		A description of software system A.		Element,Software System
+  E SoftwareSystem	Software System B		A description of software system B.		Element,Software System,Future
+  R Customer	Software System A	Uses for task 1	
+  R Customer	Software System A	Uses for tasks 1 and 2	
+  R Customer	Software System B	Uses for task 2	
+VIEW FilteredView	CurrentLandscape	Filtered: System Landscape View		The current system landscape.	
+VIEW FilteredView	FutureLandscape	Filtered: System Landscape View		The future state system landscape after Software System B is live.	
+FILE upstream/financial-risk-system.dsl
+VIEW SystemContextView	Context	System Context View: Financial Risk System		An example System Context diagram for the Financial Risk System architecture kata.	
+  E Person	Business User		A regular business user.		Element,Person
+  E Person	Configuration User		A regular business user who can also configure the parameters used in the risk calculations.		Element,Person
+  E SoftwareSystem	Active Directory		The bank's authentication and authorisation system.		Element,Software System
+  E SoftwareSystem	Central Monitoring Service		The bank's central monitoring and alerting dashboard.		Element,Software System
+  E SoftwareSystem	E-mail system		The bank's Microsoft Exchange system.		Element,Software System
+  E SoftwareSystem	Financial Risk System		Calculates the bank's exposure to risk for product X.		Element,Software System,Financial Risk System
+  E SoftwareSystem	Reference Data System		Manages reference data for all counterparties the bank interacts with.		Element,Software System
+  E SoftwareSystem	Reference Data System v2.0		Manages reference data for all counterparties the bank interacts with.		Element,Software System,Future State
+  E SoftwareSystem	Trade Data System		The system of record for trades of type X.		Element,Software System
+  R Business User	Financial Risk System	Views reports using	
+  R Configuration User	Financial Risk System	Configures parameters using	
+  R E-mail system	Business User	Sends a notification that a report is ready to	E-mail message
+  R Financial Risk System	Active Directory	Uses for user authentication and authorisation	
+  R Financial Risk System	Central Monitoring Service	Sends critical failure alerts to	SNMP
+  R Financial Risk System	E-mail system	Sends a notification that a report is ready to	
+  R Financial Risk System	Reference Data System	Gets counterparty data from	
+  R Financial Risk System	Reference Data System v2.0	Gets counterparty data from	
+  R Financial Risk System	Trade Data System	Gets trade data from	
+FILE upstream/find-element-hierarchical.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A				Element,Software System
+VIEW ContainerView		Container View: A			
+  E Container	A/B				Element,Container
+VIEW ComponentView		Component View: A - B			
+  E Component	A/B/C				Element,Component
+FILE upstream/getting-started-short.dsl
+VIEW SystemContextView		System Context View: Software System			
+  E Person	User		A user of my software system.		Element,Person
+  E SoftwareSystem	Software System		My software system.		Element,Software System
+  R User	Software System	Uses	
+FILE upstream/getting-started.dsl
+VIEW SystemContextView		System Context View: Software System			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System				Element,Software System
+  R User	Software System	Uses	
+FILE upstream/group-url.dsl
+ERROR 6
+FILE upstream/group-without-brace.dsl
+ERROR 4
+FILE upstream/groups-nested.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A	Organisation/Department A			Element,Software System
+  E SoftwareSystem	B	Organisation/Department B			Element,Software System
+  E SoftwareSystem	C	Organisation			Element,Software System
+FILE upstream/groups.dsl
+VIEW ContainerView		Container View: Software System			
+  E Container	Software System/Service 1 API	Service 1			Element,Container
+  E Container	Software System/Service 1 Database	Service 1			Element,Container
+  E Container	Software System/Service 2 API	Service 2			Element,Container
+  E Container	Software System/Service 2 Database	Service 2			Element,Container
+  R Software System/Service 1 API	Software System/Service 1 Database	Reads from and writes to	
+  R Software System/Service 1 API	Software System/Service 2 API	Uses	
+  R Software System/Service 2 API	Software System/Service 2 Database	Reads from and writes to	
+VIEW DeploymentView		Deployment View: Software System - Live			
+FILE upstream/hierarchical-identifiers-and-deployment-nodes-1.dsl
+VIEW DeploymentView		Deployment View: Live			
+FILE upstream/hierarchical-identifiers-and-deployment-nodes-2.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	SS				Element,Software System
+VIEW SystemContextView		System Context View: SS			
+  E SoftwareSystem	SS				Element,Software System
+VIEW DeploymentView		Deployment View: SS - Environment			
+FILE upstream/hierarchical-identifiers-and-deployment-nodes-3.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	SS				Element,Software System
+VIEW SystemContextView		System Context View: SS			
+  E SoftwareSystem	SS				Element,Software System
+VIEW ContainerView		Container View: SS			
+  E Container	SS/C				Element,Container
+VIEW DeploymentView		Deployment View: SS - Environment			
+FILE upstream/hierarchical-identifiers-when-unassigned.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A				Element,Software System
+VIEW ContainerView		Container View: A			
+  E Container	A/B				Element,Container
+VIEW ComponentView		Component View: A - B			
+  E Component	A/B/C				Element,Component
+VIEW DeploymentView		Deployment View: Environment			
+FILE upstream/hierarchical-identifiers.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	A				Element,Person
+  E SoftwareSystem	B				Element,Software System
+VIEW SystemContextView		System Context View: B			
+  E SoftwareSystem	B				Element,Software System
+VIEW ContainerView		Container View: B			
+  E Container	B/C				Element,Container
+VIEW ComponentView		Component View: B - C			
+  E Component	B/C/A				Element,Component
+  E Component	B/C/D				Element,Component
+  R B/C/D	B/C/A		
+FILE upstream/identifiers.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System				Element,Software System
+  R User	Software System	Uses	
+VIEW SystemContextView		System Context View: Software System			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System				Element,Software System
+  R User	Software System	Uses	
+VIEW ContainerView		Container View: Software System			
+  E Container	Software System/Container				Element,Container
+  E Person	User				Element,Person
+  R User	Software System/Container	Uses	
+FILE upstream/include-implied-relationship.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B		
+FILE upstream/multi-line-with-error.dsl
+ERROR 8
+FILE upstream/multi-line.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	Software System				Element,Software System
+VIEW SystemContextView		System Context View: Software System			
+  E SoftwareSystem	Software System				Element,Software System
+FILE upstream/multiple-model-tokens.dsl
+ERROR 7
+FILE upstream/multiple-view-tokens.dsl
+ERROR 13
+FILE upstream/multiple-workspace-tokens.dsl
+ERROR 9
+FILE upstream/no-relationship.dsl
+VIEW ContainerView		Container View: Software System			
+  E Container	Software System/Backend		Description	Spring Boot	Element,Container
+  E Container	Software System/UI		Description	JavaScript and React	Element,Container
+  R Software System/UI	Software System/Backend	Makes API requests to	JSON/HTTPS
+VIEW DeploymentView		Deployment View: Software System - One			
+VIEW DeploymentView		Deployment View: Software System - Two			
+VIEW DeploymentView		Deployment View: Software System - Three			
+FILE upstream/parallel1.dsl
+VIEW DynamicView		Dynamic View: Software System			
+FILE upstream/parallel2.dsl
+VIEW DynamicView		Dynamic View			
+FILE upstream/parallel3.dsl
+VIEW DynamicView		Dynamic View			
+FILE upstream/relationship-already-exists.dsl
+ERROR 10
+FILE upstream/relationship-without-identifier.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B		
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B		
+VIEW SystemContextView		System Context View: B			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B		
+FILE upstream/shapes.dsl
+VIEW SystemLandscapeView	shapes	System Landscape View		An example of all shapes available in Structurizr.	
+  E Person	Person				Element,Person
+  E SoftwareSystem	Box				Element,Software System,Box
+  E SoftwareSystem	Circle				Element,Software System,Circle
+  E SoftwareSystem	Component				Element,Software System,Component
+  E SoftwareSystem	Cylinder				Element,Software System,Cylinder
+  E SoftwareSystem	Diamond				Element,Software System,Diamond
+  E SoftwareSystem	Ellipse				Element,Software System,Ellipse
+  E SoftwareSystem	Folder				Element,Software System,Folder
+  E SoftwareSystem	Hexagon				Element,Software System,Hexagon
+  E SoftwareSystem	Mobile Device Landscape				Element,Software System,Mobile Device Landscape
+  E SoftwareSystem	Mobile Device Portrait				Element,Software System,Mobile Device Portrait
+  E SoftwareSystem	Pipe				Element,Software System,Pipe
+  E SoftwareSystem	Robot				Element,Software System,Robot
+  E SoftwareSystem	RoundedBox				Element,Software System,RoundedBox
+  E SoftwareSystem	WebBrowser				Element,Software System,Web Browser
+FILE upstream/static-view-animation.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B		
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R A	B		
+FILE upstream/text-block.dsl
+VIEW ImageView	image				
+FILE upstream/this.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E CustomElement	Element				Element
+  E SoftwareSystem	Software System				Element,Software System
+  R Element	Software System		
+VIEW SystemContextView		System Context View: Software System			
+  E CustomElement	Element				Element
+  E SoftwareSystem	Software System				Element,Software System
+  R Element	Software System		
+VIEW ContainerView		Container View: Software System			
+  E Container	Software System/Container				Element,Container
+  E CustomElement	Element				Element
+  R Element	Software System/Container		
+VIEW ComponentView		Component View: Software System - Container			
+  E Component	Software System/Container/Component				Element,Component
+  E CustomElement	Element				Element
+  R Element	Software System/Container/Component		
+VIEW DeploymentView		Deployment View: live			
+FILE upstream/unexpected-tokens-after-workspace.dsl
+ERROR 4
+FILE upstream/unexpected-tokens-before-workspace.dsl
+ERROR 1
+FILE upstream/unexpected-tokens-in-workspace.dsl
+ERROR 3
+FILE upstream/utf8.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	你好 Usér 🙂				Element,Person
+FILE upstream/views-without-keys.dsl
+VIEW SystemLandscapeView		System Landscape View			
+VIEW SystemLandscapeView		System Landscape View			
+VIEW SystemLandscapeView		System Landscape View			
+FILE upstream/workspace-properties.dsl
+VIEW SystemLandscapeView		System Landscape View			
+FILE upstream/workspace-with-bom-model.dsl
+ERROR 1

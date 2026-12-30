@@ -1,6 +1,6 @@
 [package]
 name = "znotes-csv"
-version = "0.4.1"
+version = "0.4.2"
 description = "znotes plugin: checks CSV and TSV files, shows them as tables and changes their delimiter"
 edition = "2021"
 rust-version = "1.85"

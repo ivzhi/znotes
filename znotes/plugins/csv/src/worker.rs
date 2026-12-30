@@ -73,6 +73,8 @@ pub struct Change {
     pub edits: Vec<(u32, u32, String)>,
     pub replaced: u32,
     pub quoted: u32,
+    /// The text does not have the delimiter to change from: there are no edits.
+    pub is_absent: bool,
     /// The whole text before and after.
     pub before: Stamp,
     pub after: Stamp,
@@ -464,6 +466,7 @@ fn change(
         edits: out,
         replaced: converted.replaced,
         quoted: converted.quoted,
+        is_absent: converted.is_absent,
         before: stamp(&[text]),
         after: stamp(&[head, &converted.text, tail]),
         marks,
