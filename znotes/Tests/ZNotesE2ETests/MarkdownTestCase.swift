@@ -116,6 +116,13 @@ class MarkdownTestCase: XCTestCase {
         while !FileManager.default.fileExists(atPath: path(name)), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
     }
 
+    /// SIGKILL and the end of the process. If it does not end, the report tells whether macOS still has it.
+    private func killAndWait(_ p: Process) {
+        kill(p.processIdentifier, SIGKILL)
+        if !exits(p, within: 30) { XCTFail("the app is running 30 s after SIGKILL") }
+        p.waitUntilExit()
+    }
+
     /// `during` gets the number of the process again and again while the app runs, and once right before it is killed.
     func launch(_ steps: [[String: Any]], env extra: [String: String] = [:], killWhen: String? = nil, during: ((pid_t) -> Void)? = nil,
                         file: StaticString = #filePath, line: UInt = #line) throws {
@@ -136,9 +143,9 @@ class MarkdownTestCase: XCTestCase {
         try p.run()
         if let killWhen {
             wait(for: killWhen)
+            if !FileManager.default.fileExists(atPath: path(killWhen)) { reportStuck(p) }
             during?(p.processIdentifier)
-            kill(p.processIdentifier, SIGKILL)
-            p.waitUntilExit()
+            killAndWait(p)
             return
         }
         let deadline = Date().addingTimeInterval(90)
@@ -146,7 +153,7 @@ class MarkdownTestCase: XCTestCase {
             during?(p.processIdentifier)
             Thread.sleep(forTimeInterval: 0.05)
         }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit", file: file, line: line) }
+        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit", file: file, line: line) }
         let why = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").filter { $0.contains("znotes") }.suffix(4).joined(separator: "\n") ?? ""
         XCTAssertEqual(p.terminationReason, .exit, why, file: file, line: line)
         XCTAssertEqual(p.terminationStatus, 0, "a wait step timed out: \(why)", file: file, line: line)

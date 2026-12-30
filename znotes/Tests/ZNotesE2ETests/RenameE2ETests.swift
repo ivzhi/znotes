@@ -35,7 +35,7 @@ final class RenameE2ETests: LanguageE2ECase {
 
     private func finish(_ apps: [(Case, Process)], killed: Bool = false, line: UInt = #line) {
         for (c, app) in apps {
-            XCTAssertTrue(wait(60) { !app.isRunning }, c.name, line: line)
+            XCTAssertTrue(exits(app, within: 60), c.name, line: line)
             guard !app.isRunning else { continue }
             XCTAssertEqual(app.terminationReason == .uncaughtSignal && app.terminationStatus == SIGKILL, killed, c.name, line: line)
             if !killed { XCTAssertEqual(app.terminationStatus, 0, "\(c.name): a step timed out", line: line) }

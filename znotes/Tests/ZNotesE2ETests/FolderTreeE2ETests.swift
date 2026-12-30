@@ -29,7 +29,7 @@ final class FolderTreeE2ETests: LanguageE2ECase {
 
     private func run(_ steps: [[String: Any]], env: [String: String] = [:], line: UInt = #line) throws {
         let app = try launch(system: "en", steps + [step("quit")], env: env.merging(["ZNOTES_TEST_ALERT_ANSWER": "first"]) { a, _ in a })
-        XCTAssertTrue(wait(60) { !app.isRunning }, "the app did not quit", line: line)
+        XCTAssertTrue(exits(app, within: 60), "the app did not quit", line: line)
         XCTAssertEqual(app.isRunning ? -1 : app.terminationStatus, 0, "a step timed out", line: line)
     }
 
@@ -49,7 +49,7 @@ final class FolderTreeE2ETests: LanguageE2ECase {
             step("tree-expand", ["path": a]), step("tree-wait", ["path": b]), step("tree-expand", ["path": b]), step("tree-wait", ["path": x]),
             step("tree-size", ["size": 333]), step("session-wait"), step("mark", ["path": path("ready")]), step("wait", ["ms": 60_000]), // killed meanwhile
         ])
-        XCTAssertTrue(wait(60) { FileManager.default.fileExists(atPath: self.path("ready")) })
+        XCTAssertTrue(appears(path("ready"), from: app, within: 60))
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
         XCTAssertEqual(try part("tree", "first.json")["created"] as? Bool, false, "nothing is made or read before it is opened")

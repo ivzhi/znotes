@@ -14,7 +14,7 @@ final class VanishedFileE2ETests: LanguageE2ECase {
 
     private func run(_ steps: [[String: Any]], answers: String? = nil, line: UInt = #line) throws {
         let app = try launch(system: "en", steps + [["op": "quit"]], env: answers.map { ["ZNOTES_TEST_ALERT_ANSWER": $0] } ?? [:])
-        XCTAssertTrue(wait(60) { !app.isRunning }, "the app did not quit", line: line)
+        XCTAssertTrue(exits(app, within: 60), "the app did not quit", line: line)
     }
 
     /// Clean tabs whose files disappeared while znotes was closed are named once.

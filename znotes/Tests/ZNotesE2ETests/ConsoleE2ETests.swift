@@ -78,11 +78,7 @@ final class ConsoleE2ETests: XCTestCase {
         return cond()
     }
 
-    private func waitForFile(_ path: String, timeout: TimeInterval = 30) -> Bool {
-        waitFor(timeout: timeout) { FileManager.default.fileExists(atPath: path) }
-    }
-
-    private func waitExit(_ p: Process, timeout: TimeInterval = 30) -> Bool { waitFor(timeout: timeout) { !p.isRunning } }
+    private func waitExit(_ p: Process, timeout: TimeInterval = 30) -> Bool { exits(p, within: timeout) }
 
     private func pidGone(_ pid: Int32, within t: TimeInterval) -> Bool {
         waitFor(timeout: t) { kill(pid, 0) == -1 && errno == ESRCH }
@@ -118,7 +114,7 @@ final class ConsoleE2ETests: XCTestCase {
     func testCollapsedPanelStartsNoProcesses() throws {
         let ready = path("ready")
         let app = try launch(script: [["op": "mark", "path": ready], ["op": "wait", "ms": 6000] /* the test looks and ends */, ["op": "quit"]])
-        XCTAssertTrue(waitForFile(ready))
+        XCTAssertTrue(appears(ready, from: app))
         Thread.sleep(forTimeInterval: 1.0)
         XCTAssertEqual(childPIDs(of: app.processIdentifier), [], "a collapsed console must not start any shell")
     }
@@ -164,7 +160,7 @@ final class ConsoleE2ETests: XCTestCase {
             ["op": "new"], ["op": "type", "text": "один"], ["op": "session-wait"],
             ["op": "console-toggle"], ["op": "console-send", "text": "sleep 60\n"], ["op": "console-wait-busy"],
             ["op": "dump", "path": d], ["op": "wait", "ms": 60000] /* killed by the test */])
-        XCTAssertTrue(waitForFile(d))
+        XCTAssertTrue(appears(d, from: app))
         let tab = try XCTUnwrap(tabsOf(consoleOf(readDump(d))).first)
         let fg = tab["foregroundPid"] as? Int ?? 0
         XCTAssertGreaterThan(fg, 0)
@@ -185,7 +181,7 @@ final class ConsoleE2ETests: XCTestCase {
         let d = path("d.json")
         let app = try launch(script: [["op": "console-toggle"], ["op": "console-send", "text": "\(ok(1))\n"],
                                       ["op": "console-wait-for", "text": marker(1)], ["op": "dump", "path": d], ["op": "quit"]])
-        XCTAssertTrue(waitForFile(d))
+        XCTAssertTrue(appears(d, from: app))
         let shell = pid(try XCTUnwrap(tabsOf(consoleOf(readDump(d))).first))
         XCTAssertGreaterThan(shell, 0)
         XCTAssertTrue(waitExit(app))
@@ -201,7 +197,7 @@ final class ConsoleE2ETests: XCTestCase {
             ["op": "action", "name": "newWindow:"], ["op": "wait", "ms": 300], ["op": "console-toggle"],
             ["op": "console-send", "text": "trap '' HUP; \(ok(3))\n"], ["op": "console-wait-for", "text": marker(3)],
             ["op": "dump", "path": d], ["op": "quit"]])
-        XCTAssertTrue(waitForFile(d, timeout: 40))
+        XCTAssertTrue(appears(d, from: app, within: 40))
         let windows = try XCTUnwrap(readDump(d)["windows"] as? [[String: Any]])
         let pids = windows.flatMap { tabsOf(($0["console"] as? [String: Any]) ?? [:]) }.map(pid).filter { $0 > 0 }
         XCTAssertEqual(pids.count, 3, "3 shells in 2 windows")
@@ -218,8 +214,8 @@ final class ConsoleE2ETests: XCTestCase {
             ["op": "console-send", "text": "sh -c 'echo $$ > \(pidFile); exec sleep 1000'\n"],
             ["op": "console-wait-busy"], ["op": "wait", "ms": 500],
             ["op": "dump", "path": d], ["op": "mark", "path": mark], ["op": "wait", "ms": 60000] /* killed by the test */])
-        XCTAssertTrue(waitForFile(mark))
-        XCTAssertTrue(waitForFile(pidFile))
+        XCTAssertTrue(appears(mark, from: app))
+        XCTAssertTrue(appears(pidFile, from: app))
         let sleepPid = Int32(try String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
         let shell = pid(try XCTUnwrap(tabsOf(consoleOf(readDump(d))).first))
         kill(app.processIdentifier, SIGKILL)
@@ -257,7 +253,7 @@ final class ConsoleE2ETests: XCTestCase {
         app = try launch(script: [["op": "console-toggle"], ["op": "console-send", "text": "sleep 1000\n"], ["op": "console-wait-busy"],
                                   ["op": "quit"], ["op": "dump", "path": d], ["op": "wait", "ms": 60000] /* killed by the test */],
                          extraEnv: ["ZNOTES_TEST_ALERT_ANSWER": "second"])
-        XCTAssertTrue(waitForFile(d))
+        XCTAssertTrue(appears(d, from: app))
         let dump = try readDump(d)
         XCTAssertEqual(dump["alerts"] as? [String], ["quitWithRunningProcesses"])
         XCTAssertEqual(dump["alive"] as? Bool, true)
@@ -268,7 +264,7 @@ final class ConsoleE2ETests: XCTestCase {
         let mark = path("m")
         var app = try launch(script: [["op": "console-toggle"], ["op": "panel-size", "size": 300], ["op": "session-wait"],
                                       ["op": "mark", "path": mark], ["op": "wait", "ms": 60000] /* killed by the test */])
-        XCTAssertTrue(waitForFile(mark))
+        XCTAssertTrue(appears(mark, from: app))
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
 
@@ -366,7 +362,7 @@ final class ConsoleE2ETests: XCTestCase {
                 ["op": "console-send", "text": "\(trap)sh -c 'trap \"\" HUP; echo $$ > \(pidFile); exec sleep 1000'\n"],
                 ["op": "console-wait-busy"], ["op": "wait", "ms": 500],
                 ["op": "dump", "path": d], ["op": "console-close"], ["op": "mark", "path": mark], ["op": "wait", "ms": 60000] /* killed by the test */])
-            XCTAssertTrue(waitForFile(mark))
+            XCTAssertTrue(appears(mark, from: app))
             let tabs = tabsOf(try consoleOf(readDump(d)))
             XCTAssertEqual(tabs.count, 2)
             let shell = pid(tabs[1])
@@ -388,7 +384,7 @@ final class ConsoleE2ETests: XCTestCase {
             ["op": "console-toggle"], ["op": "console-new"],
             ["op": "console-send", "text": "cd \(other.path)\n"], ["op": "console-wait-cwd", "path": other.path],
             ["op": "session-wait"], ["op": "mark", "path": mark], ["op": "wait", "ms": 60000] /* killed by the test */])
-        XCTAssertTrue(waitForFile(mark))
+        XCTAssertTrue(appears(mark, from: app))
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
 
@@ -437,7 +433,7 @@ final class ConsoleE2ETests: XCTestCase {
             ["op": "command", "name": "selectAll:"], ["op": "type", "text": dark], ["op": "save"],
             ["op": "wait", "ms": 500], ["op": "snapshot", "path": after], ["op": "quit"],
         ], extraEnv: ["ZNOTES_TEST_ALERT_ANSWER": "first"])
-        XCTAssertTrue(waitForFile(copied))
+        XCTAssertTrue(appears(copied, from: app))
         let migrated = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any])
         XCTAssertEqual(migrated["custom"] as? Int, 7)
         XCTAssertNotNil((migrated["colors"] as? [String: Any])?["light"])
