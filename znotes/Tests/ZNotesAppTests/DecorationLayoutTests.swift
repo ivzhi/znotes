@@ -319,6 +319,55 @@ final class DecorationLayoutTests: DecorationTestCase {
         XCTAssertEqual(tv.string, "\t- a")
     }
 
+    /// A view in an item and in a quote is where their text is. Under its source it is there, too, with the bar beside it.
+    func testAViewInAListAndInAQuote() throws {
+        make("- a\n\n  1\n  2\n> 3\n> 4\nend")
+        let left = point(range("end").location, dx: 0).x
+        let item = NSRange(location: range("1").location, length: 5), quoted = NSRange(location: range("3").location, length: 5)
+        func below(_ id: UInt64, _ r: NSRange) -> Decoration {
+            var d = widget(id: id, .custom, r, height: 80, width: 50, reveal: .inside(r))
+            d.widgetFlags = UInt32(ZN_WIDGET_BELOW)
+            return d
+        }
+        func hanging(_ line: Int) -> Decoration { block(NSRange(location: lines(line, line).location + 2, length: 1)) { $0.hang = 2 } }
+        set([block(NSRange(location: 0, length: NSMaxRange(item))) { ($0.indent, $0.hang) = (2, 2) }, hanging(2), hanging(3),
+             block(item, background: code) { ($0.padX, $0.padY) = (1, 1) }, below(1, item),
+             block(lines(4, 5), bar: quote) { $0.padX = 1 }, block(quoted, background: code) { ($0.padX, $0.padY) = (1, 1) }, below(2, quoted),
+             Decoration(.hide, range("> "), reveal: .onItsLines), Decoration(.hide, range("> ", 1), reveal: .onItsLines)])
+        select(tv.text.length)
+        let bar = left + 0.5, inItem = left + 2 * size, inQuote = left + size + 3
+        for (line, x) in [(2, inItem), (4, inQuote)] {
+            let row = try row(line), w = try XCTUnwrap(row.look?.widgets.first)
+            XCTAssertEqual(try XCTUnwrap(editor.decorations.rect(of: w, inParagraphAt: row.paragraph.location)).minX, x, accuracy: 0.5, "\(line)")
+        }
+        XCTAssertEqual(try row(4).look?.blocks.map(\.bar), [quote])
+        select(item.location)
+        let first = try XCTUnwrap(row(3).look?.under.first)
+        XCTAssertEqual(left + first.x, inItem, accuracy: 0.5)
+        XCTAssertEqual(first.width, 50)
+        select(quoted.location)
+        let last = try row(5), under = try XCTUnwrap(last.look?.under.first)
+        XCTAssertEqual(left + under.x, inQuote, accuracy: 0.5)
+        XCTAssertEqual(under.right, size, accuracy: 0.5)
+        let picture = Picture(tv), end = last.maxY + under.below + under.height, paper = picture.color(bar + 8, end - 3)
+        XCTAssertNotEqual(picture.color(bar, end - 3), paper, "the bar goes to the end of the view")
+        XCTAssertEqual(picture.color(bar, end + 3), paper, "and not further")
+        XCTAssertEqual(picture.color(inQuote + 100, end - 3), paper, "the background of the code does not")
+    }
+
+    /// The mark of an item that starts with a view is at the top of the view, where the first row of a text would be.
+    func testTheMarkOfAnItemIsAtTheTopOfItsView() throws {
+        make("- 1\n  2\nend")
+        let item = NSRange(location: 0, length: 7), view = NSRange(location: 2, length: 5)
+        set([block(item) { ($0.indent, $0.hang, $0.lineHeight) = (2, 2, 1.55) }, text("•", range("-")), widget(id: 2, .custom, view, height: 80, reveal: .inside(view))])
+        select(tv.text.length)
+        let row = try row(0), widgets = try XCTUnwrap(row.look?.widgets)
+        let places = try widgets.map { try XCTUnwrap(editor.decorations.rect(of: $0, inParagraphAt: 0)) }
+        XCTAssertEqual(places[1].height, 80, accuracy: 0.5)
+        XCTAssertEqual(places[1].maxY, row.maxY, accuracy: 0.5)
+        XCTAssertEqual(places[0].midY, row.minY + 1.55 * size / 2, accuracy: 1, "in the middle of a row of text")
+    }
+
     /// Lines behind a view get only the space before the block.
     func testBehindAView() throws {
         make("a\n1\n2\n3\nb")

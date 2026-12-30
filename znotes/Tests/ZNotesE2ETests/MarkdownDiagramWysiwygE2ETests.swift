@@ -454,10 +454,85 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertNotNil(try json("0.md")["images"])
     }
 
+    // MARK: In lists and quotes (IVZH-302)
+
+    /// The block after `first`, with `next` before its other lines.
+    private func inside(_ first: String, _ next: String, _ code: String) -> String {
+        first + block(code).dropLast().replacingOccurrences(of: "\n", with: "\n" + next) + "\n"
+    }
+
+    // AC-D4, FR-D1, FR-D14, FR-D25: the diagram is in place of the code and under it, and only the edited lines are others.
+    func testInListsAndQuotes() throws {
+        let code = "sequenceDiagram\n  Alice->>Bob: Hello"
+        let places = [("item", "- one\n\n  ", "  "), ("inner", "- one\n  - ", "    "), ("quote", "> one\n>\n> ", "> "), ("quotes", "> > ", "> > "),
+                      ("both", "> - one\n>\n>   ", ">   ")]
+        var steps: [[String: Any]] = [["op": "window-grow", "size": 200]], files: [(name: String, url: URL, text: String)] = []
+        // Both line breaks in a list and in a quote.
+        for (i, (name, first, next)) in places.enumerated() {
+            let eol = i % 2 == 0 ? "\n" : "\r\n", text = ("x\n\n" + inside(first, next, code) + "\nend\n").replacingOccurrences(of: "\n", with: eol)
+            let url = try file(name + ".md", text)
+            files.append((name, url, text))
+            steps += [open(url), command("mode-wysiwyg"), formatted, drawn, pause(200), md(name + "-0"), ui(name + "-0"),
+                      click(at("```mermaid", text)), pause(200), md(name + "-open"), ui(name + "-open"),
+                      select(at("Hello", text), 5), type("Hi"), state("Alice->>Bob: Hi", timeout: 20), pause(200), md(name + "-typed"),
+                      escape, pause(200), ui(name + "-out"), md(name + "-out"), action("saveDocument"), pause(200)]
+        }
+        try launch(steps)
+        for (name, url, text) in files {
+            for step in ["-0", "-open", "-typed", "-out"] {
+                XCTAssertTrue(isVisible(try diagram(name + step)), name + step)
+                XCTAssertEqual(try texts(name + step), [], name + step)
+                XCTAssertEqual(try diagram(name + step)["id"] as? Int, try diagram(name + "-0")["id"] as? Int, "the same view, \(name)\(step)")
+            }
+            XCTAssertEqual(try diagram(name + "-open")["frame"] as? [Double], try diagram(name + "-0")["frame"] as? [Double], name)
+            for step in ["-0", "-out"] {
+                let seen = try shown(name + step)
+                XCTAssertFalse(seen.contains("```") || seen.contains("Alice"), "\(name): \(seen)")
+            }
+            XCTAssertTrue(try shown(name + "-open").contains("Alice->>Bob: Hello"), name)
+            let caret = try selection(name + "-open")[0], new = text.replacingOccurrences(of: "Hello", with: "Hi") as NSString
+            XCTAssertEqual((text as NSString).lineRange(for: NSRange(location: caret, length: 0)), (text as NSString).lineRange(for: NSRange(location: at("sequenceDiagram", text), length: 0)), name)
+            XCTAssertEqual(try selection(name + "-out"), [NSMaxRange(new.lineRange(for: new.range(of: "```", options: .backwards))), 0], name)
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), new as String, "only the edited line, \(name)")
+        }
+    }
+
+    // AC-D15, FR-D11: the arrows go into the code and out of it, and an error leaves the last good picture.
+    func testArrowsAndErrorsInAQuote() throws {
+        for (name, first, next) in [("quote", "> ", "> "), ("item", "- ", "  ")] {
+            let source = inside(first, next, small), text = "above\n\n" + source + "\nbelow\n", start = at(source, text)
+            let end = start + (source as NSString).length - 1, lines = 4
+            var steps: [[String: Any]] = [["op": "window-grow", "size": 200], open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, drawn, pause(300)]
+            steps += [select(start - 1), key("moveDown"), pause(200), ui(name + "-in")]
+            for _ in 0..<lines { steps.append(key("moveDown")) }
+            steps += [pause(200), ui(name + "-down"), key("moveUp"), pause(200), ui(name + "-in-up")]
+            for _ in 0..<lines { steps.append(key("moveUp")) }
+            steps += [pause(200), ui(name + "-up")]
+            steps += [select(at("-->", text), 3), type("--"), state("последний верный", timeout: 20), pause(300), md(name + "-bad")]
+            steps += [escape, pause(300), md(name + "-out"), ui(name + "-out")]
+            steps += [select(at("--", text), 2), type("-->"), pause(1500), md(name + "-mended")]
+            try launch(steps)
+            for step in ["-in", "-in-up"] {
+                let caret = try selection(name + step)[0]
+                XCTAssertTrue(start <= caret && caret <= end, "\(name)\(step) \(caret)")
+                XCTAssertTrue(try shown(name + step).contains("graph TD"), name + step)
+            }
+            XCTAssertGreaterThan(try selection(name + "-down")[0], end, name)
+            XCTAssertLessThan(try selection(name + "-up")[0], start, name)
+            for step in ["-bad", "-out"] {
+                XCTAssertEqual(try diagram(name + step)["picture"] as? Bool, true, name + step)
+                XCTAssertTrue(try texts(name + step).contains { $0.hasPrefix("Строка ") }, name + step)
+                XCTAssertFalse(try texts(name + step).contains { $0.hasPrefix("code: ") }, name + step)
+            }
+            XCTAssertFalse(try shown(name + "-out").contains("```"), name)
+            XCTAssertEqual(try texts(name + "-mended"), [], name)
+        }
+    }
+
     func testACommandWithoutADiagram() throws {
-        try launch([open(try file("a.md", "x\n\n> " + "```mermaid\n> \(small)\n> ```\n")), command("mode-wysiwyg"), formatted, command("diagram-in"), pause(300), ui("none"), md("none")])
+        try launch([open(try file("a.md", "x[^1]\n\n[^1]: y\n\n" + inside("    ", "    ", small))), command("mode-wysiwyg"), formatted, command("diagram-in"), pause(300), ui("none"), md("none")])
         XCTAssertTrue(try XCTUnwrap(json("none.ui")["toolbar"] as? [[String: Any]]).contains { ($0["title"] as? String ?? "").hasPrefix("Нет диаграммы") })
-        XCTAssertEqual(try diagrams("none").count, 0, "in a quote it stays code")
+        XCTAssertEqual(try diagrams("none").count, 0, "in a footnote it stays code")
     }
 
     // NFR-D3: pixels that are not on the screen are limited, together in all tabs. The places stay as they are.

@@ -111,9 +111,12 @@ final class WidgetAttachment: NSTextAttachment {
     private let text: NSAttributedString?
     /// Left edge of the text in its container.
     private let start: CGFloat
+    /// The marks of an item are beside the view: they stand at its top.
+    private let isBesideMarks: Bool
 
     init(_ decoration: Decoration, font: NSFont, start: CGFloat, visibleWidth: @escaping () -> CGFloat, tableSize: ((CGFloat) -> NSSize?)? = nil,
-         text: NSAttributedString? = nil) {
+         text: NSAttributedString? = nil, isBesideMarks: Bool = false) {
+        self.isBesideMarks = isBesideMarks
         self.start = start
         self.decoration = decoration
         self.font = font
@@ -135,7 +138,7 @@ final class WidgetAttachment: NSTextAttachment {
         case .rule: 1 // drawn up to the edge of the text, see `drawBlocks`
         default: decoration.widgetWidth > 0 ? min(CGFloat(decoration.widgetWidth), room) : max(1, room - max(0, position.x - start))
         }
-        return CGRect(x: 0, y: font.descender, width: width, height: height)
+        return CGRect(x: 0, y: isBesideMarks ? font.ascender - height : font.descender, width: width, height: height)
     }
 
     /// Of a check box or a text: they do not depend on the room.
@@ -268,8 +271,12 @@ struct DecorationStyler {
                     column().map { isWide ? $0.room : $0.width - indent } ?? visibleWidth()
                 }
                 if start == 0, let column { start = column.reserve }
+                let isBesideMarks = d.widgetKind == .custom && placed.contains {
+                    let block = $0.decoration
+                    return (block.layout?.hang ?? 0) > 0 && block.range.location >= range.location && block.range.location < d.range.location
+                }
                 s.addAttribute(.attachment, value: WidgetAttachment(d, font: font, start: start, visibleWidth: room,
-                                                                    tableSize: d.isTable ? { size(id, $0) } : nil, text: text), range: one)
+                                                                    tableSize: d.isTable ? { size(id, $0) } : nil, text: text, isBesideMarks: isBesideMarks), range: one)
                 look.widgets.append(.init(id: id, kind: d.widgetKind,
                                           isChecked: d.isChecked, at: r.location, text: text, descender: font.descender))
             default: break
@@ -293,12 +300,16 @@ struct DecorationStyler {
     private func putUnder(_ placed: [DecorationStore.Placed], _ range: NSRange, _ em: CGFloat, _ insets: [(left: CGFloat, right: CGFloat)], _ look: inout ParagraphLook) {
         for p in placed where p.isRevealed && p.decoration.isBelow && NSLocationInRange(NSMaxRange(p.decoration.range) - 1, range) {
             let d = p.decoration, height = d.widgetHeight > 0 ? CGFloat(d.widgetHeight) : (mono.ascender - mono.descender).rounded(.up)
-            // The view stands beside the blocks of its source, not in them.
-            let own = zip(placed.filter { $0.decoration.kind == .block }, insets).first { NSUnionRange($0.0.decoration.range, d.range) == d.range }
+            // The view stands beside the blocks of its source, not in them. Those around the source are around the view, too.
+            func isOwn(_ block: DecorationStore.Placed) -> Bool { NSUnionRange(block.decoration.range, d.range) == d.range }
+            let blocks = placed.filter { $0.decoration.kind == .block }
+            let own = zip(blocks, insets).first { isOwn($0.0) }
             let (left, right) = own?.1 ?? (look.indent, look.tail)
             look.below += (em / 2).rounded()
             look.under.append(.init(id: .init(layer: p.layer, id: d.id), below: look.below, height: height, width: CGFloat(d.widgetWidth), x: left, right: right, isWide: d.isWide))
             look.below += height
+            let seen = blocks.filter { $0.decoration.isSeenBlock && NSIntersectionRange($0.decoration.range, range).length > 0 }
+            for (level, block) in seen.enumerated() where look.reaches.indices.contains(level) && !isOwn(block) { look.reaches[level].below = look.below }
         }
     }
 
