@@ -36,16 +36,18 @@ EVERY = 4
 WORKFLOW = "znotes.yml"
 
 # A folder ends with a slash. `*` also stands for "/".
-FULL = (".github/", "scripts/", "znotes/scripts/", "znotes/sdk/", "znotes/plugins/csv/", "znotes/Sources/ZNotesPluginABI/",
-        "znotes/Sources/ZNotesPluginKit/", "znotes/THIRD_PARTY_LICENSES.txt", "znotes/Resources/Info.plist")
+FULL = (".github/", "scripts/", "znotes/scripts/", "znotes/sdk/", "znotes/Sources/ZNotesPluginABI/", "znotes/Sources/ZNotesPluginKit/",
+        "znotes/THIRD_PARTY_LICENSES.txt", "znotes/Resources/Info.plist")
 FULL_NAMES = ("Makefile", "Package.*", "Cargo.*", "build.rs", "build.sh", "rust-toolchain*", "*.entitlements")
 DOCS = ("README.md", "znotes/README.md", "znotes/docs/")
 NOT_IN_CI = ("znotes/scripts/bench-*", "znotes/scripts/measure*")  # started by hand and by znotes-bench.yml
 MARKDOWN = ("znotes/plugins/markdown/", "znotes/plugins/lang-*", "znotes/scripts/l10n-values.json",
             "znotes/scripts/l10n-exceptions.txt")
-MARKDOWN_AREAS = ("language", "split", "wysiwyg")
+CSV = ("znotes/plugins/csv/",)
+# The areas of the changes that have no rows in the map.
+PLUGIN_AREAS = {"markdown": ("language", "split", "wysiwyg"), "csv": ("csv", "language")}
 
-TITLES = {"full": "everything", "app": "app, related tests", "markdown": "Markdown plugin and languages",
+TITLES = {"full": "everything", "app": "app, related tests", "markdown": "Markdown plugin and languages", "csv": "CSV plugin",
           "map": "the map of the tests", "tests": "only tests, repeated", "docs": "no tests, only the checks of scripts and texts"}
 
 
@@ -296,6 +298,8 @@ def kind_of(path: str) -> str | None:
         return "full"
     if fits(path, MARKDOWN):
         return "markdown"
+    if fits(path, CSV):
+        return "csv"
     if fits(path, FULL):
         return "full"
     if path.startswith(TESTS) and "/" in path[len(TESTS):]:
@@ -375,8 +379,8 @@ def choose(files: list[str], old: Commit, new: Commit | WorkingTree, tests: Test
     if "all" in areas:
         raise Unsure("files shared by the whole app",
                      [path for path in kinds["app"] if "all" in (map_.lookup(path) or ()) + (before.lookup(path) or ())])
-    if "markdown" in kinds:
-        areas |= set(MARKDOWN_AREAS)
+    for plugin in PLUGIN_AREAS.keys() & kinds.keys():
+        areas |= set(PLUGIN_AREAS[plugin])
     in_map = changed_areas(before, map_, tests, old.paths | new.paths, changed) if "map" in kinds else set()
     if "all" in in_map:
         raise Unsure("a row of the map with `all` was changed", [MAP])
@@ -388,13 +392,15 @@ def choose(files: list[str], old: Commit, new: Commit | WorkingTree, tests: Test
     names = {name for version in (before, map_) for area in areas for name in version.areas.get(area, ())}
     classes = expand(names | before.always | map_.always, tests) | tests.naming(named, WINDOWED) | changed | unmapped
     classes |= {test for test in tests.classes if test.split(".")[0] not in WINDOWED}
-    kind = next(kind for kind in ("app", "markdown", "map", "tests") if kind in kinds)
+    kind = next(kind for kind in ("app", "markdown", "csv", "map", "tests") if kind in kinds)
     if kind == "tests":  # tests were only deleted
         kind = "map"
-    reason = {"app": "the app", "markdown": "the Markdown plugin or a language", "map": "only the map or deleted tests"}[kind]
+    reason = {"app": "the app", "markdown": "the Markdown plugin or a language", "csv": "the CSV plugin",
+              "map": "only the map or deleted tests"}[kind]
     choice = result(kind, reason, [path for path in files if kind_of(path) not in ("docs", "tests")] or files, classes, tests,
                     areas, warnings)
-    choice["steps"]["markdown"] = any(path.startswith("znotes/plugins/markdown/") for path in files)
+    for plugin in PLUGIN_AREAS:
+        choice["steps"][plugin] = any(path.startswith(f"znotes/plugins/{plugin}/") for path in files)
     return choice
 
 
@@ -421,7 +427,8 @@ def result(kind: str, reason: str, files: list[str], classes: set[str], tests: T
         "repeat": kind == "tests",
         "by_files": None,  # in a full run: the classes that would have been chosen, None if that is everything
         "run_of_the_day": None, "warnings": list(warnings),
-        "steps": {"tests": kind != "docs", "sdk": full, "markdown": full, "bundle": kind not in ("tests", "docs")},
+        "steps": {"tests": kind != "docs", "sdk": full, "markdown": full, "csv": full,
+                  "bundle": kind not in ("tests", "docs")},
     }
 
 
@@ -522,6 +529,7 @@ def run_of_the_day(api, run_id: int, sleep=time.sleep) -> int:
 def skipped(choice: dict) -> list[str]:
     steps = choice["steps"]
     texts = {"tests": "build and tests", "sdk": "checks of the Rust SDK", "markdown": "fmt, clippy, tests and licenses of the Markdown plugin",
+             "csv": "fmt, clippy, tests and licenses of the CSV plugin",
              "bundle": "release build and checks of znotes.app"}
     return [text for step, text in texts.items() if not steps[step]]
 
@@ -560,7 +568,7 @@ def check_map() -> list[str]:
     problems = [f"[sources] {row}: no file gets to this row" for row in map_.sources if row not in used]
     classes = {test.split(".")[1] for test in tests.classes if test.split(".")[0] in WINDOWED}
     problems += [f"no such class of tests: {name}" for name in sorted(map_.named() - classes)]
-    mentioned = {area for areas in map_.sources.values() for area in areas} | set(MARKDOWN_AREAS)
+    mentioned = {area for areas in map_.sources.values() for area in areas}.union(*PLUGIN_AREAS.values())
     return problems + [f"[areas] {area}: no source file leads here" for area in map_.areas if area not in mentioned]
 
 
