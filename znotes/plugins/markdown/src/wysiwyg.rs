@@ -140,6 +140,8 @@ pub struct Look {
     scripts: bool,
     /// znotes takes the room of blocks and lines from the plugin (`decorations.layout`).
     layouts: bool,
+    /// znotes puts marks of lists to the left of their text (`decorations.layout.hang`). An older one shows the source.
+    hangs: bool,
     /// Names of alerts, in the order of `Alert::ALL`. `None`: znotes cannot show a text in place of the source or has no
     /// colors for them. They look like quotes there.
     alerts: Option<[Cow<'static, str>; 5]>,
@@ -167,14 +169,16 @@ impl Look {
             folder: None,
             scripts,
             layouts: false,
+            hangs: false,
             alerts,
             texts,
             emoji: Identity::default(),
         }
     }
 
-    pub fn with_layouts(mut self, layouts: bool) -> Look {
+    pub fn with_layouts(mut self, layouts: bool, hangs: bool) -> Look {
         self.layouts = layouts;
+        self.hangs = layouts && hangs && self.texts;
         self
     }
 
@@ -271,14 +275,19 @@ impl Look {
         let mut ids = self.ids.iter();
         // The end of the last table that is shown as the source.
         let mut source = 0;
-        // Ends of the quotes around.
-        let mut quotes: Vec<u32> = Vec::new();
+        // Quotes and list items around: their ends, and what they take from the width of the text.
+        let mut around: Vec<(u32, f64)> = Vec::new();
         self.marks
             .iter()
             .filter_map(|m| {
-                if let (true, What::Block(Block::Quote | Block::Alert(_))) = (self.layouts, &m.what) {
-                    quotes.retain(|end| *end > m.range.start);
-                    quotes.push(m.range.end());
+                let taken = match &m.what {
+                    What::Block(Block::Quote | Block::Alert(_)) if self.layouts => look::around_quote(self.font),
+                    What::Hang(h) if self.hangs => f64::from(h.indent) * self.font,
+                    _ => 0.0,
+                };
+                if taken > 0.0 {
+                    around.retain(|a| a.0 > m.range.start);
+                    around.push((m.range.end(), taken));
                 }
                 if m.range.start < source {
                     match m.what {
@@ -294,6 +303,8 @@ impl Look {
                 let (id, kind) = match &m.what {
                     What::HideAlert | What::Style(Style::AlertTitle(_)) if self.alerts.is_none() => return None,
                     What::Lines(_) | What::Style(Style::Quote | Style::AlertInQuote) if !self.layouts => return None,
+                    What::Hang(_) | What::HideMarker if !self.hangs => return None,
+                    What::Hang(h) => (0, laid(block(ZN_COLOR_NONE, ZN_COLOR_NONE), look::hang(*h))),
                     What::Lines(l) => (0, laid(block(ZN_COLOR_NONE, ZN_COLOR_NONE), look::lines(*l, self.font as f32))),
                     What::Style(s) => (0, style(*s, self.scripts, self.layouts)),
                     What::Block(b) => {
@@ -304,7 +315,7 @@ impl Look {
                         };
                         (0, if self.layouts { laid(block(bg, bar), layout) } else { block(bg, bar) })
                     }
-                    What::Hide | What::HideAlert => (0, DecorationKind::Hide { reveal }),
+                    What::Hide | What::HideAlert | What::HideMarker => (0, DecorationKind::Hide { reveal }),
                     What::Widget(Widget::Table(table)) => {
                         let id = ids.next().copied().unwrap_or_default();
                         if self.sources.contains(&id) {
@@ -318,6 +329,15 @@ impl Look {
                         let id = ids.next().copied().unwrap_or_default();
                         let text = self.alerts.as_ref()?[*a as usize].clone();
                         let widget = WidgetKind::Text { text, flags: alert_title(self.layouts), fg: a.color() };
+                        (id, DecorationKind::Widget { widget, reveal, width: 0.0, height: 0.0 })
+                    }
+                    What::Widget(Widget::Bullet(level)) => {
+                        let id = ids.next().copied().unwrap_or_default();
+                        if !self.hangs {
+                            return None;
+                        }
+                        let text = look::BULLETS[usize::from(*level).min(look::BULLETS.len() - 1)];
+                        let widget = WidgetKind::Text { text: text.into(), flags: 0, fg: ZN_COLOR_NONE };
                         (id, DecorationKind::Widget { widget, reveal, width: 0.0, height: 0.0 })
                     }
                     What::Widget(Widget::Emoji(emoji)) => {
@@ -334,12 +354,13 @@ impl Look {
                             Widget::CheckBox { checked } => (WidgetKind::Checkbox { checked: *checked }, (0.0, 0.0)),
                             Widget::Rule => (WidgetKind::Rule, (0.0, 0.0)),
                             Widget::Image { url, .. } => {
-                                let quotes = quotes.iter().filter(|end| **end > m.range.start).count();
-                                let around = quotes as f64 * look::around_quote(self.font);
+                                let around = around.iter().filter(|a| a.0 > m.range.start).map(|a| a.1).sum();
                                 (WidgetKind::Custom, self.size(url, m.wide, around))
                             }
                             Widget::Diagram { text, .. } => (WidgetKind::Custom, self.size_of_diagram(id, text)),
-                            Widget::Table(_) | Widget::Alert(_) | Widget::Emoji(_) => unreachable!("above"),
+                            Widget::Table(_) | Widget::Alert(_) | Widget::Emoji(_) | Widget::Bullet(_) => {
+                                unreachable!("above")
+                            }
                         };
                         (id, DecorationKind::Widget { widget, reveal, width, height })
                     }
@@ -350,7 +371,7 @@ impl Look {
             .collect()
     }
 
-    /// `around`: what the quotes around it take from its width.
+    /// `around`: what the quotes and list items around it take from its width.
     fn size(&self, url: &str, wide: bool, around: f64) -> (f32, f32) {
         let area = if wide { self.area } else { self.area.of_column(around) };
         let under = if picture::kind(url) == Some(picture::Kind::Encoded) { CAPTION } else { 0.0 };
@@ -570,6 +591,7 @@ impl Look {
 fn kind(w: &Widget) -> Kind {
     match w {
         Widget::CheckBox { .. } => Kind::CheckBox,
+        Widget::Bullet(_) => Kind::Bullet,
         Widget::Rule => Kind::Rule,
         Widget::Alert(_) => Kind::Alert,
         Widget::Emoji(_) => Kind::Emoji,
@@ -1097,7 +1119,7 @@ mod tests {
     fn layouts_with_and_without_the_capability() {
         let text = "# a\n###### b\n> c\n>\n> > [!TIP]\n> > d\n\n```\ne\n```\n\n---\n";
         let old = look(text);
-        let new = look(text).with_layouts(true);
+        let new = look(text).with_layouts(true, true);
         let laid = |l: &Look| -> Vec<Layout> {
             let of = |d: Decoration| match plain(&d.kind) {
                 DecorationKind::Laid(_, layout) => Some(*layout),
@@ -1193,7 +1215,7 @@ mod tests {
             l.layer().into_iter().find_map(of)
         };
         assert_eq!(scale(look("a `b`")), Some(0.0));
-        assert_eq!(scale(look("a `b`").with_layouts(true)), Some(look::CODE));
+        assert_eq!(scale(look("a `b`").with_layouts(true, true)), Some(look::CODE));
     }
 
     /// FR-W4: headings of six levels differ, and every construction has its look.
@@ -1335,6 +1357,40 @@ mod tests {
         assert_eq!(grids(&l), [true, false]);
         assert!(l.left(&cursor(0)));
         assert_eq!(grids(&l), [true, true]);
+    }
+
+    /// znotes that cannot put marks to the left of the text gets the source of them, and the other widgets keep their numbers.
+    #[test]
+    fn marks_with_and_without_the_capability() {
+        let text = "- a\n- [ ] b\n\nc\n: d\n\n---\n";
+        let widgets = |l: &Look| -> Vec<(u64, String)> {
+            let of = |d: &Decoration| match plain(&d.kind) {
+                DecorationKind::Widget { widget: WidgetKind::Text { text, .. }, .. } => Some((d.id, text.to_string())),
+                DecorationKind::Widget { widget: WidgetKind::Checkbox { .. }, .. } => Some((d.id, "☐".into())),
+                DecorationKind::Widget { widget: WidgetKind::Rule, .. } => Some((d.id, "―".into())),
+                _ => None,
+            };
+            l.layer().iter().filter_map(of).collect()
+        };
+        let hides = |l: &Look| -> Vec<Range16> {
+            let of = |d: &Decoration| matches!(d.kind, DecorationKind::Hide { .. }).then_some(d.range);
+            l.layer().iter().filter_map(of).collect()
+        };
+        let hung = |l: &Look| -> Vec<(f32, u32)> {
+            let of = |d: &Decoration| match plain(&d.kind) {
+                DecorationKind::Laid(_, l) if l.hang > 0 || l.indent > 0.0 => Some((l.indent, l.hang)),
+                _ => None,
+            };
+            l.layer().iter().filter_map(of).collect()
+        };
+        let new = look(text).with_layouts(true, true);
+        assert_eq!(widgets(&new), [(1, "•".into()), (2, "☐".into()), (3, "―".to_string())]);
+        assert_eq!(hides(&new), [Range16::new(4, 2), Range16::new(15, 2)]);
+        assert_eq!(hung(&new), [(1.8, 2), (1.8, 6), (1.8, 2)]);
+        for old in [look(text).with_layouts(true, false), look(text)] {
+            assert_eq!(widgets(&old), [(2, "☐".into()), (3, "―".to_string())]);
+            assert_eq!((hides(&old), hung(&old)), (vec![], vec![]));
+        }
     }
 
     /// Emoji are numbered apart from tables and other objects, which may be around them.
