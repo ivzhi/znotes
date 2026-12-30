@@ -165,8 +165,8 @@ fn second_click(app: &mut App, key: u64, url: Option<String>, was: String) {
     });
 }
 
-/// The button of a frame: `[<address of the image>[\n<how>]]`. How: `twice`, `double`, or an address that the frame asks for from
-/// the moment between the press and its handling.
+/// The button of a frame: `[<address of the image>[\n<how>]]`. How: `twice`, `double`, or an address that the frame
+/// asks for from the moment between the press and its handling.
 fn press_load(app: &mut App, key: u64, arg: &str) -> Result<()> {
     let (url, how) = arg.split_once('\n').unwrap_or((arg, ""));
     if how == "double" {
