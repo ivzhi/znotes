@@ -13,6 +13,10 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         "test-panic" => app.worker.panic_next(),
         "test-done" => app.press_result(None),
         "test-again" => app.press_result(arg.parse().ok()),
+        "test-convert" => {
+            let (from, to) = arg.split_once(',').ok_or(Error::INVALID_ARG)?;
+            app.press_question(from.parse().unwrap_or(0), to.parse().unwrap_or(0));
+        }
         _ => return Err(Error::NOT_FOUND),
     }
     Ok(())
@@ -36,10 +40,11 @@ fn state(app: &App, key: u64) -> String {
     }
     let _ = write!(
         out,
-        "\"checks\":{},\"longest\":{},\"typing\":{},",
+        "\"checks\":{},\"longest\":{},\"typing\":{},\"applying\":{},",
         app.checks,
         app.longest.as_secs_f64() * 1000.0,
-        app.typing.as_secs_f64() * 1000.0
+        app.typing.as_secs_f64() * 1000.0,
+        app.applying.as_secs_f64() * 1000.0
     );
     out += "\"window\":";
     list(&app.result_texts(), &mut out);

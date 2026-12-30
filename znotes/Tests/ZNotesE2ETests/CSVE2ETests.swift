@@ -148,6 +148,94 @@ final class CSVE2ETests: XCTestCase {
         }
     }
 
+    // MARK: The change of the delimiter
+
+    /// CRLF, a BOM and quotes stay, undo and redo bring the delimiter back with the text.
+    func testTheDelimiterIsChangedUndoneAndRedone() throws {
+        let before = "a;\"x;y\";1,5;\"q\"\"\"\r\n", after = "a,\"x;y\",\"1,5\",\"q\"\"\"\r\n"
+        let csv = try file("a.csv", "\u{FEFF}" + before)
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), command("convert"), window("Сменить разделитель CSV", "ask"), command("test-done"),
+            checked(0, "comma"), ui("changed"), ["op": "system-key", "name": "cmd+s"], pause(500),
+            ["op": "system-key", "name": "cmd+z"], checked(0, "semicolon"), ui("undone"),
+            ["op": "system-key", "name": "cmd+shift+z"], checked(0, "comma"), ui("redone"),
+        ])
+        XCTAssertEqual(try window("ask"), ["Сменить разделитель CSV", "", "точка с запятой (;)", "запятая (,)", "Сменить", "Отмена"])
+        XCTAssertEqual(try json("changed")["text"] as? String, after)
+        XCTAssertTrue(try XCTUnwrap(json("changed")["status"] as? String).hasPrefix("Разделитель изменён. Заменено разделителей: 3, взято в кавычки полей: 1"))
+        XCTAssertEqual(try Data(contentsOf: csv), Data(("\u{FEFF}" + after).utf8))
+        XCTAssertEqual(try json("undone")["text"] as? String, before)
+        XCTAssertEqual(try json("redone")["text"] as? String, after)
+    }
+
+    /// A line feed in a cell of a file with CRLF is not turned into CRLF; the cursor stays in its field.
+    func testBreaksInsideCellsAreKept() throws {
+        let csv = try file("a.csv", "a;b\r\n\"1\n2\";x,y\r\n3;4\r\n")
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), ["op": "select", "range": [11, 0]], command("convert"), command("test-done"),
+            checked(0, "comma"), ui("changed"),
+        ])
+        XCTAssertEqual(try json("changed")["text"] as? String, "a,b\r\n\"1\n2\",\"x,y\"\r\n3,4\r\n")
+        XCTAssertEqual(try json("changed")["selection"] as? [Int], [12, 0], "before the x")
+    }
+
+    func testAnErrorStopsTheChange() throws {
+        let text = "a;b\n1;2\n3;\"c\n", csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), checked(1, "semicolon"), command("convert"), command("test-done"),
+            window("Разделитель не изменён", "refused"), command("test-done"), pause(100), ui("after"),
+        ])
+        XCTAssertEqual(try window("refused").prefix(2), ["Разделитель не изменён", "Ошибка: кавычка не закрыта (строка 3, запись 3, столбец 2)"])
+        XCTAssertEqual(try json("after")["text"] as? String, text)
+        XCTAssertEqual(try json("after")["dirty"] as? Bool, false)
+        XCTAssertEqual(try json("after")["selection"] as? [Int], [10, 0])
+    }
+
+    /// Only the selection changes, and the file is read as before.
+    func testTheDelimiterOfASelection() throws {
+        let csv = try file("a.csv", "a,b\n1,2\n3,4\n5,6\n7,8\n")
+        try launch([
+            install(), open(csv), checked(0, "comma"), ["op": "select", "range": [4, 12]], command("convert"),
+            window("Сменить разделитель CSV", "ask"), command("test-done"), checked(2, "comma"), ui("changed"),
+            ["op": "system-key", "name": "cmd+z"], checked(0, "comma"), ui("undone"),
+        ])
+        XCTAssertEqual(try window("ask")[1], "Только в выделенном фрагменте.")
+        XCTAssertEqual(try json("changed")["text"] as? String, "a,b\n1;2\n3;4\n5;6\n7,8\n")
+        XCTAssertEqual(try json("changed")["selection"] as? [Int], [4, 12])
+        XCTAssertEqual(try selected("delimiter", "changed"), 1, "chosen now")
+        XCTAssertEqual(try selected("delimiter", "undone"), 0, "found by itself, as before")
+    }
+
+    func testTheLineOfExcelGetsTheNewDelimiter() throws {
+        let csv = try file("a.csv", "sep=;\na\"b,c;d\n")
+        try launch([install(), open(csv), checked(1, "semicolon"), command("convert"), command("test-done"), checked(0, "comma"), ui("changed")])
+        XCTAssertEqual(try json("changed")["text"] as? String, "sep=,\n\"a\"\"b,c\",d\n")
+    }
+
+    /// In another file the delimiter of the selection is found in it.
+    func testASelectionInAnotherFileGetsTabs() throws {
+        let txt = try file("a.txt", "x|y\n\na|b\nc|d\n\nz|z\n")
+        try launch([
+            install(), open(txt), ["op": "select", "range": [5, 8]], command("convert"), window("Сменить разделитель CSV", "ask"),
+            command("test-convert", nil, "3,2"), has("status", "Разделитель изменён"), ui("changed"),
+        ])
+        XCTAssertEqual(try window("ask")[2], "вертикальная черта (|)")
+        XCTAssertEqual(try json("changed")["text"] as? String, "x|y\n\na\tb\nc\td\n\nz|z\n")
+    }
+
+    func testAnEditDuringTheChange() throws {
+        let text = String(repeating: "text;1;2;3\n", count: 200_000), csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), command("test-slow", "400"), command("convert"), command("test-done"),
+            has("status", "Смена разделителя CSV: "), ui("busy"), type("x"), pause(100), ui("edited"),
+            command("convert"), command("test-done"), has("status", "Смена разделителя CSV: "), ["op": "toolbarClick", "name": "stop"], pause(100), ui("stopped"),
+        ])
+        XCTAssertEqual(try toolbar("busy").first, "stop")
+        for name in ["edited", "stopped"] { XCTAssertEqual(try json(name)["text"] as? String, "x" + text, name) }
+        XCTAssertTrue(try XCTUnwrap(json("edited")["status"] as? String).hasPrefix("Текст изменился, разделитель не изменён"))
+        XCTAssertTrue(try XCTUnwrap(json("stopped")["status"] as? String).hasPrefix("Смена разделителя CSV отменена"))
+    }
+
     // MARK: Other files
 
     /// A part of a text file: nothing is shown before the command, and only the selection is checked.
@@ -337,10 +425,11 @@ final class CSVE2ETests: XCTestCase {
             try FileManager.default.copyItem(at: plugins.appendingPathComponent(name), to: shipped.appendingPathComponent(name))
         }
         for language in ["en", "es", "pt-BR", "pt-PT"] {
-            try launch([install(), open(csv), checked(1, "comma"), ui(language), command("check"), window("\"window\":[\"", "\(language).window"), command("test-done")],
+            try launch([install(), open(csv), checked(1, "comma"), ui(language), command("check"), window("\"window\":[\"", "\(language).window"), command("test-done"),
+                        pause(100), command("convert"), window("\"window\":[\"", "\(language).ask"), command("test-done"), checked(1, "semicolon"), ui("\(language).changed")],
                        env: ["ZNOTES_LANG": language, "ZNOTES_SUPPORT_DIR": path("support-" + language), "ZNOTES_BUILTIN_PLUGINS_DIR": shipped.path])
             let bar = try XCTUnwrap(json(language)["toolbar"] as? [[String: Any]])
-            let texts = bar.flatMap { [$0["title"] as? String ?? "", $0["label"] as? String ?? ""] } + [try json(language)["status"] as? String ?? ""] + (try window("\(language).window"))
+            let texts = bar.flatMap { [$0["title"] as? String ?? "", $0["label"] as? String ?? ""] } + [try json(language)["status"] as? String ?? ""] + (try window("\(language).window")) + (try window("\(language).ask")) + [try json("\(language).changed")["status"] as? String ?? ""]
             let all = texts.joined(separator: "\n")
             XCTAssertNil(all.range(of: "[А-Яа-я]", options: .regularExpression), "\(language): \(all)")
             XCTAssertTrue(seen.insert(all).inserted, language)
@@ -361,6 +450,11 @@ final class CSVE2ETests: XCTestCase {
         var step: [String: Any] = ["op": "pluginCommand", "name": "\(id)/\(name)"]
         step["text"] = argument
         return step
+    }
+
+    /// A command of the tests with an argument: `id:argument`.
+    private func command(_ name: String, _: String?, _ argument: String) -> [String: Any] {
+        ["op": "pluginCommand", "name": "\(id)/\(name):\(argument)"]
     }
 
     /// The check of the last edit is over and has found so much.

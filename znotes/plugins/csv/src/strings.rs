@@ -93,6 +93,23 @@ texts! {
     SHOWN: "Показаны первые {0}.", "The first {0} are shown.", "Se muestran los primeros {0}.", "São mostrados os primeiros {0}.", "São mostrados os primeiros {0}.";
     DONE: "Готово", "Done", "Listo", "Concluído", "Concluído";
     AGAIN: "Проверить снова", "Check Again", "Comprobar de nuevo", "Verificar novamente", "Verificar novamente";
+    // The change of the delimiter.
+    CONVERT: "Сменить разделитель…", "Change Delimiter…", "Cambiar delimitador…", "Alterar delimitador…", "Alterar delimitador…";
+    CONVERT_TITLE: "Сменить разделитель CSV", "Change the CSV Delimiter", "Cambiar el delimitador de CSV", "Alterar o delimitador do CSV", "Alterar o delimitador do CSV";
+    FROM: "Из:", "From:", "De:", "De:", "De:";
+    TO: "В:", "To:", "A:", "Para:", "Para:";
+    CHANGE: "Сменить", "Change", "Cambiar", "Alterar", "Alterar";
+    CANCEL: "Отмена", "Cancel", "Cancelar", "Cancelar", "Cancelar";
+    CHANGING: "Смена разделителя CSV: {0} %", "Changing the CSV delimiter: {0}%", "Cambiando el delimitador de CSV: {0} %", "Alterando o delimitador do CSV: {0}%", "A alterar o delimitador do CSV: {0}%";
+    REPLACED: "Разделитель изменён. Заменено разделителей: {0}, взято в кавычки полей: {1}", "Delimiter changed. Delimiters replaced: {0}, fields put in quotes: {1}", "Delimitador cambiado. Delimitadores sustituidos: {0}, campos entrecomillados: {1}", "Delimitador alterado. Delimitadores substituídos: {0}, campos colocados entre aspas: {1}", "Delimitador alterado. Delimitadores substituídos: {0}, campos colocados entre aspas: {1}";
+    NOT_CHANGED: "Разделитель не изменён", "The delimiter is not changed", "El delimitador no se ha cambiado", "O delimitador não foi alterado", "O delimitador não foi alterado";
+    CHANGED_DURING: "Текст изменился, разделитель не изменён", "The text has changed, the delimiter is not changed", "El texto ha cambiado, el delimitador no se ha cambiado", "O texto mudou, o delimitador não foi alterado", "O texto mudou, o delimitador não foi alterado";
+    CHANGE_STOPPED: "Смена разделителя CSV отменена", "The change of the CSV delimiter is cancelled", "Se ha cancelado el cambio del delimitador de CSV", "A alteração do delimitador do CSV foi cancelada", "A alteração do delimitador do CSV foi cancelada";
+    TOO_LARGE_TO_CHANGE: "Текст слишком большой для смены разделителя CSV", "The text is too large to change the CSV delimiter", "El texto es demasiado grande para cambiar el delimitador de CSV", "O texto é grande demais para alterar o delimitador do CSV", "O texto é demasiado grande para alterar o delimitador do CSV";
+    SEVERAL_TO_CHANGE: "Чтобы сменить разделитель во фрагменте CSV, выделите его одним куском", "To change the delimiter in a part of the CSV, select it in one piece", "Para cambiar el delimitador en un fragmento de CSV, selecciónelo de una sola vez", "Para alterar o delimitador em um trecho do CSV, selecione-o de uma só vez", "Para alterar o delimitador num excerto do CSV, selecione-o de uma só vez";
+    CHANGE_FAILED: "Сменить разделитель CSV не удалось", "The CSV delimiter could not be changed", "No se ha podido cambiar el delimitador de CSV", "Não foi possível alterar o delimitador do CSV", "Não foi possível alterar o delimitador do CSV";
+    SELECTED: "Только в выделенном фрагменте.", "Only in the selected part.", "Solo en el fragmento seleccionado.", "Somente no trecho selecionado.", "Apenas no excerto selecionado.";
+    UNDO_NAME: "Смена разделителя CSV", "Change of CSV Delimiter", "Cambio de delimitador de CSV", "Alteração do delimitador do CSV", "Alteração do delimitador do CSV";
     // The version of znotes is too old.
     UPDATE: "Плагину CSV нужна более новая версия znotes. Обновите znotes и включите плагин снова.", "The CSV plugin needs a newer version of znotes. Update znotes and enable the plugin again.", "El complemento CSV necesita una versión más reciente de znotes. Actualice znotes y vuelva a activar el complemento.", "O plug-in CSV precisa de uma versão mais recente do znotes. Atualize o znotes e ative o plug-in novamente.", "O plug-in CSV precisa de uma versão mais recente do znotes. Atualize o znotes e volte a ativar o plug-in.";
 }
