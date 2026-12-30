@@ -1,0 +1,71 @@
+name: release
+
+# A tag v<version> makes a draft of the release with the files of `make dist`. A person checks and publishes it.
+# How to release: znotes/README.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# Two runs of a tag at once would create two drafts.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The tag is the version of the app
+        run: python3 scripts/draft_release.py check
+
+  build:
+    needs: check
+    # znotes is released for Apple Silicon only.
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: znotes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # No cache: the files that people download are built from the sources of the tag.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Files of the release
+        run: make dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: znotes/build/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Draft of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/draft_release.py draft dist
