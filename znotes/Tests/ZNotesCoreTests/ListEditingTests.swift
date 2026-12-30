@@ -869,7 +869,7 @@ final class ListTypingTests: XCTestCase {
     func testRandomOperationsKeepTheTextsAndTheNumbers() {
         let breaks: [[LineEnding]] = [[.lf], [.cr], [.crlf], [.lf, .cr, .crlf]]
         let environment = ProcessInfo.processInfo.environment
-        let first = environment["ZNOTES_LIST_SEED"].flatMap(UInt64.init) ?? UInt64.random(in: 0..<1 << 40)
+        let first = TestRandom().seed
         for seed in first..<first + (environment["ZNOTES_LIST_RUNS"].flatMap(UInt64.init) ?? 400) {
             if let failure = randomRun(seed: seed, breaks: breaks[Int(seed % 4)], style: styles[Int(seed / 4 % 4)]) {
                 return XCTFail("seed \(seed): \(failure)")
@@ -879,7 +879,7 @@ final class ListTypingTests: XCTestCase {
 
     /// The buttons on whole texts of nested items: what was nested stays so, and the numbers follow each other.
     func testRandomButtonsKeepTheNesting() {
-        let first = UInt64.random(in: 0..<1 << 40)
+        let first = TestRandom().seed
         for seed in first..<first + 2000 {
             var random = Random(state: seed)
             var lines: [String] = [], depth = 0

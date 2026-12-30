@@ -137,7 +137,7 @@ final class LineBreakEditingTests: XCTestCase {
 
     /// Random edits through AppKit against the rule itself: the text, the lines and the undo.
     func testRandomEditsFollowTheRule() {
-        var random = SystemRandomNumberGenerator()
+        var random = TestRandom()
         let pieces = ["\n", "\r", "\r\n", "x", "y\r", "\nz"]
         for _ in 0..<20 {
             make("a\r\nb\nc\rd\r\r\n\n", LineEnding.allCases.randomElement(using: &random)!)

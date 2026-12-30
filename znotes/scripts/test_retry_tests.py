@@ -16,10 +16,12 @@ import retry_tests
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "retry_tests.py"
 # Call N prints the output N and exits with the code N.
-STUB = """import json, pathlib, sys
+STUB = """import json, os, pathlib, sys
 root = pathlib.Path(__file__).parent
 calls = json.loads((root / "calls").read_text())
 (root / "calls").write_text(json.dumps(calls + [sys.argv[1:]]))
+with (root / "seeds").open("a") as file:
+    print(os.environ["ZNOTES_SEED"], file=file)
 output, code = json.loads((root / "runs").read_text())[len(calls)]
 print(output, end="")
 sys.exit(code)
@@ -64,8 +66,9 @@ def choice(*classes: str, repeat: bool = False, full: bool = False) -> dict:
 
 
 class Retry(unittest.TestCase):
-    def run_script(self, *runs: tuple[str, int], selection: dict | None = None) -> tuple[int, list[list[str]], str]:
-        """Returns the exit code, the calls of swift and the report."""
+    def run_script(self, *runs: tuple[str, int], selection: dict | None = None,
+                   seed: str = "") -> tuple[int, list[list[str]], str]:
+        """Returns the exit code, the calls of swift and the report; `self.seeds` gets ZNOTES_SEED of every call."""
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             (root / "swift.py").write_text(STUB)
@@ -79,8 +82,10 @@ class Retry(unittest.TestCase):
                 (root / "selection").write_text(json.dumps(selection))
                 options = ["--selection", str(root / "selection")]
             result = subprocess.run([sys.executable, str(SCRIPT), *options, str(report), sys.executable, str(root / "swift.py"), "test"],
-                                    env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), capture_output=True, text=True)
+                                    env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), ZNOTES_SEED=seed),
+                                    capture_output=True, text=True)
             self.assertEqual(report.read_text(), summary.read_text())
+            self.seeds = (root / "seeds").read_text().split()
             return result.returncode, json.loads((root / "calls").read_text()), report.read_text()
 
     def run_hanging(self, output: str, limit: float = 1) -> tuple[int, str, str]:
@@ -242,6 +247,29 @@ class Retry(unittest.TestCase):
     def test_error_without_failed_tests(self):
         self.assert_not_repeated(log({A: "passed"}))
 
+    def test_second_try_gets_the_same_random_data(self):
+        first = log({A: "failed", B: "failed"})
+        _, _, report = self.run_script((first, 1), again(A, "passed"), again(B, "failed"))
+        self.assertEqual(len(self.seeds), 3)
+        self.assertEqual(len(set(self.seeds)), 1)
+        self.assertIn(f"`ZNOTES_SEED={self.seeds[0]}`", report)
+
+    def test_every_run_has_other_random_data(self):
+        green = (log({A: "passed"}), 0)
+        self.run_script(green)
+        earlier = self.seeds
+        self.run_script(green)
+        self.assertNotEqual(self.seeds, earlier)
+        _, _, report = self.run_script(green, (log({A: "failed"}), 1), selection=choice("M.ATests", repeat=True))
+        self.assertNotEqual(self.seeds[0], self.seeds[1])
+        self.assertIn(f"`ZNOTES_SEED={self.seeds[1]}`", report)
+
+    def test_random_data_that_is_asked_for(self):
+        self.run_script((ONE_FAILED, 1), again(B, "passed"), seed="7")
+        self.assertEqual(self.seeds, ["7", "7"])
+        self.run_script(*[(log({A: "passed"}), 0)] * 5, selection=choice("M.ATests", repeat=True), seed="7")
+        self.assertEqual(self.seeds, ["7"] * 5)
+
     def test_filter_is_only_in_the_first_run(self):
         code, calls, _ = self.run_script((ONE_FAILED, 1), again(B, "passed"), selection=choice("M.ATests", "M.BTests"))
         self.assertEqual(code, 0)
@@ -296,7 +324,7 @@ class Retry(unittest.TestCase):
         for seconds, passes in ((100, 5), (250, 3), (900, 2)):
             clock = [0]
 
-            def run(_):
+            def run(*_):
                 clock[0] += seconds
                 return 0, log({A: "passed"})
             with self.subTest(seconds), mock.patch.object(retry_tests, "run", side_effect=run) as runs, \

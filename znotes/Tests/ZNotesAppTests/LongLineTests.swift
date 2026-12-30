@@ -284,12 +284,13 @@ final class LongLineTests: XCTestCase {
     func testCaretAndLayoutAfterRandomEdits() {
         make(Self.words + "\nshort\n" + Self.words)
         show(20_000)
+        var random = TestRandom()
         for step in 0..<120 {
             let old = tv.text.copy() as! NSString
-            let at = Int.random(in: 0...min(old.length, 60_000))
-            let length = min([0, 0, 1, 300, 5_000, 15_000].randomElement()!, old.length - at)
+            let at = Int.random(in: 0...min(old.length, 60_000), using: &random)
+            let length = min([0, 0, 1, 300, 5_000, 15_000].randomElement(using: &random)!, old.length - at)
             let r = NSRange(location: at, length: length)
-            let new = ["", "x", "\n", "word ", String(repeating: "long text, ", count: 500)].randomElement()!
+            let new = ["", "x", "\n", "word ", String(repeating: "long text, ", count: 500)].randomElement(using: &random)!
             if step % 3 == 0 { show(at) }
             tv.setSelectedRange(r)
             if new.isEmpty {

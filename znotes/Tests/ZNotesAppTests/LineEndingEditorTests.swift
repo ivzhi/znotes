@@ -6,18 +6,6 @@ import XCTest
 
 /// The storage and the line index over a text with mixed line breaks, whatever edit it gets.
 final class LineEndingEditorTests: XCTestCase {
-    /// The same numbers for the same seed (SplitMix64): a failure prints the seed, and `Random(state:)` with it repeats the edits.
-    private struct Random: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-    }
-
     private var documents: [Document] = []
 
     private func editor(_ text: String) -> ZTextView {
@@ -65,8 +53,8 @@ final class LineEndingEditorTests: XCTestCase {
 
     /// Random edits, also between CR and LF: the paragraphs of TextKit and the line index agree with the text.
     func testRandomEdits() {
-        let seed = UInt64.random(in: 0...UInt64.max)
-        var random = Random(state: seed)
+        var random = TestRandom()
+        let seed = random.seed
         let pieces = ["", "\n", "\r", "\r\n", "x", "yy\r", "\nz", "\r\r\n"]
         for _ in 0..<40 {
             let tv = editor("a\r\nb\nc\rd")
@@ -85,8 +73,8 @@ final class LineEndingEditorTests: XCTestCase {
 
     /// The same next to the ends of very long lines, where TextKit gets the line in pieces.
     func testRandomEditsAroundLongLines() {
-        let seed = UInt64.random(in: 0...UInt64.max)
-        var random = Random(state: seed)
+        var random = TestRandom()
+        let seed = random.seed
         let pieces = ["", "\n", "\r", "\r\n", "x", " ", "\nz", String(repeating: "q", count: 3_000)]
         let long = String(repeating: "abcdefghij", count: 1_300)
         for round in 0..<6 {

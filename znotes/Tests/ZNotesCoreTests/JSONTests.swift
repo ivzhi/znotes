@@ -224,15 +224,15 @@ final class JSONFormatterTests: XCTestCase {
     }
 
     func testRandomValuesKeepTheirSignificantCharacters() throws {
-        var random = SystemRandomNumberGenerator()
+        var random = TestRandom()
         let scalars = ["1", "-2.5e-3", "true", "null", "\"a,[b]{c}: d\"", "\"\\\"\"", "\"é🙂\""]
         func value(_ depth: Int) -> String {
             let space = [" ", "", "\n", "\r\n", "\t"].randomElement(using: &random)!
             switch depth < 4 ? Int.random(in: 0..<3, using: &random) : 0 {
             case 1:
-                return "[" + space + (0..<Int.random(in: 0..<4)).map { _ in value(depth + 1) }.joined(separator: ",") + space + "]"
+                return "[" + space + (0..<Int.random(in: 0..<4, using: &random)).map { _ in value(depth + 1) }.joined(separator: ",") + space + "]"
             case 2:
-                return "{" + space + (0..<Int.random(in: 0..<4)).map { _ in "\"k\"" + space + ":" + value(depth + 1) }
+                return "{" + space + (0..<Int.random(in: 0..<4, using: &random)).map { _ in "\"k\"" + space + ":" + value(depth + 1) }
                     .joined(separator: "," + space) + "}"
             default:
                 return scalars.randomElement(using: &random)!

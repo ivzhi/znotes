@@ -15,7 +15,7 @@ final class LineIndexTests: XCTestCase {
 
     /// Random edits: the incrementally updated index always equals a rebuilt one.
     func testIncrementalUpdateMatchesRebuild() {
-        var rng = SystemRandomNumberGenerator()
+        var rng = TestRandom()
         let s = NSMutableString(string: "one\ntwo\nthree\n\nfour")
         let idx = LineIndex(s)
         let pieces = ["", "x", "\n", "a\nb", "\n\n", "long text\nwith\nlines"]
