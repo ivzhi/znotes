@@ -97,7 +97,7 @@ final class LineEndingIndexTests: XCTestCase {
 
     /// Random edits anywhere, also between CR and LF: the updated index equals the model.
     func testRandomEdits() {
-        var random = SystemRandomNumberGenerator()
+        var random = TestRandom()
         let pieces = ["", "x", "\n", "\r", "\r\n", "a\rb", "\r\r\n\n", "\nz\r"]
         for _ in 0..<200 {
             let s = NSMutableString(string: "one\r\ntwo\nthree\r\rfour")
@@ -198,7 +198,7 @@ final class LineBreakRuleTests: XCTestCase {
 
     /// Random actions of several edits against the model: the text, the kinds, the lines and the carets.
     func testAgainstTheModel() {
-        var random = SystemRandomNumberGenerator()
+        var random = TestRandom()
         let parts = ["\n", "\r", "\r\n", "x"]
         func text(_ most: Int) -> String {
             (0..<Int.random(in: 0...most, using: &random)).map { _ in parts.randomElement(using: &random)! }.joined()
@@ -230,7 +230,7 @@ final class LineBreakRuleTests: XCTestCase {
             literal += model[from...]
             if edits.isEmpty { continue }
 
-            let adjusted = LineBreakRule.adjust(edits.shuffled(), in: source as NSString)
+            let adjusted = LineBreakRule.adjust(edits.shuffled(using: &random), in: source as NSString)
             let out = applied(adjusted, to: source)
             let want = ordered(literal)
             let note = "\(source.debugDescription) \(edits) -> \(out.debugDescription)"

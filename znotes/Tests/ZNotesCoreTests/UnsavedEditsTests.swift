@@ -53,7 +53,8 @@ final class UnsavedEditsTests: XCTestCase {
 
     /// Same answer as comparing the whole texts: random edits of a text where equal pieces are frequent, then their undo.
     func testRandomEditsAgainstFullComparison() {
-        func random() -> String { String((0..<Int.random(in: 0...3)).map { _ in "ab\n".randomElement()! }) }
+        var generator = TestRandom()
+        func random() -> String { String((0..<Int.random(in: 0...3, using: &generator)).map { _ in "ab\n".randomElement(using: &generator)! }) }
         for round in 0..<300 {
             let saved = (0..<(round % 2 == 0 ? 4 : 60)).map { _ in random() }.joined() // the long ones get many places
             start(saved)
@@ -64,8 +65,8 @@ final class UnsavedEditsTests: XCTestCase {
                     let (range, old) = history.removeLast()
                     replace(range.location, range.length, old)
                 } else {
-                    let location = Int.random(in: 0...text.length)
-                    let range = NSRange(location: location, length: Int.random(in: 0...min(3, text.length - location)))
+                    let location = Int.random(in: 0...text.length, using: &generator)
+                    let range = NSRange(location: location, length: Int.random(in: 0...min(3, text.length - location), using: &generator))
                     history.append((NSRange(location: location, length: (new as NSString).length), text.substring(with: range)))
                     replace(range.location, range.length, new)
                 }

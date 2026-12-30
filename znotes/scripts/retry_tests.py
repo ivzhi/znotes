@@ -15,11 +15,15 @@ FILE is the choice of select_tests.py. Its filter is not a part of the command: 
 of one test would run the whole set. If other classes ran than the chosen ones, that is an error: with a filter that fits
 nothing `swift test` ends with 0. In a full run the report marks the failed tests that the choice by files would have missed.
 Chosen classes of a change that has only tests run up to PASSES times, and there is no second try: any failure is an error.
+
+Tests with random data take it from ZNOTES_SEED. A run and its second tries get one value, every pass of PASSES gets its
+own, so the data differ from run to run. A ZNOTES_SEED that is already set is used everywhere.
 """
 from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import signal
 import subprocess
@@ -98,11 +102,18 @@ def stop_hung(process: subprocess.Popen) -> None:
             pass
 
 
-def run(command: list[str]) -> tuple[int, str]:
+def new_seed() -> str:
+    """The random data of a run of the tests."""
+    seed = os.environ.get("ZNOTES_SEED") or str(random.randrange(1 << 40))
+    print(f"retry_tests: ZNOTES_SEED={seed}", flush=True)
+    return seed
+
+
+def run(command: list[str], seed: str) -> tuple[int, str]:
     """Shows the output while the command works and returns it with the exit code."""
     # Without it XCTest holds its lines back, and the last one in the log is not the test that hangs.
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               env=dict(os.environ, NSUnbufferedIO="YES"))
+                               env=dict(os.environ, NSUnbufferedIO="YES", ZNOTES_SEED=seed))
     lines: list[bytes] = []
     progress = Progress()
 
@@ -247,10 +258,11 @@ def run_many_times(command: list[str], selection: dict, notes: list[str]) -> int
         if number > MIN_PASSES and time.monotonic() - started > PASSES_SECONDS:
             break
         print(f"=== pass {number} of up to {PASSES}", flush=True)
-        code, output = run(command if number == 1 else [*command, "--skip-build"])
+        seed = new_seed()
+        code, output = run(command if number == 1 else [*command, "--skip-build"], seed)
         if code != 0:
             failed = [test for test, result in (results(output) or {}).items() if result == "failed"]
-            notes.append(f"### Failed in pass {number}\n\nChanged tests get no second try.\n\n"
+            notes.append(f"### Failed in pass {number}\n\nChanged tests get no second try. Random data: `ZNOTES_SEED={seed}`.\n\n"
                          + "".join(f"- `{test}`\n" for test in failed) + "\n")
             return code if code > 0 else 1
         if not check_classes(output, selection, notes):
@@ -262,7 +274,8 @@ def run_many_times(command: list[str], selection: dict, notes: list[str]) -> int
 
 def run_and_repeat(command: list[str], passed: list[str], broken: list[str], selection: dict, notes: list[str]) -> int:
     """The exit code; `passed` and `broken` get the repeated tests as they end."""
-    code, output = run(filtered(command, selection))
+    seed = new_seed()
+    code, output = run(filtered(command, selection), seed)
     if code == 0:
         return 0 if check_classes(output, selection, notes) else 1
     tests = results(output)
@@ -272,10 +285,11 @@ def run_and_repeat(command: list[str], passed: list[str], broken: list[str], sel
               file=sys.stderr)
         return code if code > 0 else 1
     complete = check_classes(output, selection, notes)
+    notes.append(f"Random data, the same in both tries: `ZNOTES_SEED={seed}`.\n\n")
 
     for test in failed:
         print(f"=== second try: {test}", flush=True)
-        code, output = run([*command, "--skip-build", "--filter", f"^{re.escape(test)}$"])
+        code, output = run([*command, "--skip-build", "--filter", f"^{re.escape(test)}$"], seed)
         (passed if code == 0 and results(output) == {test: "passed"} else broken).append(test)
 
     return 0 if complete and not broken else 1
