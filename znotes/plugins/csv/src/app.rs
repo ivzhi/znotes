@@ -83,8 +83,11 @@ enum Kind {
     Check,
     /// Which text is this: after an edit in a tab that is not checked by itself.
     Recall,
-    /// To this delimiter.
-    Convert(Delimiter),
+    /// `from`: the delimiter chosen in the window, `None`: one column.
+    Convert {
+        from: Option<Delimiter>,
+        to: Delimiter,
+    },
 }
 
 /// Work that is being done for a tab.
@@ -159,6 +162,8 @@ pub struct App {
     pub checks: u32,
     /// Tests: the time of the edit that changes a delimiter.
     pub applying: Duration,
+    /// Tests: znotes refuses the next change of a delimiter.
+    pub refuse_next: bool,
     /// Tests: the longest time to color the visible part.
     pub painting: Duration,
 }
@@ -200,6 +205,7 @@ impl App {
             typing: Duration::ZERO,
             checks: 0,
             applying: Duration::ZERO,
+            refuse_next: false,
             painting: Duration::ZERO,
         })
     }
@@ -404,7 +410,8 @@ impl App {
             self.show_toolbar(key)?;
         }
         if let Some(w) = work.filter(|w| w.asked) {
-            let text = if matches!(w.kind, Kind::Convert(_)) { &strings::CHANGED_DURING } else { &strings::CHANGED };
+            let text =
+                if matches!(w.kind, Kind::Convert { .. }) { &strings::CHANGED_DURING } else { &strings::CHANGED };
             self.tell(key, &text.get(self.host))?;
         }
         Ok(())
@@ -564,7 +571,7 @@ impl App {
 
     fn is_converting(&self, key: Key) -> bool {
         let work = self.tabs.get(&key).and_then(|t| t.work.as_ref());
-        work.is_some_and(|w| matches!(w.kind, Kind::Convert(_)))
+        work.is_some_and(|w| matches!(w.kind, Kind::Convert { .. }))
     }
 
     /// The table has stopped the check of the file.
@@ -577,7 +584,7 @@ impl App {
     fn stop(&mut self, key: Key) -> Result<()> {
         self.worker.stop(key);
         let Some(work) = self.tabs.get_mut(&key).and_then(|t| t.work.take()) else { return Ok(()) };
-        let is_change = matches!(work.kind, Kind::Convert(_));
+        let is_change = matches!(work.kind, Kind::Convert { .. });
         // A table without its text, or with an old one, is not left on the screen. A change of the delimiter that has
         // come instead of its reading is another matter: the reading begins again.
         let is_closed = !is_change && self.close_stale_table(key)?;
@@ -659,7 +666,7 @@ impl App {
             let is_closed = self.close_stale_table(key)?;
             let largest = LARGEST.to_string();
             let text = match kind {
-                Kind::Convert(_) => strings::TOO_LARGE_TO_CHANGE.get(self.host).into_owned(),
+                Kind::Convert { .. } => strings::TOO_LARGE_TO_CHANGE.get(self.host).into_owned(),
                 _ if is_closed => strings::TABLE_TOO_LARGE.with(self.host, &[&largest]),
                 _ => strings::TOO_LARGE.with(self.host, &[&largest]),
             };
@@ -706,7 +713,7 @@ impl App {
                 self.tell(key, &strings::TOO_LARGE_TO_CHANGE.get(self.host))
             }
             None => {
-                let is_change = matches!(work.kind, Kind::Convert(_));
+                let is_change = matches!(work.kind, Kind::Convert { .. });
                 if is_change {
                     self.resume(key);
                 }
@@ -853,7 +860,7 @@ impl App {
         let cursor = tab.doc.selection()?.ranges.first().map_or(0, |r| r.start);
         // A tab that was never on the screen has nothing visible.
         let top = tab.doc.visible_range().map_or(0, |r| r.start);
-        tab.work = Some(Work { rev: Some(rev), ..Work::new(id, Kind::Convert(to), true, part) });
+        tab.work = Some(Work { rev: Some(rev), ..Work::new(id, Kind::Convert { from, to }, true, part) });
         let task = Task {
             after: Duration::ZERO,
             reading: Reading::By(from),
@@ -870,14 +877,23 @@ impl App {
 
     /// The new text goes into the document at once, and one undo takes all of it back.
     fn converted(&mut self, key: Key, doc: Doc, work: &Work, change: Change) -> Result<()> {
-        let (Some(rev), Kind::Convert(to)) = (work.rev, work.kind) else { return Ok(()) };
+        let (Some(rev), Kind::Convert { from, to }) = (work.rev, work.kind) else { return Ok(()) };
+        let is_same = change.edits.is_empty();
+        if is_same && from != Some(to) {
+            // The text does not have what it was to be changed from: it is read as before.
+            self.resume(key);
+            self.show_toolbar(key)?;
+            return self.tell(key, &strings::NOT_IN_TEXT.get(self.host));
+        }
         // The delimiter the whole text is read by, before the edit.
         let before = self.reading(key, None)?;
-        let is_same = change.edits.is_empty();
         let edits: Vec<Edit> =
             change.edits.into_iter().map(|(at, len, text)| Edit::new(Range16::new(at, len), text)).collect();
         let clock = Instant::now();
+        // znotes refuses an edit of another revision.
+        let rev = if std::mem::take(&mut self.refuse_next) { rev.wrapping_add(1) } else { rev };
         if let Err(e) = doc.apply_edits(rev, &edits, &strings::UNDO_NAME.get(self.host)) {
+            self.resume(key);
             self.show_toolbar(key)?;
             self.host.log(LogLevel::Warn, &format!("a delimiter is not changed: {e}"));
             return self.tell(key, &strings::CHANGE_FAILED.get(self.host));
@@ -1023,7 +1039,7 @@ impl App {
         let mut parts = Vec::new();
         if let Some((work, percent)) = tab.work.as_ref().and_then(|w| Some((w, w.percent?))) {
             let text = match work.kind {
-                Kind::Convert(_) => &strings::CHANGING,
+                Kind::Convert { .. } => &strings::CHANGING,
                 _ if work.keep && !work.asked => &strings::READING,
                 _ => &strings::CHECKING,
             };
