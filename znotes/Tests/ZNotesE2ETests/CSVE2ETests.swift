@@ -631,7 +631,9 @@ final class CSVE2ETests: XCTestCase {
         let before = "Письмо\n\n", csv = "a,b;c\n1,2;3\n", txt = try file("a.txt", before + csv + "Конец\n")
         try launch([
             install(), open(txt), pause(300), ["op": "select", "range": [before.utf16.count, csv.utf16.count]],
-            command("table"), table(1, 2, "part"), ui("shown"), ["op": "toolbarClick", "name": "delimiter", "index": 1], table(1, 2, "comma"),
+            command("table"), table(1, 2, "part"), ui("shown"), ["op": "toolbarClick", "name": "delimiter", "index": 1],
+            // Not by the size: the table by the other delimiter is as large.
+            state(#""titles":["a","b;c"]"#, "comma"),
             click("header"), table(2, 2, "header"), command("table"), state("\"table\":null"), pause(100), ui("text"),
             ["op": "select", "range": [0, 0]], command("table"), table(5, 2, "whole"), ui("whole.ui"), command("table"),
         ])
