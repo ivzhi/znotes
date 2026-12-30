@@ -277,7 +277,7 @@ final class PluginHostTests: PluginTestCase {
     func testCapabilities() throws {
         _ = try enableFixture()
         for known in ["panels", "host.settings", "decorations", "decorations.widget.table", "decorations.style.script",
-                      "decorations.widget.text", "decorations.color.alerts", "decorations.layout", "decorations.layout.hang", "host.commands"] {
+                      "decorations.widget.text", "decorations.color.alerts", "decorations.layout", "decorations.layout.hang", "decorations.syntax", "host.commands"] {
             XCTAssertTrue(znstr(known) { host.has_capability!($0) }, known)
         }
         XCTAssertFalse(znstr("decorations.widget.image") { host.has_capability!($0) })

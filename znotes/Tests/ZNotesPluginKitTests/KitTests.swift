@@ -114,6 +114,26 @@ final class KitTests: XCTestCase {
         try doc.setDecorations([block(1), block(nil), block(3), block(4, .style(flags: 0))], layer: 0, revision: 1)
     }
 
+    /// Only a style has code, and every one points to its own while the host reads it.
+    func testCodeReachesTheHost() throws {
+        table.pointee.set_decorations = { _, _, _, _, list in
+            let d = UnsafeBufferPointer(start: list.ptr.assumingMemoryBound(to: ZnDecoration.self), count: list.n)
+            let names = d.map { x -> String in
+                guard x.flags & UInt32(ZN_DECO_SYNTAX) != 0, let data = x.widget_data else { return "-" }
+                let s = data.assumingMemoryBound(to: ZnSyntax.self).pointee
+                guard s.struct_size == UInt32(MemoryLayout<ZnSyntax>.size), s.code.start == 3, s.code.len == 1 else { return "?" }
+                return String(decoding: UnsafeRawBufferPointer(start: s.language.ptr, count: s.language.len), as: UTF8.self)
+            }
+            return ZnStatus(names == ["js", "-", "", "-"] ? ZN_OK : ZN_ERR_INVALID_ARG)
+        }
+        func style(_ language: String?, _ kind: ZNotesDecoration.Kind = .style(flags: 0)) -> ZNotesDecoration {
+            var d = ZNotesDecoration(id: 1, range: range, kind: kind)
+            d.syntax = language.map { ZNotesSyntax(code: ZNotesRange(start: 3, length: 1), language: $0) }
+            return d
+        }
+        try doc.setDecorations([style("js"), style(nil), style(""), style("js", .hide(.never))], layer: 0, revision: 1)
+    }
+
     func testStyleFields() {
         let d = raw(.style(flags: UInt32(ZN_STYLE_ITALIC), fontScale: 1.5, foreground: ZN_COLOR_LINK, background: ZN_COLOR_CODE_BG))
         XCTAssertEqual(d.kind, ZN_DECO_STYLE.rawValue)

@@ -7,7 +7,7 @@
 use crate::alert::Alert;
 use crate::diagram_wire::Language;
 use crate::directives;
-use crate::html::{diagram_language, diagram_text};
+use crate::html::{code_language, diagram_language, diagram_text};
 use crate::look::{self, Hang, Lines};
 use crate::parse::{
     heading_name, is_note, note_address, note_back_address, note_label, parse, plain_text, SourceMap, HIGHLIGHT,
@@ -47,6 +47,8 @@ pub struct Decoration {
 #[derive(Debug, Clone, PartialEq)]
 pub enum What {
     Style(Style),
+    /// Text of a block of code in a language: `Style::Mono` and, in znotes that can do it, its colors.
+    Syntax(Syntax),
     Block(Block),
     /// The room of whole lines, an empty one with its line break.
     Lines(Lines),
@@ -61,6 +63,14 @@ pub enum What {
     HideMarker,
     /// Stands in place of the source. Also inside one line.
     Widget(Widget),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Syntax {
+    /// The lines between the fences, without the last line break.
+    pub code: Range16,
+    /// The first word after the fence.
+    pub language: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -673,6 +683,7 @@ impl<'a> Page<'a> {
 
     fn code_block(&mut self, r: Bytes, c: &NodeCodeBlock, node: &'a AstNode<'a>) {
         let (first, last) = (self.line_at(r.start), self.line_at(r.end));
+        let mut text = What::Style(Style::Mono);
         if c.fenced {
             let end = self.content(last);
             let marks = &self.text[end.clone()];
@@ -693,9 +704,14 @@ impl<'a> Page<'a> {
             let start = self.trim(r.start..self.lines[first].text.end);
             self.add(start, What::Hide, Some(whole.clone()));
             self.add(end, What::Hide, Some(whole));
+            let language = code_language(c);
+            if !language.is_empty() && last > first + 1 {
+                let code = self.lines[first + 1].text.start..self.lines[last - 1].text.end;
+                text = What::Syntax(Syntax { code: self.map.index.range16(code), language: language.to_string() });
+            }
         }
         self.add_block(r.clone(), What::Block(Block::Code), node);
-        self.style(r, Style::Mono);
+        self.add(r, text, None);
     }
 
     /// `None`: the block stays code. In a list or a quote it does too.
@@ -855,8 +871,20 @@ pub mod tests {
         looks(text)
             .into_iter()
             .filter(|d| !replaces(d) && !is_table(d))
-            .map(|d| (d.what, units(text, d.range)))
+            .map(|d| (if matches!(d.what, What::Syntax(_)) { MONO } else { d.what }, units(text, d.range)))
             .collect()
+    }
+
+    /// The code of the blocks with a language: its name, and what is to be colored.
+    fn code(text: &str) -> Vec<(String, String)> {
+        let of = |d: Decoration| match d.what {
+            What::Syntax(s) => {
+                assert!(d.range.start <= s.code.start && s.code.end() <= d.range.end(), "{text:?}");
+                Some((s.language, units(text, s.code)))
+            }
+            _ => None,
+        };
+        decorations(text).into_iter().filter_map(of).collect()
     }
 
     /// What is seen and what is styled, the same with every line break.
@@ -1114,6 +1142,26 @@ pub mod tests {
         let quote = "> ```\n> > a\n> ```";
         let code = &quote[2..];
         check(quote, "\n> a\n", &[(QUOTE, quote), (CODE_BLOCK, code), (MONO, code)]);
+    }
+
+    #[test]
+    fn languages_of_code() {
+        for eol in EOLS {
+            let check = |text: &str, want: &[(&str, &str)]| {
+                let want: Vec<_> = want.iter().map(|(l, s)| (l.to_string(), s.replace('\n', eol))).collect();
+                assert_eq!(code(&text.replace('\n', eol)), want, "{text:?} {eol:?}");
+            };
+            check("я 😀\n```rust\nlet a;\n\nb\n```\nc", &[("rust", "let a;\n\nb")]);
+            check("~~~ C++ title=\"a\"\na\n~~~", &[("C++", "a")]);
+            check("``` js\n\n```", &[("js", "")]);
+            // With the marks of what is around it: znotes takes them out.
+            check("> - ```py\n>   a\n>   b\n>   ```", &[("py", ">   a\n>   b")]);
+            check("> [!NOTE]\n> ```sql\n> a\n> ```", &[("sql", "> a")]);
+            // No language, no code, not finished, or not fenced.
+            check("```\na\n```\n\n```js\n```\n\n    js\n\n```js\na", &[]);
+            // Drawn: the source of it has one color, but the name is there.
+            check("```mermaid\na\n```", &[("mermaid", "a")]);
+        }
     }
 
     /// FR-W2: the marks of a block and the underline of a heading are seen from every line of it.
