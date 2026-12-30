@@ -328,6 +328,31 @@ final class PluginDecorationTests: DecorationTestCase {
         }
     }
 
+    /// The room under the last line goes with the view in every way that the view can go. The text is longer than the window.
+    func testNoRoomIsLeftUnderTheText() throws {
+        let start = String(repeating: "line\n", count: 200), all = start + "```\nx\ny\nz\n```"
+        let source = NSRange(location: (start as NSString).length, length: ((all as NSString).length - (start as NSString).length))
+        let ways: [(String, () -> Void)] = [
+            ("no layer", { self.send([]) }),
+            ("the caret goes up", { self.select(source.location - 3) }),
+            ("the caret goes far up", { self.select(0); self.tv.scrollRangeToVisible(NSRange(location: 0, length: 0)) }),
+            ("no block", { self.select(source.location, source.length); self.type("") }),
+        ]
+        for (name, leave) in ways {
+            open(all, caret: NSMaxRange(source) - 5)
+            tv.scrollRangeToVisible(tv.selectedRange())
+            send([below(source, height: 700)])
+            settle()
+            XCTAssertGreaterThanOrEqual(tv.frame.height, try XCTUnwrap(views.first).frame.maxY, name)
+            leave()
+            settle()
+            let height = tv.frame.height, manager = try XCTUnwrap(tv.textLayoutManager)
+            manager.ensureLayout(for: manager.documentRange)
+            let used = manager.usageBoundsForTextContainer.maxY + 2 * tv.textContainerInset.height
+            XCTAssertEqual(height, used, accuracy: 1, name)
+        }
+    }
+
     /// Esc goes from any line of the source to the line after the view.
     func testEscapeLeavesTheSource() throws {
         open("a\n```\nx\n```\nb", caret: 6)

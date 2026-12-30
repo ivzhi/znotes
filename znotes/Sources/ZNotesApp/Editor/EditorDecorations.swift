@@ -532,7 +532,7 @@ final class EditorDecorations {
 
     /// Called after every layout of the visible text.
     func placeViews() {
-        guard !store.isEmpty || !widgetViews.isEmpty || !grids.isEmpty else { return }
+        guard !store.isEmpty || !widgetViews.isEmpty || !grids.isEmpty else { textView.leastHeight = 0; return }
         var shown: Set<DecorationStore.WidgetID> = [], lastParagraph = -1
         for row in textView.drawnRows where row.paragraph.location != lastParagraph {
             lastParagraph = row.paragraph.location

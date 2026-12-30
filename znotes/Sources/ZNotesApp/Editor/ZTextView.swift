@@ -608,8 +608,13 @@ final class ZTextView: PlainTextView {
     private func fitLeastHeight(wasHeld: Bool) {
         if leastHeight > frame.height {
             setFrameSize(NSSize(width: frame.width, height: leastHeight))
-        } else if wasHeld, let used = textLayoutManager?.usageBoundsForTextContainer.maxY, used > 0 {
-            // Nobody else makes it lower.
+        } else if wasHeld, let manager = textLayoutManager {
+            // Nobody else makes it lower. The usage bounds may still have the room that is gone; the last paragraph knows its place.
+            var used: CGFloat = 0
+            manager.enumerateTextLayoutFragments(from: manager.documentRange.endLocation, options: [.reverse, .ensuresLayout]) {
+                used = $0.layoutFragmentFrame.maxY
+                return false
+            }
             setFrameSize(NSSize(width: frame.width, height: max(leastHeight, used + 2 * textContainerInset.height, enclosingScrollView?.contentSize.height ?? 0)))
         }
     }
