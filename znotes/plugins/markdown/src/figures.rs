@@ -133,8 +133,8 @@ pub struct Figures {
 }
 
 impl App {
-    /// `<act> <dark: 0 or 1> <language> [folder of the file of a picture]`, and the text from the next line on; or `none`, or `unready`: the diagram has
-    /// no picture.
+    /// `<act> <dark: 0 or 1> <holder> <language> [folder of the file of a picture]`, and the text from the next line on;
+    /// or `none`, or `unready`: the diagram has no picture.
     pub fn figure_asked(&mut self, tab: u64, message: &str) -> Option<()> {
         let missing = match message {
             "none" => Some(&strings::NO_DIAGRAM),
@@ -149,12 +149,15 @@ impl App {
         let mut head = head.split(' ');
         let act = Act::command(&format!("diagram-{}", head.next()?))?;
         let dark = head.next()? == "1";
+        let holder = head.next()?.parse().ok()?;
         let language = diagram::language(head.next()?)?;
         // A copy of a diagram without colors of its own is light.
         let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
         let from = if base.is_some() { Origin::Image } else { Origin::Page };
         let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
-        let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes };
+        // The large window has no list of views yet: it starts with the default one.
+        let view = self.tabs.get(&tab).and_then(|t| t.views.chosen(holder)).filter(|_| act != Act::Open);
+        let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes, view };
         self.want(Wanted { tab, act, source, from, large: false, quiet: false });
         Some(())
     }
@@ -560,7 +563,17 @@ mod tests {
 
     fn drawing(size: (f64, f64), backing: Backing) -> Drawing {
         let (kind, title) = (String::new(), String::new());
-        Drawing { svg: "<svg/>".into(), size, backing, shown: (1, 1), kind, title, warnings: vec![], spots: vec![] }
+        Drawing {
+            svg: "<svg/>".into(),
+            size,
+            backing,
+            shown: (1, 1),
+            kind,
+            title,
+            warnings: vec![],
+            views: Default::default(),
+            spots: vec![],
+        }
     }
 
     #[test]
