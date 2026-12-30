@@ -56,6 +56,7 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
             XCTAssertEqual(items[0]["tip"] as? String, names[0] + " (⌥⌘0…⌥⌘6)")
             let menu = titles(try XCTUnwrap(json("bar.ui")["menu"] as? [[String: Any]]))
             for name in names.dropFirst().dropLast() + ["PlantUML", "Mermaid"].map({ "\($0): \(language == "ru" ? "классы" : "Classes")" }) { XCTAssertTrue(menu.contains(name), name) }
+            for name in language == "ru" ? ["контекст C4", "контейнеры C4"] : ["C4 Context", "C4 Containers"] { XCTAssertTrue(menu.contains("Structurizr: " + name), name) }
             for name in [language == "ru" ? "Обычный текст" : "Plain Text"] + (1...6).map({ "\(names[0]) \($0)" }) { XCTAssertTrue(menu.contains(name), name) }
             let want = try XCTUnwrap(windows[language])
             XCTAssertEqual(try json("link.form")["title"] as? String, want.0)

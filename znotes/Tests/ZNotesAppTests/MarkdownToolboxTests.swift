@@ -238,6 +238,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
     func testDiagrams() throws {
         let kinds = ["sequence", "c4-context", "c4-container", "", "class", "state", "er"]
         let commands = ["plantuml", "mermaid"].map { l in kinds.map { "diagram-\(l)-\($0.isEmpty ? (l == "mermaid" ? "flowchart" : "activity") : $0)" } }
+            + [["diagram-structurizr-c4-context", "diagram-structurizr-c4-container"]]
         for (mode, before) in [("source", "- a¦\n- b\n\nc"), ("split", "> ‹a›\n\nc"), ("wysiwyg", "| a¦ |\n| - |\n\nc")] {
             try show(before)
             run("mode-" + mode)
@@ -245,7 +246,7 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
             for command in commands.joined() {
                 run(command)
                 texts.append(tv.string)
-                let block = marked, language = command.contains("mermaid") ? "mermaid" : "plantuml"
+                let block = marked, language = command.split(separator: "-")[1]
                 XCTAssertTrue(block.contains("\n\n```\(language)\n¦"), "\(command): \(block)")
                 XCTAssertTrue(block.hasSuffix("\n```\n\nc"), "\(command): \(block)")
                 XCTAssertTrue(doc.undoManager.undoMenuItemTitle.contains(L("Схема", "Diagram")))
@@ -254,20 +255,22 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
                 XCTAssertEqual(marked, before, "\(command), \(mode)")
                 XCTAssertFalse(doc.undoManager.canUndo, "\(command): one step")
             }
-            XCTAssertEqual(Set(texts).count, 14)
-            // The last one was in Mermaid, so its templates are the first in the list.
-            for (first, order) in [("Mermaid", texts.suffix(7) + texts.prefix(7)), ("PlantUML", texts)] {
-                run(first == "Mermaid" ? commands[1][0] : commands[0][0])
+            XCTAssertEqual(Set(texts).count, 16)
+            // The templates of the language chosen last are the first in the list.
+            let (plantuml, mermaid, structurizr) = (texts[0..<7], texts[7..<14], texts[14...])
+            for (n, first, order) in [(2, "Structurizr", structurizr + plantuml + mermaid), (1, "Mermaid", mermaid + plantuml + structurizr),
+                                      (0, "PlantUML", plantuml + mermaid + structurizr)] {
+                run(commands[n][0])
                 doc.undoManager.undo()
                 settle()
                 let options = try item("diagram").options
-                XCTAssertEqual(options.map { $0.hasPrefix(first) }, (0..<14).map { $0 < 7 }, "\(options)")
+                XCTAssertEqual(options.map { $0.hasPrefix(first) }, (0..<16).map { $0 < commands[n].count }, "\(options)")
                 let bar = PluginToolbarView(frame: NSRect(x: 0, y: 0, width: 1600, height: 30))
                 bar.onRun = { [unowned self] item, option in run("\(item.commandID):\(option!)") }
                 bar.update(toolbar)
                 let list = try XCTUnwrap(bar.button("diagram") as? NSPopUpButton)
                 XCTAssertTrue(list.isEnabled)
-                for n in [0, 6] {
+                for n in [0, 1, 6, 15] {
                     list.selectItem(at: n)
                     list.sendAction(list.action, to: list.target)
                     XCTAssertEqual(tv.string, Array(order)[n], "\(options[n]), \(mode)")

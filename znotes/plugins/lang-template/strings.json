@@ -5480,7 +5480,7 @@
       "{}: Sequence": {
         "ru": "{}: последовательность",
         "en": "{}: Sequence",
-        "note": "a command: inserts an example of a sequence diagram; {} is “PlantUML” or “Mermaid”",
+        "note": "a command: inserts an example of a sequence diagram; {} is “PlantUML”, “Mermaid” or “Structurizr”",
         "values": {
           "{}": "“PlantUML” or “Mermaid”"
         },
