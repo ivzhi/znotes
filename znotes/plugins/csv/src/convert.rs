@@ -3,7 +3,7 @@
 //!
 //! The text is expected to have no errors (`check`): a broken field is copied as it is.
 
-use crate::parse::{line_break, sep_line, Delimiter, End, Reader};
+use crate::parse::{line_break, sep_line, Break, Delimiter, End, Reader};
 use std::ops::Range;
 
 /// How often `tick` is called, in bytes.
@@ -162,29 +162,38 @@ impl Out<'_> {
 /// line break of the tab, and a plugin is not told which one it is. It is that of most lines of the file, so `\n` in a CSV
 /// cell of a file with CRLF has to stay where it is. In a file with LF most lines, one edit takes all of the text.
 pub fn split_feeds(whole: &str, part: &str) -> bool {
+    usual_break(whole) != Break::Lf || lone_feeds(part).nth(FEW_FEEDS).is_none()
+}
+
+/// The break of most lines, by the rule of znotes for the break of a file.
+pub fn usual_break(text: &str) -> Break {
     let (mut lf, mut crlf, mut cr) = (0, 0, 0);
-    let bytes = whole.as_bytes();
+    let bytes = text.as_bytes();
     let mut at = 0;
     while at < bytes.len() {
         match line_break(bytes, at) {
             Some(b) => {
                 match b {
-                    crate::parse::Break::CrLf => crlf += 1,
-                    crate::parse::Break::Lf => lf += 1,
-                    crate::parse::Break::Cr => cr += 1,
+                    Break::CrLf => crlf += 1,
+                    Break::Lf => lf += 1,
+                    Break::Cr => cr += 1,
                 }
                 at += b.len();
             }
             None => at += 1,
         }
     }
-    // The rule of znotes for the break of a file.
-    let is_lf = lf + crlf + cr == 0 || (lf > crlf && lf >= cr);
-    !is_lf || lone_feeds(part).nth(FEW_FEEDS).is_none()
+    if lf + crlf + cr == 0 || (lf > crlf && lf >= cr) {
+        Break::Lf
+    } else if crlf >= cr {
+        Break::CrLf
+    } else {
+        Break::Cr
+    }
 }
 
 /// Places of the line feeds that have no CR before them.
-fn lone_feeds(text: &str) -> impl Iterator<Item = usize> + '_ {
+pub fn lone_feeds(text: &str) -> impl Iterator<Item = usize> + '_ {
     let bytes = text.as_bytes();
     text.match_indices('\n').map(|m| m.0).filter(move |at| *at == 0 || bytes[at - 1] != b'\r')
 }

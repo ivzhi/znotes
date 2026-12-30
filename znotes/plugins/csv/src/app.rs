@@ -2,7 +2,6 @@
 
 use crate::check::{utf16, Finding, Report};
 use crate::colors::{self, Why};
-use crate::delimiter::detect;
 use crate::doc::{self, Choice, Columns, Issues, Summary};
 use crate::forms::{announce, auto_title, Shown, Window};
 use crate::parse::{last_column, Delimiter};
@@ -19,7 +18,7 @@ use znotes_plugin::*;
 /// After the last edit, as with JSON in znotes.
 const PAUSE: Duration = Duration::from_millis(400);
 /// Characters read in one turn of the main thread.
-const PIECE: u32 = 256_000;
+pub const PIECE: u32 = 256_000;
 /// A larger text is not checked, in millions of characters.
 const LARGEST: u32 = 200;
 /// The most text read to find the column of the cursor.
@@ -50,6 +49,28 @@ pub fn later(host: Host, f: impl FnOnce(&mut App) + Send + 'static) -> bool {
     .is_ok()
 }
 
+thread_local! {
+    /// Changes of the text that came while an instance was at work in `now`: the document, the revision, the replaced range
+    /// and the units in its place.
+    static MISSED: RefCell<Vec<(Doc, u64, Range16, u32)>> = RefCell::default();
+}
+
+/// Runs `f` at once: AppKit has called a class of the plugin, and what comes next must find the work done. `None`: the
+/// instance is at work already, or it is gone.
+///
+/// znotes does not know about this call, so it tells about a change of the text from the middle of it.
+pub fn now<R>(host: Host, f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    let app = APPS.with_borrow(|a| a.get(&host.raw().1).and_then(Weak::upgrade))?;
+    let mut app = app.try_borrow_mut().ok()?;
+    let result = f(&mut app);
+    for (doc, rev, range, added) in MISSED.take() {
+        if let Err(e) = app.text_changed(doc, rev, range, added) {
+            host.log(LogLevel::Warn, &format!("a change of the text: {e}"));
+        }
+    }
+    Some(result)
+}
+
 /// `None`: znotes is too old.
 pub struct Csv(Option<Rc<RefCell<App>>>);
 
@@ -66,7 +87,14 @@ impl Plugin for Csv {
     }
 
     fn on_event(&mut self, _host: Host, event: Event<'_>) -> Result<()> {
-        self.0.as_ref().map_or(Ok(()), |a| a.borrow_mut().event(event))
+        let Some(app) = &self.0 else { return Ok(()) };
+        if let Ok(mut app) = app.try_borrow_mut() {
+            return app.event(event);
+        }
+        if let Event::TextChanged { doc, rev, range, text } = event {
+            MISSED.with_borrow_mut(|m| m.push((doc, rev, range, utf16(text.as_bytes()) as u32)));
+        }
+        Ok(())
     }
 
     fn on_command(&mut self, _host: Host, id: &str, doc: Option<Doc>) -> Result<()> {
@@ -74,6 +102,9 @@ impl Plugin for Csv {
     }
 
     fn deinit(&mut self, host: Host) {
+        if let Some(mut app) = self.0.as_ref().and_then(|a| a.try_borrow_mut().ok()) {
+            app.leave_cells();
+        }
         APPS.with_borrow_mut(|a| a.remove(&host.raw().1));
     }
 }
@@ -114,7 +145,7 @@ pub struct Tab {
     pub is_awake: bool,
     /// A `.csv` or a `.tsv`: it is checked by itself and has marks and buttons.
     pub own: bool,
-    tsv: bool,
+    pub tsv: bool,
     pub choice: Choice,
     pub columns: Option<Columns>,
     /// Chosen for the tab: colors of the columns. `None`: as in the settings.
@@ -256,6 +287,7 @@ impl App {
             }
             Event::DocDetached(doc) => {
                 let key = doc.handle();
+                self.leave_cell(key);
                 self.worker.stop(key);
                 self.window.take_if(|w| w.key == key);
                 self.tabs.remove(&key);
@@ -266,12 +298,11 @@ impl App {
             }
             // "Save As" may have given the file another extension.
             Event::DidSave(doc) => self.look_at_name(doc.handle())?,
-            Event::TextChanged { doc, range, text, .. } => {
-                self.wake(doc.handle())?;
-                self.edited(doc.handle(), range, utf16(text.as_bytes()) as u32)?;
-                // Drawn together with the edit.
-                self.paint(doc.handle(), Why::Edit);
+            Event::TextChanged { doc, rev, range, text } => {
+                self.text_changed(doc, rev, range, utf16(text.as_bytes()) as u32)?;
             }
+            // The session is written after this.
+            Event::AppWillTerminate => self.leave_cells(),
             Event::SelectionChanged(doc) => {
                 let key = doc.handle();
                 self.wake(key)?;
@@ -301,6 +332,14 @@ impl App {
         Ok(())
     }
 
+    fn text_changed(&mut self, doc: Doc, rev: u64, range: Range16, added: u32) -> Result<()> {
+        self.wake(doc.handle())?;
+        self.edited(doc.handle(), rev, range, added)?;
+        // Drawn together with the edit.
+        self.paint(doc.handle(), Why::Edit);
+        Ok(())
+    }
+
     fn own_tabs(&self) -> Vec<Key> {
         self.tabs.iter().filter(|t| t.1.own).map(|t| *t.0).collect()
     }
@@ -311,6 +350,10 @@ impl App {
         }
         let Some(key) = doc.map(|d| d.handle()).filter(|k| self.tabs.contains_key(k)) else { return Ok(()) };
         self.wake(key)?;
+        // A command is about the text with what was typed.
+        if !self.finish_cell(key) {
+            return Ok(());
+        }
         match id {
             "table" => self.switch_table(key),
             "table-part" => self.show_part(key),
@@ -376,7 +419,7 @@ impl App {
         self.show_status(key)
     }
 
-    fn edited(&mut self, key: Key, range: Range16, added: u32) -> Result<()> {
+    fn edited(&mut self, key: Key, rev: u64, range: Range16, added: u32) -> Result<()> {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         if let Some(c) = &mut tab.columns {
             c.text_changed(range.start);
@@ -386,21 +429,20 @@ impl App {
         }
         let own = tab.own;
         tab.is_stale = true;
-        if let Some(table) = &mut tab.table {
-            table.edited();
-        }
-        let table = tab.table.as_ref().map(|t| t.part.is_some());
+        let stays = tab.table.as_mut().is_none_or(|t| t.edited(rev, range, added));
+        // What the table shows, and does it need the text again?
+        let table = tab.table.as_ref().filter(|_| stays).map(|t| (t.range(), t.is_fresh));
         if own {
             // The next check is of the whole text.
             tab.part = None;
         }
         let work = tab.work.take();
-        if table == Some(true) {
+        if !stays {
             self.close_part_later(key);
         }
-        if table == Some(false) {
-            self.start(key, table::PAUSE, false, None, None);
-        } else if own {
+        if let Some((part, false)) = table {
+            self.start(key, table::PAUSE, false, part, None);
+        } else if own || matches!(table, Some((None, _))) {
             self.start(key, PAUSE, false, None, None);
         } else {
             self.worker.stop(key);
@@ -805,7 +847,7 @@ impl App {
     }
 
     /// The delimiter the text or its part is read by now.
-    fn reading(&self, key: Key, part: Option<Range16>) -> Result<Option<Delimiter>> {
+    pub fn reading(&self, key: Key, part: Option<Range16>) -> Result<Option<Delimiter>> {
         let tab = &self.tabs[&key];
         // The table of a part may read it in its own way.
         let shown = tab.table.as_ref().filter(|t| part.is_some() && t.range() == part);
@@ -827,14 +869,7 @@ impl App {
             Some(r) => (r.start, r.len),
             None => (0, tab.doc.info()?.length),
         };
-        // Only the beginning is looked at, without its last line when that one is cut.
-        let (mut head, piece) = colors::read(tab.doc, Range16::new(start, length.min(PIECE)))?;
-        if piece < length {
-            if let Some(end) = head.rfind(['\n', '\r']) {
-                head.truncate(end + 1);
-            }
-        }
-        Ok(detect(&head, tab.tsv))
+        colors::detect_head(tab.doc, start, length, tab.tsv)
     }
 
     /// The answer of the window. `rev`: of the text it was asked about.

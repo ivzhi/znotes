@@ -2,9 +2,11 @@
 //!
 //! Nothing here knows about znotes and macOS. Rows and columns are numbers from 0, the header is not a row.
 
-use crate::check::{utf16, Finding, Report};
+use super::cell::Target;
+use crate::check::{shift, utf16, Finding, Report};
+use crate::convert::usual_break;
 use crate::delimiter::floor;
-use crate::parse::{Delimiter, End, Field, Reader};
+use crate::parse::{Break, Delimiter, End, Field, Reader};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -36,6 +38,8 @@ pub struct Data {
     /// The same in bytes of `text`. `None`: the text is ASCII, they are equal but for `base`.
     bytes: Option<Vec<u32>>,
     pub delimiter: Option<Delimiter>,
+    /// For a new line in a value.
+    pub line_break: Break,
     pub header: bool,
     names: Vec<String>,
     /// Records that are shown, with the header.
@@ -68,6 +72,11 @@ impl Data {
     /// `text` ends where the shown part ends; the part starts at the byte `start`.
     pub fn new(mut text: String, start: usize, report: &Report) -> Data {
         let base = utf16(&text.as_bytes()[..start]) as u32;
+        // Between records, if there are several: a value may have any other.
+        let line_break = match &*report.breaks {
+            [(b, _)] if start == 0 => *b,
+            _ => usual_break(&text),
+        };
         if start > 0 {
             text.drain(..start);
             text.shrink_to_fit();
@@ -83,6 +92,7 @@ impl Data {
             units,
             bytes,
             delimiter: report.delimiter,
+            line_break,
             header: report.header && records > 0,
             names: if report.header { report.names.clone() } else { vec![] },
             records,
@@ -245,6 +255,67 @@ impl Data {
             None => fields.last()?.end,
         };
         Some(self.units[record] + utf16(&self.text.as_bytes()[self.start(record)..at]) as u32)
+    }
+
+    /// Everything that is needed to change a cell. `None`: there is no such record.
+    pub fn target(&self, cell: Cell) -> Option<Target> {
+        let (row, column) = cell;
+        if row >= self.rows() || column >= self.columns {
+            return None;
+        }
+        let record = self.record(row) - 1;
+        let fields = self.fields(record);
+        let (start, end) = (self.start(record), fields.last()?.end);
+        let unit = |at: usize| self.units[record] + utf16(&self.text.as_bytes()[start..at]) as u32;
+        let field = fields.get(column);
+        let place = field.map_or(end..end, |f| f.start..f.end);
+        // Such a line has five characters.
+        let around = (start == 0 && place.start <= 5).then(|| {
+            let behind = &self.text[place.end..];
+            (self.text[..place.start].to_string(), behind[..floor(behind, 8)].to_string())
+        });
+        Some(Target {
+            cell,
+            record: self.units[record]..unit(end),
+            at: unit(place.start),
+            old: self.text[place].to_string(),
+            value: field.map_or(String::new(), |f| f.value(&self.text).into_owned()),
+            quoted: field.is_some_and(|f| f.quoted),
+            missing: (column + 1).saturating_sub(fields.len()),
+            alone: fields.len() == 1 && column == 0,
+            delimiter: self.delimiter,
+            around,
+        })
+    }
+
+    /// The text of the cell in the document is `new` now: the same is done here, without reading all of it again.
+    pub fn replace(&mut self, target: &Target, new: &str) {
+        let record = self.record(target.cell.0) - 1;
+        let fields = self.fields(record);
+        let Some(at) = fields.get(target.cell.1).map(|f| f.start).or(fields.last().map(|f| f.end)) else { return };
+        self.text.replace_range(at..at + target.old.len(), new);
+        let (removed, added) = (target.length(), utf16(new.as_bytes()) as u32);
+        for unit in &mut Arc::make_mut(&mut self.units)[record + 1..] {
+            *unit = *unit - removed + added;
+        }
+        match &mut self.bytes {
+            Some(bytes) => {
+                for byte in &mut bytes[record + 1..] {
+                    *byte = *byte - target.old.len() as u32 + new.len() as u32;
+                }
+            }
+            None if !new.is_ascii() => self.bytes = Some(byte_starts(&self.text, self.base, &self.units)),
+            None => {}
+        }
+        let mut errors = self.error.take().into_iter().collect();
+        shift(&mut errors, target.at, removed, added);
+        self.error = errors.pop();
+        self.parsed.borrow_mut().clear();
+    }
+
+    /// The part of the document that is shown, or a bit more: behind an error there is text, too.
+    pub fn text(&self) -> &str {
+        &self.text
     }
 
     /// Cells for the clipboard, tabs between them. `None`: more than `limit` bytes.

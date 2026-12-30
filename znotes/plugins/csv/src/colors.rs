@@ -1,8 +1,8 @@
 //! Colors of the columns in the text: only of the visible part and a little around it.
 
-use crate::app::{App, Tab};
+use crate::app::{App, Tab, PIECE};
 use crate::check::utf16;
-use crate::delimiter::floor;
+use crate::delimiter::{detect, floor};
 use crate::doc::Columns;
 use crate::parse::{Delimiter, End, Reader};
 use crate::strings;
@@ -83,6 +83,17 @@ pub fn read(doc: Doc, range: Range16) -> Result<(String, u32)> {
         }
         other => Ok((other?, range.len)),
     }
+}
+
+/// The delimiter of the text from `start` on. Only its beginning is looked at, without the last line when that one is cut.
+pub fn detect_head(doc: Doc, start: u32, length: u32, tsv: bool) -> Result<Option<Delimiter>> {
+    let (mut head, piece) = read(doc, Range16::new(start, length.min(PIECE)))?;
+    if piece < length {
+        if let Some(end) = head.rfind(['\n', '\r']) {
+            head.truncate(end + 1);
+        }
+    }
+    Ok(detect(&head, tsv))
 }
 
 /// What has happened to the text on the screen.
