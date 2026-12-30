@@ -6,6 +6,8 @@ final class CSVE2ETests: XCTestCase {
     private var root: URL!
     private let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     private let id = "dev.znotes.csv"
+    /// The toolbar of a CSV file.
+    private let items = ["table", "delimiter", "header", "check", "previous", "next"]
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-csv-e2e-\(UUID().uuidString)")
@@ -23,7 +25,7 @@ final class CSVE2ETests: XCTestCase {
             open(line), checked(0, "pipe"), ui("pipe"), command("check"), window("Замечаний нет", "pipe.window"), command("test-done"),
             open(tsv), checked(0, "tab"), command("check"), window("Замечаний нет", "tab.window"), command("test-done"),
         ])
-        XCTAssertEqual(try toolbar("semicolon"), ["delimiter", "header", "check", "previous", "next"])
+        XCTAssertEqual(try toolbar("semicolon"), items)
         XCTAssertEqual(try json("semicolon")["status"] as? String, "Столбец 1, Иванов")
         XCTAssertTrue(try window("pipe.window")[1].contains("Разделитель: вертикальная черта (|)\nПереводы строк: LF\nЗаписей: 1, столбцов: 2"))
         XCTAssertTrue(try window("tab.window")[1].contains("Разделитель: табуляция (Tab)\nПереводы строк: LF\nЗаписей: 1, столбцов: 2"))
@@ -237,7 +239,7 @@ final class CSVE2ETests: XCTestCase {
             has("status", "Столбец 1, a · Предупреждение"), ui("csv"),
         ])
         XCTAssertEqual(try toolbar("txt"), [])
-        XCTAssertEqual(try toolbar("csv").count, 5)
+        XCTAssertEqual(try toolbar("csv").count, items.count)
     }
 
     /// The check of the selection replaces the one that waits for a pause in typing, but does not cancel it for good.
@@ -257,7 +259,7 @@ final class CSVE2ETests: XCTestCase {
             install(), open(txt), pause(300), ["op": "save-as", "path": path("b.csv")], checked(0, "semicolon"), ui("csv"),
             ["op": "save-as", "path": path("c.txt")], pause(700), ui("txt"),
         ])
-        XCTAssertEqual(try toolbar("csv").count, 5)
+        XCTAssertEqual(try toolbar("csv").count, items.count)
         XCTAssertEqual(try toolbar("txt"), [])
         XCTAssertEqual(try json("txt")["status"] as? String, "")
     }
@@ -273,7 +275,7 @@ final class CSVE2ETests: XCTestCase {
             open(txt), pause(200), command("check"), has("status", "Проверка CSV: "), ui("txt"), command("stop"), pause(100), ui("txt.stopped"),
         ])
         XCTAssertEqual(try toolbar("busy").first, "stop")
-        XCTAssertEqual(try toolbar("stopped"), ["delimiter", "header", "check", "previous", "next"])
+        XCTAssertEqual(try toolbar("stopped"), items)
         XCTAssertEqual(try json("stopped")["status"] as? String, "Проверка CSV остановлена · Столбец 1, text")
         XCTAssertTrue(try XCTUnwrap(json("edited")["status"] as? String).hasPrefix("Текст изменился, проверка CSV остановлена"))
         XCTAssertFalse(try toolbar("edited").contains("stop"))
@@ -294,16 +296,159 @@ final class CSVE2ETests: XCTestCase {
                     ["op": "action", "name": "closeTab:"], command("test-slow", "0"), command("check"), window("предупреждений: 1"), command("test-done")])
     }
 
+    // MARK: The table
+
+    /// The button shows the whole file, whatever is selected, and the session remembers it.
+    func testTheTableAfterARestart() throws {
+        let text = "id;name\n1;Ann\n2;Bob\n", csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), ["op": "select", "range": [10, 3]],
+            click("table"), table(2, 2, "table"), ui("shown"), sessionWritten,
+        ])
+        try launch([table(2, 2, "again"), ui("restarted"), click("table"), state("\"table\":null"), pause(100), ui("text")])
+        for name in ["table", "again"] { XCTAssertEqual(try part(name)["part"] as? Bool, false, name) }
+        XCTAssertEqual(try part("table")["titles"] as? [String], ["id", "name"])
+        for name in ["shown", "restarted", "text"] {
+            XCTAssertEqual(try cover(name), name == "text" ? "" : "table", name)
+            XCTAssertEqual(try json(name)["text"] as? String, text, name)
+            XCTAssertEqual(try json(name)["dirty"] as? Bool, false, name)
+            XCTAssertEqual(try toolbar(name), items, name)
+        }
+        XCTAssertEqual(try json("shown")["status"] as? String, "Запись 2, столбец 2, name")
+        XCTAssertEqual(try json("shown")["selection"] as? [Int], [10, 3], "the table only looks at the text")
+    }
+
+    func testACellIsChangedInTheText() throws {
+        let csv = try file("a.csv", "id,name\n1,Ann\n2,Bob\n")
+        try launch([
+            install(), open(csv), checked(0, "comma"), command("table"), table(2, 2), press("shift+down"), press("cmd+down"), press("cmd+right"),
+            press("return"), state("\"table\":null"), ui("text"), type("x"), command("table"), table(2, 2, "table"),
+        ])
+        XCTAssertEqual(try json("text")["selection"] as? [Int], [16, 0])
+        XCTAssertEqual(try part("table")["block"] as? [Int], [1, 1, 1, 1])
+        XCTAssertEqual((try json("table")["announced"] as? [String])?.last, "xBob. Запись 3, столбец 2, name")
+    }
+
+    func testTheCellOfTheCursor() throws {
+        let line = "1,2,3\n", csv = try file("a.csv", String(repeating: line, count: 20_000))
+        try launch([install(), open(csv), checked(0, "comma"), ["op": "select", "range": [line.utf8.count * 15_000 + 2, 0]], command("table"), table(19_999, 3), pause(200),
+                    state("", "table")])
+        XCTAssertEqual(try part("table")["block"] as? [Int], [14_999, 1, 14_999, 1])
+        let seen = try XCTUnwrap(part("table")["seenRows"] as? [Int])
+        XCTAssertTrue((seen[0]..<seen[0] + seen[1]).contains(14_999), "\(seen)")
+    }
+
+    func testTheRecordsBeforeAnError() throws {
+        let text = "a,b\n1,2\n3,4\n5,6\n7,\"8\n9,10\n", csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), checked(1, "comma"), command("table"), table(3, 2, "table"),
+            command("next"), state("\"table\":null"), pause(100), ui("text"),
+        ])
+        XCTAssertEqual(try part("table")["message"] as? [String], ["Показаны записи до ошибки. Ошибка: кавычка не закрыта (строка 5, запись 5, столбец 2)"])
+        XCTAssertEqual(try json("text")["selection"] as? [Int], [18, 0])
+        XCTAssertEqual(try json("text")["dirty"] as? Bool, false)
+    }
+
+    func testAnotherDelimiterInTheTable() throws {
+        let text = "a,b;c\n1,2;3\n4,5;6,7\n", csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), command("delimiter-1"), checked(1, "comma"), command("table"), table(2, 3, "before"), press("cmd+down"),
+            ["op": "toolbarClick", "name": "delimiter", "index": 2], table(2, 2, "after"), ui("ui"), command("header"), table(3, 2, "header"),
+        ])
+        XCTAssertEqual(try ["before", "after", "header"].map { try part($0)["titles"] as? [String] }, [["a", "b;c", "3"], ["a,b", "c"], ["1", "2"]])
+        XCTAssertEqual(try part("after")["block"] as? [Int], [1, 0, 1, 0], "the same place of the text")
+        XCTAssertEqual(try json("ui")["text"] as? String, text)
+        XCTAssertEqual(try json("ui")["dirty"] as? Bool, false)
+    }
+
+    /// The table of a part goes away with an edit, and nothing of it is left in the session.
+    func testUndoUnderATableOfAPart() throws {
+        let csv = try file("a.csv", "a;b\n1;2\n3;4\n5;6\n7;8\n")
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), ["op": "select", "range": [3, 0]], type("x"), checked(0, "semicolon"),
+            ["op": "select", "range": [5, 12]], command("table-part"), table(3, 2, "part"), ui("shown"),
+            ["op": "system-key", "name": "cmd+z"], state("\"table\":null"), pause(100), ui("undone"),
+            ["op": "select", "range": [4, 12]], command("table-part"), table(3, 2), sessionWritten,
+        ])
+        try launch([open(csv), checked(0, "semicolon"), state("", "restarted"), ui("text")])
+        XCTAssertEqual(try part("part")["titles"] as? [String], ["1", "2"])
+        XCTAssertEqual(try part("part")["part"] as? Bool, true)
+        XCTAssertEqual(try cover("shown"), "part")
+        XCTAssertEqual(try json("undone")["text"] as? String, "a;b\n1;2\n3;4\n5;6\n7;8\n")
+        XCTAssertEqual(try cover("undone"), "")
+        XCTAssertTrue(try json("restarted")["table"] is NSNull)
+        XCTAssertEqual(try cover("text"), "")
+    }
+
+    func testUndoSearchAndCheckUnderTheTable() throws {
+        let text = "a;b\n1;2\n3\n", csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), checked(1, "semicolon"), ["op": "select", "range": [9, 0]], type(";4;5"), checked(1, "semicolon"),
+            command("table"), table(2, 3, "table"), ["op": "system-key", "name": "cmd+z"], table(2, 2, "undone"), ui("undone.ui"),
+            press("cmd+f"), state("\"table\":null"), pause(100), ui("find"),
+            command("table"), table(2, 2), command("check"), window("предупреждений: 1"), command("test-done"), pause(100), ui("checked"), state("", "closed"),
+        ])
+        XCTAssertEqual(try part("table")["block"] as? [Int], [1, 2, 1, 2])
+        XCTAssertEqual(try json("undone.ui")["text"] as? String, text)
+        XCTAssertEqual(try cover("undone.ui"), "table")
+        for name in ["find", "checked"] { XCTAssertEqual(try cover(name), "", name) }
+        XCTAssertTrue(try json("closed")["table"] is NSNull)
+        XCTAssertEqual(try json("checked")["selection"] as? [Int], [8, 0])
+    }
+
+    func testTurningOffUnderTheTable() throws {
+        let text = "a;b\n1;2\n", csv = try file("a.csv", text), newer = try update()
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), command("table"), table(1, 2), ["op": "disablePlugin", "name": id], pause(200), ui("off"),
+            ["op": "enablePlugin", "name": id], checked(0, "semicolon"), state("", "on"), command("table"), pause(200), state("", "switched"),
+            command("delimiter-0"), ["op": "installPlugin", "path": newer.path], has("toolbar", "delimiter"), checked(0, "semicolon"), command("wider"), ui("updated"),
+        ])
+        XCTAssertEqual(try cover("off"), "")
+        XCTAssertEqual(try json("off")["text"] as? String, text)
+        XCTAssertEqual(try json("off")["dirty"] as? Bool, false)
+        XCTAssertEqual(try toolbar("off"), [])
+        XCTAssertEqual(try toolbar("updated"), items)
+    }
+
+    /// The buttons come with the table, and what is chosen there is only for this part.
+    func testATableInAnotherFile() throws {
+        let before = "Письмо\n\n", csv = "a,b;c\n1,2;3\n", txt = try file("a.txt", before + csv + "Конец\n")
+        try launch([
+            install(), open(txt), pause(300), ["op": "select", "range": [before.utf16.count, csv.utf16.count]],
+            command("table"), table(1, 2, "part"), ui("shown"), ["op": "toolbarClick", "name": "delimiter", "index": 1], table(1, 2, "comma"),
+            click("header"), table(2, 2, "header"), command("table"), state("\"table\":null"), pause(100), ui("text"),
+            ["op": "select", "range": [0, 0]], command("table"), table(5, 2, "whole"), ui("whole.ui"), command("table"),
+        ])
+        XCTAssertEqual(try part("part")["part"] as? Bool, true)
+        XCTAssertEqual(try part("whole")["part"] as? Bool, false)
+        XCTAssertEqual(try ["part", "comma", "header"].map { try part($0)["titles"] as? [String] }, [["a,b", "c"], ["a", "b;c"], ["1", "2"]])
+        XCTAssertEqual(try toolbar("shown"), items)
+        XCTAssertEqual(try toolbar("whole.ui"), items)
+        XCTAssertEqual(try toolbar("text"), [])
+        XCTAssertEqual(try json("text")["status"] as? String, "")
+        XCTAssertEqual(try json("text")["dirty"] as? Bool, false)
+    }
+
+    func testALongReadingAndATableThatIsTooWide() throws {
+        let long = try file("a.csv", String(repeating: "text;1;2;3\n", count: 200_000)), wide = try file("b.csv", String(repeating: ",", count: 5000) + "\n")
+        try launch([
+            install(), open(long), checked(0, "semicolon"), command("test-slow", "400"), command("table"), has("status", "Чтение CSV: "), ui("reading"),
+            click("stop"), state("\"table\":null"), pause(100), ui("stopped"), command("test-slow", "0"), command("table"), table(199_999, 4),
+            open(wide), checked(1000, "comma"), command("table"), has("status", "Таблица не показана: в ней больше 5000 столбцов"), ui("wide"),
+            command("wider"), has("status", "Сначала откройте таблицу"), command("table-part"), has("status", "Сначала выделите текст"),
+        ])
+        XCTAssertEqual(try toolbar("reading").first, "stop")
+        XCTAssertTrue(try XCTUnwrap(json("stopped")["status"] as? String).hasPrefix("Таблица закрыта, чтение остановлено"))
+        for name in ["stopped", "wide"] {
+            XCTAssertEqual(try cover(name), "", name)
+            XCTAssertEqual(try toolbar(name), items, name)
+        }
+    }
+
     // MARK: The plugin
 
     func testInstallTurnOffAndUpdateWithoutARestart() throws {
-        let text = "a,b\n1\n2,3\n", csv = try file("a.csv", text), newer = root.appendingPathComponent("newer")
-        try FileManager.default.copyItem(at: try dist(), to: newer)
-        let manifest = newer.appendingPathComponent("plugin.json")
-        let old = try String(contentsOf: manifest, encoding: .utf8)
-        let changed = old.replacingOccurrences(of: #""version": "\d+\.\d+\.\d+""#, with: #""version": "99.0.0""#, options: .regularExpression)
-        XCTAssertNotEqual(old, changed)
-        try changed.write(to: manifest, atomically: true, encoding: .utf8)
+        let text = "a,b\n1\n2,3\n", csv = try file("a.csv", text), newer = try update()
         try launch([
             open(csv), pause(200), ui("without"), install(), checked(1, "comma"), ui("with"),
             command("delimiter-2"), checked(0, "semicolon"), command("header"), command("delimiter-0"), checked(1, "comma"),
@@ -320,7 +465,7 @@ final class CSVE2ETests: XCTestCase {
             XCTAssertEqual(try json(name)["dirty"] as? Bool, false, name)
         }
         for name in ["with", "on", "updated"] {
-            XCTAssertEqual(try toolbar(name).count, 5, name)
+            XCTAssertEqual(try toolbar(name).count, items.count, name)
             XCTAssertTrue(try menu(name).contains("Проверить CSV"), name)
         }
         XCTAssertEqual(try json("updated")["status"] as? String, "Столбец 1", "the settings and the choice are kept")
@@ -337,10 +482,12 @@ final class CSVE2ETests: XCTestCase {
             try FileManager.default.copyItem(at: plugins.appendingPathComponent(name), to: shipped.appendingPathComponent(name))
         }
         for language in ["en", "es", "pt-BR", "pt-PT"] {
-            try launch([install(), open(csv), checked(1, "comma"), ui(language), command("check"), window("\"window\":[\"", "\(language).window"), command("test-done")],
+            try launch([install(), open(csv), checked(1, "comma"), ui(language), command("check"), window("\"window\":[\"", "\(language).window"), command("test-done"),
+                        command("table"), table(2, 2, "\(language).table"), ui("\(language).shown")],
                        env: ["ZNOTES_LANG": language, "ZNOTES_SUPPORT_DIR": path("support-" + language), "ZNOTES_BUILTIN_PLUGINS_DIR": shipped.path])
             let bar = try XCTUnwrap(json(language)["toolbar"] as? [[String: Any]])
             let texts = bar.flatMap { [$0["title"] as? String ?? "", $0["label"] as? String ?? ""] } + [try json(language)["status"] as? String ?? ""] + (try window("\(language).window"))
+                + [try json("\(language).shown")["status"] as? String ?? ""] + (try json("\(language).table")["announced"] as? [String] ?? [])
             let all = texts.joined(separator: "\n")
             XCTAssertNil(all.range(of: "[А-Яа-я]", options: .regularExpression), "\(language): \(all)")
             XCTAssertTrue(seen.insert(all).inserted, language)
@@ -348,6 +495,18 @@ final class CSVE2ETests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// The same plugin with a newer version.
+    private func update() throws -> URL {
+        let newer = root.appendingPathComponent("newer")
+        try FileManager.default.copyItem(at: try dist(), to: newer)
+        let manifest = newer.appendingPathComponent("plugin.json")
+        let old = try String(contentsOf: manifest, encoding: .utf8)
+        let changed = old.replacingOccurrences(of: #""version": "\d+\.\d+\.\d+""#, with: #""version": "99.0.0""#, options: .regularExpression)
+        XCTAssertNotEqual(old, changed)
+        try changed.write(to: manifest, atomically: true, encoding: .utf8)
+        return newer
+    }
 
     private func install() -> [String: Any] { ["op": "installPlugin", "path": (try? dist().path) ?? ""] }
     private func open(_ url: URL) -> [String: Any] { ["op": "open", "path": url.path] }
@@ -376,6 +535,18 @@ final class CSVE2ETests: XCTestCase {
     private func state(_ want: String, _ name: String = "until-\(UUID().uuidString)") -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-state", "path": path(name), "pattern": want, "timeout": 20]
     }
+
+    private func click(_ item: String) -> [String: Any] { ["op": "toolbarClick", "name": item] }
+    private func press(_ key: String) -> [String: Any] { ["op": "press", "name": key] }
+
+    /// The table has the text as it is now, with so many records and columns.
+    private func table(_ rows: Int, _ columns: Int, _ name: String = "until-\(UUID().uuidString)") -> [String: Any] {
+        ["op": "pluginUntil", "name": "\(id)/test-state", "path": path(name), "pattern": "\"rows\":\(rows),\"columns\":\(columns),", "timeout": 20]
+    }
+    private func part(_ name: String) throws -> [String: Any] { try XCTUnwrap(json(name)["table"] as? [String: Any], name) }
+
+    /// The panel in place of the text; empty: there is none.
+    private func cover(_ name: String) throws -> String { (try json(name)["cover"] as? [String: Any])?["id"] as? String ?? "" }
 
     private func path(_ name: String) -> String { root.appendingPathComponent(name).path }
 
