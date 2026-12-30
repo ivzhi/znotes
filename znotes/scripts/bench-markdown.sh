@@ -1,6 +1,7 @@
 #!/bin/sh
 # The Markdown split in the release app: typing latency with the preview open, time from a pause to the new preview,
-# first opening of the split, documents of 1, 2, 4 and 12 million characters. And WYSIWYG: typing and switching to it.
+# first opening of the split, documents of 1, 2, 4 and 12 million characters. And WYSIWYG: typing, also in a long
+# block of code, and switching to it.
 # And tables: typing in a cell of a document of 5 000 lines with 20 tables, and of a table of 2 000 cells,
 # also in a narrow window.
 # And diagrams: typing between 20 of them, and how soon they are there.
@@ -175,6 +176,22 @@ def wysiwyg(name, text, runs):
     report(f"{name}: typing p95 in the source", plain)
 
 
+def code_block(name, language, lines, runs):
+    """Goal: typing p95 of 16 ms in the middle of a long block of code."""
+    code = "".join(f"const x{n} = f({n}, 'a'); /* b */ if (x{n}) {{ g({n}); }}\n" for n in range(lines))
+    text = f"# Title\n\nSome words.\n\n```{language}\n{code}```\n\nThe end.\n"
+    p95, longest = [], []
+    for _ in range(runs):
+        r = Run(text)
+        r.go([command("mode-wysiwyg"), r.state('"formatted":true'), {"op": "wait", "ms": 300},
+              {"op": "bench", "count": 200, "at": 0.5, "intervalMs": 30, "text": "let a = 'b'; // c ", "path": r.path("bench.json")}])
+        b = r.read("bench.json")
+        p95.append(b["latencyP95Ms"])
+        longest.append(b["latencyMaxMs"])
+    report(f"{name}: typing p95 in WYSIWYG", p95)
+    report(f"{name}: typing max in WYSIWYG", longest)
+
+
 def table(rows, columns, n=0):
     lines = ["| " + " | ".join(f"Column {c}" for c in range(columns)) + " |", "|" + "---|" * columns]
     lines += ["| " + " | ".join(f"cell **{n}**.{r}.{c}" if c % 3 == 0 else f"value {r * c}" for c in range(columns)) + " |" for r in range(rows - 1)]
@@ -283,6 +300,8 @@ if part in ("all", "typing"):
     typing("5 000 lines", document(lines=5000), min(RUNS, 3), RUNS)
 if part in ("all", "wysiwyg"):
     wysiwyg("5 000 lines", document(lines=5000), min(RUNS, 3))
+    code_block("a block of 1 400 lines of js", "js", 1400, min(RUNS, 3))
+    code_block("the same without a language", "", 1400, min(RUNS, 3))
 if part in ("all", "threshold"):
     # The threshold itself: just below it the preview still follows the typing.
     typing("2M characters", document(characters=1_999_000), RUNS, RUNS)

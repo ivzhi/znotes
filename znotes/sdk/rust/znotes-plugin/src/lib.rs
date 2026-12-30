@@ -844,6 +844,18 @@ pub enum DecorationKind {
     /// The same block with the room its lines take. Ask `has_capability("decorations.layout")`: an older znotes shows the
     /// block without it.
     Laid(Box<DecorationKind>, Layout),
+    /// The same style with code for znotes to color. Ask `has_capability("decorations.syntax")`: an older znotes shows the
+    /// style without it.
+    Syntax(Box<DecorationKind>, Syntax),
+}
+
+/// Code in a [`DecorationKind::Style`]: znotes colors it as it does files in this language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Syntax {
+    /// Inside the range of the decoration, without the fences.
+    pub code: Range16,
+    /// As the author wrote it. One znotes does not know is no error: the code has one color.
+    pub language: Cow<'static, str>,
 }
 
 /// The room the lines of a [`DecorationKind::Block`] take, in sizes of the font of the tab. `sys::ZnLayout` tells more.
@@ -994,6 +1006,7 @@ struct Lent {
     tables: Vec<Box<RawTable>>,
     texts: Vec<Box<sys::ZnWidgetText>>,
     layouts: Vec<Box<sys::ZnLayout>>,
+    syntaxes: Vec<Box<sys::ZnSyntax>>,
 }
 
 /// An `NSView` for a [`WidgetKind::Custom`]. znotes becomes its owner. With the `appkit` feature it is made
@@ -1013,7 +1026,7 @@ impl Decoration {
     /// The result points into the decoration and into `lent`: both have to outlive it.
     fn raw(&self, lent: &mut Lent) -> ZnDecoration {
         let mut kind = &self.kind;
-        let (mut wide, mut layout) = (0, None);
+        let (mut wide, mut layout, mut syntax) = (0, None, None);
         loop {
             kind = match kind {
                 DecorationKind::Wide(inner) => {
@@ -1022,6 +1035,10 @@ impl Decoration {
                 }
                 DecorationKind::Laid(inner, l) => {
                     layout = Some(l);
+                    inner
+                }
+                DecorationKind::Syntax(inner, s) => {
+                    syntax = Some(s);
                     inner
                 }
                 _ => break,
@@ -1082,7 +1099,9 @@ impl Decoration {
                 }
                 *reveal
             }
-            DecorationKind::Wide(_) | DecorationKind::Laid(..) => unreachable!("taken off above"),
+            DecorationKind::Wide(_) | DecorationKind::Laid(..) | DecorationKind::Syntax(..) => {
+                unreachable!("taken off above")
+            }
         };
         match reveal {
             Reveal::Never => {}
@@ -1098,6 +1117,16 @@ impl Decoration {
             d.flags |= sys::ZN_DECO_LAYOUT;
             lent.layouts.push(Box::new(layout.raw()));
             d.widget_data = lent.layouts.last().map_or(core::ptr::null(), |l| core::ptr::from_ref(&**l).cast());
+        }
+        if let (Some(syntax), sys::ZN_DECO_STYLE) = (syntax, d.kind) {
+            d.flags |= sys::ZN_DECO_SYNTAX;
+            lent.syntaxes.push(Box::new(sys::ZnSyntax {
+                struct_size: core::mem::size_of::<sys::ZnSyntax>() as u32,
+                reserved: 0,
+                code: syntax.code.raw(),
+                language: zstr(&syntax.language),
+            }));
+            d.widget_data = lent.syntaxes.last().map_or(core::ptr::null(), |s| core::ptr::from_ref(&**s).cast());
         }
         d
     }
@@ -1527,6 +1556,30 @@ mod tests {
         }
         // Not a block.
         let d = raw(laid(DecorationKind::Hide { reveal: Reveal::Never }), &mut lent);
+        assert_eq!((d.flags, d.widget_data.is_null()), (0, true));
+    }
+
+    #[test]
+    fn a_style_goes_with_its_code() {
+        let style = DecorationKind::Style { flags: sys::ZN_STYLE_MONO, font_scale: 0.0, fg: 0, bg: 0 };
+        let code = |kind, language: &'static str| {
+            let syntax = Syntax { code: Range16::new(3, 2), language: language.into() };
+            Decoration { id: 0, range: Range16::new(0, 6), kind: DecorationKind::Syntax(Box::new(kind), syntax) }
+        };
+        let decorations = [code(style.clone(), "c++"), code(style, "")];
+        let mut lent = Lent::default();
+        let raw: Vec<_> = decorations.iter().map(|d| d.raw(&mut lent)).collect();
+        for (d, want) in raw.iter().zip(["c++", ""]) {
+            assert_eq!((d.kind, d.flags, d.style_flags), (sys::ZN_DECO_STYLE, sys::ZN_DECO_SYNTAX, sys::ZN_STYLE_MONO));
+            // SAFETY: `decorations` and `lent` keep everything alive.
+            let s = unsafe { &*d.widget_data.cast::<sys::ZnSyntax>() };
+            assert_eq!(s.struct_size as usize, core::mem::size_of::<sys::ZnSyntax>());
+            assert_eq!((s.code.start, s.code.len), (3, 2));
+            assert_eq!(unsafe { from_zstr(s.language) }, want);
+        }
+        // Not a style.
+        let hide = code(DecorationKind::Hide { reveal: Reveal::Never }, "js");
+        let d = hide.raw(&mut lent);
         assert_eq!((d.flags, d.widget_data.is_null()), (0, true));
     }
 

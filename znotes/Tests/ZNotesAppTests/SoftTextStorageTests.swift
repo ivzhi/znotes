@@ -68,6 +68,22 @@ final class SoftTextStorageTests: XCTestCase {
 
     // MARK: Random edits
 
+    /// ⌘Z and an edit scroll to the selection, and for that AppKit lays out a very long line: most of the time of the test
+    /// below went there. It is about the text and the boundaries, so this one view does not scroll. `ZTextView` is final and
+    /// its `scrollRangeToVisible` is called directly: what is replaced is the method of AppKit that it ends in, in a
+    /// subclass made at run time. If AppKit renames that method, the test only gets slow again.
+    private static func stopScrolling(_ view: NSTextView) {
+        let name = "ZNotesTestsViewThatDoesNotScroll"
+        var made: AnyClass? = NSClassFromString(name)
+        if made == nil, let subclass = objc_allocateClassPair(type(of: view), name, 0) {
+            let nothing: @convention(block) (AnyObject, NSRange, Bool) -> Void = { _, _, _ in }
+            class_addMethod(subclass, NSSelectorFromString("_scrollRangeToVisible:forceCenter:"), imp_implementationWithBlock(nothing), "v@:{_NSRange=QQ}B")
+            objc_registerClassPair(subclass)
+            made = subclass
+        }
+        object_setClass(view, made!)
+    }
+
     /// The same edits go to the editor (with undo) and to a plain string.
     func testRandomEditsMatchPlainString() {
         for seed in 1...3 as ClosedRange<UInt64> {
@@ -75,6 +91,7 @@ final class SoftTextStorageTests: XCTestCase {
             let doc = Document(text: Self.text(30_000, newlines: 0, &rng) + "\nshort\n" + Self.text(9_000, newlines: 0, &rng))
             doc.undoManager.groupsByEvent = false
             let tv = doc.makeEditorIfNeeded(settings: AppSettings()).textView
+            Self.stopScrolling(tv)
             let storage = tv.textStorage as! ZSoftTextStorage
             let model = NSMutableString(string: tv.string)
             var history: [NSString] = []

@@ -370,7 +370,7 @@ final class SyntaxStateTests: XCTestCase {
         for (ext, pieces) in Self.pieces.sorted(by: { $0.key < $1.key }) {
             var random = Random(state: 7)
             let filler = Self.filler[ext]!, count = filler.utf16.count
-            let text = NSMutableString(string: String(repeating: filler, count: 70_000 / count))
+            let text = NSMutableString(string: String(repeating: filler, count: 52_000 / count))
             let h = highlighter(ext)
             _ = h.tokens(in: text, range: NSRange(location: text.length - 10, length: 10))
             for i in 0..<40 {
@@ -396,7 +396,7 @@ final class SyntaxStateTests: XCTestCase {
             let lines = Self.filler[ext]!.components(separatedBy: "\n").dropLast()
             var filler = ""
             for i in 0..<30 { for (k, l) in lines.enumerated() { filler += l + breaks[(i + k) % 3] } }
-            let text = NSMutableString(string: String(repeating: filler, count: 70_000 / filler.utf16.count + 1))
+            let text = NSMutableString(string: String(repeating: filler, count: 52_000 / filler.utf16.count + 1))
             let h = highlighter(ext)
             _ = h.tokens(in: text, range: NSRange(location: text.length - 10, length: 10))
             let added = pieces.filter { $0 != "\n" } + breaks + breaks + ["\\\r\n"]

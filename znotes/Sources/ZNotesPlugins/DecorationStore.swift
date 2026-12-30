@@ -51,6 +51,19 @@ public struct Decoration: Equatable, Sendable {
         case inside(NSRange)
     }
 
+    /// `ZnSyntax`: code to color.
+    public struct Syntax: Equatable, Sendable {
+        /// Inside the range of the decoration.
+        public var code: NSRange
+        /// As the author wrote it.
+        public var language: String
+
+        public init(code: NSRange, language: String) {
+            self.code = code
+            self.language = language
+        }
+    }
+
     /// Unique among the widgets of a layer. A widget that keeps its id keeps its view.
     public var id: UInt64
     public var range: NSRange
@@ -70,6 +83,8 @@ public struct Decoration: Equatable, Sendable {
     public var isWide = false
     /// Of a block: the room its lines take.
     public var layout: Layout?
+    /// Of a style.
+    public var syntax: Syntax?
     /// A block that is seen by itself: the others only have a layout.
     public var isSeenBlock: Bool { kind == .block && (background != 0 || bar != 0 || layout == nil) }
     /// A widget with a size of its own.
@@ -99,9 +114,11 @@ public struct Decoration: Equatable, Sendable {
         }
     }
 
-    /// Ids matter only for widgets: a plugin may number everything else anew every time.
+    /// Ids matter only for widgets: a plugin may number everything else anew every time. The colors of code are compared by
+    /// themselves, line by line: another name of its language is no reason to draw all of it again.
     func looksLike(_ other: Decoration) -> Bool {
         var other = other
+        if syntax != nil, other.syntax != nil { other.syntax = syntax }
         if kind != .widget { other.id = id }
         return self == other
     }
@@ -213,12 +230,14 @@ public final class DecorationStore {
         /// Widgets of the last taken layer, also those an edit took off: the next layer can bring them back.
         let widgets: [UInt64: Decoration.WidgetKind]
         let hasTables: Bool
+        let hasCode: Bool
 
-        init(id: LayerID, chunks: [Chunk], widgets: [UInt64: Decoration.WidgetKind]) {
+        init(id: LayerID, chunks: [Chunk], widgets: [UInt64: Decoration.WidgetKind], hasCode: Bool) {
             self.id = id
             self.chunks = chunks
             self.widgets = widgets
             hasTables = widgets.values.contains(.table)
+            self.hasCode = hasCode
         }
 
         /// With positions in the text.
@@ -323,7 +342,7 @@ public final class DecorationStore {
         change.releasedWidgets = (old?.widgets ?? [:]).filter { widgets[$0.key] != $0.value }.keys.sorted().map { WidgetID(layer: id, id: $0) }
         if !items.isEmpty {
             let chunks = stride(from: 0, to: items.count, by: Self.chunkSize).map { Chunk(items[$0..<min($0 + Self.chunkSize, items.count)]) }
-            layers.insert(Layer(id: id, chunks: chunks, widgets: widgets), at: at)
+            layers.insert(Layer(id: id, chunks: chunks, widgets: widgets, hasCode: items.contains { $0.decoration.syntax != nil }), at: at)
         }
         return change
     }
@@ -392,6 +411,8 @@ public final class DecorationStore {
                     }
                     d.range = moved
                     if case .inside(let r) = d.reveal { d.reveal = .inside(edits.stretch(r)) }
+                    // The first letter of the code is a part of it.
+                    if let code = d.syntax?.code { d.syntax?.code = Self.clipped(edits.stretch(code), to: moved) }
                     return Item(decoration: d.moved(by: -base), isRevealed: item.isRevealed)
                 }
                 layers[l].chunks[c].measure()
@@ -638,6 +659,9 @@ public final class DecorationStore {
 
     public var hasTables: Bool { layers.contains { $0.hasTables } }
 
+    /// Some style has code to color.
+    public var hasCode: Bool { layers.contains { $0.hasCode } }
+
     private func focus(in lines: LineIndex) -> Focus {
         Focus(places: Self.joined(places),
               lines: Self.joined(places.map { Self.lines(from: $0.location, to: NSMaxRange($0), lines) }), isMultiple: isMultiple, tables: tableFocus)
@@ -671,6 +695,12 @@ public final class DecorationStore {
     }
 
     // MARK: Ranges
+
+    /// The part of `r` in `outer`; an empty one at its edge when there is none.
+    private static func clipped(_ r: NSRange, to outer: NSRange) -> NSRange {
+        let from = min(max(r.location, outer.location), NSMaxRange(outer))
+        return NSRange(location: from, length: max(from, min(NSMaxRange(r), NSMaxRange(outer))) - from)
+    }
 
     private static func isValid(_ r: NSRange, length: Int) -> Bool {
         r.location >= 0 && r.length >= 0 && r.location <= length && r.length <= length - r.location
@@ -745,6 +775,7 @@ private extension Decoration {
         var d = self
         d.range.location += offset
         if case .inside(let r) = reveal { d.reveal = .inside(NSRange(location: r.location + offset, length: r.length)) }
+        d.syntax?.code.location += offset
         return d
     }
 }
