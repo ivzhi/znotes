@@ -6,6 +6,8 @@ Usage: scripts/bench-csv.py [megabytes]   (after `make app` and `make csv`; RUNS
 
 The table:
 open       from the command to a table that has all its records and columns
+header     "First row is a header" is turned off and on: all the columns get other titles; the slower of the two
+hstall     the longest delay of a timer meanwhile
 end, back  to the last record by ⌘↓, and back to the text
 main       the longest turn of the main thread from the command to the text, without drawing
 stall      the longest delay of a timer meanwhile, with drawing: other work of the machine is in it, too
@@ -84,14 +86,21 @@ def tables(runs, only=""):
             until = lambda want, name: {"op": "pluginUntil", "name": STATE, "path": at(name), "pattern": want, "timeout": 60}
             command = lambda name: {"op": "pluginCommand", "name": "dev.znotes.csv/" + name}
             mark = lambda name: {"op": "mark", "path": at(name)}
-            numbers = {"open": [], "end": [], "back": [], "main": [], "stall": []}
+            numbers = {"open": [], "header": [], "hstall": [], "end": [], "back": [], "main": [], "stall": []}
             for _ in range(runs):
+                ready = lambda more, name: until(f'"ready":true,"part":false,"rows":{records + more},"columns":{columns},', name)
                 launch(folder, [
                     {"op": "installPlugin", "path": PLUGIN}, {"op": "open", "path": at("a.csv")}, until(f'"busy":false', "first"), until(f'"delimiter":"{delimiter}"', "first"),
                     {"op": "wait", "ms": 500}, {"op": "measure-main-latency-start"}, mark("t0"), command("table"),
                     until(f'"rows":{records},"columns":{columns},', "opened"), mark("t1"), {"op": "press", "name": "cmd+down"},
                     until(f'"block":[{records - 1},', "end"), mark("t2"), {"op": "press", "name": "cmd+up"}, until('"block":[0,', "start"), mark("t3"),
-                    command("table"), until('"table":null', "text"), mark("t4"), {"op": "measure-main-latency-stop"}, {"op": "dump", "path": at("dump")}])
+                    command("table"), until('"table":null', "text"), mark("t4"), {"op": "measure-main-latency-stop"}, {"op": "dump", "path": at("dump")},
+                    command("table"), ready(0, "h"), {"op": "wait", "ms": 300}, {"op": "measure-main-latency-start"},
+                    mark("h0"), command("header"), ready(1, "h"), mark("h1"), command("header"), ready(0, "h"), mark("h2"),
+                    {"op": "wait", "ms": 100}, {"op": "measure-main-latency-stop"}, {"op": "dump", "path": at("hdump")}])
+                h = [float(read(folder, f"h{i}")) * 1000 for i in range(3)]
+                numbers["header"].append(max(h[1] - h[0], h[2] - h[1]))
+                numbers["hstall"].append(read(folder, "hdump")["mainLatencyMaxMs"])
                 t = [float(read(folder, f"t{i}")) * 1000 for i in range(5)]
                 for name, value in [("open", t[1] - t[0]), ("end", t[2] - t[1]), ("back", t[4] - t[3]),
                                     ("main", read(folder, "dump")["mainLatencyLongestTurnMs"]), ("stall", read(folder, "dump")["mainLatencyMaxMs"])]:

@@ -396,6 +396,21 @@ final class CSVE2ETests: XCTestCase {
         XCTAssertEqual(try json("checked")["selection"] as? [Int], [8, 0])
     }
 
+    /// The check reads the text for the table once more: the cell stays, and the cursor goes to it.
+    func testACheckKeepsTheCell() throws {
+        let csv = try file("a.csv", (1...50).map { "\($0),x\n" }.joined())
+        try launch([
+            install(), open(csv), checked(0, "comma"), command("table"), table(49, 2), press("cmd+down"), press("cmd+right"),
+            command("check"), window("Замечаний нет"), command("test-done"), pause(100), state("", "checked"),
+            ["op": "pluginSettings", "name": id, "text": "{\"check_typing\": false}"], pause(300),
+            ["op": "pluginSettings", "name": id, "text": "{\"check_typing\": true}"], pause(300), state("", "switched"),
+            command("table"), state("\"table\":null"), pause(100), ui("text"),
+        ])
+        for name in ["checked", "switched"] { XCTAssertEqual(try part(name)["block"] as? [Int], [48, 1, 48, 1], name) }
+        XCTAssertEqual((try json("switched")["announced"] as? [String])?.filter { $0.contains("Запись 2") }.count, 1, "only when the table was opened")
+        XCTAssertEqual(try json("text")["selection"] as? [Int], [9 * 4 + 40 * 5 + 5 - 5 + 3, 0])
+    }
+
     func testTurningOffUnderTheTable() throws {
         let text = "a;b\n1;2\n", csv = try file("a.csv", text), newer = try update()
         try launch([

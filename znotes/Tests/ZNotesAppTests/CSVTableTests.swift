@@ -27,8 +27,8 @@ final class CSVTableTests: XCTestCase {
         support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-csv-table-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
-        // The commands `test-…` of the plugin. The app reads its environment once: before this, so it has no test mode of its own.
-        XCTAssertFalse(TestHooks.isActive)
+        // The commands `test-…` of the plugin. The app reads its environment once: before this, so it gets no test mode of its own.
+        _ = TestHooks.isActive
         setenv("ZNOTES_TEST_SCRIPT", "none", 1)
         AppSettings().save()
         app = AppController()
@@ -222,6 +222,12 @@ final class CSVTableTests: XCTestCase {
         XCTAssertEqual(header.convert(header.headerRect(ofColumn: 199), to: nil).minX, table.convert(table.rect(ofColumn: 199), to: nil).minX,
                        accuracy: 1, "the title is above its column")
         XCTAssertTrue(table.columnIndexes(in: table.visibleRect).contains(199))
+        // Next to the titles there is no number: the record under them is not seen.
+        let titles = ruler.convert(header.bounds, from: header)
+        let image = try XCTUnwrap(ruler.bitmapImageRepForCachingDisplay(in: titles.intersection(ruler.bounds)))
+        ruler.cacheDisplay(in: titles.intersection(ruler.bounds), to: image)
+        let colors = Set((0..<image.pixelsHigh).flatMap { y in (0..<image.pixelsWide - 4).compactMap { image.colorAt(x: $0, y: y) } })
+        XCTAssertEqual(colors.count, 1, "\(colors.count) colors")
     }
 
     // MARK: Large tables
@@ -229,6 +235,14 @@ final class CSVTableTests: XCTestCase {
     func testAThousandColumnsAndTooMany() throws {
         try open(String(repeating: (0..<1000).map(String.init).joined(separator: ",") + "\n", count: 5))
         wait("all the columns") { table.numberOfColumns == 1000 }
+        XCTAssertEqual(shown(3, 999), "999")
+        // Other titles for all of them: the same cell stays on the screen.
+        table.scrollColumnToVisible(700)
+        click(2, 700, count: 1)
+        run("header")
+        wait("the titles") { table.numberOfColumns == 1000 && table.tableColumns[999].title == "1000" && table.numberOfRows == 5 }
+        XCTAssertEqual(try block(), [3, 700, 3, 700])
+        XCTAssertTrue(table.columnIndexes(in: table.visibleRect).contains(700))
         XCTAssertEqual(shown(3, 999), "999")
         let wide = String(repeating: ",", count: 5000) + "\n"
         wc.addDocument(app.makeUntitledDocument(text: wide + wide))

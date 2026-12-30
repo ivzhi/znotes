@@ -32,6 +32,8 @@ const PADDING: f64 = 14.0;
 const WIDER: f64 = 24.0;
 /// Columns are added in turns no longer than this.
 const TURN: Duration = Duration::from_millis(40);
+/// After a new width of a column AppKit places all of them anew. If more of them have to change, they are added again.
+const MOST_CHANGES: usize = 50;
 /// Bytes that ⌘C takes.
 const CLIPBOARD: usize = 20 << 20;
 /// Characters in the window with the whole value.
@@ -658,7 +660,12 @@ impl Numbers {
         let Ok(table) = table.downcast::<NSTableView>() else { return };
         let rows = table.rowsInRect(table.visibleRect());
         let current = self.ivars().block.get().map(|b| b.rows());
-        NSBezierPath::clipRect(bounds);
+        // The records go under the titles.
+        let top = table.headerView().map_or(0.0, |h| {
+            let titles = self.convertRect_fromView(h.bounds(), Some(&h));
+            titles.origin.y + titles.size.height
+        });
+        NSBezierPath::clipRect(crossing(bounds, NSRect::new(NSPoint::new(0.0, top), bounds.size)));
         for row in rows.location..rows.location + rows.length {
             let place = self.convertRect_fromView(table.rectOfRow(row as isize), Some(&table));
             let color = match current.as_ref().is_some_and(|c| c.contains(&row)) {
@@ -737,6 +744,8 @@ pub struct View {
     message: Retained<NSTextField>,
     /// The current cell is shown when all the columns are there.
     reveal: bool,
+    /// The place in the table before its columns were replaced.
+    scrolled: Option<NSPoint>,
 }
 
 impl View {
@@ -845,11 +854,25 @@ impl View {
         root.addSubview(&scroll);
         root.addSubview(&strip);
         container.addSubview(&root);
-        Some(View { host, mtm, shared, root, scroll, grid, numbers, source, strip, message, reveal: false })
+        Some(View {
+            host,
+            mtm,
+            shared,
+            root,
+            scroll,
+            grid,
+            numbers,
+            source,
+            strip,
+            message,
+            reveal: false,
+            scrolled: None,
+        })
     }
 
     /// `message`: about the error the table ends before.
     pub fn set_data(&mut self, data: Data, place: Place, message: Option<&str>) {
+        let clock = Instant::now();
         let data = Rc::new(data);
         self.grid.close_popover();
         self.set_message(message);
@@ -867,24 +890,35 @@ impl View {
         self.shared.block.set(block);
         self.reveal = !is_same_place;
         self.shared.quiet.set(true);
+        let stay = (self.grid.numberOfColumns() as usize).min(data.columns);
+        // The user looks at the same table: only what cannot be read any more gets another width.
+        let is_other = |i: &usize| !is_same_place || old.as_ref().is_none_or(|o| o.title(*i) != data.title(*i));
+        let others = (0..stay).filter(is_other).collect::<Vec<_>>();
+        let is_new = others.len() > MOST_CHANGES;
+        if is_new {
+            self.scrolled = self.scrolled.or(Some(self.scroll.contentView().bounds().origin));
+        }
         // From the end: the columns that stay keep their places.
+        self.shared.adding.set(true);
         let columns = self.grid.tableColumns();
-        for column in columns.iter().skip(data.columns).collect::<Vec<_>>().iter().rev() {
+        for column in columns.iter().skip(if is_new { 0 } else { stay }).collect::<Vec<_>>().iter().rev() {
             self.grid.removeTableColumn(column);
         }
-        for (i, column) in self.grid.tableColumns().iter().enumerate() {
-            let is_same = old.as_ref().is_some_and(|o| o.title(i) == data.title(i));
-            if !is_same {
+        self.shared.adding.set(false);
+        if !is_new {
+            for i in others {
+                let column = columns.objectAtIndex(i);
                 self.set_title(&column, &data, i);
-            }
-            // The user looks at the same table: only what cannot be read any more gets another width.
-            if !is_same || !is_same_place {
                 column.setWidth(self.width(&data, i));
             }
         }
         self.shared.quiet.set(false);
         self.grid.reloadData();
         self.numbers.setNeedsDisplay(true);
+        // Thousands of columns take a turn to go away.
+        if clock.elapsed() > TURN && self.grid.numberOfColumns() < data.columns as isize {
+            return (self.shared.emit)(Msg::Columns);
+        }
         self.add_columns();
     }
 
@@ -928,6 +962,9 @@ impl View {
         self.shared.quiet.set(false);
         if n < data.columns {
             return (self.shared.emit)(Msg::Columns);
+        }
+        if let Some(at) = self.scrolled.take() {
+            self.grid.scrollPoint(self.grid.convertPoint_fromView(at, Some(&self.scroll.contentView())));
         }
         if std::mem::take(&mut self.reveal) {
             if let Some(block) = self.shared.block.get() {

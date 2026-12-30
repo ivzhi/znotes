@@ -294,7 +294,9 @@ impl App {
         let Some(table) = &mut tab.table else { return Ok(()) };
         let Some(view) = &mut table.view else { return Ok(()) };
         let error = data.error.as_ref().map(|e| strings::BEFORE_ERROR.with(host, &[&doc::describe(host, e)]));
-        let place = table.place.take().unwrap_or(Place::At(cursor));
+        // A check reads the text for the table once more: the user stays where they are.
+        let first = if view.data().is_some() { Place::Same } else { Place::At(cursor) };
+        let place = table.place.take().unwrap_or(first);
         view.set_data(data, place, error.as_deref());
         table.is_fresh = true;
         // The keys have come to the table: where is it?
