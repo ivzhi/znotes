@@ -29,28 +29,37 @@ pub const MOST_LINKS: usize = 1000;
 /// Of a diagram, in points.
 pub const LARGEST_SIDE: f64 = 100_000.0;
 
-const DRAW: &[u8; 4] = b"ZND4";
+/// Of the views of one text, how many there may be and how much they all take, in bytes.
+pub const MOST_VIEWS: usize = 500;
+pub const LARGEST_VIEWS: usize = 128 << 10;
+/// Of a view, in bytes. `MOST_VIEWS` of the longest ones are within `LARGEST_VIEWS`.
+pub const LARGEST_VIEW_NAME: usize = 160;
+pub const LARGEST_VIEW_KEY: usize = 80;
+
+const DRAW: &[u8; 4] = b"ZND5";
 const COLLECT: &[u8; 4] = b"ZNC2";
 const RASTER: &[u8; 4] = b"ZNP1";
-const DRAWN: &[u8; 4] = b"ZNS1";
+const DRAWN: &[u8; 4] = b"ZNS2";
 const PATHS: &[u8; 4] = b"ZNI2";
 /// An error, whatever was asked for.
-pub const FAILED: &[u8; 4] = b"ZNE2";
+pub const FAILED: &[u8; 4] = b"ZNE3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Mermaid,
     PlantUml,
+    Structurizr,
 }
 
 impl Language {
-    pub const ALL: [Language; 2] = [Language::Mermaid, Language::PlantUml];
+    pub const ALL: [Language; 3] = [Language::Mermaid, Language::PlantUml, Language::Structurizr];
 
     /// The only argument of the program: a process has one engine.
     pub fn name(self) -> &'static str {
         match self {
             Language::Mermaid => "mermaid",
             Language::PlantUml => "plantuml",
+            Language::Structurizr => "structurizr",
         }
     }
 }
@@ -82,6 +91,8 @@ pub enum Request {
         files: Vec<Arc<str>>,
         links: Vec<Link>,
         bounds: Bounds,
+        /// `View::id`, of a text with several views. `None`, or one that the text does not have: the default view.
+        view: Option<u64>,
     },
     /// What does the text include, if there is nothing in any file? The answer is `Paths`.
     Collect {
@@ -155,8 +166,72 @@ pub struct Drawing {
     pub kind: String,
     pub title: String,
     pub warnings: Vec<Warning>,
+    /// Empty in the languages where a text is one picture.
+    pub views: Views,
     /// The program does not say it: the plugin finds it in the SVG (diagram_map.rs).
     pub spots: Vec<Spot>,
+}
+
+/// One of the pictures that a text of Structurizr describes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    /// The same whenever the text is read, and whatever other views it has.
+    pub id: u64,
+    pub kind: ViewKind,
+    /// Its title, or what it is about. Cut, as the key is.
+    pub name: String,
+    /// Empty: the author has not given any.
+    pub key: String,
+    /// The text has no views, and this one is made by the rules of Structurizr.
+    pub made: bool,
+    /// The one that is seen first. There is one such in a list.
+    pub first: bool,
+}
+
+/// Every answer about a text has all its views, in the order of the list for the user.
+pub type Views = Arc<[View]>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ViewKind {
+    Landscape,
+    Context,
+    Container,
+    Component,
+    Dynamic,
+    Deployment,
+    Filtered,
+    Custom,
+    Image,
+}
+
+impl ViewKind {
+    /// Its number here is its byte.
+    pub const ALL: [ViewKind; 9] = [
+        ViewKind::Landscape,
+        ViewKind::Context,
+        ViewKind::Container,
+        ViewKind::Component,
+        ViewKind::Dynamic,
+        ViewKind::Deployment,
+        ViewKind::Filtered,
+        ViewKind::Custom,
+        ViewKind::Image,
+    ];
+
+    /// The word of the language, and `Drawing::kind`.
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewKind::Landscape => "systemLandscape",
+            ViewKind::Context => "systemContext",
+            ViewKind::Container => "container",
+            ViewKind::Component => "component",
+            ViewKind::Dynamic => "dynamic",
+            ViewKind::Deployment => "deployment",
+            ViewKind::Filtered => "filtered",
+            ViewKind::Custom => "custom",
+            ViewKind::Image => "image",
+        }
+    }
 }
 
 /// Where a part of a picture comes from, or leads to.
@@ -202,13 +277,18 @@ pub struct Failure {
     /// Of the text, from 1; 0: not known.
     pub line: u32,
     pub message: String,
+    /// Which text of znotes says it, with `message` in the places for values (diagram_messages.rs). Empty: `message` is
+    /// in the words of the engine.
+    pub code: String,
+    /// Of a text whose list of views is known, though this one is not drawn.
+    pub views: Views,
     /// `Asked`: where the path is written. `Circle`: which file it is.
     pub file: u32,
 }
 
 impl Failure {
     pub fn new(fault: Fault, line: u32, message: impl Into<String>) -> Failure {
-        Failure { fault, line, message: message.into(), file: 0 }
+        Failure { fault, line, message: message.into(), code: String::new(), views: Views::default(), file: 0 }
     }
 }
 
@@ -284,7 +364,12 @@ impl Request {
                 });
                 let links = links.collect::<io::Result<_>>()?;
                 let bounds = Bounds { until: decimal(from)?, most: number(from)? };
-                Request::Draw { dark: dark == 1, font, text: its, files, links, bounds }
+                let view = match array(from)? {
+                    [0] => None,
+                    [1] => Some(array(from).map(u64::from_le_bytes)?),
+                    _ => return Err(wrong("unknown view")),
+                };
+                Request::Draw { dark: dark == 1, font, text: its, files, links, bounds, view }
             }
             COLLECT => Request::Collect { text: text(from, LARGEST_TEXT)?, until: decimal(from)? },
             RASTER => {
@@ -326,7 +411,32 @@ pub fn read_drawing(from: &mut impl Read) -> io::Result<Result<Drawing, Failure>
     for _ in 0..count {
         warnings.push(Warning { code: text(from, LARGEST_NOTE)?, text: text(from, LARGEST_NOTE)? });
     }
-    Ok(Ok(Drawing { svg: text(from, LARGEST_SVG)?, size, backing, shown, kind, title, warnings, spots: Vec::new() }))
+    let views = read_views(from)?;
+    let svg = text(from, LARGEST_SVG)?;
+    Ok(Ok(Drawing { svg, size, backing, shown, kind, title, warnings, views, spots: Vec::new() }))
+}
+
+fn read_views(from: &mut impl Read) -> io::Result<Views> {
+    let count = count(from, MOST_VIEWS)?;
+    let (mut all, mut left) = (Vec::with_capacity(count), LARGEST_VIEWS);
+    for _ in 0..count {
+        let id = array(from).map(u64::from_le_bytes)?;
+        let [kind, marks] = array(from)?;
+        let kind = *ViewKind::ALL.get(usize::from(kind)).ok_or_else(|| wrong("unknown kind of a view"))?;
+        if marks > 3 {
+            return Err(wrong("unknown marks of a view"));
+        }
+        left = left.checked_sub(VIEW).ok_or_else(|| wrong("too many views"))?;
+        let name = text(from, LARGEST_VIEW_NAME.min(left))?;
+        left -= name.len();
+        let key = text(from, LARGEST_VIEW_KEY.min(left))?;
+        left -= key.len();
+        all.push(View { id, kind, name, key, made: marks & 1 > 0, first: marks & 2 > 0 });
+    }
+    if all.iter().filter(|v| v.first).count() != all.len().min(1) {
+        return Err(wrong("which view is the first?"));
+    }
+    Ok(all.into())
 }
 
 /// The answer to `Request::Collect`.
@@ -351,7 +461,9 @@ pub fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
         [6] => Fault::Circle,
         _ => return Err(wrong("unknown fault")),
     };
-    Ok(Failure { fault, line: number(from)?, file: number(from)?, message: text(from, LARGEST_NOTE)? })
+    let (line, file) = (number(from)?, number(from)?);
+    let (message, code) = (text(from, LARGEST_NOTE)?, text(from, LARGEST_NOTE)?);
+    Ok(Failure { fault, line, file, message, code, views: read_views(from)? })
 }
 
 // ---- Writing -------------------------------------------------------------------------------------------------
@@ -374,11 +486,33 @@ fn put_note(out: &mut Vec<u8>, text: &str) {
     put(out, cut(text, LARGEST_NOTE));
 }
 
+/// Of a view besides its texts.
+const VIEW: usize = 8 + 2 + 4 + 4;
+
+fn put_views(out: &mut Vec<u8>, views: &[View]) {
+    let views = &views[..views.len().min(MOST_VIEWS)];
+    out.extend((views.len() as u32).to_le_bytes());
+    for v in views {
+        out.extend(v.id.to_le_bytes());
+        out.push(v.kind as u8);
+        out.push(u8::from(v.made) | u8::from(v.first) << 1);
+        put(out, cut(&v.name, LARGEST_VIEW_NAME));
+        put(out, cut(&v.key, LARGEST_VIEW_KEY));
+    }
+}
+
+impl View {
+    /// In memory, about.
+    pub fn size(&self) -> usize {
+        size_of::<View>() + self.name.len() + self.key.len()
+    }
+}
+
 impl Request {
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Request::Draw { dark, font, text, files, links, bounds } => {
+            Request::Draw { dark, font, text, files, links, bounds, view } => {
                 out.extend(DRAW);
                 out.push(u8::from(*dark));
                 put_note(&mut out, font);
@@ -393,6 +527,8 @@ impl Request {
                 }
                 out.extend(bounds.until.to_le_bytes());
                 out.extend(bounds.most.to_le_bytes());
+                out.push(u8::from(view.is_some()));
+                out.extend(view.iter().flat_map(|v| v.to_le_bytes()));
             }
             Request::Collect { text, until } => {
                 out.extend(COLLECT);
@@ -442,6 +578,7 @@ impl Drawing {
             put_note(&mut out, &w.code);
             put_note(&mut out, &w.text);
         }
+        put_views(&mut out, &self.views);
         put(&mut out, &self.svg);
         out
     }
@@ -462,6 +599,8 @@ impl Failure {
         out.extend(self.line.to_le_bytes());
         out.extend(self.file.to_le_bytes());
         put_note(&mut out, &self.message);
+        put_note(&mut out, &self.code);
+        put_views(&mut out, &self.views);
         out
     }
 }

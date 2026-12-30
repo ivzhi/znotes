@@ -18,6 +18,9 @@ mod jail;
 #[allow(dead_code)] // the plugin reads what is written here
 mod raster;
 mod render;
+mod structurizr;
+#[path = "../../structurizr_says.rs"]
+mod structurizr_says;
 #[cfg(test)]
 #[path = "../../svg_clean.rs"]
 mod svg_clean;
@@ -46,7 +49,7 @@ fn main() -> ExitCode {
     }
     let argument = std::env::args_os().nth(1);
     let Some(language) = Language::ALL.into_iter().find(|l| argument.as_ref().is_some_and(|a| a == l.name())) else {
-        eprintln!("{PROGRAM}: the argument is the language: mermaid or plantuml");
+        eprintln!("{PROGRAM}: the argument is the language: mermaid, plantuml or structurizr");
         return ExitCode::from(2);
     };
     if !jail::watch(MEMORY, Duration::from_millis(50), 3) {
@@ -77,8 +80,12 @@ fn main() -> ExitCode {
             }
         };
         let sent = objc2::rc::autoreleasepool(|_| match request {
-            Request::Draw { dark, font, text, files, links, bounds } => {
-                let drawn = engine.include(&files, &links).and_then(|()| engine.draw(&text, dark, &font, bounds));
+            Request::Draw { dark, font, text, files, links, bounds, view } => {
+                let drawn = match language {
+                    // It includes nothing.
+                    Language::Structurizr => engine.draw_view(&text, dark, &font, view),
+                    _ => engine.include(&files, &links).and_then(|()| engine.draw(&text, dark, &font, bounds)),
+                };
                 send(&mut to, &drawn.map_or_else(|f| f.bytes(), |d| d.bytes()))
             }
             Request::Collect { text, until } => match engine.collect(&text, until) {

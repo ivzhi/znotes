@@ -2,6 +2,7 @@
 
 use crate::diagram_wire::*;
 use crate::fonts::Fonts;
+use crate::structurizr::{self, Drawn};
 use std::ffi::{c_char, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
@@ -13,6 +14,7 @@ static PACKED: &[(&str, usize, &[u8])] = &include!(concat!(env!("OUT_DIR"), "/pa
 /// Each loads its engine and gives the functions that draw.
 const MERMAID_GLUE: &str = include_str!("../../../assets/mermaid-glue.js");
 const PLANTUML_GLUE: &str = include_str!("../../../assets/plantuml-glue.js");
+const STRUCTURIZR_GLUE: &str = include_str!("../../../assets/structurizr-glue.js");
 const LOCK: &str = include_str!("../../../assets/diagram-lock.js");
 
 type Context = *mut c_void;
@@ -99,6 +101,7 @@ impl Engine {
         let glue = it.run(match language {
             Language::Mermaid => MERMAID_GLUE,
             Language::PlantUml => PLANTUML_GLUE,
+            Language::Structurizr => STRUCTURIZR_GLUE,
         })?;
         // SAFETY: the values belong to this context, and the one kept is protected from collection.
         unsafe {
@@ -192,6 +195,7 @@ impl Engine {
                     kind: part(6),
                     title: part(7),
                     warnings: warnings.map(|i| Warning { code: part(i), text: part(i + 1) }).collect(),
+                    views: Views::default(),
                     spots: Vec::new(),
                 })
             }
@@ -208,8 +212,19 @@ impl Engine {
                 line: number(part(2)) as u32,
                 message: part(3),
                 file: number(part(4)) as u32,
+                code: String::new(),
+                views: Views::default(),
             }),
             _ => Err(broken("no answer".into())),
+        }
+    }
+
+    /// One view of a text of Structurizr: the text is read here, and the engine gets only what the view looks like.
+    pub fn draw_view(&self, text: &str, dark: bool, font: &str, view: Option<u64>) -> Result<Drawing, Failure> {
+        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, view)?;
+        match self.draw(&scene, dark, font, Bounds::NONE) {
+            Ok(drawing) => Ok(Drawing { kind: kind.into(), title, warnings, views, ..drawing }),
+            Err(failure) => Err(Failure { views, ..failure }),
         }
     }
 
@@ -264,6 +279,15 @@ impl Engine {
         let name = string(name);
         JSObjectSetProperty(self.ctx, object, name, value, 0, null_mut());
         JSStringRelease(name);
+    }
+
+    /// What Graphviz has got for the last view.
+    #[cfg(test)]
+    pub fn dot(&self) -> String {
+        // SAFETY: as in `ask`.
+        let answer = unsafe { self.call(self.get(self.glue, "dot"), &[]) }.unwrap().cast_mut();
+        // SAFETY: an array of one string.
+        self.text(unsafe { JSObjectGetPropertyAtIndex(self.ctx, answer, 0, null_mut()) })
     }
 
     /// The result of a script, as a text. For tests: the program itself runs only what is built into it.
