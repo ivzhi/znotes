@@ -94,7 +94,7 @@ impl TextDiagram {
     }
 
     /// `true`: the block takes another place.
-    fn layout(&mut self, area: Area, font: f64) -> bool {
+    pub fn layout(&mut self, area: Area, font: f64) -> bool {
         let size = self.view.layout(area, font, self.zoom);
         std::mem::replace(&mut self.size, size) != size
     }
@@ -147,8 +147,8 @@ impl Look {
     pub fn size_of_diagram(&self, id: u64, text: &str) -> (f32, f32) {
         match self.diagrams.get(&id) {
             Some(d) => d.size,
-            None if self.open.contains(&id) => diagram_block::empty_size(self.area),
-            None => diagram_block::code_size(text, self.area, self.font),
+            None if self.open.contains(&id) => diagram_block::empty_size(self.area_of(id)),
+            None => diagram_block::code_size(text, self.area_of(id), self.font),
         }
     }
 
@@ -160,9 +160,10 @@ impl Look {
         let open: HashSet<u64> = self.drawn().filter(|d| touches(d.1, cursor)).map(|d| d.0).collect();
         let changed: Vec<u64> = self.open.symmetric_difference(&open).copied().collect();
         self.open = open;
-        let (area, font) = (self.area, self.font);
+        let font = self.font;
         let mut moved = false;
         for id in changed {
+            let area = self.area_of(id);
             let Some(d) = self.diagrams.get_mut(&id) else {
                 moved = true;
                 continue;
@@ -179,10 +180,12 @@ impl Look {
 
     /// There is another place for them, or another font.
     pub fn fit_diagrams(&mut self) {
-        let (area, font) = (self.area, self.font);
-        for d in self.diagrams.values_mut() {
-            d.layout(area, font);
+        self.note_around();
+        let mut diagrams = std::mem::take(&mut self.diagrams);
+        for (id, d) in &mut diagrams {
+            d.layout(self.area_of(*id), self.font);
         }
+        self.diagrams = diagrams;
     }
 
     /// Notes what is on the screen now. Returns how much memory the other diagrams take.
@@ -285,7 +288,7 @@ impl App {
             seen: 0,
         };
         d.tell(host);
-        d.layout(look.area, look.font);
+        d.layout(look.area_of(id), look.font);
         let view = d.view.view();
         look.diagrams.insert(id, d);
         // In the middle of a layout nothing may be changed: the view says itself when it is in the window.
@@ -359,7 +362,7 @@ impl App {
 
     fn zoom_diagram(&mut self, key: u64, id: u64, zoom: Zoom) {
         let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
-        let (area, font) = (look.area, look.font);
+        let (area, font) = (look.area_of(id), look.font);
         let Some(d) = look.diagrams.get_mut(&id) else { return };
         d.zoom(zoom, area);
         if d.layout(area, font) {
@@ -479,7 +482,7 @@ impl App {
 
     fn lay_diagram_out(&mut self, key: u64, id: u64) {
         let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { return };
-        let (area, font) = (look.area, look.font);
+        let (area, font) = (look.area_of(id), look.font);
         if look.diagrams.get_mut(&id).is_some_and(|d| d.layout(area, font)) {
             self.send_layer(key);
         }

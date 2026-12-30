@@ -403,6 +403,44 @@ final class MarkdownLayoutTests: MarkdownEditorTestCase {
         app.setSetting("limitMarkdownWidth", .bool(false))
     }
 
+    /// Diagrams in lists and quotes stand where the text around them does, in place of the code and under it.
+    func testDiagramsInListsAndQuotes() throws {
+        limit = 40
+        let code = ["```mermaid", "graph LR", "  A-->B", "```"]
+        /// The marks of the first line and of the others.
+        let around = [("- ", "  "), ("- text\n\n  ", "  "), ("- text\n  - text\n\n    ", "    "), ("> ", "> "), ("> text\n>\n> ", "> "), ("> > ", "> > "),
+                      ("> - ", ">   "), ("> 1. text\n>\n>    ", ">    "), ("- text\n\n  > ", "  > ")]
+        for limited in [false, true] {
+            app.setSetting("limitMarkdownWidth", .bool(limited))
+            for (first, next) in around {
+                let source = first + code.joined(separator: "\n" + next)
+                // The same place with a word instead of the diagram.
+                try open(first + "word\n\n<!-- -->\n\nend", size: NSSize(width: 700, height: 600))
+                select(tv.text.length)
+                let x = left(of: range("word").location)
+                try open(source + "\n\n<!-- -->\n\nend", size: NSSize(width: 700, height: 600))
+                select(tv.text.length)
+                let name = "\(limited) \(first.debugDescription)"
+                try until { (($0["diagrams"] as? [[String: Any]])?.first?["ready"] as? Bool) == true }
+                settle()
+                let view = try XCTUnwrap(tv.subviews.first { $0.className.contains("ZNMarkdownDiagramBlock") }, name)
+                XCTAssertTrue(isHidden(range("graph").location), name)
+                XCTAssertFalse(view.isHidden, name)
+                XCTAssertEqual(view.frame.minX, x, accuracy: 1, name)
+                let size = view.frame.size
+                select(range("graph").location)
+                XCTAssertFalse(isHidden(range("graph").location), name)
+                XCTAssertFalse(view.isHidden, name)
+                XCTAssertEqual(view.frame.minX, x, accuracy: 1, "\(name), under the code")
+                XCTAssertEqual(view.frame.size, size, name)
+                let row = try XCTUnwrap(tv.drawnRows.first { NSMaxRange($0.range) == (source as NSString).length + 1 }, name)
+                XCTAssertGreaterThanOrEqual(view.frame.minY, row.maxY, name)
+                XCTAssertEqual(tv.string, source + "\n\n<!-- -->\n\nend")
+            }
+        }
+        app.setSetting("limitMarkdownWidth", .bool(false))
+    }
+
     /// VoiceOver reads the source, as before.
     func testVoiceOverReadsTheSource() throws {
         try open(text)

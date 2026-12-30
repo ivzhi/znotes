@@ -107,6 +107,24 @@ impl Loaded {
     }
 }
 
+/// Quotes and list items around a place: their ends, and what they take from the width of the text.
+#[derive(Default)]
+struct Around(Vec<(u32, f64)>);
+
+impl Around {
+    /// One after another in the order of the text.
+    fn enter(&mut self, range: Range16, taken: f64) {
+        if taken > 0.0 {
+            self.0.retain(|a| a.0 > range.start);
+            self.0.push((range.end(), taken));
+        }
+    }
+
+    fn at(&self, place: u32) -> f64 {
+        self.0.iter().filter(|a| a.0 > place).map(|a| a.1).sum()
+    }
+}
+
 /// Something with pixels that is not on the screen.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Hidden {
@@ -131,6 +149,8 @@ pub struct Look {
     views: HashMap<u64, ImageView>,
     /// Diagrams that have been on the screen, by the numbers of their widgets.
     pub diagrams: HashMap<u64, TextDiagram>,
+    /// Of those in lists and quotes: what the lists and the quotes take from the width of the text.
+    around: HashMap<u64, f64>,
     /// Those with the cursor: they stand under their code.
     pub open: HashSet<u64>,
     /// znotes can keep a widget under its source (`decorations.widget.below`). An older one hides it there.
@@ -173,6 +193,7 @@ impl Look {
             images: HashMap::new(),
             views: HashMap::new(),
             diagrams: HashMap::new(),
+            around: HashMap::new(),
             open: HashSet::new(),
             below: false,
             timer: 0,
@@ -246,6 +267,14 @@ impl Look {
         self.diagrams.retain(|id, _| self.ids.contains(id));
         self.marks = marks;
         self.rev = rev;
+        // A block may have got into a list or out of it.
+        let old = std::mem::take(&mut self.around);
+        self.note_around();
+        let mut diagrams = std::mem::take(&mut self.diagrams);
+        for (id, d) in diagrams.iter_mut().filter(|(id, _)| old.get(id) != self.around.get(id)) {
+            d.layout(self.area_of(*id), self.font);
+        }
+        self.diagrams = diagrams;
         let used: HashSet<String> = self.pictures().map(|p| p.1.to_string()).collect();
         let mut tasks = Vec::new();
         self.images.retain(|url, i| {
@@ -258,11 +287,13 @@ impl Look {
         tasks
     }
 
-    /// Number, place, language and text of every diagram.
+    /// Number, the lines of the code, language and text of every diagram.
     pub fn drawn(&self) -> impl Iterator<Item = (u64, Range16, Language, &Arc<str>)> {
         let widgets = self.marks.iter().filter(|m| matches!(m.what, What::Widget(_)));
         widgets.zip(&self.ids).filter_map(|(m, id)| match &m.what {
-            What::Widget(Widget::Diagram { language, text }) => Some((*id, m.range, *language, text)),
+            What::Widget(Widget::Diagram { language, text }) => {
+                Some((*id, m.reveal.unwrap_or(m.range), *language, text))
+            }
             _ => None,
         })
     }
@@ -299,24 +330,44 @@ impl Look {
         found.is_some_and(|id| self.sources.insert(id))
     }
 
+    /// What a quote or a list item takes from the width of the text in it.
+    fn taken(&self, what: &What) -> f64 {
+        match what {
+            What::Block(Block::Quote | Block::Alert(_)) if self.layouts => look::around_quote(self.font),
+            What::Hang(h) if self.hangs => f64::from(h.indent) * self.font,
+            _ => 0.0,
+        }
+    }
+
+    /// Notes how much place the diagrams in lists and quotes have.
+    pub fn note_around(&mut self) {
+        let mut around = Around::default();
+        let mut ids = self.ids.iter();
+        let mut found = HashMap::new();
+        for m in &self.marks {
+            around.enter(m.range, self.taken(&m.what));
+            let What::Widget(widget) = &m.what else { continue };
+            if let (Some(id), Widget::Diagram { .. }, false) = (ids.next(), widget, m.wide) {
+                found.insert(*id, around.at(m.range.start));
+            }
+        }
+        self.around = found;
+    }
+
+    /// The place for this diagram.
+    pub fn area_of(&self, id: u64) -> Area {
+        self.around.get(&id).map_or(self.area, |around| self.area.of_column(*around))
+    }
+
     fn layer(&self) -> Vec<Decoration> {
         let mut ids = self.ids.iter();
         // The end of the last table that is shown as the source.
         let mut source = 0;
-        // Quotes and list items around: their ends, and what they take from the width of the text.
-        let mut around: Vec<(u32, f64)> = Vec::new();
+        let mut around = Around::default();
         self.marks
             .iter()
             .filter_map(|m| {
-                let taken = match &m.what {
-                    What::Block(Block::Quote | Block::Alert(_)) if self.layouts => look::around_quote(self.font),
-                    What::Hang(h) if self.hangs => f64::from(h.indent) * self.font,
-                    _ => 0.0,
-                };
-                if taken > 0.0 {
-                    around.retain(|a| a.0 > m.range.start);
-                    around.push((m.range.end(), taken));
-                }
+                around.enter(m.range, self.taken(&m.what));
                 if m.range.start < source {
                     match m.what {
                         What::Hide => return None,
@@ -387,8 +438,7 @@ impl Look {
                             Widget::CheckBox { checked } => (WidgetKind::Checkbox { checked: *checked }, (0.0, 0.0)),
                             Widget::Rule => (WidgetKind::Rule, (0.0, 0.0)),
                             Widget::Image { url, .. } => {
-                                let around = around.iter().filter(|a| a.0 > m.range.start).map(|a| a.1).sum();
-                                (WidgetKind::Custom, self.size(url, m.wide, around))
+                                (WidgetKind::Custom, self.size(url, m.wide, around.at(m.range.start)))
                             }
                             Widget::Diagram { text, .. } => {
                                 let widget = if self.below { WidgetKind::CustomBelow } else { WidgetKind::Custom };
@@ -1357,6 +1407,31 @@ mod tests {
             layer.iter().filter(|d| matches!(plain(&d.kind), DecorationKind::Hide { reveal: Reveal::Inside(_) }));
         assert_eq!(inside.count(), 2);
         assert!(look::OLD_HEADINGS.windows(2).all(|w| w[0] > w[1]));
+    }
+
+    /// Diagrams in lists and quotes have less place, and not the wide one. A block that gets into a quote has it, too.
+    #[test]
+    fn diagrams_have_the_place_of_their_text() {
+        let area = Area { width: 900.0, column: 500.0, height: 300.0, scale: 2.0 };
+        let block = "```mermaid\na\n```\n";
+        let quoted = block.lines().map(|l| format!("> {l}\n")).collect::<String>();
+        let inside = block.lines().map(|l| format!("> > {l}\n")).collect::<String>();
+        let item = format!("- x\n\n  {}", block.trim_end().replace('\n', "\n  "));
+        let text = format!("{block}\n{quoted}\n{inside}\n{item}\n");
+        let mut look = Look::new(10.0, true, true, None).with_layouts(true, true);
+        look.area = area;
+        look.take(1, decorate::decorations(&text), &[]);
+        let widths = |l: &Look| -> Vec<(f64, f64)> {
+            l.drawn().map(|d| l.area_of(d.0)).map(|a| (a.width.round(), a.column.round())).collect()
+        };
+        assert_eq!(widths(&look), [(900.0, 500.0), (477.0, 477.0), (454.0, 454.0), (482.0, 482.0)]);
+        look.font = 20.0;
+        look.fit_diagrams();
+        assert_eq!(widths(&look)[1], (457.0, 457.0));
+        look.take(2, decorate::decorations(&quoted), &[]);
+        assert_eq!(widths(&look), [(457.0, 457.0)]);
+        look.take(3, decorate::decorations(block), &[]);
+        assert_eq!(widths(&look), [(900.0, 500.0)]);
     }
 
     #[test]
