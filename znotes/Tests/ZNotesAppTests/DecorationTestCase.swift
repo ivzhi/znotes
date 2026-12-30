@@ -39,6 +39,13 @@ class DecorationTestCase: XCTestCase {
         super.tearDown()
     }
 
+    /// A plugin has its `test-…` commands only with this variable, and the app must not get its own test mode from it.
+    /// The app reads its environment once and keeps it, so it does that first.
+    func enablePluginTestCommands() {
+        XCTAssertFalse(TestHooks.isActive)
+        setenv("ZNOTES_TEST_SCRIPT", "none", 1)
+    }
+
     func make(_ text: String, caret: Int = 0, ext: String = "txt", settings: AppSettings = AppSettings(), size: NSSize = NSSize(width: 600, height: 400)) {
         _ = NSApplication.shared
         doc = Document(text: text, fileURL: URL(fileURLWithPath: "/tmp/znotes-decorations.\(ext)"))
