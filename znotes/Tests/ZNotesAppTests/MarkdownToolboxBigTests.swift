@@ -40,6 +40,9 @@ final class MarkdownToolboxBigTests: MarkdownEditorTestCase {
         settle()
     }
 
+    /// By UTF-16 units. `==` of two Swift strings normalizes all of them first, which took almost all the time of the test.
+    private func isText(_ text: String) -> Bool { (tv.string as NSString).isEqual(to: text) }
+
     private func selectWord() { select((tv.string as NSString).range(of: "word").location, 4) }
 
     private var note: String? { runtime.toolbarItems(for: doc).first { $0.id == "note" }?.title }
@@ -73,7 +76,7 @@ final class MarkdownToolboxBigTests: MarkdownEditorTestCase {
                 for place in [(tv.string as NSString).range(of: "word").location, 14] {
                     select(place, 0)
                     run(command)
-                    XCTAssertTrue(tv.string == before, "\(command), \(mode)")
+                    XCTAssertTrue(isText(before), "\(command), \(mode)")
                     XCTAssertFalse(doc.undoManager.canUndo, "\(command), \(mode)")
                     XCTAssertFalse(try formIsOpen(), "\(command), \(mode)")
                 }
@@ -106,7 +109,7 @@ final class MarkdownToolboxBigTests: MarkdownEditorTestCase {
         let before = tv.string
         run("test-form:word\nhttp://a.example")
         run("test-form-press:0")
-        XCTAssertTrue(tv.string == before)
+        XCTAssertTrue(isText(before))
         XCTAssertEqual(note, message)
     }
 }

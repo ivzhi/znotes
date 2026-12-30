@@ -408,7 +408,7 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
                 out.push_str("</zn-diagram>\n");
             }
             NodeValue::CodeBlock(c) if enter => {
-                code(c.info.split_whitespace().next().unwrap_or(""), &c.literal, (l, lines_of(node)), out);
+                code(code_language(c), &c.literal, (l, lines_of(node)), out);
             }
             NodeValue::FrontMatter(s) if enter => code("yaml", s.trim_end(), (l, lines_of(node)), out),
             NodeValue::HtmlBlock(h) if enter => out.push_str(&foreign(&h.literal)),
@@ -469,10 +469,15 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
     }
 }
 
+/// The name of the language after the fence, as the author wrote it.
+pub fn code_language(block: &NodeCodeBlock) -> &str {
+    block.info.split_whitespace().next().unwrap_or("")
+}
+
 /// A block that is shown as a picture (page.js). While it is being typed, before its last line is there, and when there is
 /// nothing in it, it is shown as code.
 pub fn diagram_language(block: &NodeCodeBlock) -> Option<Language> {
-    let name = block.info.split_whitespace().next().unwrap_or("");
+    let name = code_language(block);
     let whole = block.fenced && block.closed && !block.literal.trim().is_empty();
     diagram::language(name).filter(|_| whole)
 }

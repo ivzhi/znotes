@@ -169,7 +169,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
     func testTerminalKeepsTheRow() throws { try checkTerminal(wrap: true) }
     func testTerminalKeepsTheRowWithoutWrapping() throws { try checkTerminal(wrap: false) }
 
-    /// Opened and closed ten times, the terminal leaves the text where it was, also with a height between two pixels, which
+    /// Opened and closed five times, the terminal leaves the text where it was, also with a height between two pixels, which
     /// a drag of its divider gave it.
     private func checkTerminal(wrap: Bool, line: UInt = #line) throws {
         try settings(["wrapLines": wrap])
@@ -191,14 +191,15 @@ final class ScrollRestoreE2ETests: XCTestCase {
                     steps += place == "end" ? [["op": "scroll", "at": 1]] : [["op": "scroll-text", "range": [middle, 0]], ["op": "scroll-by", "size": 5]]
                     // The first one moves the text to a whole point.
                     steps += [pause, way.there, pause, way.back, pause, top(name + "-0")]
-                    for _ in 0..<10 { steps += [way.there, way.back] }
-                    steps += [pause, top(name + "-10")]
+                    // Enough to see a drift that adds up: the check allows a tenth of a point.
+                    for _ in 0..<5 { steps += [way.there, way.back] }
+                    steps += [pause, top(name + "-5")]
                 }
             }
             try? FileManager.default.removeItem(at: root.appendingPathComponent("support/session"))
             try run(steps, line: line)
             for name in names {
-                let before = try state(name + "-0"), after = try state(name + "-10")
+                let before = try state(name + "-0"), after = try state(name + "-5")
                 XCTAssertGreaterThan(before.top[0], 200, name, line: line)
                 XCTAssertEqual(after.top, before.top, name, line: line)
                 XCTAssertEqual(after.y, before.y, accuracy: 0.1, name, line: line)

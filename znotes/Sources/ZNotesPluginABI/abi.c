@@ -16,6 +16,7 @@ ENDS_WITH(ZnTable, cells);
 ENDS_WITH(ZnTableCursor, deco_id);
 ENDS_WITH(ZnWidgetText, text);
 ENDS_WITH(ZnLayout, hang);
+ENDS_WITH(ZnSyntax, language);
 ENDS_WITH(ZnDecoration, reserved);
 ENDS_WITH(ZnEvent, key);
 ENDS_WITH(ZnHostApiV1, set_status);
@@ -41,6 +42,7 @@ static const ZnLayoutRow rows[] = {
     { "ZnWidgetText", sizeof(ZnWidgetText) }, ROW(ZnWidgetText, text),
     { "ZnLayout", sizeof(ZnLayout) }, ROW(ZnLayout, rule_token), ROW(ZnLayout, line_height), ROW(ZnLayout, rule_width),
     ROW(ZnLayout, indent), ROW(ZnLayout, hang),
+    { "ZnSyntax", sizeof(ZnSyntax) }, ROW(ZnSyntax, code), ROW(ZnSyntax, language),
     { "ZnEvent", sizeof(ZnEvent) }, ROW(ZnEvent, doc), ROW(ZnEvent, range), ROW(ZnEvent, text), ROW(ZnEvent, deco_id), ROW(ZnEvent, key),
     { "ZnHostApiV1", sizeof(ZnHostApiV1) }, ROW(ZnHostApiV1, log), ROW(ZnHostApiV1, apply_edits), ROW(ZnHostApiV1, register_command),
     ROW(ZnHostApiV1, panel_create), ROW(ZnHostApiV1, set_decorations), ROW(ZnHostApiV1, setting_string),
@@ -53,6 +55,7 @@ static const ZnLayoutRow rows[] = {
     { "ZN_EDIT_MIN_SIZE", ZN_EDIT_MIN_SIZE }, { "ZN_TABLE_MIN_SIZE", ZN_TABLE_MIN_SIZE },
     { "ZN_TABLE_CELL_MIN_SIZE", ZN_TABLE_CELL_MIN_SIZE }, { "ZN_DECORATION_MIN_SIZE", ZN_DECORATION_MIN_SIZE },
     { "ZN_WIDGET_TEXT_MIN_SIZE", ZN_WIDGET_TEXT_MIN_SIZE }, { "ZN_LAYOUT_MIN_SIZE", ZN_LAYOUT_MIN_SIZE },
+    { "ZN_SYNTAX_MIN_SIZE", ZN_SYNTAX_MIN_SIZE },
 };
 
 size_t zn_abi_layout_count(void) { return sizeof(rows) / sizeof(rows[0]); }

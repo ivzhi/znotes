@@ -22,6 +22,7 @@ class MarkdownEditorTestCase: DecorationTestCase {
             throw XCTSkip("the Markdown plugin is not built (plugins/markdown/build.sh)")
         }
         _ = NSApplication.shared
+        MainActor.assumeIsolated { releaseClosedWindows }
         support = FileManager.default.temporaryDirectory.appendingPathComponent("znotes-wysiwyg-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
