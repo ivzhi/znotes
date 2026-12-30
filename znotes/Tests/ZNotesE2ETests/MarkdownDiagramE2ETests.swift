@@ -383,8 +383,8 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
                     web("\(home)/b.puml", "moved", "https://example.org/b.puml"), web("https://example.org/b.puml", "text", "class Second"),
                     command("mode-split"), until(shown, #"["source+error","source+error","source+error"]"#, timeout: 40),
                     eval(asked, "first"), eval(words, "words"), pause(500), md("before"),
-                    press(0, "x"), until(asked, "\(home)/b.puml | Загрузить"), md("one"),
-                    press(0, "x"), until(asked, "https://example.org/b.puml | Загрузить"), md("two"),
+                    press(0, "x"), until(asked, "\(home)/b.puml | Загрузить"), pause(1200), md("one"),
+                    press(0, "x"), until(asked, "https://example.org/b.puml | Загрузить"), pause(1200), md("two"),
                     press(0, "x"), until(shown, #"["image","source+error","source+error"]"#), md("three"),
                     // It is not there: the user may ask once more.
                     press(0, "x"), until(words, "Не удалось загрузить \(home)/broken.puml"),
@@ -400,6 +400,31 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         XCTAssertEqual(try requests("three"), Array(all.prefix(3)))
         XCTAssertEqual(try requests("last"), all, "each once")
         XCTAssertEqual(try value("images"), "1", "images are another permission")
+    }
+
+    // IVZH-347: the second click of a double click does not answer the question that has just come. One after a pause does.
+    func testTheSecondClick() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        let first = "https://example.com/t.puml", second = "https://example.org/moved.puml"
+        _ = try file("common.puml", "class Common")
+        let text = block("!include ../common.puml\n!include \(first)", "plantuml")
+        // The second click comes as soon as the next question is there.
+        let double = """
+            (() => { const button = () => document.querySelector('.diagram .bad button'), was = button(); globalThis.second = 0;
+              new MutationObserver((_, o) => { const b = button(); if (b && b !== was) { o.disconnect(); b.click(); second = 1; } })
+                .observe(document.body, { subtree: true, childList: true });
+              was.click(); return 1; })()
+            """
+        try launch([open(try file("doc/a.md", text)), web(first, "moved", second), web(second, "text", "class Far"),
+                    command("mode-split"), until(asked, "Разрешить", timeout: 40),
+                    eval(double, "x"), until("second", "1"), pause(1500), eval(asked, "files"), md("files"),
+                    eval(double, "x"), until("second", "1"), pause(1500), eval(asked, "web"), md("web"),
+                    press(0, "x"), until(shown, #"["image"]"#), md("drawn")])
+        XCTAssertEqual(try requests("files"), [])
+        XCTAssertEqual(try value("files"), "\"\(first) | Загрузить\"")
+        XCTAssertEqual(try requests("web"), [first])
+        XCTAssertEqual(try value("web"), "\"\(second) | Загрузить\"")
+        XCTAssertEqual(try requests("drawn"), [first, second])
     }
 
     // FR-D24: the permission for images opens nothing else, and another tab or the same one opened again has to ask.
