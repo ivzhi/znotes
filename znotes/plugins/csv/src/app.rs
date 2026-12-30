@@ -879,7 +879,7 @@ impl App {
     fn converted(&mut self, key: Key, doc: Doc, work: &Work, change: Change) -> Result<()> {
         let (Some(rev), Kind::Convert { from, to }) = (work.rev, work.kind) else { return Ok(()) };
         let is_same = change.edits.is_empty();
-        if is_same && from != Some(to) {
+        if change.is_absent || (is_same && from.is_none()) {
             // The text does not have what it was to be changed from: it is read as before.
             self.resume(key);
             self.show_toolbar(key)?;
