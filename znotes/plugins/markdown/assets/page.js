@@ -420,8 +420,10 @@
     for (const s of spots) {
       if (!has(s, x, y)) continue;
       const hides = s[6] > 0 && has(middle(s, s[6]), x, y);
-      if (s[4] || s[5] >= 0) seen = hides ? [s] : [...seen, s];
-      else if (hides) {
+      if (s[4] || s[5] >= 0) {
+        if (hides) seen = [];
+        seen.push(s);
+      } else if (hides) {
         const [left, top, w, h] = middle(s, 0.5);
         seen = seen.filter((under) => has(under, left, top) && has(under, left + w, top + h));
       }
