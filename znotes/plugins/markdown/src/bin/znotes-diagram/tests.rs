@@ -37,7 +37,11 @@ fn no_code_from_strings() {
         let engine = engine::Engine::load(language).unwrap();
         no_code(&engine);
         // It draws without all that.
-        assert!(draw(&engine, text).svg.contains(">A<"));
+        let drawing = match language {
+            Language::Structurizr => view(&engine, text, false),
+            _ => draw(&engine, text),
+        };
+        assert!(drawing.svg.contains(">A<"));
     }
 }
 
