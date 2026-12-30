@@ -8,6 +8,12 @@ FILE own/bad-instances.dsl
 ERROR 13
 FILE own/bad-no-element.dsl
 ERROR 9
+FILE own/bad-no-instance-near.dsl
+ERROR 20
+FILE own/bad-no-instance-out.dsl
+ERROR 20
+FILE own/bad-no-instance.dsl
+ERROR 20
 FILE own/bad-node-twice.dsl
 ERROR 13
 FILE own/bad-step-kind.dsl
@@ -634,6 +640,10 @@ VIEW ComponentView	three	Component View: A - A1
   E SoftwareSystem	B				Element,Software System
   R A/A1/A2	B	First	
   R A/A1/A2	B	Second	
+FILE own/instance-elsewhere.dsl
+VIEW DeploymentView	x	Deployment View: Live			
+  E DeploymentNode	N				Element,Deployment Node	x1
+  E SoftwareSystemInstance	N/A#1				Software System Instance
 FILE own/made.dsl
 VIEW SystemLandscapeView		System Landscape View			
   E CustomElement	Machine	Company			Element

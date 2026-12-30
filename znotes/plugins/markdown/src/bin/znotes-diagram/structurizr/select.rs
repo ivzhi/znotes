@@ -467,7 +467,23 @@ impl Selection<'_> {
                 None => no(),
             };
         }
-        self.named(what)
+        self.named_here(what)
+    }
+
+    /// In a deployment view Structurizr does not know a system or a container without instances. Those in another
+    /// environment are enough for it, though the view does not have them.
+    fn named_here(&self, id: &str) -> Result<Found> {
+        let found = self.named(id)?;
+        let model = &self.work.model;
+        let is_nowhere = |e: &usize| {
+            matches!(self.kind(*e), Kind::System | Kind::Container)
+                && !(0..model.elements.len()).any(|i| model.of(i) == Some(*e))
+        };
+        let is_deployment = self.view.kind == ViewKind::Deployment;
+        if is_deployment && !found.elements.is_empty() && found.elements.iter().all(is_nowhere) {
+            return self.work.not_found(id);
+        }
+        Ok(found)
     }
 
     /// `a -> b`, and `->a`, `a->`, `->a->`: the element with those it is related to.
@@ -485,6 +501,9 @@ impl Selection<'_> {
         let middle = middle.strip_suffix("->").unwrap_or(middle).trim();
         if middle.is_empty() {
             return wrong(Says::Unexpected, &["->"]);
+        }
+        if middle != "*" && !is_expression(middle) {
+            self.named_here(middle)?;
         }
         let Some(own) = self.side(middle, text)? else { return self.elements(|_| true) };
         let mut elements = own.clone();
