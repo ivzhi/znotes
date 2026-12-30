@@ -155,6 +155,21 @@ pub struct Drawing {
     pub kind: String,
     pub title: String,
     pub warnings: Vec<Warning>,
+    /// The program does not say it: the plugin finds it in the SVG (diagram_map.rs).
+    pub spots: Vec<Spot>,
+}
+
+/// Where a part of a picture comes from, or leads to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    /// In points of the picture: left, top, width, height.
+    pub area: [f32; 4],
+    /// Of the text, from 1; 0: not known.
+    pub line: u32,
+    /// As it is in the text.
+    pub link: Option<Arc<str>>,
+    /// How much of each side, around the middle, hides what has been drawn before: 1 is everything, 0 is nothing.
+    pub hides: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,7 +326,7 @@ pub fn read_drawing(from: &mut impl Read) -> io::Result<Result<Drawing, Failure>
     for _ in 0..count {
         warnings.push(Warning { code: text(from, LARGEST_NOTE)?, text: text(from, LARGEST_NOTE)? });
     }
-    Ok(Ok(Drawing { svg: text(from, LARGEST_SVG)?, size, backing, shown, kind, title, warnings }))
+    Ok(Ok(Drawing { svg: text(from, LARGEST_SVG)?, size, backing, shown, kind, title, warnings, spots: Vec::new() }))
 }
 
 /// The answer to `Request::Collect`.

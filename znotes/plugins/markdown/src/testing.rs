@@ -70,6 +70,13 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
             }
             return Ok(());
         }
+        "test-large-click" => {
+            let at = arg.split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+            if let Some((view, (x, y))) = app.figures.large.as_ref().zip(at) {
+                view.click(x, y);
+            }
+            return Ok(());
+        }
         "test-save-to" => {
             app.figures.save_to = Some(arg.into());
             return Ok(());
@@ -103,6 +110,12 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         }
         let (number, before) = arg.split_once(' ').map_or((arg, None), |(n, address)| (n, Some(address)));
         return app.press_diagram(key, number.parse().unwrap_or(0), before).ok_or(Error::PLUGIN);
+    }
+    // `<file>\n<what>`: see `mouse_in_diagram`.
+    if name == "test-mouse" {
+        let (file, what) = arg.split_once('\n').ok_or(Error::PLUGIN)?;
+        let menu = app.mouse_in_diagram(key, what).ok_or(Error::PLUGIN)?;
+        return write(file, &menu.join("\n"));
     }
     let next = app.id();
     let tab = app.tabs.get(&key).ok_or(Error::PLUGIN)?;

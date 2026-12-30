@@ -952,7 +952,7 @@ impl App {
 
     // ---- Links and check boxes -----------------------------------------------------------------------------
 
-    fn follow(&mut self, key: u64, href: &str) {
+    pub fn follow(&mut self, key: u64, href: &str) {
         let Some(folder) = self.tabs.get(&key).map(|t| folder_of(t.doc)) else { return };
         let host = self.host;
         self.goal = None;

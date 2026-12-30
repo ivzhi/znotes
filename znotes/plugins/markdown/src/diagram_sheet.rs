@@ -4,7 +4,8 @@
 //! As in view.rs, AppKit calls the handlers directly: they only put an `Event` into the main queue.
 
 use crate::diagram_load::Pixels;
-use crate::diagram_wire::{Backing, Drawing, Part, MOST_PIXELS};
+use crate::diagram_map;
+use crate::diagram_wire::{Backing, Drawing, Part, Spot, MOST_PIXELS};
 use crate::figures::Act;
 use crate::view::guarded;
 use objc2::rc::Retained;
@@ -12,6 +13,7 @@ use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::*;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -46,6 +48,10 @@ pub enum Event {
     Theme,
     /// Open, copy or save.
     Act(Act),
+    /// A click in the large window, at a point of it.
+    Click(NSPoint),
+    /// The item of the menu for a link: see `Sheet::link`.
+    Link,
     Closed,
 }
 
@@ -56,6 +62,18 @@ pub struct Ivars {
     emit: Emit,
     /// The keyboard stays in the text, and a click goes there.
     in_text: bool,
+    /// What stands there, and where: for the menu, which has to know at once.
+    place: RefCell<Option<Place>>,
+    /// The link under the mouse when the menu was opened, and its items there.
+    link: RefCell<Option<Arc<str>>>,
+    items: RefCell<Vec<Retained<NSMenuItem>>>,
+}
+
+struct Place {
+    drawing: Arc<Drawing>,
+    /// In the canvas.
+    origin: NSPoint,
+    zoom: f64,
 }
 
 define_class!(
@@ -94,6 +112,32 @@ define_class!(
                 let me: &NSView = self;
                 me.retain()
             })
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if self.ivars().in_text {
+                return unsafe { msg_send![super(self), mouseDown: event] };
+            }
+            self.send(Event::Click(event.locationInWindow()));
+        }
+
+        #[unsafe(method_id(menuForEvent:))]
+        fn menu(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+            guarded(self.ivars().host, || {
+                let link = self.spot(event.locationInWindow()).and_then(|s| s.link);
+                for item in &*self.ivars().items.borrow() {
+                    item.setHidden(link.is_none());
+                    item.setToolTip(link.as_deref().map(NSString::from_str).as_deref());
+                }
+                *self.ivars().link.borrow_mut() = link;
+            });
+            unsafe { msg_send![super(self), menuForEvent: event] }
+        }
+
+        #[unsafe(method(openLink:))]
+        fn open_link(&self, _sender: Option<&AnyObject>) {
+            self.send(Event::Link);
         }
 
         #[unsafe(method(keyDown:))]
@@ -171,6 +215,22 @@ impl Canvas {
     fn send(&self, event: Event) {
         guarded(self.ivars().host, || (self.ivars().emit)(event));
     }
+
+    /// What the diagram has at a point of the window, if that is seen.
+    fn spot(&self, at: NSPoint) -> Option<Spot> {
+        let place = self.ivars().place.borrow();
+        let Place { drawing, origin, zoom } = place.as_ref()?;
+        let p = self.convertPoint_fromView(at, None);
+        let seen = self.visibleRect();
+        let is_seen = p.x >= seen.origin.x
+            && p.y >= seen.origin.y
+            && p.x <= seen.origin.x + seen.size.width
+            && p.y <= seen.origin.y + seen.size.height;
+        if !is_seen || self.isHiddenOrHasHiddenAncestor() {
+            return None;
+        }
+        diagram_map::spot(&drawing.spots, (p.x - origin.x) / zoom, (p.y - origin.y) / zoom).cloned()
+    }
 }
 
 struct Wheel {
@@ -222,8 +282,9 @@ pub struct Sheet {
 
 impl Sheet {
     pub fn new(host: Host, emit: Emit, in_text: bool, mtm: MainThreadMarker) -> Sheet {
-        let canvas: Retained<Canvas> =
-            unsafe { msg_send![super(Canvas::alloc(mtm).set_ivars(Ivars { host, emit, in_text })), init] };
+        let (place, link, items) = Default::default();
+        let ivars = Ivars { host, emit, in_text, place, link, items };
+        let canvas: Retained<Canvas> = unsafe { msg_send![super(Canvas::alloc(mtm).set_ivars(ivars)), init] };
         canvas.setAccessibilityElement(true);
         // SAFETY: a constant of AppKit.
         canvas.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));
@@ -269,6 +330,29 @@ impl Sheet {
 
     pub fn drawing(&self) -> Option<&Arc<Drawing>> {
         self.drawing.as_ref()
+    }
+
+    /// What the diagram has at a point of the window.
+    pub fn spot(&self, at: NSPoint) -> Option<Spot> {
+        self.canvas.spot(at)
+    }
+
+    /// Of the menu that was opened last.
+    pub fn link(&self) -> Option<Arc<str>> {
+        self.canvas.ivars().link.borrow().clone()
+    }
+
+    /// Items of the menu that are there only for a link.
+    pub fn set_link_items(&self, items: Vec<Retained<NSMenuItem>>) {
+        *self.canvas.ivars().items.borrow_mut() = items;
+    }
+
+    /// Tests: a point of the window, by its place in what is seen: 0 is at the left or the top, 1 at the other end.
+    pub fn window_point(&self, x: f64, y: f64) -> NSPoint {
+        let clip = self.scroll.contentView();
+        let room = clip.bounds();
+        let at = NSPoint::new(room.origin.x + x * room.size.width, room.origin.y + y * room.size.height);
+        clip.convertPoint_toView(at, None)
     }
 
     /// `keep`: the old pixels stay until the new ones come.
@@ -372,6 +456,7 @@ impl Sheet {
         let size = NSSize::new(d.size.0 * zoom, d.size.1 * zoom);
         let all = NSSize::new(size.width.max(room.size.width), size.height.max(room.size.height));
         let origin = NSPoint::new((all.width - size.width) / 2.0, (all.height - size.height) / 2.0);
+        *self.canvas.ivars().place.borrow_mut() = Some(Place { drawing: d.clone(), origin, zoom });
         let picture = NSRect::new(origin, size);
         if picture != old || self.canvas.frame().size != all {
             self.picture = picture;

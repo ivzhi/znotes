@@ -294,7 +294,8 @@
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ number, question, source, good, bad, zoom, note, measured }) {
+  function parts(holder) {
+    const { number, question, source, good, bad, zoom, note, measured, picture } = holder;
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -306,7 +307,17 @@
     if (bad) {
       const box = add('div', 'bad');
       if (good) add('p', 'old', bad.old, box);
-      if (bad.error) add('p', '', bad.error, box);
+      if (bad.error) {
+        const said = add('p', '', '', box);
+        // An image has no code on this page.
+        if (bad.line && !picture) {
+          const button = add('button', 'line', bad.at, said);
+          button.type = 'button';
+          button.tabIndex = 0;
+          button.press = () => toCode(holder, bad.line, bad.source.text);
+          said.append(bad.error.slice(bad.at.length));
+        } else said.append(bad.error);
+      }
       for (const need of bad.needs) {
         add('p', '', need.text, box);
         const list = add('ul', '', '', box);
@@ -395,6 +406,48 @@
     report('self');
   }
 
+  /**
+   * The part of a picture under the mouse, as `spot` in diagram_map.rs finds it: the smallest one of those that are seen
+   * there. A part: left, top, width and height in points of the picture, the line of the code or 0, the number of a link
+   * or -1, how much of its sides around the middle hides what is before it in `spots`.
+   */
+  function partAt({ image, width, height, spots }, e) {
+    const r = image.getBoundingClientRect();
+    const x = (e.clientX - r.left) * width / r.width, y = (e.clientY - r.top) * height / r.height;
+    const middle = ([left, top, w, h], part) => [left + w * (1 - part) / 2, top + h * (1 - part) / 2, w * part, h * part];
+    const has = ([left, top, w, h], x, y) => x >= left && y >= top && x <= left + w && y <= top + h;
+    let seen = [];
+    for (const s of spots) {
+      if (!has(s, x, y)) continue;
+      const hides = s[6] > 0 && has(middle(s, s[6]), x, y);
+      if (s[4] || s[5] >= 0) seen = hides ? [s] : [...seen, s];
+      else if (hides) {
+        const [left, top, w, h] = middle(s, 0.5);
+        seen = seen.filter((under) => has(under, left, top) && has(under, left + w, top + h));
+      }
+    }
+    return seen.reduce((best, s) => (best && s[2] * s[3] > best[2] * best[3] ? best : s), null);
+  }
+  const linkAt = (holder, e) => {
+    const { good } = holder;
+    return good && e.target === good.image && !isPicture(holder) ? good.links[partAt(good, e)?.[5]] : undefined;
+  };
+
+  /** `line`: of `text`, from 1. When the block has another text by now, or there is no line, it is the first one. */
+  function toCode(holder, line, text) {
+    const section = sections.findIndex((s) => s.contains(holder));
+    post(`source ${section} ${Number(holder.dataset.l) || 0} ${(holder.source.text === text && line) || 1}`);
+  }
+
+  /** The diagram that has been opened large last. */
+  let opened = null;
+  /** A click in the large window. There may be several diagrams with this text. */
+  function fromLarge(text, line) {
+    const all = [...document.getElementsByClassName('diagram')].filter((h) => !isPicture(h) && h.source.text === text);
+    const holder = all.find((h) => h === opened?.deref()) ?? all[0];
+    if (holder) toCode(holder, line, text);
+  }
+
   /** `holder`: its number. Without a diagram the plugin says so. */
   function act(name, holder) {
     const it = typeof holder === 'number' ? holders.get(holder)?.deref() : holder;
@@ -403,6 +456,7 @@
     else if (name === 'in' || name === 'out' || name === 'fit') zoomed(it, name);
     else {
       const { text } = it.good.source;
+      if (name === 'open') opened = new WeakRef(it);
       post(`figure ${name} ${Number(night.matches)} ${from(it.good.source)}\n${text}`);
     }
   }
@@ -487,7 +541,7 @@
     for (const old of holder.sources.keys()) if (old <= turn) holder.sources.delete(old);
     // Only what went wrong has it, maybe empty.
     if (answer.needs) {
-      holder.bad = { ...answer, turn };
+      holder.bad = { ...answer, turn, source: asked };
       const said = answer.needs.length ? JSON.stringify(answer.needs) : holder.question.said;
       if (said !== holder.question.said) {
         holder.question = { said, since: holder.question.said ? performance.now() : -Infinity };
@@ -712,6 +766,7 @@
     act,
     /** A command of the menu; `at`: where the cursor is, or null; `keyboard`: the page has it. */
     command: (name, at, keyboard) => act(name, chosen(at, keyboard)),
+    source: fromLarge,
     /** A short message at the bottom of the panel. */
     say(text) {
       const note = document.getElementById('note');
@@ -807,14 +862,15 @@
       }
       const holder = holderOf(e.target);
       const button = holder && e.target.closest('button[data-act]');
-      // A click on the picture goes to its code; one on a button does only what the button says. Other things in
-      // a diagram, such as «Allow», are like anywhere else.
+      // A click on the picture opens a link or goes to the code; one on a button does only what the button says. Other
+      // things in a diagram, such as «Allow», are like anywhere else.
       // An image that is a diagram has no code to go to.
       if (holder && (button || (e.target.closest('.sheet') && !isPicture(holder)))) {
         if (type === 'click' && button) act(button.dataset.act, holder);
         else if (type === 'click') {
-          const section = sections.findIndex((s) => s.contains(holder));
-          post(`source ${section} ${Number(holder.dataset.l) || 0}`);
+          const { good } = holder, link = linkAt(holder, e);
+          if (link !== undefined) post('link ' + link);
+          else toCode(holder, e.target === good.image ? partAt(good, e)?.[4] : 0, good.source.text);
         }
         e.preventDefault();
         return;
@@ -831,6 +887,13 @@
       if (type === 'click') post('link ' + a.getAttribute('href'));
     }, true);
   }
+  // Where a link leads is seen before the click.
+  document.addEventListener('mousemove', (e) => {
+    const holder = holderOf(e.target);
+    if (!holder?.good || e.target !== holder.good.image) return;
+    const title = linkAt(holder, e) ?? holder.good.engine;
+    if (e.target.title !== title) e.target.title = title;
+  }, { passive: true });
   // The menu of a link offers to open or download it past links.rs.
   document.addEventListener('contextmenu', (e) => { if (linkOf(e)) e.preventDefault(); }, true);
   document.addEventListener('contextmenu', (e) => {

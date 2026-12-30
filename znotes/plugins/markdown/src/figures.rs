@@ -8,7 +8,8 @@ use crate::diagram::{self, Answer, Place};
 use crate::diagram_load::{Pixels, Source, Trouble};
 use crate::diagram_sheet::{bitmap, Event, Shot};
 use crate::diagram_view::LargeView;
-use crate::diagram_wire::{Backing, Drawing, Language, Part, MOST_PIXELS};
+use crate::diagram_wire::{Backing, Drawing, Language, Part, Spot, MOST_PIXELS};
+use crate::plantuml_lines::split;
 use crate::strings::{self, Text};
 use crate::view::{document_window, guarded};
 use block2::RcBlock;
@@ -84,6 +85,17 @@ pub fn register(host: Host) -> Result<()> {
     Ok(())
 }
 
+/// Where a diagram stands in its tab: a click in the large window goes there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// On the page, which knows where.
+    Page,
+    /// In the formatted text: the number of its widget.
+    Text(u64),
+    /// In a file of its own that an image shows: its code is not in the document.
+    Image,
+}
+
 /// A picture that is wanted.
 #[derive(Clone)]
 pub struct Wanted {
@@ -92,6 +104,7 @@ pub struct Wanted {
     /// `Open`, `Copy`, `Save` or `SaveSvg`.
     pub act: Act,
     pub source: Source,
+    pub from: Origin,
     /// Asked for by the large window: its answers go there too.
     pub large: bool,
     /// The large window draws itself anew, not asked by the user: it stays where it is, open or closed.
@@ -113,8 +126,8 @@ pub struct Figures {
     wanted: HashMap<u32, Wanted>,
     last: u32,
     pub large: Option<LargeView>,
-    /// The tab and the text of what the large window shows.
-    shown: Option<(u64, Source)>,
+    /// The tab and the text of what the large window shows, and where it stands there.
+    shown: Option<(u64, Source, Origin)>,
     /// Tests: where "Save PNG…" and "Save SVG…" write without asking.
     pub save_to: Option<PathBuf>,
 }
@@ -139,9 +152,10 @@ impl App {
         let language = diagram::language(head.next()?)?;
         // A copy of a diagram without colors of its own is light.
         let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
+        let from = if base.is_some() { Origin::Image } else { Origin::Page };
         let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
         let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes };
-        self.want(Wanted { tab, act, source, large: false, quiet: false });
+        self.want(Wanted { tab, act, source, from, large: false, quiet: false });
         Some(())
     }
 
@@ -161,13 +175,17 @@ impl App {
         page.call(0, &format!("zn.command('{}', {at}, {keyboard})", act.name()));
     }
 
-    /// `<section> <line in it>` of the fence of a diagram that was clicked: the cursor goes to the first line of its code.
+    /// `<section> <line in it>` of the fence of a diagram that was clicked, and `<line of its code>`, from 1: the cursor
+    /// goes there.
     pub fn go_to_diagram(&mut self, tab: u64, message: &str) -> Option<()> {
-        let (section, line) = message.split_once(' ')?;
+        let mut numbers = message.split(' ');
+        let (section, line) = (numbers.next()?, numbers.next()?.parse::<u32>().ok()?);
+        let of_code = numbers.next()?.parse::<u32>().ok()?.checked_sub(1)?;
         let t = self.tabs.get(&tab)?;
         // In a document the code starts under the fence; the file of a diagram has none.
         let fence = u32::from(t.diagram.is_none());
-        let start = t.line_start(section.parse().ok()?, line.parse::<u32>().ok()?.checked_add(fence)?)?;
+        let line = line.checked_add(fence)?.checked_add(of_code)?;
+        let start = t.line_start(section.parse().ok()?, line)?;
         let at = self.go_to_code(t.doc, start);
         if let Err(e) = t.doc.scroll_to(at, false) {
             self.host.log(LogLevel::Warn, &format!("the source does not follow: {e}"));
@@ -222,7 +240,7 @@ impl App {
             Err(trouble) => return self.say(wanted.tab, wanted.large, diagram::reason(self.host, trouble)),
         };
         match wanted.act {
-            Act::Open => self.open_large(wanted.tab, wanted.source, drawing, !wanted.quiet),
+            Act::Open => self.open_large(&wanted, drawing),
             Act::SaveSvg => {
                 let name = self.file_name(wanted.tab, &drawing.title);
                 match svg_file(&drawing) {
@@ -331,8 +349,10 @@ impl App {
 
     // ---- The large window ------------------------------------------------------------------------------------
 
-    /// `front`: the user asks for the window.
-    fn open_large(&mut self, tab: u64, source: Source, drawing: Arc<Drawing>, front: bool) {
+    fn open_large(&mut self, wanted: &Wanted, drawing: Arc<Drawing>) {
+        let Wanted { tab, source, from, quiet, .. } = wanted.clone();
+        // The user asks for the window.
+        let front = !quiet;
         if !front && !self.figures.large.as_ref().is_some_and(LargeView::is_open) {
             return;
         }
@@ -347,7 +367,7 @@ impl App {
         let Some(view) = &mut self.figures.large else { return };
         // The same text again: the theme has changed, the place and the zoom stay.
         let again = self.figures.shown.as_ref().is_some_and(|s| s.0 == tab && s.1.text == source.text);
-        self.figures.shown = Some((tab, source));
+        self.figures.shown = Some((tab, source, from));
         view.show(drawing, &label, again, front);
         self.large_draws();
     }
@@ -366,24 +386,83 @@ impl App {
             }
             Event::Theme => {
                 let dark = view.is_dark();
-                if let Some((tab, source)) = self.figures.shown.clone().filter(|s| s.1.dark != dark) {
+                if let Some((tab, source, from)) = self.figures.shown.clone().filter(|s| s.1.dark != dark) {
                     let source = Source { dark, ..source };
-                    self.want(Wanted { tab, act: Act::Open, source, large: true, quiet: true });
+                    self.want(Wanted { tab, act: Act::Open, source, from, large: true, quiet: true });
                 }
             }
             Event::Act(act) => {
-                if let Some((tab, source)) = self.figures.shown.clone() {
+                if let Some((tab, source, from)) = self.figures.shown.clone() {
                     let source = Source { dark: false, ..source };
-                    self.want(Wanted { tab, act, source, large: true, quiet: false });
+                    self.want(Wanted { tab, act, source, from, large: true, quiet: false });
                 }
+            }
+            // It has no menu of its own.
+            Event::Link => {}
+            Event::Click(at) => {
+                let spot = view.spot(at);
+                return self.large_clicked(spot);
             }
         }
         self.large_draws();
     }
 
+    /// A click on a link opens it, any other one goes to the code in the document.
+    fn large_clicked(&mut self, spot: Option<Spot>) {
+        let Some((tab, source, from)) = self.figures.shown.clone().filter(|s| s.2 != Origin::Image) else { return };
+        let (line, link) = spot.map_or((0, None), |s| (s.line, s.link));
+        if let Some(link) = link {
+            return self.follow(tab, &link);
+        }
+        let Some(t) = self.tabs.get(&tab) else { return };
+        let text = &source.text;
+        if let Some(look) = &t.look {
+            // Numbers of widgets start anew with each `Look`: the text has to be the same.
+            let same = || look.drawn().filter(|d| d.3 == text).map(|d| d.0);
+            let id = same().find(|id| from == Origin::Text(*id)).or_else(|| same().next());
+            let Some(id) = id else { return };
+            self.open_code(tab, id, line);
+        } else if let Some(page) = t.view.as_ref().filter(|v| v.has_web() && t.loaded && t.on_screen) {
+            let mut js = String::from("zn.source(");
+            crate::tab::quote(text, &mut js);
+            page.call(0, &format!("{js}, {line})"));
+        } else {
+            // Only the source is shown: nothing has read it. A block with something before each line is not found.
+            let Ok((all, _)) = t.doc.text() else { return };
+            let Some(start) = all.find(&**text) else { return };
+            let before = split(text).take(line.saturating_sub(1) as usize);
+            let rest = before.fold(&all[start..], |rest, l| {
+                let rest = &rest[l.len()..];
+                rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix(['\r', '\n'])).unwrap_or(rest)
+            });
+            let at = self.go_to_code(t.doc, utf16_len(&all[..all.len() - rest.len()]));
+            if let Err(e) = t.doc.scroll_to(at, false) {
+                self.host.log(LogLevel::Warn, &format!("the source does not follow: {e}"));
+            }
+        }
+        self.show_document(tab);
+    }
+
+    /// Brings the tab forward, over the large window.
+    fn show_document(&self, tab: u64) {
+        let Some(doc) = self.tabs.get(&tab).map(|t| t.doc) else { return };
+        if let Some(window) = MainThreadMarker::new().and_then(document_window) {
+            window.makeKeyAndOrderFront(None);
+        }
+        let is_active = self.host.active_doc().is_ok_and(|d| d.is_some_and(|d| d.handle() == doc.handle()));
+        let path = doc.info().ok().and_then(|i| i.path).filter(|_| !is_active);
+        if let Some(path) = path {
+            // Outside of this call: the host tells the plugin about the tab.
+            let shown = self.host.post_to_main(move |_| crate::view::open_file(Path::new(&path)));
+            if let Err(e) = shown {
+                self.host.log(LogLevel::Warn, &format!("the tab is not shown: {e}"));
+            }
+        }
+    }
+
     /// Asks for the pixels of what is on the screen, if they are not there.
     fn large_draws(&mut self) {
-        let Some((_, source)) = &self.figures.shown else { return };
+        let Some((_, source, _)) = &self.figures.shown else { return };
         let language: Language = source.language;
         let Some((serial, part)) = self.figures.large.as_mut().and_then(LargeView::next_part) else { return };
         let host = self.host;
@@ -481,7 +560,7 @@ mod tests {
 
     fn drawing(size: (f64, f64), backing: Backing) -> Drawing {
         let (kind, title) = (String::new(), String::new());
-        Drawing { svg: "<svg/>".into(), size, backing, shown: (1, 1), kind, title, warnings: vec![] }
+        Drawing { svg: "<svg/>".into(), size, backing, shown: (1, 1), kind, title, warnings: vec![], spots: vec![] }
     }
 
     #[test]
