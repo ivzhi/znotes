@@ -504,8 +504,8 @@ impl Grid {
         let cell = (row.min(rows - 1), column.min(columns - 1));
         let anchor = self.ivars().block.get().filter(|_| extend).map_or(cell, |b| b.anchor);
         if self.ivars().editing.borrow().is_some() {
-            // It could not be written: it stays where it is.
-            return;
+            // It could not be written: it stays where it is, with the keys.
+            return self.return_to_editor();
         }
         self.choose(Block { anchor, head: cell }, extend);
         if !extend && event.clickCount() == 2 {
@@ -532,7 +532,10 @@ impl Grid {
         match key {
             13 | 3 if self.ivars().block.get().is_none() => return,
             13 | 3 if command => return (self.ivars().emit)(Msg::Open),
-            13 | 3 if !option => return self.edit(),
+            13 | 3 if !option => {
+                self.edit();
+                return;
+            }
             32 if !command => return self.toggle_popover(),
             27 => {
                 self.ivars().waiting.take();

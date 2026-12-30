@@ -328,8 +328,28 @@ impl Shared {
 }
 
 impl Grid {
-    /// Opens the current cell.
-    pub fn edit(&self) {
+    /// Opens the current cell. False: another one could not be written, so it is still open and has the keys again.
+    pub fn edit(&self) -> bool {
+        let shared = self.shared();
+        if shared.editing.borrow().is_some() && !(shared.write)() {
+            self.return_to_editor();
+            return false;
+        }
+        self.open_cell();
+        true
+    }
+
+    /// The keys go to the cell that is open.
+    pub fn return_to_editor(&self) {
+        let open = self.shared().editing.borrow().as_ref().map(|e| (e.text.clone(), e.target.cell));
+        let Some((text, cell)) = open else { return };
+        self.reveal(cell);
+        if let Some(w) = self.window() {
+            w.makeFirstResponder(Some(&text));
+        }
+    }
+
+    fn open_cell(&self) {
         let shared = self.shared();
         let Some(cell) = shared.block.get().map(|b| b.head) else { return };
         if !shared.fresh.get() {
@@ -453,7 +473,10 @@ impl Grid {
     /// The text has been read: what was typed meanwhile goes on.
     pub fn replay(&self) {
         let Some(keys) = self.shared().waiting.borrow_mut().take() else { return };
-        self.edit();
+        if !self.edit() {
+            // They are not for the cell that is open.
+            return;
+        }
         for key in keys {
             if let Some(to) = self.window().and_then(|w| w.firstResponder()) {
                 to.keyDown(&key);

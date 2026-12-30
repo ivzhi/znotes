@@ -529,6 +529,62 @@ final class CSVTableTests: XCTestCase {
         press("\u{1b}")
     }
 
+    /// A cell that could not be written stays the only open one, with its text and the keys.
+    func testAnotherCellIsNotOpenedOverOneThatIsNotWritten() throws {
+        for isDoubleClick in [false, true] {
+            try open("a,b\n1,2\n3,4\n")
+            try choose(1, 0)
+            try begin()
+            try retype("typed")
+            doc.editor!.textView.apply([TextEdit(NSRange(location: 8, length: 1), "5")])
+            settle()
+            click(1, 1, count: 1)
+            XCTAssertEqual(try opened(), "typed")
+            XCTAssertTrue(window.firstResponder === field, "after a click")
+            if isDoubleClick {
+                click(0, 1, count: 2)
+            } else {
+                window.makeFirstResponder(table)
+                press(NSUpArrowFunctionKey)
+                press("\r")
+            }
+            try wait("read again") { try info("ready") as? Bool == true }
+            XCTAssertEqual(try opened(), "typed")
+            XCTAssertEqual(fields, 1)
+            XCTAssertTrue(window.firstResponder === field)
+            XCTAssertEqual(doc.text, "a,b\n1,2\n5,4\n")
+            press("\u{1b}")
+            XCTAssertNil(try opened())
+            XCTAssertEqual(fields, 0)
+            // The table works as before.
+            try choose(0, 0)
+            try begin()
+            try retype("x")
+            press("\r")
+            XCTAssertEqual(doc.text, "a,b\nx,2\n5,4\n")
+        }
+    }
+
+    /// The record goes on behind the selected part: the cell is missing only there.
+    func testAMissingCellAtTheEndOfAPart() throws {
+        for (text, part, want) in [
+            ("a;b;c\n1;2;3\n", "a;b;c\n1", nil), ("a;b;c\n1;2;3\n", "a;b;c\n1;", nil), ("a;b;c\n12;3\n", "a;b;c\n1", nil),
+            ("a;b;c\n1\n2;3;4\n", "a;b;c\n1", "a;b;c\n1;;x\n2;3;4\n"), ("a;b;c\n1", "a;b;c\n1", "a;b;c\n1;;x"),
+        ] as [(String, String, String?)] {
+            try open(text, table: false)
+            doc.editor!.textView.setSelectedRange(NSRange(location: 0, length: part.utf16.count))
+            run("table-part")
+            try wait("the table is ready") { try info("ready") as? Bool == true }
+            try choose(0, 2)
+            try begin()
+            try retype("x")
+            press("\r")
+            XCTAssertEqual(doc.text, want ?? text, part)
+            XCTAssertEqual(try opened(), want == nil ? "x" : nil, part)
+            press("\u{1b}")
+        }
+    }
+
     /// Where the table would be read with another delimiter after the edit, the one it has is kept.
     func testTheTableKeepsItsShape() throws {
         for (text, row, column, value, want) in [
@@ -552,6 +608,11 @@ final class CSVTableTests: XCTestCase {
 
     /// The text view of the open cell.
     private var field: NSTextView? { find(in: wc.cover!) }
+    /// So many cells are open on the screen.
+    private var fields: Int {
+        func count(_ view: NSView) -> Int { view.subviews.reduce(view is NSTextView ? 1 : 0) { $0 + count($1) } }
+        return count(table)
+    }
     private func opened() throws -> String? { try XCTUnwrap(info("open") as? [String]).first }
 
     /// Return on the current cell.

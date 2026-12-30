@@ -464,16 +464,26 @@ impl App {
         if place.end() > before.length || doc.text_range(place)? != target.old {
             return Ok(Err(&strings::CELL_CHANGED));
         }
-        // A selection may begin or end in the middle of a value.
-        if let Some(part) = table.range().filter(|_| own) {
-            let is_edge = |at: u32| -> Result<bool> {
-                let c = doc.text_range(Range16::new(at, 1)).unwrap_or_default();
-                let delimiter = target.delimiter.map(|d| char::from(d.byte()));
-                Ok(c.starts_with(['\r', '\n']) || c.chars().next().is_some_and(|c| Some(c) == delimiter))
+        if let Some(part) = table.range() {
+            let next = |at: u32| doc.text_range(Range16::new(at, 1)).unwrap_or_default();
+            let is_delimiter =
+                |c: &str| c.chars().next() == target.delimiter.map(|d| char::from(d.byte())) && !c.is_empty();
+            let is_edge = |at: u32| {
+                let c = next(at);
+                c.starts_with(['\r', '\n']) || is_delimiter(&c)
             };
-            let is_cut = (place.start == part.start && part.start > 0 && !is_edge(part.start - 1)?)
-                || (place.end() == part.end() && part.end() < before.length && !is_edge(part.end())?);
-            if is_cut {
+            // The cell is missing only in the selection: its record goes on behind it. In another kind of file only a
+            // delimiter tells that.
+            if target.missing > 0 && place.end() == part.end() && part.end() < before.length {
+                let c = next(part.end());
+                if is_delimiter(&c) || own && !c.starts_with(['\r', '\n']) {
+                    return Ok(Err(&strings::CELL_BEHIND));
+                }
+            }
+            // A selection may begin or end in the middle of a value.
+            let is_cut = (place.start == part.start && part.start > 0 && !is_edge(part.start - 1))
+                || (place.end() == part.end() && part.end() < before.length && !is_edge(part.end()));
+            if own && is_cut {
                 return Ok(Err(&strings::CELL_CUT));
             }
         }
