@@ -917,6 +917,7 @@ impl App {
         self.diagrams.forget_places(key, IN_TEXT, |_| false);
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.look.is_some()) else { return };
         tab.look = None;
+        tab.views.close_text();
         tab.forget_source();
         if let Err(e) = tab.doc.clear_decorations(LAYER) {
             self.host.log(LogLevel::Warn, &format!("the text stays formatted: {e}"));

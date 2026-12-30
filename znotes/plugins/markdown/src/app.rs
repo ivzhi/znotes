@@ -17,6 +17,7 @@ use crate::templates::LastLanguage;
 use crate::text_diagrams::IN_TEXT;
 use crate::toolbox::{self, Buttons};
 use crate::view::{self, Msg, View};
+use crate::views::Holder;
 use crate::worker::{Goal, Out, Worker};
 use crate::wysiwyg::Look;
 use crate::{forms, links, parse, templates, testing};
@@ -352,6 +353,10 @@ impl App {
                 if let Some(v) = &self.tabs[&key].view {
                     v.focus_page();
                 }
+                Ok(())
+            }
+            "diagram-view" => {
+                self.list_command(key);
                 Ok(())
             }
             _ if figures::Act::command(id).is_some() => {
@@ -888,6 +893,8 @@ impl App {
         let mut head = head.split(' ');
         let mut number = || head.next()?.parse::<u32>().ok();
         let (holder, turn, dark) = (number()?, number()?, number()? == 1);
+        // Which of the diagrams with this text it is; -1: the page does not know now.
+        let nth = head.next()?.parse::<i64>().ok()?;
         let language = diagram::language(head.next()?)?;
         let place = diagram::Place { tab, generation, holder, turn, language };
         // The file of a picture: its relative paths start in its folder.
@@ -895,7 +902,10 @@ impl App {
         let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
         // Only a text of Structurizr has several views.
         let view = match language {
-            Language::Structurizr => self.tabs.get_mut(&tab).and_then(|t| t.views.of(holder, text)),
+            Language::Structurizr => {
+                let nth = u32::try_from(nth).ok();
+                self.tabs.get_mut(&tab).and_then(|t| t.views.of(Holder::Page(holder), text, nth))
+            }
             _ => None,
         };
         let source = Source { language, dark, text: text.into(), includes, view };
@@ -930,7 +940,7 @@ impl App {
         self.offer_views(place, answer);
         let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);
         if let Some((v, t)) = tab.and_then(|t| Some((t.view.as_ref()?, t))) {
-            v.call(NO_ANSWER, &diagram::call(self.host, place, answer, t.views.chosen(place.holder)));
+            v.call(NO_ANSWER, &diagram::call(self.host, place, answer, t.views.chosen(Holder::Page(place.holder))));
         }
     }
 
@@ -1349,7 +1359,7 @@ impl App {
                     self.go_to_diagram(key, m);
                 }
                 Some(("view", m)) => {
-                    tab.views.choose(m);
+                    self.view_of_page(key, m);
                 }
                 Some(("include", m)) => {
                     self.allow(key, m);

@@ -7,6 +7,8 @@ use crate::diagram_load::Pixels;
 use crate::diagram_map;
 use crate::diagram_wire::{Backing, Drawing, Part, Spot, MOST_PIXELS};
 use crate::figures::Act;
+use crate::strings;
+use crate::tab::quote;
 use crate::view::guarded;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
@@ -48,6 +50,13 @@ pub enum Event {
     Theme,
     /// Open, copy or save.
     Act(Act),
+    /// The key that opens the list of views in the large window.
+    List,
+    /// One was taken from a list of views: see `ViewList`.
+    View {
+        turn: isize,
+        number: usize,
+    },
     /// A click in the large window, at a point of it.
     Click(NSPoint),
     /// The item of the menu for a link: see `Sheet::link`.
@@ -133,6 +142,14 @@ define_class!(
                 *self.ivars().link.borrow_mut() = link;
             });
             unsafe { msg_send![super(self), menuForEvent: event] }
+        }
+
+        #[unsafe(method(chooseView:))]
+        fn choose_view(&self, sender: Option<&NSPopUpButton>) {
+            let taken = |p: &NSPopUpButton| Some((p.tag(), usize::try_from(p.indexOfSelectedItem()).ok()?));
+            if let Some((turn, number)) = sender.and_then(taken) {
+                self.send(Event::View { turn, number });
+            }
         }
 
         #[unsafe(method(openLink:))]
@@ -353,6 +370,16 @@ impl Sheet {
         let room = clip.bounds();
         let at = NSPoint::new(room.origin.x + x * room.size.width, room.origin.y + y * room.size.height);
         clip.convertPoint_toView(at, None)
+    }
+
+    /// No diagram any more.
+    pub fn clear(&mut self) {
+        self.drawing = None;
+        self.asked = None;
+        self.unload();
+        *self.canvas.ivars().place.borrow_mut() = None;
+        self.picture = NSRect::ZERO;
+        self.canvas.setFrameSize(NSSize::ZERO);
     }
 
     /// `keep`: the old pixels stay until the new ones come.
@@ -587,6 +614,121 @@ pub fn action(act: Act) -> Sel {
         Act::Copy => sel!(copyPicture:),
         Act::Save => sel!(savePicture:),
         Act::SaveSvg => sel!(saveVector:),
+    }
+}
+
+/// The views of a text as a list shows them.
+pub struct List {
+    pub labels: Vec<String>,
+    /// `View::id` of each.
+    pub ids: Vec<u64>,
+    pub shown: usize,
+}
+
+/// The list of views above a diagram. It is hidden while there is nothing to choose.
+pub struct ViewList {
+    popup: Retained<NSPopUpButton>,
+    labels: Vec<String>,
+    ids: Vec<u64>,
+    /// Of the list that stands there.
+    turn: isize,
+}
+
+impl ViewList {
+    /// `canvas` hears what is chosen, and has to live as long as the list.
+    pub fn new(host: Host, canvas: &Canvas) -> ViewList {
+        let popup = NSPopUpButton::new(canvas.mtm());
+        popup.setControlSize(NSControlSize::Small);
+        popup.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
+        let target: &AnyObject = canvas;
+        // SAFETY: the canvas takes this action.
+        unsafe {
+            popup.setTarget(Some(target));
+            popup.setAction(Some(sel!(chooseView:)));
+        }
+        popup.setAccessibilityLabel(Some(&NSString::from_str(&strings::CHOOSE_VIEW.get(host))));
+        popup.setHidden(true);
+        ViewList { popup, labels: Vec::new(), ids: Vec::new(), turn: 0 }
+    }
+
+    pub fn view(&self) -> &NSPopUpButton {
+        &self.popup
+    }
+
+    /// `enabled`: `false` for the list of an older text.
+    pub fn fill(&mut self, list: List, enabled: bool) {
+        let List { labels, ids, shown } = list;
+        let mtm = self.popup.mtm();
+        if (&labels, &ids) != (&self.labels, &self.ids) {
+            self.popup.removeAllItems();
+            let Some(menu) = self.popup.menu() else { return };
+            for label in &labels {
+                // `addItemWithTitle:` of the button would take away an item with the same title.
+                // SAFETY: no action of its own.
+                let item = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &NSString::from_str(label),
+                        None,
+                        ns_string!(""),
+                    )
+                };
+                menu.addItem(&item);
+            }
+            (self.labels, self.ids) = (labels, ids);
+            self.turn += 1;
+            self.popup.setTag(self.turn);
+        }
+        if !self.ids.is_empty() {
+            self.popup.selectItemAtIndex(shown as isize);
+        }
+        self.popup.setEnabled(enabled);
+        // There is nothing to choose from one.
+        self.popup.setHidden(self.ids.len() < 2);
+    }
+
+    /// The view of an item, if the list is still the one of `turn`.
+    pub fn view_at(&self, turn: isize, number: usize) -> Option<u64> {
+        self.ids.get(number).copied().filter(|_| turn == self.turn)
+    }
+
+    /// Takes the keyboard and opens the list, as a click would. `test`: only takes the keyboard, a menu would not let
+    /// the test go on.
+    pub fn open(&self, test: bool) {
+        if self.popup.isHidden() || !self.popup.isEnabled() {
+            return;
+        }
+        if let Some(window) = self.popup.window() {
+            window.makeFirstResponder(Some(&self.popup));
+        }
+        if !test {
+            // Not now: the menu runs until it is closed.
+            // SAFETY: the button takes `performClick:` with no sender.
+            unsafe { self.popup.performSelector_withObject_afterDelay(sel!(performClick:), None, 0.0) };
+        }
+    }
+
+    /// Tests: as if the user took this item.
+    pub fn take(&self, number: usize) {
+        self.popup.selectItemAtIndex(number as isize);
+        // SAFETY: the action and the target of the button itself.
+        unsafe { self.popup.sendAction_to(self.popup.action(), self.popup.target().as_deref()) };
+    }
+
+    /// Tests: what is there, as fields of JSON.
+    pub fn state(&self) -> String {
+        let mut out = String::from("\"views\":[");
+        let titles = self.popup.itemTitles();
+        for (i, title) in titles.iter().enumerate().filter(|_| !self.popup.isHidden()) {
+            out.push_str(if i == 0 { "" } else { "," });
+            quote(&title.to_string(), &mut out);
+        }
+        let first = self.popup.window().and_then(|w| w.firstResponder());
+        let keyboard = first.is_some_and(|r| std::ptr::addr_eq(Retained::as_ptr(&r), Retained::as_ptr(&self.popup)));
+        let number = self.popup.indexOfSelectedItem();
+        out += &format!("],\"view\":{number},\"enabled\":{},\"keyboard\":{keyboard},\"list\":", self.popup.isEnabled());
+        quote(&NSAccessibility::accessibilityLabel(&*self.popup).map(|l| l.to_string()).unwrap_or_default(), &mut out);
+        out
     }
 }
 
