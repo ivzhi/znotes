@@ -10,7 +10,7 @@ use crate::diagram_block::{self, BlockView, Event, Look as Parts};
 use crate::diagram_load::{Pixels, Source, Trouble};
 use crate::diagram_sheet::{self as sheet, Shot, Zoom, LARGEST_ZOOM, SMALLEST_ZOOM, STEP};
 use crate::diagram_wire::Language;
-use crate::figures::{Act, Wanted};
+use crate::figures::{Act, Origin, Wanted};
 use crate::image_view::Area;
 use crate::includes::{Needs, Problem};
 use crate::strings;
@@ -304,11 +304,30 @@ impl App {
             Event::Sheet(sheet::Event::Act(act)) => {
                 let good = self.text_diagram(key, id).and_then(|d| d.good.as_ref());
                 if let Some(source) = good.map(|g| g.0.clone()) {
-                    self.want_diagram(key, act, source);
+                    self.want_diagram(key, act, source, id);
                 }
             }
+            Event::Sheet(sheet::Event::Link) => {
+                if let Some(link) = self.text_diagram(key, id).and_then(|d| d.view.sheet.link()) {
+                    self.follow(key, &link);
+                }
+            }
+            // Only of the large window.
+            Event::Sheet(sheet::Event::Click(_)) => {}
             Event::Sheet(sheet::Event::Closed) => {}
-            Event::Click => self.open_code(key, id),
+            Event::Click(at) => {
+                let look = self.tabs.get(&key).and_then(|t| t.look.as_ref());
+                let line = look.and_then(|look| {
+                    let (_, _, _, text) = look.drawn().find(|d| d.0 == id)?;
+                    let d = look.diagrams.get(&id)?;
+                    // Lines of an older picture are not those of the code.
+                    d.good.as_ref().filter(|g| g.0.text == *text)?;
+                    Some(d.view.sheet.spot(at)?.line)
+                });
+                let line = line.unwrap_or(0);
+                self.open_code(key, id, line);
+            }
+            Event::Line(line) => self.open_code(key, id, line),
             // It is about what stood there, and nothing else: another answer may have come after the click.
             Event::Allow { turn, number } => {
                 let bad = self.text_diagram(key, id).and_then(|d| d.bad.clone());
@@ -340,21 +359,29 @@ impl App {
         }
     }
 
-    /// A click: the cursor goes to the first line of the code, and znotes shows it.
-    fn open_code(&mut self, key: u64, id: u64) {
+    /// A click: the cursor goes to this line of the code, and znotes shows it. Lines are from 1; without one it is the first.
+    pub fn open_code(&mut self, key: u64, id: u64, line: u32) {
         let Some(tab) = self.tabs.get(&key) else { return };
         let Some(look) = &tab.look else { return };
-        if let Some(d) = look.diagrams.get(&id).filter(|d| d.open) {
-            // The code is there, and so is the cursor.
-            return d.view.focus_text();
-        }
         let Some((range, _)) = look.identity.find(id) else { return };
         let Ok(source) = tab.doc.text_range(range) else { return };
         let Some(end) = source.find(['\r', '\n']) else { return };
-        let eol = if source[end..].starts_with("\r\n") { 2 } else { 1 };
-        // At the top first: that is what stays in its place when the code comes instead of the picture.
-        self.put_cursor(tab.doc, range.start);
-        self.go_to_code(tab.doc, range.start + utf16_len(&source[..end + eol]));
+        let eol = |end: usize| if source[end..].starts_with("\r\n") { 2 } else { 1 };
+        let first = end + eol(end);
+        // The last line is the closing fence.
+        let mut starts = vec![first];
+        while let Some(end) = source[starts[starts.len() - 1]..].find(['\r', '\n']) {
+            let end = end + starts[starts.len() - 1];
+            starts.push(end + eol(end));
+        }
+        let count = look.drawn().find(|d| d.0 == id).map_or(0, |d| crate::plantuml_lines::split(d.3).count());
+        let start = (line as usize).checked_sub(1).filter(|l| *l < count).and_then(|l| starts.get(l)).copied();
+        let start = start.unwrap_or(first);
+        if !look.open.contains(&id) {
+            // At the top first: that is what stays in its place when the code comes instead of the picture.
+            self.put_cursor(tab.doc, range.start);
+        }
+        self.go_to_code(tab.doc, range.start + utf16_len(&source[..start]));
         if let Some(d) = look.diagrams.get(&id) {
             d.view.focus_text();
         }
@@ -371,10 +398,10 @@ impl App {
         self.next_diagrams();
     }
 
-    fn want_diagram(&mut self, tab: u64, act: Act, source: Source) {
+    fn want_diagram(&mut self, tab: u64, act: Act, source: Source, id: u64) {
         // A copy of a diagram without colors of its own is light.
         let source = Source { dark: source.dark && act == Act::Open, ..source };
-        self.want(Wanted { tab, act, source, large: false, quiet: false });
+        self.want(Wanted { tab, act, source, from: Origin::Text(id), large: false, quiet: false });
     }
 
     /// A command of the menu: for the diagram with the cursor, or for the first one on the screen.
@@ -395,7 +422,7 @@ impl App {
             Act::Fit => Zoom::Fit,
             Act::Open | Act::Copy | Act::Save | Act::SaveSvg => {
                 let source = self.source_of(key, language, text);
-                return self.want_diagram(key, act, source);
+                return self.want_diagram(key, act, source, id);
             }
         };
         if self.text_diagram(key, id).is_some_and(|d| d.good.is_some()) {
@@ -549,6 +576,23 @@ impl App {
         }
         d.view.press(number);
         Some(())
+    }
+
+    /// Tests, for the first diagram in the text: `click <x> <y>`, `menu <x> <y>`, `link <x> <y>` for the first item of the
+    /// menu, `line` for the line of an error. Places are as in `Sheet::window_point`. The answer: what the menu has.
+    pub fn mouse_in_diagram(&mut self, key: u64, what: &str) -> Option<Vec<String>> {
+        let look = self.tabs.get(&key)?.look.as_ref()?;
+        let d = look.drawn().find_map(|d| look.diagrams.get(&d.0))?;
+        let mut words = what.split(' ');
+        let what = words.next()?;
+        if what == "line" {
+            return d.view.click(d.view.line_point()?).map(|()| vec![]);
+        }
+        let at = d.view.sheet.window_point(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+        match what {
+            "click" => d.view.click(at).map(|()| vec![]),
+            _ => d.view.menu(at, what == "link"),
+        }
     }
 
     /// The user wants to try again.

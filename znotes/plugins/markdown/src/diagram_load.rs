@@ -12,9 +12,10 @@ use crate::diagram_wire::{
 use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
 use crate::raster::Raster;
-use crate::{spawn, svg_clean};
+use crate::{diagram_map, spawn, svg_clean};
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKWebpagePreferences;
+use roxmltree::Node;
 use std::collections::VecDeque;
 use std::ffi::{c_int, c_short, CString};
 use std::fs::File;
@@ -277,7 +278,7 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
-    let Source { dark, text, includes, .. } = source;
+    let Source { language, dark, text, includes } = source;
     let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
     // Paths of the others are not known.
     let mut most = ALL;
@@ -300,11 +301,12 @@ fn draw(
         let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links, bounds };
         let failure = match work.ask(&request.bytes(), |talk| read_drawing(talk))? {
             Ok(drawing) => {
-                let Some(svg) = svg_clean::clean(&drawing.svg, drawing.size) else {
+                let map = |root: Node| diagram_map::spots(root, drawing.size, language, &text);
+                let Some((svg, spots)) = svg_clean::clean_and(&drawing.svg, drawing.size, map) else {
                     *work.process = None;
                     return Err(Trouble::NoAnswer);
                 };
-                return Ok(Drawing { svg, ..drawing });
+                return Ok(Drawing { svg, spots, ..drawing });
             }
             Err(failure) => failure,
         };

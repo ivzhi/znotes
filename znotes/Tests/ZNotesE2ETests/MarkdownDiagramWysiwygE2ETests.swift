@@ -173,7 +173,7 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         XCTAssertEqual(both.map { $0["label"] as? String }, ["Диаграмма последовательности", "Блок-схема"])
         XCTAssertEqual(both.map { $0["texts"] as? [String] }, [[], []], "nothing about one of two")
         XCTAssertFalse(try shown("0").contains(":::"))
-        XCTAssertEqual(try selection("open"), [at("graph TD", text), 0])
+        XCTAssertEqual(try selection("open"), [at("A-->B", text), 0], "the line of what is under the mouse")
         XCTAssertTrue(try shown("open").contains("::: mermaid\n\(small)\n:::"))
         let svg = try String(contentsOf: URL(fileURLWithPath: saved), encoding: .utf8)
         XCTAssertTrue(svg.contains(">one<") && svg.contains(">two<"), svg)
