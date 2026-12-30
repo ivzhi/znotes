@@ -261,12 +261,11 @@ final class TableGridView: NSView {
     private func height(of i: Int, width: CGFloat) -> CGFloat {
         if let known = looks[i].heights.first(where: { $0.widths.contains(width) }) { return known.height }
         heightsMeasured += 1
-        let (height, least) = CellTypesetter.shared.height(of: looks[i].text, font: font, width: width, isOneLine: looks[i].isOneLine && looks[i].width <= width)
+        let (height, least, hasHighRows) = CellTypesetter.shared.height(of: looks[i].text, font: font, width: width, isOneLine: looks[i].isOneLine && looks[i].width <= width)
         let widths = min(least, width)...width
         // Every letter typed in one column may move the others by a point or two. Between two widths with as many lines there
         // are as many, but only without letters higher than a row: with them a wider cell may be the higher one.
-        let hasPlainRows = height.truncatingRemainder(dividingBy: PageLook.lineHeight(font)) == 0
-        if hasPlainRows, let k = looks[i].heights.firstIndex(where: { $0.height == height }) {
+        if !hasHighRows, let k = looks[i].heights.firstIndex(where: { $0.height == height }) {
             let known = looks[i].heights[k].widths
             looks[i].heights[k].widths = min(known.lowerBound, widths.lowerBound)...max(known.upperBound, widths.upperBound)
         } else {
@@ -476,11 +475,11 @@ private final class CellTypesetter {
         manager.ensureLayout(for: container)
     }
 
-    /// `font`: of the table. `least`: down to this width the height is the same.
-    func height(of s: NSAttributedString, font: NSFont, width: CGFloat, isOneLine: Bool) -> (height: CGFloat, least: CGFloat) {
+    /// `font`: of the table. `least`: down to this width the height is the same. `hasHighRows`: some row is higher than usual.
+    func height(of s: NSAttributedString, font: NSFont, width: CGFloat, isOneLine: Bool) -> (height: CGFloat, least: CGFloat, hasHighRows: Bool) {
         manager.font = font
         let line = manager.lineHeight
-        guard s.length > 0 else { return (line, 0) }
+        guard s.length > 0 else { return (line, 0, false) }
         // Known without a layout, which takes long for a large table: the fonts are not higher than that of the table.
         if isOneLine, !s.string.utf16.contains(where: { $0 >= 0x2000 }) {
             let most = naturalHeight(font)
@@ -492,11 +491,18 @@ private final class CellTypesetter {
                     return
                 }
             }
-            if fits { return (line, width) }
+            if fits { return (line, width, false) }
         }
         lay(s, font: font, width: width)
         let used = manager.usedRect(for: container)
-        return (max(line, used.height), used.width.rounded(.up))
+        // By the rows and not by the height of the cell: several high rows may be together as high as some more of the usual ones.
+        var hasHighRows = false
+        manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { row, _, _, _, stop in
+            guard row.height > line else { return }
+            hasHighRows = true
+            stop.pointee = true
+        }
+        return (max(line, used.height), used.width.rounded(.up), hasHighRows)
     }
 
     func draw(_ s: NSAttributedString, font: NSFont, in r: NSRect) {
