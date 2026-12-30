@@ -10,6 +10,7 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         // The answer goes into the file: the test waits for it.
         "test-state" => return write(arg, &state(app, doc.map_or(0, |d| d.handle()))),
         "test-slow" => app.worker.set_slow(arg.parse().unwrap_or(0)),
+        "test-refuse" => app.refuse_next = true,
         "test-panic" => app.worker.panic_next(),
         "test-done" => app.press_result(None),
         "test-again" => app.press_result(arg.parse().ok()),
