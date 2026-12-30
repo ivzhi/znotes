@@ -442,7 +442,7 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
     func testAPictureOfADiagramFileIsNotTouched() throws {
         _ = try file("x.puml", "@startuml\nBob -> Alice : file\n@enduml\n")
         let text = "x\n\n" + block(small) + "\n![](x.puml)\n\nend\n", url = try file("a.md", text)
-        try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), formatted, drawn, state("image", timeout: 40), pause(1000), md("0"),
+        try launch([["op": "window-grow", "size": 300], open(url), command("mode-wysiwyg"), formatted, drawn, state("\"x.puml\":\"image (", timeout: 40), pause(1000), md("0"),
                     click(at("```mermaid", text)), pause(300), md("block"), select(at("-->", text) + 3), type("C"), state("-->CB", timeout: 20), pause(300), md("typed"),
                     escape, pause(300), ui("out"), select(at("![]", text) + 1), pause(300), ui("picture"), md("picture"), select(0), pause(300), md("end")])
         XCTAssertTrue(isVisible(try diagram("block")))

@@ -443,6 +443,32 @@ final class PluginDecorationTests: DecorationTestCase {
         XCTAssertGreaterThanOrEqual(tv.selectedRange().location, after)
     }
 
+    /// Images above the screen are loaded, before or after it was scrolled, and then the one in its first row: that row
+    /// stays where it is.
+    func testLoadedImagesAboveDoNotMoveTheScreen() throws {
+        let count = 30, first = 15
+        for (before, after) in [([], [0, 1, first, first + 1, 2, first + 2]), ([1, 0], [first, first + 1])] as [([Int], [Int])] {
+            make("x\n\n" + (0..<count).map { "image \($0)." }.joined(separator: "\n\n") + "\n\nend")
+            var heights = [Float](repeating: 44, count: count)
+            func show() { set((0..<count).map { widget(id: UInt64($0 + 1), .custom, range("image \($0)."), height: heights[$0]) }) }
+            show()
+            for loaded in before {
+                heights[loaded] = 500
+                show()
+            }
+            let start = range("image \(first).").location
+            editor.scrollRow(at: start, by: 20)
+            settle()
+            func top() throws -> CGFloat { try XCTUnwrap(tv.visibleRows().first { $0.range.location == start }, "it left the screen").minY - tv.visibleRect.minY }
+            let y = try top()
+            for loaded in after {
+                heights[loaded] = 500
+                show()
+                XCTAssertEqual(try top(), y, accuracy: 1, "after image \(loaded), before: \(before)")
+            }
+        }
+    }
+
     /// Only widgets on the screen get a view, and it stays when they are scrolled away.
     func testViewIsMadeWhenTheWidgetIsShown() {
         open((0..<300).map { "line \($0)" }.joined(separator: "\n"))
