@@ -141,6 +141,22 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         XCTAssertEqual(try Data(contentsOf: url), before)
     }
 
+    // FR-6: a view that takes too long is stopped alone. The list stays, whether the view was chosen or is the first one.
+    func testASlowViewLeavesTheList() throws {
+        let dsl = try String(contentsOf: packageRoot.appendingPathComponent("plugins/markdown/tests/structurizr/slow-first-view.dsl"), encoding: .utf8)
+        let stopped = "document.querySelector('.diagram .bad')?.innerText ?? ''"
+        let state = "[document.querySelectorAll('.diagram option').length, \(chosen), document.querySelector('.diagram select').disabled, document.querySelectorAll('.diagram img').length]"
+        try launch([open(try file("a.md", block(dsl))), command("mode-split"), until(stopped, "дольше 10 секунд", timeout: 30), eval(state, "first"),
+                    choose(1), until(label, "Контекст системы"), eval(state, "small"),
+                    // Its answer is remembered, so the other theme makes it slow again.
+                    ["op": "theme", "index": 2], until("matchMedia('(prefers-color-scheme: dark)').matches", "true"), pause(500),
+                    choose(0), until(stopped, "дольше 10 секунд", timeout: 30), eval(state, "chosen"),
+                    choose(1), until("(\(label)) + document.querySelectorAll('.diagram .bad').length", "Контекст системы: System 00")])
+        XCTAssertEqual(try value("first"), "[2,\"0\",false,0]")
+        XCTAssertEqual(try value("small"), "[2,\"1\",false,1]")
+        XCTAssertEqual(try value("chosen"), "[2,\"0\",false,0]")
+    }
+
     // AC-7, FR-6, FR-16: views that nobody has described, one view without a list, warnings under a picture.
     func testOtherTexts() throws {
         let made = "workspace {\n  model {\n    softwareSystem A {\n      container B\n    }\n  }\n}"

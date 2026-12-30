@@ -175,7 +175,7 @@ impl Raw {
             view,
         };
         send(self.0.stdin.as_mut().unwrap(), &request.bytes()).unwrap();
-        read_drawing(self.0.stdout.as_mut().unwrap()).unwrap()
+        read_view(self.0.stdout.as_mut().unwrap(), |_| ()).unwrap()
     }
 
     fn raster(&mut self, svg: &str, size: (f64, f64)) -> Raster {
@@ -1308,6 +1308,65 @@ fn wrong_lists_of_views() {
     let (d, rx) = drawer(&fake.path);
     d.draw(1, structurizr("x"));
     assert_eq!(rx.recv_timeout(LONG).unwrap().1, Err(Trouble::NoAnswer));
+}
+
+/// The list is there before the picture: a view that is not drawn does not take away the others.
+#[test]
+fn a_view_that_is_not_drawn_leaves_the_list() {
+    let views: Views = (0..2u64)
+        .map(|i| View {
+            id: i + 1,
+            kind: ViewKind::Container,
+            name: "a".into(),
+            key: "k".into(),
+            made: false,
+            first: i == 0,
+        })
+        .collect();
+    let of_view = |trouble| Err(Trouble::OfView(views.clone(), Box::new(trouble)));
+    // It ends, crashes twice, or says something wrong.
+    for (name, end) in [("ends", "exit 0"), ("crashes", "kill -TRAP $$"), ("lies", "echo wrong; cat")] {
+        let fake = Fake::new(&format!("view-{name}"), &format!("head -c 1 >/dev/null; cat answer; {end}"));
+        std::fs::write(fake.folder.join("answer"), views_bytes(&views)).unwrap();
+        let (d, rx) = drawer(&fake.path);
+        d.draw(1, structurizr("x"));
+        assert_eq!(rx.recv_timeout(LONG).unwrap().1, of_view(Trouble::NoAnswer), "{name}");
+        // In the other languages there is no list.
+        d.draw(2, source("x"));
+        assert_eq!(rx.recv_timeout(LONG).unwrap().1, Err(Trouble::NoAnswer), "{name}");
+    }
+    let fake = Fake::answering("view-hangs", &views_bytes(&views));
+    let (d, rx) = drawer_with(&fake.path, Duration::from_secs(2), NEVER_IDLE);
+    d.draw(1, structurizr("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap().1, of_view(Trouble::TooLong));
+    // Two lists, or a wrong one.
+    let twice = [views_bytes(&views), views_bytes(&views), good().bytes()].concat();
+    let fake = Fake::answering("view-twice", &twice);
+    let (d, rx) = drawer(&fake.path);
+    d.draw(1, structurizr("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap().1, of_view(Trouble::NoAnswer));
+    let fake = Fake::answering("view-wrong", b"ZNV1\xff\xff\xff\xff");
+    let (d, rx) = drawer(&fake.path);
+    d.draw(1, structurizr("x"));
+    assert_eq!(rx.recv_timeout(LONG).unwrap().1, Err(Trouble::NoAnswer));
+}
+
+/// The same with the real program: its first view is too much, and the second one is drawn all the same.
+#[test]
+fn a_slow_first_view_does_not_hide_the_others() {
+    let drawer = drawer_with(Path::new(&*PROGRAM), Duration::from_secs(3), NEVER_IDLE);
+    let text = include_str!("structurizr/slow-first-view.dsl");
+    // The first process also loads the engine.
+    drawn(&drawer, structurizr("workspace {\nmodel {\nperson A\n}\n}"));
+    drawer.0.draw(1, structurizr(text));
+    let views = match drawer.1.recv_timeout(LONG).unwrap().1 {
+        Err(Trouble::OfView(views, trouble)) if *trouble == Trouble::TooLong => views,
+        other => panic!("{:?}", other.map(|d| d.size)),
+    };
+    assert_eq!(views.iter().map(|v| &*v.key).collect::<Vec<_>>(), ["all", "small"]);
+    assert!(views[0].first);
+    let small = drawn(&drawer, Source { view: Some(views[1].id), ..structurizr(text) });
+    assert_eq!((&*small.kind, small.views), ("systemContext", views));
 }
 
 /// Pictures of Structurizr are cleaned as all the others.

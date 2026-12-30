@@ -220,8 +220,16 @@ impl Engine {
     }
 
     /// One view of a text of Structurizr: the text is read here, and the engine gets only what the view looks like.
-    pub fn draw_view(&self, text: &str, dark: bool, font: &str, view: Option<u64>) -> Result<Drawing, Failure> {
-        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, view)?;
+    /// `tell`: see `structurizr::read`.
+    pub fn draw_view(
+        &self,
+        text: &str,
+        dark: bool,
+        font: &str,
+        view: Option<u64>,
+        tell: impl FnOnce(&Views),
+    ) -> Result<Drawing, Failure> {
+        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, view, tell)?;
         match self.draw(&scene, dark, font, Bounds::NONE) {
             Ok(drawing) => Ok(Drawing { kind: kind.into(), title, warnings, views, ..drawing }),
             Err(failure) => Err(Failure { views, ..failure }),

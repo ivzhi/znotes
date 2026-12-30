@@ -84,6 +84,7 @@ pub fn of(answer: &Answer) -> &[View] {
     let views: Option<&Views> = match answer {
         Ok((_, drawing)) => Some(&drawing.views),
         Err(Trouble::Failed(failure)) => Some(&failure.views),
+        Err(Trouble::OfView(views, _)) => Some(views),
         Err(_) => None,
     };
     views.map_or(&NONE, |v| v)

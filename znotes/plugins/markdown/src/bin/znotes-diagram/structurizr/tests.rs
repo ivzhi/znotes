@@ -6,6 +6,10 @@ use std::path::Path;
 
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/structurizr");
 
+fn read(text: &str, view: Option<u64>) -> std::result::Result<Drawn, Failure> {
+    super::read(text, view, |_| ())
+}
+
 fn word(text: &str) -> String {
     text.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', " ")
 }
@@ -272,6 +276,11 @@ fn what_is_not_done_is_said() {
     };
     assert_eq!(warnings(&in_model("person A\n!docs x\n!adrs y\n!decisions z")), []);
     let script = "person A\n!script groovy {\nif (x) { \"\n  }\n!plugin some.Class {\na b\n}\n!components {\nclasses x\nstrategy {\n}\n}";
+    // Frames of groups look as they do.
+    let group = in_views("styles {\nelement \"Group:A\" {\ncolor #ff0000\n}\nelement Group {\nstroke Red\n}\nelement Groups {\ncolor Red\n}\n}");
+    assert_eq!(warnings(&group).len(), 1);
+    assert_eq!(warnings(&group)[0].0, "NoStyle");
+    assert_eq!(warnings(&group)[0].1.split(", ").count(), 2);
     assert_eq!(warnings(&in_model(script)), [("Incomplete".to_string(), "4, 7, 10".to_string())]);
     let many = in_model(&format!("person A\n{}", "!script x\n".repeat(11)));
     assert_eq!(warnings(&many)[0].1, "4, 5, 6, 7, 8, 9, 10, 11, 12, 13, …");

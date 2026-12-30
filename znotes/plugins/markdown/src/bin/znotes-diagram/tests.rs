@@ -588,7 +588,7 @@ fn pixels() {
 // ---- Structurizr -----------------------------------------------------------------------------------------------
 
 fn view(engine: &engine::Engine, text: &str, dark: bool) -> Drawing {
-    engine.draw_view(text, dark, "", None).unwrap_or_else(|e| panic!("{e:?}: {text}"))
+    engine.draw_view(text, dark, "", None, |_| ()).unwrap_or_else(|e| panic!("{e:?}: {text}"))
 }
 
 fn structurizr() -> engine::Engine {

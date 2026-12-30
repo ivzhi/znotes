@@ -78,10 +78,11 @@ pub struct Drawn {
     pub views: Views,
 }
 
-/// `view`: see `Request::Draw`.
-pub fn read(text: &str, view: Option<u64>) -> std::result::Result<Drawn, Failure> {
+/// `view`: see `Request::Draw`. `tell` gets the list of views before anything that may take long.
+pub fn read(text: &str, view: Option<u64>, tell: impl FnOnce(&Views)) -> std::result::Result<Drawn, Failure> {
     let work = parse::parse(text)?;
     let views = views::list(&work);
+    tell(&views);
     let failed = |failure: Failure| Failure { views: views.clone(), ..failure };
     if work.model.elements.is_empty() {
         return Err(failed(Wrong { says: Says::Nothing, values: Vec::new() }.at(0)));
@@ -91,8 +92,8 @@ pub fn read(text: &str, view: Option<u64>) -> std::result::Result<Drawn, Failure
         return Err(failed(Wrong { says: Says::Nothing, values: Vec::new() }.at(0)));
     };
     let its = &work.views[at];
-    let content = select::content(&work, its).map_err(&failed)?;
-    let scene = scene::scene(&work, its, &content).map_err(&failed)?;
+    let content = select::content(&work, its).map_err(failed)?;
+    let scene = scene::scene(&work, its, &content).map_err(failed)?;
     let warnings =
         [(Says::Incomplete, &work.not_run), (Says::NoStyle, &work.no_style), (Says::NoColor, &work.no_color)];
     let warnings = warnings.into_iter().filter(|w| !w.1.is_empty()).map(|(says, lines)| {

@@ -40,6 +40,7 @@ const DRAW: &[u8; 4] = b"ZND5";
 const COLLECT: &[u8; 4] = b"ZNC2";
 const RASTER: &[u8; 4] = b"ZNP1";
 const DRAWN: &[u8; 4] = b"ZNS2";
+const VIEWS: &[u8; 4] = b"ZNV1";
 const PATHS: &[u8; 4] = b"ZNI2";
 /// An error, whatever was asked for.
 pub const FAILED: &[u8; 4] = b"ZNE3";
@@ -384,9 +385,24 @@ impl Request {
     }
 }
 
+/// The answer to `Request::Draw` in a language where a text has several views. Their list comes before the drawing, which
+/// may take too long or fail: `tell` gets it at once. Without a list there is only the answer.
+pub fn read_view(from: &mut impl Read, tell: impl FnOnce(Views)) -> io::Result<Result<Drawing, Failure>> {
+    let mut sign = array(from)?;
+    if &sign == VIEWS {
+        tell(read_views(from)?);
+        sign = array(from)?;
+    }
+    read_after(sign, from)
+}
+
 /// The answer to `Request::Draw`. The one to `Request::Raster` is a `Raster`, or `Failure`.
 pub fn read_drawing(from: &mut impl Read) -> io::Result<Result<Drawing, Failure>> {
-    match &array(from)? {
+    read_after(array(from)?, from)
+}
+
+fn read_after(sign: [u8; 4], from: &mut impl Read) -> io::Result<Result<Drawing, Failure>> {
+    match &sign {
         DRAWN => {}
         FAILED => return read_failure(from).map(Err),
         _ => return Err(wrong("unknown answer")),
@@ -484,6 +500,13 @@ fn put(out: &mut Vec<u8>, text: &str) {
 
 fn put_note(out: &mut Vec<u8>, text: &str) {
     put(out, cut(text, LARGEST_NOTE));
+}
+
+/// See `read_view`.
+pub fn views_bytes(views: &[View]) -> Vec<u8> {
+    let mut out = VIEWS.to_vec();
+    put_views(&mut out, views);
+    out
 }
 
 /// Of a view besides its texts.

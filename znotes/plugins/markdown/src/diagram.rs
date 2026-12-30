@@ -420,6 +420,7 @@ pub fn reason(host: Host, trouble: &Trouble) -> String {
             Fault::Missing | Fault::Asked | Fault::Circle => return strings::NOT_LOADED.with(host, &f.message),
         },
         Trouble::Include(problem) => return included(host, problem),
+        Trouble::OfView(_, trouble) => return reason(host, trouble),
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
         Trouble::BadLink => &strings::BAD_DIAGRAM_ADDRESS,
         Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
@@ -646,8 +647,9 @@ mod tests {
         for i in 0..300 {
             assert!(d.ask(place(1, i, 1), source(&i.to_string())).is_none());
             let job = *d.asked.keys().next().unwrap();
-            let answer = match i % 2 {
-                0 => Ok(Drawing { views: views(), ..drawing(1) }),
+            let answer = match i % 3 {
+                0 => Err(Trouble::OfView(views(), Box::new(Trouble::TooLong))),
+                1 => Ok(Drawing { views: views(), ..drawing(1) }),
                 _ => Err(Trouble::Failed(Failure { views: views(), ..Failure::new(Fault::Text, 1, "x") })),
             };
             let _ = d.drawn(job, answer);

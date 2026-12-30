@@ -716,6 +716,10 @@ impl Parser {
             check(words, 1, 1, &format!("{} <#rrggbb|color name>", words[0]))?;
             self.work.no_color.push((self.line, value.into()));
         }
+        // Structurizr takes the look of the frame of a group from here too. An element may have such a tag as well.
+        if !of_relations && (&*tag == "Group" || tag.starts_with("Group:")) {
+            self.no_style(words)?;
+        }
         self.work.styles.add(of_relations, tag, look);
         Ok(())
     }

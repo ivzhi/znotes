@@ -1,5 +1,5 @@
 //! Draws diagrams for the Markdown plugin: requests of `diagram_wire` come on the standard input, answers go to the
-//! standard output, one for each. It ends with the input.
+//! standard output, one for each; for a text with views their list goes first. It ends with the input.
 //!
 //! The text of a diagram may be written by anybody, and the engine that reads it is large. So the order below matters: by
 //! the time the first byte of a request is read, the process cannot open files, reach the network or start programs.
@@ -83,7 +83,11 @@ fn main() -> ExitCode {
             Request::Draw { dark, font, text, files, links, bounds, view } => {
                 let drawn = match language {
                     // It includes nothing.
-                    Language::Structurizr => engine.draw_view(&text, dark, &font, view),
+                    Language::Structurizr => {
+                        // When nobody reads it, the answer fails too.
+                        let tell = |views: &Views| _ = send(&mut to, &views_bytes(views));
+                        engine.draw_view(&text, dark, &font, view, tell)
+                    }
                     _ => engine.include(&files, &links).and_then(|()| engine.draw(&text, dark, &font, bounds)),
                 };
                 send(&mut to, &drawn.map_or_else(|f| f.bytes(), |d| d.bytes()))
