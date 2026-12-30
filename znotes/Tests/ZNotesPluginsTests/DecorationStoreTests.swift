@@ -669,8 +669,8 @@ final class DecorationStoreTests: XCTestCase {
     }
 
     func testRandomOperationsMatchTheSimpleModel() throws {
-        let seed = UInt64.random(in: 0...UInt64.max)
-        var random = Random(state: seed)
+        var random = TestRandom()
+        let seed = random.seed
         let ids = [LayerID(plugin: "a", layer: 0), LayerID(plugin: "a", layer: 1), LayerID(plugin: "b", layer: 0)]
         let pieces = ["a", "b", "cd", "\n", "\r\n", "\r", ""]
         func text(_ n: Int) -> String { (0..<n).map { _ in pieces.randomElement(using: &random)! }.joined() }

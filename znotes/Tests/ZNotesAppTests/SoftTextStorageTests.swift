@@ -250,7 +250,7 @@ final class SoftTextStorageTests: XCTestCase {
 
     /// Attributes after random edits are the same as in NSMutableAttributedString.
     func testAttributesMatchTheSystemOnes() {
-        var random = SystemRandomNumberGenerator()
+        var random = TestRandom()
         let key = NSAttributedString.Key("k"), other = NSAttributedString.Key("o")
         for _ in 0..<20 {
             let mine = ZSoftTextStorage(), model = NSMutableAttributedString()

@@ -178,9 +178,7 @@ final class TableGridTests: XCTestCase {
     // MARK: Random edits
 
     func testRandomEditsKeepTheTable() {
-        let seed = UInt64.random(in: 0...(.max))
-        print("seed \(seed)")
-        var random = Random(state: seed)
+        var random = TestRandom()
         let pieces = ["a", "|", "\\", "\\|", " ", "\n", "\r\n", "🙂", "- ", "1.", "é", "*"]
         for _ in 0..<3_000 {
             let columns = Int.random(in: 1...3, using: &random), open = Bool.random(using: &random), closed = Bool.random(using: &random)
@@ -211,17 +209,6 @@ final class TableGridTests: XCTestCase {
             for (r, old) in undo.reversed() { text.replaceCharacters(in: r, with: old) }
             XCTAssertEqual(text, original)
             if testRun?.hasSucceeded == false { return }
-        }
-    }
-
-    private struct Random: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
         }
     }
 }

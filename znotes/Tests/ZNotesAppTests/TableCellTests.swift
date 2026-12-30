@@ -603,8 +603,8 @@ final class TableCellTests: TableTestCase {
     func testRandomEdits() throws {
         let tables = ["| a | b |\n|---|---|\n| c\\|x | d\\\\ |\n| e | f |", "a | b\n--- | ---\nc\\|x | d\\\\\ne | f", "| a | b\n|---|---\n| c | d\n| e",
                       "a | b |\n---|---|\nc | d |\n1 | f |", "| a |\n|---|\n| c |\n| e |"]
-        let seed = UInt64(ProcessInfo.processInfo.environment["ZNOTES_SEED"] ?? "") ?? UInt64.random(in: 0..<10_000)
-        var random = Seeded(state: seed)
+        var random = TestRandom()
+        let seed = random.seed
         for table in tables {
             let text = "one\n\n\(table)\n\nend"
             try open(text)
@@ -642,17 +642,6 @@ final class TableCellTests: TableTestCase {
     private func sources() -> [String] {
         guard let table = tv.text.length > 5 ? decorations.shownTable(at: NSRange(location: 5, length: 0)) : nil else { return [] }
         return table.grid.cells.map { tv.text.substring(with: NSRange(location: table.range.location + $0.range.location, length: $0.range.length)) }
-    }
-
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
     }
 
     // 42: the parser is slow, and nothing flickers or loses the focus.
