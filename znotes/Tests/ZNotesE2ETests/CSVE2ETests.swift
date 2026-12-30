@@ -408,7 +408,7 @@ final class CSVE2ETests: XCTestCase {
         ])
         for name in ["checked", "switched"] { XCTAssertEqual(try part(name)["block"] as? [Int], [48, 1, 48, 1], name) }
         XCTAssertEqual((try json("switched")["announced"] as? [String])?.filter { $0.contains("Запись 2") }.count, 1, "only when the table was opened")
-        XCTAssertEqual(try json("text")["selection"] as? [Int], [9 * 4 + 40 * 5 + 5 - 5 + 3, 0])
+        XCTAssertEqual(try json("text")["selection"] as? [Int], [239, 0], "the last x")
     }
 
     func testTurningOffUnderTheTable() throws {
@@ -501,8 +501,11 @@ final class CSVE2ETests: XCTestCase {
                         command("table"), table(2, 2, "\(language).table"), ui("\(language).shown")],
                        env: ["ZNOTES_LANG": language, "ZNOTES_SUPPORT_DIR": path("support-" + language), "ZNOTES_BUILTIN_PLUGINS_DIR": shipped.path])
             let bar = try XCTUnwrap(json(language)["toolbar"] as? [[String: Any]])
-            let texts = bar.flatMap { [$0["title"] as? String ?? "", $0["label"] as? String ?? ""] } + [try json(language)["status"] as? String ?? ""] + (try window("\(language).window"))
-                + [try json("\(language).shown")["status"] as? String ?? ""] + (try json("\(language).table")["announced"] as? [String] ?? [])
+            // Step by step: Swift 6.1 does not type-check the sum of these arrays in reasonable time.
+            var texts: [String] = bar.flatMap { item -> [String] in [item["title"] as? String ?? "", item["label"] as? String ?? ""] }
+            for name in [language, "\(language).shown"] { texts.append(try json(name)["status"] as? String ?? "") }
+            texts += try window("\(language).window")
+            texts += try json("\(language).table")["announced"] as? [String] ?? []
             let all = texts.joined(separator: "\n")
             XCTAssertNil(all.range(of: "[А-Яа-я]", options: .regularExpression), "\(language): \(all)")
             XCTAssertTrue(seen.insert(all).inserted, language)
