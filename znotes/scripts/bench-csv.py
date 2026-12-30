@@ -17,7 +17,9 @@ main       the longest turn of the main thread while the whole file is read and 
            every sheet on the main thread for about 0.3 s, whatever the file
 piece      the longest time the plugin holds the main thread to hand over one piece of the text or to take the result
 own        what a key costs in the plugin itself, on the main thread
-typing     from a key to the drawing in the middle of the file, with the plugin and without it: in .csv and in .txt.
+paint      the longest time to color the columns of the visible part
+typing     from a key to the drawing in the middle of the file, with the plugin and without it: in .csv and in .txt; in .csv
+           also with the plugin that does not color the columns.
            The runs with and without the plugin alternate: other work of the machine slows down both. It moves p95 by
            more than the plugin does: compare the medians, or the fastest runs.
 """
@@ -126,8 +128,10 @@ def main():
         os.link(at("a.csv"), at("a.txt"))
         install = {"op": "installPlugin", "path": PLUGIN}
         until = lambda want, name: {"op": "pluginUntil", "name": STATE, "path": at(name), "pattern": want, "timeout": 60}
-        check, turn, piece, own = [], [], [], []
-        typing = {(kind, plugin): [] for kind in ("csv", "txt") for plugin in (False, True)}
+        check, turn, piece, own, paint = [], [], [], [], []
+        plain = [install, {"op": "pluginSettings", "name": "dev.znotes.csv", "text": '{"color_columns": false}'}]
+        plugins = {"without plugin": [], "with plugin": [install], "without colors": plain}
+        typing = {(kind, plugin): [] for kind in ("csv", "txt") for plugin in plugins if (kind, plugin) != ("txt", "without colors")}
         for _ in range(runs):
             launch(folder, [
                 install, {"op": "open", "path": at("a.csv")}, until('"busy":false,"issues":0,"delimiter":"comma"', "first"), {"op": "wait", "ms": 500},
@@ -141,13 +145,15 @@ def main():
             piece.append(read(folder, "done")["longest"])
             for (kind, plugin), values in typing.items():
                 # The pause: the check after opening is over. While keys come it does not start.
-                launch(folder, [install] * plugin + [
+                is_whole = (kind, plugin) == ("csv", "with plugin")
+                launch(folder, plugins[plugin] + [
                     {"op": "open", "path": at("a." + kind)}, {"op": "wait", "ms": 1500},
                     {"op": "bench", "count": 100, "at": 0.5, "intervalMs": 30, "path": at("typing")}]
-                    + [until("", "after")] * (plugin and kind == "csv"))
-                if plugin and kind == "csv":
+                    + [until("", "after")] * is_whole)
+                if is_whole:
                     # The events of the opening are in it too: they are few.
                     own.append(read(folder, "after")["typing"] / 100)
+                    paint.append(read(folder, "after")["painting"])
                 result = read(folder, "typing")
                 values.append((result["latencyMedianMs"], result["latencyP95Ms"]))
         print(f"{megabytes} MB, {records} records, median of {runs} runs")
@@ -155,9 +161,10 @@ def main():
         show("main", turn)
         show("piece", piece)
         show("own", own)
+        show("paint", paint)
         for (kind, plugin), values in typing.items():
             for i, name in enumerate(["median", "p95"]):
-                show(f"typing {name} .{kind} {'with' if plugin else 'without'} plugin", [v[i] for v in values])
+                show(f"typing {name} .{kind} {plugin}", [v[i] for v in values])
 
 
 if __name__ == "__main__":

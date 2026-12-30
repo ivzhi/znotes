@@ -87,6 +87,71 @@ final class CSVPluginTests: DecorationTestCase {
         XCTAssertNotNil(attribute(.underlineStyle, at: 8 + 3, as: Int.self))
     }
 
+    // MARK: Colors of the columns
+
+    /// Neighbors differ, the fifth column is as the first; the marks of issues are over the colors.
+    func testColumnsHaveColors() throws {
+        try open("a,b,c,d,e\n\"x\ny\",\"2\"z,3,4,5\n")
+        try until(issues: 1)
+        let colors = [0, 2, 4, 6, 8].map { color(at: $0) }
+        XCTAssertEqual(colors.dropFirst().prefix(3), [.linkColor, .secondaryLabelColor, .systemPurple])
+        XCTAssertEqual(colors[0], colors[4])
+        XCTAssertEqual(Set(colors).count, 4)
+        XCTAssertEqual([13, 16, 21, 23, 25].map { color(at: $0) }, colors, "the record goes on in the next line")
+        XCTAssertEqual(color(at: 1), colors[0], "a delimiter is as the text")
+        XCTAssertNotNil(attribute(.underlineStyle, at: 19, as: Int.self))
+        XCTAssertEqual(paragraph(at: 19)?.look?.backgrounds.map(\.color), [Decoration.Color.highlight.rawValue])
+        XCTAssertEqual(color(at: 19), .linkColor)
+    }
+
+    /// With the same key, before the next check.
+    func testColorsFollowTyping() throws {
+        try open("a,b\n1,2\n")
+        try until(issues: 0)
+        select(4)
+        type("0,")
+        XCTAssertEqual(color(at: 6), .linkColor)
+        XCTAssertEqual(color(at: 8), .secondaryLabelColor)
+        doc.undoManager.undo()
+        settle()
+        XCTAssertEqual(color(at: 6), .linkColor)
+        XCTAssertEqual(color(at: 4), color(at: 0))
+    }
+
+    func testColorsAreTurnedOnAndOff() throws {
+        let text = "a,b\n1,2\n"
+        try open(text)
+        try until(issues: 0)
+        let plain = color(at: 0)
+        for want in [plain, .linkColor, plain] {
+            XCTAssertEqual(runtime.runCommand(pluginID: id, commandID: "colors", doc: doc), ZnStatus(ZN_OK))
+            settle()
+            XCTAssertEqual(color(at: 2), want)
+        }
+        XCTAssertEqual(doc.text, text)
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// The beginning of the record may be above the screen.
+    func testAScrollKeepsTheColors() throws {
+        let cell = "\"" + String(repeating: "one, two\n", count: 300) + "\""
+        try open("a,b,c\n1,\(cell),3\n" + String(repeating: "4,5,6\n", count: 2000))
+        try until(issues: 0)
+        for line in [0, 150, 290, 303, 1500, 2300, 303, 20] {
+            let start = editor.lineIndex.start(ofLine: line)
+            tv.scrollRangeToVisible(NSRange(location: start, length: 0))
+            settle()
+            runtime.scrolled(doc)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05)) // SCROLL comes once per frame
+            settle()
+            switch line {
+            case 0: XCTAssertEqual([0, 2, 4].map { color(at: $0) }, [color(at: 1), .linkColor, .secondaryLabelColor])
+            case 1...300: XCTAssertEqual([0, 5].map { color(at: start + $0) }, [.linkColor, .linkColor], "\(line)")
+            default: XCTAssertEqual([2, 4].map { color(at: start + $0) }, [.linkColor, .secondaryLabelColor], "\(line)")
+            }
+        }
+    }
+
     // MARK: The delimiter
 
     /// The plugin is not told the line break of the tab. When that one has taken the place of line feeds, it says so.
@@ -138,6 +203,8 @@ final class CSVPluginTests: DecorationTestCase {
     }
 
     // MARK: Helpers
+
+    private func color(at location: Int) -> NSColor? { attribute(.foregroundColor, at: location) }
 
     private func open(_ text: String) throws {
         if runtime.instances[id] == nil { try runtime.enable(id) }

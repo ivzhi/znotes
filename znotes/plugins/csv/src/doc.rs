@@ -107,6 +107,13 @@ impl Columns {
         known.checked_sub(1).map(|i| self.starts[i]).or(first)
     }
 
+    /// The first record from this place on, if its start is known for sure.
+    pub fn record_after(&self, from: u32) -> Option<u32> {
+        let i = self.starts.partition_point(|s| *s < from);
+        let first = Some(self.first).filter(|f| *f >= from);
+        first.or(self.starts.get(i).copied()).filter(|s| *s < self.valid)
+    }
+
     pub fn name(&self, column: u32) -> Option<&str> {
         let name = self.names.get(column as usize - 1).filter(|_| self.names_valid)?;
         Some(name.trim()).filter(|n| !n.is_empty())

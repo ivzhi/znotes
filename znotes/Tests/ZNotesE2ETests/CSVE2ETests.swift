@@ -150,6 +150,48 @@ final class CSVE2ETests: XCTestCase {
         }
     }
 
+    // MARK: Colors of the columns
+
+    /// The command is about one tab, the setting about all the others; neither touches the file.
+    func testColorsAreTurnedOffAndOn() throws {
+        let text = "a,b,c\n1,2,3\n", csv = try file("a.csv", text), other = try file("b.csv", text), txt = try file("a.txt", text)
+        let off = ["op": "pluginSettings", "name": id, "text": "{\"color_columns\": false}"]
+        for theme in [1, 2] {
+            try? FileManager.default.removeItem(atPath: path("support"))
+            try launch([
+                ["op": "theme", "index": theme], install(), open(csv), checked(0, "comma"), colored(4), ui("on"),
+                command("colors"), colored(0), ui("off"), sessionWritten,
+            ])
+            try launch([
+                open(csv), checked(0, "comma"), colored(0), open(other), checked(0, "comma"), colored(4),
+                off, colored(0), command("colors"), colored(4), command("colors"), colored(0),
+                open(csv), command("colors"), colored(4), ui("again"),
+                open(txt), command("colors"), has("status", "только в файлах .csv и .tsv"),
+            ])
+            XCTAssertTrue(try XCTUnwrap(json("off")["status"] as? String).hasPrefix("Раскраска столбцов выключена"))
+            XCTAssertTrue(try menu("on").contains("Раскрасить столбцы"))
+            for name in ["on", "off", "again"] {
+                XCTAssertEqual(try json(name)["text"] as? String, text, name)
+                XCTAssertEqual(try json(name)["dirty"] as? Bool, false, name)
+            }
+            XCTAssertEqual(try Data(contentsOf: csv), Data(text.utf8))
+        }
+    }
+
+    /// From the end of a large file back to its start; the table comes and goes; another delimiter gives other columns.
+    func testColorsOfWhatIsSeen() throws {
+        let csv = try file("a.csv", String(repeating: "a,b,c;d\n", count: 50_000))
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), state("\"colored\":", "top"), press("cmd+down"), pause(200), command("test-state", path("bottom")),
+            command("table"), table(49_999, 2), command("delimiter-1"), checked(0, "comma"), command("table"), state("\"table\":null"), pause(200),
+            command("test-state", path("changed")), press("cmd+up"), pause(200), command("test-state", path("back")),
+        ])
+        for name in ["top", "bottom", "changed", "back"] {
+            let colored = try XCTUnwrap(json(name)["colored"] as? Int, name)
+            XCTAssertTrue((10...2000).contains(colored), "\(name): \(colored)")
+        }
+    }
+
     // MARK: The change of the delimiter
 
     /// CRLF, a BOM and quotes stay, undo and redo bring the delimiter back with the text.
@@ -719,6 +761,9 @@ final class CSVE2ETests: XCTestCase {
     private func state(_ want: String, _ name: String = "until-\(UUID().uuidString)") -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-state", "path": path(name), "pattern": want, "timeout": 20]
     }
+
+    /// The part on the screen has so many pieces of text in colors of columns.
+    private func colored(_ pieces: Int) -> [String: Any] { state("\"colored\":\(pieces),") }
 
     private func click(_ item: String) -> [String: Any] { ["op": "toolbarClick", "name": item] }
     private func press(_ key: String) -> [String: Any] { ["op": "press", "name": key] }
