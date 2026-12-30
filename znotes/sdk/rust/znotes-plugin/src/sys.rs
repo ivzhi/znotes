@@ -7,6 +7,7 @@ pub const ZN_ABI_VERSION: u32 = 1;
 pub const ZN_ABI_DRAFT_REVISION: u32 = 4;
 pub const ZN_DOC_STATE_MAX: u32 = 4096;
 pub const ZN_WIDGET_TEXT_MAX: u32 = 256;
+pub const ZN_SYNTAX_LANGUAGE_MAX: u32 = 64;
 pub const ZN_STATUS_MAX: u32 = 1024;
 pub type ZnStatus = i32;
 pub const ZN_OK: _bindgen_ty_1 = 0;
@@ -154,6 +155,7 @@ pub type ZnDecorationKind = ::core::ffi::c_uint;
 pub const ZN_DECO_REVEAL_ON_CARET_LINE: _bindgen_ty_5 = 1;
 pub const ZN_DECO_WIDE: _bindgen_ty_5 = 2;
 pub const ZN_DECO_LAYOUT: _bindgen_ty_5 = 4;
+pub const ZN_DECO_SYNTAX: _bindgen_ty_5 = 8;
 pub type _bindgen_ty_5 = ::core::ffi::c_uint;
 pub const ZN_STYLE_BOLD: _bindgen_ty_6 = 1;
 pub const ZN_STYLE_ITALIC: _bindgen_ty_6 = 2;
@@ -223,6 +225,14 @@ pub struct ZnLayout {
     pub rule_width: f32,
     pub indent: f32,
     pub hang: u32,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct ZnSyntax {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub code: ZnRange,
+    pub language: ZnStr,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

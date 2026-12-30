@@ -290,6 +290,39 @@ final class DecorationStoreTests: XCTestCase {
         XCTAssertEqual(p.revealed, [])
     }
 
+    /// What is code moves with the edits, the text typed at its edges is a part of it, and it never leaves its decoration.
+    func testCodeMovesWithTheText() throws {
+        let p = Page("a\n```js\nb\n```\nc")
+        func put(_ language: String) throws -> DecorationStore.Change {
+            var d = bold(p.range("```js\nb\n```"))
+            d.syntax = .init(code: p.range("b"), language: language)
+            return try p.put([d])
+        }
+        func code() -> String? { p.all.first?.decoration.syntax.map { p.text.substring(with: $0.code) } }
+        XCTAssertFalse(p.store.hasCode)
+        XCTAssertEqual(p.texts(try put("js").lines), ["```js\nb\n```\n"])
+        XCTAssertTrue(p.store.hasCode)
+        // Another name is no reason to draw the lines again.
+        XCTAssertEqual(try put("jsx").lines, [])
+        XCTAssertEqual(p.all.first?.decoration.syntax?.language, "jsx")
+        p.edit(p.start(1), "long ")
+        XCTAssertEqual(code(), "b")
+        p.edit(NSRange(location: p.range("b").location, length: 0), "x")
+        XCTAssertEqual(code(), "xb")
+        p.edit(NSRange(location: NSMaxRange(p.range("b")), length: 0), "\ny")
+        XCTAssertEqual(code(), "xb\ny")
+        // Together with the end of the decoration, and with its start.
+        p.edit(p.range("y\n```\nc"), "z")
+        XCTAssertEqual(code(), "xb\n")
+        p.edit(p.range("```js\nx"), "")
+        XCTAssertEqual(code(), "b\n")
+        let all = try XCTUnwrap(p.all.first?.decoration), r = try XCTUnwrap(all.syntax?.code)
+        XCTAssertEqual(NSUnionRange(all.range, r), all.range)
+        // Code in one color again: the old colors have to go.
+        XCTAssertEqual(try p.put([bold(all.range)]).lines.count, 1)
+        XCTAssertFalse(p.store.hasCode)
+    }
+
     func testBlockAndSeveralCursorsShowEverythingOnTheirLines() throws {
         let p = Page("*1\n*2\n*3\n*4\n*5\n*6")
         try p.put((1...6).map { line in

@@ -144,6 +144,8 @@ pub struct Look {
     layouts: bool,
     /// znotes puts marks of lists to the left of their text (`decorations.layout.hang`). An older one shows the source.
     hangs: bool,
+    /// znotes colors blocks of code (`decorations.syntax`). In an older one they have one color.
+    syntax: bool,
     /// Names of alerts, in the order of `Alert::ALL`. `None`: znotes cannot show a text in place of the source or has no
     /// colors for them. They look like quotes there.
     alerts: Option<[Cow<'static, str>; 5]>,
@@ -172,6 +174,7 @@ impl Look {
             scripts,
             layouts: false,
             hangs: false,
+            syntax: false,
             alerts,
             texts,
             emoji: Identity::default(),
@@ -181,6 +184,11 @@ impl Look {
     pub fn with_layouts(mut self, layouts: bool, hangs: bool) -> Look {
         self.layouts = layouts;
         self.hangs = layouts && hangs && self.texts;
+        self
+    }
+
+    pub fn with_syntax(mut self, syntax: bool) -> Look {
+        self.syntax = syntax;
         self
     }
 
@@ -309,6 +317,11 @@ impl Look {
                     What::Hang(h) => (0, laid(block(ZN_COLOR_NONE, ZN_COLOR_NONE), look::hang(*h))),
                     What::Lines(l) => (0, laid(block(ZN_COLOR_NONE, ZN_COLOR_NONE), look::lines(*l, self.font as f32))),
                     What::Style(s) => (0, style(*s, self.scripts, self.layouts)),
+                    What::Syntax(s) => {
+                        let mono = style(Style::Mono, self.scripts, self.layouts);
+                        let code = || Syntax { code: s.code, language: s.language.clone().into() };
+                        (0, if self.syntax { DecorationKind::Syntax(Box::new(mono), code()) } else { mono })
+                    }
                     What::Block(b) => {
                         let (bg, bar, layout) = match b {
                             Block::Alert(a) if self.alerts.is_some() => (ZN_COLOR_NONE, a.color(), look::quote()),
@@ -1242,6 +1255,21 @@ mod tests {
         };
         assert_eq!(scale(look("a `b`")), Some(0.0));
         assert_eq!(scale(look("a `b`").with_layouts(true, true)), Some(look::CODE));
+    }
+
+    /// An older znotes gets the same block in one color.
+    #[test]
+    fn code_with_a_language() {
+        let text = "```js\na\n```\n\n```\nb\n```";
+        let styles = |l: Look| -> Vec<DecorationKind> {
+            let is_text = |k: &DecorationKind| matches!(k, DecorationKind::Style { .. } | DecorationKind::Syntax(..));
+            l.layer().into_iter().map(|d| d.kind).filter(is_text).collect()
+        };
+        let mono = style(Style::Mono, true, true);
+        assert_eq!(styles(look(text).with_layouts(true, true)), [mono.clone(), mono.clone()]);
+        let code = Syntax { code: Range16::new(6, 1), language: "js".into() };
+        let colored = DecorationKind::Syntax(Box::new(mono.clone()), code);
+        assert_eq!(styles(look(text).with_layouts(true, true).with_syntax(true)), [colored, mono]);
     }
 
     /// FR-W4: headings of six levels differ, and every construction has its look.

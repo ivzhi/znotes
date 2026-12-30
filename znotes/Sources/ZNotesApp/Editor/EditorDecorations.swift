@@ -72,11 +72,40 @@ final class EditorDecorations {
         return placed
     }
 
+    // MARK: Code
+
+    private let codeColors = CodeColors()
+    var hasCode: Bool { store.hasCode }
+
+    /// `false`: nothing has changed.
+    func setCodeColors(on: Bool) -> Bool {
+        guard codeColors.isOn != on else { return false }
+        codeColors.isOn = on
+        return true
+    }
+
+    /// Tokens of every decoration with code among `placed`, relative to the start of `line`.
+    func codeTokens(_ placed: [DecorationStore.Placed], in line: NSRange) -> [[Token]] {
+        placed.compactMap(\.decoration.syntax).map { syntax in
+            codeColors.tokens(of: syntax.code, language: syntax.language, in: line, text: textView.text) {
+                // Also those that are shown now: the colors do not depend on the caret.
+                store.decorations(in: syntax.code).filter { $0.decoration.kind == .hide }.map(\.decoration.range).sorted { $0.location < $1.location }
+            }
+        }
+    }
+
+    /// Decorations with code that touch `range`.
+    func placedCode(in range: NSRange) -> [DecorationStore.Placed] {
+        store.hasCode ? store.decorations(in: range).filter { $0.decoration.syntax != nil } : []
+    }
+
     /// Lines with decorations in `range`: sorted, without gaps between neighbors.
-    func decoratedLines(in range: NSRange) -> [NSRange] {
-        guard !store.isEmpty else { return [] }
+    func decoratedLines(in range: NSRange) -> [NSRange] { store.isEmpty ? [] : lines(of: store.decorations(in: range)) }
+
+    /// The same of these decorations.
+    func lines(of placed: [DecorationStore.Placed]) -> [NSRange] {
         var out: [NSRange] = []
-        for r in store.decorations(in: range).map(\.decoration.range).sorted(by: { $0.location < $1.location }) {
+        for r in placed.map(\.decoration.range).sorted(by: { $0.location < $1.location }) {
             let a = lines.start(ofLine: lines.line(at: r.location)), last = lines.line(at: max(r.location, NSMaxRange(r) - 1))
             let b = last + 1 < lines.lineCount ? lines.start(ofLine: last + 1) : lines.length
             if let l = out.last, a <= NSMaxRange(l) { out[out.count - 1].length = max(NSMaxRange(l), b) - l.location }
@@ -90,7 +119,10 @@ final class EditorDecorations {
     func set(_ decorations: [Decoration], layer: DecorationStore.LayerID, revision: UInt64) throws {
         // The grid with the unfinished text goes: the text stays in the document, and this layer is for the text before it.
         if let cell = composedCell, cell.table.layer == layer, !decorations.contains(where: { $0.isTable && $0.id == cell.table.id }) { cellEditor?.finishComposition() }
-        apply(try store.replace(layer, with: decorations, revision: revision, lines: lines))
+        let hadCode = store.hasCode, change = try store.replace(layer, with: decorations, revision: revision, lines: lines)
+        apply(change)
+        // The language of a block or what is code in it may be another one: the lines that look different are found later.
+        if hadCode || store.hasCode { editor?.colorsChanged() }
         // A new layer may have another view for a widget that got none.
         widgetsWithoutView = widgetsWithoutView.filter { $0.layer != layer }
         layerRevision = revision
@@ -107,6 +139,7 @@ final class EditorDecorations {
     }
 
     private func apply(_ change: DecorationStore.Change) {
+        codeColors.textChanged()
         for id in change.releasedWidgets {
             widgetsWithoutView.remove(id)
             if let widget = widgetViews.removeValue(forKey: id) { release(widget) }
@@ -120,6 +153,7 @@ final class EditorDecorations {
 
     /// Before the plugins hear of the edit: they answer with layers for the new text. `edited` is in the new text.
     func textEdited(_ edited: NSRange, changeInLength delta: Int, revision: UInt64) {
+        codeColors.textChanged()
         outdated = outdated.map { $0.shifted(byEdit: edited, changeInLength: delta) }
         let edits = textView.editsBeingApplied?.map { DecorationStore.Edit($0.range, length: $0.replacement.utf16.count) }
         matchRange = nil
