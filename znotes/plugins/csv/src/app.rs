@@ -5,6 +5,7 @@ use crate::delimiter::detect;
 use crate::doc::{self, Choice, Columns, Issues, Summary};
 use crate::forms::{announce, auto_title, Shown, Window};
 use crate::parse::{last_column, Delimiter};
+use crate::table::{self, data::Data, Table, Widths};
 use crate::worker::{Change, Done, Job, Key, Out, Reading, Stamp, Task, Worker};
 use crate::{strings, testing};
 use std::cell::RefCell;
@@ -85,11 +86,13 @@ enum Kind {
 }
 
 /// Work that is being done for a tab.
-struct Work {
+pub struct Work {
     id: u64,
     kind: Kind,
     /// By a command: the user waits for the result.
-    asked: bool,
+    pub asked: bool,
+    /// The table on the screen waits for the text.
+    pub keep: bool,
     /// `None`: the whole text.
     part: Option<Range16>,
     /// The delimiter chosen in the window with the result before.
@@ -101,13 +104,13 @@ struct Work {
 }
 
 pub struct Tab {
-    doc: Doc,
+    pub doc: Doc,
     /// The tab has been on the screen, so its file is read.
-    is_awake: bool,
+    pub is_awake: bool,
     /// A `.csv` or a `.tsv`: it is checked by itself and has marks and buttons.
-    own: bool,
+    pub own: bool,
     tsv: bool,
-    choice: Choice,
+    pub choice: Choice,
     columns: Option<Columns>,
     /// The last check of the whole text is out of date, or there was none.
     is_stale: bool,
@@ -115,16 +118,21 @@ pub struct Tab {
     whole: Option<Issues>,
     /// Of the part that was checked last.
     part: Option<Issues>,
-    work: Option<Work>,
-    note: Option<(String, Instant)>,
+    pub work: Option<Work>,
+    pub note: Option<(String, Instant)>,
     /// What the status bar shows now.
     status: String,
     /// What the toolbar shows now.
-    toolbar: Option<(String, Choice, bool)>,
+    toolbar: Option<(String, Choice, bool, bool)>,
     /// What was chosen for the texts before and after a change of the delimiter: undo and redo bring it back.
     known: Vec<(Stamp, Choice)>,
     /// The one of `known` that the text was last.
     at: Option<usize>,
+    /// The panel for the table of the whole text, shown or not.
+    pub panel: Option<Panel>,
+    /// The table in place of the text.
+    pub table: Option<Table>,
+    pub widths: Widths,
 }
 
 pub struct App {
@@ -148,6 +156,10 @@ pub struct App {
 impl App {
     fn new(host: Host) -> Result<App> {
         for (id, title) in [
+            ("table", &strings::SHOW_TABLE),
+            ("table-part", &strings::SHOW_PART),
+            ("wider", &strings::WIDER),
+            ("narrower", &strings::NARROWER),
             ("check", &strings::CHECK),
             ("next", &strings::NEXT),
             ("previous", &strings::PREVIOUS),
@@ -210,6 +222,9 @@ impl App {
                     toolbar: None,
                     known: Vec::new(),
                     at: None,
+                    panel: table::create_panel(self.host, doc),
+                    table: None,
+                    widths: Widths::default(),
                 };
                 self.tabs.insert(doc.handle(), tab);
                 if self.host.active_doc()? == Some(doc) {
@@ -237,6 +252,8 @@ impl App {
                 }
                 self.show_status(key)?;
             }
+            Event::PanelVisibility { doc, panel, visible } => self.panel_turned(doc.handle(), panel, visible)?,
+            Event::PanelDestroyed { doc, panel } => self.panel_destroyed(doc.handle(), panel),
             Event::SettingsChanged { key } if key.is_empty() || key == SETTING => {
                 let on = self.host.setting_bool(SETTING).unwrap_or(true);
                 if std::mem::replace(&mut self.check_typing, on) != on {
@@ -261,10 +278,14 @@ impl App {
         let Some(key) = doc.map(|d| d.handle()).filter(|k| self.tabs.contains_key(k)) else { return Ok(()) };
         self.wake(key)?;
         match id {
+            "table" => self.switch_table(key),
+            "table-part" => self.show_part(key),
+            "wider" | "narrower" => self.widen(key, id == "wider"),
             "check" => self.check(key),
             "next" => self.go(key, true),
             "previous" => self.go(key, false),
             "convert" => self.ask(key),
+            "header" if self.choose_for_part(key, None) => self.show_toolbar(key),
             "header" => {
                 let choice = self.tabs[&key].choice;
                 self.choose(key, Choice { header: !choice.header, ..choice })
@@ -275,8 +296,12 @@ impl App {
                     .strip_prefix("delimiter")
                     .and_then(|n| n.get(1..)?.parse::<usize>().ok())
                     .ok_or(Error::NOT_FOUND)?;
+                let delimiter = n.checked_sub(1).map(|n| Delimiter::ALL[n.min(3)]);
+                if self.choose_for_part(key, Some(delimiter)) {
+                    return self.show_toolbar(key);
+                }
                 let choice = self.tabs[&key].choice;
-                self.choose(key, Choice { delimiter: n.checked_sub(1).map(|n| Delimiter::ALL[n.min(3)]), ..choice })
+                self.choose(key, Choice { delimiter, ..choice })
             }
         }
     }
@@ -287,10 +312,12 @@ impl App {
     /// have to read it from the disk.
     ///
     /// The name is looked at every time: znotes does not tell when a file is renamed in the tree of folders.
-    fn wake(&mut self, key: Key) -> Result<()> {
+    pub fn wake(&mut self, key: Key) -> Result<()> {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         tab.is_awake = true;
-        self.look_at_name(key)
+        self.look_at_name(key)?;
+        self.table_if_needed(key);
+        Ok(())
     }
 
     fn look_at_name(&mut self, key: Key) -> Result<()> {
@@ -323,12 +350,21 @@ impl App {
         }
         let own = tab.own;
         tab.is_stale = true;
+        if let Some(table) = &mut tab.table {
+            table.edited();
+        }
+        let table = tab.table.as_ref().map(|t| t.part.is_some());
         if own {
             // The next check is of the whole text.
             tab.part = None;
         }
         let work = tab.work.take();
-        if own {
+        if table == Some(true) {
+            self.close_part_later(key);
+        }
+        if table == Some(false) {
+            self.start(key, table::PAUSE, false, None, None);
+        } else if own {
             self.start(key, PAUSE, false, None, None);
         } else {
             self.worker.stop(key);
@@ -361,6 +397,7 @@ impl App {
             end: None,
             inside: false,
             job: Job::Stamp,
+            keep: false,
         };
         self.worker.start(key, id, task);
         Ok(())
@@ -405,6 +442,11 @@ impl App {
         if tab.own {
             tab.part = None;
             self.start(key, Duration::ZERO, false, None, None);
+            self.choice_changed(key);
+            return self.show_toolbar(key);
+        }
+        if tab.table.is_some() {
+            self.choice_changed(key);
             return self.show_toolbar(key);
         }
         // There are no buttons to show the choice.
@@ -422,34 +464,53 @@ impl App {
         if self.is_converting(key) {
             self.stop(key)?;
         }
-        let doc = self.tabs[&key].doc;
-        let mut ranges = doc.selection()?.ranges;
-        ranges.retain(|r| !r.is_empty());
-        let part = match &*ranges {
-            [] => None,
-            [one] => Some(*one).filter(|r| doc.info().is_ok_and(|i| r.len < i.length)),
-            _ => return self.tell(key, &strings::SEVERAL.get(self.host)),
+        // What the table shows, or what is selected in the text.
+        let part = match self.tabs[&key].table.as_ref().map(Table::range) {
+            Some(shown) => shown,
+            None => match self.selected_part(key)? {
+                Ok(part) => part,
+                Err(()) => return self.tell(key, &strings::SEVERAL.get(self.host)),
+            },
         };
         self.start(key, Duration::ZERO, true, part, None);
         Ok(())
+    }
+
+    /// The selected part of the text; `None`: nothing is selected, or all of it. `Err`: there are several.
+    pub fn selected_part(&self, key: Key) -> Result<std::result::Result<Option<Range16>, ()>> {
+        let doc = self.tabs[&key].doc;
+        let mut ranges = doc.selection()?.ranges;
+        ranges.retain(|r| !r.is_empty());
+        Ok(match &*ranges {
+            [] => Ok(None),
+            [one] => Ok(Some(*one).filter(|r| doc.info().is_ok_and(|i| r.len < i.length))),
+            _ => Err(()),
+        })
     }
 
     /// From the window with the result: the same text with another delimiter.
     pub fn check_again(&mut self, key: Key, part: Option<Range16>, rev: u64, chosen: Option<Delimiter>) {
         let is_same = self.tabs.get(&key).and_then(|t| t.doc.info().ok()).is_some_and(|i| i.rev == rev);
         if is_same {
+            let shown = self.tabs.get_mut(&key).and_then(|t| t.table.as_mut()?.part.as_mut());
+            if let Some(shown) = shown.filter(|p| Some(p.range) == part) {
+                shown.delimiter = chosen;
+            }
             self.start(key, Duration::ZERO, true, part, chosen);
         }
     }
 
     /// Instead of the work that is being done for the tab.
-    fn start(&mut self, key: Key, after: Duration, asked: bool, part: Option<Range16>, chosen: Option<Delimiter>) {
-        // A check that comes by itself waits: the change of the delimiter brings one with it.
+    pub fn start(&mut self, key: Key, after: Duration, asked: bool, part: Option<Range16>, chosen: Option<Delimiter>) {
+        // A check that comes by itself, or for a table, waits: the change of the delimiter brings one with it.
         if !asked && self.is_converting(key) {
             return;
         }
         let id = self.id();
         let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let table = tab.table.as_ref().filter(|t| t.range() == part);
+        let shown = table.and_then(|t| t.part.as_ref());
+        let chosen = chosen.or(shown.and_then(|p| p.delimiter));
         let inside = tab.own && part.is_some();
         // A part of a CSV file is read as the file, any other part has a delimiter of its own.
         let of_tab = tab.choice.delimiter.filter(|_| tab.own || part.is_none());
@@ -458,10 +519,17 @@ impl App {
             (None, Some(c)) if inside && !tab.is_stale => Reading::By(c.delimiter),
             _ => Reading::Detect { tsv: tab.tsv, in_whole: inside },
         };
+        // The user may say about a part in a table that it has a header.
+        let (header, inside) = match shown.and_then(|p| p.header) {
+            Some(header) => (header, false),
+            None => (tab.choice.header, inside),
+        };
         let start = part.map_or(0, |p| p.start);
-        tab.work = Some(Work { chosen, ..Work::new(id, Kind::Check, asked, part) });
+        let keep = table.is_some();
+        tab.work = Some(Work { keep, chosen, ..Work::new(id, Kind::Check, asked, part) });
         let job = Job::Check { stamp: part.is_none() && !tab.known.is_empty() };
-        self.worker.start(key, id, Task { after, reading, header: tab.choice.header, start, end: None, inside, job });
+        let task = Task { after, reading, header, start, end: None, inside, job, keep };
+        self.worker.start(key, id, task);
     }
 
     fn is_converting(&self, key: Key) -> bool {
@@ -469,24 +537,49 @@ impl App {
         work.is_some_and(|w| matches!(w.kind, Kind::Convert(_)))
     }
 
+    /// The table has stopped the check of the file.
+    pub fn check_if_needed(&mut self, key: Key) {
+        if self.tabs.get(&key).is_some_and(|t| t.own && t.is_awake && t.is_stale && t.work.is_none()) {
+            self.start(key, PAUSE, false, None, None);
+        }
+    }
+
     fn stop(&mut self, key: Key) -> Result<()> {
         self.worker.stop(key);
-        if let Some(work) = self.tabs.get_mut(&key).and_then(|t| t.work.take()) {
-            self.show_toolbar(key)?;
-            let text = if matches!(work.kind, Kind::Convert(_)) { &strings::CHANGE_STOPPED } else { &strings::STOPPED };
-            self.tell(key, &text.get(self.host))?;
-            if matches!(work.kind, Kind::Convert(_)) {
-                self.resume(key);
-            }
+        let Some(work) = self.tabs.get_mut(&key).and_then(|t| t.work.take()) else { return Ok(()) };
+        let is_change = matches!(work.kind, Kind::Convert(_));
+        // A table without its text, or with an old one, is not left on the screen. A change of the delimiter that has
+        // come instead of its reading is another matter: the reading begins again.
+        let is_closed = !is_change && self.close_stale_table(key)?;
+        self.show_toolbar(key)?;
+        let text = match is_change {
+            true => &strings::CHANGE_STOPPED,
+            false if is_closed && !work.asked => &strings::READING_STOPPED,
+            false => &strings::STOPPED,
+        };
+        self.tell(key, &text.get(self.host))?;
+        if is_change {
+            self.resume(key);
         }
         Ok(())
     }
 
-    /// A change of the delimiter that has changed nothing has come instead of the check that waited.
-    fn resume(&mut self, key: Key) {
-        if self.tabs.get(&key).is_some_and(|t| t.own && t.is_stale) {
-            self.start(key, PAUSE, false, None, None);
+    /// There will be no text for the table. False: it needs none.
+    fn close_stale_table(&mut self, key: Key) -> Result<bool> {
+        let is_stale = self.tabs.get(&key).and_then(|t| t.table.as_ref()).is_some_and(|t| !t.is_fresh);
+        if is_stale {
+            self.show_text(key, false)?;
+            // The user has stopped the reading of this text: it does not begin again before an edit.
+            self.worker.stop(key);
+            self.tabs.entry(key).and_modify(|t| t.work = None);
         }
+        Ok(is_stale)
+    }
+
+    /// A change of the delimiter that has changed nothing has come instead of a check or of the reading for a table.
+    fn resume(&mut self, key: Key) {
+        self.table_if_needed(key);
+        self.check_if_needed(key);
     }
 
     fn worker_says(&mut self, out: Out) {
@@ -502,6 +595,7 @@ impl App {
             if let Some(tab) = self.tabs.get_mut(&key) {
                 tab.work = None;
             }
+            let _ = self.close_stale_table(key);
             // The tab may be gone: there is nobody to tell then.
             let _ = self.show_toolbar(key).and_then(|()| self.show_status(key));
         }
@@ -525,15 +619,18 @@ impl App {
         // A change of the delimiter takes the whole text: it tells which text it was.
         let total = work.part.filter(|_| work.kind == Kind::Check).map_or(info.length, |p| p.end());
         if total > LARGEST * 1_000_000 {
-            let (asked, kind) = (work.asked, work.kind);
+            let (asked, kind) = (work.asked || work.keep, work.kind);
             self.worker.stop(key);
             self.tabs.entry(key).and_modify(|t| {
                 (t.work, t.columns, t.whole, t.part) = (None, None, None, None);
             });
             doc.clear_decorations(LAYER)?;
+            let is_closed = self.close_stale_table(key)?;
+            let largest = LARGEST.to_string();
             let text = match kind {
                 Kind::Convert(_) => strings::TOO_LARGE_TO_CHANGE.get(self.host).into_owned(),
-                _ => strings::TOO_LARGE.with(self.host, &[&LARGEST.to_string()]),
+                _ if is_closed => strings::TABLE_TOO_LARGE.with(self.host, &[&largest]),
+                _ => strings::TOO_LARGE.with(self.host, &[&largest]),
             };
             // VoiceOver says it only when it was asked for.
             return if asked { self.tell(key, &text) } else { self.note(key, &text) };
@@ -569,13 +666,13 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         let Some(work) = tab.work.take() else { return Ok(()) };
         match done {
-            Some(Done::Checked(report, stamp)) => {
+            Some(Done::Checked(report, stamp, table)) => {
                 if stamp.map(|s| self.recall(key, s)).transpose()?.unwrap_or(false) {
                     // It was read by another delimiter.
                     self.start(key, Duration::ZERO, work.asked, work.part, work.chosen);
                     return Ok(());
                 }
-                self.checked(key, doc, &work, *report, clock)
+                self.checked(key, doc, &work, (*report, table), clock)
             }
             Some(Done::Stamped(stamp)) => self.recall(key, stamp).map(drop),
             Some(Done::Converted(change)) => self.converted(key, doc, &work, *change),
@@ -590,27 +687,42 @@ impl App {
                 if is_change {
                     self.resume(key);
                 }
+                let is_closed = !is_change && self.close_stale_table(key)?;
                 self.show_toolbar(key)?;
-                let text = if is_change { &strings::CHANGE_FAILED } else { &strings::FAILED };
+                let text = match is_change {
+                    true => &strings::CHANGE_FAILED,
+                    false if is_closed && !work.asked => &strings::TABLE_FAILED,
+                    false => &strings::FAILED,
+                };
                 self.tell(key, &text.get(self.host))
             }
         }
     }
 
-    fn checked(&mut self, key: Key, doc: Doc, work: &Work, report: Report, clock: Instant) -> Result<()> {
+    fn checked(
+        &mut self,
+        key: Key,
+        doc: Doc,
+        work: &Work,
+        (report, table): (Report, Option<Box<Data>>),
+        clock: Instant,
+    ) -> Result<()> {
         let check_typing = self.check_typing;
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         self.checks += 1;
         let (columns, issues, summary) = doc::split(report);
         let own = tab.own;
         if work.part.is_some() {
-            tab.part = Some(issues);
+            // Reading for a table is not a check.
+            if work.asked {
+                tab.part = Some(issues);
+            }
         } else {
             (tab.columns, tab.is_stale) = (Some(columns), false);
             if work.asked {
                 tab.part = None;
             }
-            if work.asked || check_typing {
+            if work.asked || (own && check_typing) {
                 tab.whole = Some(issues);
             }
             if own && check_typing {
@@ -622,6 +734,12 @@ impl App {
             // The check of a part has come instead of that of the whole text.
             self.start(key, PAUSE, false, None, None);
         }
+        // The table may be another one by now.
+        let is_shown = tab_shows(self.tabs.get(&key), work.part);
+        if let Some(table) = table.filter(|_| is_shown) {
+            self.table_ready(key, *table)?;
+        }
+        self.table_if_needed(key);
         self.show_toolbar(key)?;
         self.longest = self.longest.max(clock.elapsed());
         if work.asked {
@@ -638,14 +756,14 @@ impl App {
             return Ok(());
         }
         let Some(tab) = self.tabs.get(&key) else { return Ok(()) };
-        let doc = tab.doc;
-        let mut ranges = doc.selection()?.ranges;
-        ranges.retain(|r| !r.is_empty());
-        let info = doc.info()?;
-        let part = match &*ranges {
-            [] => None,
-            [one] => Some(*one).filter(|r| r.len < info.length),
-            _ => return self.tell(key, &strings::SEVERAL_TO_CHANGE.get(self.host)),
+        let info = tab.doc.info()?;
+        // What the table shows, or what is selected in the text.
+        let part = match tab.table.as_ref().map(Table::range) {
+            Some(shown) => shown,
+            None => match self.selected_part(key)? {
+                Ok(part) => part,
+                Err(()) => return self.tell(key, &strings::SEVERAL_TO_CHANGE.get(self.host)),
+            },
         };
         let from = self.reading(key, part)?;
         self.show_question(key, part, info.rev, from);
@@ -655,6 +773,14 @@ impl App {
     /// The delimiter the text or its part is read by now.
     fn reading(&self, key: Key, part: Option<Range16>) -> Result<Option<Delimiter>> {
         let tab = &self.tabs[&key];
+        // The table of a part may read it in its own way.
+        let shown = tab.table.as_ref().filter(|t| part.is_some() && t.range() == part);
+        if let Some(t) = shown {
+            let chosen = t.part.as_ref().and_then(|p| p.delimiter);
+            if let Some(d) = chosen.map(Some).or_else(|| t.data().map(|d| d.delimiter)) {
+                return Ok(d);
+            }
+        }
         if let Some(d) = tab.choice.delimiter.filter(|_| tab.own || part.is_none()) {
             return Ok(Some(d));
         }
@@ -717,6 +843,7 @@ impl App {
             end: part.map(|p| p.end()),
             inside: false,
             job: Job::Convert { to, tsv: tab.tsv, marks: [cursor, top] },
+            keep: false,
         };
         self.worker.start(key, id, task);
         Ok(())
@@ -765,6 +892,10 @@ impl App {
                 tab.at = Some(tab.remember(change.after, tab.choice));
             }
         }
+        if is_same {
+            // No edit comes that would read the text again.
+            self.resume(key);
+        }
         self.show_toolbar(key)?;
         let text = if has_other_breaks {
             strings::BREAKS_CHANGED.get(self.host).into_owned()
@@ -778,6 +909,8 @@ impl App {
 
     /// The text has an error: it is shown, and nothing is changed.
     fn refused(&mut self, key: Key, doc: Doc, error: &Finding) -> Result<()> {
+        // The error is shown in the text.
+        self.show_text(key, false)?;
         doc.set_selection(&[Range16::new(error.at, 0)])?;
         self.resume(key);
         self.show_toolbar(key)?;
@@ -796,6 +929,7 @@ impl App {
             tab.note = None;
         }
         if let Some(f) = &report.first {
+            self.show_text(key, false)?;
             doc.set_selection(&[Range16::new(f.at, 0)])?;
         }
         self.show_status(key)?;
@@ -835,6 +969,7 @@ impl App {
             return self.tell(key, &strings::GOOD.get(self.host));
         };
         tab.note = None;
+        self.show_text(key, false)?;
         doc.set_selection(&[Range16::new(finding.at, 0)])?;
         self.say(&doc::describe(self.host, &finding));
         self.show_status(key)
@@ -842,7 +977,7 @@ impl App {
 
     // ---- What is shown -------------------------------------------------------------------------------------
 
-    fn say(&mut self, text: &str) {
+    pub fn say(&mut self, text: &str) {
         announce(text);
         if self.testing {
             self.announced.push(text.to_string());
@@ -850,7 +985,7 @@ impl App {
     }
 
     /// A message for the user, also for VoiceOver.
-    fn tell(&mut self, key: Key, text: &str) -> Result<()> {
+    pub fn tell(&mut self, key: Key, text: &str) -> Result<()> {
         self.say(text);
         self.note(key, text)
     }
@@ -862,16 +997,27 @@ impl App {
         self.show_status(key)
     }
 
-    fn show_status(&mut self, key: Key) -> Result<()> {
+    pub fn show_status(&mut self, key: Key) -> Result<()> {
         let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.is_awake) else { return Ok(()) };
         let host = self.host;
         let mut parts = Vec::new();
-        if let Some((percent, kind)) = tab.work.as_ref().and_then(|w| Some((w.percent?, w.kind))) {
-            let text = if matches!(kind, Kind::Convert(_)) { &strings::CHANGING } else { &strings::CHECKING };
+        if let Some((work, percent)) = tab.work.as_ref().and_then(|w| Some((w, w.percent?))) {
+            let text = match work.kind {
+                Kind::Convert(_) => &strings::CHANGING,
+                _ if work.keep && !work.asked => &strings::READING,
+                _ => &strings::CHECKING,
+            };
             parts.push(text.with(host, &[&percent.to_string()]));
         }
         parts.extend(tab.note.iter().map(|n| n.0.clone()));
-        if tab.own || tab.part.is_some() || tab.whole.is_some() {
+        if let Some(table) = &tab.table {
+            // The cursor is not seen: the current cell is in its place.
+            if let Some(((cell, unit), data)) = table.current().zip(table.data()) {
+                let here = [&tab.part, &tab.whole].into_iter().flatten().find_map(|i| i.under(unit));
+                parts.extend(here.map(|f| doc::describe(host, f)));
+                parts.push(table::place(host, &data, cell));
+            }
+        } else if tab.own || tab.part.is_some() || tab.whole.is_some() {
             let cursor = tab.doc.selection()?.ranges.first().map_or(0, |r| r.start);
             // The status bar may be too narrow for both: the issue under the cursor comes before the column.
             let here = [&tab.part, &tab.whole].into_iter().flatten().find_map(|i| i.under(cursor));
@@ -893,21 +1039,27 @@ impl App {
         Ok(())
     }
 
-    fn show_toolbar(&mut self, key: Key) -> Result<()> {
+    pub fn show_toolbar(&mut self, key: Key) -> Result<()> {
         let host = self.host;
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
-        let auto =
-            auto_title(host, tab.columns.as_ref().map(|c| c.delimiter).filter(|_| tab.choice.delimiter.is_none()));
+        let choice = tab.table.as_ref().map_or(tab.choice, |t| t.choice(tab.choice));
+        let found = match &tab.table {
+            Some(t) if t.part.is_some() => t.data().map(|d| d.delimiter),
+            _ => tab.columns.as_ref().map(|c| c.delimiter),
+        };
+        let auto = auto_title(host, found.filter(|_| choice.delimiter.is_none()));
         let is_long = tab.work.as_ref().is_some_and(|w| w.percent.is_some());
-        let now = (auto, tab.choice, is_long);
-        if !tab.own && !is_long {
+        let is_table = tab.table.is_some();
+        let now = (auto, choice, is_long, is_table);
+        if !tab.own && !is_long && !is_table {
             return if tab.toolbar.take().is_some() { host.set_toolbar(Some(tab.doc), &[]) } else { Ok(()) };
         }
         if tab.toolbar.as_ref() == Some(&now) {
             return Ok(());
         }
         let text = |t: &strings::Text| t.get(host);
-        let [stop, delimiter, header, check, next, previous] = [
+        let [table, stop, delimiter, header, check, next, previous] = [
+            text(&strings::SHOW_TABLE),
             text(&strings::STOP),
             text(&strings::DELIMITER),
             text(&strings::HEADER),
@@ -920,13 +1072,14 @@ impl App {
         if is_long {
             items.push(ToolbarItem::button("stop", &stop, "stop").symbol("stop.circle"));
         }
-        if tab.own {
+        if tab.own || is_table {
             let options = [&*now.0].into_iter().chain(titles.iter().map(|t| &**t)).collect();
-            let chosen = tab.choice.delimiter.and_then(|d| Delimiter::ALL.iter().position(|x| *x == d));
+            let chosen = choice.delimiter.and_then(|d| Delimiter::ALL.iter().position(|x| *x == d));
             items.extend([
+                ToolbarItem::toggle("table", &table, "table", is_table).symbol("tablecells"),
                 ToolbarItem::dropdown("delimiter", &delimiter, "delimiter", options)
                     .selected(chosen.map_or(0, |i| i as u16 + 1)),
-                ToolbarItem::toggle("header", &header, "header", tab.choice.header)
+                ToolbarItem::toggle("header", &header, "header", choice.header)
                     .symbol("rectangle.topthird.inset.filled"),
                 ToolbarItem::separator("line"),
                 ToolbarItem::button("check", &check, "check").symbol("checkmark.circle"),
@@ -949,8 +1102,12 @@ impl App {
 
 impl Work {
     fn new(id: u64, kind: Kind, asked: bool, part: Option<Range16>) -> Work {
-        Work { id, kind, asked, part, chosen: None, rev: None, percent: None }
+        Work { id, kind, asked, keep: false, part, chosen: None, rev: None, percent: None }
     }
+}
+
+fn tab_shows(tab: Option<&Tab>, part: Option<Range16>) -> bool {
+    tab.and_then(|t| t.table.as_ref()).is_some_and(|t| t.range() == part)
 }
 
 impl Tab {

@@ -8,6 +8,7 @@ use crate::check::{check, utf16, Finding, Report};
 use crate::convert::{convert, edits, split_feeds};
 use crate::delimiter::detect;
 use crate::parse::{sep_line, Delimiter};
+use crate::table::data::Data;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 use std::ops::Range;
@@ -85,8 +86,8 @@ pub struct Change {
 
 #[derive(Debug)]
 pub enum Done {
-    /// With `Job::Check::stamp`: the stamp of the text.
-    Checked(Box<Report>, Option<Stamp>),
+    /// With `Job::Check::stamp`: the stamp of the text. With `Task::keep`: the text for the table.
+    Checked(Box<Report>, Option<Stamp>, Option<Box<Data>>),
     Stamped(Stamp),
     Converted(Box<Change>),
     /// The text has an error: nothing is changed.
@@ -133,6 +134,8 @@ pub struct Task {
     /// The part of a CSV file: its first record is a header only at the start of the file.
     pub inside: bool,
     pub job: Job,
+    /// The text is needed after the check: a table shows it.
+    pub keep: bool,
 }
 
 pub type Sink = Arc<dyn Fn(Out) -> bool + Send + Sync>;
@@ -415,8 +418,9 @@ fn examine(shared: &Shared, sink: &Sink, key: Key, w: &mut Work) -> Option<Done>
                 let first = sep_line(text).map_or(0, |l| l.end);
                 let header = task.header && (!task.inside || start <= first);
                 let report = check(text, start..end, delimiter, header, &mut |n| tell(n, part.len(), 50, 100))?;
-                let stamp = (task.job == Job::Check { stamp: true }).then(|| stamp(&[text]));
-                Some(Done::Checked(Box::new(report), stamp))
+                let stamp = matches!(task.job, Job::Check { stamp: true }).then(|| stamp(&[text]));
+                let table = task.keep.then(|| Box::new(Data::new(std::mem::take(text), start, &report)));
+                Some(Done::Checked(Box::new(report), stamp, table))
             }
         }
     }))
@@ -497,6 +501,7 @@ mod tests {
         end: None,
         inside: false,
         job: Job::Check { stamp: false },
+        keep: false,
     };
 
     fn worker() -> (Worker, Receiver<Out>) {
@@ -522,7 +527,7 @@ mod tests {
 
     fn report(out: Out) -> (Key, u64, Report) {
         match out {
-            Out::Done { key, job, done: Some(Done::Checked(r, _)) } => (key, job, *r),
+            Out::Done { key, job, done: Some(Done::Checked(r, ..)) } => (key, job, *r),
             other => panic!("{other:?}"),
         }
     }
@@ -570,7 +575,19 @@ mod tests {
         assert_eq!(report(serve(&mut w, &rx, "b", 1)).1, 4);
         w.start(1, 5, Task { after: Duration::from_millis(50), ..TASK });
         w.stop(1);
-        assert_eq!(rx.recv_timeout(Duration::from_millis(150)).unwrap_err(), RecvTimeoutError::Timeout);
+        assert_eq!(rx.recv_timeout(Duration::from_millis(150)).err(), Some(RecvTimeoutError::Timeout));
+    }
+
+    #[test]
+    fn a_table_gets_the_text() {
+        let (mut w, rx) = worker();
+        w.start(1, 1, Task { keep: true, start: 5, ..TASK });
+        let out = serve(&mut w, &rx, "note\na;b\n1;2\n", 3);
+        let Out::Done { done: Some(Done::Checked(_, _, Some(d))), .. } = out else { panic!("{out:?}") };
+        assert_eq!((d.rows(), d.value((0, 1)), d.unit_of((0, 1))), (1, Some("2".into()), Some(11)));
+        w.start(1, 2, TASK);
+        let out = serve(&mut w, &rx, "a;b\n", 3);
+        assert!(matches!(out, Out::Done { done: Some(Done::Checked(_, _, None)), .. }), "{out:?}");
     }
 
     #[test]

@@ -223,6 +223,24 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertEqual(try requests("drawn"), [first, second])
     }
 
+    // IVZH-347: the second click of a double click does not answer the question that has just come. One after a pause does.
+    func testTheSecondClickOnAFrame() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        let first = "https://example.com/t.puml", second = "https://example.org/moved.puml"
+        _ = try file("doc/a.puml", "!include ../common.puml\n!include \(first)\nA -> B")
+        _ = try file("common.puml", "class Common")
+        try launch([open(try file("doc/a.md", "x\n\n![](a.puml)\n")), command("test-web", "\(first)\nmoved\n\(second)"),
+                    command("test-web", "\(second)\ntext\nclass Far"), command("mode-wysiwyg"), state("\"a.puml\":\"frame+", timeout: 40),
+                    press("a.puml", "double"), state("\"second\":1", timeout: 40), pause(1500), md("files"),
+                    press("a.puml", "double"), state("\"second\":2", timeout: 40), pause(1500), md("web"),
+                    press("a.puml"), state("\"a.puml\":\"image", timeout: 40), md("drawn")])
+        XCTAssertEqual(try requests("files"), [])
+        XCTAssertTrue(try XCTUnwrap(images("files")["a.puml"]).hasPrefix("frame+ \(web)\n\(first) ("))
+        XCTAssertEqual(try requests("web"), [first])
+        XCTAssertTrue(try XCTUnwrap(images("web")["a.puml"]).hasPrefix("frame+ \(web)\n\(second) ("))
+        XCTAssertEqual(try requests("drawn"), [first, second])
+    }
+
     // FR-D24: what a frame asks for after the press has not been seen.
     func testTheButtonOfAFrameIsAboutWhatWasSeen() throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)

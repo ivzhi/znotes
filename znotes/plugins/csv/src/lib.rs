@@ -10,6 +10,7 @@ mod doc;
 mod forms;
 mod parse;
 mod strings;
+mod table;
 mod testing;
 mod worker;
 

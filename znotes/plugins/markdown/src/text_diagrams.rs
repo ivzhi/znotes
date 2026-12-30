@@ -163,6 +163,13 @@ impl Look {
         self.diagrams.values().filter(is_drawn).count()
     }
 
+    /// Tests: what the first diagram with an error says, if it has a button.
+    pub fn question_of_diagram(&self) -> Option<String> {
+        let d = self.drawn().filter_map(|d| self.diagrams.get(&d.0)).find(|d| d.bad.is_some())?;
+        let texts = d.view.texts();
+        texts.iter().any(|t| t.starts_with('[')).then(|| texts.join("\n"))
+    }
+
     /// Tests: every diagram that has been on the screen, as JSON.
     pub fn diagram_state(&self) -> String {
         let mut out = Vec::new();

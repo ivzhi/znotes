@@ -209,12 +209,32 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         let seen = "https://example.com/seen.puml", unseen = "https://example.org/unseen.puml"
         try launch([open(try file("a.md", "x\n\n" + block("!include \(seen)", "plantuml"))), command("mode-wysiwyg"), formatted,
                     state("[Загрузить]", timeout: 40), pause(300), md("0"),
-                    command("test-press-diagram", "0 \(unseen)"), pause(500), md("late"), press(0), pause(500), md("again")])
+                    command("test-press-diagram", "0 \(unseen)"), pause(500), md("late"), pause(700), press(0), pause(500), md("again")])
         XCTAssertTrue(try texts("0").contains(seen))
         XCTAssertEqual(try json("late.md")["requests"] as? [String], [])
         let late = try texts("late")
         XCTAssertTrue(late.contains(unseen) && late.contains("[Загрузить]"), "\(late)")
         XCTAssertEqual(try json("again.md")["requests"] as? [String], [unseen], "now it was seen")
+    }
+
+    // IVZH-347: the second click of a double click does not answer the question that has just come. One after a pause does.
+    func testTheSecondClick() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        let first = "https://example.com/t.puml", second = "https://example.org/moved.puml"
+        _ = try file("common.puml", "class Common")
+        let text = "x\n\n" + block("!include ../common.puml\n!include \(first)", "plantuml")
+        let double = command("test-press-diagram", "double")
+        try launch([open(try file("doc/a.md", text)), command("test-web", "\(first)\nmoved\n\(second)"),
+                    command("test-web", "\(second)\ntext\nclass Far"), command("mode-wysiwyg"), formatted, state("[Разрешить]", timeout: 40),
+                    double, state("\"second\":1", timeout: 40), pause(1500), md("files"),
+                    double, state("\"second\":2", timeout: 40), pause(1500), md("web"),
+                    press(0), drawn(1), md("drawn")])
+        let requests = { (name: String) in try self.json(name + ".md")["requests"] as? [String] }
+        XCTAssertEqual(try requests("files"), [])
+        XCTAssertTrue(try texts("files").contains(first) && texts("files").contains("[Загрузить]"))
+        XCTAssertEqual(try requests("web"), [first])
+        XCTAssertTrue(try texts("web").contains(second) && texts("web").contains("[Загрузить]"))
+        XCTAssertEqual(try requests("drawn"), [first, second])
     }
 
     // AC-D16, FR-D18: a diagram without colors of its own follows the theme, one of the author stands on a sheet.
