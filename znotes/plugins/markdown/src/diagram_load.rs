@@ -55,6 +55,8 @@ pub struct Source {
     pub text: Arc<str>,
     /// What the text may include. `None`: it includes nothing.
     pub includes: Option<Arc<Access>>,
+    /// `View::id`, if it is not the default one.
+    pub view: Option<u64>,
 }
 
 /// Why there is no picture.
@@ -278,7 +280,7 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
-    let Source { language, dark, text, includes } = source;
+    let Source { language, dark, text, includes, view } = source;
     let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
     // Paths of the others are not known.
     let mut most = ALL;
@@ -298,7 +300,7 @@ fn draw(
     loop {
         let (files, links) = included.as_ref().map(|i| (i.files(), i.links())).unwrap_or_default();
         let bounds = Bounds { until: work.until(TO_DRAW), most };
-        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links, bounds };
+        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links, bounds, view };
         let failure = match work.ask(&request.bytes(), |talk| read_drawing(talk))? {
             Ok(drawing) => {
                 let map = |root: Node| diagram_map::spots(root, drawing.size, language, &text);

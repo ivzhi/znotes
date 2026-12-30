@@ -127,6 +127,7 @@ pub fn name(language: Language) -> &'static str {
     match language {
         Language::Mermaid => "Mermaid",
         Language::PlantUml => "PlantUML",
+        Language::Structurizr => "Structurizr",
     }
 }
 
