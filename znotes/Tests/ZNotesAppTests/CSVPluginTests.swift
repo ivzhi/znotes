@@ -26,7 +26,8 @@ final class CSVPluginTests: DecorationTestCase {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
         setenv("ZNOTES_BUILTIN_PLUGINS_DIR", dist.path, 1)
-        setenv("ZNOTES_TEST_SCRIPT", "none", 1) // the commands `test-…` of the plugin
+        enablePluginTestCommands()
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "first", 1) // "the plugin was disabled" waits for nobody
         AppSettings().save()
         app = AppController()
         Self.keepAlive.append(app!)
@@ -34,7 +35,7 @@ final class CSVPluginTests: DecorationTestCase {
     }
 
     override func tearDown() {
-        for name in ["ZNOTES_SUPPORT_DIR", "ZNOTES_BUILTIN_PLUGINS_DIR", "ZNOTES_TEST_SCRIPT"] { unsetenv(name) }
+        for name in ["ZNOTES_SUPPORT_DIR", "ZNOTES_BUILTIN_PLUGINS_DIR", "ZNOTES_TEST_SCRIPT", "ZNOTES_TEST_ALERT_ANSWER"] { unsetenv(name) }
         if let app {
             for i in runtime.instances.keys { runtime.disable(i) }
             for w in app.windowControllers { w.window?.close() }
