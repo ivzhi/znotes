@@ -1,0 +1,8 @@
+# Examples of Structurizr DSL
+
+- `upstream/` is from [structurizr/java](https://github.com/structurizr/java), `structurizr-dsl/src/test/resources/dsl`,
+  release v5.0.3, commit `155da59dca85b2cd6d791c2e6355abaa0349f7f3`. Apache License 2.0, see `LICENSE`. The files are not
+  changed. Those that need other files, scripts or parts of the language that znotes does not have are not here.
+- `own/` is written for znotes: what the examples above do not touch.
+- `expected.txt` is what Structurizr itself makes of all of them: views, and what is in the static ones. It is written by
+  `scripts/structurizr-reference.sh`, which needs Java 17 and the network. The tests and the build need neither.
