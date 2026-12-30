@@ -48,8 +48,7 @@ final class SessionRestoreE2ETests: XCTestCase {
     }
 
     private func killHard(_ p: Process) {
-        kill(p.processIdentifier, SIGKILL)
-        p.waitUntilExit()
+        killAndWait(p)
         XCTAssertEqual(p.terminationReason, .uncaughtSignal)
     }
 

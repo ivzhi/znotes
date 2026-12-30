@@ -56,8 +56,7 @@ final class FontE2ETests: XCTestCase {
                               ["op": "mark", "path": done.path]])
         XCTAssertTrue(appears(done.path, from: app), "script did not finish")
         Thread.sleep(forTimeInterval: 2) // the usual delay of the session writer (1 s) is a part of the check: no quit writes it here
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
 
         let tabs = try restoredTabs()
         XCTAssertEqual(tabs.map { $0["monospaced"] as? Bool }, [false, true])

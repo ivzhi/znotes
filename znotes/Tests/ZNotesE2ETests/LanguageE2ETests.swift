@@ -18,7 +18,7 @@ class LanguageE2ECase: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        for p in launched where p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        for p in launched where p.isRunning { killAndWait(p) }
         if restarts { endRestartedCopies() }
         try? FileManager.default.removeItem(at: root)
     }

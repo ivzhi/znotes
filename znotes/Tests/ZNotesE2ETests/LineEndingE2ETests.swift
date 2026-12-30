@@ -44,8 +44,7 @@ final class LineEndingE2ETests: XCTestCase {
         let p = try launch(steps + [["op": "quit"]])
         let deadline = Date().addingTimeInterval(30)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); XCTFail("the script did not finish", line: line) }
-        p.waitUntilExit()
+        if p.isRunning { reportStuck(p); killAndWait(p); XCTFail("the script did not finish", line: line) }
         XCTAssertEqual(p.terminationStatus, 0, line: line)
     }
 
@@ -55,8 +54,7 @@ final class LineEndingE2ETests: XCTestCase {
         let p = try launch(steps + [["op": "mark", "path": mark]])
         XCTAssertTrue(appears(mark, from: p), "the script did not finish")
         Thread.sleep(forTimeInterval: 1.6)
-        kill(p.processIdentifier, SIGKILL)
-        p.waitUntilExit()
+        killAndWait(p)
     }
 
     private struct Tab { let id: String, text: String, ending: String, dirty: Bool, path: String?, selection: [Int] }

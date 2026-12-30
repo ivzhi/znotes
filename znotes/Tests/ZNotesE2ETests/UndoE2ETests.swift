@@ -17,7 +17,7 @@ final class UndoE2ETests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        for p in launched where p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        for p in launched where p.isRunning { killAndWait(p) }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -32,8 +32,7 @@ final class UndoE2ETests: XCTestCase {
                     let p = try launch(all, answers: nil)
                     XCTAssertTrue(appears(path("before.json"), from: p, within: 60), message)
                     Thread.sleep(forTimeInterval: 2) // longer than the usual delay of the session writer
-                    kill(p.processIdentifier, SIGKILL)
-                    p.waitUntilExit()
+                    killAndWait(p)
                 } else {
                     try run(all)
                 }
@@ -104,7 +103,7 @@ final class UndoE2ETests: XCTestCase {
     private func run(_ steps: [[String: Any]], answers: String? = nil, line: UInt = #line) throws {
         let p = try launch(steps + [["op": "quit"]], answers: answers, sessionDelay: 50)
         XCTAssertTrue(exits(p, within: 60), "the app did not quit", line: line)
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        if p.isRunning { killAndWait(p) }
         XCTAssertEqual(p.terminationReason, .exit, line: line)
         XCTAssertEqual(p.terminationStatus, 0, "a wait step timed out", line: line)
     }

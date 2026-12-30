@@ -23,7 +23,7 @@ final class ConsoleE2ETests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        for p in launched where p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        for p in launched where p.isRunning { killAndWait(p) }
         // Shells orphaned by kill -9 get SIGHUP from the kernel; give them a moment, then clean up the folder.
         try? FileManager.default.removeItem(at: root)
     }
@@ -218,8 +218,7 @@ final class ConsoleE2ETests: XCTestCase {
         XCTAssertTrue(appears(pidFile, from: app))
         let sleepPid = Int32(try String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
         let shell = pid(try XCTUnwrap(tabsOf(consoleOf(readDump(d))).first))
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
         XCTAssertTrue(pidGone(sleepPid, within: 2), "sleep \(sleepPid) must follow the app")
         XCTAssertTrue(pidGone(shell, within: 2), "shell \(shell) must follow the app")
     }
@@ -265,8 +264,7 @@ final class ConsoleE2ETests: XCTestCase {
         var app = try launch(script: [["op": "console-toggle"], ["op": "panel-size", "size": 300], ["op": "session-wait"],
                                       ["op": "mark", "path": mark], ["op": "wait", "ms": 60000] /* killed by the test */])
         XCTAssertTrue(appears(mark, from: app))
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
 
         let d = path("restored.json")
         app = try launch(dump: d)
@@ -369,8 +367,7 @@ final class ConsoleE2ETests: XCTestCase {
             let sleepPid = Int32(try String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))!
             XCTAssertTrue(pidGone(shell, within: 1.5), "closed tab's shell \(shell) must end (ignoresHangup=\(ignoresHangup))")
             XCTAssertTrue(pidGone(sleepPid, within: 1.5), "its sleep \(sleepPid) must end")
-            kill(app.processIdentifier, SIGKILL)
-            app.waitUntilExit()
+            killAndWait(app)
         }
     }
 
@@ -385,8 +382,7 @@ final class ConsoleE2ETests: XCTestCase {
             ["op": "console-send", "text": "cd \(other.path)\n"], ["op": "console-wait-cwd", "path": other.path],
             ["op": "session-wait"], ["op": "mark", "path": mark], ["op": "wait", "ms": 60000] /* killed by the test */])
         XCTAssertTrue(appears(mark, from: app))
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
 
         let d = path("restored.json")
         app = try launch(dump: d)

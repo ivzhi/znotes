@@ -16,7 +16,7 @@ final class ClosedWindowE2ETests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        for p in launched where p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        for p in launched where p.isRunning { killAndWait(p) }
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path("locked"))
         try? FileManager.default.removeItem(at: root)
     }
@@ -67,8 +67,7 @@ final class ClosedWindowE2ETests: XCTestCase {
                 let p = try launch(steps + [["op": "mark", "path": path("mark")]], answers: dontSave)
                 XCTAssertTrue(appears(path("mark"), from: p, within: 60), name)
                 Thread.sleep(forTimeInterval: wait) // longer than the usual delay of the session writer, which the kill must not hurt
-                kill(p.processIdentifier, SIGKILL)
-                p.waitUntilExit()
+                killAndWait(p)
             } else {
                 try run(steps, answers: dontSave)
             }
@@ -259,7 +258,10 @@ final class ClosedWindowE2ETests: XCTestCase {
                                answers: "quitWithUnsavedDocuments=" + answer)
             if !waitUntil({ !p.isRunning || FileManager.default.fileExists(atPath: self.path("still.json")) }) { reportStuck(p); XCTFail("neither quit nor a dump") }
             XCTAssertEqual(!FileManager.default.fileExists(atPath: path("still.json")), quits, answer)
-            if p.isRunning { kill(p.processIdentifier, SIGTERM); p.waitUntilExit() }
+            if p.isRunning {
+                kill(p.processIdentifier, SIGTERM)
+                if !exits(p) { XCTFail("the app is running 30 s after SIGTERM"); killAndWait(p) }
+            }
             XCTAssertEqual(try String(contentsOfFile: a, encoding: .utf8), content, answer)
             try run([dump("next")], answers: "quitWithUnsavedDocuments=third")
             XCTAssertEqual(try texts("next"), [["no name", "edit a"]], answer)
@@ -273,8 +275,7 @@ final class ClosedWindowE2ETests: XCTestCase {
         XCTAssertTrue(p.isRunning)
         XCTAssertEqual(Array(try alerts("failed").prefix(2)), ["quitWithUnsavedDocuments", "saveFailed"])
         XCTAssertEqual(try String(contentsOfFile: a, encoding: .utf8), "theirs")
-        kill(p.processIdentifier, SIGKILL)
-        p.waitUntilExit()
+        killAndWait(p)
         try? FileManager.default.removeItem(atPath: path("support/session"))
         try run([["op": "type", "text": "no name"]])
     }
@@ -354,7 +355,7 @@ final class ClosedWindowE2ETests: XCTestCase {
     private func run(_ steps: [[String: Any]], answers: String? = nil, line: UInt = #line) throws {
         let p = try launch(steps + [["op": "quit"]], answers: answers)
         XCTAssertTrue(exits(p, within: 60), "the app did not quit", line: line)
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        if p.isRunning { killAndWait(p) }
         XCTAssertEqual(p.terminationReason, .exit, line: line)
         XCTAssertEqual(p.terminationStatus, 0, "a wait step timed out", line: line)
     }

@@ -44,8 +44,7 @@ final class RegexE2ETests: XCTestCase {
     }
 
     private func stop(_ p: Process) {
-        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-        p.waitUntilExit()
+        if p.isRunning { killAndWait(p) }
     }
 
     /// AC-22: `(a+)+$` over 40 `a` and a `b`: the window keeps answering, after 2 s the interruption is shown.
