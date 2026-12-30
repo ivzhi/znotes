@@ -271,19 +271,28 @@ final class TableCellTests: TableTestCase {
 
     /// A wider cell with as many rows may have its high letters in one row or in two, and is lower or higher.
     func testHeightsWithHighLetters() throws {
-        let words = "wwwwwwwwwwww www wwwwwwwwww wwwww T wwwwww T wwwwwwwwww".replacingOccurrences(of: "T", with: "\u{0F67}\u{0FB1}\u{0F74}")
-        try open("\n| a |\n|---|\n| \(words) |\n\nend", size: NSSize(width: 600, height: 900))
+        try checkHeights("wwwwwwwwwwww www wwwwwwwwww wwwww T wwwwww T wwwwwwwwww", high: "\u{0F67}\u{0FB1}\u{0F74}")
+    }
+
+    /// Two rows with high letters may be together as high as three without them.
+    func testHeightsWithHighLettersAsOfWholeRows() throws {
+        try checkHeights("wwww wwwwwwww www wwwwwwwwww wwwww T www w www wwwwww wwww wwwwwwww T wwwwwwwww", high: "\u{12000}")
+    }
+
+    /// The heights kept for a range of widths are those of a table laid out anew. `high` stands in place of every T.
+    private func checkHeights(_ text: String, high: String, line: UInt = #line) throws {
+        try open("\n| a |\n|---|\n| \(text.replacingOccurrences(of: "T", with: high)) |\n\nend", size: NSSize(width: 600, height: 900))
         let grid = try XCTUnwrap(grid), widths = Array(stride(from: 520.0, to: 120, by: -3)) + Array(stride(from: 121.0, to: 520, by: 2))
         let kept = widths.map { grid.size(in: $0).height }
         let anew = widths.map { width in
             decorations.stylesChanged()
             return grid.size(in: width).height
         }
-        for i in widths.indices { XCTAssertEqual(kept[i], anew[i], accuracy: 0.01, "\(widths[i])") }
+        for i in widths.indices { XCTAssertEqual(kept[i], anew[i], accuracy: 0.01, "\(widths[i])", line: line) }
         // The same height on both sides of another one.
         var steps: [CGFloat] = []
         for height in anew[134...] where height != steps.last { steps.append(height) }
-        XCTAssertLessThan(Set(steps).count, steps.count, "\(steps)")
+        XCTAssertLessThan(Set(steps).count, steps.count, "\(steps)", line: line)
     }
 
     /// The scroll bar goes and comes back while a letter is typed: only the first time costs anything.

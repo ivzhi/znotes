@@ -174,6 +174,7 @@ pub const ZN_WIDGET_TABLE: ZnWidgetKind = 4;
 pub const ZN_WIDGET_TEXT: ZnWidgetKind = 5;
 pub type ZnWidgetKind = ::core::ffi::c_uint;
 pub const ZN_WIDGET_CHECKED: _bindgen_ty_7 = 1;
+pub const ZN_WIDGET_BELOW: _bindgen_ty_7 = 2;
 pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 pub const ZN_TABLE_ALIGN_NONE: ZnTableAlign = 0;
 pub const ZN_TABLE_ALIGN_LEFT: ZnTableAlign = 1;

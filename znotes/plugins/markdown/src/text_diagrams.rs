@@ -14,14 +14,40 @@ use crate::figures::{Act, Wanted};
 use crate::image_view::Area;
 use crate::includes::{Needs, Problem};
 use crate::strings;
-use crate::wysiwyg::{selected, touches, Look};
+use crate::wysiwyg::{cursor, selected, touches, Look};
 use objc2::rc::autoreleasepool;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use znotes_plugin::*;
 
 /// The generation of a `Place` in the text: pages count theirs from one.
 pub const IN_TEXT: u64 = u64::MAX;
+
+/// A diagram under the code that is being edited is drawn after such a pause in typing, and at least so often while it goes
+/// on. The rest of the second a reader waits for it is for the drawing.
+const PAUSE: Duration = Duration::from_millis(250);
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+
+/// The code has changed since the diagram was asked for.
+struct Typed {
+    text: Arc<str>,
+    first: Instant,
+    last: Instant,
+}
+
+impl Typed {
+    /// How long to wait yet with this text; `None`: it is time to draw it.
+    fn wait(typed: &mut Option<Typed>, text: &Arc<str>, now: Instant) -> Option<Duration> {
+        let t = typed.get_or_insert_with(|| Typed { text: text.clone(), first: now, last: now });
+        if t.text != *text {
+            (t.text, t.last) = (text.clone(), now);
+        }
+        let due = (t.last + PAUSE).min(t.first + LONGEST_WAIT);
+        due.checked_duration_since(now).filter(|w| !w.is_zero())
+    }
+}
 
 pub struct TextDiagram {
     pub view: BlockView,
@@ -30,6 +56,9 @@ pub struct TextDiagram {
     language: Language,
     /// The text of the block as it was when the view has been told last.
     text: Arc<str>,
+    /// The code is shown above the view.
+    open: bool,
+    typed: Option<Typed>,
     /// The last request, answered or not. `None`: it has to be asked for again.
     asked: Option<Source>,
     /// Requests without an answer, the oldest first.
@@ -59,7 +88,7 @@ impl TextDiagram {
             trouble: self.bad.as_ref().map(|b| diagram::explain(host, &b.1)),
             turn: self.bad.as_ref().map_or(0, |b| b.0),
             engine: diagram::engine(self.language),
-            code: &self.text,
+            code: (!self.open).then_some(&*self.text),
             captions,
         });
     }
@@ -118,8 +147,34 @@ impl Look {
     pub fn size_of_diagram(&self, id: u64, text: &str) -> (f32, f32) {
         match self.diagrams.get(&id) {
             Some(d) => d.size,
+            None if self.open.contains(&id) => diagram_block::empty_size(self.area),
             None => diagram_block::code_size(text, self.area, self.font),
         }
+    }
+
+    /// Notes which diagrams have the cursor and so stand under their code. `true`: some take another place now.
+    pub fn open_diagrams(&mut self, host: Host, cursor: &[Range16]) -> bool {
+        if !self.below {
+            return false;
+        }
+        let open: HashSet<u64> = self.drawn().filter(|d| touches(d.1, cursor)).map(|d| d.0).collect();
+        let changed: Vec<u64> = self.open.symmetric_difference(&open).copied().collect();
+        self.open = open;
+        let (area, font) = (self.area, self.font);
+        let mut moved = false;
+        for id in changed {
+            let Some(d) = self.diagrams.get_mut(&id) else {
+                moved = true;
+                continue;
+            };
+            d.open = self.open.contains(&id);
+            // A picture is the same in both places.
+            if d.view.sheet.drawing().is_none() {
+                d.tell(host);
+                moved |= d.layout(area, font);
+            }
+        }
+        moved
     }
 
     /// There is another place for them, or another font.
@@ -218,6 +273,8 @@ impl App {
             holder,
             language,
             text,
+            open: look.open.contains(&id),
+            typed: None,
             asked: None,
             turns: Vec::new(),
             good: None,
@@ -263,10 +320,31 @@ impl App {
         }
     }
 
+    /// The cursor has moved: a diagram may stand under its code now, or in place of it again.
+    pub fn look_at_diagrams(&mut self, key: u64) {
+        let host = self.host;
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let doc = tab.doc;
+        let Some(look) = tab.look.as_mut().filter(|l| l.has_diagrams()) else { return };
+        let moved = look.open_diagrams(host, &cursor(doc));
+        // Nothing to wait for after the cursor has left the code.
+        let is_left = look.diagrams.values().any(|d| !d.open && d.typed.is_some());
+        if moved {
+            self.send_layer(key);
+        }
+        if is_left {
+            self.next_diagrams();
+        }
+    }
+
     /// A click: the cursor goes to the first line of the code, and znotes shows it.
     fn open_code(&mut self, key: u64, id: u64) {
         let Some(tab) = self.tabs.get(&key) else { return };
         let Some(look) = &tab.look else { return };
+        if let Some(d) = look.diagrams.get(&id).filter(|d| d.open) {
+            // The code is there, and so is the cursor.
+            return d.view.focus_text();
+        }
         let Some((range, _)) = look.identity.find(id) else { return };
         let Ok(source) = tab.doc.text_range(range) else { return };
         let Some(end) = source.find(['\r', '\n']) else { return };
@@ -341,7 +419,10 @@ impl App {
             visible.map(move |(id, _, language, text)| (key, id, language, text.clone()))
         });
         let host = self.host;
+        let now = Instant::now();
         let mut moved = Vec::new();
+        // The tabs with something typed in a diagram, and how long to wait there.
+        let mut waits: Vec<(u64, Duration)> = Vec::new();
         for (key, id, language, text) in on_screen.collect::<Vec<_>>() {
             if self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()).is_some_and(Look::measure) {
                 moved.push(key);
@@ -349,7 +430,15 @@ impl App {
             let source = self.source_of(key, language, text);
             let turn = self.id() as u32;
             let Some(d) = self.text_diagram(key, id) else { continue };
-            if d.asked.as_ref() != Some(&source) {
+            let is_typed = d.open && d.asked.as_ref().is_some_and(|a| a.text != source.text);
+            if !is_typed {
+                d.typed = None;
+            }
+            let wait = if is_typed { Typed::wait(&mut d.typed, &source.text, now) } else { None };
+            if let Some(wait) = wait {
+                waits.push((key, wait));
+            } else if d.asked.as_ref() != Some(&source) {
+                d.typed = None;
                 d.asked = Some(source.clone());
                 d.turns.push((turn, source.clone()));
                 let is_new = d.text != source.text;
@@ -365,9 +454,27 @@ impl App {
             }
             self.pixels_of(key, id);
         }
+        for (key, wait) in waits {
+            let tag = self.id();
+            let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) else { continue };
+            // One timer at a time: when it is over, the rest of the wait is counted anew.
+            if look.timer == 0 {
+                look.timer = tag;
+                self.worker.call_later(key, tag, wait);
+            }
+        }
         for key in moved {
             self.send_layer(key);
         }
+    }
+
+    /// `false`: the timer `tag` is not of the diagrams of this tab.
+    pub fn diagrams_waited(&mut self, key: u64, tag: u64) -> bool {
+        let look = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut());
+        let Some(look) = look.filter(|l| l.timer == tag) else { return false };
+        look.timer = 0;
+        self.next_diagrams();
+        true
     }
 
     fn lay_diagram_out(&mut self, key: u64, id: u64) {
@@ -464,6 +571,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_is_drawn_after_a_pause_but_not_too_late() {
+        let (start, ms) = (Instant::now(), Duration::from_millis);
+        let mut typed = None;
+        let mut wait = |text: &str, at: u64| Typed::wait(&mut typed, &text.into(), start + ms(at));
+        assert_eq!(wait("a", 0), Some(ms(250)));
+        assert_eq!(wait("a", 200), Some(ms(50)), "nothing was typed");
+        assert_eq!(wait("ab", 200), Some(ms(250)));
+        assert_eq!(wait("ab", 450), None);
+        for at in (200..1000).step_by(200) {
+            assert!(wait(&"a".repeat(at as usize), at).is_some(), "{at}");
+        }
+        assert_eq!(wait("abc", 900), Some(ms(100)), "the last wait is shorter");
+        assert_eq!(wait("abcd", 1000), None, "typing goes on");
+    }
 
     #[test]
     fn zoom_goes_by_steps_and_back_to_the_whole() {

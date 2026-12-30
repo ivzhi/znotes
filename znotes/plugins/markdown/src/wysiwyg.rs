@@ -131,6 +131,12 @@ pub struct Look {
     views: HashMap<u64, ImageView>,
     /// Diagrams that have been on the screen, by the numbers of their widgets.
     pub diagrams: HashMap<u64, TextDiagram>,
+    /// Those with the cursor: they stand under their code.
+    pub open: HashSet<u64>,
+    /// znotes can keep a widget under its source (`decorations.widget.below`). An older one hides it there.
+    pub below: bool,
+    /// The number of the timer for diagrams that are being typed; 0: there is none.
+    pub timer: u64,
     pub area: Area,
     /// Size of the font of the text.
     pub font: f64,
@@ -167,6 +173,9 @@ impl Look {
             images: HashMap::new(),
             views: HashMap::new(),
             diagrams: HashMap::new(),
+            open: HashSet::new(),
+            below: false,
+            timer: 0,
             area: SOME_AREA,
             font,
             sources: HashSet::new(),
@@ -189,6 +198,11 @@ impl Look {
 
     pub fn with_syntax(mut self, syntax: bool) -> Look {
         self.syntax = syntax;
+        self
+    }
+
+    pub fn with_below(mut self, below: bool) -> Look {
+        self.below = below;
         self
     }
 
@@ -251,6 +265,10 @@ impl Look {
             What::Widget(Widget::Diagram { language, text }) => Some((*id, m.range, *language, text)),
             _ => None,
         })
+    }
+
+    pub fn has_diagrams(&self) -> bool {
+        !self.open.is_empty() || self.drawn().next().is_some()
     }
 
     /// Number, address and text of every image.
@@ -372,7 +390,10 @@ impl Look {
                                 let around = around.iter().filter(|a| a.0 > m.range.start).map(|a| a.1).sum();
                                 (WidgetKind::Custom, self.size(url, m.wide, around))
                             }
-                            Widget::Diagram { text, .. } => (WidgetKind::Custom, self.size_of_diagram(id, text)),
+                            Widget::Diagram { text, .. } => {
+                                let widget = if self.below { WidgetKind::CustomBelow } else { WidgetKind::Custom };
+                                (widget, self.size_of_diagram(id, text))
+                            }
                             Widget::Table(_) | Widget::Alert(_) | Widget::Emoji(_) | Widget::Bullet(_) => {
                                 unreachable!("above")
                             }
@@ -724,6 +745,16 @@ pub fn selected(doc: Doc) -> Vec<Range16> {
     doc.selection().map(|s| s.ranges).unwrap_or_default()
 }
 
+/// Where znotes shows the source: at both ends of an ordinary selection, and everywhere in a block or in several ones.
+pub fn cursor(doc: Doc) -> Vec<Range16> {
+    let Ok(selection) = doc.selection() else { return Vec::new() };
+    if selection.kind != SelectionKind::Linear {
+        return selection.ranges;
+    }
+    let ends = selection.ranges.iter().flat_map(|r| [Range16::new(r.start, 0), Range16::new(r.end(), 0)]);
+    ends.collect()
+}
+
 impl App {
     // ---- The text ------------------------------------------------------------------------------------------
 
@@ -791,6 +822,10 @@ impl App {
             let tasks = look.take(rev, marks.unwrap_or_default(), &selected(doc));
             self.diagrams.forget_places(key, IN_TEXT, |holder| look.has_holder(holder));
             self.forget_tasks(tasks);
+            let host = self.host;
+            if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()).filter(|l| l.has_diagrams()) {
+                look.open_diagrams(host, &cursor(doc));
+            }
             self.send_layer(key);
             self.want_images(key);
         }
