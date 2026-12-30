@@ -97,7 +97,8 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
             (globalThis.sent = [], (h => { zn.old = zn.drawn; zn.drawn = (n, t, a) => { sent.push([n, t]); return zn.old(n, t, a); }; })(), 1)
             """
         let again = "matchMedia('(prefers-color-scheme: dark)').matches"
-        try launch([open(url), command("mode-split"), until(label, "Контейнеры"), eval(asked, "x")]
+        // The system may be dark already, and then the other theme would change nothing.
+        try launch([["op": "theme", "index": 1], open(url), command("mode-split"), until(label, "Контейнеры"), eval(asked, "x")]
                    + ["view 1 99 0", "view 1 0 0", "view 9 1 0", "view 1 1 3", "view 1 1 -1", "view 1 1", "view 1 1 0 0", "view x"].map(post)
                    + [["op": "theme", "index": 2], until(again, "true"), until("sent.length", "1"), pause(300), eval(label, "same"), eval("sent", "answers"),
                       post("view 1 2 0"), ["op": "theme", "index": 1], until(again, "false"), until(label, "Контекст системы")])
@@ -146,7 +147,7 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         let dsl = try String(contentsOf: packageRoot.appendingPathComponent("plugins/markdown/tests/structurizr/slow-first-view.dsl"), encoding: .utf8)
         let stopped = "document.querySelector('.diagram .bad')?.innerText ?? ''"
         let state = "[document.querySelectorAll('.diagram option').length, \(chosen), document.querySelector('.diagram select').disabled, document.querySelectorAll('.diagram img').length]"
-        try launch([open(try file("a.md", block(dsl))), command("mode-split"), until(stopped, "дольше 10 секунд", timeout: 30), eval(state, "first"),
+        try launch([["op": "theme", "index": 1], open(try file("a.md", block(dsl))), command("mode-split"), until(stopped, "дольше 10 секунд", timeout: 30), eval(state, "first"),
                     choose(1), until(label, "Контекст системы"), eval(state, "small"),
                     // Its answer is remembered, so the other theme makes it slow again.
                     ["op": "theme", "index": 2], until("matchMedia('(prefers-color-scheme: dark)').matches", "true"), pause(500),
