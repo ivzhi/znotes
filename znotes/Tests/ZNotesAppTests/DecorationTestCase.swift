@@ -181,6 +181,13 @@ class DecorationTestCase: XCTestCase {
     }
 
     /// Next to the left edge of the character.
+    /// Where the glyph at `location` starts. The caret before it may be a little to the left, in what is added to a space.
+    func left(of location: Int) -> CGFloat {
+        guard !isHidden(location), let p = paragraph(at: location) else { return point(location, dx: 0).x }
+        let glyph = p.text.attributedSubstring(from: NSRange(location: location - p.start, length: 1))
+        return point(location + 1, dx: 0).x - CTLineGetTypographicBounds(CTLineCreateWithAttributedString(glyph), nil, nil, nil)
+    }
+
     func point(_ location: Int, dx: CGFloat = 1, file: StaticString = #filePath, line: UInt = #line) -> NSPoint {
         guard let r = tv.caretRect(at: location) else { XCTFail("no place", file: file, line: line); return .zero }
         return NSPoint(x: r.minX + dx, y: r.midY)

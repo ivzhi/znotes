@@ -34,6 +34,9 @@ public struct Decoration: Equatable, Sendable {
         /// A color token.
         public var rule: UInt32 = 0
         public var ruleGap: Float = 0, ruleWidth: Float = 0
+        public var indent: Float = 0
+        /// So many first characters of the line where the block starts stand to the left of its text.
+        public var hang = 0
 
         public init() {}
     }

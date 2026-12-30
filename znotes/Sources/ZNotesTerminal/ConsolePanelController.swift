@@ -189,6 +189,7 @@ final class ConsolePanelController: NSObject, ConsolePanel {
         s.view.onSelectionChange = { [weak self] in self?.onSelectionChange?() }
         s.view.onFilesRejected = { [weak self] in self?.onFilesRejected?() }
         s.view.onOpenLink = { [weak self] in self?.onOpenLink?($0) }
+        s.view.activatesAppOnDrop = context.activatesAppOnDrop
         sessions.append(s)
         s.start(settings: context.settings, localeIdentifier: context.localeIdentifier, appVersion: context.appVersion)
     }

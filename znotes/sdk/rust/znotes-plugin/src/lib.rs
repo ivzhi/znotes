@@ -865,6 +865,11 @@ pub struct Layout {
     pub rule_gap: f32,
     /// In points, 0 = 1. Also of a [`WidgetKind::Rule`] in the block.
     pub rule_width: f32,
+    /// On the left, outside of the background and the bar. This and `hang`: `has_capability("decorations.layout.hang")`.
+    pub indent: f32,
+    /// So many first UTF-16 units of the line where the block starts stand to the left of its text: the marks and the spaces
+    /// of a list item, counted from the start of that line.
+    pub hang: u32,
 }
 
 impl Layout {
@@ -880,6 +885,8 @@ impl Layout {
             corner_radius: self.corner_radius,
             rule_gap: self.rule_gap,
             rule_width: self.rule_width,
+            indent: self.indent,
+            hang: self.hang,
         }
     }
 }
@@ -1496,7 +1503,14 @@ mod tests {
 
     #[test]
     fn a_block_goes_with_its_layout() {
-        let layout = Layout { line_height: 1.5, rule: sys::ZN_COLOR_QUOTE_BAR, rule_width: 2.0, ..Layout::default() };
+        let layout = Layout {
+            line_height: 1.5,
+            rule: sys::ZN_COLOR_QUOTE_BAR,
+            rule_width: 2.0,
+            indent: 1.8,
+            hang: 2,
+            ..Layout::default()
+        };
         let block = DecorationKind::Block { bg: sys::ZN_COLOR_CODE_BG, bar: 0 };
         let laid = |kind| DecorationKind::Laid(Box::new(kind), layout);
         let raw = |kind, lent: &mut Lent| Decoration { id: 0, range: Range16::new(0, 6), kind }.raw(lent);
@@ -1509,6 +1523,7 @@ mod tests {
             let l = unsafe { &*d.widget_data.cast::<sys::ZnLayout>() };
             assert_eq!(l.struct_size as usize, core::mem::size_of::<sys::ZnLayout>());
             assert_eq!((l.line_height, l.pad_x, l.rule_token, l.rule_width), (1.5, 0.0, 6, 2.0));
+            assert_eq!((l.indent, l.hang), (1.8, 2));
         }
         // Not a block.
         let d = raw(laid(DecorationKind::Hide { reveal: Reveal::Never }), &mut lent);
