@@ -97,7 +97,8 @@ do {
 - `.text(_:flags:foreground:)` — короткий текст вместо исходного ([правила](api.md#декорации)); спросите возможность `decorations.widget.text`. Цвета `ZN_COLOR_SUCCESS` и `ZN_COLOR_IMPORTANT` — `decorations.color.alerts`.
 - `layout` у `ZNotesDecoration` с видом `.block` задаёт высоту строк, поля и отступы ([правила](api.md#декорации)); спросите возможность `decorations.layout`. Эта же возможность нужна для `ZN_STYLE_SEMIBOLD`, а для `indent` и `hang` — `decorations.layout.hang`.
 - `syntax` у `ZNotesDecoration` с видом `.style` просит znotes раскрасить код внутри стиля: `ZNotesSyntax(code:language:)` ([правила](api.md#декорации)); спросите возможность `decorations.syntax`.
-- Вид для `.custom` возвращает `makeWidgetView(id:doc:)`. Перед тем как znotes отпустит вид, вызывается `willReleaseWidgetView(_:)`.
+- `.customBelow` — тот же вид, но пока виден исходник, он стоит под ним ([правила](api.md#декорации), возможность `decorations.widget.below`).
+- Вид для `.custom` и `.customBelow` возвращает `makeWidgetView(id:doc:)`. Перед тем как znotes отпустит вид, вызывается `willReleaseWidgetView(_:)`.
 
 Выбранный пункт списка задаёт `host.setToolbarItemState(id:selected:)`; без него на кнопке название элемента. Вызов заменяет состояние целиком, `on` и `disabled` тоже.
 

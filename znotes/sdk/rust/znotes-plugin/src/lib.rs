@@ -923,6 +923,10 @@ pub enum WidgetKind {
     Rule,
     /// A view of the plugin, see [`Plugin::create_widget_view`].
     Custom,
+    /// The same view, but it does not go where the source is shown: it stands under the last line of the source. Ask
+    /// `has_capability("decorations.widget.below")`: an older znotes takes it for a [`WidgetKind::Custom`]. With
+    /// [`Reveal::Never`] nothing hides the source, and the view is always under it.
+    CustomBelow,
     /// A grid with cells to edit; ask `has_capability("decorations.widget.table")`. The range of the decoration is the
     /// lines of the table without the last line break. [`Event::Widget`] asks for a change of its rows with one of
     /// `sys::ZN_TABLE_ADD_ROW` and `sys::ZN_TABLE_DELETE_ROW`.
@@ -1078,6 +1082,10 @@ impl Decoration {
                     }
                     WidgetKind::Rule => d.widget_kind = sys::ZN_WIDGET_HRULE,
                     WidgetKind::Custom => d.widget_kind = sys::ZN_WIDGET_CUSTOM,
+                    WidgetKind::CustomBelow => {
+                        d.widget_kind = sys::ZN_WIDGET_CUSTOM;
+                        d.widget_flags = sys::ZN_WIDGET_BELOW;
+                    }
                     WidgetKind::Table(table) => {
                         d.widget_kind = sys::ZN_WIDGET_TABLE;
                         lent.tables.push(table.raw());
@@ -1684,6 +1692,12 @@ mod tests {
             width: 300.0,
             height: 80.0,
         };
+        let DecorationKind::Widget { reveal, width, height, .. } = widget.clone() else { unreachable!() };
+        let d = raw(DecorationKind::Widget { widget: WidgetKind::CustomBelow, reveal, width, height });
+        assert_eq!(
+            (d.widget_kind, d.widget_flags, d.widget_height),
+            (sys::ZN_WIDGET_CUSTOM, sys::ZN_WIDGET_BELOW, 80.0)
+        );
         let d = raw(DecorationKind::Wide(Box::new(widget)));
         assert_eq!(d.flags, sys::ZN_DECO_WIDE | sys::ZN_DECO_REVEAL_ON_CARET_LINE);
         assert_eq!((d.kind, d.widget_width), (sys::ZN_DECO_WIDGET, 300.0));

@@ -590,6 +590,10 @@ public struct ZNotesDecoration: Equatable {
         case rule
         /// A view of the plugin, see `ZNotesPlugin.makeWidgetView`.
         case custom
+        /// The same view, but it does not go where the source is shown: it stands under the last line of the source. Ask for
+        /// the capability `decorations.widget.below`: an older znotes takes it for a `custom`. With `Reveal.never` nothing
+        /// hides the source, and the view is always under it.
+        case customBelow
         /// A grid with cells to edit; ask for the capability `decorations.widget.table`. The range of the decoration is the
         /// lines of the table without the last line break. `ZNotesEvent.widget` asks for a change of its rows with a
         /// `ZnTableAction`.
@@ -660,6 +664,9 @@ public struct ZNotesDecoration: Equatable {
                 d.widget_flags = checked ? UInt32(ZN_WIDGET_CHECKED) : 0
             case .rule: d.widget_kind = ZN_WIDGET_HRULE.rawValue
             case .custom: d.widget_kind = ZN_WIDGET_CUSTOM.rawValue
+            case .customBelow:
+                d.widget_kind = ZN_WIDGET_CUSTOM.rawValue
+                d.widget_flags = UInt32(ZN_WIDGET_BELOW)
             case .table: d.widget_kind = ZN_WIDGET_TABLE.rawValue
             case let .text(_, flags, foreground):
                 d.widget_kind = ZN_WIDGET_TEXT.rawValue

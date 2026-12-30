@@ -139,7 +139,12 @@ extension ZTextView {
     /// Under the table. When nothing is there the file gets an empty line (FR-T6).
     private func leaveDown(_ cell: TableCell) {
         decorations?.cellEditor?.finishComposition()
-        let end = NSMaxRange(tableCell?.range ?? cell.range), line = lineIndex.line(at: end)
+        goBelow(NSMaxRange(tableCell?.range ?? cell.range))
+    }
+
+    /// Puts the cursor at the start of the line after the one with `end`. When there is none the file gets an empty line.
+    private func goBelow(_ end: Int) {
+        let line = lineIndex.line(at: end)
         if line + 1 < lineIndex.lineCount {
             setSelectedRange(NSRange(location: lineIndex.start(ofLine: line + 1), length: 0))
         } else if isEditable {
@@ -148,6 +153,22 @@ extension ZTextView {
                   actionName: L("Ввод", "Typing"))
         }
         scrollRangeToVisible(selectedRange())
+    }
+
+    /// Esc in the source of a widget with its view under it (`ZN_WIDGET_BELOW`), and ↓ in its last row when that is the last
+    /// one of the file. Everywhere else ↓ goes over the view by itself and keeps its column. `false`: the key means something else.
+    func leaveSource(_ selector: Selector) -> Bool {
+        let isEscape = selector == #selector(cancelOperation(_:))
+        guard isEscape || selector == #selector(moveDown(_:)), !hasMarkedText(), !hasMultiSelection, let decorations else { return false }
+        let selection = selectedRange()
+        guard isEscape || selection.length == 0, let source = decorations.sourceAboveWidget(at: selection.location) else { return false }
+        if !isEscape {
+            guard isEditable, lineIndex.line(at: NSMaxRange(source) - 1) + 1 == lineIndex.lineCount else { return false }
+            let caret = visibleRows().first { NSLocationInRange(selection.location, $0.range) }
+            guard caret.map({ NSMaxRange($0.range) >= text.length }) ?? (selection.location == text.length) else { return false }
+        }
+        goBelow(NSMaxRange(source) - 1)
+        return true
     }
 
     private func leaveUp(_ cell: TableCell) {
