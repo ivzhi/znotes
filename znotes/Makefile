@@ -4,6 +4,7 @@
 #   make test      unit + end-to-end tests (E2E launches the real binary and kills it with SIGKILL)
 #   make l10n      write the translation template and check the texts of the interface (docs/localization.md)
 #   make app       release znotes.app in build/
+#   make dmg       the app in a disk image to install from: build/znotes-<version>-<arch>.dmg (scripts/dmg.sh)
 #   make run       build the app and open it
 #   make measure   launch time and memory of the release app (median of several runs)
 #   make bench-typing  typing latency in a generated 50 MB file (release app)
@@ -31,7 +32,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown csv bench-csv install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
+.PHONY: build test l10n l10n-check app dmg run measure bench-typing measure-typing bench-actions markdown bench-markdown csv bench-csv install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
 
 build:
 	@$(ENV) swift build --arch $$ARCH
@@ -42,6 +43,7 @@ test: l10n-check build
 	@python3 -B scripts/test_bench_actions.py --quiet
 	@python3 -B scripts/test_select_tests.py --quiet
 	@python3 -B scripts/select_tests.py --check-map
+	@python3 -B scripts/test_dmg_layout.py --quiet
 	@python3 -B scripts/test_clean_test_temp.py --quiet
 	@python3 -B scripts/clean_test_temp.py
 	@$(ENV) swift test --arch $$ARCH
@@ -57,6 +59,9 @@ l10n-check:
 
 app:
 	@scripts/bundle.sh release
+
+dmg: app
+	@scripts/dmg.sh
 
 run: app
 	open build/znotes.app

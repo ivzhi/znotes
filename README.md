@@ -15,6 +15,7 @@
 ```sh
 cd znotes
 make app      # build/znotes.app
+make dmg      # образ для установки, build/znotes-<версия>-arm64.dmg
 make run      # собрать и открыть
 make install  # установить в /Applications и добавить команду znotes
 make test     # юнит- и E2E-тесты

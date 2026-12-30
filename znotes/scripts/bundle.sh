@@ -48,7 +48,7 @@ done
 # The template a translator saves from the plugin manager (scripts/l10n.py keeps it up to date).
 cp -R plugins/lang-template "$APP/Contents/Resources/lang-template"
 cp THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/THIRD_PARTY_LICENSES.txt"
-# Ad-hoc signature so the app runs locally; notarized signing comes with the DMG stage.
+# Ad-hoc signature so the app runs locally; notarized signing needs a Developer ID (see also dmg.sh).
 # Hardened runtime (ready for notarization) + disable-library-validation: plugins are signed by their authors.
 codesign --force --options runtime --entitlements Resources/znotes.entitlements --sign - "$APP" >/dev/null
 codesign --verify --deep --strict "$APP"
