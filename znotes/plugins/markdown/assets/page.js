@@ -269,6 +269,8 @@
    */
   const holders = new Map();
   let lastHolder = 0;
+  /** How long a question in the place of another one has to be there before it can be answered. As `READ` of question.rs. */
+  const READ = 1000;
   const night = matchMedia('(prefers-color-scheme: dark)');
 
   function diagram(source) {
@@ -283,6 +285,7 @@
     Object.assign(holder, {
       source,
       number: ++lastHolder, turn: 0, seen: 0, good: null, bad: null, asked: null, tries: 0,
+      question: { said: '', since: -Infinity }, // what can be allowed, and since when it stands in the place of another one
       zoom: null, // pixels of the page in a point of the picture; null: fitted
       sources: new Map(), // the source of each request that has no answer yet
     });
@@ -291,7 +294,7 @@
   }
 
   /** What is in a holder. Every text goes on the page as text. */
-  function parts({ number, source, good, bad, zoom, note, measured }) {
+  function parts({ number, question, source, good, bad, zoom, note, measured }) {
     const out = [];
     const add = (tag, name, text, to) => {
       const node = document.createElement(tag);
@@ -313,7 +316,12 @@
         button.tabIndex = 0;
         button.disabled = Boolean(need.sent);
         // It says which list the reader has seen: another one may be on its way.
-        button.press = () => { need.sent = button.disabled = true; post(`include ${number} ${bad.turn} ${need.what}`); };
+        button.press = () => {
+          // The second click of a double click may come when the next question is already there.
+          if (performance.now() - question.since < READ) return;
+          need.sent = button.disabled = true;
+          post(`include ${number} ${bad.turn} ${need.what}`);
+        };
       }
       add('p', 'engine', bad.engine, box);
     }
@@ -480,6 +488,10 @@
     // Only what went wrong has it, maybe empty.
     if (answer.needs) {
       holder.bad = { ...answer, turn };
+      const said = answer.needs.length ? JSON.stringify(answer.needs) : holder.question.said;
+      if (said !== holder.question.said) {
+        holder.question = { said, since: holder.question.said ? performance.now() : -Infinity };
+      }
       redraw(holder);
       return;
     }
@@ -516,8 +528,8 @@
       const before = old.shift();
       if (!before) break;
       // It is the same place for the plugin too: requests for the old text are not needed any more.
-      const { number, turn, seen, good, bad, zoom, sources } = before;
-      Object.assign(holder, { number, turn, seen, good, bad, zoom, sources });
+      const { number, turn, seen, good, bad, question, zoom, sources } = before;
+      Object.assign(holder, { number, turn, seen, good, bad, question, zoom, sources });
       holder.replaceChildren(...parts(holder));
       // Now, with its new text: the reader is looking at it, or the picture is on its way there anyway.
       if (before.asked !== null) ask(holder);

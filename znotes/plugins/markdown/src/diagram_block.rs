@@ -2,11 +2,12 @@
 //!
 //! As in view.rs, AppKit calls the handlers directly: they only put an `Event` into the main queue.
 
-use crate::diagram::Explained;
+use crate::diagram::{Explained, Need};
 use crate::diagram_sheet::{self as sheet, action, Sheet};
 use crate::diagram_wire::Drawing;
 use crate::figures::Act;
 use crate::image_view::Area;
+use crate::question::Question;
 use crate::strings;
 use crate::view::guarded;
 use objc2::rc::Retained;
@@ -17,6 +18,7 @@ use objc2_foundation::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 use znotes_plugin::Host;
 
 /// Around the texts of the box with an error.
@@ -50,6 +52,8 @@ struct Ivars {
     tools: RefCell<Option<Retained<NSView>>>,
     /// `Look::turn` of what stands there.
     turn: Cell<u32>,
+    /// All that can be allowed there: the buttons move when a part of it goes.
+    question: RefCell<Question<Vec<Need>>>,
 }
 
 define_class!(
@@ -105,7 +109,8 @@ define_class!(
 
         #[unsafe(method(allow:))]
         fn allow(&self, sender: Option<&NSButton>) {
-            if let Some(button) = sender {
+            let is_read = self.ivars().question.borrow().takes_answers(Instant::now());
+            if let Some(button) = sender.filter(|_| is_read) {
                 button.setEnabled(false);
                 self.send(Event::Allow { turn: self.ivars().turn.get(), number: button.tag().unsigned_abs() });
             }
@@ -173,7 +178,13 @@ pub struct BlockView {
 impl BlockView {
     pub fn new(host: Host, emit: Emit) -> Option<BlockView> {
         let mtm = MainThreadMarker::new()?;
-        let ivars = Ivars { host, emit: emit.clone(), tools: RefCell::default(), turn: Cell::default() };
+        let ivars = Ivars {
+            host,
+            emit: emit.clone(),
+            tools: RefCell::default(),
+            turn: Cell::default(),
+            question: RefCell::default(),
+        };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
         root.setClipsToBounds(true);
         root.setAccessibilityElement(true);
@@ -283,6 +294,9 @@ impl BlockView {
         };
         let (plain, dim) = (NSColor::labelColor(), NSColor::secondaryLabelColor());
         if let Some(trouble) = look.trouble {
+            if !trouble.needs.is_empty() {
+                self.root.ivars().question.borrow_mut().show(trouble.needs.clone(), Instant::now());
+            }
             let mut add = |view: &NSView| self.trouble.push(view.retain());
             if has_picture {
                 add(&label(&strings::OLD_DIAGRAM.get(host), &NSFont::boldSystemFontOfSize(small), &plain));

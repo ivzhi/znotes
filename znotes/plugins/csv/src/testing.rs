@@ -41,6 +41,8 @@ fn state(app: &App, key: u64) -> String {
         app.longest.as_secs_f64() * 1000.0,
         app.typing.as_secs_f64() * 1000.0
     );
+    let table = app.tabs.get(&key).and_then(|t| t.table.as_ref());
+    let _ = write!(out, "\"table\":{},", table.map_or("null".to_string(), |t| t.state()));
     out += "\"window\":";
     list(&app.result_texts(), &mut out);
     out += ",\"announced\":";
@@ -48,7 +50,7 @@ fn state(app: &App, key: u64) -> String {
     out + "}"
 }
 
-fn list(texts: &[String], out: &mut String) {
+pub fn list(texts: &[String], out: &mut String) {
     out.push('[');
     for (i, text) in texts.iter().enumerate() {
         out.push_str(if i > 0 { ",\"" } else { "\"" });

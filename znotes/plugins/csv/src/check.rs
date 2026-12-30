@@ -6,6 +6,7 @@ use crate::delimiter::floor;
 use crate::parse::{sep_line, Break, Delimiter, End, Field, Flaw, Reader};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Findings that are kept and shown. All of them are counted.
 pub const SHOWN: usize = 1000;
@@ -76,7 +77,12 @@ pub struct Report {
     /// `None`: one column.
     pub delimiter: Option<Delimiter>,
     pub records: u32,
+    /// Fields of most records.
     pub columns: u32,
+    /// Fields of the longest record before the first error.
+    pub widest: u32,
+    /// The first record is names of columns.
+    pub header: bool,
     /// Breaks between records and how many of each, the most frequent first. The last break of the text counts only when
     /// there is no other.
     pub breaks: Vec<(Break, u32)>,
@@ -87,7 +93,7 @@ pub struct Report {
     /// Where the first record is or would be: behind the line `sep=X`. UTF-16, as all below.
     pub first: u32,
     /// Where records start.
-    pub starts: Vec<u32>,
+    pub starts: Arc<Vec<u32>>,
     /// Fields of the first record, and where it ends.
     pub names: Vec<String>,
     pub names_end: u32,
@@ -138,6 +144,7 @@ pub fn check(
     let mut last_break = None;
     // The last record that is not empty.
     let mut last_full = 0;
+    let mut widest = 0;
     let mut next_tick = STEP;
     let mut is_unclosed = false;
     while !reader.is_done() {
@@ -163,6 +170,9 @@ pub fn check(
             }
             column += 1;
         };
+        if errors.all == 0 {
+            widest = widest.max(column);
+        }
         if column == 1 && last.is_empty() {
             let mark = last.end..reader.at;
             blanks.add(|| Found { kind: Kind::Blank, at: start, mark, record, column });
@@ -232,12 +242,14 @@ pub fn check(
         delimiter,
         records: records as u32,
         columns: usual,
+        widest,
+        header,
         breaks,
         errors: errors.all,
         warnings: count,
         findings,
         first,
-        starts,
+        starts: Arc::new(starts),
         names: names.iter().map(name).collect(),
         names_end,
     })
@@ -521,11 +533,13 @@ mod tests {
         );
         let r = report("sep=|\r\na,b|c\r\n");
         assert_eq!((r.records, r.columns, &*r.breaks), (1, 2, &[(Break::CrLf, 1)][..]));
-        assert_eq!((&*r.names, r.names_end, &*r.starts), (&["a,b".to_string(), "c".into()][..], 12, &[7][..]));
+        assert_eq!((&*r.names, r.names_end, &**r.starts), (&["a,b".to_string(), "c".into()][..], 12, &[7][..]));
         let r = report("a,b\n1,2\n\n\n");
         assert_eq!((r.records, r.columns), (2, 2));
         let r = report("");
         assert_eq!((r.records, r.columns, r.breaks.len()), (0, 0, 0));
+        assert_eq!(report("a,b\n1,2,3\n4\n").widest, 3);
+        assert_eq!(report("a,b\n1,2,3\n\"x\"y,5,6,7,8\n1,2,3,4,5\n").widest, 3, "an error comes first");
         assert_eq!(report("a\nb\n\n").records, 3, "an empty value of the only column");
     }
 
@@ -596,7 +610,7 @@ mod tests {
         assert_eq!((f.line, f.record, f.column), (4, 2, 3));
         let unit = |s: &str| text[..text.find(s).unwrap()].encode_utf16().count() as u32;
         assert_eq!((f.at, f.mark), (unit("3\nend"), (unit(";3"), unit("\nend"))));
-        assert_eq!(r.starts, [unit("я;"), unit("1;2")]);
+        assert_eq!(*r.starts, [unit("я;"), unit("1;2")]);
         assert_eq!(r.names_end, unit("\n1;"));
     }
 

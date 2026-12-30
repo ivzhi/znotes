@@ -593,6 +593,15 @@ impl Look {
         }
     }
 
+    /// Tests: what the frame of this image says next to its button.
+    pub fn question(&self, url: &str) -> Option<String> {
+        let view = self.pictures().find(|p| p.1 == url).and_then(|p| self.views.get(&p.0))?;
+        match view.shown()? {
+            Shown::Frame { note, button: Some(_), .. } => Some(note.clone()),
+            _ => None,
+        }
+    }
+
     /// Tests: this image asks for something else from now on.
     pub fn ask_instead(&mut self, url: &str, needs: Needs) {
         if let Some(image) = self.images.get_mut(url) {
