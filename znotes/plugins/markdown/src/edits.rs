@@ -2817,7 +2817,6 @@ mod tests {
         }
     }
 
-    /// Each of two selections could be highlighted alone, but they become one, and `==` would be between letters.
     /// A highlight next to a letter, taken off a word after a character of several bytes: as after an ASCII one.
     #[test]
     fn highlight_next_to_a_letter_after_wide_characters() {
@@ -2837,6 +2836,7 @@ mod tests {
         }
     }
 
+    /// Each of two selections could be highlighted alone, but they become one, and `==` would be between letters.
     #[test]
     fn highlight_of_selections_that_meet() {
         press(HIGHLIGHTER, "H‹~2~ x^1›‹0^ C~6›~H", "==H‹~2~ x^1›‹0^ C~6›~H==");
