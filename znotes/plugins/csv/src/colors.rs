@@ -112,8 +112,15 @@ impl Tab {
         // Right after an edit it may be as before.
         let seen = self.doc.visible_range()?;
         let (from, to) = (seen.start.min(info.length), seen.end().min(info.length));
-        // Nothing is seen of a text that is empty or under a table.
-        if from == to || (why == Why::Scroll && self.painted.is_some_and(|p| p.start <= from && to <= p.end())) {
+        if from == to {
+            // Nothing is seen of a text that is empty or under a table. When it is seen again, only a scroll comes: colors
+            // that are out of date must not be there then.
+            if why != Why::Scroll && self.painted.take().is_some() {
+                self.doc.clear_decorations(LAYER)?;
+            }
+            return Ok(());
+        }
+        if why == Why::Scroll && self.painted.is_some_and(|p| p.start <= from && to <= p.end()) {
             return Ok(());
         }
         let margin = if why == Why::Edit { 0 } else { (to - from).min(MARGIN) };
