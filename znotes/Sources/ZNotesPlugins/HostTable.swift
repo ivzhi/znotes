@@ -365,7 +365,7 @@ extension PluginRuntime {
                                                                "decorations.widget.table.cursor", "host.commands", "editor.text_column",
                                                                "decorations.style.script", "decorations.widget.text",
                                                                "decorations.color.alerts", "decorations.layout",
-                                                               "decorations.layout.hang", "panels.cover", "status", "commands.any_tab"]
+                                                               "decorations.layout.hang", "decorations.syntax", "panels.cover", "status", "commands.any_tab"]
 
     static func setting(_ h: ZnPlugin, _ key: ZnStr, _ kind: PluginManifest.Setting.Kind, _ body: (JSONValue) -> ZnStatus) -> ZnStatus {
         onMain(h) { inst, rt in

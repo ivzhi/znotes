@@ -195,7 +195,8 @@ enum {
     ZN_DECO_REVEAL_ON_CARET_LINE = 1u << 0,
     ZN_DECO_WIDE = 1u << 1,  /* BLOCK, WIDGET: in a column of text (set_text_column) it may be wider than the column, up to
                               * the margins, and stands in the middle then. Older hosts ignore it */
-    ZN_DECO_LAYOUT = 1u << 2 /* BLOCK: widget_data points to a ZnLayout. Capability "decorations.layout"; older hosts ignore it */
+    ZN_DECO_LAYOUT = 1u << 2, /* BLOCK: widget_data points to a ZnLayout. Capability "decorations.layout"; older hosts ignore it */
+    ZN_DECO_SYNTAX = 1u << 3  /* STYLE: widget_data points to a ZnSyntax. Capability "decorations.syntax"; older hosts ignore it */
 };
 
 enum {
@@ -281,6 +282,17 @@ typedef struct ZnLayout {
                              * when they are hidden, shown or replaced by a widget */
 } ZnLayout;
 
+/* `widget_data` of a STYLE with ZN_DECO_SYNTAX: a piece of code, which znotes colours as it does files in that language. The
+ * colours are over fg_token of this decoration and under those of the decorations after it. HIDE inside `code` (the `>` of a
+ * quote) is not a part of the code. */
+typedef struct ZnSyntax {
+    uint32_t struct_size;
+    uint32_t reserved;
+    ZnRange code;     /* what to colour: inside the range of the decoration, without the fences */
+    ZnStr language;   /* the name the author gave it: "js", "Python", "c++". One znotes does not know, an empty one or one over
+                       * ZN_SYNTAX_LANGUAGE_MAX bytes is no error: the code has one colour */
+} ZnSyntax;
+
 /* The cell of a TABLE that has the cursor on the screen (table_cursor_get). */
 typedef struct ZnTableCursor {
     uint32_t struct_size;
@@ -312,7 +324,8 @@ typedef struct ZnDecoration {
     uint32_t widget_kind;  /* ZnWidgetKind (WIDGET) */
     uint32_t widget_flags; /* ZN_WIDGET_* */
     float widget_width;    /* hint in points (CUSTOM), 0 = the rest of the line; the host lays out the real rectangle */
-    const void *widget_data; /* TABLE: ZnTable; TEXT: ZnWidgetText; BLOCK with ZN_DECO_LAYOUT: ZnLayout; reserved for IMAGE */
+    const void *widget_data; /* TABLE: ZnTable; TEXT: ZnWidgetText; BLOCK with ZN_DECO_LAYOUT: ZnLayout;
+                              * STYLE with ZN_DECO_SYNTAX: ZnSyntax; reserved for IMAGE */
     /* HIDE, WIDGET: the source is shown while the cursor is in this range, its ends included. len = 0: no range of
      * its own, ZN_DECO_REVEAL_ON_CARET_LINE decides by the lines of the decoration. */
     ZnRange reveal_range;
@@ -470,8 +483,8 @@ typedef struct ZnPluginApiV1 {
 
 /* Smallest plugin table the v1 host accepts: everything up to and including on_command. */
 #define ZN_PLUGIN_API_V1_MIN_SIZE (offsetof(ZnPluginApiV1, on_command) + sizeof(void *))
-/* Smallest elements accepted in arrays, and the smallest ZnTable, ZnWidgetText and ZnLayout. They end at a field of v1 and never at sizeof of a
- * struct that may grow: a new field must not refuse plugins built before it. */
+/* Smallest elements accepted in arrays, and the smallest ZnTable, ZnWidgetText, ZnLayout and ZnSyntax. They end at a field of v1 and
+ * never at sizeof of a struct that may grow: a new field must not refuse plugins built before it. */
 #define ZN_EDIT_MIN_SIZE (offsetof(ZnEdit, text) + sizeof(ZnStr))
 #define ZN_RANGE_MIN_SIZE sizeof(ZnRange)
 #define ZN_TOOLBAR_ITEM_MIN_SIZE (offsetof(ZnToolbarItem, command_id) + sizeof(ZnStr))
@@ -479,9 +492,11 @@ typedef struct ZnPluginApiV1 {
 #define ZN_TABLE_CELL_MIN_SIZE (offsetof(ZnTableCell, after) + sizeof(ZnStr))
 #define ZN_WIDGET_TEXT_MIN_SIZE (offsetof(ZnWidgetText, text) + sizeof(ZnStr))
 #define ZN_LAYOUT_MIN_SIZE (offsetof(ZnLayout, rule_width) + sizeof(float))
+#define ZN_SYNTAX_MIN_SIZE (offsetof(ZnSyntax, language) + sizeof(ZnStr))
 #define ZN_DECORATION_MIN_SIZE (offsetof(ZnDecoration, bar_token) + sizeof(uint32_t))
 #define ZN_DOC_STATE_MAX 4096
 #define ZN_WIDGET_TEXT_MAX 256
+#define ZN_SYNTAX_LANGUAGE_MAX 64
 #define ZN_STATUS_MAX 1024
 
 /* ---- Symbols a plugin exports ------------------------------------------------------------------------------ */
