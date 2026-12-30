@@ -17,6 +17,7 @@ use crate::templates::LastLanguage;
 use crate::text_diagrams::IN_TEXT;
 use crate::toolbox::{self, Buttons};
 use crate::view::{self, Msg, View};
+use crate::views::Holder;
 use crate::worker::{Goal, Out, Worker};
 use crate::wysiwyg::Look;
 use crate::{forms, links, parse, templates, testing};
@@ -354,6 +355,10 @@ impl App {
                 }
                 Ok(())
             }
+            "diagram-view" => {
+                self.list_command(key);
+                Ok(())
+            }
             _ if figures::Act::command(id).is_some() => {
                 if let Some(act) = figures::Act::command(id) {
                     if !self.picture_command(key, act) {
@@ -650,6 +655,7 @@ impl App {
         }
         self.set_strip(key);
         self.source_moved(key); // while it was not on the screen
+        self.refresh_views(key, None); // chosen while it was not
     }
 
     /// The side is fixed when a panel is made: after a change of the setting the panel is replaced.
@@ -888,6 +894,8 @@ impl App {
         let mut head = head.split(' ');
         let mut number = || head.next()?.parse::<u32>().ok();
         let (holder, turn, dark) = (number()?, number()?, number()? == 1);
+        // Which of the diagrams with this text it is; -1: the page does not know now.
+        let nth = head.next()?.parse::<i64>().ok()?;
         let language = diagram::language(head.next()?)?;
         let place = diagram::Place { tab, generation, holder, turn, language };
         // The file of a picture: its relative paths start in its folder.
@@ -895,7 +903,10 @@ impl App {
         let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
         // Only a text of Structurizr has several views.
         let view = match language {
-            Language::Structurizr => self.tabs.get_mut(&tab).and_then(|t| t.views.of(holder, text)),
+            Language::Structurizr => {
+                let nth = u32::try_from(nth).ok();
+                self.tabs.get_mut(&tab).and_then(|t| t.views.of(Holder::Page(holder), text, nth))
+            }
             _ => None,
         };
         let source = Source { language, dark, text: text.into(), includes, view };
@@ -930,7 +941,7 @@ impl App {
         self.offer_views(place, answer);
         let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);
         if let Some((v, t)) = tab.and_then(|t| Some((t.view.as_ref()?, t))) {
-            v.call(NO_ANSWER, &diagram::call(self.host, place, answer, t.views.chosen(place.holder)));
+            v.call(NO_ANSWER, &diagram::call(self.host, place, answer, t.views.chosen(Holder::Page(place.holder))));
         }
     }
 
@@ -1189,14 +1200,19 @@ impl App {
                     self.update(key);
                 }
             }
-            Out::Rendered { key, job, page } => {
+            Out::Rendered { key, job, page, blocks } => {
                 let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.job == job) else { return };
                 tab.job = 0;
+                // Before the page asks for them.
+                if let Some(blocks) = blocks {
+                    tab.views.sync(&blocks);
+                }
                 match page {
                     Some((sections, lines)) => {
                         tab.fail = None;
                         let js = tab.show(sections, lines);
                         self.send(key, js);
+                        self.refresh_views(key, None);
                     }
                     None => tab.fail = Some(Fail::Parser),
                 }
@@ -1208,7 +1224,7 @@ impl App {
             Out::Heading { key, job, at } => self.found(key, job, at),
             Out::Link { key, href: Some(href) } => self.follow(key, &href),
             Out::Link { key, href: None } => self.tell(key, strings::NO_LINK.get(self.host).into_owned()),
-            Out::Decorated { key, job, rev, look, took } => self.decorated(key, job, rev, look, took),
+            Out::Decorated { key, job, rev, look, blocks, took } => self.decorated(key, job, rev, look, &blocks, took),
             Out::Buttons { key, buttons } => self.buttons_found(key, buttons),
             Out::Later { key, tag } => {
                 if self.diagrams_waited(key, tag) {
@@ -1349,7 +1365,7 @@ impl App {
                     self.go_to_diagram(key, m);
                 }
                 Some(("view", m)) => {
-                    tab.views.choose(m);
+                    self.view_of_page(key, m);
                 }
                 Some(("include", m)) => {
                     self.allow(key, m);

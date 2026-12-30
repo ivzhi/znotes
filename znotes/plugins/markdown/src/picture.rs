@@ -355,7 +355,7 @@ impl App {
         };
         // A copy of a diagram without colors of its own is light.
         let source = Source { dark: source.dark && act == Act::Open, ..source };
-        self.want(Wanted { tab: key, act, source, from: Origin::Image, large: false, quiet: false });
+        self.want(Wanted { tab: key, act, source, from: Origin::Image, block: None, large: false, quiet: false });
     }
 
     /// A command of the menu when the cursor is in the line of such an image. `false`: it is not.

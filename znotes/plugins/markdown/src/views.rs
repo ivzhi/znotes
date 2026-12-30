@@ -5,87 +5,205 @@ use crate::app::App;
 use crate::diagram::{Answer, Place};
 use crate::diagram_load::Trouble;
 use crate::diagram_wire::{View, Views};
+use crate::strings;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
-/// Choices of pages that are gone.
+/// Chosen for blocks that are not in the text now.
 const MOST_KEPT: usize = 1000;
 
-/// By the numbers of the holders on the page. The page says only which one of a list it is, and the list is what this
-/// very place was told.
-#[derive(Default)]
-pub struct Choices {
-    places: HashMap<u32, Choice>,
-    /// Of a page that is gone, in its order: what the blocks with these texts showed.
-    kept: Vec<(u64, u64)>,
-    hasher: RandomState,
+/// A place that shows a block: a holder on the page, or a widget of the formatted text. Each counts its own numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Holder {
+    Page(u32),
+    Text(u32),
+}
+
+/// What the user chose for a block, one for all the places that show it.
+struct Block {
+    id: u64,
+    /// Of its text.
+    text: u64,
+    /// `View::id`. A text may not have such a view now, but it may come back. `None`: the default view.
+    view: Option<u64>,
 }
 
 #[derive(Default)]
-struct Choice {
-    /// Of the text there now.
+struct Shows {
     text: u64,
-    /// `View::id`. A text may not have such a view now, but it may come back.
-    view: Option<u64>,
+    /// Which of the blocks with this text it is, from 0.
+    nth: u32,
+    /// `Block::id` of the last time: for a place whose text is not that of the document any more.
+    block: Option<u64>,
+    /// The view this place has been told to draw last.
+    given: Option<u64>,
     /// Which request was answered so, and the views in the order of the list. Only their numbers: the names of all lists
     /// would take much memory.
     turn: u32,
     offered: Box<[u64]>,
 }
 
+/// The page says only which one of a list it is, and the list is what this very place was told.
+#[derive(Default)]
+pub struct Choices {
+    places: HashMap<Holder, Shows>,
+    /// All the blocks with views, as the document was parsed last, in its order. A place may be off the screen or gone
+    /// while the text changes: it is here that the choice follows its block.
+    blocks: Vec<Block>,
+    /// Those that are not there and may come back, the oldest first.
+    gone: Vec<Block>,
+    last: u64,
+    hasher: RandomState,
+}
+
 impl Choices {
-    /// What to draw for a holder that has this text now. `None`: the default view.
-    pub fn of(&mut self, holder: u32, text: &str) -> Option<u64> {
+    /// The document has these blocks now. A block is the one with the same text in its place, then one with the same
+    /// text anywhere, then, among those that are left, the next one: its text has been changed.
+    pub fn sync(&mut self, texts: &[String]) {
+        let new: Vec<u64> = texts.iter().map(|t| self.hasher.hash_one(t.as_str())).collect();
+        let old = std::mem::take(&mut self.blocks);
+        let same = |(b, t): &(&Block, &u64)| b.text == **t;
+        let head = old.iter().zip(&new).take_while(same).count();
+        let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(same).count();
+        let mut old: Vec<Option<Block>> = old.into_iter().map(Some).collect();
+        let mut made: Vec<Option<Block>> = new.iter().map(|_| None).collect();
+        for i in 0..head {
+            made[i] = old[i].take();
+        }
+        for i in 1..=tail {
+            let from = old.len() - i;
+            made[new.len() - i] = old[from].take();
+        }
+        for (to, &text) in made.iter_mut().zip(&new).filter(|m| m.0.is_none()) {
+            let moved = old.iter_mut().find(|b| b.as_ref().is_some_and(|b| b.text == text)).and_then(Option::take);
+            *to = moved.or_else(|| {
+                let back = self.gone.iter().rposition(|b| b.text == text);
+                back.map(|i| self.gone.remove(i))
+            });
+        }
+        let mut changed = old.into_iter().flatten();
+        for (block, text) in made.into_iter().zip(new) {
+            let mut block = block.or_else(|| changed.next()).unwrap_or_else(|| {
+                self.last += 1;
+                Block { id: self.last, text, view: None }
+            });
+            block.text = text;
+            self.blocks.push(block);
+        }
+        self.gone.extend(changed.filter(|b| b.view.is_some()));
+        self.make_room();
+    }
+
+    /// What to draw for a holder that has this text now. `None`: the default view. `nth`: which of the blocks with this
+    /// text it is, if the place knows.
+    pub fn of(&mut self, holder: Holder, text: &str, nth: Option<u32>) -> Option<u64> {
         let text = self.hasher.hash_one(text);
-        let kept = &mut self.kept;
-        let choice = self.places.entry(holder).or_insert_with(|| {
-            let same = kept.iter().position(|k| k.0 == text);
-            Choice { view: same.map(|k| kept.remove(k).1), ..Choice::default() }
-        });
-        choice.text = text;
-        choice.view
+        let place = self.places.entry(holder).or_default();
+        (place.text, place.nth) = (text, nth.unwrap_or(place.nth));
+        place.block = block_of(&self.blocks, place);
+        let view = place.block.and_then(|id| self.view(id));
+        if let Some(place) = self.places.get_mut(&holder) {
+            place.given = view;
+        }
+        view
     }
 
-    pub fn chosen(&self, holder: u32) -> Option<u64> {
-        self.places.get(&holder)?.view
+    pub fn chosen(&self, holder: Holder) -> Option<u64> {
+        self.view(block_of(&self.blocks, self.places.get(&holder)?)?)
     }
 
-    /// The page shows this list from now on.
-    pub fn offer(&mut self, holder: u32, turn: u32, views: &[View]) {
-        let Some(choice) = self.places.get_mut(&holder).filter(|c| c.turn <= turn) else { return };
-        choice.turn = turn;
-        choice.offered = views.iter().map(|v| v.id).collect();
+    /// The block of a place that has asked for a picture, for what will outlive the place.
+    pub fn block(&mut self, holder: Holder) -> Option<u64> {
+        let place = self.places.get_mut(&holder)?;
+        if let Some(id) = block_of(&self.blocks, place) {
+            place.block = Some(id);
+            return Some(id);
+        }
+        // The document has not been parsed with this text.
+        self.last += 1;
+        place.block = Some(self.last);
+        self.gone.push(Block { id: self.last, text: place.text, view: None });
+        self.make_room();
+        Some(self.last)
     }
 
-    /// `<holder> <turn> <number in the list>`. One of another list means nothing.
-    pub fn choose(&mut self, message: &str) -> Option<()> {
-        let mut words = message.split(' ');
-        let holder: u32 = words.next()?.parse().ok()?;
-        let turn: u32 = words.next()?.parse().ok()?;
-        let number: usize = words.next()?.parse().ok()?;
-        let choice = self.places.get_mut(&holder).filter(|c| c.turn == turn && words.next().is_none())?;
-        choice.view = Some(*choice.offered.get(number)?);
-        Some(())
+    pub fn view(&self, block: u64) -> Option<u64> {
+        self.blocks.iter().chain(&self.gone).find(|b| b.id == block)?.view
+    }
+
+    pub fn set(&mut self, block: u64, view: u64) {
+        if let Some(b) = self.blocks.iter_mut().chain(&mut self.gone).find(|b| b.id == block) {
+            b.view = Some(view);
+        }
+    }
+
+    /// The place shows this list from now on.
+    pub fn offer(&mut self, holder: Holder, turn: u32, views: &[View]) {
+        let Some(place) = self.places.get_mut(&holder).filter(|p| p.turn <= turn) else { return };
+        place.turn = turn;
+        place.offered = views.iter().map(|v| v.id).collect();
+    }
+
+    /// One from the list that this place was told with `turn`; one of another list means nothing. Returns the block.
+    pub fn choose(&mut self, holder: Holder, turn: u32, number: usize) -> Option<u64> {
+        let view = *self.places.get(&holder).filter(|p| p.turn == turn)?.offered.get(number)?;
+        let block = self.block(holder)?;
+        self.set(block, view);
+        Some(block)
+    }
+
+    /// The holders of the page that have another view than the one chosen for their block, but `by`. They are taken to
+    /// be told now.
+    pub fn outdated(&mut self, by: Option<Holder>) -> Vec<u32> {
+        let mut out = Vec::new();
+        for (holder, place) in &mut self.places {
+            let Holder::Page(number) = *holder else { continue };
+            let Some(id) = block_of(&self.blocks, place) else { continue };
+            let view = self.blocks.iter().chain(&self.gone).find(|b| b.id == id).and_then(|b| b.view);
+            if by != Some(*holder) && view != place.given {
+                (place.block, place.given) = (Some(id), view);
+                out.push(number);
+            }
+        }
+        out
     }
 
     /// The page is gone. The next one has the same texts in other holders.
     pub fn close_page(&mut self) {
-        let mut gone: Vec<(u32, Choice)> = self.places.drain().collect();
-        gone.sort_unstable_by_key(|g| g.0);
-        self.kept.extend(gone.into_iter().filter_map(|(_, c)| Some((c.text, c.view?))));
-        let extra = self.kept.len().saturating_sub(MOST_KEPT);
-        self.kept.drain(..extra);
+        self.places.retain(|h, _| !matches!(h, Holder::Page(_)));
     }
+
+    /// The formatted text is gone.
+    pub fn close_text(&mut self) {
+        self.places.retain(|h, _| !matches!(h, Holder::Text(_)));
+    }
+
+    fn make_room(&mut self) {
+        let extra = self.gone.len().saturating_sub(MOST_KEPT);
+        self.gone.drain(..extra);
+    }
+}
+
+/// The block of the document that a place shows, or the one it showed before the text became another one.
+fn block_of(blocks: &[Block], place: &Shows) -> Option<u64> {
+    let now = blocks.iter().filter(|b| b.text == place.text).nth(place.nth as usize);
+    now.map(|b| b.id).or(place.block)
 }
 
 /// All views of the text that has been answered so.
 pub fn of(answer: &Answer) -> &[View] {
+    match answer {
+        Ok((_, drawing)) => &drawing.views,
+        Err(trouble) => of_trouble(trouble),
+    }
+}
+
+pub fn of_trouble(trouble: &Trouble) -> &[View] {
     static NONE: Vec<View> = Vec::new();
-    let views: Option<&Views> = match answer {
-        Ok((_, drawing)) => Some(&drawing.views),
-        Err(Trouble::Failed(failure)) => Some(&failure.views),
-        Err(Trouble::OfView(views, _)) => Some(views),
-        Err(_) => None,
+    let views: Option<&Views> = match trouble {
+        Trouble::Failed(failure) => Some(&failure.views),
+        Trouble::OfView(views, _) => Some(views),
+        _ => None,
     };
     views.map_or(&NONE, |v| v)
 }
@@ -97,11 +215,61 @@ pub fn shown(views: &[View], wanted: Option<u64>) -> usize {
 }
 
 impl App {
+    /// `<holder> <turn> <number in the list>`: the reader of the page has chosen a view. The page asks for it itself.
+    pub fn view_of_page(&mut self, key: u64, message: &str) -> Option<()> {
+        let mut words = message.split(' ');
+        let holder = Holder::Page(words.next()?.parse().ok()?);
+        let turn = words.next()?.parse().ok()?;
+        let number = words.next()?.parse().ok()?;
+        if words.next().is_some() {
+            return None;
+        }
+        let block = self.tabs.get_mut(&key)?.views.choose(holder, turn, number)?;
+        self.view_chosen(key, block, Some(holder));
+        Some(())
+    }
+
+    /// The view of a block is another one now: every place that shows the block has to show it. `by`: the one where it
+    /// was chosen.
+    pub fn view_chosen(&mut self, key: u64, block: u64, by: Option<Holder>) {
+        self.refresh_views(key, by);
+        self.large_follows(key, block);
+        // The formatted text sees that its diagram is not the one it has asked for.
+        self.next_diagrams();
+    }
+
+    /// The page does not ask again for a text that has not changed: it is told where another view is chosen now. It may
+    /// be hidden, so also when it comes back.
+    pub fn refresh_views(&mut self, key: u64, by: Option<Holder>) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.loaded) else { return };
+        let Some(page) = tab.view.as_ref().filter(|v| v.has_web()) else { return };
+        for holder in tab.views.outdated(by) {
+            page.call(0, &format!("zn.view({holder})"));
+        }
+    }
+
+    /// The command that goes to the list of views: of the diagram with the cursor, or of the first one on the screen.
+    pub fn list_command(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get(&key) else { return };
+        if tab.look.is_some() {
+            return self.text_list(key);
+        }
+        let page = tab.view.as_ref().filter(|v| v.has_web() && tab.loaded && tab.on_screen);
+        let Some(page) = page else {
+            return self.tell(key, strings::NO_DIAGRAM.get(self.host).into_owned());
+        };
+        let cursor = tab.doc.selection().ok().and_then(|s| s.ranges.last().map(|r| r.start));
+        let at = cursor.and_then(|c| tab.page_place(c)).unwrap_or_else(|| "null".into());
+        let keyboard = page.has_keyboard();
+        page.focus_page();
+        page.call(0, &format!("zn.list({at}, {keyboard})"));
+    }
+
     /// The page got this answer.
     pub fn offer_views(&mut self, place: Place, answer: &Answer) {
         let tab = self.tabs.get_mut(&place.tab).filter(|t| t.generation == place.generation);
         if let Some(tab) = tab {
-            tab.views.offer(place.holder, place.turn, of(answer));
+            tab.views.offer(Holder::Page(place.holder), place.turn, of(answer));
         }
     }
 }
@@ -123,42 +291,133 @@ mod tests {
         ids.iter().map(one).collect()
     }
 
+    const ONE: Holder = Holder::Page(7);
+
     #[test]
     fn only_from_the_list_of_this_place() {
         let mut c = Choices::default();
-        assert_eq!(c.of(7, "a"), None);
-        assert_eq!(c.choose("7 0 0"), None, "nothing has been offered");
-        c.offer(7, 3, &views(&[10, 20]));
-        for bad in
-            ["7 3 2", "7 2 1", "7 4 1", "8 3 1", "7 3", "7 3 -1", "7 3 1 1", "7 3 x", "", "7 3 99999999999999999999"]
-        {
-            assert_eq!(c.choose(bad), None, "{bad}");
-            assert_eq!(c.of(7, "a"), None, "{bad}");
+        assert_eq!(c.of(ONE, "a", Some(0)), None);
+        assert_eq!(c.choose(ONE, 0, 0), None, "nothing has been offered");
+        c.offer(ONE, 3, &views(&[10, 20]));
+        let others = [(ONE, 3, 2), (ONE, 2, 1), (ONE, 4, 1), (Holder::Page(8), 3, 1), (Holder::Text(7), 3, 1)];
+        for (holder, turn, number) in others {
+            assert_eq!(c.choose(holder, turn, number), None, "{holder:?} {turn} {number}");
+            assert_eq!(c.of(ONE, "a", None), None);
         }
-        assert_eq!(c.choose("7 3 1"), Some(()));
-        assert_eq!(c.of(7, "a"), Some(20));
+        assert!(c.choose(ONE, 3, 1).is_some());
+        assert_eq!(c.of(ONE, "a", None), Some(20));
         // An older answer comes after a newer one.
-        c.offer(7, 2, &views(&[1]));
-        assert_eq!((c.choose("7 2 0"), c.choose("7 3 0")), (None, Some(())));
+        c.offer(ONE, 2, &views(&[1]));
+        assert_eq!((c.choose(ONE, 2, 0), c.choose(ONE, 3, 0).is_some()), (None, true));
         // The text has an error now: there is no list, and the choice is not lost.
-        c.offer(7, 4, &[]);
-        assert_eq!((c.choose("7 4 0"), c.of(7, "b")), (None, Some(10)));
+        c.offer(ONE, 4, &[]);
+        assert_eq!((c.choose(ONE, 4, 0), c.of(ONE, "b", None)), (None, Some(10)));
+    }
+
+    fn texts(all: &[&str]) -> Vec<String> {
+        all.iter().map(|t| (*t).to_string()).collect()
+    }
+
+    /// The views of the blocks of the document.
+    fn of_blocks(c: &Choices) -> Vec<Option<u64>> {
+        c.blocks.iter().map(|b| b.view).collect()
+    }
+
+    /// A document with these blocks, and a choice for the block `number`.
+    fn chosen(all: &[&str], number: usize) -> Choices {
+        let mut c = Choices::default();
+        c.sync(&texts(all));
+        c.set(c.blocks[number].id, 20);
+        c
+    }
+
+    /// The page stays while the formatted text is there, and a new one has other holders.
+    #[test]
+    fn one_choice_for_all_places_of_a_block() {
+        let mut c = Choices::default();
+        c.sync(&texts(&["a"]));
+        let (page, text) = (Holder::Page(1), Holder::Text(1));
+        c.of(page, "a", Some(0));
+        c.offer(page, 1, &views(&[10, 20, 30]));
+        let block = c.choose(page, 1, 1).unwrap();
+        assert_eq!(c.of(text, "a", Some(0)), Some(20));
+        // Chosen in the other place: the page has to be told, once.
+        let same = c.block(text).unwrap();
+        c.set(same, 30);
+        assert_eq!((c.chosen(page), c.view(block)), (Some(30), Some(30)));
+        assert_eq!(c.outdated(Some(page)), [0; 0]);
+        assert_eq!((c.outdated(None), c.outdated(None)), (vec![1], vec![]));
+        c.close_text();
+        c.close_page();
+        assert_eq!(c.choose(page, 1, 0), None);
+        assert_eq!(c.of(Holder::Page(9), "a", Some(0)), Some(30));
+    }
+
+    /// Nobody has to ask for a picture for the choice to follow its block.
+    #[test]
+    fn the_choice_follows_the_text_of_its_block() {
+        for (before, number, after, want) in [
+            (&["a"][..], 0, &["ab"][..], &[Some(20)][..]),
+            // The first of two with one text is edited.
+            (&["a", "a"], 1, &["ab", "a"], &[None, Some(20)]),
+            (&["a", "a"], 0, &["ab", "a"], &[Some(20), None]),
+            // Blocks come, go and change places.
+            (&["a", "b"], 1, &["new", "a", "b"], &[None, None, Some(20)]),
+            (&["a", "b"], 1, &["b", "a"], &[Some(20), None]),
+            (&["a", "b", "c"], 1, &["a", "c"], &[None, None]),
+            (&["a", "b", "c"], 1, &["a", "bb", "c"], &[None, Some(20), None]),
+        ] {
+            let mut c = chosen(before, number);
+            c.sync(&texts(after));
+            assert_eq!(of_blocks(&c), want, "{before:?} {after:?}");
+        }
     }
 
     #[test]
-    fn the_next_page_has_the_choices_of_the_last_one() {
+    fn a_block_that_comes_back_has_its_choice() {
+        let mut c = chosen(&["a", "b"], 1);
+        c.sync(&texts(&["a"]));
+        c.sync(&texts(&["a", "b"]));
+        assert_eq!(of_blocks(&c), [None, Some(20)]);
+    }
+
+    /// The page has not been patched yet, or is hidden: it shows the text of before.
+    #[test]
+    fn a_place_with_an_old_text_is_still_of_its_block() {
+        let mut c = chosen(&["a"], 0);
+        let page = Holder::Page(1);
+        assert_eq!(c.of(page, "a", Some(0)), Some(20));
+        c.sync(&texts(&["ab"]));
+        assert_eq!(c.of(page, "a", None), Some(20));
+        assert_eq!(c.of(page, "ab", None), Some(20));
+    }
+
+    #[test]
+    fn blocks_with_the_same_text_have_choices_of_their_own() {
         let mut c = Choices::default();
-        for (holder, text) in [(1, "a"), (2, "a"), (3, "b"), (4, "c")] {
-            c.of(holder, text);
-            c.offer(holder, 1, &views(&[u64::from(holder), 100]));
+        c.sync(&texts(&["a", "a", "b"]));
+        for (holder, text, nth) in [(1, "a", 0), (2, "a", 1), (3, "b", 0)] {
+            let holder = Holder::Page(holder);
+            c.of(holder, text, Some(nth));
+            c.offer(holder, 1, &views(&[10, 20, 30]));
         }
-        assert!(["1 1 0", "2 1 0", "4 1 1"].iter().all(|m| c.choose(m).is_some()));
+        c.choose(Holder::Page(1), 1, 0);
+        c.choose(Holder::Page(2), 1, 2);
         c.close_page();
-        assert_eq!(c.choose("1 1 1"), None);
-        assert_eq!([c.of(1, "a"), c.of(2, "a"), c.of(3, "a"), c.of(4, "b")], [Some(1), Some(2), None, None]);
-        // One that has not been on the screen this time.
-        c.close_page();
-        assert_eq!(c.of(1, "c"), Some(100));
+        let new = [(5, "a", 0), (6, "a", 1), (7, "a", 2), (8, "b", 0)];
+        let all = new.map(|(h, t, n)| c.of(Holder::Page(h), t, Some(n)));
+        assert_eq!(all, [Some(10), Some(30), None, None]);
+    }
+
+    #[test]
+    fn only_so_many_blocks_that_are_gone_are_kept() {
+        let mut c = Choices::default();
+        for i in 0..MOST_KEPT + 10 {
+            c.sync(&[i.to_string()]);
+            c.set(c.blocks[0].id, 1);
+            c.sync(&[]);
+        }
+        assert_eq!(c.gone.len(), MOST_KEPT);
     }
 
     #[test]

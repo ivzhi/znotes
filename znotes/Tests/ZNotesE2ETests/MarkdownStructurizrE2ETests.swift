@@ -130,16 +130,117 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         XCTAssertTrue(line.contains("person \"Ann\""), line)
     }
 
-    // AC-1: the formatted text shows the default view, and the large window too, whatever is chosen on the page.
-    func testTheDefaultViewInTheText() throws {
-        let url = try file("a.md", "top\n\n" + block(shop) + "\nend\n"), before = try Data(contentsOf: url)
-        try launch([open(url), command("mode-split"), until(label, "Контейнеры"), choose(0), until(label, "Контекст системы"), command("diagram-open"),
-                    ["op": "pluginUntil", "name": "\(id)/test-large", "path": path("large.json"), "pattern": "\"open\":true", "timeout": 20],
-                    command("test-large-key", "escape"), command("mode-wysiwyg"), state("\"drawn\":1,", timeout: 40), md("text")])
-        XCTAssertTrue(try XCTUnwrap(json("large.json")["title"] as? String).contains("Контейнеры"))
-        let diagrams = try XCTUnwrap(json("text.md")["diagrams"] as? [[String: Any]])
-        XCTAssertTrue(try XCTUnwrap(diagrams.first?["label"] as? String).contains("Контейнеры"))
-        XCTAssertEqual(try Data(contentsOf: url), before)
+    private var formatted: [String: Any] { state("\"formatted\":true") }
+    private func drawn(_ kind: String) -> [String: Any] { state("\"label\":\"\(kind)", timeout: 40) }
+    private var sharp: [String: Any] { state("\"drawn\":1,", timeout: 40) }
+    private func take(_ number: Int) -> [String: Any] { command("test-choose-view", "\(number)") }
+    private func diagram(_ name: String) throws -> [String: Any] {
+        try XCTUnwrap((json(name + ".md")["diagrams"] as? [[String: Any]])?.first, name)
+    }
+    private func large(_ want: String) -> [String: Any] {
+        ["op": "pluginUntil", "name": "\(id)/test-large", "path": path("until-\(UUID().uuidString)"), "pattern": want, "timeout": 30]
+    }
+    private func large(saved name: String) -> [String: Any] {
+        ["op": "pluginUntil", "name": "\(id)/test-large", "path": path(name + ".large.json"), "pattern": "", "timeout": 10]
+    }
+    private func takeLarge(_ number: Int) -> [String: Any] { command("test-large-view", "\(number)") }
+
+    // AC-18, FR-25…28: the view chosen in the formatted text stays through typing and modes, and is the one saved.
+    func testTheViewChosenInTheText() throws {
+        let text = "top\n\n" + block(shop) + "\nend\n", url = try file("a.md", text)
+        let ann = (text as NSString).range(of: "\"Ann").location + 4
+        try launch([open(url), command("mode-wysiwyg"), formatted, drawn("Контейнеры"), sharp, md("first"),
+                    take(0), drawn("Контекст системы"), sharp, md("chosen"),
+                    ["op": "select", "range": [ann, 0]], ["op": "type", "text": "abel"], pause(500), ["op": "select", "range": [0, 0]],
+                    pause(500), sharp, md("typed"),
+                    command("mode-split"), until(label, "Контекст системы"), eval(chosen, "split"),
+                    command("mode-source"), pause(300), command("mode-wysiwyg"), formatted, drawn("Контекст системы"), sharp, md("again"),
+                    command("diagram-view"), pause(200), md("keyboard"),
+                    command("test-save-to", path("saved.svg")), command("diagram-svg"), uiUntil("toolbar", has: "Картинка сохранена"),
+                    command("diagram-copy"), uiUntil("toolbar", has: "Картинка скопирована")])
+        let first = try diagram("first"), after = try diagram("chosen")
+        XCTAssertEqual(first["views"] as? [String], ["Контекст системы: Shop (around)", "Контейнеры: <img src=x onerror=alert(1)>\\u{202e} (inside)", "Произвольный вид (other)"])
+        XCTAssertEqual(first["view"] as? Int, 1)
+        XCTAssertEqual(first["list"] as? String, "Вид диаграммы")
+        for name in ["chosen", "typed", "again"] { XCTAssertEqual(try diagram(name)["view"] as? Int, 0, name) }
+        XCTAssertEqual(try XCTUnwrap(first["top"] as? Double), try XCTUnwrap(after["top"] as? Double), "the picture starts where it did")
+        XCTAssertGreaterThan(try XCTUnwrap(after["top"] as? Double), 0, "under the list")
+        XCTAssertEqual(try value("split"), "\"0\"")
+        XCTAssertEqual(try diagram("keyboard")["keyboard"] as? Bool, true)
+        let svg = try String(contentsOfFile: path("saved.svg"), encoding: .utf8)
+        XCTAssertTrue(svg.contains("Ann") && !svg.contains(">Web<"), svg)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text, "the choice is not written")
+    }
+
+    // FR-25, FR-27: one choice for the page and the formatted text; a view that is not drawn keeps the list.
+    func testOneChoiceForThePageAndTheText() throws {
+        let url = try file("a.md", "top\n\n" + block(shop) + "\nend\n")
+        try launch([open(url), command("mode-split"), until(label, "Контейнеры"), choose(0), until(label, "Контекст системы"),
+                    command("mode-wysiwyg"), formatted, drawn("Контекст системы"), sharp, md("carried"),
+                    take(2), state("Вид не поддерживается: custom", timeout: 40), md("custom"),
+                    take(1), drawn("Контейнеры"), sharp, md("back"),
+                    command("mode-split"), until(label, "Контейнеры"), eval(chosen, "page")])
+        XCTAssertEqual(try diagram("carried")["view"] as? Int, 0)
+        let custom = try diagram("custom")
+        XCTAssertEqual(custom["view"] as? Int, 2)
+        XCTAssertEqual(custom["picture"] as? Bool, false, "not the picture of another view")
+        XCTAssertEqual((custom["views"] as? [String])?.count, 3)
+        XCTAssertEqual(try diagram("back")["view"] as? Int, 1)
+        XCTAssertEqual(try value("page"), "\"1\"")
+    }
+
+    // FR-25…28: the large window has the same list and the same choice.
+    func testTheListOfTheLargeWindow() throws {
+        let url = try file("a.md", "top\n\n" + block(shop) + "\nend\n")
+        try launch([open(url), command("mode-split"), until(label, "Контейнеры"), choose(0), until(label, "Контекст системы"),
+                    command("diagram-open"), large("Контекст системы"), large(saved: "open"),
+                    command("test-large-key", "cmd l"), pause(200), large(saved: "keyboard"),
+                    command("test-large-key", "cmd ="), command("test-large-key", "cmd ="), command("test-large-key", "cmd ="),
+                    takeLarge(2), large("\"size\":[0,0]"), large(saved: "custom"),
+                    until("document.querySelector('.diagram .bad')?.innerText ?? ''", "custom"), eval(chosen, "custom"),
+                    takeLarge(1), large("Контейнеры"), large(saved: "containers"), until(label, "Контейнеры"), eval(chosen, "containers"),
+                    // Chosen on the page: the window follows.
+                    choose(0), large("Контекст системы"), large(saved: "follows"),
+                    command("test-large-key", "escape"), command("mode-wysiwyg"), formatted, drawn("Контекст системы"), sharp,
+                    command("diagram-open"), large("\"open\":true"), large(saved: "text"),
+                    takeLarge(1), large("Контейнеры"), drawn("Контейнеры"), sharp, md("text")])
+        let open = try json("open.large.json")
+        XCTAssertEqual(open["view"] as? Int, 0)
+        XCTAssertEqual((open["views"] as? [String])?.count, 3)
+        XCTAssertEqual(open["list"] as? String, "Вид диаграммы")
+        XCTAssertEqual(try json("keyboard.large.json")["keyboard"] as? Bool, true)
+        let custom = try json("custom.large.json")
+        XCTAssertEqual(custom["view"] as? Int, 2)
+        XCTAssertTrue(try XCTUnwrap(custom["title"] as? String).contains("custom") || (custom["title"] as? String)?.contains("Произвольный") == true)
+        XCTAssertEqual(try value("custom"), "\"2\"")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(json("containers.large.json")["zoom"] as? Double), 1, "fitted to the new view")
+        XCTAssertEqual(try value("containers"), "\"1\"")
+        XCTAssertEqual(try json("follows.large.json")["view"] as? Int, 0)
+        XCTAssertEqual(try json("text.large.json")["view"] as? Int, 0)
+        XCTAssertEqual(try diagram("text")["view"] as? Int, 1)
+    }
+
+    // AC-5: all views of a text, in the formatted text, in the large window and on the page. One view has no list.
+    func testTwentyFiveViews() throws {
+        let views = (1...25).map { "    systemLandscape v\($0) {\n      include *\n      title \"T\($0).\"\n    }\n" }.joined()
+        let many = "workspace {\n  model {\n    person Ann\n  }\n  views {\n\(views)  }\n}"
+        let url = try file("a.md", "top\n\n" + block(many) + "\nend\n")
+        var steps: [[String: Any]] = [open(url), command("mode-wysiwyg"), formatted, drawn("Ландшафт систем: T1."), md("all")]
+        for number in 1..<25 { steps += [take(number), drawn("Ландшафт систем: T\(number + 1).")] }
+        steps += [sharp, command("diagram-open"), large("T25."), takeLarge(0), large("T1."), takeLarge(24), large("T25."),
+                  large(saved: "large"), command("test-large-key", "escape"),
+                  command("mode-split"), until(label, "T25."), eval("\(options).length", "count"), choose(12), until(label, "T13.")]
+        try launch(steps)
+        XCTAssertEqual((try diagram("all")["views"] as? [String])?.count, 25)
+        XCTAssertEqual((try json("large.large.json")["views"] as? [String])?.count, 25)
+        XCTAssertEqual(try value("count"), "25")
+
+        let one = "workspace {\n  model {\n    person A\n  }\n  views {\n    systemLandscape {\n      include *\n    }\n  }\n}"
+        try launch([open(try file("b.md", "top\n\n" + block(one) + "\nend\n")), command("mode-wysiwyg"), formatted, sharp, md("one"),
+                    command("diagram-open"), large("\"open\":true"), large(saved: "one")])
+        XCTAssertEqual(try diagram("one")["views"] as? [String], [])
+        XCTAssertEqual(try diagram("one")["top"] as? Double, 0)
+        XCTAssertEqual(try json("one.large.json")["views"] as? [String], [])
     }
 
     // FR-6: a view that takes too long is stopped alone. The list stays, whether the view was chosen or is the first one.
@@ -174,5 +275,53 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         for part in ["Модель может быть неполной: команды в строках 3 не выполнены", "Строка 1 диаграммы: Текст должен начинаться с workspace", "Нечего показывать"] {
             XCTAssertTrue(texts.contains(part), texts)
         }
+    }
+
+    private var annAt: (String) -> Int { { ($0 as NSString).range(of: "\"Ann").location + 4 } }
+    private var shopText: String { "top\n\n" + block(shop) + "\nend\n" }
+    /// The source mode: a name in the block gets more letters.
+    private func editInSource(_ text: String) -> [[String: Any]] {
+        [command("mode-source"), pause(300), ["op": "select", "range": [annAt(text), 0]], ["op": "type", "text": "abel"],
+         ["op": "select", "range": [0, 0]], pause(300)]
+    }
+
+    // FR-26: what nobody has asked a picture for while the text changed keeps its choice.
+    func testAChoiceOfTheTextStaysThroughTheSource() throws {
+        try launch([open(try file("a.md", shopText)), command("mode-wysiwyg"), formatted, drawn("Контейнеры"), sharp,
+                    take(0), drawn("Контекст системы"), sharp] + editInSource(shopText)
+            + [command("mode-wysiwyg"), formatted, sharp, pause(1000), md("again")])
+        XCTAssertEqual(try diagram("again")["view"] as? Int, 0)
+    }
+
+    func testAChoiceOfThePageStaysThroughTheSource() throws {
+        try launch([open(try file("a.md", shopText)), command("mode-split"), until(label, "Контейнеры"), choose(0),
+                    until(label, "Контекст системы")] + editInSource(shopText)
+            + [command("mode-wysiwyg"), formatted, sharp, pause(500), md("again")])
+        XCTAssertEqual(try diagram("again")["view"] as? Int, 0)
+    }
+
+    func testTheSecondOfTwoSameBlocksKeepsItsChoice() throws {
+        let tiny = "workspace {\n model {\n  a = person \"Ann\"\n }\n views {\n  systemLandscape one {\n   include *\n  }\n  systemLandscape two {\n   include *\n  }\n }\n}"
+        let text = block(tiny) + "\n" + block(tiny) + "\nend\n", url = try file("a.md", text)
+        let all = "[...document.querySelectorAll('.diagram select')].map(s => s.value).join()"
+        let second = eval("(s => { s.value = 1; s.dispatchEvent(new Event('change', { bubbles: true })); return 1 })(document.querySelectorAll('.diagram')[1].querySelector('select'))", "x")
+        try launch([open(url), command("mode-split"), until(all, "0,0"), second, until(all, "0,1"), pause(300),
+                    ["op": "select", "range": [annAt(text), 0]], ["op": "type", "text": "abel"], pause(1000),
+                    ["op": "select", "range": [(text as NSString).length, 0]], eval(all, "split"),
+                    command("mode-wysiwyg"), formatted, pause(3000), md("again")])
+        let shown = try XCTUnwrap(json("again.md")["diagrams"] as? [[String: Any]])
+        XCTAssertEqual(try value("split"), "\"0,1\"")
+        XCTAssertEqual(shown.map { $0["view"] as? Int }, [0, 1])
+    }
+
+    // The page has the same text as before and does not ask by itself.
+    func testThePageSeesAChoiceMadeWhileItsTextWasAnother() throws {
+        try launch([open(try file("a.md", shopText)), command("mode-split"), until(label, "Контейнеры"), command("mode-wysiwyg"),
+                    formatted, drawn("Контейнеры"), sharp, ["op": "select", "range": [annAt(shopText), 0]], ["op": "type", "text": "x"],
+                    pause(1500), take(0), drawn("Контекст системы"), pause(300), ["op": "select", "range": [annAt(shopText), 1]],
+                    ["op": "action", "name": "delete:"], pause(1500), ["op": "select", "range": [0, 0]], pause(700), sharp, md("chosen"),
+                    command("mode-split"), until(label, "Контекст системы"), eval(chosen, "page")])
+        XCTAssertEqual(try diagram("chosen")["view"] as? Int, 0)
+        XCTAssertEqual(try value("page"), "\"0\"")
     }
 }

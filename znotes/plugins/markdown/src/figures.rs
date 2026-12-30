@@ -6,12 +6,13 @@
 use crate::app::{later, App};
 use crate::diagram::{self, Answer, Place};
 use crate::diagram_load::{Pixels, Source, Trouble};
-use crate::diagram_sheet::{bitmap, Event, Shot};
+use crate::diagram_sheet::{bitmap, Event, List, Shot};
 use crate::diagram_view::LargeView;
-use crate::diagram_wire::{Backing, Drawing, Language, Part, Spot, MOST_PIXELS};
+use crate::diagram_wire::{Backing, Drawing, Language, Part, Spot, View, MOST_PIXELS};
 use crate::plantuml_lines::split;
 use crate::strings::{self, Text};
 use crate::view::{document_window, guarded};
+use crate::views::{self, Holder};
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::MainThreadMarker;
@@ -82,6 +83,8 @@ pub fn register(host: Host) -> Result<()> {
     for (act, title) in Act::ALL.into_iter().zip(titles) {
         host.register_command(&Command::titled(&format!("diagram-{}", act.name()), &title.get(host)))?;
     }
+    // Opens the list of the views of a diagram, so that the keyboard can choose one.
+    host.register_command(&Command::titled("diagram-view", &strings::CHOOSE_VIEW.get(host)))?;
     Ok(())
 }
 
@@ -105,6 +108,8 @@ pub struct Wanted {
     pub act: Act,
     pub source: Source,
     pub from: Origin,
+    /// `Choices::block`, if the diagram may have a list of views.
+    pub block: Option<u64>,
     /// Asked for by the large window: its answers go there too.
     pub large: bool,
     /// The large window draws itself anew, not asked by the user: it stays where it is, open or closed.
@@ -126,8 +131,8 @@ pub struct Figures {
     wanted: HashMap<u32, Wanted>,
     last: u32,
     pub large: Option<LargeView>,
-    /// The tab and the text of what the large window shows, and where it stands there.
-    shown: Option<(u64, Source, Origin)>,
+    /// What the large window shows.
+    shown: Option<Wanted>,
     /// Tests: where "Save PNG…" and "Save SVG…" write without asking.
     pub save_to: Option<PathBuf>,
 }
@@ -155,10 +160,11 @@ impl App {
         let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
         let from = if base.is_some() { Origin::Image } else { Origin::Page };
         let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
-        // The large window has no list of views yet: it starts with the default one.
-        let view = self.tabs.get(&tab).and_then(|t| t.views.chosen(holder)).filter(|_| act != Act::Open);
+        let views = self.tabs.get_mut(&tab).filter(|_| language == Language::Structurizr).map(|t| &mut t.views);
+        let block = views.and_then(|v| v.block(Holder::Page(holder)));
+        let view = block.and_then(|b| self.tabs.get(&tab)?.views.view(b));
         let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes, view };
-        self.want(Wanted { tab, act, source, from, large: false, quiet: false });
+        self.want(Wanted { tab, act, source, from, block, large: false, quiet: false });
         Some(())
     }
 
@@ -240,6 +246,9 @@ impl App {
         let Some(wanted) = self.figures.wanted.remove(&id) else { return };
         let drawing = match answer {
             Ok((_, drawing)) => drawing.clone(),
+            Err(trouble) if wanted.act == Act::Open && self.large_shows(&wanted) => {
+                return self.large_fails(wanted, trouble)
+            }
             Err(trouble) => return self.say(wanted.tab, wanted.large, diagram::reason(self.host, trouble)),
         };
         match wanted.act {
@@ -353,9 +362,8 @@ impl App {
     // ---- The large window ------------------------------------------------------------------------------------
 
     fn open_large(&mut self, wanted: &Wanted, drawing: Arc<Drawing>) {
-        let Wanted { tab, source, from, quiet, .. } = wanted.clone();
         // The user asks for the window.
-        let front = !quiet;
+        let front = !wanted.quiet;
         if !front && !self.figures.large.as_ref().is_some_and(LargeView::is_open) {
             return;
         }
@@ -366,13 +374,49 @@ impl App {
             });
             self.figures.large = LargeView::new(host, emit);
         }
-        let label = diagram::label(self.host, &drawing);
+        let host = self.host;
+        let label = diagram::label(host, &drawing);
+        let list = list_of(host, &drawing.views, wanted.source.view);
+        // The same text and view again: the theme has changed, the place and the zoom stay.
+        let again = self.figures.shown.as_ref().is_some_and(|s| {
+            (s.tab, &s.source.text, s.source.view) == (wanted.tab, &wanted.source.text, wanted.source.view)
+        });
         let Some(view) = &mut self.figures.large else { return };
-        // The same text again: the theme has changed, the place and the zoom stay.
-        let again = self.figures.shown.as_ref().is_some_and(|s| s.0 == tab && s.1.text == source.text);
-        self.figures.shown = Some((tab, source, from));
+        self.figures.shown = Some(wanted.clone());
+        view.list(list);
         view.show(drawing, &label, again, front);
         self.large_draws();
+    }
+
+    /// Whether the large window has the block of this request.
+    fn large_shows(&self, wanted: &Wanted) -> bool {
+        let shown = self.figures.shown.as_ref().filter(|_| self.figures.large.is_some());
+        wanted.block.is_some() && shown.is_some_and(|s| (s.tab, s.block) == (wanted.tab, wanted.block))
+    }
+
+    /// What the large window has to show now is not drawn: the list stays, with the reason.
+    fn large_fails(&mut self, wanted: Wanted, trouble: &Trouble) {
+        let host = self.host;
+        let list = list_of(host, views::of_trouble(trouble), wanted.source.view);
+        let reason = diagram::reason(host, trouble);
+        let another = self.figures.shown.as_ref().is_some_and(|s| s.source.view != wanted.source.view);
+        let Some(view) = &mut self.figures.large else { return };
+        if another {
+            // The picture of one view is not an old one of another.
+            view.clear(list.labels.get(list.shown).map_or("", |l| l));
+            view.list(list);
+            self.figures.shown = Some(wanted);
+        }
+        view.say(&reason);
+    }
+
+    /// The view of a block has been chosen somewhere.
+    pub fn large_follows(&mut self, tab: u64, block: u64) {
+        let view = self.tabs.get(&tab).and_then(|t| t.views.view(block));
+        let shown = self.figures.shown.as_ref().filter(|s| (s.tab, s.block) == (tab, Some(block)));
+        let Some(shown) = shown.filter(|s| s.source.view != view) else { return };
+        let source = Source { view, ..shown.source.clone() };
+        self.want(Wanted { source, act: Act::Open, large: true, quiet: true, ..shown.clone() });
     }
 
     fn large_says(&mut self, event: Event) {
@@ -389,16 +433,25 @@ impl App {
             }
             Event::Theme => {
                 let dark = view.is_dark();
-                if let Some((tab, source, from)) = self.figures.shown.clone().filter(|s| s.1.dark != dark) {
-                    let source = Source { dark, ..source };
-                    self.want(Wanted { tab, act: Act::Open, source, from, large: true, quiet: true });
+                if let Some(shown) = self.figures.shown.clone().filter(|s| s.source.dark != dark) {
+                    let source = Source { dark, ..shown.source.clone() };
+                    self.want(Wanted { source, act: Act::Open, large: true, quiet: true, ..shown });
                 }
             }
             Event::Act(act) => {
-                if let Some((tab, source, from)) = self.figures.shown.clone() {
-                    let source = Source { dark: false, ..source };
-                    self.want(Wanted { tab, act, source, from, large: true, quiet: false });
+                if let Some(shown) = self.figures.shown.clone() {
+                    let source = Source { dark: false, ..shown.source.clone() };
+                    self.want(Wanted { source, act, large: true, quiet: false, ..shown });
                 }
+            }
+            Event::List => view.open_list(self.testing),
+            Event::View { turn, number } => {
+                let chosen = view.view_at(turn, number);
+                let shown = self.figures.shown.as_ref().and_then(|s| Some((s.tab, s.block?)));
+                let Some((chosen, (tab, block))) = chosen.zip(shown) else { return };
+                let Some(t) = self.tabs.get_mut(&tab) else { return };
+                t.views.set(block, chosen);
+                return self.view_chosen(tab, block, None);
             }
             // It has no menu of its own.
             Event::Link => {}
@@ -412,7 +465,8 @@ impl App {
 
     /// A click on a link opens it, any other one goes to the code in the document.
     fn large_clicked(&mut self, spot: Option<Spot>) {
-        let Some((tab, source, from)) = self.figures.shown.clone().filter(|s| s.2 != Origin::Image) else { return };
+        let shown = self.figures.shown.clone().filter(|s| s.from != Origin::Image);
+        let Some(Wanted { tab, source, from, .. }) = shown else { return };
         let (line, link) = spot.map_or((0, None), |s| (s.line, s.link));
         if let Some(link) = link {
             return self.follow(tab, &link);
@@ -465,8 +519,8 @@ impl App {
 
     /// Asks for the pixels of what is on the screen, if they are not there.
     fn large_draws(&mut self) {
-        let Some((_, source, _)) = &self.figures.shown else { return };
-        let language: Language = source.language;
+        let Some(shown) = &self.figures.shown else { return };
+        let language: Language = shown.source.language;
         let Some((serial, part)) = self.figures.large.as_mut().and_then(LargeView::next_part) else { return };
         let host = self.host;
         let done = Box::new(move |pixels: std::result::Result<Pixels, Trouble>| {
@@ -493,10 +547,19 @@ impl App {
 
     pub fn forget_figures(&mut self, tab: u64) {
         self.figures.wanted.retain(|_, w| w.tab != tab);
-        if self.figures.shown.as_ref().is_some_and(|s| s.0 == tab) {
+        if self.figures.shown.as_ref().is_some_and(|s| s.tab == tab) {
             self.figures.large = None;
             self.figures.shown = None;
         }
+    }
+}
+
+/// The labels of the views of a text, their numbers, and the one that is shown.
+pub fn list_of(host: Host, all: &[View], wanted: Option<u64>) -> List {
+    List {
+        labels: all.iter().map(|v| diagram::view_label(host, v)).collect(),
+        ids: all.iter().map(|v| v.id).collect(),
+        shown: views::shown(all, wanted),
     }
 }
 
