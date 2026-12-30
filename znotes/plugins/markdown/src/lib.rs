@@ -36,6 +36,7 @@ mod modes;
 mod nesting;
 mod parse;
 mod picture;
+mod question;
 mod raster;
 mod read;
 mod rows;

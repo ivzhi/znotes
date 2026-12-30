@@ -131,6 +131,8 @@ pub struct App {
     pub evals: HashMap<u64, String>,
     /// Tests: images that have been read, kept from the pages as if the disk were slow.
     pub held: Option<Vec<(u64, u64, Option<Image>)>>,
+    /// Tests: second clicks that found the next question.
+    pub second_clicks: usize,
     /// Tests: the web, by address, and what has been asked for there.
     pub web: HashMap<String, Box<dyn Fn() -> Loaded>>,
     pub requests: Vec<String>,
@@ -203,6 +205,7 @@ impl App {
             reads: 0,
             evals: HashMap::new(),
             held: None,
+            second_clicks: 0,
             web: HashMap::new(),
             requests: Vec::new(),
             hidden_room: crate::wysiwyg::HIDDEN_IMAGES,
