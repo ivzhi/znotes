@@ -628,6 +628,7 @@ final class FileTransferTests: XCTestCase {
             let transfer = try XCTUnwrap(app.transfer)
             let reached = DispatchSemaphore(value: 0), goOn = DispatchSemaphore(value: 0)
             var isFirst = true // on the queue that copies
+            XCTAssertFalse(TestHooks.isActive, "in its test mode the app puts its own handler in place of this one")
             transfer.control.onProgress = {
                 guard isFirst, transfer.control.copiedBytes > 1 << 19 else { return }
                 isFirst = false

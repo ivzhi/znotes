@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""THIRD_PARTY_LICENSES.txt: licenses of everything that is linked into znotes.app.
+"""THIRD_PARTY_LICENSES.txt: licenses of everything that is linked into znotes.app, or into the CSV plugin.
 
 scripts/licenses.py          writes the file (after a change of dependencies; needs `cargo` and a finished `swift build`)
 scripts/licenses.py --check  fails if a crate of `cargo tree`, SwiftTerm, highlight.js, Mermaid or PlantUML is missing or has another version
+scripts/licenses.py csv [--check]  the same for plugins/csv: it is not a part of the app and carries its own file
 """
 import json
 import os
@@ -11,9 +12,11 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "THIRD_PARTY_LICENSES.txt")
-PLUGIN = os.path.join(ROOT, "plugins/markdown")
-OWN = {"znotes-markdown", "znotes-plugin"}
+IS_CSV = sys.argv[1:2] == ["csv"]
+PLUGIN = os.path.join(ROOT, "plugins/csv" if IS_CSV else "plugins/markdown")
+OUT = os.path.join(PLUGIN if IS_CSV else ROOT, "THIRD_PARTY_LICENSES.txt")
+OWN = {"znotes-markdown", "znotes-csv", "znotes-plugin"}
+RUST = "Rust standard library"
 LINE = "=" * 100
 
 
@@ -50,9 +53,10 @@ def plantuml_version():
 
 
 def titles():
-    return [f"SwiftTerm {swiftterm_version()}", f"highlight.js {highlight_version()}", "Rust standard library",
-            f"Mermaid {mermaid_version()} and what is in it", f"PlantUML {plantuml_version()} and what is in it"] + [
-        f"{name} {version}" for name, version in crates()]
+    of_app = [] if IS_CSV else [
+        f"SwiftTerm {swiftterm_version()}", f"highlight.js {highlight_version()}",
+        f"Mermaid {mermaid_version()} and what is in it", f"PlantUML {plantuml_version()} and what is in it"]
+    return of_app[:2] + [RUST] + of_app[2:] + [f"{name} {version}" for name, version in crates()]
 
 
 def crate_text(package):
@@ -71,20 +75,18 @@ def crate_text(package):
 def write():
     packages = {(p["name"], p["version"]): p
                 for p in json.loads(cargo("metadata", "--format-version", "1"))["packages"]}
-    texts = {
-        titles()[0]: read(os.path.join(ROOT, ".build/checkouts/SwiftTerm/LICENSE")),
-        titles()[1]: read(os.path.join(PLUGIN, "assets/highlight.LICENSE")),
-        titles()[2]: read(os.path.join(ROOT, "scripts/licenses/rust-std.txt")),
-        titles()[3]: read(os.path.join(PLUGIN, "assets/mermaid.LICENSE")),
-        titles()[4]: read(os.path.join(PLUGIN, "assets/plantuml.LICENSE")),
-    }
+    files = {RUST: "scripts/licenses/rust-std.txt"} if IS_CSV else dict(zip(titles(), [
+        ".build/checkouts/SwiftTerm/LICENSE", "plugins/markdown/assets/highlight.LICENSE", "scripts/licenses/rust-std.txt",
+        "plugins/markdown/assets/mermaid.LICENSE", "plugins/markdown/assets/plantuml.LICENSE"]))
+    texts = {title: read(os.path.join(ROOT, file)) for title, file in files.items()}
     for name, version in crates():
         texts[f"{name} {version}"] = crate_text(packages[name, version])
     # Crates of one project share a text: it is written once, under all their names.
     groups = {}
     for title, text in texts.items():
         groups.setdefault(text, []).append(title)
-    out = ["znotes contains the following third-party software. Written by scripts/licenses.py, do not edit."]
+    what = "The CSV plugin for znotes" if IS_CSV else "znotes"
+    out = [f"{what} contains the following third-party software. Written by scripts/licenses.py, do not edit."]
     for text, names in groups.items():
         out += [LINE, "\n".join(names), LINE, text]
     with open(OUT, "w", encoding="utf-8") as f:
@@ -95,9 +97,9 @@ def check():
     lines = set(read(OUT).splitlines())
     missing = [t for t in titles() if t not in lines]
     if missing:
-        sys.exit("THIRD_PARTY_LICENSES.txt lacks: " + ", ".join(missing) + "\nRun scripts/licenses.py")
+        sys.exit(f"{os.path.relpath(OUT, ROOT)} lacks: " + ", ".join(missing) + "\nRun scripts/licenses.py" + " csv" * IS_CSV)
     print("licenses.py: all licenses are in the file")
 
 
 if __name__ == "__main__":
-    check() if sys.argv[1:] == ["--check"] else write()
+    check() if "--check" in sys.argv else write()

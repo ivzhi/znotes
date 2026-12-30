@@ -47,19 +47,13 @@ final class ListE2ETests: XCTestCase {
         return url.path
     }
 
-    private func wait(_ timeout: TimeInterval = 30, until condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        return condition()
-    }
-
     func testTextAfterAListCommandSurvivesAKill() throws {
         let marker = root.appendingPathComponent("done").path
         let app = try launch(["ZNOTES_TEST_SCRIPT": script([
             ["op": "new"], ["op": "type", "text": "milk\nbread"], ["op": "select", "range": [0, 10]],
             ["op": "action", "name": "toggleChecklist:"], ["op": "session-wait"], ["op": "mark", "path": marker],
         ])])
-        XCTAssertTrue(wait { FileManager.default.fileExists(atPath: marker) }, "script did not finish")
+        XCTAssertTrue(appears(marker, from: app), "script did not finish")
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
 
@@ -76,7 +70,7 @@ final class ListE2ETests: XCTestCase {
             key("insertNewline:"), ["op": "type", "text": "new"], key("insertNewline:"), key("insertTab:"), ["op": "type", "text": "deep"],
             key("insertNewline:"), key("deleteBackward:"), ["op": "session-wait"], ["op": "mark", "path": marker],
         ])])
-        XCTAssertTrue(wait { FileManager.default.fileExists(atPath: marker) }, "script did not finish")
+        XCTAssertTrue(appears(marker, from: app), "script did not finish")
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
 
@@ -88,7 +82,7 @@ final class ListE2ETests: XCTestCase {
     private func restoredState() throws -> String {
         let dump = root.appendingPathComponent("dump.json")
         let restored = try launch(["ZNOTES_TEST_DUMP": dump.path])
-        XCTAssertTrue(wait { !restored.isRunning }, "app did not finish")
+        XCTAssertTrue(exits(restored), "app did not finish")
         return try String(contentsOf: dump, encoding: .utf8)
     }
 }

@@ -134,7 +134,7 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(early_intel.watched(self.github.runs[5]))
 
     def test_other_workflow(self):
-        self.github.runs[5]["path"] = ".github/workflows/znotes-quick.yml"
+        self.github.runs[5]["path"] = ".github/workflows/znotes-bench.yml"
         self.assertEqual(self.tick(), [])
 
     def test_rerun_by_hand_waits_for_arm(self):
@@ -168,7 +168,8 @@ class WatchTests(unittest.TestCase):
                 self.assertFalse(self.waits)  # nothing to watch for
 
     def test_files_that_do_not_need_arm(self):
-        for path in ("znotes/Sources/scripts/a.swift", "znotes/README.md", "znotes/Sources/Makefile.swift", "znotes/Resources/a.plist"):
+        for path in ("znotes/Sources/scripts/a.swift", "znotes/README.md", "znotes/Sources/Makefile.swift", "znotes/Resources/a.plist",
+                     "znotes/scripts/test-map.ini"):
             with self.subTest(path=path):
                 self.assertFalse(early_intel.arm_only(path))
 

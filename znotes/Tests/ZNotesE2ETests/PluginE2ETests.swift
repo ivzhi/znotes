@@ -59,7 +59,7 @@ final class PluginE2ETests: XCTestCase {
         try p.run()
         let deadline = Date().addingTimeInterval(60)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit") }
+        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit") }
         XCTAssertEqual(p.terminationReason, .exit)
     }
 

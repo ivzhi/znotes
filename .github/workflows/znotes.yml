@@ -6,12 +6,14 @@ on:
     paths: ["znotes/**", ".github/workflows/znotes.yml"]
   pull_request:
     paths: ["znotes/**", ".github/workflows/znotes.yml"]
+  # A full run of any branch by hand. It waits for macos-15: there is no change to Intel.
+  workflow_dispatch:
 
 # A new commit in a pull request cancels its older run. Every push to main has its own group: a run that got a macOS runner
 # always finishes, one that still waits is cancelled by the job `supersede-older` of a newer commit.
 # Not one group for main: a run that waits for a runner already holds its group, so the newer commit would wait behind it.
 concurrency:
-  group: znotes-${{ github.event.pull_request.number || github.sha }}
+  group: znotes-${{ github.event.pull_request.number || (github.event_name == 'workflow_dispatch' && github.run_id) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -68,6 +70,10 @@ jobs:
     # Apple Silicon runner: znotes is arm64-only, macOS 14+.
     runs-on: macos-15
     timeout-minutes: 75
+    # `actions: read`: select_tests.py counts the runs of pull requests.
+    permissions: &permissions
+      actions: read
+      contents: read
     defaults:
       run:
         working-directory: znotes
@@ -77,11 +83,22 @@ jobs:
       CARGO_GENERATE_SHA256: 9bf357ae5014762b9901dabd159256ce0a5f9a1164baafa4a61b7975b5d6e879
     steps: &steps
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its parents: what the pull request changes
+      # Everything in main; in a pull request by its files, every 4th run of the day in full. The choice is in the summary.
+      # Another attempt of the run, on Intel too, makes the same choice: the commit and the number of the run are the same.
+      - name: Which tests to run
+        id: select
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/select_tests.py --github --out "$RUNNER_TEMP/selection.json"
       - name: Rust toolchain
+        if: steps.select.outputs.tests == 'true'
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - name: Cache cargo
+        if: steps.select.outputs.tests == 'true'
         uses: actions/cache@v4
         with:
           # Not ~/.cargo/bin: rustup keeps its own files there.
@@ -90,9 +107,12 @@ jobs:
             ~/.cargo/git
             znotes/sdk/rust/target
             znotes/plugins/markdown/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock') }}
+            znotes/plugins/csv/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock', 'znotes/plugins/csv/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      # Only the checks of the Rust SDK use them.
       - name: Tool versions
+        if: steps.select.outputs.sdk == 'true'
         id: tools
         run: |
           bindgen=$(sed -n 's/^BINDGEN_VERSION=//p' scripts/gen-abi.sh)
@@ -101,13 +121,14 @@ jobs:
           echo "key=tools-$RUNNER_OS-$RUNNER_ARCH-bindgen-$bindgen-cargo-generate-$CARGO_GENERATE_VERSION" >> "$GITHUB_OUTPUT"
           echo "$HOME/.znotes-ci-tools/bin" >> "$GITHUB_PATH"
       - name: Restore tools
+        if: steps.select.outputs.sdk == 'true'
         id: tools-cache
         uses: actions/cache/restore@v4
         with:
           path: ~/.znotes-ci-tools
           key: ${{ steps.tools.outputs.key }}
       - name: Install tools (cargo-generate, bindgen-cli pinned in gen-abi.sh)
-        if: steps.tools-cache.outputs.cache-hit != 'true'
+        if: steps.select.outputs.sdk == 'true' && steps.tools-cache.outputs.cache-hit != 'true'
         env:
           BINDGEN_VERSION: ${{ steps.tools.outputs.bindgen }}
         run: |
@@ -122,20 +143,30 @@ jobs:
           cargo install bindgen-cli --version "$BINDGEN_VERSION" --locked --root "$root"
       # Right after the install, not at the end of the job: a run with failed tests keeps the tools too.
       - name: Save tools
-        if: steps.tools-cache.outputs.cache-hit != 'true'
+        if: steps.select.outputs.sdk == 'true' && steps.tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.znotes-ci-tools
           key: ${{ steps.tools.outputs.key }}
       - name: Rust SDK, build, unit + end-to-end tests, app bundle
-        run: scripts/ci.sh
+        env:
+          ZNOTES_TEST_SELECTION: ${{ runner.temp }}/selection.json
+        run: scripts/ci.sh ${{ github.event_name == 'pull_request' && '--changed' || '' }}
       # Only the arm64 app: znotes is not released for Intel.
       - name: Upload znotes.app
-        if: runner.arch == 'ARM64'
+        if: runner.arch == 'ARM64' && steps.select.outputs.bundle == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: znotes.app
           path: znotes/build/znotes.app
+          retention-days: 7
+      # Not a part of the app: the folder is installed in the plugin manager.
+      - name: Upload the CSV plugin
+        if: runner.arch == 'ARM64' && steps.select.outputs.bundle == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev.znotes.csv
+          path: znotes/plugins/csv/dist/dev.znotes.csv
           retention-days: 7
 
   # Temporary: GitHub often has no free macos-15 runner, then the same commit is checked on Intel.
@@ -146,7 +177,7 @@ jobs:
     needs: build-and-test
     # Not `result == 'cancelled'`: the API shows that for a job without a runner, but here it does not hold.
     # So failed tests get here too, and the script tells them apart.
-    if: ${{ !cancelled() && needs.build-and-test.result != 'success' && needs.build-and-test.result != 'skipped' }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.build-and-test.result != 'success' && needs.build-and-test.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -175,6 +206,7 @@ jobs:
     if: ${{ !cancelled() && (needs.intel-needed.outputs.intel == 'true' || needs.arm-needed.outputs.arm == 'false') }}
     runs-on: macos-15-intel
     timeout-minutes: 120
+    permissions: *permissions
     defaults:
       run:
         working-directory: znotes

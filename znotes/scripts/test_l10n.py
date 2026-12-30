@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests of l10n.py: python3 scripts/test_l10n.py"""
+import json
 import plistlib
 import tempfile
 import unittest
@@ -298,6 +299,14 @@ class Bundled(unittest.TestCase):
         app["{0} files"]["forms"]["other"] = "{0} files"
         app["No file {0}"]["text"] = ""
         self.assertEqual(l10n.same_as_english(self.strings, self.texts), [("znotes", "Yes"), ("znotes", "{0} files"), ("p", "No: {}")])
+
+    def test_a_plugin_that_does_not_come_with_znotes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for id in ["dev.znotes.csv", "dev.znotes.other"]:
+                (Path(folder) / id / "src").mkdir(parents=True)
+                (Path(folder) / id / "plugin.json").write_text(json.dumps({"id": id}), encoding="utf-8")
+                (Path(folder) / id / "src/strings.rs").write_text('texts! {\n    A: "Нет", "No";\n}\n', encoding="utf-8")
+            self.assertEqual(list(l10n.plugin_labels(Path(folder), [])), ["dev.znotes.other"])
 
     def test_the_languages_of_the_repository(self):
         texts, _ = l10n.read_texts()

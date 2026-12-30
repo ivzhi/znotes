@@ -39,15 +39,6 @@ final class RegexE2ETests: XCTestCase {
         return p
     }
 
-    private func waitFor(_ path: String, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if FileManager.default.fileExists(atPath: path) { return true }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        return false
-    }
-
     private func readJSON(_ path: String) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
     }
@@ -75,7 +66,7 @@ final class RegexE2ETests: XCTestCase {
             ["op": "regex-dump", "path": late],
         ])
         defer { stop(app) }
-        XCTAssertTrue(waitFor(late, timeout: 30), "the script finished")
+        XCTAssertTrue(appears(late, from: app, within: 30), "the script finished")
         XCTAssertEqual(try readJSON(opened)["visible"] as? Bool, true, "Search › Regular Expression Editor opened the window")
         let first = try readJSON(early)
         XCTAssertNil(first["interrupted"], "still searching after 1 s")
@@ -95,7 +86,7 @@ final class RegexE2ETests: XCTestCase {
              "flags": ["ignoreCase", "dotAll"]],
             ["op": "mark", "path": done],
         ])
-        XCTAssertTrue(waitFor(done, timeout: 30))
+        XCTAssertTrue(appears(done, from: app, within: 30))
         stop(app)
 
         let dump = root.appendingPathComponent("dump.json").path
@@ -105,7 +96,7 @@ final class RegexE2ETests: XCTestCase {
             ["op": "regex-dump", "path": dump],
         ])
         defer { stop(again) }
-        XCTAssertTrue(waitFor(dump, timeout: 30))
+        XCTAssertTrue(appears(dump, from: again, within: 30))
         let s = try readJSON(dump)
         XCTAssertEqual(s["pattern"] as? String, #"(\w+)=(\d+)"#)
         XCTAssertEqual(s["replacement"] as? String, "$2=$1")
@@ -138,7 +129,7 @@ final class RegexE2ETests: XCTestCase {
         }
         let app = try launch(steps)
         defer { stop(app) }
-        XCTAssertTrue(waitFor(try XCTUnwrap(checks.last).path, timeout: 30))
+        XCTAssertTrue(appears(try XCTUnwrap(checks.last).path, from: app, within: 30))
         for check in checks {
             let s = try readJSON(check.path)
             XCTAssertEqual(s[check.field] as? String, check.value)

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Tests of retry_tests.py with a stub of swift: python3 scripts/test_retry_tests.py"""
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -8,6 +10,9 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
+
+import retry_tests
 
 SCRIPT = pathlib.Path(__file__).resolve().parent / "retry_tests.py"
 # Call N prints the output N and exits with the code N.
@@ -53,8 +58,13 @@ A, B, C = "M.ATests/testA", "M.ATests/testB", "M.BTests/testC"
 ONE_FAILED = log({A: "passed", B: "failed", C: "skipped"})
 
 
+def choice(*classes: str, repeat: bool = False, full: bool = False) -> dict:
+    """What select_tests.py writes."""
+    return {"classes": list(classes), "filter": None if full else "F", "repeat": repeat, "by_files": None}
+
+
 class Retry(unittest.TestCase):
-    def run_script(self, *runs: tuple[str, int]) -> tuple[int, list[list[str]], str]:
+    def run_script(self, *runs: tuple[str, int], selection: dict | None = None) -> tuple[int, list[list[str]], str]:
         """Returns the exit code, the calls of swift and the report."""
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -64,7 +74,11 @@ class Retry(unittest.TestCase):
             report, summary = root / "report", root / "summary"
             report.touch()
             summary.touch()
-            result = subprocess.run([sys.executable, str(SCRIPT), str(report), sys.executable, str(root / "swift.py"), "test"],
+            options = []
+            if selection:
+                (root / "selection").write_text(json.dumps(selection))
+                options = ["--selection", str(root / "selection")]
+            result = subprocess.run([sys.executable, str(SCRIPT), *options, str(report), sys.executable, str(root / "swift.py"), "test"],
                                     env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), capture_output=True, text=True)
             self.assertEqual(report.read_text(), summary.read_text())
             return result.returncode, json.loads((root / "calls").read_text()), report.read_text()
@@ -227,6 +241,68 @@ class Retry(unittest.TestCase):
 
     def test_error_without_failed_tests(self):
         self.assert_not_repeated(log({A: "passed"}))
+
+    def test_filter_is_only_in_the_first_run(self):
+        code, calls, _ = self.run_script((ONE_FAILED, 1), again(B, "passed"), selection=choice("M.ATests", "M.BTests"))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [["test", "--filter", "F"], ["test", "--skip-build", "--filter", r"^M\.ATests/testB$"]])
+
+    def test_other_classes_than_chosen(self):
+        nothing = "warning: No matching test cases were run\n"
+        for output, chosen, text in ((nothing, ["M.ATests"], "did not run: `M.ATests`"),
+                                     (log({A: "passed"}), ["M.ATests", "M.BTests"], "did not run: `M.BTests`"),
+                                     (log({A: "passed", C: "passed"}), ["M.ATests"], "not chosen: `M.BTests`")):
+            for repeat in (False, True):
+                with self.subTest(text, repeat=repeat):
+                    code, calls, report = self.run_script((output, 0), selection=choice(*chosen, repeat=repeat))
+                    self.assertEqual((code, len(calls)), (1, 1))
+                    self.assertIn(text, report)
+        code, _, report = self.run_script((log({A: "failed"}), 1), again(A, "passed"), selection=choice("M.ATests", "M.BTests"))
+        self.assertEqual(code, 1)
+        self.assertIn("did not run: `M.BTests`", report)
+
+    def test_full_run_shows_a_class_that_the_choice_does_not_see(self):
+        code, calls, report = self.run_script((log({A: "passed", C: "passed"}), 0), selection=choice("M.ATests", full=True))
+        self.assertEqual((code, calls), (0, [["test"]]))
+        self.assertIn("select_tests.py sees other classes", report)
+
+    def test_full_run_marks_what_the_files_would_miss(self):
+        first = log({A: "failed", C: "failed"})
+        selection = dict(choice("M.ATests", "M.BTests", full=True), by_files=["M.ATests"])
+        _, _, report = self.run_script((first, 1), again(A, "failed"), again(C, "passed"), selection=selection)
+        missed = report.split("would not have run")[1]
+        self.assertIn(C, missed)
+        self.assertNotIn(A, missed)
+        _, _, report = self.run_script((first, 1), again(A, "failed"), again(C, "passed"), selection=dict(selection, by_files=None))
+        self.assertNotIn("would not have run", report)
+
+    def test_changed_tests_run_many_times(self):
+        green = (log({A: "passed"}), 0)
+        code, calls, report = self.run_script(*[green] * 5, selection=choice("M.ATests", repeat=True))
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [["test", "--filter", "F"]] + [["test", "--filter", "F", "--skip-build"]] * 4)
+        self.assertIn("5 times in a row", report)
+
+    def test_changed_tests_get_no_second_try(self):
+        green = (log({A: "passed", B: "passed"}), 0)
+        code, calls, report = self.run_script(green, green, (log({A: "passed", B: "failed"}), 1),
+                                              selection=choice("M.ATests", repeat=True))
+        self.assertEqual((code, len(calls)), (1, 3))
+        self.assertIn("Failed in pass 3", report)
+        self.assertIn(B, report)
+        self.assertNotIn(A, report)
+
+    def test_passes_end_after_ten_minutes(self):
+        for seconds, passes in ((100, 5), (250, 3), (900, 2)):
+            clock = [0]
+
+            def run(_):
+                clock[0] += seconds
+                return 0, log({A: "passed"})
+            with self.subTest(seconds), mock.patch.object(retry_tests, "run", side_effect=run) as runs, \
+                    mock.patch.object(retry_tests.time, "monotonic", lambda: clock[0]), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(retry_tests.run_many_times(["swift"], choice("M.ATests", repeat=True), []), 0)
+                self.assertEqual(runs.call_count, passes)
 
     def test_killed_by_a_signal(self):
         self.assert_not_repeated("", 137)

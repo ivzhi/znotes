@@ -27,7 +27,7 @@ class MarkdownEditorTestCase: DecorationTestCase {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
         setenv("ZNOTES_BUILTIN_PLUGINS_DIR", dist.path, 1)
-        setenv("ZNOTES_TEST_SCRIPT", "none", 1) // the commands `test-…` of the plugin
+        enablePluginTestCommands()
         AppSettings().save()
         app = AppController()
         Self.keepAlive.append(app!)
