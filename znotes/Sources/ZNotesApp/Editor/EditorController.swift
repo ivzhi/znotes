@@ -1,6 +1,7 @@
 import AppKit
 import CSoftText
 import ZNotesCore
+import ZNotesPlugins
 
 /// Tells TextKit exactly which characters an edit replaced. The storage's edited range also covers the moved boundaries
 /// of a very long line, and TextKit puts the caret at the end of the edited range: thousands of characters away.
@@ -441,6 +442,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
 
     /// The highlighter knows states along the whole text, so it is replaced only together with the language.
     private func updateLanguage() {
+        if decorations.setCodeColors(on: settings.syntaxHighlighting), decorations.hasCode { colorsChanged() }
         let language = settings.syntaxHighlighting ? document.language : nil
         guard language?.id != highlighter?.language.id else { return }
         highlighter = language.map(SyntaxHighlighter.init)
@@ -666,7 +668,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         colorsChanged()
     }
 
-    private func colorsChanged() {
+    func colorsChanged() {
         colorsMayDiffer = true
         scheduleHighlighting()
     }
@@ -826,25 +828,38 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
     /// An edit above (an opened comment) can change the colors of a line TextKit already has: it asks for the paragraph again.
     private func updateParagraphColors(in r: NSRange) {
         guard let tlm = textView.textLayoutManager, let storage = textView.textStorage else { return }
-        let decorated = highlighter == nil ? [] : decorations.decoratedLines(in: r)
+        let code = decorations.placedCode(in: r)
+        let decorated = highlighter == nil ? decorations.lines(of: code) : decorations.decoratedLines(in: r)
         for l in lineIndex.line(at: r.location)...lineIndex.line(at: NSMaxRange(r)) {
             let line = lineIndex.contentRange(ofLine: l)
             guard line.length > Self.paragraphColors || line.length > 0 && decorated.contains(where: { $0.contains(line) }), line.length <= SyntaxHighlighter.longestLine,
                   let at = textRange(NSRange(location: line.location, length: 0))?.location,
                   let paragraph = tlm.textLayoutFragment(for: at)?.textElement as? NSTextParagraph else { continue }
             let shown = (paragraph as? ColoredParagraph)?.tokens ?? []
-            guard shown != paragraphTokens(line) else { continue }
+            guard shown != paragraphTokens(line, code.filter { NSIntersectionRange($0.decoration.range, line).length > 0 }).all,
+                  // A view may stand in place of the code.
+                  code.isEmpty || shown != paragraphTokens(line, decorations.placed(in: line)).all else { continue }
             storage.beginEditing()
             storage.edited(.editedAttributes, range: line, changeInLength: 0)
             storage.endEditing()
         }
     }
 
-    /// Tokens of a line relative to its start.
-    private func paragraphTokens(_ line: NSRange) -> [Token] {
-        var tokens = highlighter?.tokens(in: textView.text, range: line) ?? []
-        for i in tokens.indices { tokens[i].range.location -= line.location }
-        return tokens
+    /// Colors of the syntax in a line, relative to its start.
+    private struct LineTokens {
+        /// Of the language of the tab.
+        var own: [Token]
+        /// Of every decoration with code.
+        var code: [[Token]]
+        var all: [Token] { code.isEmpty ? own : own + code.joined() }
+    }
+
+    /// `placed`: decorations of the line. The language of the tab has no say inside of code.
+    private func paragraphTokens(_ line: NSRange, _ placed: [DecorationStore.Placed]) -> LineTokens {
+        var own = highlighter?.tokens(in: textView.text, range: line) ?? []
+        if !own.isEmpty { own = Token.cut(own, outside: placed.compactMap(\.decoration.syntax?.code).filter { $0.length > 0 }.sorted { $0.location < $1.location }) }
+        for i in own.indices { own[i].range.location -= line.location }
+        return LineTokens(own: own, code: decorations.codeTokens(placed, in: line))
     }
 
     /// Fragments that show other matches than the current ones draw again.
@@ -984,7 +999,7 @@ final class ColoredParagraph: NSTextParagraph {
 
 extension EditorController: NSTextContentStorageDelegate {
     /// The one place where the look of a paragraph is put together: the colors of the syntax first, then the decorations of
-    /// plugins; the layout fragment adds the invisibles. `range` may be a piece of a very long line; those have neither.
+    /// plugins, each with the colors of its code; the layout fragment adds the invisibles. `range` may be a piece of a very long line; those have neither.
     func textContentStorage(_ storage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
         let placed = decorations.placed(in: range)
         guard !placed.isEmpty || highlighter != nil && range.length > Self.paragraphColors && range.length <= SyntaxHighlighter.longestLine + 2,
@@ -992,14 +1007,14 @@ extension EditorController: NSTextContentStorageDelegate {
         var line = range
         while line.length > 0, [0x0A, 0x0D].contains(textView.text.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
         guard !placed.isEmpty || line.length > Self.paragraphColors && line.length <= SyntaxHighlighter.longestLine else { return nil }
-        let tokens = highlighter == nil ? [] : paragraphTokens(line)
-        guard !tokens.isEmpty || !placed.isEmpty else { return nil }
+        let tokens = paragraphTokens(line, placed)
+        guard !tokens.own.isEmpty || !placed.isEmpty else { return nil }
         let colored = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
         colored.beginEditing()
-        for t in tokens { colored.addAttribute(.foregroundColor, value: Theme.color(for: t.kind), range: t.range) }
-        let look = placed.isEmpty ? nil : styler.apply(placed, to: colored, at: range, content: line, isLast: NSMaxRange(range) == textView.text.length)
+        for t in tokens.own { colored.addAttribute(.foregroundColor, value: Theme.color(for: t.kind), range: t.range) }
+        let look = placed.isEmpty ? nil : styler.apply(placed, to: colored, at: range, content: line, isLast: NSMaxRange(range) == textView.text.length, code: tokens.code)
         colored.endEditing()
-        return ColoredParagraph(colored, tokens: tokens, look: look)
+        return ColoredParagraph(colored, tokens: tokens.all, look: look)
     }
 }
 

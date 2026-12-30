@@ -107,7 +107,8 @@ jobs:
             ~/.cargo/git
             znotes/sdk/rust/target
             znotes/plugins/markdown/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock') }}
+            znotes/plugins/csv/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('znotes/sdk/rust/Cargo.lock', 'znotes/plugins/markdown/Cargo.lock', 'znotes/plugins/csv/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
       # Only the checks of the Rust SDK use them.
       - name: Tool versions
@@ -158,6 +159,14 @@ jobs:
         with:
           name: znotes.app
           path: znotes/build/znotes.app
+          retention-days: 7
+      # Not a part of the app: the folder is installed in the plugin manager.
+      - name: Upload the CSV plugin
+        if: runner.arch == 'ARM64' && steps.select.outputs.bundle == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev.znotes.csv
+          path: znotes/plugins/csv/dist/dev.znotes.csv
           retention-days: 7
 
   # Temporary: GitHub often has no free macos-15 runner, then the same commit is checked on Intel.

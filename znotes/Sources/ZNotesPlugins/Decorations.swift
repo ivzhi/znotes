@@ -47,6 +47,13 @@ extension PluginRuntime {
                 guard let raw = readSized(d.widget_data, minSize: Self.minLayoutSize, as: ZnLayout.self) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
                 decoration.layout = Decoration.Layout(raw)
             }
+            if decoration.kind == .style, d.flags & UInt32(ZN_DECO_SYNTAX) != 0 {
+                guard let (code, language) = readSyntax(d.widget_data) else { return ZnStatus(ZN_ERR_INVALID_ARG) }
+                guard Self.validRange(code, in: text), code.location >= decoration.range.location, NSMaxRange(code) <= NSMaxRange(decoration.range) else {
+                    return ZnStatus(ZN_ERR_OUT_OF_RANGE)
+                }
+                decoration.syntax = .init(code: code, language: language)
+            }
             decorations.append(decoration)
         }
         do {
@@ -99,6 +106,14 @@ extension PluginRuntime {
               let text = string(raw.text) else { return nil }
         let breaks = text.unicodeScalars.contains { [.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
         return breaks ? nil : text
+    }
+
+    /// `widget_data` of a STYLE with code. nil: broken. The language is empty when nothing can be known by that name.
+    private func readSyntax(_ data: UnsafeRawPointer?) -> (code: NSRange, language: String)? {
+        guard let raw = readSized(data, minSize: Self.minSyntaxSize, as: ZnSyntax.self) else { return nil }
+        let code = NSRange(location: Int(raw.code.start), length: Int(raw.code.len))
+        guard (1...Int(ZN_SYNTAX_LANGUAGE_MAX)).contains(raw.language.len) else { return (code, "") }
+        return string(raw.language).map { (code, $0) }
     }
 
     func clearDecorations(_ inst: PluginInstance, _ doc: PluginDocument, layer: UInt32) -> ZnStatus {

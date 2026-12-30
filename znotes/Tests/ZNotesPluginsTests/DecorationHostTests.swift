@@ -256,6 +256,57 @@ final class DecorationHostTests: PluginTestCase {
         XCTAssertNil(layer()?.first?.layout)
     }
 
+    func testCodeReachesTheEditor() throws {
+        func send(_ language: [UInt8], code: (UInt32, UInt32) = (3, 4), size: Int = MemoryLayout<ZnSyntax>.size, _ kind: ZnDecorationKind = ZN_DECO_STYLE,
+                  flags: Int = ZN_DECO_SYNTAX) -> ZnStatus {
+            language.withUnsafeBytes { b in
+                var syntax = ZnSyntax()
+                syntax.struct_size = UInt32(size)
+                syntax.code = ZnRange(start: code.0, len: code.1)
+                syntax.language = ZnStr(ptr: b.baseAddress?.assumingMemoryBound(to: CChar.self), len: b.count)
+                return withUnsafePointer(to: syntax) { p in
+                    var x = raw(kind, 2, 8)
+                    x.flags = UInt32(flags)
+                    x.style_flags = UInt32(ZN_STYLE_MONO)
+                    x.widget_data = UnsafeRawPointer(p)
+                    return self.send([x])
+                }
+            }
+        }
+        XCTAssertTrue(znstr("decorations.syntax") { host.has_capability!($0) })
+        let code = NSRange(location: 3, length: 4)
+        XCTAssertEqual(send(Array("c++".utf8)), ZnStatus(ZN_OK))
+        XCTAssertEqual(layer()?.first?.syntax, .init(code: code, language: "c++"))
+        XCTAssertEqual(layer()?.first?.styles, .mono)
+        // Of a later version.
+        XCTAssertEqual(send(Array("js".utf8), size: 200), ZnStatus(ZN_OK))
+
+        // A typo in the text of the user must not take the look off the document.
+        let longest = String(repeating: "a", count: Int(ZN_SYNTAX_LANGUAGE_MAX))
+        for (name, want) in [("такого нет", "такого нет"), ("", ""), (longest, longest), (longest + "a", "")] {
+            XCTAssertEqual(send(Array(name.utf8)), ZnStatus(ZN_OK), name)
+            XCTAssertEqual(layer()?.first?.syntax, .init(code: code, language: want))
+        }
+        for r in [(2, 8), (2, 0), (10, 0)] as [(UInt32, UInt32)] { XCTAssertEqual(send([0x61], code: r), ZnStatus(ZN_OK), "\(r)") }
+
+        XCTAssertEqual(send(Array("js".utf8)), ZnStatus(ZN_OK))
+        for r in [(1, 3), (3, 8), (11, 0), (900, 1), (.max, .max)] as [(UInt32, UInt32)] {
+            XCTAssertEqual(send([0x61], code: r), ZnStatus(ZN_ERR_OUT_OF_RANGE), "\(r)")
+        }
+        XCTAssertEqual(send([0x61, 0xFF]), ZnStatus(ZN_ERR_INVALID_ARG), "not UTF-8")
+        for size in [0, 4, PluginRuntime.minSyntaxSize - 1] { XCTAssertEqual(send([0x61], size: size), ZnStatus(ZN_ERR_INVALID_ARG), "\(size)") }
+        var x = raw(ZN_DECO_STYLE, 2, 8)
+        x.flags = UInt32(ZN_DECO_SYNTAX)
+        XCTAssertEqual(self.send([x]), ZnStatus(ZN_ERR_INVALID_ARG), "no data")
+        XCTAssertEqual(layer()?.first?.syntax, .init(code: code, language: "js"), "a refused layer changes nothing")
+
+        // Without the flag, or not of a style, the pointer is not read.
+        XCTAssertEqual(send([0xFF], flags: 0), ZnStatus(ZN_OK))
+        XCTAssertNil(layer()?.first?.syntax)
+        XCTAssertEqual(send([0xFF], ZN_DECO_HIDE), ZnStatus(ZN_OK))
+        XCTAssertNil(layer()?.first?.syntax)
+    }
+
     /// Many wide tables with a short row; the texts of their missing cells are ends of one text.
     func testMissingCellsShareTheirText() throws {
         let columns = 1000, tables = 72

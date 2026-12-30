@@ -541,6 +541,38 @@ public struct ZNotesLayout: Equatable {
     }
 }
 
+/// Code for znotes to color as it does files in this language. Ask for the capability `decorations.syntax`: an older znotes
+/// shows the style without it.
+public struct ZNotesSyntax: Equatable {
+    /// Inside the range of the decoration, without the fences.
+    public var code: ZNotesRange
+    /// As the author wrote it. One znotes does not know is no error: the code has one color.
+    public var language: String
+
+    public init(code: ZNotesRange, language: String) {
+        self.code = code
+        self.language = language
+    }
+}
+
+/// `ZNotesSyntax` in the types of the ABI, with the text it points to.
+final class RawSyntax {
+    let data = UnsafeMutablePointer<ZnSyntax>.allocate(capacity: 1)
+    private let language: UnsafeMutableBufferPointer<UInt8>
+
+    init(_ s: ZNotesSyntax) {
+        language = .allocate(capacity: s.language.utf8.count)
+        _ = language.initialize(from: s.language.utf8)
+        data.initialize(to: ZnSyntax(struct_size: UInt32(MemoryLayout<ZnSyntax>.size), reserved: 0, code: s.code.raw, language: ZnStr(
+            ptr: UnsafeRawPointer(language.baseAddress)?.assumingMemoryBound(to: CChar.self), len: language.count)))
+    }
+
+    deinit {
+        data.deallocate()
+        language.deallocate()
+    }
+}
+
 /// How a part of the text looks in the editor, see `ZNotesDoc.setDecorations`. The text itself does not change.
 public struct ZNotesDecoration: Equatable {
     /// When what is hidden shows its source.
@@ -588,6 +620,8 @@ public struct ZNotesDecoration: Equatable {
     public var isWide = false
     /// Of a block.
     public var layout: ZNotesLayout?
+    /// Of a style.
+    public var syntax: ZNotesSyntax?
 
     public init(id: UInt64, range: ZNotesRange, kind: Kind) {
         self.id = id
@@ -595,7 +629,7 @@ public struct ZNotesDecoration: Equatable {
         self.kind = kind
     }
 
-    /// `widget_data` is empty: see `RawTable`, `RawWidgetText` and `setDecorations`.
+    /// `widget_data` is empty: see `RawTable`, `RawWidgetText`, `RawSyntax` and `setDecorations`.
     var raw: ZnDecoration {
         var d = ZnDecoration()
         d.deco_id = id
@@ -643,6 +677,7 @@ public struct ZNotesDecoration: Equatable {
         }
         if isWide { d.flags |= UInt32(ZN_DECO_WIDE) }
         if layout != nil, d.kind == ZN_DECO_BLOCK.rawValue { d.flags |= UInt32(ZN_DECO_LAYOUT) }
+        if syntax != nil, d.kind == ZN_DECO_STYLE.rawValue { d.flags |= UInt32(ZN_DECO_SYNTAX) }
         return d
     }
 }
@@ -672,7 +707,7 @@ public enum ZNotesHostCommand: String {
 public extension ZNotesDoc {
     /// Puts `decorations` in place of everything `layer` had. A layer made for an older revision is dropped.
     func setDecorations(_ decorations: [ZNotesDecoration], layer: UInt32, revision: UInt64) throws {
-        var tables: [RawTable] = [], texts: [RawWidgetText] = []
+        var tables: [RawTable] = [], texts: [RawWidgetText] = [], syntaxes: [RawSyntax] = []
         let layouts = UnsafeMutableBufferPointer<ZnLayout>.allocate(capacity: decorations.count)
         defer { layouts.deallocate() }
         let raw = decorations.indices.map { i in
@@ -681,6 +716,10 @@ public extension ZNotesDoc {
             if case .block = d.kind, let layout = d.layout {
                 layouts.initializeElement(at: i, to: layout.raw)
                 raw.widget_data = UnsafeRawPointer(layouts.baseAddress! + i)
+            }
+            if case .style = d.kind, let syntax = d.syntax {
+                syntaxes.append(RawSyntax(syntax))
+                raw.widget_data = UnsafeRawPointer(syntaxes[syntaxes.count - 1].data)
             }
             if case let .widget(.table(table), _, _, _) = d.kind {
                 tables.append(RawTable(table))
@@ -692,7 +731,7 @@ public extension ZNotesDoc {
             }
             return raw
         }
-        try withExtendedLifetime((tables, texts)) {
+        try withExtendedLifetime((tables, texts, syntaxes)) {
             try raw.withUnsafeBufferPointer { p in
                 let arr = ZnArray(ptr: UnsafeRawPointer(p.baseAddress), n: p.count, elem_size: MemoryLayout<ZnDecoration>.stride)
                 try ZNotesError.check(host.table.set_decorations(host.me, handle, revision, layer, arr))

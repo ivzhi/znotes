@@ -98,7 +98,7 @@ class Sets(unittest.TestCase):
             choose(changes, base)
 
     def test_everything(self):
-        for path in (".github/workflows/znotes.yml", "scripts/early_intel.py", "znotes/scripts/ci.sh", "znotes/Makefile",
+        for path in (".github/workflows/znotes.yml", "scripts/early_intel.py", "znotes/scripts/ci.sh", "znotes/plugins/csv/src/lib.rs", "znotes/Makefile",
                      "znotes/scripts/select_tests.py", "znotes/scripts/test_bench_actions.py",
                      "znotes/Package.swift", "znotes/Package.resolved", "znotes/plugins/markdown/Cargo.lock",
                      "znotes/plugins/markdown/emojis/Cargo.toml", "znotes/plugins/markdown/build.rs",

@@ -54,10 +54,12 @@ if [ "${ZNOTES_OPTIMIZED_TESTS:-0}" = 1 ]; then
   TEST_BUILD="$TEST_BUILD --scratch-path .build/ci-tests -Xswiftc -O -Xswiftc -assert-config -Xswiftc Debug -Xcc -O2"
 fi
 logs="$temp"
-# The tests always need the example plugin and the Markdown plugin; their own checks are needed only after a change there.
+# The tests always need the example plugin, the Markdown and the CSV one; their own checks are needed only after a change there.
+# A change of the CSV plugin is a full run, as one of the SDK.
 rust() {
   if [ "$RUN_SDK" = 1 ]; then scripts/sdk.sh; else sdk/rust/examples/uppercase/build.sh; fi &&
-    if [ "$RUN_MARKDOWN" = 1 ]; then scripts/markdown.sh; else plugins/markdown/build.sh; fi
+    if [ "$RUN_MARKDOWN" = 1 ]; then scripts/markdown.sh; else plugins/markdown/build.sh; fi &&
+    if [ "$RUN_SDK" = 1 ]; then scripts/csv.sh; else plugins/csv/build.sh; fi
 }
 # shellcheck disable=SC2086 # several options
 tests() { swift build $TEST_BUILD && swift build $TEST_BUILD --build-tests; }
@@ -90,5 +92,7 @@ codesign --verify build/znotes.app
 scripts/check-bundle-plugin.sh
 # The built-in Markdown plugin in the same signed app: the web view works, a local image is shown.
 scripts/check-bundle-markdown.sh
+# The CSV plugin is not in the app, but the signed app can install it.
+scripts/check-bundle-csv.sh
 # Texts of macOS in the signed app follow the language chosen in znotes, not the one of macOS.
 scripts/check-bundle-language.sh

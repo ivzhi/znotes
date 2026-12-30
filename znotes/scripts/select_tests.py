@@ -36,7 +36,7 @@ EVERY = 4
 WORKFLOW = "znotes.yml"
 
 # A folder ends with a slash. `*` also stands for "/".
-FULL = (".github/", "scripts/", "znotes/scripts/", "znotes/sdk/", "znotes/Sources/ZNotesPluginABI/",
+FULL = (".github/", "scripts/", "znotes/scripts/", "znotes/sdk/", "znotes/plugins/csv/", "znotes/Sources/ZNotesPluginABI/",
         "znotes/Sources/ZNotesPluginKit/", "znotes/THIRD_PARTY_LICENSES.txt", "znotes/Resources/Info.plist")
 FULL_NAMES = ("Makefile", "Package.*", "Cargo.*", "build.rs", "build.sh", "rust-toolchain*", "*.entitlements")
 DOCS = ("README.md", "znotes/README.md", "znotes/docs/")

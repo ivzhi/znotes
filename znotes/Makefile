@@ -13,6 +13,8 @@
 #   make bench-actions  speed of the everyday actions of the editor next to their goals (release app)
 #   make markdown  built-in Markdown plugin: fmt, clippy, tests, licenses, build (scripts/markdown.sh)
 #   make bench-markdown  typing and preview latency of the Markdown split, typing in WYSIWYG (release app)
+#   make csv       CSV plugin, not a part of the app: fmt, clippy, tests, licenses, build into plugins/csv/dist (scripts/csv.sh)
+#   make bench-csv  the CSV plugin in a 50 MB file: the check, typing with and without the plugin (release app)
 #   make install   copy znotes.app to $(APPDIR) and link the `znotes` command into $(BINDIR)
 #   make sdk-test  Rust SDK: bindings check, fmt, clippy, tests, example and template build (scripts/sdk.sh)
 #   make example-plugin  build the Rust example into sdk/rust/examples/uppercase/dist/uppercase/
@@ -29,7 +31,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
+.PHONY: build test l10n l10n-check app run measure bench-typing measure-typing bench-actions markdown bench-markdown csv bench-csv install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
 
 build:
 	@$(ENV) swift build --arch $$ARCH
@@ -77,6 +79,12 @@ markdown:
 bench-markdown: app
 	@scripts/bench-markdown.sh
 
+csv:
+	@scripts/csv.sh
+
+bench-csv: app csv
+	@scripts/bench-csv.py
+
 install: app
 	rm -rf "$(APPDIR)/znotes.app"
 	cp -R build/znotes.app "$(APPDIR)/znotes.app"
@@ -113,4 +121,4 @@ ci:
 	@scripts/ci.sh
 
 clean:
-	rm -rf .build build sdk/rust/target sdk/rust/examples/uppercase/dist plugins/markdown/target plugins/markdown/dist
+	rm -rf .build build sdk/rust/target sdk/rust/examples/uppercase/dist plugins/markdown/target plugins/markdown/dist plugins/csv/target plugins/csv/dist
