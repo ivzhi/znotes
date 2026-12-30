@@ -129,6 +129,18 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         XCTAssertTrue(line.contains("person \"Ann\""), line)
     }
 
+    // AC-1: the formatted text shows the default view, and the large window too, whatever is chosen on the page.
+    func testTheDefaultViewInTheText() throws {
+        let url = try file("a.md", "top\n\n" + block(shop) + "\nend\n"), before = try Data(contentsOf: url)
+        try launch([open(url), command("mode-split"), until(label, "Контейнеры"), choose(0), until(label, "Контекст системы"), command("diagram-open"),
+                    ["op": "pluginUntil", "name": "\(id)/test-large", "path": path("large.json"), "pattern": "\"open\":true", "timeout": 20],
+                    command("test-large-key", "escape"), command("mode-wysiwyg"), state("\"drawn\":1,", timeout: 40), md("text")])
+        XCTAssertTrue(try XCTUnwrap(json("large.json")["title"] as? String).contains("Контейнеры"))
+        let diagrams = try XCTUnwrap(json("text.md")["diagrams"] as? [[String: Any]])
+        XCTAssertTrue(try XCTUnwrap(diagrams.first?["label"] as? String).contains("Контейнеры"))
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
     // AC-7, FR-6, FR-16: views that nobody has described, one view without a list, warnings under a picture.
     func testOtherTexts() throws {
         let made = "workspace {\n  model {\n    softwareSystem A {\n      container B\n    }\n  }\n}"

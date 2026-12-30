@@ -277,7 +277,7 @@ pub struct Failure {
     /// Of the text, from 1; 0: not known.
     pub line: u32,
     pub message: String,
-    /// Which text of znotes says it, with `message` in the places for values (diagram_messages.rs). Empty: `message` is
+    /// Which text of znotes says it, with `message` in the places for values (structurizr_says.rs). Empty: `message` is
     /// in the words of the engine.
     pub code: String,
     /// Of a text whose list of views is known, though this one is not drawn.
