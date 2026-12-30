@@ -302,6 +302,67 @@ final class TableCellTests: TableTestCase {
         XCTAssertNotNil(cellEditor?.textStorage?.attribute(.backgroundInCell, at: 3, effectiveRange: nil))
     }
 
+    /// The background and the letters on it, from the top of `area`, which is in the coordinates of the text view. The letters stand on `baseline`.
+    private func drawn(in area: NSRect, _ scale: Int, file: StaticString = #filePath, line: UInt = #line) throws -> (top: CGFloat, bottom: CGFloat, baseline: CGFloat) {
+        let picture = Picture(tv, scale: scale), step = 1 / CGFloat(scale)
+        let xs = Array(stride(from: area.minX + step / 2, to: area.maxX, by: step)), ys = Array(stride(from: area.minY + step / 2, to: area.maxY, by: step))
+        let colors = ys.map { y in xs.map { picture.color($0, y) } }
+        var counts: [NSColor: Int] = [:]
+        for color in colors.joined() { counts[color, default: 0] += 1 }
+        let common = counts.sorted { $0.value > $1.value }.map(\.key), back = try XCTUnwrap(common.first, file: file, line: line)
+        // Nothing else fills so many pixels.
+        let fill = try XCTUnwrap(common.dropFirst().first { $0.brightnessComponent > 0.6 }, file: file, line: line)
+        XCTAssertNotEqual(fill, back, file: file, line: line)
+        let filled = ys.indices.filter { colors[$0].contains(fill) }, columns = xs.indices.filter { x in colors.contains { $0[x] == fill } }
+        let left = try XCTUnwrap(columns.first, file: file, line: line), right = try XCTUnwrap(columns.last, file: file, line: line)
+        let ink = ys.indices.filter { y in colors[y][left...right].contains { $0.brightnessComponent < 0.5 } }
+        let top = try XCTUnwrap(filled.first, file: file, line: line), bottom = try XCTUnwrap(filled.last, file: file, line: line)
+        return (CGFloat(top) * step, CGFloat(bottom + 1) * step, CGFloat(try XCTUnwrap(ink.last, file: file, line: line) + 1) * step)
+    }
+
+    /// Code in an index has its background at its letters, as in a paragraph.
+    func testCodeInAnIndexInACell() throws {
+        for size in [13.0, 24] {
+            for mark in ["^", "~"] {
+                let source = "x\(mark)`nn`\(mark)"
+                var s = AppSettings()
+                (s.fontSize, s.highlightCurrentLine) = (size, false)
+                try open("\(source)\n\n| a |\n|---|\n| \(source) |\n\nend")
+                editor.apply(settings: s)
+                select(tv.text.length)
+                settle()
+                let grid = try XCTUnwrap(grid), row = try XCTUnwrap(tv.drawnRows.first)
+                let paragraph = NSRect(x: tv.caretRect(at: 0)!.minX, y: row.minY - 4, width: 6 * size, height: row.maxY - row.minY + 8)
+                for scale in [1, 2] {
+                    let there = try drawn(in: paragraph, scale), here = try drawn(in: tv.convert(grid.textRect(of: 1), from: grid).insetBy(dx: 0, dy: -0.25 * size), scale)
+                    let name = "\(mark), \(size), \(scale)x"
+                    XCTAssertEqual(here.baseline - here.top, there.baseline - there.top, accuracy: 1.01, "above, \(name)")
+                    XCTAssertEqual(here.bottom - here.baseline, there.bottom - there.baseline, accuracy: 1.01, "below, \(name)")
+                }
+            }
+        }
+    }
+
+    /// A highlight is at the letters of the row, whatever it begins with.
+    func testHighlightFromAnIndexInACell() throws {
+        for size in [13.0, 24] {
+            var s = AppSettings()
+            (s.fontSize, s.highlightCurrentLine) = (size, false)
+            try open("| a | b | c | d |\n|---|---|---|---|\n| ==x== | ==^2^ x== | ==~2~ x== | ==x ^2^== |\n\nend")
+            editor.apply(settings: s)
+            select(tv.text.length)
+            settle()
+            let grid = try XCTUnwrap(grid)
+            for scale in [1, 2] {
+                let all = try (4..<8).map { try drawn(in: tv.convert(grid.textRect(of: $0), from: grid).insetBy(dx: 0, dy: -0.25 * size), scale) }
+                for (i, one) in all.enumerated() {
+                    XCTAssertEqual(one.top, all[0].top, accuracy: 0.01, "\(i), \(size), \(scale)x")
+                    XCTAssertEqual(one.bottom, all[0].bottom, accuracy: 0.01, "\(i), \(size), \(scale)x")
+                }
+            }
+        }
+    }
+
     // 56, FR-W23: one number, of the first line, at the top edge; the next line has the right one.
     func testLineNumbers() throws {
         try open(Self.text)

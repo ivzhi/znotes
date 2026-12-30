@@ -1,7 +1,9 @@
 //! An image in the formatted text, or the frame instead of it: with its text and path, a note, or the button that loads
 //! images from the web. An image that is a diagram has its menu, and a line about it under the picture if there is one.
 
+use crate::diagram_block::height_of;
 use crate::figures::Act;
+use crate::includes::Needs;
 use crate::strings;
 use crate::view::guarded;
 use objc2::rc::Retained;
@@ -18,14 +20,70 @@ pub const FRAME: f32 = 44.0;
 /// Height of the line under a picture.
 pub const CAPTION: f32 = 18.0;
 
+/// The button of a frame. It carries what the frame shows: a press allows that and nothing else.
+#[derive(Clone, PartialEq)]
+pub struct Button {
+    pub title: String,
+    pub allows: Allows,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Allows {
+    /// All images of the tab from the web.
+    Images,
+    /// `what`: `files` or `web`, see `App::grant`.
+    Include { needs: Needs, what: &'static str },
+}
+
+/// Around the row of a frame, and between its text and its button.
+const SIDE: f64 = 10.0;
+const EDGE: f64 = 2.0;
+const GAP: f64 = 8.0;
+
+/// How high a frame of this width has to be to show all of the note next to its button.
+/// `None`: not on the main thread, nothing can be measured.
+pub fn height_of_frame(note: &str, title: &str, width: f64) -> Option<f32> {
+    let mtm = MainThreadMarker::new()?;
+    let label = label_of_frame(mtm);
+    set_lines(&label, true);
+    label.setStringValue(&NSString::from_str(note));
+    let button = NSButton::new(mtm);
+    button.setTitle(&NSString::from_str(title));
+    small(&button);
+    // One point more than that: the layout may round.
+    let room = width - 2.0 * SIDE - GAP - button.fittingSize().width.ceil() - 1.0;
+    Some((height_of(&label, room) + 2.0 * EDGE).max(FRAME.into()) as f32)
+}
+
+fn label_of_frame(mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(ns_string!(""), mtm);
+    label.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
+    label
+}
+
+/// `whole`: as many lines as the text needs.
+fn set_lines(label: &NSTextField, whole: bool) {
+    let (breaks, lines) = match whole {
+        true => (NSLineBreakMode::ByCharWrapping, 0),
+        false => (NSLineBreakMode::ByTruncatingMiddle, 2),
+    };
+    label.setLineBreakMode(breaks);
+    label.setMaximumNumberOfLines(lines);
+}
+
+fn small(button: &NSButton) {
+    button.setBezelStyle(NSBezelStyle::Push);
+    button.setControlSize(NSControlSize::Small);
+    button.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
+}
+
 /// What stands in place of an image.
 #[derive(Clone, PartialEq)]
 pub enum Shown {
     Image(Retained<NSImage>),
     Frame {
         note: String,
-        /// Its title.
-        button: Option<String>,
+        button: Option<Button>,
         /// All of the note has to be seen: it goes on to as many lines as it needs.
         whole: bool,
     },
@@ -35,7 +93,9 @@ pub enum Shown {
 
 struct Ivars {
     host: Host,
-    load: Rc<dyn Fn()>,
+    load: Rc<dyn Fn(Allows)>,
+    /// What the button allows now.
+    allows: RefCell<Option<Allows>>,
     moved: Rc<dyn Fn()>,
     act: Rc<dyn Fn(Act)>,
     framed: Cell<bool>,
@@ -54,7 +114,12 @@ define_class!(
     impl Root {
         #[unsafe(method(load:))]
         fn load(&self, _sender: Option<&AnyObject>) {
-            guarded(self.ivars().host, || (self.ivars().load)());
+            guarded(self.ivars().host, || {
+                let allows = self.ivars().allows.borrow().clone();
+                if let Some(allows) = allows {
+                    (self.ivars().load)(allows);
+                }
+            });
         }
 
         #[unsafe(method(picture:))]
@@ -132,19 +197,24 @@ pub struct ImageView {
 }
 
 impl ImageView {
-    /// `load`: the button was pressed. `act`: an item of the menu of a diagram. `moved`: the view may have come to the screen or left it; it is called in the
-    /// middle of a layout, and nothing may be changed then.
-    pub fn new(host: Host, load: Rc<dyn Fn()>, act: Rc<dyn Fn(Act)>, moved: Rc<dyn Fn()>) -> Option<ImageView> {
+    /// `load`: the button was pressed. `act`: an item of the menu of a diagram. `moved`: the view may have come to the
+    /// screen or left it; it is called in the middle of a layout, and nothing may be changed then.
+    pub fn new(host: Host, load: Rc<dyn Fn(Allows)>, act: Rc<dyn Fn(Act)>, moved: Rc<dyn Fn()>) -> Option<ImageView> {
         let mtm = MainThreadMarker::new()?;
-        let ivars = Ivars { host, load, moved, act, framed: Cell::new(false), button: RefCell::default() };
+        let ivars = Ivars {
+            host,
+            load,
+            allows: RefCell::default(),
+            moved,
+            act,
+            framed: Cell::new(false),
+            button: RefCell::default(),
+        };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
-        let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
 
-        let label = NSTextField::labelWithString(ns_string!(""), mtm);
-        label.setFont(Some(&small));
+        let label = label_of_frame(mtm);
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-        label.setMaximumNumberOfLines(2);
+        set_lines(&label, false);
         let across = NSLayoutConstraintOrientation::Horizontal;
         label.setContentCompressionResistancePriority_forOrientation(200.0, across);
 
@@ -153,13 +223,12 @@ impl ImageView {
             let title = NSString::from_str(&strings::LOAD.get(host));
             NSButton::buttonWithTitle_target_action(&title, Some(target), Some(sel!(load:)), mtm)
         };
-        button.setControlSize(NSControlSize::Small);
-        button.setFont(Some(&small));
+        small(&button);
         *root.ivars().button.borrow_mut() = Some(button.clone());
 
         let row = NSStackView::new(mtm);
-        row.setSpacing(8.0);
-        row.setEdgeInsets(NSEdgeInsets { top: 2.0, left: 10.0, bottom: 2.0, right: 10.0 });
+        row.setSpacing(GAP);
+        row.setEdgeInsets(NSEdgeInsets { top: EDGE, left: SIDE, bottom: EDGE, right: SIDE });
         for p in [across, NSLayoutConstraintOrientation::Vertical] {
             // The place can be narrower than the button.
             row.setClippingResistancePriority_forOrientation(200.0, p);
@@ -170,7 +239,7 @@ impl ImageView {
         fill(&root, &row);
         let image = picture(&root);
         let caption = NSTextField::labelWithString(ns_string!(""), mtm);
-        caption.setFont(Some(&small));
+        caption.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
         caption.setTextColor(Some(&NSColor::secondaryLabelColor()));
         caption.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         caption.setContentCompressionResistancePriority_forOrientation(200.0, across);
@@ -244,22 +313,21 @@ impl ImageView {
             Shown::Frame { note, button, whole } => {
                 self.clear();
                 let note = NSString::from_str(note);
-                let (breaks, lines) = match whole {
-                    true => (NSLineBreakMode::ByCharWrapping, 0),
-                    false => (NSLineBreakMode::ByTruncatingMiddle, 2),
-                };
-                self.label.setLineBreakMode(breaks);
-                self.label.setMaximumNumberOfLines(lines);
+                set_lines(&self.label, *whole);
                 self.label.setStringValue(&note);
                 self.label.setToolTip(Some(&note));
                 self.button.setHidden(button.is_none());
                 let load = strings::LOAD.get(self.root.ivars().host);
-                let title = button.as_deref().unwrap_or(&load);
+                let title = button.as_ref().map_or(&*load, |b| &b.title);
                 self.button.setTitle(&NSString::from_str(title));
                 self.button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}: {name}"))));
             }
         }
         let framed = matches!(what, Shown::Frame { .. });
+        *self.root.ivars().allows.borrow_mut() = match &what {
+            Shown::Frame { button: Some(b), .. } => Some(b.allows.clone()),
+            _ => None,
+        };
         self.image.setHidden(framed);
         self.row.setHidden(!framed);
         self.root.ivars().framed.set(framed);
@@ -304,6 +372,20 @@ impl ImageView {
     /// Tests: the line under the picture and the titles of the menu.
     pub fn texts(&self) -> (&str, Vec<&str>) {
         (&self.about.0, self.about.1.iter().map(|m| m.1.as_str()).collect())
+    }
+
+    /// Tests: a frame has to show all of its note, and does not.
+    pub fn is_cut(&self) -> bool {
+        if !matches!(self.shown(), Some(Shown::Frame { whole: true, .. })) {
+            return false;
+        }
+        self.root.layoutSubtreeIfNeeded();
+        let (place, all) = (self.label.frame(), self.root.bounds());
+        let inside = place.origin.x >= 0.0
+            && place.origin.y >= 0.0
+            && place.origin.x + place.size.width <= all.size.width
+            && place.origin.y + place.size.height <= all.size.height;
+        !inside || height_of(&self.label, place.size.width) > place.size.height.ceil()
     }
 
     /// Tests: as if the button were pressed.

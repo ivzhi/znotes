@@ -199,10 +199,16 @@ struct Picture {
     let bitmap: NSBitmapImageRep
     private let view: NSTextView, clip: NSClipView
 
-    init(_ view: NSTextView) {
+    /// `scale`: pixels in a point, those of the screen without it.
+    init(_ view: NSTextView, scale: Int? = nil) {
         self.view = view
         clip = view.enclosingScrollView!.contentView
-        bitmap = clip.bitmapImageRepForCachingDisplay(in: clip.bounds)!
+        if let scale {
+            let size = clip.bounds.size
+            bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale, bitsPerSample: 8,
+                                      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            bitmap.size = size
+        } else { bitmap = clip.bitmapImageRepForCachingDisplay(in: clip.bounds)! }
         clip.cacheDisplay(in: clip.bounds, to: bitmap)
     }
 

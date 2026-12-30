@@ -172,7 +172,7 @@ final class CellLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
     }
 
-    /// The places of these characters in the rows, and the baselines.
+    /// The places of these characters in the rows, and the baselines of the rows.
     private func parts(of range: NSRange, at origin: NSPoint) -> [(left: CGFloat, right: CGFloat, baseline: CGFloat)] {
         let own = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         var parts: [(left: CGFloat, right: CGFloat, baseline: CGFloat)] = []
@@ -180,7 +180,10 @@ final class CellLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             let part = NSIntersectionRange(line, own)
             guard part.length > 0 else { return }
             let place = self.boundingRect(forGlyphRange: part, in: container)
-            parts.append((origin.x + place.minX, origin.x + place.maxX, origin.y + row.minY + self.location(forGlyphAt: part.location).y))
+            // The place of a letter in an index is already above or below the baseline.
+            let raise = self.textStorage?.attribute(.baselineOffset, at: self.characterIndexForGlyph(at: part.location), effectiveRange: nil) as? CGFloat ?? 0
+            let baseline = origin.y + row.minY + self.location(forGlyphAt: part.location).y + raise
+            parts.append((origin.x + place.minX, origin.x + place.maxX, baseline))
         }
         return parts
     }
