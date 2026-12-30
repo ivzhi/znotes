@@ -102,7 +102,8 @@ if host.has_capability("host.commands") {
 - `WidgetKind::Text { text, flags, fg }` — короткий текст вместо исходного ([правила](api.md#декорации)); спросите `has_capability("decorations.widget.text")`. Цвета `sys::ZN_COLOR_SUCCESS` и `sys::ZN_COLOR_IMPORTANT` — `has_capability("decorations.color.alerts")`.
 - `DecorationKind::Laid(Box::new(block), Layout { … })` задаёт блоку высоту строк, поля и отступы ([правила](api.md#декорации)); спросите `has_capability("decorations.layout")`. Эта же возможность нужна для `sys::ZN_STYLE_SEMIBOLD`, а для `indent` и `hang` — `decorations.layout.hang`.
 - `DecorationKind::Syntax(Box::new(style), Syntax { code, language })` просит znotes раскрасить код внутри стиля ([правила](api.md#декорации)); спросите `has_capability("decorations.syntax")`.
-- Вид для `WidgetKind::Custom` возвращает `Plugin::create_widget_view`. С `appkit` это `Some(view.into())` для `Retained<NSView>`, без него — `WidgetView::from_raw`. Перед тем как znotes отпустит вид, вызывается `Plugin::will_release_widget_view`.
+- `WidgetKind::CustomBelow` — тот же вид, но пока виден исходник, он стоит под ним ([правила](api.md#декорации), возможность `decorations.widget.below`).
+- Вид для `WidgetKind::Custom` и `CustomBelow` возвращает `Plugin::create_widget_view`. С `appkit` это `Some(view.into())` для `Retained<NSView>`, без него — `WidgetView::from_raw`. Перед тем как znotes отпустит вид, вызывается `Plugin::will_release_widget_view`.
 
 Выбранный пункт списка задают `ToolbarItem::selected(i)` и `host.set_dropdown_state(…)`; без него на кнопке название элемента. `set_toolbar_item_state` заменяет состояние целиком, выбор тоже. Для списка действий есть `ToolbarItem::title_only()`: на кнопке всегда название, и ширина по нему; меняйте такой список через `host.set_toolbar(…)`, потому что `set_dropdown_state` этот признак снимает.
 

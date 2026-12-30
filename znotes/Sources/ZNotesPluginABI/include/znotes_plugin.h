@@ -216,7 +216,15 @@ typedef enum ZnWidgetKind {
     ZN_WIDGET_TEXT = 5    /* a short text, see ZnWidgetText; capability "decorations.widget.text" */
 } ZnWidgetKind;
 
-enum { ZN_WIDGET_CHECKED = 1u << 0 };
+enum {
+    ZN_WIDGET_CHECKED = 1u << 0,
+    /* CUSTOM. Capability "decorations.widget.below". Where the source of the widget is shown, its view does not go: it
+     * stands under the last line of the range, widget_height high. In place of the source it is as without the flag.
+     * Without a reveal_range and ZN_DECO_REVEAL_ON_CARET_LINE nothing hides the source, and the view is always under it.
+     * Such a widget stays when the text in its range is edited. Esc puts the cursor after it, as does the down arrow in the
+     * last line of the text. Older hosts ignore the flag: ask for the capability first. */
+    ZN_WIDGET_BELOW = 1u << 1
+};
 
 typedef enum ZnTableAlign {
     ZN_TABLE_ALIGN_NONE = 0, ZN_TABLE_ALIGN_LEFT = 1, ZN_TABLE_ALIGN_CENTER = 2, ZN_TABLE_ALIGN_RIGHT = 3

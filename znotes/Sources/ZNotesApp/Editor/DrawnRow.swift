@@ -17,6 +17,9 @@ struct DrawnRow {
     var isFirst: Bool { range.location == paragraph.location }
     var isLast: Bool { NSMaxRange(range) >= NSMaxRange(paragraph) }
 
+    /// With the room its paragraph has below it.
+    var bottom: CGFloat { maxY + (isLast ? look?.below ?? 0 : 0) }
+
     /// The same row after an edit elsewhere; nil when the edit replaced its start.
     func moved(byEdit edited: NSRange, changeInLength delta: Int) -> DrawnRow? {
         let oldEnd = NSMaxRange(edited) - delta

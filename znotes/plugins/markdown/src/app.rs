@@ -471,7 +471,10 @@ impl App {
                 host.has_capability("decorations.layout"),
                 host.has_capability("decorations.layout.hang"),
             );
-            tab.look = Some(look.with_syntax(host.has_capability("decorations.syntax")));
+            tab.look = Some(
+                look.with_syntax(host.has_capability("decorations.syntax"))
+                    .with_below(host.has_capability("decorations.widget.below")),
+            );
             // A tab restored from the session may not have been read from the disk yet, and any question about its text
             // reads it: its turn comes when it is shown.
             if self.seen.contains(&key) {
@@ -769,6 +772,7 @@ impl App {
     fn selected(&mut self, doc: Doc) -> Result<()> {
         let key = doc.handle();
         self.look_at_tables(key);
+        self.look_at_diagrams(key);
         self.look_at_buttons(key);
         if !self.tabs.get(&key).is_some_and(|t| t.on_screen) {
             return Ok(());
@@ -1197,6 +1201,9 @@ impl App {
             Out::Decorated { key, job, rev, look, took } => self.decorated(key, job, rev, look, took),
             Out::Buttons { key, buttons } => self.buttons_found(key, buttons),
             Out::Later { key, tag } => {
+                if self.diagrams_waited(key, tag) {
+                    return;
+                }
                 let Some(tab) = self.tabs.get_mut(&key) else { return };
                 if tab.note_above.as_ref().is_some_and(|n| n.0 == tag) {
                     tab.note_above = None;

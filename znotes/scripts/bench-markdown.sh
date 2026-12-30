@@ -251,7 +251,7 @@ def diagrams(runs, c4=False):
 
 def in_text(name, text, count, runs):
     """The same in WYSIWYG, where the code is shown while it is typed. Memory: at the start, and after a scroll through all."""
-    first, following, p95, longest, before, after = [], [], [], [], [], []
+    first, live, following, p95, longest, before, after = [], [], [], [], [], [], []
     code = text.index("Start") if "Start" in text else 0
     drawn = lambda n: r.state(f'"drawn":{n},', timeout=60)
     for _ in range(runs):
@@ -262,12 +262,15 @@ def in_text(name, text, count, runs):
         r.go([r.mark("t0"), command("mode-wysiwyg"), r.state('"picture":true'), r.mark("t1"), {"op": "wait", "ms": 1500},
               {"op": "dump", "path": r.path("start.json")}]
              + see + [drawn(count), {"op": "wait", "ms": 1500}, {"op": "dump", "path": r.path("end.json")},
-              # What was typed is drawn when the cursor leaves the block.
-              {"op": "select", "range": [code, 0]}, {"op": "wait", "ms": 500}, {"op": "type", "text": "Z"}, r.mark("typed"),
-              {"op": "select", "range": [text.rindex("Some words", 0, code) if "Some words" in text[:code] else text.index("Some words"), 0]},
+              # The diagram under the code follows the typing.
+              {"op": "select", "range": [code, 0]}, {"op": "wait", "ms": 500}, {"op": "type", "text": "Y"}, r.mark("live0"), r.state("YStart"), drawn(count), r.mark("live1"),
+              # And it is drawn when the cursor leaves the block at once.
+              {"op": "type", "text": "Z"}, r.mark("typed"),
+              {"op": "select", "range": [text.rindex("Some words", 0, code) if "Some words" in text[:code] else text.index("Some words") + 5, 0]},
               r.state("ZStart"), drawn(count), r.mark("drawn"), {"op": "select", "range": [code, 0]}, {"op": "wait", "ms": 500},
               {"op": "bench", "count": 200, "at": -1, "intervalMs": 30, "path": r.path("bench.json")}])
         first.append((r.read("t1") - r.read("t0")) * 1000)
+        live.append((r.read("live1") - r.read("live0")) * 1000)
         following.append((r.read("drawn") - r.read("typed")) * 1000)
         b = r.read("bench.json")
         p95.append(b["latencyP95Ms"])
@@ -275,6 +278,7 @@ def in_text(name, text, count, runs):
         before.append(r.read("start.json")["footprintMB"])
         after.append(r.read("end.json")["footprintMB"])
     report(f"{name}: WYSIWYG to the first one (within 50 ms)", first)
+    report(f"{name}: last key to the picture under the code", live)
     report(f"{name}: leaving the code to the new picture", following)
     report(f"{name}: typing p95 in WYSIWYG", p95)
     report(f"{name}: typing max in WYSIWYG", longest)

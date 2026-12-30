@@ -47,6 +47,19 @@ struct ParagraphLook {
         var lift: CGFloat = 0
     }
 
+    /// The view of a widget that stands under its source (`Decoration.isBelow`). The paragraph is the last line of it.
+    struct Under {
+        var id: DecorationStore.WidgetID
+        /// From the last row to the view, and its height.
+        var below: CGFloat, height: CGFloat
+        /// 0: as much as there is room for.
+        var width: CGFloat
+        /// From the left and the right edge of the text.
+        var x: CGFloat, right: CGFloat
+        var isWide: Bool
+    }
+    var under: [Under] = []
+
     /// In a column of text: the paragraph takes more room than the column. nil: it is in the column.
     var wide: TextColumn.Wide?
     /// Outer ones first.
@@ -264,6 +277,8 @@ struct DecorationStyler {
         }
         padCode(placed, s, range, &look)
         if placed.contains(where: { $0.decoration.layout != nil }) { layOut(placed, s, range, content, em, insets, &look) }
+        // The backgrounds of the blocks end above it.
+        putUnder(placed, range, em, insets, &look)
         // The empty row after the last line break belongs to the same paragraph: the room is above that row, not below it.
         if isLast, look.below > 0, range.length > content.length {
             let style = (s.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle ?? .default).mutableCopy() as! NSMutableParagraphStyle
@@ -272,6 +287,19 @@ struct DecorationStyler {
             look.margin = 0
         } else { look.margin = look.below }
         return look
+    }
+
+    /// Makes room for the views under their sources that end in this paragraph. `insets`: of what is around every block.
+    private func putUnder(_ placed: [DecorationStore.Placed], _ range: NSRange, _ em: CGFloat, _ insets: [(left: CGFloat, right: CGFloat)], _ look: inout ParagraphLook) {
+        for p in placed where p.isRevealed && p.decoration.isBelow && NSLocationInRange(NSMaxRange(p.decoration.range) - 1, range) {
+            let d = p.decoration, height = d.widgetHeight > 0 ? CGFloat(d.widgetHeight) : (mono.ascender - mono.descender).rounded(.up)
+            // The view stands beside the blocks of its source, not in them.
+            let own = zip(placed.filter { $0.decoration.kind == .block }, insets).first { NSUnionRange($0.0.decoration.range, d.range) == d.range }
+            let (left, right) = own?.1 ?? (look.indent, look.tail)
+            look.below += (em / 2).rounded()
+            look.under.append(.init(id: .init(layer: p.layer, id: d.id), below: look.below, height: height, width: CGFloat(d.widgetWidth), x: left, right: right, isWide: d.isWide))
+            look.below += height
+        }
     }
 
     /// The marks of code are hidden, and take the room of its paddings.

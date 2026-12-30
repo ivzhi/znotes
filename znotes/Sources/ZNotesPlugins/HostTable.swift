@@ -362,7 +362,7 @@ extension PluginRuntime {
     }()
 
     nonisolated(unsafe) static var hostCapabilities: Set<String> = ["panels", "host.settings", "decorations", "decorations.widget.table",
-                                                               "decorations.widget.table.cursor", "host.commands", "editor.text_column",
+                                                               "decorations.widget.table.cursor", "decorations.widget.below", "host.commands", "editor.text_column",
                                                                "decorations.style.script", "decorations.widget.text",
                                                                "decorations.color.alerts", "decorations.layout",
                                                                "decorations.layout.hang", "decorations.syntax", "panels.cover", "status", "commands.any_tab"]

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import ZNotesCore
+import ZNotesPluginABI
 @testable import ZNotesPlugins
 
 /// Layers of decorations: replacing, moving with edits, what shows its source, arrows. No editor here.
@@ -527,6 +528,7 @@ final class DecorationStoreTests: XCTestCase {
             var characters: Set<Int>
             /// Characters of `reveal`.
             var reveal: Set<Int>?
+            var stays = false
         }
 
         var characters: [Int]
@@ -561,7 +563,7 @@ final class DecorationStoreTests: XCTestCase {
                     // Inserted between two of its characters, or in place of only its characters.
                     let isInside = removed.isEmpty ? has(e.characters, before) && has(e.characters, after) : removed.isSubset(of: e.characters)
                     let isHit = removed.isEmpty ? isInside : !removed.isDisjoint(with: e.characters)
-                    if isHit, e.decoration.kind == .hide || e.decoration.kind == .widget { return nil }
+                    if isHit, e.decoration.kind == .hide || e.decoration.kind == .widget, !e.stays { return nil }
                     e.characters.subtract(removed)
                     if isInside { e.characters.formUnion(new) }
                     if let r = e.reveal, has(r, before) || has(r, after) || !removed.isDisjoint(with: r) {
@@ -569,6 +571,14 @@ final class DecorationStoreTests: XCTestCase {
                     }
                     return e.characters.isEmpty ? nil : e
                 }
+            }
+        }
+
+        /// Before the edits of one change: widgets under their sources stay with them.
+        mutating func note(_ stays: [Bool]) {
+            var stays = stays.makeIterator()
+            for id in layers.keys.sorted() {
+                for i in layers[id]!.indices { layers[id]![i].stays = stays.next()! }
             }
         }
 
@@ -601,10 +611,61 @@ final class DecorationStoreTests: XCTestCase {
         let isOnLine = cursors.contains { own.overlaps(lines.line(at: $0.lowerBound)...lines.line(at: $0.upperBound)) }
         if s.kind != .linear, isOnLine { return true }
         switch d.reveal {
-        case .never: return false
+        case .never: return d.isBelow
         case .onItsLines: return isOnLine
         case .inside(let r): return cursors.contains { $0.overlaps(r.location...NSMaxRange(r)) }
         }
+    }
+
+    // MARK: Widgets under their source
+
+    private func below(_ id: UInt64, _ r: NSRange, height: Float = 10, reveal: Decoration.Reveal? = nil) -> Decoration {
+        var d = widget(id, r, reveal: reveal ?? .inside(r))
+        d.widgetFlags = UInt32(ZN_WIDGET_BELOW)
+        d.widgetHeight = height
+        return d
+    }
+
+    func testWidgetUnderItsSourceStaysWhileThatIsEdited() throws {
+        let p = Page("a\n```\nx\ny\n```\nb"), source = p.range("```\nx\ny\n```")
+        try p.put([below(1, source)])
+        XCTAssertEqual(p.select(.linear, p.range("x")), ["```\nx\ny\n```\n"])
+        XCTAssertEqual(p.edit(p.range("x"), "long"), [], "TextKit draws the edited line anyway")
+        XCTAssertEqual(p.revealed, ["```\nlong\ny\n```"])
+        // The layer for the new text: another height is seen only under the last line.
+        XCTAssertEqual(p.texts(try p.put([below(1, p.range("```\nlong\ny\n```"))]).lines), [])
+        XCTAssertEqual(p.texts(try p.put([below(1, p.range("```\nlong\ny\n```"), height: 20)]).lines), ["```\n"])
+        // Its last line is gone: it stands under the one before.
+        let end = p.text.range(of: "\n```\nb")
+        XCTAssertEqual(p.edit(NSRange(location: end.location + 1, length: 3), ""), ["y\n"])
+        XCTAssertEqual(p.shown, ["```\nlong\ny\n"])
+        XCTAssertEqual(p.select(.linear, NSRange(location: 0, length: 0)), ["```\nlong\ny\n"])
+        // In place of its source it goes as any other.
+        p.edit(p.range("long"), "x")
+        XCTAssertEqual(p.shown, [])
+    }
+
+    func testWidgetThatNothingRevealsIsAlwaysUnderItsSource() throws {
+        let p = Page("a\nx\ny\nb")
+        try p.put([below(1, p.range("x\ny"), reveal: .never)])
+        XCTAssertEqual(p.revealed, ["x\ny"])
+        XCTAssertEqual(p.select(.linear, p.range("x")), [])
+        XCTAssertEqual(p.store.arrowStop(from: 0, to: 3), 3, "nothing is hidden there")
+    }
+
+    func testSourceAboveAWidget() throws {
+        let p = Page("a\nx\ny\nb"), source = p.range("x\ny")
+        func at(_ i: Int) -> NSRange? { p.store.sourceAboveWidget(at: i, lines: p.lines) }
+        try p.put([below(1, source)])
+        XCTAssertNil(at(3), "it is in place of the source")
+        p.select(.linear, NSRange(location: 3, length: 0))
+        XCTAssertEqual((0...7).map { at($0) != nil }, [false, false, true, true, true, true, false, false])
+        try p.put([widget(1, source, reveal: .inside(source))])
+        XCTAssertNil(at(3))
+        // Up to the end of the text.
+        let end = Page("a\nx")
+        try end.put([below(1, end.range("x"), reveal: .never)])
+        XCTAssertEqual(end.store.sourceAboveWidget(at: 3, lines: end.lines), end.range("x"))
     }
 
     func testRandomOperationsMatchTheSimpleModel() throws {
@@ -628,6 +689,7 @@ final class DecorationStoreTests: XCTestCase {
                     let r = randomRange(6)
                     guard r.length > 0 else { return nil }
                     var d = Decoration(id: UInt64(n), Decoration.Kind(rawValue: UInt32.random(in: 0...3, using: &random)), r)
+                    if d.kind == .widget, Bool.random(using: &random) { (d.widgetKind, d.widgetFlags) = (.custom, UInt32(ZN_WIDGET_BELOW)) }
                     switch Int.random(in: 0...3, using: &random) {
                     case 0: d.reveal = .onItsLines
                     case 1:
@@ -645,7 +707,9 @@ final class DecorationStoreTests: XCTestCase {
                 var out = [[DecorationStore.Placed]](repeating: [], count: p.lines.lineCount)
                 for var d in p.all {
                     if d.decoration.kind != .widget { d.decoration.id = 0 }
-                    for l in p.lines.line(at: d.decoration.range.location)...p.lines.line(at: NSMaxRange(d.decoration.range) - 1) {
+                    // Under its source it is seen only in the last line of that.
+                    let isUnder = d.isRevealed && d.decoration.isBelow
+                    for l in p.lines.line(at: isUnder ? NSMaxRange(d.decoration.range) - 1 : d.decoration.range.location)...p.lines.line(at: NSMaxRange(d.decoration.range) - 1) {
                         out[l].append(d)
                     }
                 }
@@ -690,6 +754,7 @@ final class DecorationStoreTests: XCTestCase {
                     where edits.allSatisfy({ NSMaxRange($0.range) < r.location || $0.range.location > NSMaxRange(r) }) {
                         edits.append(TextEdit(r, text(Int.random(in: 0...3, using: &random))))
                     }
+                    model.note(p.all.map { $0.isRevealed && $0.decoration.isBelow })
                     p.edit(edits)
                     for e in edits.sorted(by: { $0.range.location > $1.range.location }) {
                         model.edit(e.range, length: (e.replacement as NSString).length)

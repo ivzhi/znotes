@@ -193,6 +193,12 @@ public final class DecorationStore {
         }
 
         var start: Int { decoration.range.location }
+
+        /// The source is shown with the view under it.
+        var isUnder: Bool { isRevealed && decoration.isBelow }
+
+        /// Where it is seen: a view under the source changes nothing in the lines above the last one.
+        var seen: NSRange { isUnder ? NSRange(location: NSMaxRange(decoration.range) - 1, length: 1) : decoration.range }
     }
 
     private struct Chunk {
@@ -259,6 +265,7 @@ public final class DecorationStore {
         func reveals(_ d: Decoration, in layer: LayerID) -> Bool {
             guard d.replacesSource else { return false }
             if isMultiple, DecorationStore.overlaps(lines, d.range) { return true }
+            if d.isBelow, d.reveal == .never { return true }
             if d.isTable, !isMultiple { return tables.reveals(d, id: WidgetID(layer: layer, id: d.id)) }
             switch d.reveal {
             case .never: return false
@@ -378,7 +385,8 @@ public final class DecorationStore {
     ///
     /// An edit inside a style or a block makes it longer or shorter; at its edge the new text stays outside. A `hide` or a
     /// `widget` goes away when an edit changes something inside it; what is between the edits stays. The lines returned are
-    /// those of the ones that went away.
+    /// those of the ones that went away. A widget under its source (`isBelow`) stays with it like a block; the line it stands
+    /// under is returned when that may be another one.
     ///
     /// A table stays when all the edits in it are inside of one cell: `text`, the new one, tells whether it is still a cell.
     /// The host knows more of an edit it makes in a cell itself: `table` is what the table is after it.
@@ -405,10 +413,12 @@ public final class DecorationStore {
                     if d.isTable, let new = edits.table(d, known: known?.id == WidgetID(layer: layer, id: d.id) ? known?.grid : nil, in: text) {
                         return Item(decoration: new.moved(by: -base), isRevealed: item.isRevealed)
                     }
-                    guard let moved = edits.move(d) else {
+                    let isUnder = item.isUnder
+                    guard let moved = edits.move(d, staysWhenEdited: isUnder) else {
                         if d.replacesSource { gone.append(edits.place(ofGone: d.range)) }
                         return nil
                     }
+                    if isUnder, edits.reachEnd(of: d.range) { gone.append(NSRange(location: NSMaxRange(moved) - 1, length: 1)) }
                     d.range = moved
                     if case .inside(let r) = d.reveal { d.reveal = .inside(edits.stretch(r)) }
                     // The first letter of the code is a part of it.
@@ -448,15 +458,18 @@ public final class DecorationStore {
         func shift(before near: Range<Int>) -> Int { shifts[near.lowerBound] }
 
         /// Where the range of a decoration is now; nil: the decoration is gone.
-        func move(_ d: Decoration) -> NSRange? {
+        func move(_ d: Decoration, staysWhenEdited: Bool) -> NSRange? {
             let near = near(d.range)
             var r = d.range
             for e in edits[near].reversed() {
-                guard let moved = e.move(r, replacesSource: d.replacesSource) else { return nil }
+                guard let moved = e.move(r, replacesSource: d.replacesSource && !staysWhenEdited) else { return nil }
                 r = moved
             }
             return shifted(r, near)
         }
+
+        /// Something at the end of `r` is changed.
+        func reachEnd(of r: NSRange) -> Bool { edits[near(r)].last.map { $0.end >= NSMaxRange(r) } ?? false }
 
         /// The table after edits inside of one cell; nil: they are not, or none is in the table.
         func table(_ d: Decoration, known: TableGrid?, in text: NSString?) -> Decoration? {
@@ -627,6 +640,18 @@ public final class DecorationStore {
         return found
     }
 
+    /// The range of the widget that stands under its source (`Decoration.isBelow`), if `location` is in a line of that source.
+    public func sourceAboveWidget(at location: Int, lines: LineIndex) -> NSRange? {
+        var found: NSRange?
+        visit(Self.lines(from: location, to: location, lines)) { _, item in
+            guard found == nil, item.isUnder else { return }
+            let r = item.decoration.range, own = Self.lines(from: r.location, to: NSMaxRange(r) - 1, lines)
+            let isIn = own.location <= location && (location < NSMaxRange(own) || lines.line(at: location) == lines.line(at: NSMaxRange(r) - 1))
+            if isIn { found = r }
+        }
+        return found
+    }
+
     public struct PlacedTable: Equatable {
         public var id: WidgetID
         public var range: NSRange
@@ -714,10 +739,10 @@ public final class DecorationStore {
                 i += 1
                 j += 1
             } else if j == new.count || (i < old.count && old[i].start <= new[j].start) {
-                out.append(old[i].decoration.range)
+                out.append(old[i].seen)
                 i += 1
             } else {
-                out.append(new[j].decoration.range)
+                out.append(new[j].seen)
                 j += 1
             }
         }

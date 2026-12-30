@@ -250,6 +250,199 @@ final class PluginDecorationTests: DecorationTestCase {
         XCTAssertNil(view, "the host lets it go")
     }
 
+    // MARK: Views under their source (`ZN_WIDGET_BELOW`)
+
+    private let source = NSRange(location: 2, length: 9)
+    private func below(_ r: NSRange, height: Float = 60, reveal: NSRange? = nil) -> ZnDecoration {
+        var d = raw(ZN_WIDGET_CUSTOM, r, id: 5, height: height), reveal = reveal ?? r
+        d.widget_flags = UInt32(ZN_WIDGET_BELOW)
+        d.reveal_range = ZnRange(start: UInt32(reveal.location), len: UInt32(reveal.length))
+        return d
+    }
+    private func row(_ line: Int) throws -> DrawnRow {
+        let start = editor.lineIndex.start(ofLine: line)
+        return try XCTUnwrap(tv.drawnRows.first { $0.range.location == start }, "line \(line)")
+    }
+    /// The view stands between these two lines, and only the room for it is there.
+    private func checkUnder(_ line: Int, height: CGFloat, _ message: String = "", at: UInt = #line) throws {
+        let view = try XCTUnwrap(views.first), last = try row(line)
+        XCTAssertFalse(view.isHidden, message, line: at)
+        XCTAssertEqual(view.frame.height, height, accuracy: 1, message, line: at)
+        XCTAssertGreaterThanOrEqual(view.frame.minY, last.maxY, message, line: at)
+        XCTAssertLessThan(view.frame.minY, last.maxY + 20, message, line: at)
+        guard line + 1 < editor.lineIndex.lineCount else { return }
+        let next = try XCTUnwrap(tv.drawnRows.first { $0.minY > last.minY }, line: at)
+        XCTAssertEqual(next.minY, view.frame.maxY, accuracy: 1, message, line: at)
+    }
+
+    /// The same view goes from the place of the source under it and back, and gets another height there.
+    func testViewStandsUnderItsSource() throws {
+        open("a\n```\nx\n```\nb\nc")
+        send([below(source)])
+        settle()
+        let view = try XCTUnwrap(views.first), instead = view.frame, plain = try row(0).height
+        select(6)
+        XCTAssertTrue(views.first === view)
+        try checkUnder(3, height: 60)
+        XCTAssertEqual(view.frame.width, instead.width, accuracy: 1)
+        XCTAssertEqual(view.frame.minX, instead.minX, accuracy: 1)
+        for line in 0..<6 { XCTAssertEqual(try row(line).height, plain, accuracy: 0.5, "a row is only its text") }
+        let y = try row(2).minY
+        send([below(source, height: 130)])
+        settle()
+        try checkUnder(3, height: 130)
+        XCTAssertEqual(try row(2).minY, y, accuracy: 0.5)
+        // Typing: the view stays there also before the next layer.
+        type("yz")
+        try checkUnder(3, height: 130)
+        select(6)
+        type("\n")
+        try checkUnder(4, height: 130)
+        send([below(NSRange(location: 2, length: 12), height: 30)])
+        select(0)
+        XCTAssertEqual(view.frame.height, 30, accuracy: 1)
+        XCTAssertEqual(view.frame.minY, instead.minY, accuracy: 1)
+        XCTAssertEqual(log("make", "release"), ["make5"])
+    }
+
+    func testViewUnderTheLastLineOfTheFile() throws {
+        for (end, wraps) in [("", true), ("\n", true), ("", false), ("\n", false)] {
+            var settings = AppSettings()
+            settings.wrapLines = wraps
+            make("a\n```\nx\n```" + end, caret: 6, settings: settings)
+            attach()
+            send([below(source)])
+            settle()
+            try checkUnder(3, height: 60, "\(end.isEmpty) \(wraps)")
+            XCTAssertGreaterThanOrEqual(tv.frame.height, views[0].frame.maxY)
+            send([below(source, height: 700)])
+            settle()
+            try checkUnder(3, height: 700, "\(end.isEmpty) \(wraps)")
+            XCTAssertGreaterThanOrEqual(tv.frame.height, views[0].frame.maxY, "it can be scrolled to the end")
+            select(0)
+            send([below(source)])
+            settle()
+            XCTAssertLessThan(tv.frame.height, 500, "the room goes with the view")
+            send([])
+            settle()
+        }
+    }
+
+    /// The room under the last line goes with the view in every way that the view can go. The text is longer than the window.
+    func testNoRoomIsLeftUnderTheText() throws {
+        let start = String(repeating: "line\n", count: 200), all = start + "```\nx\ny\nz\n```"
+        let source = NSRange(location: (start as NSString).length, length: ((all as NSString).length - (start as NSString).length))
+        let ways: [(String, () -> Void)] = [
+            ("no layer", { self.send([]) }),
+            ("the caret goes up", { self.select(source.location - 3) }),
+            ("the caret goes far up", { self.select(0); self.tv.scrollRangeToVisible(NSRange(location: 0, length: 0)) }),
+            ("no block", { self.select(source.location, source.length); self.type("") }),
+        ]
+        for (name, leave) in ways {
+            open(all, caret: NSMaxRange(source) - 5)
+            tv.scrollRangeToVisible(tv.selectedRange())
+            send([below(source, height: 700)])
+            settle()
+            XCTAssertGreaterThanOrEqual(tv.frame.height, try XCTUnwrap(views.first).frame.maxY, name)
+            leave()
+            settle()
+            let height = tv.frame.height, manager = try XCTUnwrap(tv.textLayoutManager)
+            manager.ensureLayout(for: manager.documentRange)
+            let used = manager.usageBoundsForTextContainer.maxY + 2 * tv.textContainerInset.height
+            XCTAssertEqual(height, used, accuracy: 1, name)
+        }
+    }
+
+    /// Esc goes from any line of the source to the line after the view.
+    func testEscapeLeavesTheSource() throws {
+        open("a\n```\nx\n```\nb", caret: 6)
+        send([below(source)])
+        settle()
+        doc.undoManager.beginUndoGrouping()
+        tv.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        send([below(NSRange(location: 2, length: 10), height: 90)])
+        settle()
+        XCTAssertTrue(tv.hasMarkedText(), "a new height does not end the composition")
+        try checkUnder(3, height: 90)
+        XCTAssertFalse(tv.leaveSource(#selector(NSResponder.cancelOperation(_:))), "Esc is of the input method")
+        tv.setMarkedText("", selectedRange: NSRange(), replacementRange: NSRange(location: NSNotFound, length: 0))
+        tv.unmarkText()
+        doc.undoManager.endUndoGrouping()
+        settle()
+        send([below(source)])
+        // Extra carets go first.
+        tv.setSelections([NSRange(location: 6, length: 0), NSRange(location: 7, length: 0)])
+        settle()
+        press(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertFalse(tv.hasMultiSelection)
+        XCTAssertLessThan(tv.selectedRange().location, 11)
+        press(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 12, length: 0))
+        XCTAssertEqual(tv.string, "a\n```\nx\n```\nb")
+        // The ordinary ↓ goes over the view.
+        select(8)
+        press(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 12, length: 0))
+    }
+
+    /// The same as under a table (FR-T6).
+    func testLeavingTheLastLineAddsAnEmptyOne() throws {
+        for (key, caret) in [(#selector(NSResponder.cancelOperation(_:)), 6), (#selector(NSResponder.moveDown(_:)), 9), (#selector(NSResponder.moveDown(_:)), 11)] {
+            open("a\n```\nx\n```", caret: caret)
+            send([below(source)])
+            settle()
+            grouped { press(key) }
+            XCTAssertEqual(tv.string, "a\n```\nx\n```\n")
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: 12, length: 0))
+            tv.undoManager?.undo()
+            settle()
+            XCTAssertEqual(tv.string, "a\n```\nx\n```")
+            send([])
+            settle()
+        }
+        // Not from the line before.
+        open("a\n```\nx\n```", caret: 6)
+        send([below(source)])
+        settle()
+        press(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(tv.string, "a\n```\nx\n```")
+        XCTAssertEqual(tv.selectedRange().location, 8)
+        tv.isEditable = false
+        press(#selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(tv.string, "a\n```\nx\n```")
+    }
+
+    /// The row of the caret stays on the screen when the view goes under the source and when it grows.
+    func testTheRowOfTheCaretStaysOnTheScreen() throws {
+        let filler = (0..<40).map { "line \($0)" }.joined(separator: "\n"), code = "```\nx\ny\n```"
+        open(filler + "\n" + code + "\n" + filler)
+        let source = tv.text.range(of: code)
+        send([below(source, height: 200)])
+        settle()
+        let after = NSMaxRange(source) + 1
+        select(after)
+        tv.scrollRangeToVisible(tv.selectedRange())
+        settle()
+        func isCaretSeen(_ step: String) throws {
+            let caret = try XCTUnwrap(tv.caretRect(at: tv.selectedRange().location), step)
+            XCTAssertTrue(tv.visibleRect.insetBy(dx: 0, dy: -1).contains(NSRect(x: 5, y: caret.minY, width: 1, height: caret.height)), "\(step): \(caret), \(tv.visibleRect)")
+        }
+        press(#selector(NSResponder.moveUp(_:)))
+        XCTAssertEqual(tv.selectedRange().location, NSMaxRange(source))
+        try isCaretSeen("in")
+        for height: Float in [300, 40, 380] {
+            let y = try XCTUnwrap(tv.caretRect(at: tv.selectedRange().location)).minY - tv.visibleRect.minY
+            send([below(source, height: height)])
+            settle()
+            try isCaretSeen("\(height)")
+            XCTAssertEqual(try XCTUnwrap(tv.caretRect(at: tv.selectedRange().location)).minY - tv.visibleRect.minY, y, accuracy: 1)
+        }
+        for i in 0..<4 { press(#selector(NSResponder.moveUp(_:))); try isCaretSeen("up \(i)") }
+        XCTAssertLessThan(tv.selectedRange().location, source.location)
+        for i in 0..<5 { press(#selector(NSResponder.moveDown(_:))); try isCaretSeen("down \(i)") }
+        XCTAssertGreaterThanOrEqual(tv.selectedRange().location, after)
+    }
+
     /// Only widgets on the screen get a view, and it stays when they are scrolled away.
     func testViewIsMadeWhenTheWidgetIsShown() {
         open((0..<300).map { "line \($0)" }.joined(separator: "\n"))

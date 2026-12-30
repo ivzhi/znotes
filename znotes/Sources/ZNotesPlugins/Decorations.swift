@@ -195,6 +195,9 @@ public extension Decoration {
 
     var isChecked: Bool { widgetFlags & UInt32(ZN_WIDGET_CHECKED) != 0 }
 
+    /// Where the source is shown, the view stands under its last line.
+    var isBelow: Bool { kind == .widget && widgetKind == .custom && widgetFlags & UInt32(ZN_WIDGET_BELOW) != 0 }
+
     /// `ZN_COLOR_*`, without "none".
     enum Color: UInt32, Sendable {
         case text = 1, secondary, accent, link, codeBackground, quoteBar, highlight, warning, error, success, important
