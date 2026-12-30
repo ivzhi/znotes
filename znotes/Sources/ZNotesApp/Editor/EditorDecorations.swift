@@ -235,6 +235,9 @@ final class EditorDecorations {
 
     private func isInLongLine(_ location: Int) -> Bool { lines.contentRange(ofLine: lines.line(at: location)).length > ZSoftLongLine }
 
+    /// The source with a view under it (`Decoration.isBelow`) that has `location` in one of its lines.
+    func sourceAboveWidget(at location: Int) -> NSRange? { store.isEmpty ? nil : store.sourceAboveWidget(at: location, lines: lines) }
+
     // MARK: Drawing again
 
     private func redraw(_ ranges: [NSRange]) {
@@ -543,13 +546,17 @@ final class EditorDecorations {
             }
             for w in row.look?.widgets ?? [] where w.kind == .custom {
                 shown.insert(w.id)
-                guard let view = widgetViews[w.id]?.view as? NSView else { request(w.id); continue }
-                guard let frame = rect(of: w, inParagraphAt: row.paragraph.location) else { continue }
-                if view.superview !== textView { textView.addSubview(view) }
-                if view.frame != frame { view.frame = frame }
-                if view.isHidden { view.isHidden = false }
+                place(w.id, at: rect(of: w, inParagraphAt: row.paragraph.location))
             }
         }
+        for row in textView.drawnRows where row.isLast {
+            for w in row.look?.under ?? [] {
+                shown.insert(w.id)
+                place(w.id, at: frame(of: w, under: row))
+            }
+        }
+        let last = textView.drawnRows.last
+        textView.leastHeight = last?.look?.under.isEmpty == false ? (last?.bottom ?? 0) + textView.textContainerInset.height : 0
         for (id, grid) in grids where !shown.contains(id) && !grid.isHidden {
             // The view with the focus has to stay visible, or it would lose it: it is only moved away with its row.
             if cell?.table == id, grid.superview != nil { continue }
@@ -558,6 +565,26 @@ final class EditorDecorations {
         for (id, widget) in widgetViews where !shown.contains(id) {
             if let view = widget.view as? NSView, !view.isHidden { view.isHidden = true }
         }
+    }
+
+    private func place(_ id: DecorationStore.WidgetID, at frame: NSRect?) {
+        guard let view = widgetViews[id]?.view as? NSView else { return request(id) }
+        guard let frame else { return }
+        if view.superview !== textView { textView.addSubview(view) }
+        if view.frame != frame { view.frame = frame }
+        if view.isHidden { view.isHidden = false }
+    }
+
+    /// As wide as the same view is in place of its source.
+    private func frame(of w: ParagraphLook.Under, under row: DrawnRow) -> NSRect {
+        var left = textView.textContainerOrigin.x + (textView.textContainer?.lineFragmentPadding ?? 0)
+        var room = editor?.styler.visibleWidth() ?? textView.bounds.width - 2 * left
+        if let column = textView.column {
+            let wide = w.isWide ? column.place(ofBlock: w.width) : nil
+            (left, room) = (column.x + (wide?.shift ?? 0), wide?.width ?? column.width)
+        }
+        room = max(1, room - w.x - w.right)
+        return NSRect(x: left + w.x, y: row.maxY + w.below, width: w.width > 0 ? min(w.width, room) : room, height: w.height)
     }
 
     /// Not during the layout: the code of the plugin may ask for the text or change it.
@@ -936,7 +963,10 @@ final class EditorDecorations {
     }
 
     private func isShown(_ id: DecorationStore.WidgetID) -> Bool {
-        store.hasWidget(id) && textView.drawnRows.contains { $0.look?.widgets.contains { $0.id == id } == true }
+        store.hasWidget(id) && textView.drawnRows.contains { row in
+            guard let look = row.look else { return false }
+            return look.widgets.contains { $0.id == id } || look.under.contains { $0.id == id }
+        }
     }
 
     private func release(_ widget: PluginWidgetView) {

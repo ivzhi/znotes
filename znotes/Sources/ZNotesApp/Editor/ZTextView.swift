@@ -527,7 +527,7 @@ final class ZTextView: PlainTextView {
             // Scrolled, and not drawn there yet.
             let top = drawnRows.first, bottom = drawnRows.last
             if top.map({ $0.range.location > 0 && $0.minY > visible.minY }) ?? true
-                || bottom.map({ NSMaxRange($0.range) < text.length && $0.maxY < visible.maxY }) ?? true { layoutViewport() }
+                || bottom.map({ NSMaxRange($0.range) < text.length && $0.bottom < visible.maxY }) ?? true { layoutViewport() }
         }
         return rows(in: visibleRect)
     }
@@ -594,8 +594,29 @@ final class ZTextView: PlainTextView {
         usageIsStale ? knownWidth : usedWidth(manager)
     }
 
+    /// Of the text with a view under its last line: AppKit does not count that room when nothing but it has changed. 0: AppKit
+    /// knows better.
+    var leastHeight: CGFloat = 0 {
+        didSet {
+            guard leastHeight != oldValue else { return }
+            let wasHeld = oldValue >= frame.height - 0.5
+            // It is set in the middle of a layout: another size there leaves the text without its drawing.
+            DispatchQueue.main.async { [weak self] in self?.fitLeastHeight(wasHeld: wasHeld) }
+        }
+    }
+
+    private func fitLeastHeight(wasHeld: Bool) {
+        if leastHeight > frame.height {
+            setFrameSize(NSSize(width: frame.width, height: leastHeight))
+        } else if wasHeld, let used = textLayoutManager?.usageBoundsForTextContainer.maxY, used > 0 {
+            // Nobody else makes it lower.
+            setFrameSize(NSSize(width: frame.width, height: max(leastHeight, used + 2 * textContainerInset.height, enclosingScrollView?.contentSize.height ?? 0)))
+        }
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
+        size.height = max(size.height, leastHeight)
         if !isHorizontallyResizable, !isFittingMargin {
             let fits = columnLimit.map { fittingColumn($0) == column } ?? (fittingMargin == margin)
             if newSize.width != frame.width || !fits { beforeWrapWidthChange?() }
@@ -1332,10 +1353,12 @@ final class ZTextView: PlainTextView {
                 collapseMultiSelection()
             }
         }
+        if leaveSource(selector) { return }
         isCancelling = selector == #selector(cancelOperation(_:))
         defer { isCancelling = false }
         let name = NSStringFromSelector(selector)
         guard let decorations, name.hasPrefix("move") || name.hasPrefix("page") else { super.doCommand(by: selector); return }
+        let wasInSource = decorations.sourceAboveWidget(at: selectedRange().location) != nil
         // The key goes over what is hidden now; its line may be revealed after that.
         let goToTable = decorations.holdingReveal { () -> (() -> Void)? in
             if extendJumpedSelection(selector) { return nil }
@@ -1346,6 +1369,8 @@ final class ZTextView: PlainTextView {
             return goToTable
         }
         goToTable?()
+        // A view that stood under its source and is in place of it now: the text after it is on another place.
+        if wasInSource, selectedRange().length == 0 { scrollRangeToVisible(selectedRange()) }
     }
 
     // MARK: Clipboard
