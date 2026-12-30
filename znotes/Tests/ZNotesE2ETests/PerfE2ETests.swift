@@ -78,7 +78,7 @@ final class PerfE2ETests: XCTestCase {
         try p.run()
         let deadline = Date().addingTimeInterval(60)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("the app did not quit") }
+        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); XCTFail("the app did not quit") }
         p.waitUntilExit()
         return p.terminationStatus
     }

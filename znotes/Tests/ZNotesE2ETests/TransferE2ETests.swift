@@ -59,7 +59,7 @@ final class TransferE2ETests: LanguageE2ECase {
 
     private func finish(_ apps: [(Case, Process)], killed: Bool, line: UInt = #line) {
         for (c, app) in apps {
-            XCTAssertTrue(wait(60) { !app.isRunning }, c.point, line: line)
+            XCTAssertTrue(exits(app, within: 60), c.point, line: line)
             guard !app.isRunning else { continue }
             XCTAssertEqual(app.terminationReason == .uncaughtSignal && app.terminationStatus == SIGKILL, killed, c.point, line: line)
             if !killed { XCTAssertEqual(app.terminationStatus, 0, "\(c.point): a step timed out", line: line) }

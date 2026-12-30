@@ -133,7 +133,7 @@ class LanguageE2ECase: XCTestCase {
         let name = "d-\(UUID().uuidString.prefix(6)).json"
         let app = try launch(system: system, [["op": "dump", "path": path(name)], ["op": "quit"]], env: env)
         let d = try dump(name)
-        XCTAssertTrue(wait { !app.isRunning })
+        XCTAssertTrue(exits(app))
         return [d["language"] as? String ?? "", tabs(d).first?["title"] as? String ?? ""]
     }
 
@@ -163,7 +163,7 @@ final class LanguageE2ETests: LanguageE2ECase {
         try save(#"{"settingsVersion":1,"language":"xx"}"#)
         let app = try launch(system: "ru", [["op": "action", "name": "toggleWrapLines:"], ["op": "dump", "path": path("d.json")], ["op": "quit"]])
         XCTAssertEqual(try dump("d.json")["language"] as? String, "ru")
-        XCTAssertTrue(wait { !app.isRunning })
+        XCTAssertTrue(exits(app))
         XCTAssertEqual(try storedLanguage(), "xx")
         XCTAssertTrue(try String(contentsOf: settings, encoding: .utf8).contains("\"wrapLines\" : false"))
     }
@@ -173,7 +173,7 @@ final class LanguageE2ETests: LanguageE2ECase {
         let app = try launch(system: "en", [["op": "language", "name": "ru"], ["op": "new"], ["op": "dump", "path": path("d.json")], ["op": "quit"]],
                              env: ["ZNOTES_TEST_ALERT_ANSWER": "second"])
         let d = try dump("d.json")
-        XCTAssertTrue(wait { !app.isRunning })
+        XCTAssertTrue(exits(app))
         XCTAssertEqual(d["alerts"] as? [String], ["restartForLanguage"])
         XCTAssertEqual(d["language"] as? String, "en")
         XCTAssertEqual(d["languageSetting"] as? String, "ru")
@@ -194,7 +194,7 @@ final class LanguageE2ETests: LanguageE2ECase {
                                        ["op": "dump", "path": path("2.json")], ["op": "quit"], ["op": "wait", "ms": 60000] /* cut short by the quit */],
                              env: ["ZNOTES_TEST_ALERT_ANSWER": "first"])
         let first = try dump("1.json")
-        XCTAssertTrue(wait { !app.isRunning }, "the first copy ends")
+        XCTAssertTrue(exits(app), "the first copy ends")
         XCTAssertEqual(app.terminationStatus, 0)
         let second = try dump("2.json")
         XCTAssertEqual([first, second].map { $0["language"] as? String }, ["en", "ru"])
@@ -229,7 +229,7 @@ final class LanguageE2ETests: LanguageE2ECase {
             XCTAssertEqual(try storedLanguage(), "ru")
             // An ordinary end later is not the restart that was cancelled.
             kill(app.processIdentifier, SIGTERM)
-            XCTAssertTrue(wait { !app.isRunning })
+            XCTAssertTrue(exits(app))
             Thread.sleep(forTimeInterval: 1) // no new copy starts: nothing to wait for
             XCTAssertFalse(FileManager.default.fileExists(atPath: path("again\(i).json")))
         }

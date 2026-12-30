@@ -299,7 +299,7 @@ final class ScrollRestoreE2ETests: XCTestCase {
         try p.run()
         let deadline = Date().addingTimeInterval(60)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit(); return XCTFail("the script did not finish", line: line) }
+        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); p.waitUntilExit(); return XCTFail("the script did not finish", line: line) }
         XCTAssertEqual(p.terminationStatus, 0, line: line)
     }
 }

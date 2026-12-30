@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runs `swift test` and repeats every failed test once, alone: scripts/retry_tests.py REPORT swift test [options]
+"""Runs `swift test` and repeats every failed test once, alone:
+scripts/retry_tests.py [--selection FILE] REPORT swift test [options]
 
 A run is repeated only if it is certain what failed: XCTest reached its end and every failure belongs to a test.
 A failed build, a crash or a failure outside a test is an error at once. A repeated test has to pass: a skip is an error.
@@ -9,9 +10,15 @@ SwiftPM 6.3 runs a process for every test target and names the failed ones, so a
 is an error too. No version prints the exit code: if a test failed in the same process, such an exit is not visible.
 In SwiftPM 6.1 that is any failed test, because all targets run in one process.
 The report (REPORT and the GitHub summary) names the repeated tests; it stays empty if nothing was repeated.
+
+FILE is the choice of select_tests.py. Its filter is not a part of the command: several --filter add up, and the second try
+of one test would run the whole set. If other classes ran than the chosen ones, that is an error: with a filter that fits
+nothing `swift test` ends with 0. In a full run the report marks the failed tests that the choice by files would have missed.
+Chosen classes of a change that has only tests run up to PASSES times, and there is no second try: any failure is an error.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -37,6 +44,8 @@ SWIFT_TESTING_FAILED = re.compile(r"Test run with \d+ tests?\b.* failed after")
 HANG_SECONDS = 600
 # The processes whose stacks tell where a test waits: XCTest and the app of the E2E tests.
 SAMPLED = ("xctest", "znotes")
+PASSES, MIN_PASSES = 5, 2
+PASSES_SECONDS = 600  # no new pass after this time, except the MIN_PASSES
 
 
 class Progress:
@@ -177,37 +186,106 @@ def repeated(passed: list[str], broken: list[str]) -> str:
     return report
 
 
-def main(report_path: str, command: list[str]) -> int:
+def wrong_classes(output: str, chosen: list[str]) -> str:
+    """What differs between the classes that ran and the chosen ones, or an empty string."""
+    ran = {suite for suite, _ in STARTED.findall(output)} | {found[0] for found in FINISHED.findall(output)}
+    parts = [f"{title}: " + ", ".join(f"`{name}`" for name in sorted(names))
+             for title, names in (("chosen but did not run", set(chosen) - ran), ("ran but not chosen", ran - set(chosen))) if names]
+    return "; ".join(parts)
+
+
+def missed_by_files(failed: list[str], selection: dict) -> str:
+    """The part of the report of a full run about the holes of the map."""
+    by_files = selection.get("by_files")
+    missed = [] if by_files is None else [test for test in failed if test.split("/")[0] not in by_files]
+    if not missed:
+        return ""
+    return ("### Failed tests that the choice by files would not have run\n\n"
+            "Either the test is unstable, or `scripts/test-map.ini` misses a link.\n\n"
+            + "".join(f"- `{test}`\n" for test in missed) + "\n")
+
+
+def main(report_path: str, command: list[str], selection: dict | None = None) -> int:
+    selection = selection or {}
     passed: list[str] = []
     broken: list[str] = []
+    notes: list[str] = []
     try:
-        code = run_and_repeat(command, passed, broken)
+        if selection.get("repeat"):
+            code = run_many_times(command, selection, notes)
+        else:
+            code = run_and_repeat(command, passed, broken, selection, notes)
     except Hung as hung:
-        write_report(report_path, repeated(passed, broken) + f"### Tests hung\n\n{hung}. The stacks are in the log of the job.\n")
-        return 1
-    write_report(report_path, repeated(passed, broken))
+        notes.append(f"### Tests hung\n\n{hung}. The stacks are in the log of the job.\n")
+        code = 1
+    write_report(report_path, repeated(passed, broken) + missed_by_files(broken + passed, selection) + "".join(notes))
     return code
 
 
-def run_and_repeat(command: list[str], passed: list[str], broken: list[str]) -> int:
+def filtered(command: list[str], selection: dict) -> list[str]:
+    return [*command, "--filter", selection["filter"]] if selection.get("filter") else command
+
+
+def check_classes(output: str, selection: dict, notes: list[str]) -> bool:
+    """False if a part of the tests did not run, or others did."""
+    if not selection:
+        return True
+    wrong = wrong_classes(output, selection["classes"])
+    if not wrong:
+        return True
+    print(f"retry_tests: not the chosen classes: {wrong}", file=sys.stderr)
+    # A full run has run everything: it only shows that select_tests.py does not see a class.
+    full = not selection.get("filter")
+    notes.append(f"### {'select_tests.py sees other classes' if full else 'Not the chosen tests'}\n\n{wrong}\n\n")
+    return full
+
+
+def run_many_times(command: list[str], selection: dict, notes: list[str]) -> int:
+    started = time.monotonic()
+    command = filtered(command, selection)
+    for number in range(1, PASSES + 1):
+        if number > MIN_PASSES and time.monotonic() - started > PASSES_SECONDS:
+            break
+        print(f"=== pass {number} of up to {PASSES}", flush=True)
+        code, output = run(command if number == 1 else [*command, "--skip-build"])
+        if code != 0:
+            failed = [test for test, result in (results(output) or {}).items() if result == "failed"]
+            notes.append(f"### Failed in pass {number}\n\nChanged tests get no second try.\n\n"
+                         + "".join(f"- `{test}`\n" for test in failed) + "\n")
+            return code if code > 0 else 1
+        if not check_classes(output, selection, notes):
+            return 1
+        done = number
+    notes.append(f"### Changed tests passed {done} times in a row\n\n")
+    return 0
+
+
+def run_and_repeat(command: list[str], passed: list[str], broken: list[str], selection: dict, notes: list[str]) -> int:
     """The exit code; `passed` and `broken` get the repeated tests as they end."""
-    code, output = run(command)
+    code, output = run(filtered(command, selection))
     if code == 0:
-        return 0
+        return 0 if check_classes(output, selection, notes) else 1
     tests = results(output)
     failed = [test for test, result in (tests or {}).items() if result == "failed"]
     if not failed or not failed_targets_match(output, failed):
         print("retry_tests: not a plain test failure (build, crash, exit code or a failure outside a test), nothing is repeated",
               file=sys.stderr)
         return code if code > 0 else 1
+    complete = check_classes(output, selection, notes)
 
     for test in failed:
         print(f"=== second try: {test}", flush=True)
         code, output = run([*command, "--skip-build", "--filter", f"^{re.escape(test)}$"])
         (passed if code == 0 and results(output) == {test: "passed"} else broken).append(test)
 
-    return 1 if broken else 0
+    return 0 if complete and not broken else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2:]))
+    arguments = sys.argv[1:]
+    chosen = None
+    if arguments[:1] == ["--selection"]:
+        with open(arguments[1]) as file:
+            chosen = json.load(file)
+        arguments = arguments[2:]
+    sys.exit(main(arguments[0], arguments[1:], chosen))

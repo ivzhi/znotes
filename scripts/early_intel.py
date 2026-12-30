@@ -29,6 +29,8 @@ MAX_ATTEMPTS = 4  # as in rerun-unacquired.yml, which goes on if Intel gives no 
 ARM_ONLY = (".github/", "scripts/", "znotes/scripts/", "znotes/Resources/Info.plist", "znotes/Resources/znotes.entitlements")
 ARM_ONLY_NAMES = ("Makefile", "Package.swift", "Package.resolved", "Cargo.toml", "Cargo.lock", "build.rs", "build.sh",
                   "rust-toolchain", "rust-toolchain.toml")
+# Which tests a change runs: every pull request with a new test touches it, and Intel checks it as well.
+NOT_ARM_ONLY = ("znotes/scripts/test-map.ini",)
 
 TICK = 180  # seconds; GITHUB_TOKEN has 1000 requests an hour for the whole repository
 IDLE_TICKS = 3  # a run that ended without a runner is started again a minute later (rerun-unacquired.yml)
@@ -102,6 +104,8 @@ def pull_request(api, run):
 
 
 def arm_only(path):
+    if path in NOT_ARM_ONLY:
+        return False
     return any(path.startswith(rule) if rule.endswith("/") else path == rule for rule in ARM_ONLY) \
         or path.rsplit("/", 1)[-1] in ARM_ONLY_NAMES
 
