@@ -1156,7 +1156,7 @@ fn views_of_structurizr() {
     println!("{kinds:?}");
     assert_eq!(
         kinds.keys().copied().collect::<Vec<_>>(),
-        ["component", "container", "systemContext", "systemLandscape"]
+        ["component", "container", "deployment", "dynamic", "filtered", "systemContext", "systemLandscape"]
     );
 }
 
@@ -1175,6 +1175,16 @@ fn parts_of_a_view_have_lines() {
     let drawing = drawn(&drawer, Source { view: Some(container), ..structurizr(text) });
     let [x, y, w, h] = area_of(&drawing, "Web");
     assert_eq!(diagram_map::spot(&drawing.spots, x + w / 2.0, y + h / 2.0).map(|s| s.line), Some(5));
+
+    // An instance has its own line, and what is between instances that of the relationship it follows from.
+    let text = "workspace {\n  model {\n    a = softwareSystem Shop\n    b = softwareSystem Bank\n    a -> b Pays\n    deploymentEnvironment Live {\n\
+                      deploymentNode Server {\n        instanceOf a\n        instanceOf b\n      }\n    }\n  }\n  views {\n    deployment * Live {\n      include *\n    }\n  }\n}";
+    let drawing = drawn(&drawer, structurizr(text));
+    for (words, line) in [("Shop", 8), ("Bank", 9), ("Pays", 5), ("Server", 7)] {
+        let [x, y, w, h] = area_of(&drawing, words);
+        let spot = diagram_map::spot(&drawing.spots, x + w / 2.0, y + h / 2.0);
+        assert_eq!(spot.map(|s| s.line), Some(line), "{words}");
+    }
 }
 
 /// The user changes to another view of 50 elements and 100 relationships: half a second in the app. A test may run on a
@@ -1212,8 +1222,14 @@ fn texts_that_are_too_much() {
         }
     };
     let long = "x".repeat(60_000);
+    let instances = "instanceOf a\n".repeat(500);
+    let environment = |name: &str| format!("deploymentEnvironment {name} {{\ndeploymentNode N {{\n{instances}}}\n}}\n");
+    let twice = format!("a = softwareSystem A\na -> a Asks\n{}{}", environment("One"), environment("Two"));
+    let steps = "a -> b\n".repeat(2001);
     for (text, code) in [
         ("x {\n".repeat(60_000), "TooDeep"),
+        (twice, "TooManyRelations"),
+        (format!("a = person A\nb = person B\na -> b\n}}\nviews {{\ndynamic * {{\n{steps}}}"), "TooManySteps"),
         (
             format!("a = person A\nb = person B\n{}", (0..15_000).map(|i| format!("a -> b {i}\n")).collect::<String>()),
             "TooManyRelations",
@@ -1224,11 +1240,8 @@ fn texts_that_are_too_much() {
         (format!("!const A {long}\n{}", "person ${A}\n".repeat(10_000)), "TooLongText"),
         (format!("!const A {long}\n{}", "!var B ${A}\n".repeat(10_000)), "TooLongValues"),
     ] {
-        let text = if code == "TooDeep" {
-            format!("workspace {{\nmodel {{\ndeploymentEnvironment e {{\n{text}")
-        } else {
-            model(&text)
-        };
+        let text =
+            if code == "TooDeep" { format!("workspace {{\nmodel {{\nproperties {{\n{text}") } else { model(&text) };
         assert!(text.len() < LARGEST_TEXT, "{code}: {}", text.len());
         assert_eq!(failure(&text), (Fault::Limit, code.to_string()));
     }

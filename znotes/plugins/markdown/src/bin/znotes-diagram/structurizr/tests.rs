@@ -14,25 +14,60 @@ fn word(text: &str) -> String {
     text.replace('\\', "\\\\").replace('\n', "\\n").replace('\t', " ")
 }
 
-/// Names of a relationship's ends and of elements in them, as in expected.txt.
+/// Names of an element and of those it is in, as in expected.txt.
 fn path(work: &Work, e: usize) -> String {
-    let mut names: Vec<String> = work.model.around(e).map(|e| word(&work.model.elements[e].name)).collect();
+    let of_one = |e: usize| {
+        let its = &work.model.elements[e];
+        let number = its.deployed.as_ref().filter(|d| d.of.is_some()).map(|d| format!("#{}", d.number));
+        word(&its.name) + &number.unwrap_or_default()
+    };
+    let mut names: Vec<String> = work.model.around(e).map(of_one).collect();
     names.reverse();
     names.join("/")
+}
+
+fn element(work: &Work, e: usize) -> String {
+    let element = &work.model.elements[e];
+    let class = match element.kind {
+        Kind::Custom => "CustomElement",
+        Kind::Person => "Person",
+        Kind::System => "SoftwareSystem",
+        Kind::Container => "Container",
+        Kind::Component => "Component",
+        Kind::Node => "DeploymentNode",
+        Kind::Infrastructure => "InfrastructureNode",
+        Kind::SystemInstance => "SoftwareSystemInstance",
+        Kind::ContainerInstance => "ContainerInstance",
+    };
+    let groups = std::iter::successors(element.group, |g| work.model.groups[*g].outer);
+    let mut groups: Vec<&str> = groups.map(|g| &*work.model.groups[g].name).collect();
+    groups.reverse();
+    let technology = if element.kind == Kind::Custom { "" } else { &element.technology };
+    let mut tags: Vec<&str> = Vec::new();
+    element.tags.iter().for_each(|t| {
+        if !tags.contains(&&**t) {
+            tags.push(t)
+        }
+    });
+    let words = [&groups.join(&work.model.separator), &*element.description, technology, &tags.join(",")];
+    let count = element.deployed.as_ref().filter(|_| element.kind == Kind::Node).map(|d| format!("\tx{}", d.count));
+    format!("  E {class}\t{}\t{}{}\n", path(work, e), words.map(word).join("\t"), count.unwrap_or_default())
 }
 
 /// What scripts/structurizr-reference/Dump.java prints for a file.
 fn dump(text: &str) -> std::result::Result<String, Failure> {
     let work = parse(text)?;
     let mut out = String::new();
-    for (view, its) in views::list(&work).iter().zip(&work.views) {
+    let (views, places) = views::list(&work);
+    for (view, its) in views.iter().zip(places.iter().map(|p| &work.views[*p])) {
         let (class, about) = match view.kind {
             ViewKind::Landscape => ("SystemLandscapeView", "System Landscape View"),
             ViewKind::Context => ("SystemContextView", "System Context View: "),
             ViewKind::Container => ("ContainerView", "Container View: "),
             ViewKind::Component => ("ComponentView", "Component View: "),
-            ViewKind::Dynamic => ("DynamicView", ""),
-            ViewKind::Deployment => ("DeploymentView", ""),
+            ViewKind::Dynamic if its.subject.is_none() => ("DynamicView", "Dynamic View"),
+            ViewKind::Dynamic => ("DynamicView", "Dynamic View: "),
+            ViewKind::Deployment => ("DeploymentView", "Deployment View: "),
             ViewKind::Filtered => ("FilteredView", ""),
             ViewKind::Custom => ("CustomView", ""),
             ViewKind::Image => ("ImageView", ""),
@@ -43,57 +78,41 @@ fn dump(text: &str) -> std::result::Result<String, Failure> {
         out += &format!("VIEW {class}\t{}\t{about}{name}\t{title}\t{text}\t{first}\n", view.key);
         let content = match select::content(&work, its) {
             Ok(content) => content,
-            Err(f) if ["NoSuchView", "NoViewYet", "EmptyView"].contains(&&*f.code) => continue,
+            Err(f) if ["NoSuchView", "EmptyView"].contains(&&*f.code) => continue,
             Err(f) => return Err(f),
         };
-        let mut lines: Vec<String> = Vec::new();
-        for e in content.elements {
-            let element = &work.model.elements[e];
-            let class = match element.kind {
-                Kind::Custom => "CustomElement",
-                Kind::Person => "Person",
-                Kind::System => "SoftwareSystem",
-                Kind::Container => "Container",
-                Kind::Component => "Component",
-            };
-            let groups = std::iter::successors(element.group, |g| work.model.groups[*g].outer);
-            let mut groups: Vec<&str> = groups.map(|g| &*work.model.groups[g].name).collect();
-            groups.reverse();
-            let technology = if element.kind == Kind::Custom { "" } else { &element.technology };
-            let mut tags: Vec<&str> = Vec::new();
-            element.tags.iter().for_each(|t| {
-                if !tags.contains(&&**t) {
-                    tags.push(t)
-                }
-            });
-            let words = [&groups.join(&work.model.separator), &*element.description, technology, &tags.join(",")];
-            lines.push(format!("  E {class}\t{}\t{}\n", path(&work, e), words.map(word).join("\t")));
-        }
+        let mut lines: Vec<String> = content.elements.iter().map(|e| element(&work, *e)).collect();
+        let ends = |r: usize| [work.model.relations[r].from, work.model.relations[r].to].map(|e| path(&work, e));
         for r in content.relations {
-            let r = &work.model.relations[r];
-            let (from, to) = (path(&work, r.from), path(&work, r.to));
+            let ([from, to], r) = (ends(r), &work.model.relations[r]);
             lines.push(format!("  R {from}\t{to}\t{}\t{}\n", word(&r.description), word(&r.technology)));
         }
+        for step in content.steps {
+            let ([from, to], r) = (ends(step.relation), &work.model.relations[step.relation]);
+            let sign = if step.is_response { "<" } else { ">" };
+            let text = if step.description.is_empty() { &*r.description } else { &step.description };
+            let words = [&step.order, text, &*r.technology].map(word);
+            lines.push(format!("  S {}\t{from}\t{sign}\t{to}\t{}\t{}\n", words[0], words[1], words[2]));
+        }
         // As in Java: by units of UTF-16.
-        lines.sort_by_key(|l| l.trim_end().encode_utf16().collect::<Vec<_>>());
+        lines.sort_by_key(|l| l.trim_end_matches('\n').encode_utf16().collect::<Vec<_>>());
         out.extend(lines);
     }
     Ok(out)
 }
 
-/// The names of views that znotes does not draw are not those of Structurizr.
+/// The names of filtered views, and of those znotes does not draw, are not those of Structurizr.
 fn comparable(text: &str) -> String {
     let line = |l: &str| {
         let mut words: Vec<&str> = l.split('\t').collect();
-        let is_drawn = ["SystemLandscapeView", "SystemContextView", "ContainerView", "ComponentView"];
+        let is_other = ["VIEW FilteredView", "VIEW CustomView", "VIEW ImageView"].contains(&words[0]);
         // The name of a view with a title is its title.
-        if l.starts_with("VIEW") && (!words[3].is_empty() || !is_drawn.iter().any(|d| words[0].ends_with(d))) {
+        if l.starts_with("VIEW") && (!words[3].is_empty() || is_other) {
             words[2] = "";
         }
         words.join("\t") + "\n"
     };
-    // Of those that Structurizr makes itself znotes has only what it can draw.
-    text.lines().filter(|l| !l.starts_with("VIEW DeploymentView\t\t")).map(line).collect()
+    text.lines().map(line).collect()
 }
 
 /// Structurizr itself has written expected.txt: scripts/structurizr-reference.sh.
@@ -225,9 +244,16 @@ fn a_view_with_a_mistake_stays_in_the_list() {
         ("systemLandscape x {\ninclude \"->\"\n}", "11 Unexpected|->"),
         ("custom x Title {\ndiagram {\n}\n}", "10 NoSuchView|custom"),
         ("image a x {\nimage a.png\n}", "10 NoSuchView|image"),
-        ("dynamic a x {\na -> b\n{\n{\nb -> a\n}\n}\n}", "10 NoViewYet|dynamic"),
-        ("deployment * Live x {\ninclude *\nanimation {\nq\n}\n}", "10 NoViewYet|deployment"),
-        ("filtered y include Tag x", "10 NoViewYet|filtered"),
+        ("dynamic nobody x {\n}", "10 NotFound|nobody"),
+        ("dynamic a x {\n}", "10 EmptyView"),
+        ("dynamic * x {\na -> b\na -> nobody\n}", "12 NotFound|nobody"),
+        ("dynamic * x {\nw -> a\n}", "11 NotRelated|w|a"),
+        ("dynamic a x {\n{\na -> b\n}\n}", "12 NotInThisView|A"),
+        ("dynamic * x {\n1: a ->\n}", "11 Expected|[order:] <identifier> -> <identifier> [description] [technology]"),
+        ("dynamic * x {\na b c\n}", "11 TooManyWords|[order:] <identifier> [description]"),
+        ("deployment * Live x {\ninclude *\nanimation {\nq\n}\n}", "10 NotFound|Live"),
+        ("deployment w Live x {\ninclude *\n}", "10 NotASystem|w"),
+        ("filtered y include Tag x", "10 NotABase|y"),
     ] {
         let text = in_views(&format!("{view}\nsystemContext a good {{\ninclude *\n}}"));
         says(&text, wanted);
@@ -240,7 +266,7 @@ fn a_view_with_a_mistake_stays_in_the_list() {
 
 fn ids(text: &str) -> Vec<(String, u64)> {
     let work = parse(text).unwrap();
-    views::list(&work).iter().map(|v| (format!("{}:{}:{}", v.kind.name(), v.name, v.key), v.id)).collect()
+    views::list(&work).0.iter().map(|v| (format!("{}:{}:{}", v.kind.name(), v.name, v.key), v.id)).collect()
 }
 
 #[test]
@@ -261,7 +287,7 @@ fn a_view_is_known_by_what_it_is() {
 fn the_first_view_is_the_one_the_author_wants() {
     let text =
         |a: &str, b: &str| in_views(&format!("systemLandscape one {{\n{a}\n}}\nsystemContext a two {{\n{b}\n}}"));
-    let first = |text: &str| views::list(&parse(text).unwrap()).iter().position(|v| v.first).unwrap();
+    let first = |text: &str| views::list(&parse(text).unwrap()).0.iter().position(|v| v.first).unwrap();
     assert_eq!([first(&text("", "")), first(&text("", "default")), first(&text("default", ""))], [0, 1, 0]);
     // An unknown one is the first too.
     let drawn = read(&text("", "default\ninclude *"), Some(5)).unwrap();
@@ -312,7 +338,8 @@ fn values_are_put_once() {
 fn limits() {
     let model = |text: &str, wanted: &str| says(&in_model(text), wanted);
     let deep = |n: usize| "x {\n".repeat(n) + &"}\n".repeat(n);
-    let inside = |n: usize| format!("person A\ndeploymentEnvironment E {{\n{}\n}}", deep(n));
+    let node = |n: usize| (0..n).map(|i| format!("deploymentNode N{i} {{\n")).collect::<String>() + &"}\n".repeat(n);
+    let inside = |n: usize| format!("person A\ndeploymentEnvironment E {{\n{}\n}}", node(n));
     assert!(read(&in_model(&inside(61)), None).is_ok());
     model(&inside(62), "66 TooDeep|64");
     model(&deep(100_000).replace('x', "group x"), "5 NoGroupSeparator".replace('5', "4").as_str());
@@ -375,6 +402,127 @@ fn values_do_not_grow_without_end() {
     says(&in_model(&format!("!const A {}\n{many}", "x".repeat(60_000))), "4 TooLongValues");
     let many: String = (0..10_000).map(|i| format!("!var B{i} ${{A}}\n")).collect();
     says(&in_model(&format!("!const A {}\n{many}", "x".repeat(60_000))), "73 TooLongValues");
+}
+
+/// A model where `a` and `b` are related, and one environment.
+fn deployed(text: &str) -> String {
+    let model = "a = softwareSystem A {\nw = container W\n}\nb = softwareSystem B\np = person P\nw -> b Uses";
+    in_model(&format!("{model}\ndeploymentEnvironment Live {{\n{text}\n}}"))
+}
+
+#[test]
+fn mistakes_in_an_environment() {
+    let node = "deploymentNode <name> [description] [technology] [tags] [instances] {";
+    // The first line of what stands here is the tenth.
+    for (text, wanted) in [
+        ("deploymentNode", &*format!("10 Expected|{node}")),
+        ("deploymentNode N \"\" \"\" \"\" 1 2", &*format!("10 TooManyWords|{node}")),
+        ("deploymentNode N \"\" \"\" \"\" 5..1", "10 WrongValue|5..1"),
+        ("deploymentNode N {\ninstances +1\n}", "11 WrongValue|+1"),
+        ("deploymentNode N {\ninfrastructureNode N2\ndeploymentNode N2\n}", "12 Exists|N2"),
+        ("infrastructureNode I", "10 Unexpected|infrastructureNode"),
+        ("instanceOf w", "10 Unexpected|instanceOf"),
+        ("person A", "10 Unexpected|person"),
+        ("properties {\n}", "10 Unexpected|properties"),
+        ("deploymentNode N {\ninstanceOf p\n}", "11 NotASystemOrContainer|p"),
+        ("deploymentNode N {\nsoftwareSystemInstance w\n}", "11 NotASystem|w"),
+        ("deploymentNode N {\ncontainerInstance a\n}", "11 NotAContainer|a"),
+        ("deploymentNode N {\ncontainerInstance nobody\n}", "11 NotFound|nobody"),
+        (
+            "deploymentNode N {\ninstanceOf w {\nhealthCheck Up\n}\n}",
+            "12 Expected|healthCheck <name> <url> [interval] [timeout]",
+        ),
+        ("deploymentNode N {\ninstanceOf w {\ntechnology X\n}\n}", "12 Unexpected|technology"),
+        ("n = deploymentNode N\nn -> p", "11 NotPermitted|N|P"),
+        ("n = deploymentNode N {\nm = deploymentNode M\n}\nn -> m", "13 ParentAndChild"),
+        (
+            "n = deploymentNode N {\ninstanceOf w\ninstanceOf b\n}\nw -/> b",
+            "14 Expected|<identifier> -/> <identifier> [description] {",
+        ),
+        ("n = deploymentNode N {\ninstanceOf w\ninstanceOf b\n}\nw -/> b Other {\n}", "14 NotRelated|w|b"),
+        ("n = deploymentNode N\nn -/> b {\n}", "11 NotASystemOrContainer|n"),
+        ("n = deploymentNode N {\nw -/> b {\n}\n}", "11 Unexpected|w"),
+    ] {
+        says(&deployed(text), wanted);
+    }
+    says(&in_model("deploymentEnvironment E\ndeploymentEnvironment E"), "4 Exists|E");
+    says(&in_model("person A\ndeploymentGroup G"), "4 Unexpected|deploymentGroup");
+}
+
+/// AC 14 and 20: a click on an instance leads to it, and on what is between instances to what the author has written.
+#[test]
+fn instances_have_lines() {
+    let node = "deploymentNode N {\ninstanceOf w {\nhealthCheck Up http://a.b 10 1\n}\ninstanceOf b\n}";
+    let drawn = read(&deployed(node), None).unwrap();
+    assert!(drawn.warnings.is_empty());
+    let view = drawn.views.iter().find(|v| v.name == "A - Live").unwrap();
+    let drawn = read(&deployed(node), Some(view.id)).unwrap();
+    assert_eq!((drawn.kind, &*drawn.title), ("deployment", "A - Live"));
+    for part in [
+        "\"line\":11,\"shape\":\"box\",\"name\":\"W\",\"about\":\"[Container]\"",
+        "\"line\":14,\"shape\":\"box\",\"name\":\"B\"",
+        "\"line\":10,\"group\":false,\"name\":\"N\"",
+        "\"line\":8,\"dash\":\"dashed\",\"back\":false,\"from\":0,\"tail\":-1,\"to\":1,\"head\":-1,\"text\":\"Uses\"",
+    ] {
+        assert!(drawn.scene.contains(part), "{part}: {}", drawn.scene);
+    }
+}
+
+/// Structurizr 5.0.3 takes `{` for the description of such a step.
+#[test]
+fn a_step_may_have_a_block() {
+    let view = |step: &str| in_views(&format!("dynamic * x {{\n{step}\n}}"));
+    let drawn = read(&view("a -> b {\nurl http://a.b\nproperties {\na b\n}\n}\nb -> a Back"), None).unwrap();
+    assert!(drawn.scene.contains("\"text\":\"1: Uses\"") && drawn.scene.contains("\"text\":\"2: Back\""));
+    assert_eq!(drawn.scene.matches("\"back\":true").count(), 1);
+    says(&view("a -> b {\ncolor red\n}"), "12 Unexpected|color");
+}
+
+/// They are counted before they are made: what stands here in a few lines would be millions.
+#[test]
+fn limits_of_deployment_and_of_steps() {
+    let node = |name: &str, what: &str, n: usize| {
+        format!("deploymentNode {name} {{\n{}}}\n", format!("instanceOf {what}\n").repeat(n))
+    };
+    let environment = |name: &str, text: &str| format!("deploymentEnvironment {name} {{\n{text}}}\n");
+    let two = |n: usize| environment("One", &node("N", "a", n)) + &environment("Two", &node("N", "a", n));
+    let related = |n: usize| in_model(&format!("a = softwareSystem A\na -> a Asks\n{}", two(n)));
+    // Two of them are related both ways, and a hundred nearly ten thousand times.
+    let text = in_model(&format!("a = softwareSystem A\na -> a Asks\n{}", environment("E", &node("N", "a", 100))));
+    assert_eq!(parse(&text).unwrap().model.relations.len(), 100 * 99 + 1);
+    says(&related(500), "107 TooManyRelations|10000");
+    let alone = |n: usize| in_model(&format!("a = softwareSystem A\n{}", two(n)));
+    assert_eq!(parse(&alone(500)).unwrap().model.elements.len(), 1 + 2 * 501);
+    says(&alone(1000), "2007 TooManyElements|2000");
+    // Every line is a hundred of relationships.
+    let lines: String = (0..200).map(|i| format!("a -> m r{i}\n")).collect();
+    let many = format!("m = element M\na = softwareSystem A\n{}", environment("E", &(node("N", "a", 100) + &lines)));
+    says(&in_model(&many), "208 TooManyRelations|10000");
+    // A node may be opened again and again.
+    let deep: String = (0..100).map(|i| format!("!element n{i} {{\nn{} = deploymentNode N\n}}\n", i + 1)).collect();
+    says(&in_model(&environment("E", &format!("n0 = deploymentNode N\n{deep}"))), "195 TooDeep|64");
+
+    let view = |n: usize| format!("dynamic * {{\n{}}}\n", "a -> b\n".repeat(n));
+    assert!(read(&in_views(&view(2000)), None).is_ok());
+    says(&in_views(&view(2001)), "2011 TooManySteps|2000");
+    assert!(read(&in_views(&view(2000).repeat(5)), None).is_ok());
+    says(&in_views(&view(2000).repeat(6)), "10021 TooManySteps|10000");
+    let parallel = |n: usize| in_views(&format!("dynamic * {{\n{}a -> b\n{}}}", "{\n".repeat(n), "}\n".repeat(n)));
+    assert!(read(&parallel(61), None).is_ok());
+    says(&parallel(62), "72 TooDeep|64");
+}
+
+/// FR-6: a view that others are taken from is not in the list, whatever it says.
+#[test]
+fn views_that_are_filtered_are_hidden() {
+    let text = in_views("systemLandscape all {\ninclude *\ndefault\nautoLayout lr\n}\nfiltered all exclude Container one\nfiltered nobody include A two\nsystemContext a three {\ninclude *\n}");
+    let drawn = read(&text, None).unwrap();
+    assert_eq!(drawn.views.iter().map(|v| &*v.key).collect::<Vec<_>>(), ["one", "two", "three"]);
+    assert_eq!((drawn.kind, drawn.views[0].first), ("filtered", true));
+    assert!(drawn.scene.contains("\"direction\":\"LR\""));
+    let wrong = read(&text, Some(drawn.views[1].id)).err().unwrap();
+    assert_eq!((&*wrong.code, wrong.line), ("NotABase", 16));
+    assert_eq!(read(&text, Some(drawn.views[2].id)).unwrap().kind, "systemContext");
 }
 
 /// Expressions in expressions are not read without end.

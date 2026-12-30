@@ -539,6 +539,9 @@
     "Diagram {}": [
       "kind of the diagram in English, as the engine calls it, such as “kanban”"
     ],
+    "Elements of these kinds cannot have a relationship: {} -> {}": [
+      "first name of the element the arrow starts at, then name of the element the arrow ends at"
+    ],
     "File not found: {}": [
       "path of the file"
     ],
@@ -559,6 +562,9 @@
     ],
     "More than {} relationships, with the implied ones": [
       "the most relationships there may be"
+    ],
+    "More than {} steps in dynamic views": [
+      "the most steps there may be"
     ],
     "More than {} views": [
       "the most views there may be"
@@ -626,6 +632,12 @@
     "There is no element, relationship or view named {}. Maybe it is made by {} in line {}: znotes does not run this command": [
       "first a name from the diagram, then a command of the Structurizr language, such as !script, then number of the line"
     ],
+    "There is no view above with the key {} that filtered can be applied to": [
+      "key of the view, from the diagram"
+    ],
+    "These elements have no such relationship: {} and {}": [
+      "first name of the element the arrow starts at, then name of the element the arrow ends at"
+    ],
     "This cannot be here: {}": [
       "the word that is wrong"
     ],
@@ -634,6 +646,9 @@
     ],
     "This is given twice: {}": [
       "a word of the Structurizr language"
+    ],
+    "This must be a softwareSystem or a container, and this is something else: {}": [
+      "name of the element"
     ],
     "This name is already taken: {}": [
       "a name from the diagram"
@@ -649,9 +664,6 @@
     ],
     "This view is about {}: it cannot be excluded": [
       "name of the element"
-    ],
-    "This view is not supported yet: {}": [
-      "kind of the view, a word of the Structurizr language"
     ],
     "This view is not supported: {}": [
       "kind of the view, a word of the Structurizr language"

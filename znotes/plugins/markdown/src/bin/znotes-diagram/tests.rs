@@ -609,19 +609,27 @@ fn check_dot(dot: &str) {
     let first = lines.next().unwrap();
     let after =
         "nodesep=0.7;ranksep=0.8;splines=polyline;node[shape=box,fixedsize=true,label=\"\"];edge[arrowsize=0.8];";
-    assert!(["TB", "BT", "LR", "RL"].iter().any(|d| first == format!("digraph{{rankdir={d};{after}")), "{first}");
+    assert!(
+        ["TB", "BT", "LR", "RL"].iter().any(|d| first == format!("digraph{{compound=true;rankdir={d};{after}")),
+        "{first}"
+    );
     for line in lines {
         let node = || {
-            let (name, size_of) = line.strip_prefix('n')?.strip_suffix("];")?.split_once("[width=")?;
+            // `a`: what a line from a frame to itself goes around.
+            let (name, size_of) = line.strip_prefix(['n', 'a'])?.strip_suffix("];")?.split_once("[width=")?;
             let (w, h) = size_of.split_once(",height=")?;
             Some(number(name) && size(w) && size(h))
         };
         let edge = || {
-            let (ends, rest) = line.strip_prefix('n')?.strip_suffix("];")?.split_once("[id=\"")?;
-            let (from, to) = ends.split_once("->n")?;
-            let (id, label) = rest.split_once('"')?;
+            let (ends, rest) = line.strip_suffix("];")?.split_once("[id=\"")?;
+            let (from, to) = ends.split_once("->")?;
+            let (id, rest) = rest.split_once('"')?;
+            let rest = rest.strip_suffix(",dir=back").unwrap_or(rest);
+            let (rest, head) = rest.split_once(",lhead=cluster_").unwrap_or((rest, "0"));
+            let (label, tail) = rest.split_once(",ltail=cluster_").unwrap_or((rest, "0"));
             let label = label.is_empty() || label.strip_prefix(",label=").is_some_and(table);
-            Some(number(from) && number(to) && number(id) && label)
+            let end = |s: &str| s.strip_prefix(['n', 'a']).is_some_and(number);
+            Some(end(from) && end(to) && number(id) && label && number(head) && number(tail))
         };
         let frame = || {
             let rest = line.strip_prefix("subgraph cluster_")?.strip_suffix(";")?;
@@ -703,4 +711,75 @@ fn colors_and_shapes_of_a_view() {
     // What the author has not said follows the theme.
     let dark = view(&engine, text, true);
     assert!(dark.svg != drawn.svg && dark.svg.contains("#112233") && dark.size == drawn.size);
+}
+
+/// The same in names of nodes and in steps.
+#[test]
+fn texts_of_deployment_and_of_steps_are_only_drawn() {
+    let engine = structurizr();
+    let text = |t: &str, view: &str| {
+        format!(
+            "workspace {{\nmodel {{\na = softwareSystem \"{t}\" \"{t}\"\nb = softwareSystem \"B{t}\"\na -> b \"{t}\"\n\
+             deploymentEnvironment \"{t}\" {{\ng = deploymentGroup \"{t}\"\nn = deploymentNode \"{t}\" \"{t}\" \"{t}\" \"{t}\" 4 {{\n\
+             i = infrastructureNode \"{t}\" \"{t}\" \"{t}\" \"{t}\"\ninstanceOf a g \"{t}\"\n}}\n\
+             m = deploymentNode \"M{t}\" {{\ninstanceOf b g\n}}\nn -> m \"{t}\" \"{t}\"\nn -> n \"{t}\"\nm -> i \"{t}\"\n}}\n}}\nviews {{\n{view}\n\
+             styles {{\nelement \"{t}\" {{\nbackground \"{t}\"\ncolor \"{t}\"\n}}\n}}\n}}\n}}"
+        )
+    };
+    let shapes = |d: &Drawing| ["<rect", "<path", "<circle", "<g ", "<svg"].map(|s| d.svg.matches(s).count());
+    for (name, frames) in [("deployment", 5), ("dynamic", 0)] {
+        let its = |t: &str| match name {
+            "dynamic" => format!("dynamic * {{\n\"{t}:\" a -> b \"{t}\"\n\"{t}:\" b -> a \"{t}\"\n}}"),
+            _ => format!("deployment * \"{t}\" {{\ninclude *\n}}"),
+        };
+        let plain = view(&engine, &text("Plain", &its("Plain")), false);
+        check_dot(&engine.dot());
+        assert_eq!(engine.dot().matches("cluster_").count(), frames, "{}", engine.dot());
+        for hostile in HOSTILE {
+            let drawn = view(&engine, &text(hostile, &its(hostile)), false);
+            check_dot(&engine.dot());
+            assert_eq!(shapes(&drawn), shapes(&plain), "{name}: {hostile}");
+            let document = roxmltree::Document::parse(&drawn.svg).unwrap();
+            for node in document.descendants().filter(roxmltree::Node::is_element) {
+                assert!(["svg", "g", "rect", "path", "circle", "text"].contains(&node.tag_name().name()), "{hostile}");
+                assert!(node.attributes().all(|a| !a.name().starts_with("on")), "{hostile}");
+            }
+            let clean = svg_clean::clean_and(&drawn.svg, drawn.size, |_| ()).unwrap().0;
+            assert_eq!(clean.matches("<text").count(), drawn.svg.matches("<text").count());
+        }
+    }
+}
+
+/// Nodes are frames with a look, lines end at them, and an answer goes back.
+#[test]
+fn nodes_and_answers() {
+    let engine = structurizr();
+    let text = |style: &str| {
+        format!(
+            "workspace {{\nmodel {{\na = softwareSystem A\nb = softwareSystem B\na -> b Asks\ndeploymentEnvironment E {{\n\
+             n = deploymentNode N \"\" \"\" Own {{\ninstanceOf a\n}}\nm = deploymentNode M {{\ninstanceOf b\n}}\nn -> m Beats\nm -> m Turns\n}}\n}}\n\
+             views {{\ndeployment * E one {{\ninclude *\n}}\ndynamic * two {{\na -> b\nb -> a\n}}\n\
+             styles {{\nelement Own {{\n{style}\n}}\nrelationship Relationship/Response {{\ncolor #00ff00\n}}\n}}\n}}\n}}"
+        )
+    };
+    let its = text("background #112233\nstroke #445566\ncolor #ffffff");
+    let drawn = view(&engine, &its, false);
+    let dot = engine.dot();
+    assert!(dot.contains(",ltail=cluster_0,lhead=cluster_1];") && dot.contains("a1->a1["), "{dot}");
+    assert!(drawn.svg.contains("rx=\"4\" fill=\"#112233\" stroke=\"#445566\""), "{}", drawn.svg);
+    assert!(drawn.svg.contains("text-anchor=\"start\" fill=\"#ffffff\">N<"), "{}", drawn.svg);
+    // White on white cannot be read.
+    let drawn = view(&engine, &text("color #ffffff"), false);
+    assert!(!drawn.svg.contains("fill=\"#ffffff\">N<") && drawn.svg.contains(">N<"));
+
+    let two = drawn.views[1].id;
+    let drawn = engine.draw_view(&its, false, "", Some(two), |_| ()).unwrap();
+    assert!(engine.dot().contains(",dir=back];") && drawn.svg.contains(">2: Asks<"));
+    assert_eq!(drawn.svg.matches("fill=\"#00ff00\"/>").count(), 1);
+    // The end of the arrow is at the first element, which is above the other one.
+    let tip = |color: &str| {
+        let at = drawn.svg.split("<path d=\"M").find(|p| p.contains(&format!("fill=\"{color}\"/>"))).unwrap();
+        at.split(['L', ' ']).nth(1).unwrap().parse::<f64>().unwrap()
+    };
+    assert!(tip("#00ff00") < tip("#59636e"), "{}", drawn.svg);
 }
