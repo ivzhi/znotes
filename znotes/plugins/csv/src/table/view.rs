@@ -6,9 +6,12 @@
 //! of their own: objc2 adds the version of the plugin, and an updated plugin does not meet the class of the version before.
 
 use super::block::{Block, Move};
+use super::cell::Target;
 use super::data::{whole, Cell, Data, Shown, Sign};
+use super::editor::Editing;
 use crate::strings;
-use objc2::rc::Retained;
+use block2::RcBlock;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
@@ -16,6 +19,7 @@ use objc2_foundation::*;
 use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use znotes_plugin::Host;
@@ -53,9 +57,15 @@ pub enum Msg {
     Columns,
     /// The chosen cells are too much for the clipboard.
     TooMuch,
+    /// The value is too long to be changed in its cell.
+    TooLong,
+    /// Fields that were left can be taken away.
+    Closed,
 }
 
 pub type Emit = Rc<dyn Fn(Msg)>;
+/// Writes the open cell into the text, now. False: it could not, and the cell is still open.
+pub type Write = Rc<dyn Fn() -> bool>;
 /// Widths the user has set, by column.
 pub type Widths = Rc<RefCell<HashMap<usize, f64>>>;
 
@@ -68,28 +78,38 @@ pub enum Place {
     At(u32),
 }
 
-struct Shared {
-    host: Host,
-    emit: Emit,
+pub struct Shared {
+    pub host: Host,
+    pub emit: Emit,
+    pub write: Write,
     data: RefCell<Option<Rc<Data>>>,
-    block: Slot<Option<Block>>,
+    pub block: Slot<Option<Block>>,
+    /// The data are those of the text as it is now.
+    pub fresh: Slot<bool>,
+    pub grid: RefCell<Weak<Grid>>,
+    pub editing: RefCell<Option<Editing>>,
+    /// A cell is to be opened when the text has been read, and these keys were pressed since.
+    pub waiting: RefCell<Option<Vec<Retained<NSEvent>>>>,
+    /// The open field is losing the keys right now.
+    pub leaving: Slot<bool>,
+    pub closed: RefCell<Vec<Retained<NSBox>>>,
     widths: Widths,
     /// Widths change without the user.
     quiet: Slot<bool>,
     /// Columns are being added: the table is laid out once, after all of them.
     adding: Slot<bool>,
     popover: RefCell<Option<Retained<NSPopover>>>,
-    font: Retained<NSFont>,
+    pub font: Retained<NSFont>,
     style: Retained<NSParagraphStyle>,
 }
 
 impl Shared {
-    fn data(&self) -> Option<Rc<Data>> {
+    pub fn data(&self) -> Option<Rc<Data>> {
         self.data.borrow().clone()
     }
 
     /// A panic in `f` disables the plugin and goes no further.
-    fn guarded<T: Default>(&self, f: impl FnOnce() -> T) -> T {
+    pub fn guarded<T: Default>(&self, f: impl FnOnce() -> T) -> T {
         catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|p| {
             let text = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned());
             let message = format!("panic in the table: {}", text.unwrap_or_default());
@@ -166,6 +186,27 @@ define_class!(
                 if let Some(ruler) = scroll.and_then(|s| s.verticalRulerView()) {
                     ruler.setNeedsDisplay(true);
                 }
+            });
+        }
+
+        /// Keys that waited for the text: not from the middle of the work of the plugin.
+        #[unsafe(method(replay:))]
+        fn replay(&self, _nothing: Option<&AnyObject>) {
+            self.ivars().guarded(|| {
+                let grid = self.ivars().grid.borrow().load();
+                if let Some(grid) = grid {
+                    grid.replay();
+                }
+            });
+        }
+
+        /// "Save", "Close Tab" or "Quit" is about to run.
+        #[unsafe(method(menu:))]
+        fn menu(&self, note: &NSNotification) {
+            self.ivars().guarded(|| {
+                let item = note.userInfo().and_then(|i| i.objectForKey(ns_string!("MenuItem")));
+                let item = item.and_then(|i| i.downcast::<NSMenuItem>().ok());
+                self.ivars().menu_acts(item.and_then(|i| i.action()));
             });
         }
 
@@ -253,6 +294,10 @@ define_class!(
                 if let (Some(c), Some(i)) = (&column, index_of(column.as_deref())) {
                     shared.widths.borrow_mut().insert(i, c.width());
                 }
+                let grid = shared.grid.borrow().load();
+                if let Some(grid) = grid {
+                    grid.place_editor();
+                }
             });
         }
     }
@@ -269,7 +314,7 @@ define_class!(
     #[unsafe(super(NSTableView))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Rc<Shared>]
-    struct Grid;
+    pub struct Grid;
 
     impl Grid {
         #[unsafe(method(acceptsFirstResponder))]
@@ -320,7 +365,7 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            // Nothing else is done with a key: typing in the table changes nothing.
+            // Nothing else is done with a key: typing changes nothing while no cell is open.
             self.ivars().guarded(|| self.key(event));
         }
 
@@ -368,13 +413,17 @@ impl Grid {
         unsafe { msg_send![super(this), initWithFrame: frame] }
     }
 
-    fn redraw(&self) {
+    pub fn shared(&self) -> &Rc<Shared> {
+        self.ivars()
+    }
+
+    pub fn redraw(&self) {
         let view: &NSView = self;
         view.setNeedsDisplay(true);
     }
 
     /// Rows and columns. `None`: there are no cells.
-    fn size(&self) -> Option<(usize, usize)> {
+    pub fn size(&self) -> Option<(usize, usize)> {
         let data = self.ivars().data()?;
         Some((data.rows(), data.columns)).filter(|(r, c)| *r > 0 && *c > 0)
     }
@@ -385,10 +434,29 @@ impl Grid {
         union(rect(block.anchor), rect(block.head))
     }
 
+    /// ⌘↩ on a cell.
+    fn opens_text(&self, event: &NSEvent) -> bool {
+        let flags = event.modifierFlags();
+        let others = NSEventModifierFlags::Shift | NSEventModifierFlags::Option | NSEventModifierFlags::Control;
+        let key = event.charactersIgnoringModifiers().map(|c| c.to_string());
+        let is_here = self.window().is_some_and(|w| w.windowNumber() == event.windowNumber()) && self.has_focus();
+        let is_ours = is_here
+            && flags.contains(NSEventModifierFlags::Command)
+            && !flags.intersects(others)
+            && matches!(key.as_deref(), Some("\r" | "\u{3}"));
+        if is_ours {
+            self.key(event);
+        }
+        is_ours
+    }
+
+    fn has_focus(&self) -> bool {
+        self.window().and_then(|w| w.firstResponder()).is_some_and(|r| std::ptr::addr_eq(&*r, self))
+    }
+
     fn draw_block(&self) {
         let Some(block) = self.ivars().block.get().filter(|_| self.numberOfColumns() > 0) else { return };
-        let has_focus = self.window().and_then(|w| w.firstResponder()).is_some_and(|r| std::ptr::addr_eq(&*r, self));
-        let color = if has_focus { NSColor::controlAccentColor() } else { NSColor::secondaryLabelColor() };
+        let color = if self.has_focus() { NSColor::controlAccentColor() } else { NSColor::secondaryLabelColor() };
         color.colorWithAlphaComponent(0.22).setFill();
         NSBezierPath::fillRect(self.rect_of(&block));
         let ring = NSBezierPath::bezierPathWithRect(inset(self.rect_of(&Block::one(block.head)), 1.0));
@@ -397,7 +465,7 @@ impl Grid {
         ring.stroke();
     }
 
-    fn choose(&self, block: Block, scroll: bool) {
+    pub fn choose(&self, block: Block, scroll: bool) {
         let old = self.ivars().block.replace(Some(block));
         if old == Some(block) {
             return;
@@ -412,7 +480,7 @@ impl Grid {
         (self.ivars().emit)(Msg::Moved);
     }
 
-    fn reveal(&self, (row, column): Cell) {
+    pub fn reveal(&self, (row, column): Cell) {
         if (column as isize) < self.numberOfColumns() {
             self.scrollRowToVisible(row as isize);
             self.scrollColumnToVisible(column as isize);
@@ -421,6 +489,7 @@ impl Grid {
 
     fn mouse(&self, event: &NSEvent, extend: bool) {
         let Some((rows, columns)) = self.size() else { return };
+        self.ivars().waiting.take();
         if let Some(w) = self.window() {
             w.makeFirstResponder(Some(self));
         }
@@ -434,9 +503,13 @@ impl Grid {
         let column = usize::try_from(column).unwrap_or(if at.x < 0.0 { 0 } else { columns - 1 });
         let cell = (row.min(rows - 1), column.min(columns - 1));
         let anchor = self.ivars().block.get().filter(|_| extend).map_or(cell, |b| b.anchor);
+        if self.ivars().editing.borrow().is_some() {
+            // It could not be written: it stays where it is, with the keys.
+            return self.return_to_editor();
+        }
         self.choose(Block { anchor, head: cell }, extend);
         if !extend && event.clickCount() == 2 {
-            (self.ivars().emit)(Msg::Open);
+            self.edit();
         }
     }
 
@@ -447,19 +520,27 @@ impl Grid {
         let (command, option) = (has(NSEventModifierFlags::Command), has(NSEventModifierFlags::Option));
         let key = event.charactersIgnoringModifiers().and_then(|c| c.to_string().chars().next()).unwrap_or('\0');
         let key = key as u32;
+        if key != 27 {
+            if let Some(keys) = self.ivars().waiting.borrow_mut().as_mut() {
+                return keys.push(event.copy());
+            }
+        }
         let page = (self.visibleRect().size.height / self.rectOfRow(0).size.height.max(1.0)) as isize - 2;
         let page = page.max(1);
         const TAB: u32 = 9;
         const BACK_TAB: u32 = 25;
         match key {
-            13 | 3 if !command && !option => {
-                if self.ivars().block.get().is_some() {
-                    (self.ivars().emit)(Msg::Open);
-                }
+            13 | 3 if self.ivars().block.get().is_none() => return,
+            13 | 3 if command => return (self.ivars().emit)(Msg::Open),
+            13 | 3 if !option => {
+                self.edit();
                 return;
             }
             32 if !command => return self.toggle_popover(),
-            27 => return self.close_popover(),
+            27 => {
+                self.ivars().waiting.take();
+                return self.close_popover();
+            }
             TAB | BACK_TAB => {
                 if let Some(w) = self.window() {
                     if key == TAB {
@@ -500,8 +581,7 @@ impl Grid {
             NSEndFunctionKey => Move::LastRow,
             _ => return,
         };
-        let (Some((rows, columns)), Some(block)) = (self.size(), self.ivars().block.get()) else { return };
-        self.choose(block.go(to, has(NSEventModifierFlags::Shift), rows, columns), true);
+        self.go(to, has(NSEventModifierFlags::Shift));
     }
 
     fn widen(&self, by: f64) {
@@ -518,13 +598,10 @@ impl Grid {
         let Some(text) = data.tsv(block.rows(), block.columns(), CLIPBOARD) else {
             return (self.ivars().emit)(Msg::TooMuch);
         };
-        let (board, text) = (NSPasteboard::generalPasteboard(), NSString::from_str(&text));
-        board.clearContents();
-        // SAFETY: constants of AppKit.
-        unsafe {
-            board.setString_forType(&text, NSPasteboardTypeString);
-            board.setString_forType(&text, NSPasteboardTypeTabularText);
-        }
+        copy(&text);
+        // SAFETY: a constant of AppKit.
+        let kind = unsafe { NSPasteboardTypeTabularText };
+        NSPasteboard::generalPasteboard().setString_forType(&NSString::from_str(&text), kind);
     }
 
     // ---- The whole value -----------------------------------------------------------------------------------
@@ -535,7 +612,7 @@ impl Grid {
         scroll.documentView()?.downcast::<NSTextView>().ok()
     }
 
-    fn close_popover(&self) {
+    pub fn close_popover(&self) {
         let popover = self.ivars().popover.borrow_mut().take();
         if let Some(p) = popover {
             p.close();
@@ -691,6 +768,13 @@ impl Numbers {
     }
 }
 
+pub fn copy(text: &str) {
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    // SAFETY: a constant of AppKit.
+    board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
+}
+
 fn number_font() -> Retained<NSFont> {
     // SAFETY: a constant of AppKit.
     NSFont::monospacedDigitSystemFontOfSize_weight(NSFont::smallSystemFontSize(), unsafe { NSFontWeightRegular })
@@ -717,7 +801,7 @@ fn inset(r: NSRect, by: f64) -> NSRect {
     )
 }
 
-fn text_width(text: &str, font: &NSFont) -> f64 {
+pub fn text_width(text: &str, font: &NSFont) -> f64 {
     // SAFETY: the value of this attribute is a font.
     let attributes = unsafe { NSDictionary::from_slices(&[NSFontAttributeName], &[font as &AnyObject]) };
     // SAFETY: as above.
@@ -742,6 +826,8 @@ pub struct View {
     source: Retained<Source>,
     strip: Retained<NSStackView>,
     message: Retained<NSTextField>,
+    /// Sees ⌘↩ before the window does.
+    keys: Option<Retained<AnyObject>>,
     /// The current cell is shown when all the columns are there.
     reveal: bool,
     /// The place in the table before its columns were replaced.
@@ -749,15 +835,22 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(host: Host, container: &NSView, emit: Emit, widths: Widths) -> Option<View> {
+    pub fn new(host: Host, container: &NSView, emit: Emit, write: Write, widths: Widths) -> Option<View> {
         let mtm = MainThreadMarker::new()?;
         let style = NSMutableParagraphStyle::new();
         style.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         let shared = Rc::new(Shared {
             host,
             emit,
+            write,
             data: RefCell::default(),
             block: Slot::default(),
+            fresh: Slot::default(),
+            grid: RefCell::default(),
+            editing: RefCell::default(),
+            waiting: RefCell::default(),
+            leaving: Slot::default(),
+            closed: RefCell::default(),
             widths,
             quiet: Slot::default(),
             adding: Slot::default(),
@@ -767,6 +860,7 @@ impl View {
         });
         let source = Source::new(mtm, shared.clone());
         let grid = Grid::new(mtm, shared.clone());
+        *shared.grid.borrow_mut() = Weak::from_retained(&grid);
         grid.setStyle(NSTableViewStyle::Plain);
         grid.setRowHeight(ROW);
         grid.setIntercellSpacing(NSSize::new(1.0, 1.0));
@@ -814,8 +908,14 @@ impl View {
         scroll.setRulersVisible(true);
         let clip = scroll.contentView();
         clip.setPostsBoundsChangedNotifications(true);
-        // SAFETY: the observer has this method and is removed in `drop`.
+        // SAFETY: the observer has these methods and is removed in `drop`.
         unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &source,
+                sel!(menu:),
+                Some(NSMenuWillSendActionNotification),
+                None,
+            );
             NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
                 &source,
                 sel!(scrolled:),
@@ -823,6 +923,20 @@ impl View {
                 Some(&clip),
             );
         }
+
+        // The menus of znotes come before the views, and one of them has ⌘↩: while it is off there, it still takes the key.
+        let table = Weak::from_retained(&grid);
+        let seen = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            // SAFETY: AppKit gives an event that lives for the call.
+            let is_done = table.load().is_some_and(|g| g.shared().guarded(|| g.opens_text(unsafe { event.as_ref() })));
+            if is_done {
+                std::ptr::null_mut()
+            } else {
+                event.as_ptr()
+            }
+        });
+        // SAFETY: the block gives back the event it got, or nothing.
+        let keys = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &seen) };
 
         let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
         let message = NSTextField::labelWithString(ns_string!(""), mtm);
@@ -865,6 +979,7 @@ impl View {
             source,
             strip,
             message,
+            keys,
             reveal: false,
             scrolled: None,
         })
@@ -885,9 +1000,12 @@ impl View {
                 old.within(data.rows(), data.columns)
             }
         };
+        // The open cell stays open, wherever its record is now.
+        let block = self.follow_record(&data).map(Block::one).or(block);
         let is_same_place = place == Place::Same;
         let old = self.shared.data.replace(Some(data.clone()));
         self.shared.block.set(block);
+        self.shared.fresh.set(true);
         self.reveal = !is_same_place;
         self.shared.quiet.set(true);
         let stay = (self.grid.numberOfColumns() as usize).min(data.columns);
@@ -972,6 +1090,66 @@ impl View {
             }
         }
         self.grid.redraw();
+        self.grid.place_editor();
+        if self.shared.waiting.borrow().is_some() {
+            // SAFETY: the source has this method.
+            unsafe { self.source.performSelector_withObject_afterDelay(sel!(replay:), None, 0.0) };
+        }
+    }
+
+    fn follow_record(&self, data: &Data) -> Option<Cell> {
+        let mut editing = self.shared.editing.borrow_mut();
+        let target = &mut editing.as_mut()?.target;
+        let row = data.cell_at(target.record.start)?.0;
+        target.cell = (row, target.cell.1.min(data.columns - 1));
+        Some(target.cell)
+    }
+
+    // ---- The open cell -------------------------------------------------------------------------------------
+
+    /// The open cell, the text in it, and whether its place in the document is lost.
+    pub fn typed(&self) -> Option<(Target, String, bool)> {
+        self.shared.typed()
+    }
+
+    pub fn close_editor(&self) {
+        self.grid.close_editor();
+    }
+
+    pub fn remove_closed(&self) {
+        for frame in self.shared.closed.take() {
+            frame.removeFromSuperview();
+        }
+    }
+
+    /// Another text is coming.
+    pub fn set_stale(&self) {
+        self.shared.fresh.set(false);
+    }
+
+    /// Somebody else has changed the document: the open cell may have lost its place.
+    pub fn text_changed(&self, start: u32, removed: u32, added: u32) {
+        if let Some(e) = self.shared.editing.borrow_mut().as_mut() {
+            e.is_lost = e.is_lost || !e.target.follow(start, removed, added);
+        }
+    }
+
+    /// The cell has this text in the document now. False: the table does not know that cell, it has to be read again.
+    pub fn replace(&self, target: &Target, new: &str) -> bool {
+        let Some(data) = self.shared.data.take() else { return false };
+        let data = match Rc::try_unwrap(data) {
+            Ok(mut data) if data.target(target.cell).as_ref() == Some(target) => {
+                data.replace(target, new);
+                Ok(data)
+            }
+            Ok(data) => Err(Rc::new(data)),
+            Err(data) => Err(data),
+        };
+        let is_done = data.is_ok();
+        *self.shared.data.borrow_mut() = Some(data.map_or_else(|d| d, Rc::new));
+        self.grid.redraw();
+        self.numbers.setNeedsDisplay(true);
+        is_done
     }
 
     fn set_message(&self, text: Option<&str>) {
@@ -983,6 +1161,7 @@ impl View {
         let text = NSString::from_str(text.unwrap_or(""));
         self.message.setStringValue(&text);
         self.message.setToolTip(Some(&text));
+        self.grid.place_editor();
     }
 
     pub fn data(&self) -> Option<Rc<Data>> {
@@ -1017,8 +1196,14 @@ impl View {
         );
         let titles = self.grid.tableColumns().iter().take(20).map(|c| c.title().to_string()).collect::<Vec<_>>();
         let message = if self.strip.isHidden() { vec![] } else { vec![self.message.stringValue().to_string()] };
+        let open = self.shared.open_text();
         let whole = self.grid.popover_text().map(|t| t.string().to_string());
-        for (name, texts) in [("titles", titles), ("message", message), ("whole", whole.into_iter().collect())] {
+        for (name, texts) in [
+            ("titles", titles),
+            ("message", message),
+            ("whole", whole.into_iter().collect()),
+            ("open", open.into_iter().collect()),
+        ] {
             out += &format!(",\"{name}\":");
             crate::testing::list(&texts, &mut out);
         }
@@ -1033,6 +1218,13 @@ impl View {
 impl Drop for View {
     fn drop(&mut self) {
         self.grid.close_popover();
+        self.grid.close_editor();
+        // They hold what is shared, and it holds them.
+        self.shared.closed.take();
+        if let Some(keys) = &self.keys {
+            // SAFETY: it came from `addLocalMonitorForEvents`.
+            unsafe { NSEvent::removeMonitor(keys) };
+        }
         // SAFETY: the table and the center forget the source before it goes away.
         unsafe {
             NSNotificationCenter::defaultCenter().removeObserver(&self.source);

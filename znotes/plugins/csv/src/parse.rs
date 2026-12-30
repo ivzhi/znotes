@@ -53,6 +53,14 @@ impl Break {
             1
         }
     }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Break::CrLf => "\r\n",
+            Break::Lf => "\n",
+            Break::Cr => "\r",
+        }
+    }
 }
 
 /// What is wrong with a field, and the byte where it is seen.
