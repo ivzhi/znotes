@@ -19,6 +19,8 @@ pub struct Converted {
     /// Delimiters that were replaced and fields that got quotes.
     pub replaced: u32,
     pub quoted: u32,
+    /// The delimiter to change from is not between any fields: the text is the old one, with its line `sep=X`.
+    pub is_absent: bool,
     /// Where the text may be cut into pieces: the same places of the old and of the new text, at starts of records.
     pub cuts: Vec<(usize, usize)>,
     /// The places of `marks` in the new text: the same record and field.
@@ -50,7 +52,7 @@ fn convert_in(
     let mut order: Vec<usize> = (0..marks.len()).collect();
     order.sort_by_key(|i| marks[*i]);
     let mut order = order.into_iter().peekable();
-    let changes = from != Some(to);
+    let (changes, mut is_absent) = (from != Some(to), from.is_some());
     let mut start = 0;
     if let Some(line) = sep_line(text) {
         start = line.end;
@@ -90,9 +92,12 @@ fn convert_in(
             out.quote(field.start..field.end);
             found.quoted += 1;
         }
-        if end == End::Delimiter && changes {
-            out.replace(field.end..field.end + 1, to);
-            found.replaced += 1;
+        if end == End::Delimiter {
+            is_absent = false;
+            if changes {
+                out.replace(field.end..field.end + 1, to);
+                found.replaced += 1;
+            }
         }
         at_record = end != End::Delimiter;
         if reader.at >= next_tick {
@@ -101,6 +106,9 @@ fn convert_in(
                 return None;
             }
         }
+    }
+    if is_absent {
+        return Some(Converted { text: text.into(), marks: marks.to_vec(), is_absent, ..Converted::default() });
     }
     let end = out.place(text.len());
     for i in order {
@@ -245,6 +253,24 @@ mod tests {
     }
 
     #[test]
+    fn a_delimiter_that_is_not_between_fields_changes_nothing() {
+        // The line of Excel, a field that would get quotes, the delimiter only in quotes or only in that line, the same one.
+        for (text, from, to) in [
+            ("sep=;\na;b\n", Comma, Pipe),
+            ("sep=;\na;b\n", Comma, Semicolon),
+            ("a|b\n", Comma, Pipe),
+            ("sep=;\n\"b,c\"\n", Comma, Tab),
+            ("sep=;\na,b\n", Semicolon, Comma),
+            ("sep=;\na;b\n", Comma, Comma),
+        ] {
+            let c = convert(text, Some(from), to, &[7, 2], &mut |_| true).unwrap();
+            let same = Converted { text: text.into(), marks: vec![7, 2], is_absent: true, ..Converted::default() };
+            assert_eq!(c, same, "{text:?}");
+        }
+        assert!(!convert("a;b", Some(Semicolon), Semicolon, &[], &mut |_| true).unwrap().is_absent);
+    }
+
+    #[test]
     fn places_stay_in_their_fields() {
         let text = "sep=;\nab;c\"d,e;f\r\nлм;n\n";
         let marks: Vec<usize> = ["sep", "b;", "d,", "f", "\n", "м", "n\n"].map(|s| text.find(s).unwrap()).to_vec();
@@ -347,6 +373,10 @@ mod tests {
                 text += breaks[random(3)];
             }
             let c = convert(&text, Some(from), new, &[], &mut |_| true).unwrap();
+            if c.is_absent {
+                assert!(c.text == text && read(&text, from).iter().all(|f| f.2 != End::Delimiter), "{text:?}");
+                continue;
+            }
             let (before, after) = (read(&text, from), read(&c.text, new));
             assert_eq!(before.len(), after.len(), "{text:?}");
             for (a, b) in before.iter().zip(&after) {
