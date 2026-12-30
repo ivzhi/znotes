@@ -299,6 +299,33 @@ final class CSVE2ETests: XCTestCase {
         XCTAssertEqual(try json("after")["dirty"] as? Bool, false)
     }
 
+    /// The text does not have the delimiter it is to be changed from: it is read as before, also in a table and in a selection.
+    func testADelimiterThatIsNotInTheTextChangesNothing() throws {
+        let text = "a;b\n1;2\n3;4\n", csv = try file("a.csv", text)
+        let change = [command("convert"), command("test-convert", nil, "0,3"), has("status", "Менять нечего: разделителя, выбранного в «Из», в тексте нет")]
+        try launch([install(), open(csv), checked(0, "semicolon")] + change + [checked(0, "semicolon"), ui("whole"),
+            ["op": "select", "range": [4, 4]]] + change + [checked(0, "semicolon"), ui("part"),
+            command("table"), table(2, 2)] + change + [checked(0, "semicolon"), table(2, 2), ui("table")])
+        for name in ["whole", "part", "table"] {
+            XCTAssertEqual(try json(name)["text"] as? String, text, name)
+            XCTAssertEqual(try json(name)["dirty"] as? Bool, false, name)
+            XCTAssertEqual(try selected("delimiter", name), 0, "\(name): found by itself, as before")
+        }
+        XCTAssertEqual(try json("part")["selection"] as? [Int], [4, 4])
+        XCTAssertEqual(try cover("table"), "table")
+    }
+
+    /// znotes does not take the edit: the check and the reading for the table that waited for it come back.
+    func testTheCheckAndTheTableComeBackWhenTheEditIsRefused() throws {
+        let csv = try file("a.csv", "a;b\n1;2\n3;4\n")
+        let refused = [command("convert"), command("test-refuse"), command("test-done"), has("status", "Сменить разделитель CSV не удалось"), command("test-slow", "0")]
+        try launch([install(), open(csv), checked(0, "semicolon"), command("test-slow", "400"), ["op": "select", "range": [7, 0]], type(";x")]
+            + refused + [checked(1, "semicolon"), command("table"), table(2, 3), command("test-slow", "400"), ["op": "system-key", "name": "cmd+z"]]
+            + refused + [checked(0, "semicolon"), table(2, 2), ui("after")])
+        XCTAssertEqual(try json("after")["text"] as? String, "a;b\n1;2\n3;4\n")
+        XCTAssertEqual(try cover("after"), "table")
+    }
+
     // MARK: The change of the delimiter under a table
 
     func testTheTableOfTheFileFollowsTheChange() throws {
