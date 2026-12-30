@@ -108,6 +108,19 @@ public struct SyntaxLanguage: Sendable {
         Dictionary(uniqueKeysWithValues: all.flatMap { l in l.extensions.map { ($0, l) } })
 
     public static func forExtension(_ ext: String) -> SyntaxLanguage? { byExtension[ext.lowercased()] }
+    /// The names people give a language after the fence of a block of code, besides its id and extensions.
+    private static let aliases: [String: [String]] = [
+        "c": ["c++", "h++", "objc", "obj-c", "objective-c", "objectivec"], "go": ["golang"], "html": ["xml", "svg", "xsl", "plist"], "java": ["kotlin"],
+        "javascript": ["node"], "json": ["jsonc", "json5"], "python": ["python3", "py3"], "shell": ["ksh", "console", "shellsession"],
+        "sql": ["mysql", "pgsql", "postgres", "postgresql", "sqlite", "plsql"],
+    ]
+    private static let byName: [String: SyntaxLanguage] = Dictionary((all + [css]).flatMap { l in
+        ([l.id] + l.extensions + (aliases[l.id] ?? [])).map { ($0, l) }
+    }, uniquingKeysWith: { first, _ in first })
+
+    /// The language of a block of code by the name its author gave it. CSS too, which is not in the menu.
+    public static func named(_ name: String) -> SyntaxLanguage? { byName[name.lowercased()] }
+
     public static func withID(_ id: String) -> SyntaxLanguage? { all.first { $0.id == id } }
 }
 
