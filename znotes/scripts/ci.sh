@@ -97,5 +97,5 @@ scripts/check-bundle-markdown.sh
 scripts/check-bundle-csv.sh
 # Texts of macOS in the signed app follow the language chosen in znotes, not the one of macOS.
 scripts/check-bundle-language.sh
-# The disk image, with its own checks: the app in it is the same.
-scripts/dmg.sh
+# The files of a release, with their own checks: the disk image with the same app and the archives of the plugins.
+scripts/dist.sh
