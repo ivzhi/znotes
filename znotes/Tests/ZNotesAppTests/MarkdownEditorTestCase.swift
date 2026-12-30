@@ -12,6 +12,8 @@ class MarkdownEditorTestCase: DecorationTestCase {
     private(set) var support: URL!
     private(set) var app: AppController!
     private let ui = PluginTestUI()
+    /// How many seconds `until` waits. Every test starts with this value: more only where a test needs it, so that a hang is found soon.
+    var limit: TimeInterval = 8
     var runtime: PluginRuntime { app.plugins!.runtime }
 
     override func setUpWithError() throws {
@@ -72,7 +74,7 @@ class MarkdownEditorTestCase: DecorationTestCase {
     }
 
     func until(file: StaticString = #filePath, line: UInt = #line, _ isReady: ([String: Any]) -> Bool) throws {
-        let deadline = Date().addingTimeInterval(8)
+        let deadline = Date().addingTimeInterval(limit)
         var last = try state()
         while !isReady(last), Date() < deadline { last = try state() }
         XCTAssertTrue(isReady(last), "\(last)", file: file, line: line)
