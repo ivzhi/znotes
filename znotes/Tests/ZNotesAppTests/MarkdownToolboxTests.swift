@@ -258,19 +258,20 @@ final class MarkdownToolboxTests: MarkdownEditorTestCase {
             XCTAssertEqual(Set(texts).count, 16)
             // The templates of the language chosen last are the first in the list.
             let (plantuml, mermaid, structurizr) = (texts[0..<7], texts[7..<14], texts[14...])
-            for (n, first, order) in [(2, "Structurizr", structurizr + plantuml + mermaid), (1, "Mermaid", mermaid + plantuml + structurizr),
+            for (number, first, order) in [(2, "Structurizr", structurizr + plantuml + mermaid), (1, "Mermaid", mermaid + plantuml + structurizr),
                                       (0, "PlantUML", plantuml + mermaid + structurizr)] {
-                run(commands[n][0])
+                run(commands[number][0])
                 doc.undoManager.undo()
                 settle()
                 let options = try item("diagram").options
-                XCTAssertEqual(options.map { $0.hasPrefix(first) }, (0..<16).map { $0 < commands[n].count }, "\(options)")
+                XCTAssertEqual(options.map { $0.hasPrefix(first) }, (0..<16).map { $0 < commands[number].count }, "\(options)")
                 let bar = PluginToolbarView(frame: NSRect(x: 0, y: 0, width: 1600, height: 30))
                 bar.onRun = { [unowned self] item, option in run("\(item.commandID):\(option!)") }
                 bar.update(toolbar)
                 let list = try XCTUnwrap(bar.button("diagram") as? NSPopUpButton)
                 XCTAssertTrue(list.isEnabled)
-                for n in [0, 1, 6, 15] {
+                // One of another language changes the order, so it is the last.
+                for n in [0, commands[number].count - 1, 15] {
                     list.selectItem(at: n)
                     list.sendAction(list.action, to: list.target)
                     XCTAssertEqual(tv.string, Array(order)[n], "\(options[n]), \(mode)")
