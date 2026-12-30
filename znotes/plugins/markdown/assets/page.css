@@ -32,7 +32,7 @@ main > div { padding: 0 max(20px, min(var(--margin), (100cqi - 160px) / 2)); }
   max-width: calc(100cqi - 2 * var(--edge)); position: relative; left: 50%; translate: -50%; }
 .column main > div > .lone { width: var(--wide); }
 /* The text next to a picture does not make its block wider. */
-.column .diagram > .bad, .column .diagram figcaption { box-sizing: border-box; width: 0; min-width: 100%; }
+.column .diagram > .views, .column .diagram > .bad, .column .diagram figcaption { box-sizing: border-box; width: 0; min-width: 100%; }
 
 h1, h2, h3, h4, h5, h6 { margin: 1.2em 0 0.6em; line-height: 1.25; font-weight: 600; }
 h1 { font-size: 2em; } h2 { font-size: 1.5em; } h3 { font-size: 1.25em; } h4 { font-size: 1em; }
@@ -103,6 +103,8 @@ pre code { background: none; padding: 0; font-size: 1em; }
 .diagram .dark { background: #1e1e1e; }
 .diagram .outdated .sheet { opacity: 0.6; }
 .diagram figcaption { color: var(--dim); font-size: 0.92em; }
+.diagram .views { margin-bottom: 0.4em; }
+.diagram .views select { font: inherit; font-size: 0.92em; max-width: 100%; }
 .diagram .bad { border: 1px dashed var(--line); border-radius: 4px; padding: 0.3em 0.7em; margin-bottom: 0.6em; }
 .diagram .bad p { margin: 0; }
 .diagram .bad ul { margin: 0.2em 0 0.4em; }

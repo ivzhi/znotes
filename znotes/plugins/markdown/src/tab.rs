@@ -13,6 +13,7 @@ use crate::strings::{self as s, Text};
 use crate::sync::{Lines, Place, Side, SourceText, Sync};
 use crate::toolbox::{Buttons, Toolbox};
 use crate::view::{Strip, View};
+use crate::views::Choices;
 use crate::wysiwyg::Look;
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -143,6 +144,8 @@ pub struct Tab {
     pub assumed: bool,
     /// What diagrams may include.
     pub includes: Includes,
+    /// Which views of diagrams the user has chosen.
+    pub views: Choices,
     /// The folder paths start from, as the page knows it.
     pub folder: Option<PathBuf>,
     /// Grows when images have to be read from the disk again.
@@ -202,6 +205,7 @@ impl Tab {
             diagram: None,
             assumed: false,
             includes: Includes::default(),
+            views: Choices::default(),
             folder: None,
             images: 0,
             search: None,
@@ -246,6 +250,7 @@ impl Tab {
         self.generation += 1;
         self.loaded = false;
         self.includes.close_page();
+        self.views.close_page();
         self.stop();
         self.waiting = None;
         self.patches = 0;

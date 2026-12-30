@@ -232,6 +232,100 @@ texts! {
     GIT_GRAPH: "Граф Git", "Git graph";
     // note: another kind of diagram; {} is its name in the engine, in English
     OTHER_DIAGRAM: "Диаграмма {}", "Diagram {}";
+    // note: name of a kind of diagram in the C4 model: all software systems
+    VIEW_LANDSCAPE: "Ландшафт систем", "System landscape";
+    // note: name of a kind of diagram in the C4 model: a software system and what is around it
+    VIEW_CONTEXT: "Контекст системы", "System context";
+    // note: name of a kind of diagram in the C4 model: applications and databases of a software system
+    VIEW_CONTAINERS: "Контейнеры", "Containers";
+    // note: name of a kind of diagram in the C4 model: parts of an application
+    VIEW_COMPONENTS: "Компоненты", "Components";
+    // note: name of a kind of diagram in the C4 model: what happens step by step
+    VIEW_DYNAMIC: "Динамика", "Dynamic";
+    // note: name of a kind of diagram in the C4 model: what runs on which servers
+    VIEW_DEPLOYMENT: "Развёртывание", "Deployment";
+    // note: name of a kind of diagram: a part of another one, chosen by tags
+    VIEW_FILTERED: "По тегам", "Filtered";
+    // note: name of a kind of diagram: not one of the C4 model
+    VIEW_CUSTOM: "Произвольный вид", "Custom";
+    // note: name of a kind of diagram: a ready image instead of a drawing
+    VIEW_IMAGE: "Картинка", "Image";
+    // note: after the name of a diagram in a list: the author has not described it
+    VIEW_MADE: "создан автоматически", "made automatically";
+    // note: read aloud: a list above a picture, to choose one of the diagrams (views) that a text describes
+    CHOOSE_VIEW: "Вид диаграммы", "View of the diagram";
+    // note: "workspace" is a word of the Structurizr language: do not translate it
+    DSL_NO_WORKSPACE: "Текст должен начинаться с workspace { … }", "The text must start with workspace { … }";
+    // note: an error in the text of a diagram; {} is the word that is wrong
+    DSL_UNEXPECTED: "Здесь не может быть: {}", "This cannot be here: {}";
+    // note: an error in the text of a diagram; {} is how the line is written
+    DSL_EXPECTED: "Не хватает слов. Образец: {}", "Something is missing. It is written so: {}";
+    // note: an error in the text of a diagram; {} is how the line is written
+    DSL_TOO_MANY_WORDS: "Лишние слова, возможно, нужны кавычки. Образец: {}", "Too many words; maybe quotes are missing. It is written so: {}";
+    // note: an error in the text of a diagram; {} is a word of its language
+    DSL_TWICE: "Указано второй раз: {}", "This is given twice: {}";
+    // note: an error in the text of a diagram, at the line with {
+    DSL_NOT_CLOSED: "Нет закрывающей скобки }", "There is no closing }";
+    // note: an error in the text of a diagram: a text in three quotes has no end
+    DSL_TEXT_NOT_CLOSED: "Нет закрывающих кавычек \"\"\"", "There is no closing \"\"\"";
+    // note: an error in the text of a diagram; {} is a name that is already taken
+    DSL_EXISTS: "Такое имя уже есть: {}", "This name is already taken: {}";
+    // note: an error in the text of a diagram; {} is the name of an element, a relationship or a view
+    DSL_NOT_FOUND: "Нет элемента, связи или вида с именем {}", "There is no element, relationship or view named {}";
+    // note: values: a name; a command of the diagram such as !script; the number of its line
+    DSL_NOT_FOUND_AFTER: "Нет элемента, связи или вида с именем {}. Возможно, его создаёт {} в строке {}: znotes эту команду не выполняет", "There is no element, relationship or view named {}. Maybe it is made by {} in line {}: znotes does not run this command";
+    // note: an error in the text of a diagram; {} is the name of something in it
+    DSL_WRONG_NAME: "В имени могут быть только латинские буквы, цифры, _ и -: {}", "A name can have only Latin letters, digits, _ and -: {}";
+    // note: an error in the text of a diagram; {} is the key of a view
+    DSL_WRONG_KEY: "В ключе вида могут быть только латинские буквы, цифры, _ и -: {}", "The key of a view can have only Latin letters, digits, _ and -: {}";
+    // note: an error in the text of a diagram; {} is what stands there
+    DSL_WRONG_VALUE: "Недопустимое значение: {}", "Not a valid value: {}";
+    // note: an error in the text of a diagram; values: names of two elements
+    DSL_RELATION_EXISTS: "Такая связь уже есть: {} -> {}", "This relationship already exists: {} -> {}";
+    // note: an error in the text of a diagram: an element is inside the other one
+    DSL_PARENT_AND_CHILD: "Нельзя связать элемент с тем, внутри которого он находится", "An element cannot have a relationship with the one it is in";
+    // note: an error in the text of a diagram; "structurizr.groupSeparator" is a word of its language
+    DSL_NO_GROUP_SEPARATOR: "Для группы внутри группы задайте в properties модели structurizr.groupSeparator", "For a group in a group, set structurizr.groupSeparator in the properties of the model";
+    // note: {} is a word of the Structurizr language
+    DSL_NOT_SUPPORTED: "Есть в Structurizr, но в znotes не поддерживается: {}", "Structurizr has it, but znotes does not support it: {}";
+    // note: values: an old word of the Structurizr language, and the new one
+    DSL_REMOVED: "В Structurizr больше нет {}, вместо него — {}", "Structurizr has no {} any more: use {}";
+    // note: an error in the text of a diagram; "softwareSystem" is a word of its language; {} is a name
+    DSL_NOT_A_SYSTEM: "Этот вид строится для softwareSystem, а это другой элемент: {}", "This view is about a softwareSystem, and this is something else: {}";
+    // note: an error in the text of a diagram; "container" is a word of its language; {} is a name
+    DSL_NOT_A_CONTAINER: "Этот вид строится для container, а это другой элемент: {}", "This view is about a container, and this is something else: {}";
+    // note: an error in the text of a diagram; {} is the name of an element
+    DSL_NOT_IN_THIS_VIEW: "На виде такого типа этот элемент показать нельзя: {}", "A view of this kind cannot show this element: {}";
+    // note: an error in the text of a diagram; {} is the name of an element
+    DSL_IS_THE_SUBJECT: "Этот вид посвящён {}: исключить этот элемент нельзя", "This view is about {}: it cannot be excluded";
+    // note: {} is a condition that chooses elements for a view, in the Structurizr language
+    DSL_NO_EXPRESSION: "Такое условие отбора пока не поддерживается: {}", "This expression is not supported yet: {}";
+    // note: instead of a diagram; {} is the kind of the view, a word of the Structurizr language
+    DSL_NO_SUCH_VIEW: "Вид не поддерживается: {}", "This view is not supported: {}";
+    // note: instead of a diagram; {} is the kind of the view, a word of the Structurizr language
+    DSL_NO_VIEW_YET: "Вид пока не поддерживается: {}", "This view is not supported yet: {}";
+    // note: instead of a diagram
+    DSL_EMPTY_VIEW: "В виде нет элементов", "The view has no elements";
+    // note: instead of a diagram: its text describes nothing
+    DSL_NOTHING: "Нечего показывать: в тексте нет ни одного элемента", "There is nothing to show: the text has no elements";
+    // note: {} is a number
+    DSL_TOO_DEEP: "Вложенность больше {} уровней", "More than {} levels of nesting";
+    // note: {} is a number
+    DSL_TOO_MANY_ELEMENTS: "Элементов больше {}", "More than {} elements";
+    // note: {} is a number; implied: between the elements that those with a relationship are in
+    DSL_TOO_MANY_RELATIONS: "Связей больше {}, считая подразумеваемые", "More than {} relationships, with the implied ones";
+    // note: {} is a number; views are the diagrams that one text describes
+    DSL_TOO_MANY_VIEWS: "Видов больше {}", "More than {} views";
+    // note: an error in the text of a diagram; KB are kilobytes
+    DSL_TOO_LONG_TEXT: "Слишком длинный текст: у названия, технологии, тега и ключа — до 1 КБ, у описания — до 4 КБ", "The text is too long: a name, a technology, a tag and a key take up to 1 KB, a description up to 4 KB";
+    // note: an error in the text of a diagram; "!const" and "!var" are words of its language; KB and MB are kilobytes and megabytes
+    DSL_TOO_LONG_VALUES: "Слишком длинные значения !const и !var: одно — до 64 КБ, все подстановки — до 4 МБ", "The values of !const and !var are too long: one takes up to 64 KB, all substitutions up to 4 MB";
+    // note: under a diagram; {} are numbers of lines with commands such as !script
+    DSL_INCOMPLETE: "Модель может быть неполной: команды в строках {} не выполнены", "The model may be incomplete: commands in lines {} were not run";
+    // note: under a diagram; {} are numbers of lines
+    DSL_NO_STYLE: "Оформление из строк {} не поддерживается и пропущено", "The styling in lines {} is not supported and was skipped";
+    // note: under a diagram; {} are numbers of lines; #rrggbb is how a color is written
+    DSL_NO_COLOR: "Цвета из строк {} не применены: нужен #rrggbb или известное имя цвета", "The colors in lines {} were not applied: they must be #rrggbb or a known color name";
     // note: under a diagram, when a block has several of them: "Showing 1 of 3"
     SHOWN_OF: "Показано {} из {}", "Showing {} of {}";
     // note: under a diagram; ELK is a way to lay it out

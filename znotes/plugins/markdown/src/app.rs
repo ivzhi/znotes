@@ -833,10 +833,14 @@ impl App {
         // The names of the buttons of diagrams have `act_` before them: "save" is taken.
         let acts = figures::Act::ALL.map(|a| (format!("act_{}", a.name()), a.title()));
         let alerts = Alert::ALL.map(|a| (format!("alert_{}", a.name()), a.label()));
-        for (name, text) in
-            [("load", &strings::LOAD), ("save", &strings::SAVE_TO_SEE), ("back", &strings::BACK_TO_TEXT)]
-                .into_iter()
-                .chain(acts.iter().chain(&alerts).map(|a| (a.0.as_str(), a.1)))
+        for (name, text) in [
+            ("load", &strings::LOAD),
+            ("save", &strings::SAVE_TO_SEE),
+            ("back", &strings::BACK_TO_TEXT),
+            ("view", &strings::CHOOSE_VIEW),
+        ]
+        .into_iter()
+        .chain(acts.iter().chain(&alerts).map(|a| (a.0.as_str(), a.1)))
         {
             js += name;
             js += ": ";
@@ -889,7 +893,12 @@ impl App {
         // The file of a picture: its relative paths start in its folder.
         let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
         let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
-        let source = Source { language, dark, text: text.into(), includes };
+        // Only a text of Structurizr has several views.
+        let view = match language {
+            Language::Structurizr => self.tabs.get_mut(&tab).and_then(|t| t.views.of(holder, text)),
+            _ => None,
+        };
+        let source = Source { language, dark, text: text.into(), includes, view };
         if let Some(answer) = self.diagrams.ask(place, source) {
             self.tell_diagram(place, &answer);
         }
@@ -918,9 +927,10 @@ impl App {
             return self.text_diagram_drawn(place, answer);
         }
         self.offer(place, answer);
+        self.offer_views(place, answer);
         let tab = self.tabs.get(&place.tab).filter(|t| t.generation == place.generation);
-        if let Some(v) = tab.and_then(|t| t.view.as_ref()) {
-            v.call(NO_ANSWER, &diagram::call(self.host, place, answer));
+        if let Some((v, t)) = tab.and_then(|t| Some((t.view.as_ref()?, t))) {
+            v.call(NO_ANSWER, &diagram::call(self.host, place, answer, t.views.chosen(place.holder)));
         }
     }
 
@@ -1337,6 +1347,9 @@ impl App {
                 }
                 Some(("source", m)) => {
                     self.go_to_diagram(key, m);
+                }
+                Some(("view", m)) => {
+                    tab.views.choose(m);
                 }
                 Some(("include", m)) => {
                     self.allow(key, m);

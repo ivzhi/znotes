@@ -30,12 +30,18 @@ fn alone(name: &str) -> bool {
 /// Every way to make code out of a string, after the engine is loaded.
 #[test]
 fn no_code_from_strings() {
-    let texts = [(Language::Mermaid, "graph TD; A-->B"), (Language::PlantUml, "class A")];
+    let person = "workspace {\nmodel {\nperson A\n}\n}";
+    let texts =
+        [(Language::Mermaid, "graph TD; A-->B"), (Language::PlantUml, "class A"), (Language::Structurizr, person)];
     for (language, text) in texts {
         let engine = engine::Engine::load(language).unwrap();
         no_code(&engine);
         // It draws without all that.
-        assert!(draw(&engine, text).svg.contains(">A<"));
+        let drawing = match language {
+            Language::Structurizr => view(&engine, text, false),
+            _ => draw(&engine, text),
+        };
+        assert!(drawing.svg.contains(">A<"));
     }
 }
 
@@ -577,4 +583,124 @@ fn pixels() {
     }
     let wrong = Part { svg: "<svg".into(), scale: 1.0, area: all, background: [0; 4] };
     assert!(render.raster(&wrong).is_err());
+}
+
+// ---- Structurizr -----------------------------------------------------------------------------------------------
+
+fn view(engine: &engine::Engine, text: &str, dark: bool) -> Drawing {
+    engine.draw_view(text, dark, "", None, |_| ()).unwrap_or_else(|e| panic!("{e:?}: {text}"))
+}
+
+fn structurizr() -> engine::Engine {
+    engine::Engine::load(Language::Structurizr).unwrap()
+}
+
+/// Everything that may stand in a text for Graphviz, line by line: numbers of elements, sizes and the direction.
+#[track_caller]
+fn check_dot(dot: &str) {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let size = |s: &str| s.split_once('.').is_some_and(|(a, b)| number(a) && number(b));
+    let table = |s: &str| {
+        let rest = s.strip_prefix("<<TABLE BORDER=\"0\" FIXEDSIZE=\"TRUE\" WIDTH=\"");
+        let rest = rest.and_then(|r| r.strip_suffix("\"><TR><TD></TD></TR></TABLE>>"));
+        rest.and_then(|r| r.split_once("\" HEIGHT=\"")).is_some_and(|(w, h)| number(w) && number(h))
+    };
+    let mut lines = dot.lines();
+    let first = lines.next().unwrap();
+    let after =
+        "nodesep=0.7;ranksep=0.8;splines=polyline;node[shape=box,fixedsize=true,label=\"\"];edge[arrowsize=0.8];";
+    assert!(["TB", "BT", "LR", "RL"].iter().any(|d| first == format!("digraph{{rankdir={d};{after}")), "{first}");
+    for line in lines {
+        let node = || {
+            let (name, size_of) = line.strip_prefix('n')?.strip_suffix("];")?.split_once("[width=")?;
+            let (w, h) = size_of.split_once(",height=")?;
+            Some(number(name) && size(w) && size(h))
+        };
+        let edge = || {
+            let (ends, rest) = line.strip_prefix('n')?.strip_suffix("];")?.split_once("[id=\"")?;
+            let (from, to) = ends.split_once("->n")?;
+            let (id, label) = rest.split_once('"')?;
+            let label = label.is_empty() || label.strip_prefix(",label=").is_some_and(table);
+            Some(number(from) && number(to) && number(id) && label)
+        };
+        let frame = || {
+            let rest = line.strip_prefix("subgraph cluster_")?.strip_suffix(";")?;
+            let (name, label) = rest.split_once("{margin=18;labelloc=b;labeljust=l;label=")?;
+            Some(number(name) && table(label))
+        };
+        let good = line == "}" || [node(), edge(), frame()].contains(&Some(true));
+        assert!(good, "{line}");
+    }
+}
+
+/// Texts that would mean something to Graphviz, to SVG or to HTML.
+const HOSTILE: [&str; 8] = [
+    "\\\"",
+    "</text><script>alert(1)</script>",
+    "]; x [",
+    "one\\ntwo",
+    "\\\"];}digraph{a->b[label=<<b>x</b>>]",
+    "&lt;&#60;<!--]]>",
+    "\u{1}\u{202e}\u{ffff}\u{0}",
+    "x' onload='alert(1)",
+];
+
+#[test]
+fn texts_of_a_view_are_only_drawn() {
+    let engine = structurizr();
+    let text = |t: &str| {
+        format!(
+            "workspace {{\nmodel {{\nproperties {{\nstructurizr.groupSeparator ~\n}}\ngroup \"{t}\" {{\na = person \"{t}\" \"{t}\" \"{t}\"\n\
+             b = softwareSystem \"B{t}\" {{\nc = container \"{t}\" \"{t}\" \"{t}\" \"{t}\"\n}}\n}}\na -> c \"{t}\" \"{t}\" \"{t}\"\n}}\n\
+             views {{\ncontainer b {{\ninclude *\ntitle \"{t}\"\ndescription \"{t}\"\n}}\n\
+             styles {{\nelement \"{t}\" {{\nbackground \"{t}\"\nstroke \"{t}\"\ncolor \"{t}\"\n}}\nrelationship \"{t}\" {{\ncolor \"{t}\"\n}}\n}}\n}}\n}}"
+        )
+    };
+    let shapes = |d: &Drawing| ["<rect", "<path", "<circle", "<g ", "<svg"].map(|s| d.svg.matches(s).count());
+    let plain = view(&engine, &text("Plain"), false);
+    check_dot(&engine.dot());
+    for hostile in HOSTILE {
+        let drawn = view(&engine, &text(hostile), false);
+        check_dot(&engine.dot());
+        assert_eq!(shapes(&drawn), shapes(&plain), "{hostile}");
+        let warned: Vec<_> = drawn.warnings.iter().map(|w| &*w.code).collect();
+        assert_eq!(warned, ["NoColor"], "{hostile}");
+        let document = roxmltree::Document::parse(&drawn.svg).unwrap();
+        for node in document.descendants().filter(roxmltree::Node::is_element) {
+            assert!(["svg", "g", "rect", "path", "circle", "text"].contains(&node.tag_name().name()), "{hostile}");
+            assert!(node.attributes().all(|a| !a.name().starts_with("on")), "{hostile}");
+        }
+        let words: String = document.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect();
+        // Lines are broken where there is a space.
+        let seen = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        let wanted = hostile.replace("\\n", "").replace("\\\"", "\"").replace(['\u{0}', '\u{1}', '\u{ffff}'], "");
+        assert!(seen(&words).matches(&seen(&wanted)).count() >= 8, "{hostile}: {words}");
+        // It is clean already: nothing is taken away.
+        let clean = svg_clean::clean_and(&drawn.svg, drawn.size, |_| ()).unwrap().0;
+        assert_eq!(clean.matches("<text").count(), drawn.svg.matches("<text").count());
+    }
+}
+
+#[test]
+fn colors_and_shapes_of_a_view() {
+    let engine = structurizr();
+    let text = "workspace {\nmodel {\na = person A\nb = softwareSystem B \"\" Store\nc = softwareSystem C \"\" Queue\na -> b\nb -> c \"\" \"\" Solid\n}\n\
+                views {\nsystemLandscape {\ninclude *\n}\nstyles {\nelement Store {\nshape cylinder\nbackground #112233\n}\nelement Queue {\nshape pipe\ncolor Red\nstroke #00ff00\n}\n\
+                relationship Relationship {\ncolor #abcdef\n}\nrelationship Solid {\ndashed false\n}\n}\n}\n}";
+    let drawn = view(&engine, text, false);
+    for part in [
+        "<circle",
+        "fill=\"#112233\"",
+        "stroke=\"#0b1723\"",
+        "fill=\"#ff0000\"",
+        "stroke=\"#00ff00\"",
+        "stroke=\"#abcdef\"",
+    ] {
+        assert!(drawn.svg.contains(part), "{part}");
+    }
+    assert_eq!(drawn.svg.matches("stroke-dasharray").count(), 1);
+    assert_eq!((drawn.backing, &*drawn.kind), (Backing::App, "systemLandscape"));
+    // What the author has not said follows the theme.
+    let dark = view(&engine, text, true);
+    assert!(dark.svg != drawn.svg && dark.svg.contains("#112233") && dark.size == drawn.size);
 }

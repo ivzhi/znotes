@@ -1,10 +1,14 @@
 //! Diagrams of the page: which blocks of code they are, what is drawn already, and what the page is told.
 
 use crate::diagram_load::{Drawer, Pictured, Source, Trouble};
-use crate::diagram_wire::{Backing, Drawing, Fault, Language, Part, Spot, LARGEST_TEXT, MERMAID, PLANTUML};
+use crate::diagram_wire::{
+    Backing, Drawing, Failure, Fault, Language, Part, Spot, View, ViewKind, LARGEST_TEXT, MERMAID, PLANTUML,
+};
 use crate::includes::{visible, Problem};
 use crate::strings::{self, Text};
+use crate::structurizr_says::{Says, NEXT};
 use crate::tab::quote;
+use crate::views;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -15,12 +19,16 @@ const KEPT: usize = 32 << 20;
 /// Of an answer besides the SVG, about.
 const OVERHEAD: usize = 1 << 10;
 
+/// The version of the language that `znotes-diagram` reads.
+const STRUCTURIZR: &str = "5.0.3";
+
 /// The language of a block of code, by the first word after the fence.
 pub fn language(name: &str) -> Option<Language> {
     let is = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
     match () {
         () if is(&["mermaid"]) => Some(Language::Mermaid),
         () if is(&["plantuml", "puml", "c4plantuml", "uml"]) => Some(Language::PlantUml),
+        () if is(&["structurizr", "structurizr-dsl"]) => Some(Language::Structurizr),
         () => None,
     }
 }
@@ -29,6 +37,7 @@ pub fn engine(language: Language) -> String {
     match language {
         Language::Mermaid => format!("Mermaid {MERMAID}"),
         Language::PlantUml => format!("PlantUML {PLANTUML}"),
+        Language::Structurizr => format!("Structurizr DSL {STRUCTURIZR}"),
     }
 }
 
@@ -57,9 +66,12 @@ struct Known {
 impl Known {
     /// With the text of its block, which may be long when the answer is only an error.
     fn size(&self, source: &Source) -> usize {
-        OVERHEAD
-            + source.text.len()
-            + self.answer.as_ref().map_or(0, |f| f.1.svg.len() + f.1.spots.len() * size_of::<Spot>())
+        let own = match &self.answer {
+            Ok((_, drawing)) => drawing.svg.len() + drawing.spots.len() * size_of::<Spot>(),
+            Err(Trouble::Failed(failure)) => failure.message.len(),
+            Err(_) => 0,
+        };
+        OVERHEAD + source.text.len() + own + views::of(&self.answer).iter().map(View::size).sum::<usize>()
     }
 }
 
@@ -95,7 +107,7 @@ impl Diagrams {
             return Some(known.answer.clone());
         }
         if source.text.len() > LARGEST_TEXT {
-            let failure = crate::diagram_wire::Failure::new(Fault::Limit, 0, "");
+            let failure = Failure::new(Fault::Limit, 0, "");
             return Some(Err(Trouble::Failed(failure)));
         }
         if let Some((_, places)) = self.asked.values_mut().find(|a| a.0 == source) {
@@ -194,6 +206,36 @@ const KINDS: [(&str, &Text); 12] = [
     ("gitGraph", &strings::GIT_GRAPH),
 ];
 
+/// The same for the views of Structurizr, also in the list above the picture.
+fn kind_of_view(kind: ViewKind) -> &'static Text {
+    match kind {
+        ViewKind::Landscape => &strings::VIEW_LANDSCAPE,
+        ViewKind::Context => &strings::VIEW_CONTEXT,
+        ViewKind::Container => &strings::VIEW_CONTAINERS,
+        ViewKind::Component => &strings::VIEW_COMPONENTS,
+        ViewKind::Dynamic => &strings::VIEW_DYNAMIC,
+        ViewKind::Deployment => &strings::VIEW_DEPLOYMENT,
+        ViewKind::Filtered => &strings::VIEW_FILTERED,
+        ViewKind::Custom => &strings::VIEW_CUSTOM,
+        ViewKind::Image => &strings::VIEW_IMAGE,
+    }
+}
+
+/// A view in a list or a menu: its kind, name and key, as text.
+pub fn view_label(host: Host, view: &View) -> String {
+    let mut out = kind_of_view(view.kind).get(host).into_owned();
+    if !view.name.is_empty() {
+        let _ = write!(out, ": {}", visible(&view.name));
+    }
+    if !view.key.is_empty() {
+        let _ = write!(out, " ({})", visible(&view.key));
+    }
+    if view.made {
+        let _ = write!(out, " — {}", strings::VIEW_MADE.get(host));
+    }
+    out
+}
+
 /// Of all warnings of the engine only these say that the picture is not what the author meant.
 const WARNINGS: [(&str, &Text); 4] = [
     ("ELK_NOT_INSTALLED", &strings::NO_ELK),
@@ -265,12 +307,13 @@ pub fn captions(host: Host, d: &Drawing) -> Vec<String> {
     }
     let warnings = WARNINGS.iter().filter(|w| d.warnings.iter().any(|d| d.code == w.0));
     out.extend(warnings.map(|w| w.1.get(host).into_owned()));
+    out.extend(d.warnings.iter().filter_map(|w| said(host, &w.code, &w.text)));
     out
 }
 
 /// JavaScript that gives a holder its answer. Texts from a document or from the engine go as strings, and page.js puts
-/// them on the page as text.
-pub fn call(host: Host, place: Place, answer: &Answer) -> String {
+/// them on the page as text. `view`: the one that the user has chosen there.
+pub fn call(host: Host, place: Place, answer: &Answer, view: Option<u64>) -> String {
     let mut js = format!("zn.drawn({}, {}, {{ engine: ", place.holder, place.turn);
     quote(&engine(place.language), &mut js);
     let mut add = |name: &str, text: &str| {
@@ -315,7 +358,14 @@ pub fn call(host: Host, place: Place, answer: &Answer) -> String {
             js.push(']');
         }
     }
-    js.push_str(" })");
+    let views = views::of(answer);
+    let _ = write!(js, ", view: {}, views: [", views::shown(views, view));
+    // There is nothing to choose from one.
+    for view in views.iter().filter(|_| views.len() > 1) {
+        quote(&view_label(host, view), &mut js);
+        js.push(',');
+    }
+    js.push_str("] })");
     js
 }
 
@@ -344,8 +394,10 @@ fn map(spots: &[Spot], js: &mut String) {
 
 /// The kind and the title, for VoiceOver.
 pub fn label(host: Host, d: &Drawing) -> String {
-    let kind = match KINDS.iter().find(|k| k.0 == d.kind) {
-        Some((_, name)) => name.get(host).into_owned(),
+    // Mermaid has other names than Structurizr.
+    let of_view = || ViewKind::ALL.into_iter().find(|k| k.name() == d.kind).map(kind_of_view);
+    let kind = match KINDS.iter().find(|k| k.0 == d.kind).map(|k| k.1).or_else(of_view) {
+        Some(name) => name.get(host).into_owned(),
         None => strings::OTHER_DIAGRAM.with(host, &d.kind),
     };
     if d.title.is_empty() {
@@ -357,6 +409,9 @@ pub fn label(host: Host, d: &Drawing) -> String {
 
 pub fn reason(host: Host, trouble: &Trouble) -> String {
     let text = match trouble {
+        Trouble::Failed(f) if !f.code.is_empty() => {
+            return said(host, &f.code, &f.message).unwrap_or_else(|| strings::ENGINE_FAILED.get(host).into_owned());
+        }
         Trouble::Failed(f) => match f.fault {
             Fault::Text if !f.message.is_empty() => return f.message.clone(),
             Fault::Text | Fault::Engine => &strings::ENGINE_FAILED,
@@ -365,12 +420,72 @@ pub fn reason(host: Host, trouble: &Trouble) -> String {
             Fault::Missing | Fault::Asked | Fault::Circle => return strings::NOT_LOADED.with(host, &f.message),
         },
         Trouble::Include(problem) => return included(host, problem),
+        Trouble::OfView(_, trouble) => return reason(host, trouble),
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
         Trouble::BadLink => &strings::BAD_DIAGRAM_ADDRESS,
         Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
         Trouble::NoAnswer => &strings::NO_DIAGRAM_ANSWER,
     };
     text.get(host).into_owned()
+}
+
+/// What `znotes-diagram` has to say about a text of Structurizr. `None`: znotes has no such text.
+fn said(host: Host, code: &str, values: &str) -> Option<String> {
+    let says = Says::ALL.iter().find(|s| s.code() == code)?;
+    Some(fill(&text_of(*says).get(host), values))
+}
+
+/// A value may have `{}` in it: nothing is put there.
+fn fill(text: &str, values: &str) -> String {
+    let mut values = values.split(NEXT);
+    let mut parts = text.split("{}");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out += &visible(values.next().unwrap_or_default());
+        out += part;
+    }
+    out
+}
+
+fn text_of(says: Says) -> &'static Text {
+    match says {
+        Says::NoWorkspace => &strings::DSL_NO_WORKSPACE,
+        Says::Unexpected => &strings::DSL_UNEXPECTED,
+        Says::Expected => &strings::DSL_EXPECTED,
+        Says::TooManyWords => &strings::DSL_TOO_MANY_WORDS,
+        Says::Twice => &strings::DSL_TWICE,
+        Says::NotClosed => &strings::DSL_NOT_CLOSED,
+        Says::TextNotClosed => &strings::DSL_TEXT_NOT_CLOSED,
+        Says::Exists => &strings::DSL_EXISTS,
+        Says::NotFound => &strings::DSL_NOT_FOUND,
+        Says::NotFoundAfter => &strings::DSL_NOT_FOUND_AFTER,
+        Says::WrongName => &strings::DSL_WRONG_NAME,
+        Says::WrongKey => &strings::DSL_WRONG_KEY,
+        Says::WrongValue => &strings::DSL_WRONG_VALUE,
+        Says::RelationExists => &strings::DSL_RELATION_EXISTS,
+        Says::ParentAndChild => &strings::DSL_PARENT_AND_CHILD,
+        Says::NoGroupSeparator => &strings::DSL_NO_GROUP_SEPARATOR,
+        Says::NotSupported => &strings::DSL_NOT_SUPPORTED,
+        Says::Removed => &strings::DSL_REMOVED,
+        Says::NotASystem => &strings::DSL_NOT_A_SYSTEM,
+        Says::NotAContainer => &strings::DSL_NOT_A_CONTAINER,
+        Says::NotInThisView => &strings::DSL_NOT_IN_THIS_VIEW,
+        Says::IsTheSubject => &strings::DSL_IS_THE_SUBJECT,
+        Says::NoExpression => &strings::DSL_NO_EXPRESSION,
+        Says::NoSuchView => &strings::DSL_NO_SUCH_VIEW,
+        Says::NoViewYet => &strings::DSL_NO_VIEW_YET,
+        Says::EmptyView => &strings::DSL_EMPTY_VIEW,
+        Says::Nothing => &strings::DSL_NOTHING,
+        Says::TooDeep => &strings::DSL_TOO_DEEP,
+        Says::TooManyElements => &strings::DSL_TOO_MANY_ELEMENTS,
+        Says::TooManyRelations => &strings::DSL_TOO_MANY_RELATIONS,
+        Says::TooManyViews => &strings::DSL_TOO_MANY_VIEWS,
+        Says::TooLongText => &strings::DSL_TOO_LONG_TEXT,
+        Says::TooLongValues => &strings::DSL_TOO_LONG_VALUES,
+        Says::Incomplete => &strings::DSL_INCOMPLETE,
+        Says::NoStyle => &strings::DSL_NO_STYLE,
+        Says::NoColor => &strings::DSL_NO_COLOR,
+    }
 }
 
 fn included(host: Host, problem: &Problem) -> String {
@@ -409,7 +524,7 @@ mod tests {
     }
 
     fn source(text: &str) -> Source {
-        Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None }
+        Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None, view: None }
     }
 
     fn place(tab: u64, holder: u32, turn: u32) -> Place {
@@ -427,6 +542,7 @@ mod tests {
             kind,
             title,
             warnings: vec![],
+            views: Default::default(),
             spots: vec![],
         }
     }
@@ -437,7 +553,8 @@ mod tests {
         assert!(["plantuml", "PlantUML", "puml", "c4plantuml", "UML"]
             .iter()
             .all(|n| language(n) == Some(Language::PlantUml)));
-        assert!(["", "mermaid2", "js", "umlx", "c4"].iter().all(|n| language(n).is_none()));
+        assert!(["structurizr", "Structurizr-DSL"].iter().all(|n| language(n) == Some(Language::Structurizr)));
+        assert!(["", "mermaid2", "js", "umlx", "c4", "dsl", "structurizr-json"].iter().all(|n| language(n).is_none()));
     }
 
     #[test]
@@ -452,8 +569,10 @@ mod tests {
         assert_eq!(d.ask(place(3, 1, 1), source("a")).unwrap().unwrap().0, number);
         assert_eq!(d.svg(number).unwrap().svg, "xxx");
         assert!(d.svg(number + 1).is_none());
-        // Another theme is another picture.
+        // Another theme is another picture, and so is another view.
         assert!(d.ask(place(3, 1, 2), Source { dark: true, ..source("a") }).is_none());
+        assert!(d.ask(place(4, 1, 1), Source { view: Some(1), ..source("a") }).is_none());
+        assert!(d.ask(place(5, 1, 1), Source { view: Some(2), ..source("a") }).is_none());
     }
 
     #[test]
@@ -509,6 +628,46 @@ mod tests {
             let job = *d.asked.keys().next().unwrap();
             let _ = d.drawn(job, Err(Trouble::TooLong));
             assert!(d.known.keys().map(|s| s.text.len()).sum::<usize>() <= KEPT);
+        }
+    }
+
+    #[test]
+    fn lists_of_views_make_room_too() {
+        let (mut d, _rx) = diagrams();
+        let one = |id: u64| View {
+            id,
+            kind: ViewKind::Container,
+            name: "Ж".repeat(80),
+            key: "k".repeat(80),
+            made: false,
+            first: id == 0,
+        };
+        let views = || -> crate::diagram_wire::Views { (0..500).map(one).collect() };
+        // 300 blocks: a list of each is as long as it may be, and every other one has an error.
+        for i in 0..300 {
+            assert!(d.ask(place(1, i, 1), source(&i.to_string())).is_none());
+            let job = *d.asked.keys().next().unwrap();
+            let answer = match i % 3 {
+                0 => Err(Trouble::OfView(views(), Box::new(Trouble::TooLong))),
+                1 => Ok(Drawing { views: views(), ..drawing(1) }),
+                _ => Err(Trouble::Failed(Failure { views: views(), ..Failure::new(Fault::Text, 1, "x") })),
+            };
+            let _ = d.drawn(job, answer);
+            let names = |k: &Known| views::of(&k.answer).len() * (size_of::<View>() + 240);
+            assert!(d.known.values().map(names).sum::<usize>() <= KEPT);
+        }
+        assert!(d.known.len() < 300);
+    }
+
+    #[test]
+    fn values_are_put_once() {
+        assert_eq!(fill("a {} b {} c", "{}\u{1f}x"), "a {} b x c");
+        assert_eq!(fill("a {} b {}", "1"), "a 1 b ");
+        assert_eq!(fill("no", "1\u{1f}2"), "no");
+        assert_eq!(fill("{}", "a\u{202e}b\n<i>"), "a\\u{202e}b\\u{a}<i>");
+        for says in Says::ALL {
+            let text = text_of(*says);
+            assert!(!text.en.is_empty(), "{says:?}");
         }
     }
 

@@ -527,6 +527,12 @@
     ]
   },
   "dev.znotes.markdown": {
+    "A name can have only Latin letters, digits, _ and -: {}": [
+      "a name from the diagram"
+    ],
+    "A view of this kind cannot show this element: {}": [
+      "name of the element"
+    ],
     "Could not load {}. To try again, refresh the preview.": [
       "address"
     ],
@@ -545,8 +551,23 @@
     "Loading will send the text of the diagram to {}": [
       "server, such as mermaid.ink"
     ],
+    "More than {} elements": [
+      "the most elements there may be"
+    ],
+    "More than {} levels of nesting": [
+      "the most levels there may be"
+    ],
+    "More than {} relationships, with the implied ones": [
+      "the most relationships there may be"
+    ],
+    "More than {} views": [
+      "the most views there may be"
+    ],
     "No access to the file: {}": [
       "path of the file"
+    ],
+    "Not a valid value: {}": [
+      "what is written in the diagram"
     ],
     "Not an ordinary file: {}": [
       "path of a folder or a device"
@@ -560,8 +581,20 @@
     "Showing {} of {}": [
       "first how many diagrams of the block are shown, then how many it has"
     ],
+    "Something is missing. It is written so: {}": [
+      "how the line is written, in the Structurizr language"
+    ],
+    "Structurizr has it, but znotes does not support it: {}": [
+      "a word of the Structurizr language"
+    ],
+    "Structurizr has no {} any more: use {}": [
+      "first an old word of the Structurizr language, then the word to use now"
+    ],
     "The address is put together from an included file, so znotes does not load it: {}": [
       "address"
+    ],
+    "The colors in lines {} were not applied: they must be #rrggbb or a known color name": [
+      "numbers of lines, such as “4, 7”"
     ],
     "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": [
       "path of the file"
@@ -575,8 +608,56 @@
     "The file is larger than 1 MB: {}": [
       "path or address of the file"
     ],
+    "The key of a view can have only Latin letters, digits, _ and -: {}": [
+      "the key of a view"
+    ],
+    "The model may be incomplete: commands in lines {} were not run": [
+      "numbers of lines, such as “4, 7”"
+    ],
     "The picture could not be saved: {}": [
       "why, a message of macOS"
+    ],
+    "The styling in lines {} is not supported and was skipped": [
+      "numbers of lines, such as “4, 7”"
+    ],
+    "There is no element, relationship or view named {}": [
+      "a name from the diagram"
+    ],
+    "There is no element, relationship or view named {}. Maybe it is made by {} in line {}: znotes does not run this command": [
+      "first a name from the diagram, then a command of the Structurizr language, such as !script, then number of the line"
+    ],
+    "This cannot be here: {}": [
+      "the word that is wrong"
+    ],
+    "This expression is not supported yet: {}": [
+      "a condition in the Structurizr language"
+    ],
+    "This is given twice: {}": [
+      "a word of the Structurizr language"
+    ],
+    "This name is already taken: {}": [
+      "a name from the diagram"
+    ],
+    "This relationship already exists: {} -> {}": [
+      "first name of the element the arrow starts at, then name of the element the arrow ends at"
+    ],
+    "This view is about a container, and this is something else: {}": [
+      "name of the element"
+    ],
+    "This view is about a softwareSystem, and this is something else: {}": [
+      "name of the element"
+    ],
+    "This view is about {}: it cannot be excluded": [
+      "name of the element"
+    ],
+    "This view is not supported yet: {}": [
+      "kind of the view, a word of the Structurizr language"
+    ],
+    "This view is not supported: {}": [
+      "kind of the view, a word of the Structurizr language"
+    ],
+    "Too many words; maybe quotes are missing. It is written so: {}": [
+      "how the line is written, in the Structurizr language"
     ],
     "znotes loads only https addresses with the name of a server: {}": [
       "address"

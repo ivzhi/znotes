@@ -494,8 +494,8 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         let text = block("graph TD; A-->B") + "\nafter\n"
         for (name, script, want) in [
             ("ends", "exit 1", "не дала верного ответа"),
-            ("noise", "head -c 1 >/dev/null; printf 'ZNS1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; sleep 1", "не дала верного ответа"),
-            ("html", "head -c 1 >/dev/null; printf 'ZNE2\\000\\007\\000\\000\\000\\000\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
+            ("noise", "head -c 1 >/dev/null; printf 'ZNS2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; sleep 1", "не дала верного ответа"),
+            ("html", "head -c 1 >/dev/null; printf 'ZNE3\\000\\007\\000\\000\\000\\000\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!\\000\\000\\000\\000\\000\\000\\000\\000'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
         ] {
             try? FileManager.default.removeItem(at: root.appendingPathComponent("plugins"))
             try launch([open(try file("\(name).md", text)), command("mode-split"), until(words, want, timeout: 20),
