@@ -5437,7 +5437,7 @@
         "en": "{}: C4 Containers",
         "note": "a command: inserts an example; containers are the second level of the C4 model of software architecture",
         "values": {
-          "{}": "“PlantUML” or “Mermaid”"
+          "{}": "“PlantUML”, “Mermaid” or “Structurizr”"
         },
         "text": ""
       },
@@ -5446,7 +5446,7 @@
         "en": "{}: C4 Context",
         "note": "a command: inserts an example; context is the first level of the C4 model of software architecture",
         "values": {
-          "{}": "“PlantUML” or “Mermaid”"
+          "{}": "“PlantUML”, “Mermaid” or “Structurizr”"
         },
         "text": ""
       },
@@ -5480,7 +5480,7 @@
       "{}: Sequence": {
         "ru": "{}: последовательность",
         "en": "{}: Sequence",
-        "note": "a command: inserts an example of a sequence diagram; {} is “PlantUML”, “Mermaid” or “Structurizr”",
+        "note": "a command: inserts an example of a sequence diagram; {} is “PlantUML” or “Mermaid”",
         "values": {
           "{}": "“PlantUML” or “Mermaid”"
         },

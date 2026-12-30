@@ -112,7 +112,7 @@ texts! {
     DIAGRAM: "Схема", "Diagram";
     // note: a short message: the command did nothing, because the block has no end and takes all the rest of the document
     NO_PLACE: "Блок кода или HTML не закрыт: схема не вставлена", "A block of code or HTML is not closed: no diagram was inserted";
-    // note: a command: inserts an example of a sequence diagram; {} is “PlantUML”, “Mermaid” or “Structurizr”
+    // note: a command: inserts an example of a sequence diagram; {} is “PlantUML” or “Mermaid”
     NEW_SEQUENCE: "{}: последовательность", "{}: Sequence";
     // note: a command: inserts an example; context is the first level of the C4 model of software architecture
     NEW_C4_CONTEXT: "{}: контекст C4", "{}: C4 Context";
