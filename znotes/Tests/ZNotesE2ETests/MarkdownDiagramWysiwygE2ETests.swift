@@ -222,17 +222,24 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
     }
 
     // IVZH-347: the second click of a double click does not answer the question that has just come. One after a pause does.
-    func testTheSecondClick() throws {
+    func testTheSecondClick() throws { try checkTheSecondClick(underTheCode: false) }
+
+    /// The same in the diagram under its code.
+    func testTheSecondClickUnderTheCode() throws { try checkTheSecondClick(underTheCode: true) }
+
+    private func checkTheSecondClick(underTheCode: Bool) throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
         let first = "https://example.com/t.puml", second = "https://example.org/moved.puml"
         _ = try file("common.puml", "class Common")
         let text = "x\n\n" + block("!include ../common.puml\n!include \(first)", "plantuml")
         let double = command("test-press-diagram", "double")
         try launch([open(try file("doc/a.md", text)), command("test-web", "\(first)\nmoved\n\(second)"),
-                    command("test-web", "\(second)\ntext\nclass Far"), command("mode-wysiwyg"), formatted, state("[Разрешить]", timeout: 40),
+                    command("test-web", "\(second)\ntext\nclass Far"), command("mode-wysiwyg"), formatted, state("[Разрешить]", timeout: 40)]
+                   + (underTheCode ? [select(at("common", text)), pause(300)] : []) + [ui("start"),
                     double, state("\"second\":1", timeout: 40), pause(1500), md("files"),
                     double, state("\"second\":2", timeout: 40), pause(1500), md("web"),
-                    press(0), drawn(1), md("drawn")])
+                    press(0), drawn(1), md("drawn"), ui("drawn")])
+        for name in ["start", "drawn"] { XCTAssertEqual(try shown(name).contains("!include"), underTheCode, name) }
         let requests = { (name: String) in try self.json(name + ".md")["requests"] as? [String] }
         XCTAssertEqual(try requests("files"), [])
         XCTAssertTrue(try texts("files").contains(first) && texts("files").contains("[Загрузить]"))
