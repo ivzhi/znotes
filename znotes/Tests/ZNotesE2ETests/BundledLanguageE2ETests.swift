@@ -33,7 +33,7 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
             let app = try launch(system: "en", [["op": "open", "path": path("a.md")], ["op": "new"], ["op": "type", "text": "РџСЂРёРІРµС‚"]] + find + [["op": "ui-open"],
                                   ["op": "ui-texts", "path": path("all-\(code)")], ["op": op, "path": path("ui-\(code)")], ["op": "quit"]],
                                  env: ["ZNOTES_LANG": code, "ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("support-\(code)")])
-            XCTAssertTrue(wait(60) { !app.isRunning }, code)
+            XCTAssertTrue(exits(app, within: 60), code)
         }
         return try Dictionary(uniqueKeysWithValues: codes.map { ($0, try XCTUnwrap(json("ui-\($0)") as? [[String: String]], $0)) })
     }
@@ -48,7 +48,7 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
             func plugin(_ name: String, _ steps: [[String: Any]]) throws -> (record: [String: Any], languages: [[String]]) {
                 let app = try launch(system: "en", steps + [["op": "pluginState", "path": path(name)], ["op": "quit"]], env: env)
                 let state = try dump(name)
-                XCTAssertTrue(wait { !app.isRunning })
+                XCTAssertTrue(exits(app))
                 let record = (state["plugins"] as? [[String: Any]])?.first { $0["id"] as? String == id }
                 return (try XCTUnwrap(record, name), state["languages"] as? [[String]] ?? [])
             }
@@ -70,7 +70,7 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
         for (off, other) in [("pt-PT", "pt-BR"), ("pt-BR", "pt-PT")] {
             let env = ["ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("without-\(off)"), "ZNOTES_TEST_ALERT_ANSWER": "first,restartForLanguage=second"]
             let app = try launch(system: "en", [["op": "disablePlugin", "name": "dev.znotes.lang.\(off.lowercased())"], ["op": "quit"]], env: env)
-            XCTAssertTrue(wait { !app.isRunning })
+            XCTAssertTrue(exits(app))
             XCTAssertEqual(try language(system: "\"\(off)\", \"ru\"", env: env), [other, "Sem título 1"], "without \(off)")
         }
     }
@@ -130,7 +130,7 @@ final class BundledLanguageE2ETests: LanguageE2ECase {
                                  env: ["ZNOTES_LANG": code, "ZNOTES_BUILTIN_PLUGINS_DIR": plugins, "ZNOTES_SUPPORT_DIR": path("support-\(code)")], region: "ru_RU")
             texts[code] = tabs(try dump("d-\(code)")).first?["text"] as? String
             statuses[code] = try dump("r-\(code)")["status"] as? String
-            XCTAssertTrue(wait { !app.isRunning })
+            XCTAssertTrue(exits(app))
         }
         XCTAssertNotNil(texts["ru"])
         for (code, number) in ["ru": "12\u{a0}345", "es": "12.345", "pt-BR": "12.345", "pt-PT": "12\u{a0}345"] {

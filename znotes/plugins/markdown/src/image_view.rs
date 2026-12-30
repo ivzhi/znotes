@@ -4,6 +4,7 @@
 use crate::diagram_block::height_of;
 use crate::figures::Act;
 use crate::includes::Needs;
+use crate::question::Question;
 use crate::strings;
 use crate::view::guarded;
 use objc2::rc::Retained;
@@ -13,6 +14,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 use znotes_plugin::Host;
 
 /// Height of a frame in points.
@@ -96,6 +98,8 @@ struct Ivars {
     load: Rc<dyn Fn(Allows)>,
     /// What the button allows now.
     allows: RefCell<Option<Allows>>,
+    /// What the frame says next to its button.
+    question: RefCell<Question<String>>,
     moved: Rc<dyn Fn()>,
     act: Rc<dyn Fn(Act)>,
     framed: Cell<bool>,
@@ -115,6 +119,9 @@ define_class!(
         #[unsafe(method(load:))]
         fn load(&self, _sender: Option<&AnyObject>) {
             guarded(self.ivars().host, || {
+                if !self.ivars().question.borrow().takes_answers(Instant::now()) {
+                    return;
+                }
                 let allows = self.ivars().allows.borrow().clone();
                 if let Some(allows) = allows {
                     (self.ivars().load)(allows);
@@ -205,6 +212,7 @@ impl ImageView {
             host,
             load,
             allows: RefCell::default(),
+            question: RefCell::default(),
             moved,
             act,
             framed: Cell::new(false),
@@ -312,6 +320,9 @@ impl ImageView {
             }
             Shown::Frame { note, button, whole } => {
                 self.clear();
+                if button.is_some() {
+                    self.root.ivars().question.borrow_mut().show(note.clone(), Instant::now());
+                }
                 let note = NSString::from_str(note);
                 set_lines(&self.label, *whole);
                 self.label.setStringValue(&note);

@@ -940,6 +940,13 @@ impl<'a> Page<'a> {
         &self.text[self.lines[line].text.clone()]
     }
 
+    /// Where the text of a line starts for the parser: it skips one U+FEFF at the start of the text, which is not a
+    /// column and has to stay the first character.
+    fn start(&self, line: usize) -> usize {
+        let skipped = line == 0 && self.text.starts_with('\u{feff}');
+        self.lines[line].text.start + if skipped { '\u{feff}'.len_utf8() } else { 0 }
+    }
+
     fn blank(&self, line: usize) -> bool {
         self.source(line).trim().is_empty()
     }
@@ -1890,8 +1897,7 @@ impl<'a> Page<'a> {
         }
         // A part of a word that would not be highlighted together with the rest.
         if style == Style::Highlight && self.glued_highlight(gone, &r) {
-            let word = |c: char| !crate::parse::is_word(c);
-            r.end = r.start + self.text[r.clone()].rfind(word).map_or(0, |i| i + 1);
+            r.end = r.start + self.text[r.clone()].trim_end_matches(crate::parse::is_word).len();
             r = self.trim(r);
         }
         if r.is_empty() {
@@ -2215,10 +2221,10 @@ impl<'a> Page<'a> {
         let mut ops = Ops::default();
         for (first, last) in self.groups(|b| !matches!(b.kind, BlockKind::Text(_)) || b.setext()) {
             let nl = self.newline(first);
-            let (start, end) = (self.lines[first].text.start, self.lines[last].text.end);
+            let (start, end) = (self.start(first), self.lines[last].text.end);
             let fence = "`".repeat(3.max(backticks(&self.text[start..end]) + 1));
             let p = self.prefix(first);
-            if first == last && p.content == end {
+            if first == last && p.content.max(start) == end {
                 // An empty line, maybe of a quote or a list item: the block is inside.
                 let marks = &self.text[start..end];
                 let (from, before) = if marks.trim().is_empty() {
@@ -2254,8 +2260,9 @@ impl<'a> Page<'a> {
         for b in blocks.into_iter().map(|b| &self.blocks[b]) {
             let BlockKind::Code { fenced, closed, offset } = b.kind else { continue };
             let line = |l: usize| &self.lines[l].text;
-            let head = &self.text[line(b.first).start..line(b.first).end];
-            let at = b.start - line(b.first).start;
+            let start = self.start(b.first);
+            let head = &self.text[start..line(b.first).end];
+            let at = b.start - start;
             let fence = at + head[at..].len() - head[at..].trim_start_matches([' ', '\t']).len();
             let width = columns(&below_note(&head[..fence])).saturating_sub(if fenced { offset } else { 4 });
             // Where the code starts in a line: after the marks of the quotes and items around.
@@ -2270,21 +2277,27 @@ impl<'a> Page<'a> {
                 line(l).start + source.find(outside).unwrap_or(source.len())
             };
             if !fenced {
+                // Before the code of the first line: up to four columns of spaces and tabs, and nothing else.
+                let column = |to: usize| columns(&below_note(&head[..to]));
+                let mut indent = fence;
+                while head[..indent].ends_with([' ', '\t']) && column(fence) - column(indent) < 4 {
+                    indent -= 1;
+                }
                 for l in b.first..=b.last {
-                    let from = if l == b.first { line(l).start + fence.saturating_sub(4) } else { code(l, width) };
-                    let to = if l == b.first { line(l).start + fence } else { code(l, width + 4) };
+                    let from = if l == b.first { start + indent } else { code(l, width) };
+                    let to = if l == b.first { start + fence } else { code(l, width + 4) };
                     ops.delete(from.min(to)..to);
                 }
                 continue;
             }
-            let from = line(b.first).start + fence - offset.min(fence);
+            let from = start + fence - offset.min(fence);
             let last = if closed { b.last - 1 } else { b.last };
             if last > b.first {
                 let to = code(b.first + 1, width);
                 let next = line(b.first + 1).start;
                 // The same spaces and marks in both lines: the next line keeps its own, maybe with a cursor there.
-                let same = self.text[line(b.first).start..from] == self.text[next..to];
-                ops.delete(if same { line(b.first).start..next } else { from..to });
+                let same = self.text[start..from] == self.text[next..to];
+                ops.delete(if same { start..next } else { from..to });
                 ops.delete(line(last).end..line(b.last).end);
             } else {
                 ops.delete(from..line(b.last).end);
@@ -2804,6 +2817,25 @@ mod tests {
         }
     }
 
+    /// A highlight next to a letter, taken off a word after a character of several bytes: as after an ASCII one.
+    #[test]
+    fn highlight_next_to_a_letter_after_wide_characters() {
+        // `¤` is the character, the other one is its ASCII pair.
+        for text in ["x==y ¤‹word›== z", "x==y ¤‹word›¤== z", "==it¤‹s›==x", "==a¤‹b›==c", "==а¤‹б›== в", "г==а¤‹б›=="]
+        {
+            for (wide, ascii) in [('«', '"'), ('—', '-'), ('“', '"'), ('’', '\''), ('\u{a0}', ' ')] {
+                // The plugin may refuse to change such a text: then for both.
+                let after = |c: char| {
+                    let (text, selection) = read(&text.replace('¤', &c.to_string()));
+                    let change = Page::new(&text, &selection).press(HIGHLIGHTER);
+                    change.map(|change| change.map(|c| write(&apply(&text, &c), &c.selection)))
+                };
+                let got = after(wide).map(|t| t.map(|t| t.replace(wide, &ascii.to_string())));
+                assert_eq!(got, after(ascii), "{wide:?} {text}");
+            }
+        }
+    }
+
     /// Each of two selections could be highlighted alone, but they become one, and `==` would be between letters.
     #[test]
     fn highlight_of_selections_that_meet() {
@@ -3117,6 +3149,49 @@ mod tests {
     #[test]
     fn code_block_of_several_lines() {
         press(CodeBlock, "‹# а\n\n- б\n> в›\nг", "```\n‹# а\n\n- б\n> в›\n```\nг");
+    }
+
+    /// The parser skips one U+FEFF at the start of the text: it stays first, and it is not a column.
+    #[test]
+    fn code_block_after_byte_order_mark() {
+        // One mark, then tabs: the code is indented, and the button takes four columns of it away.
+        press(CodeBlock, "\u{feff}\tа¦", "\u{feff}а¦");
+        press(CodeBlock, "\u{feff}\t\tа¦", "\u{feff}\tа¦");
+        press(CodeBlock, "\u{feff}\t\t\tа¦\n\t\t\tб", "\u{feff}\t\tа¦\n\t\tб");
+        press(CodeBlock, "\u{feff}  \tа¦", "\u{feff}а¦");
+        press(CodeBlock, "\u{feff}    а¦\n    б", "\u{feff}а¦\nб");
+        press(CodeBlock, "\u{feff}```\n а¦\n```", "\u{feff} а¦");
+        // Text: the button puts it in a block, after the first mark. The other marks are a part of the text.
+        for marks in ["\u{feff}", "\u{feff}\u{feff}\u{feff}"] {
+            let rest = &marks['\u{feff}'.len_utf8()..];
+            for tabs in ["", "\t", "\t\t"] {
+                // One mark and a tab make a block already, see above.
+                if rest.is_empty() && !tabs.is_empty() {
+                    continue;
+                }
+                let off = format!("{marks}{tabs}а¦");
+                let first = '\u{feff}';
+                toggle(CodeBlock, &off, &format!("{first}```\n{rest}{tabs}а¦\n```"));
+            }
+        }
+        toggle(CodeBlock, "\u{feff}¦", "\u{feff}```\n¦\n```");
+    }
+
+    /// Every cursor in the first line: the button works, and the first U+FEFF stays.
+    #[test]
+    fn code_block_at_every_place_after_byte_order_marks() {
+        for marks in 1..=3 {
+            for rest in ["", "а", "\tа", "\t\tа", "\t\t\t\tа", "  \tа", " \t а", "> \t\tа", "- \t\tа"] {
+                let text = "\u{feff}".repeat(marks) + rest;
+                for at in 0..=text.encode_utf16().count() as u32 {
+                    let page = Page::new(&text, &[Range16::new(at, 0)]);
+                    let Some(change) = page.press(CodeBlock).unwrap() else { continue };
+                    let new = apply(&text, &change);
+                    assert!(new.starts_with('\u{feff}'), "{text:?} {at} {new:?}");
+                    assert_eq!(new.matches('\u{feff}').count(), marks, "{text:?} {at} {new:?}");
+                }
+            }
+        }
     }
 
     // ---- FR-W14, the row of links --------------------------------------------------------------------------

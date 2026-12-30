@@ -1,0 +1,31 @@
+{
+  "id": "dev.znotes.csv",
+  "name": "CSV",
+  "version": "0.2.0",
+  "api_version": 1,
+  "library": "libznotes_csv.dylib",
+  "description": {
+    "ru": "Таблица и проверка CSV и TSV: ошибки в кавычках, число полей, разделитель, столбец под курсором.",
+    "en": "Shows CSV and TSV as a table and checks them: broken quotes, the number of fields, the delimiter, the column at the cursor.",
+    "es": "Muestra CSV y TSV como tabla y los comprueba: comillas incorrectas, número de campos, delimitador y columna del cursor.",
+    "pt-BR": "Mostra CSV e TSV como tabela e os verifica: aspas incorretas, número de campos, delimitador e coluna do cursor.",
+    "pt-PT": "Mostra CSV e TSV como tabela e verifica-os: aspas incorretas, número de campos, delimitador e coluna do cursor."
+  },
+  "authors": ["znotes"],
+  "permissions": ["editor.read", "ui"],
+  "activation": { "extensions": ["csv", "tsv"] },
+  "settings": [
+    {
+      "key": "check_typing",
+      "type": "bool",
+      "default": true,
+      "title": {
+        "ru": "Проверять при наборе",
+        "en": "Check while typing",
+        "es": "Comprobar al escribir",
+        "pt-BR": "Verificar ao digitar",
+        "pt-PT": "Verificar ao escrever"
+      }
+    }
+  ]
+}

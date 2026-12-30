@@ -96,8 +96,11 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     if name == "test-eval" {
         return eval(app, key, arg);
     }
-    // A button of the error of the first diagram in the text that has one: `<number>[ <address>]`.
+    // A button of the error of the first diagram in the text that has one: `<number>[ <address>]`, or `double`.
     if name == "test-press-diagram" {
+        if arg == "double" {
+            return double(app, key, None);
+        }
         let (number, before) = arg.split_once(' ').map_or((arg, None), |(n, address)| (n, Some(address)));
         return app.press_diagram(key, number.parse().unwrap_or(0), before).ok_or(Error::PLUGIN);
     }
@@ -124,10 +127,51 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     Ok(())
 }
 
-/// The button of a frame: `[<address of the image>[\n<how>]]`. How: `twice`, or an address that the frame asks for from
-/// the moment between the press and its handling.
+/// Two clicks on the first button of a frame, or of a diagram without `url`. The second one comes as soon as the next
+/// question is there.
+fn double(app: &mut App, key: u64, url: Option<String>) -> Result<()> {
+    let was = question(app, key, url.as_deref()).ok_or(Error::PLUGIN)?;
+    press_first(app, key, url.as_deref());
+    second_click(app, key, url, was);
+    Ok(())
+}
+
+fn question(app: &App, key: u64, url: Option<&str>) -> Option<String> {
+    let look = app.tabs.get(&key)?.look.as_ref()?;
+    match url {
+        Some(url) => look.question(url),
+        None => look.question_of_diagram(),
+    }
+}
+
+fn press_first(app: &mut App, key: u64, url: Option<&str>) {
+    if url.is_none() {
+        app.press_diagram(key, 0, None);
+    } else if let Some(look) = app.tabs.get(&key).and_then(|t| t.look.as_ref()) {
+        look.press(url);
+    }
+}
+
+fn second_click(app: &mut App, key: u64, url: Option<String>, was: String) {
+    if question(app, key, url.as_deref()).is_some_and(|q| q != was) {
+        press_first(app, key, url.as_deref());
+        app.second_clicks += 1;
+        return;
+    }
+    let host = app.host;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        later(host, move |a| second_click(a, key, url, was));
+    });
+}
+
+/// The button of a frame: `[<address of the image>[\n<how>]]`. How: `twice`, `double`, or an address that the frame
+/// asks for from the moment between the press and its handling.
 fn press_load(app: &mut App, key: u64, arg: &str) -> Result<()> {
     let (url, how) = arg.split_once('\n').unwrap_or((arg, ""));
+    if how == "double" {
+        return double(app, key, Some(url.into()));
+    }
     let look = app.tabs.get(&key).and_then(|t| t.look.as_ref()).ok_or(Error::PLUGIN)?;
     let one = Some(url).filter(|u| !u.is_empty());
     if !how.is_empty() && how != "twice" {
@@ -190,7 +234,8 @@ fn state(app: &App, key: u64) -> String {
         out.push_str(if i > 0 { "," } else { "" });
         quote(url, &mut out);
     }
-    let _ = write!(out, "],\"goal\":{},\"held\":{}", app.goal.is_some(), app.held.as_ref().map_or(0, Vec::len));
+    let _ = write!(out, "],\"second\":{}", app.second_clicks);
+    let _ = write!(out, ",\"goal\":{},\"held\":{}", app.goal.is_some(), app.held.as_ref().map_or(0, Vec::len));
     if let Some(t) = app.tabs.get(&key) {
         let fail = match t.fail {
             None => "",

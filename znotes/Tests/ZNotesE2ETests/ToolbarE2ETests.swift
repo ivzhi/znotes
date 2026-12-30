@@ -36,7 +36,7 @@ final class ToolbarE2ETests: XCTestCase {
         try p.run()
         let deadline = Date().addingTimeInterval(30)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { p.terminate(); XCTFail("app did not finish") }
+        if p.isRunning { reportStuck(p); p.terminate(); XCTFail("app did not finish") }
     }
 
     private func toolbarDump() throws -> [String: Any] {
