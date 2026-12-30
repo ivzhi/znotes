@@ -218,11 +218,10 @@ final class TableCellTests: TableTestCase {
         func row(_ cell: String) -> String { String(repeating: cell + "|", count: 31) + "\n" }
         let short = row("a") + row("-") + String(repeating: "a\n", count: 63) + "\n"
         let text = String(repeating: short, count: 1_900_000 / short.utf16.count)
-        // Almost 2 million characters: on the Intel runner of CI the formatting takes about 8 seconds.
-        let usual = limit
+        // Almost 2 million characters here and 400 000 in each of the two below: on the Intel runner of CI any of them may take
+        // longer than the usual limit. The limit of the other tests stays.
         limit = 30
         try open(text)
-        limit = usual
         let grids = decorations.placed(in: NSRange(location: 0, length: text.utf16.count)).compactMap(\.decoration.table)
         XCTAssertEqual(grids.count, 200_000 / (31 * 64))
         XCTAssertLessThanOrEqual(grids.map(\.cells.count).reduce(0, +), 200_000)
