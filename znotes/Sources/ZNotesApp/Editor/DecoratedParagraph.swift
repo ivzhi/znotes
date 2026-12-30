@@ -159,8 +159,10 @@ struct DecorationStyler {
     private static let hiddenFont = NSFont.systemFont(ofSize: 0.01)
 
     /// `s` is the paragraph at `range`; `content` is the same without the line break. `isLast`: there is nothing after it.
-    func apply(_ placed: [DecorationStore.Placed], to s: NSMutableAttributedString, at range: NSRange, content: NSRange, isLast: Bool = false) -> ParagraphLook {
-        var look = ParagraphLook()
+    /// `code`: the tokens of every decoration with code, relative to the paragraph.
+    func apply(_ placed: [DecorationStore.Placed], to s: NSMutableAttributedString, at range: NSRange, content: NSRange, isLast: Bool = false,
+               code: [[Token]] = []) -> ParagraphLook {
+        var look = ParagraphLook(), code = code.makeIterator()
         guard s.length > 0 else { return look }
         let em = (s.attribute(.font, at: 0, effectiveRange: nil) as? NSFont ?? mono).pointSize
         func local(_ r: NSRange) -> NSRange? {
@@ -174,12 +176,16 @@ struct DecorationStyler {
         /// So many blocks are around the text of the last of them.
         var outer = 0
         for p in placed {
+            let tokens = p.decoration.syntax == nil ? nil : code.next()
             guard let r = local(p.decoration.range) else {
                 if p.decoration.kind == .block { insets.append((look.indent, look.tail)) }
                 continue
             }
             switch p.decoration.kind {
-            case .style: style(p.decoration, r, s, &look)
+            case .style:
+                style(p.decoration, r, s, &look)
+                // Over the color of a quote around it.
+                for t in tokens ?? [] { s.addAttribute(.foregroundColor, value: Theme.color(for: t.kind), range: t.range) }
             case .block:
                 let d = p.decoration, hasBar = Theme.color(token: d.bar) != nil
                 look.indent += CGFloat(d.layout?.indent ?? 0) * em
