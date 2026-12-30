@@ -47,7 +47,7 @@ final class VanishedFileE2ETests: LanguageE2ECase {
         try write("a.txt", "text")
         let app = try launch(system: "en", [open("a.txt"), ["op": "type", "text": "edit "], ["op": "remove-file", "path": path("a.txt")],
                                             ["op": "notice-wait", "text": "a.txt"], ["op": "session-wait"], ["op": "mark", "path": path("mark")]])
-        XCTAssertTrue(wait(60) { self.read("mark") != nil })
+        XCTAssertTrue(appears(path("mark"), from: app, within: 60))
         kill(app.processIdentifier, SIGKILL)
         app.waitUntilExit()
 
