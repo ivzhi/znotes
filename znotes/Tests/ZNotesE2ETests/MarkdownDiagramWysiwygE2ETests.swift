@@ -502,11 +502,16 @@ final class MarkdownDiagramWysiwygE2ETests: MarkdownTestCase {
         for (name, first, next) in [("quote", "> ", "> "), ("item", "- ", "  ")] {
             let source = inside(first, next, small), text = "above\n\n" + source + "\nbelow\n", start = at(source, text)
             let end = start + (source as NSString).length - 1, lines = 4
-            try launch([["op": "window-grow", "size": 200], open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, drawn, pause(300),
-                        select(start - 1), key("moveDown"), pause(200), ui(name + "-in")] + (0..<lines).map { _ in key("moveDown") } + [pause(200), ui(name + "-down"),
-                        key("moveUp"), pause(200), ui(name + "-in-up")] + (0..<lines).map { _ in key("moveUp") } + [pause(200), ui(name + "-up"),
-                        select(at("-->", text), 3), type("--"), state("последний верный", timeout: 20), pause(300), md(name + "-bad"),
-                        escape, pause(300), md(name + "-out"), ui(name + "-out"), select(at("--", text), 2), type("-->"), pause(1500), md(name + "-mended")])
+            var steps: [[String: Any]] = [["op": "window-grow", "size": 200], open(try file(name + ".md", text)), command("mode-wysiwyg"), formatted, drawn, pause(300)]
+            steps += [select(start - 1), key("moveDown"), pause(200), ui(name + "-in")]
+            for _ in 0..<lines { steps.append(key("moveDown")) }
+            steps += [pause(200), ui(name + "-down"), key("moveUp"), pause(200), ui(name + "-in-up")]
+            for _ in 0..<lines { steps.append(key("moveUp")) }
+            steps += [pause(200), ui(name + "-up")]
+            steps += [select(at("-->", text), 3), type("--"), state("последний верный", timeout: 20), pause(300), md(name + "-bad")]
+            steps += [escape, pause(300), md(name + "-out"), ui(name + "-out")]
+            steps += [select(at("--", text), 2), type("-->"), pause(1500), md(name + "-mended")]
+            try launch(steps)
             for step in ["-in", "-in-up"] {
                 let caret = try selection(name + step)[0]
                 XCTAssertTrue(start <= caret && caret <= end, "\(name)\(step) \(caret)")
