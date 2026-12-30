@@ -37,8 +37,9 @@ final class TableGridView: NSView {
         /// The longest word. Measured when the table does not fit.
         var word: CGFloat?
         var isOneLine = true
-        /// The same for all these widths: the lines break at the same places.
-        var height: (widths: ClosedRange<CGFloat>, height: CGFloat)?
+        /// Each is the same for all its widths. All that were needed so far: when a row gets one more line, the scroll bar may
+        /// go and come back, and the table is measured in two rooms in turn.
+        var heights: [(widths: ClosedRange<CGFloat>, height: CGFloat)] = []
     }
 
     /// Around the text of a cell, in whole points: the text stands on them.
@@ -68,6 +69,8 @@ final class TableGridView: NSView {
 
     /// Cells whose look was made so far (tests: a key makes only one).
     private(set) var cellsMade = 0
+    /// Times the height of a cell was not known for a width (tests).
+    private(set) var heightsMeasured = 0
 
     init(id: DecorationStore.WidgetID, grid: TableGrid, owner: EditorDecorations) {
         self.id = id
@@ -173,7 +176,7 @@ final class TableGridView: NSView {
         var look = look
         look.text = text
         look.word = nil
-        look.height = nil
+        look.heights = []
         let s = text.string as NSString
         look.isOneLine = s.rangeOfCharacter(from: .newlines).location == NSNotFound
         look.width = 0
@@ -256,14 +259,19 @@ final class TableGridView: NSView {
     }
 
     private func height(of i: Int, width: CGFloat) -> CGFloat {
-        if let known = looks[i].height, known.widths.contains(width) { return known.height }
+        if let known = looks[i].heights.first(where: { $0.widths.contains(width) }) { return known.height }
+        heightsMeasured += 1
         let (height, least) = CellTypesetter.shared.height(of: looks[i].text, font: font, width: width, isOneLine: looks[i].isOneLine && looks[i].width <= width)
-        var widths = min(least, width)...width
-        // Every letter typed in one column may move the others by a point or two.
-        if let known = looks[i].height, known.height == height {
-            widths = min(known.widths.lowerBound, widths.lowerBound)...max(known.widths.upperBound, widths.upperBound)
+        let widths = min(least, width)...width
+        // Every letter typed in one column may move the others by a point or two. Between two widths with as many lines there
+        // are as many, but only without letters higher than a row: with them a wider cell may be the higher one.
+        let hasPlainRows = height.truncatingRemainder(dividingBy: PageLook.lineHeight(font)) == 0
+        if hasPlainRows, let k = looks[i].heights.firstIndex(where: { $0.height == height }) {
+            let known = looks[i].heights[k].widths
+            looks[i].heights[k].widths = min(known.lowerBound, widths.lowerBound)...max(known.upperBound, widths.upperBound)
+        } else {
+            looks[i].heights.append((widths, height))
         }
-        looks[i].height = (widths, height)
         return height
     }
 
