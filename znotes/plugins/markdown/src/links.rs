@@ -46,8 +46,42 @@ pub fn action(href: &str, folder: Option<&Path>) -> Action {
     }
 }
 
+/// May a link in a picture of a diagram be clicked? Nobody sees its address before, so it has to be plain: a browser
+/// would forgive spaces around it and signs that are not seen.
+pub fn is_active(href: &str) -> bool {
+    let is_plain = href.trim() == href && !href.contains(|c: char| c.is_control());
+    is_plain && action(href, None) != Action::Nothing
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn links_of_diagrams() {
+        for good in
+            ["https://a.b/?x=1#y", "HTTP://a.b:80", "mailto:a@b.c", "docs/a b.md", "../x.md", "#head", "a.md?b:c"]
+        {
+            assert!(is_active(good), "{good}");
+        }
+        for bad in [
+            "",
+            " https://a.b",
+            "https://a.b\n",
+            "java\tscript:alert(1)",
+            "javascript:alert(1)",
+            "JavaScript:x",
+            "java script:x",
+            "file:///etc/hosts",
+            "data:text/html,x",
+            "//a.b/x",
+            "x-apple:y",
+            "https\u{0}://a.b",
+            " javascript:x",
+            "\u{85}https://a.b",
+        ] {
+            assert!(!is_active(bad), "{bad:?}");
+        }
+    }
+
     use super::*;
     use crate::files::tests::Folder;
 

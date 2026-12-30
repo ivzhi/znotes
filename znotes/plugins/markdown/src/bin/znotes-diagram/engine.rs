@@ -192,6 +192,7 @@ impl Engine {
                     kind: part(6),
                     title: part(7),
                     warnings: warnings.map(|i| Warning { code: part(i), text: part(i + 1) }).collect(),
+                    spots: Vec::new(),
                 })
             }
             "failed" if length >= 4 => Err(Failure {

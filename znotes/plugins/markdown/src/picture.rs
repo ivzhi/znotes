@@ -9,7 +9,7 @@ use crate::diagram::{self, Answer, Place};
 use crate::diagram_load::{Source, Trouble};
 use crate::diagram_sheet::{bitmap, is_app_dark};
 use crate::diagram_wire::{Backing, Failure, Fault, Language, Part, LARGEST_TEXT, MOST_PIXELS};
-use crate::figures::{Act, Wanted};
+use crate::figures::{Act, Origin, Wanted};
 use crate::files;
 use crate::image_load::{self, address, Picture};
 use crate::image_view::{Allows, Button};
@@ -355,7 +355,7 @@ impl App {
         };
         // A copy of a diagram without colors of its own is light.
         let source = Source { dark: source.dark && act == Act::Open, ..source };
-        self.want(Wanted { tab: key, act, source, large: false, quiet: false });
+        self.want(Wanted { tab: key, act, source, from: Origin::Image, large: false, quiet: false });
     }
 
     /// A command of the menu when the cursor is in the line of such an image. `false`: it is not.
