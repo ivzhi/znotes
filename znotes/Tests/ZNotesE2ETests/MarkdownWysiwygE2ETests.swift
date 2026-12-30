@@ -636,10 +636,10 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
     private let layers = "<svg xmlns='http://www.w3.org/2000/svg' width='2000' height='2000'>"
         + String(repeating: "<path d='M0 0H2000V2000H0Z' fill='#00f' fill-opacity='.01'/>", count: 100_000) + "</svg>"
     private let program = "znotes-markdown-image"
-    /// Scrolls to an image and waits until it is loaded. `far`: those above it are loaded too, become larger and move it away.
-    private func see(_ name: String, in text: String, far: Bool = false) -> [[String: Any]] {
-        let scroll: [String: Any] = ["op": "scroll-text", "range": [at("](\(name))", text), 0]]
-        return (far ? [scroll, pause(400), scroll, pause(400), scroll] : [scroll]) + [state("\"\(name)\":\"image (", timeout: 20)]
+    /// Scrolls to an image and waits until it is loaded. There has to be enough text below it: at the end of the text it is
+    /// not at the top, and those above it are loaded too, become larger and move it off the screen.
+    private func see(_ name: String, in text: String) -> [[String: Any]] {
+        [["op": "scroll-text", "range": [at("![](\(name))", text), 0]], state("\"\(name)\":\"image (", timeout: 20)]
     }
 
     // Images that take long: at most two processes at once and no work in znotes itself; none is left when the tab is closed.
@@ -744,16 +744,19 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let noise = try png("", 1000, 1000, noise: true)
         try FileManager.default.createDirectory(atPath: path("img"), withIntermediateDirectories: true)
         for i in 0..<30 { try noise.write(to: root.appendingPathComponent("img/\(i).png")) }
-        let text = "x\n\n" + (0..<30).map { "![](img/\($0).png)" }.joined(separator: "\n\n") + "\n\nend"
-        let first = see("img/0.png", in: text), last = see("img/29.png", in: text, far: true)
+        let text = "x\n\n" + (0..<30).map { "![](img/\($0).png)" }.joined(separator: "\n\n") + "\n\n" + String(repeating: "text\n\n", count: 60) + "end"
+        let first = see("img/0.png", in: text), last = see("img/29.png", in: text)
         func on(_ window: Int, _ step: [String: Any]) -> [String: Any] { step.merging(["window": window]) { $1 } }
         var steps = [open(try file("a.md", text)), command("mode-wysiwyg"), state("img/0.png"), md("first")]
-        steps += last + first
+        // The first ones are loaded while the last one is on the screen: it does not move.
+        steps += last + [pause(500), ui("last")] + first
         steps += [open(try file("b.md", text)), ["op": "select-tab", "index": 0], pause(100), ["op": "select-tab", "index": 1]] + first + last
         steps += [["op": "action", "name": "newWindow:"], pause(300), on(1, open(try file("c.md", text)))]
         steps += (first + last).map { on(1, $0) } + first.map { on(0, $0) } + [ui("s")]
         try launch(steps)
         XCTAssertNil(try images("first")["img/29.png"], "not on the screen yet")
+        let place = (text as NSString).range(of: "![](img/29.png)"), top = try visible("last").location
+        XCTAssertTrue(place.location <= top && top <= NSMaxRange(place), "the screen starts at \(top), not at \(place)")
         XCTAssertEqual(try json("s.ui")["notifications"] as? [String], [])
     }
 

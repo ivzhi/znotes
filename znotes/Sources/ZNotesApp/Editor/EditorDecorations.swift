@@ -308,6 +308,7 @@ final class EditorDecorations {
 
     /// The row that has to stay where it is on the screen when the heights above it change: that of the caret, or the first
     /// one when the caret is not on the screen. nil: nothing above it changes.
+    /// Heights above the screen may be estimates: when the first row changes, TextKit learns the real ones and moves the text.
     private func anchor(ifChangedFrom start: Int) -> (offset: Int, y: CGFloat)? {
         // While the width changes, the editor keeps the row at the top itself.
         guard textView.window != nil, textView.topToPutBack == nil else { return nil }
@@ -317,7 +318,7 @@ final class EditorDecorations {
         let caret = activeCell?.range.location ?? textView.selectedRange().location
         let line = lines.start(ofLine: lines.line(at: min(caret, lines.length)))
         let row = rows.first { $0.range.location == line } ?? rows.first { NSLocationInRange(caret, $0.range) } ?? top
-        return start < row.range.location ? (row.range.location, row.minY - visible.minY) : nil
+        return start < row.range.location || start == top.range.location && start > 0 ? (row.range.location, row.minY - visible.minY) : nil
     }
 
     // MARK: Blocks and rules
