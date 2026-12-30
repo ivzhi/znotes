@@ -56,6 +56,66 @@ final class CSVTableTests: XCTestCase {
         try? FileManager.default.removeItem(at: support)
     }
 
+    /// The color of a character in the text.
+    private func textColor(_ location: Int) -> NSColor? {
+        let e = doc.editor!, start = e.lineIndex.start(ofLine: e.lineIndex.line(at: location))
+        guard let tlm = e.textView.textLayoutManager, let at = tlm.location(tlm.documentRange.location, offsetBy: start),
+              let p = tlm.textLayoutFragment(for: at)?.textElement as? NSTextParagraph else { return nil }
+        return p.attributedString.attribute(.foregroundColor, at: location - start, effectiveRange: nil) as? NSColor
+    }
+
+    /// The text has been read and is in the table.
+    private func waitForReading(_ delimiter: String) throws {
+        try wait("read again") {
+            let s = try state()
+            return s["delimiter"] as? String == delimiter && s["busy"] as? Bool == false && (s["table"] as? [String: Any])?["ready"] as? Bool == true
+        }
+    }
+
+    // MARK: Colors of the columns in the text
+
+    func testAnotherDelimiterUnderTheTableGivesOtherColors() throws {
+        try open("a,b;c,d\n1,2;3,4\n", table: false)
+        run("delimiter-1")
+        wait("the colors of the comma") { textColor(2) == .linkColor }
+        try showTable()
+        run("delimiter-2")
+        try waitForReading("semicolon")
+        run("table")
+        waitForText()
+        wait("the colors of the semicolon") { textColor(4) == .linkColor && textColor(2) == textColor(0) }
+        XCTAssertNotEqual(textColor(0), .linkColor)
+    }
+
+    func testUndoUnderTheTableGivesOtherColors() throws {
+        try open("a,b,c\n1,2,3\n", table: false)
+        wait("colors") { textColor(2) == .linkColor }
+        let tv = doc.editor!.textView
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
+        tv.insertText("\"x,y\",", replacementRange: NSRange(location: NSNotFound, length: 0))
+        wait("colors after typing") { textColor(6) == .linkColor }
+        try showTable()
+        doc.undoManager.undo()
+        try waitForReading("comma")
+        run("table")
+        waitForText()
+        wait("the colors as before") { textColor(2) == .linkColor && textColor(4) == .secondaryLabelColor }
+        XCTAssertNotEqual(textColor(0), .linkColor)
+    }
+
+    /// Nothing of them is left when they are turned off while the table is shown.
+    func testColorsAreTurnedOffUnderTheTable() throws {
+        try open("a,b\n1,2\n", table: false)
+        wait("colors") { textColor(2) == .linkColor }
+        try showTable()
+        run("delimiter-1")
+        try waitForReading("comma")
+        run("colors")
+        run("table")
+        waitForText()
+        wait("no colors") { textColor(2) == textColor(0) }
+    }
+
     // MARK: Cells
 
     /// The values are those of the file, whatever they look like, and the file is not touched.

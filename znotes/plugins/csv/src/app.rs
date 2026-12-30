@@ -1,6 +1,7 @@
 //! The plugin: tabs, commands, events of the host.
 
 use crate::check::{utf16, Finding, Report};
+use crate::colors::{self, Why};
 use crate::delimiter::detect;
 use crate::doc::{self, Choice, Columns, Issues, Summary};
 use crate::forms::{announce, auto_title, Shown, Window};
@@ -27,7 +28,8 @@ const LONGEST_RECORD: u32 = 65_536;
 const NOTE: Duration = Duration::from_secs(2);
 /// What the plugin needs from znotes.
 const NEEDS: [&str; 3] = ["panels.cover", "status", "commands.any_tab"];
-const LAYER: u32 = 0;
+/// Marks of issues: over the colors of the columns.
+const LAYER: u32 = 1;
 const SETTING: &str = "check_typing";
 /// Texts before and after changes of the delimiter that are known again.
 const REMEMBERED: usize = 32;
@@ -111,7 +113,12 @@ pub struct Tab {
     pub own: bool,
     tsv: bool,
     pub choice: Choice,
-    columns: Option<Columns>,
+    pub columns: Option<Columns>,
+    /// Chosen for the tab: colors of the columns. `None`: as in the settings.
+    pub colors: Option<bool>,
+    /// The part of the text that has them now, and how many pieces.
+    pub painted: Option<Range16>,
+    pub colored: usize,
     /// The last check of the whole text is out of date, or there was none.
     is_stale: bool,
     /// Of the whole text.
@@ -139,6 +146,7 @@ pub struct App {
     pub host: Host,
     testing: bool,
     check_typing: bool,
+    pub color_columns: bool,
     pub tabs: HashMap<Key, Tab>,
     pub worker: Worker,
     pub window: Option<Window>,
@@ -151,6 +159,8 @@ pub struct App {
     pub checks: u32,
     /// Tests: the time of the edit that changes a delimiter.
     pub applying: Duration,
+    /// Tests: the longest time to color the visible part.
+    pub painting: Duration,
 }
 
 impl App {
@@ -164,6 +174,7 @@ impl App {
             ("next", &strings::NEXT),
             ("previous", &strings::PREVIOUS),
             ("convert", &strings::CONVERT),
+            ("colors", &strings::COLORS),
         ] {
             host.register_command(&Command::titled(id, &title.get(host)).any_tab())?;
         }
@@ -179,6 +190,7 @@ impl App {
             host,
             testing: std::env::var_os("ZNOTES_TEST_SCRIPT").is_some(),
             check_typing: host.setting_bool(SETTING).unwrap_or(true),
+            color_columns: host.setting_bool(colors::SETTING).unwrap_or(true),
             tabs: HashMap::new(),
             worker: Worker::new(Arc::new(move |out| later(host, |a| a.worker_says(out)))),
             window: None,
@@ -188,6 +200,7 @@ impl App {
             typing: Duration::ZERO,
             checks: 0,
             applying: Duration::ZERO,
+            painting: Duration::ZERO,
         })
     }
 
@@ -206,13 +219,17 @@ impl App {
     fn react(&mut self, event: Event<'_>) -> Result<()> {
         match event {
             Event::DocAttached(doc) => {
+                let state = doc.state()?;
                 let tab = Tab {
                     doc,
                     is_awake: false,
                     own: false,
                     tsv: false,
-                    choice: Choice::decode(&doc.state()?),
+                    choice: Choice::decode(&state),
                     columns: None,
+                    colors: colors::decode(&state),
+                    painted: None,
+                    colored: 0,
                     is_stale: true,
                     whole: None,
                     part: None,
@@ -237,12 +254,17 @@ impl App {
                 self.window.take_if(|w| w.key == key);
                 self.tabs.remove(&key);
             }
-            Event::ActiveDocChanged(Some(doc)) | Event::Scroll(doc) => self.wake(doc.handle())?,
+            Event::ActiveDocChanged(Some(doc)) | Event::Scroll(doc) => {
+                self.wake(doc.handle())?;
+                self.paint(doc.handle(), Why::Scroll);
+            }
             // "Save As" may have given the file another extension.
             Event::DidSave(doc) => self.look_at_name(doc.handle())?,
             Event::TextChanged { doc, range, text, .. } => {
                 self.wake(doc.handle())?;
                 self.edited(doc.handle(), range, utf16(text.as_bytes()) as u32)?;
+                // Drawn together with the edit.
+                self.paint(doc.handle(), Why::Edit);
             }
             Event::SelectionChanged(doc) => {
                 let key = doc.handle();
@@ -254,7 +276,13 @@ impl App {
             }
             Event::PanelVisibility { doc, panel, visible } => self.panel_turned(doc.handle(), panel, visible)?,
             Event::PanelDestroyed { doc, panel } => self.panel_destroyed(doc.handle(), panel),
-            Event::SettingsChanged { key } if key.is_empty() || key == SETTING => {
+            Event::SettingsChanged { key } if key.is_empty() || [SETTING, colors::SETTING].contains(&key) => {
+                let on = self.host.setting_bool(colors::SETTING).unwrap_or(true);
+                if std::mem::replace(&mut self.color_columns, on) != on {
+                    for key in self.own_tabs() {
+                        self.paint(key, Why::Change);
+                    }
+                }
                 let on = self.host.setting_bool(SETTING).unwrap_or(true);
                 if std::mem::replace(&mut self.check_typing, on) != on {
                     for key in self.own_tabs() {
@@ -285,6 +313,7 @@ impl App {
             "next" => self.go(key, true),
             "previous" => self.go(key, false),
             "convert" => self.ask(key),
+            "colors" => self.switch_colors(key),
             "header" if self.choose_for_part(key, None) => self.show_toolbar(key),
             "header" => {
                 let choice = self.tabs[&key].choice;
@@ -335,6 +364,7 @@ impl App {
             (tab.work, tab.whole, tab.part) = (None, None, None);
             tab.doc.clear_decorations(LAYER)?;
             self.worker.stop(key);
+            self.paint(key, Why::Change);
         }
         self.show_toolbar(key)?;
         self.show_status(key)
@@ -419,7 +449,7 @@ impl App {
             return Ok(false);
         }
         tab.choice = choice;
-        tab.doc.set_state(choice.encode().as_bytes())?;
+        tab.save()?;
         Ok(true)
     }
 
@@ -438,7 +468,7 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         tab.choice = choice;
         tab.is_stale = true;
-        tab.doc.set_state(choice.encode().as_bytes())?;
+        tab.save()?;
         if tab.own {
             tab.part = None;
             self.start(key, Duration::ZERO, false, None, None);
@@ -625,6 +655,7 @@ impl App {
                 (t.work, t.columns, t.whole, t.part) = (None, None, None, None);
             });
             doc.clear_decorations(LAYER)?;
+            self.paint(key, Why::Change);
             let is_closed = self.close_stale_table(key)?;
             let largest = LARGEST.to_string();
             let text = match kind {
@@ -635,15 +666,7 @@ impl App {
             // VoiceOver says it only when it was asked for.
             return if asked { self.tell(key, &text) } else { self.note(key, &text) };
         }
-        let mut length = (total - at).min(PIECE);
-        let piece = match doc.text_range(Range16::new(at, length)) {
-            // In the middle of a pair of surrogates.
-            Err(Error::OUT_OF_RANGE) if length > 1 => {
-                length -= 1;
-                doc.text_range(Range16::new(at, length))?
-            }
-            other => other?,
-        };
+        let (piece, length) = colors::read(doc, Range16::new(at, (total - at).min(PIECE)))?;
         self.worker.give(key, job, piece, at + length, total);
         self.longest = self.longest.max(clock.elapsed());
         Ok(())
@@ -730,7 +753,11 @@ impl App {
                 doc.set_decorations(work.rev.unwrap_or(0), LAYER, &marks)?;
             }
         }
-        if own && tab.is_stale {
+        let is_stale = tab.is_stale;
+        if work.part.is_none() {
+            self.paint(key, Why::Change);
+        }
+        if own && is_stale {
             // The check of a part has come instead of that of the whole text.
             self.start(key, PAUSE, false, None, None);
         }
@@ -794,15 +821,7 @@ impl App {
             None => (0, tab.doc.info()?.length),
         };
         // Only the beginning is looked at, without its last line when that one is cut.
-        let mut piece = length.min(PIECE);
-        let mut head = match tab.doc.text_range(Range16::new(start, piece)) {
-            // In the middle of a pair of surrogates.
-            Err(Error::OUT_OF_RANGE) if piece > 1 => {
-                piece -= 1;
-                tab.doc.text_range(Range16::new(start, piece))?
-            }
-            other => other?,
-        };
+        let (mut head, piece) = colors::read(tab.doc, Range16::new(start, length.min(PIECE)))?;
         if piece < length {
             if let Some(end) = head.rfind(['\n', '\r']) {
                 head.truncate(end + 1);
@@ -885,13 +904,14 @@ impl App {
                 None => Some(to),
             };
             tab.choice = Choice { delimiter, ..old };
-            tab.doc.set_state(tab.choice.encode().as_bytes())?;
+            tab.save()?;
             (tab.columns, tab.part, tab.is_stale) = (None, None, true);
             if change.before != change.after {
                 tab.remember(change.before, old);
                 tab.at = Some(tab.remember(change.after, tab.choice));
             }
         }
+        self.paint(key, Why::Change);
         if is_same {
             // No edit comes that would read the text again.
             self.resume(key);
@@ -1111,6 +1131,11 @@ fn tab_shows(tab: Option<&Tab>, part: Option<Range16>) -> bool {
 }
 
 impl Tab {
+    /// What was chosen goes into the session.
+    pub fn save(&self) -> Result<()> {
+        self.doc.set_state((self.choice.encode() + colors::encode(self.colors)).as_bytes())
+    }
+
     /// The place of the text in `known`.
     fn remember(&mut self, stamp: Stamp, choice: Choice) -> usize {
         if let Some(i) = self.known.iter().position(|k| k.0 == stamp) {
