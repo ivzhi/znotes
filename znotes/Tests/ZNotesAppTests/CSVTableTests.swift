@@ -28,7 +28,7 @@ final class CSVTableTests: XCTestCase {
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         setenv("ZNOTES_SUPPORT_DIR", support.path, 1)
         // The commands `test-…` of the plugin. The app reads its environment once: before this, so it gets no test mode of its own.
-        _ = TestHooks.isActive
+        XCTAssertFalse(TestHooks.isActive)
         setenv("ZNOTES_TEST_SCRIPT", "none", 1)
         AppSettings().save()
         app = AppController()
