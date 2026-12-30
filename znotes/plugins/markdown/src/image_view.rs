@@ -464,9 +464,10 @@ impl Area {
         (width >= 1.0 && height >= 1.0).then_some(Area { width, column, height, scale })
     }
 
-    /// For an image that has to stay in the column, less what is around the text there.
+    /// For what has to stay in the column, less what is around the text there.
     pub fn of_column(&self, around: f64) -> Self {
-        Area { width: (self.column - around).max(1.0), ..*self }
+        let width = (self.column - around).max(1.0);
+        Area { width, column: width, ..*self }
     }
 
     /// Not wider than the text, not higher than its visible part, not larger than the image itself.

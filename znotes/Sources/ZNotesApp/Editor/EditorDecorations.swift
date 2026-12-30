@@ -46,7 +46,11 @@ final class EditorDecorations {
             }
             placed = placed.map { p in
                 let isUnder = views.contains { NSUnionRange($0.decoration.range, p.decoration.range) == $0.decoration.range }
-                return isUnder && p.decoration.kind == .block ? Self.spaceOnly(p) : p
+                guard isUnder, p.decoration.kind == .block else { return p }
+                var space = Self.spaceOnly(p)
+                // In the line where the view is, what hangs to the left of the text is beside it.
+                if NSLocationInRange(p.decoration.range.location, range) { space.decoration.layout?.hang = p.decoration.layout?.hang ?? 0 }
+                return space
             }
         }
         guard store.hasTables else { return placed }

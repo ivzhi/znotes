@@ -696,9 +696,11 @@ impl<'a> Page<'a> {
             let whole = self.lines[first].text.start..self.lines[last].text.end;
             // Before what is hidden in the same place: that is for the source.
             if let Some(diagram) = self.diagram(first..=last, c, node) {
-                self.add(whole.clone(), What::Widget(diagram), Some(whole.clone()));
+                // The mark of an item and the bar of a quote that start in the first line stay beside the diagram.
+                let start = if is_outer(node) { whole.start } else { self.lines[first].content };
+                self.add(start..whole.end, What::Widget(diagram), Some(whole.clone()));
                 if let Some(widget) = self.out.last_mut() {
-                    widget.wide = true;
+                    widget.wide = is_outer(node);
                 }
             }
             let start = self.trim(r.start..self.lines[first].text.end);
@@ -714,9 +716,9 @@ impl<'a> Page<'a> {
         self.add(r, text, None);
     }
 
-    /// `None`: the block stays code. In a list or a quote it does too.
+    /// `None`: the block stays code. In a footnote and a definition it does too.
     fn diagram(&self, lines: RangeInclusive<usize>, c: &NodeCodeBlock, node: &'a AstNode<'a>) -> Option<Widget> {
-        let language = diagram_language(c).filter(|_| is_outer(node))?;
+        let language = diagram_language(c).filter(|_| is_in_lists_and_quotes(node))?;
         let short = |l: usize| self.map.index.range16(self.lines[l].text.clone()).len <= LONGEST_LINE;
         lines.into_iter().all(short).then(|| Widget::Diagram { language, text: diagram_text(c).into() })
     }
@@ -804,6 +806,21 @@ impl<'a> Page<'a> {
 /// A block of the document itself, not of a list or a quote.
 fn is_outer<'a>(node: &'a AstNode<'a>) -> bool {
     node.parent().is_some_and(|p| matches!(p.data.borrow().value, NodeValue::Document))
+}
+
+/// There is nothing around a block but lists and quotes, or nothing at all.
+fn is_in_lists_and_quotes<'a>(node: &'a AstNode<'a>) -> bool {
+    node.ancestors().skip(1).all(|n| {
+        matches!(
+            n.data.borrow().value,
+            NodeValue::Document
+                | NodeValue::BlockQuote
+                | NodeValue::Alert(_)
+                | NodeValue::List(_)
+                | NodeValue::Item(_)
+                | NodeValue::TaskItem(_)
+        )
+    })
 }
 
 /// There is nothing in a link but spaces and line breaks.
@@ -1856,12 +1873,47 @@ pub mod tests {
             "```mermaid\n \n```",
             "```js\na\n```",
             "::: mermaid\na",
-            "> ::: mermaid\n> a\n> :::",
-            "> ```mermaid\n> a\n> ```",
-            "> [!NOTE]\n> ```mermaid\n> a\n> ```",
-            "- ```mermaid\n  a\n  ```",
+            "> ```mermaid\n> a",
+            "- ```mermaid\n  a",
+            "[^1]\n\n[^1]: x\n\n    ```mermaid\n    a\n    ```",
+            "[^1]\n\n[^1]: - ```mermaid\n      a\n      ```",
+            "a\n\n: ```mermaid\n  a\n  ```",
         ] {
             assert!(!is_drawn(code), "{code:?}");
+        }
+    }
+
+    /// The widget starts after the marks of its first line, and any of its lines opens the source.
+    #[test]
+    fn diagrams_in_lists_and_quotes() {
+        for (text, start) in [
+            ("> ```mermaid\n> a\n>  b\n> ```", 2),
+            ("> ::: mermaid\n> a\n>  b\n> :::", 2),
+            ("> x\n>\n> ```mermaid\n> a\n>  b\n> ```\n> y", 2),
+            ("> > ```mermaid\n> > a\n> >  b\n> > ```", 4),
+            ("> [!NOTE]\n> ```mermaid\n> a\n>  b\n> ```", 2),
+            ("- ```mermaid\n  a\n   b\n  ```", 2),
+            ("10. x\n\n    ```mermaid\n    a\n     b\n    ```\n11. y", 4),
+            ("- [ ] x\n\n  ```mermaid\n  a\n   b\n  ```", 2),
+            ("- x\n  - y\n    ```mermaid\n    a\n     b\n    ```", 4),
+            ("> - ```mermaid\n>   a\n>    b\n>   ```", 4),
+            ("- x\n  > ```mermaid\n  > a\n  >  b\n  > ```", 4),
+        ] {
+            for eol in EOLS {
+                let text = text.replace('\n', eol);
+                let all = looks(&text);
+                let found: Vec<_> =
+                    all.iter().filter(|d| matches!(d.what, What::Widget(Widget::Diagram { .. }))).collect();
+                let [d] = found[..] else { panic!("{text:?}: {found:?}") };
+                let What::Widget(Widget::Diagram { text: code, .. }) = &d.what else { unreachable!() };
+                assert_eq!((&**code, d.wide), ("a\n b\n", false), "{text:?}");
+                let lines = d.reveal.unwrap();
+                assert_eq!((d.range.start - lines.start, d.range.end()), (start, lines.end()), "{text:?}");
+                let before = units(&text, Range16::new(0, lines.start));
+                assert!(before.is_empty() || before.ends_with(eol), "{text:?}");
+                let shown = units(&text, d.range);
+                assert!(shown.starts_with(['`', ':']) && shown.ends_with(['`', ':']), "{shown:?}");
+            }
         }
     }
 }
