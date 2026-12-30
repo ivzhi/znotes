@@ -434,6 +434,12 @@ fn templates_are_drawn() {
 
 /// What a click on these words finds: a line, and a link.
 fn at<'a>(drawing: &'a Drawing, words: &str) -> Option<&'a Spot> {
+    let [x, y, w, h] = area_of(drawing, words);
+    diagram_map::spot(&drawing.spots, x + w / 2.0, y + h / 2.0)
+}
+
+/// Where the first text with these words is.
+fn area_of(drawing: &Drawing, words: &str) -> [f64; 4] {
     let document = roxmltree::Document::parse(&drawing.svg).unwrap();
     let is_text = |n: &roxmltree::Node| n.has_tag_name(("http://www.w3.org/2000/svg", "text"));
     let node = document.descendants().filter(is_text).find(|n| shapes::words(*n) == words);
@@ -455,8 +461,7 @@ fn at<'a>(drawing: &'a Drawing, words: &str) -> Option<&'a Spot> {
         matrix = matrix.then(shapes::Matrix::parse(n.attribute("transform").unwrap_or("")).unwrap());
     }
     let area = shapes::Shape::of(node, &style, true).unwrap().areas()[0];
-    let [x, y, w, h] = matrix.area(area);
-    diagram_map::spot(&drawing.spots, x + w / 2.0, y + h / 2.0)
+    matrix.area(area)
 }
 
 fn drawn(drawer: &(Drawer, Answers), source: Source) -> Drawing {
@@ -502,6 +507,64 @@ fn elements_have_lines() {
             Mermaid,
             "erDiagram\n  USER ||--o{ ORDER : makes\n  USER {\n    int id\n  }\n".into(),
             vec![("USER", 3), ("ORDER", 2), ("makes", 2)],
+        ),
+        // One path of Mermaid has the frame and all the lines of a table.
+        (
+            Mermaid,
+            "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string name\n    int age\n    string mail\n    \
+             string phone\n  }\n  ORDER {\n    int number\n    float sum\n    string note\n  }\n"
+                .into(),
+            vec![
+                ("CUSTOMER", 3),
+                ("name", 4),
+                ("int", 5),
+                ("age", 5),
+                ("mail", 6),
+                ("phone", 7),
+                ("ORDER", 9),
+                ("number", 10),
+                ("float", 11),
+                ("sum", 11),
+                ("note", 12),
+                ("places", 2),
+            ],
+        ),
+        // Notes and words over the line of a participant and over its bar.
+        (
+            Mermaid,
+            "sequenceDiagram\n  participant Ann\n  participant Bob\n  participant Cid\n  Note over Bob: Checks it\n  \
+             Ann->>+Bob: go\n  Note over Bob: Waits\n  Ann->>Cid: straight through\n  Bob-->>-Ann: ok\n  \
+             Ann->>Cid: once more\n  Note over Ann,Cid: All of them\n"
+                .into(),
+            vec![
+                ("Bob", 3),
+                ("Checks it", 5),
+                ("go", 6),
+                ("Waits", 7),
+                ("straight through", 8),
+                ("ok", 9),
+                ("once more", 10),
+                ("All of them", 11),
+            ],
+        ),
+        (
+            PlantUml,
+            "@startuml\nparticipant Ann\nparticipant Bob\nparticipant Cid\nnote over Bob : Checks it\nAnn -> Bob : go\n\
+             activate Bob\nnote over Bob : Waits\nAnn -> Cid : straight through\nBob --> Ann : ok\ndeactivate Bob\n\
+             hnote over Bob : Six sides\nrnote over Bob : Four sides\nAnn -> Cid : once more\nnote over Ann, Cid : All of them\n@enduml"
+                .into(),
+            vec![
+                ("Bob", 3),
+                ("Checks it", 5),
+                ("go", 6),
+                ("Waits", 8),
+                ("straight through", 9),
+                ("ok", 10),
+                ("Six sides", 12),
+                ("Four sides", 13),
+                ("once more", 14),
+                ("All of them", 15),
+            ],
         ),
         (
             Mermaid,
@@ -584,9 +647,19 @@ fn elements_have_lines() {
     for (language, text, elements) in all {
         let drawing = drawn(&drawer, Source { language, dark: false, text: (&*text).into(), includes: None });
         for (words, line) in elements {
-            let got = at(&drawing, words).map_or(0, |s| s.line);
-            if got != line {
-                wrong.push(format!("{words}: {got}, not {line}\n{text}"));
+            // All over the words: what is under them must not show through.
+            let [x, y, w, h] = area_of(&drawing, words);
+            // An arrow that is drawn over some words, or ends close to them, takes a part of them.
+            let is_crossed = ["usecase (Buy it)", "Rel(k, w,"].iter().any(|t| text.contains(t));
+            let places = [0.1, 0.3, 0.5, 0.7, 0.9]
+                .into_iter()
+                .flat_map(|i| [0.2, 0.5, 0.8].map(|j| (i, j)))
+                .filter(|p| !is_crossed || *p == (0.5, 0.5));
+            let got =
+                places.map(|(i, j)| diagram_map::spot(&drawing.spots, x + w * i, y + h * j).map_or(0, |s| s.line));
+            let other: Vec<u32> = got.filter(|l| *l != line).collect();
+            if !other.is_empty() {
+                wrong.push(format!("{words}: {other:?}, not {line}\n{text}"));
             }
         }
     }
@@ -1111,7 +1184,7 @@ fn a_program_that_makes_up_links() {
     let text = "click a \"https://a.b/x\"\nclick b \"javascript:alert(1)\"\nclick c \"file:///etc/hosts\"";
     let area = [0.0, 0.0, 4.0, 2.0];
     let found = ask(&link("https://a.b/x"), text);
-    assert_eq!(found.spots, [Spot { area, line: 0, link: Some("https://a.b/x".into()) }]);
+    assert_eq!(found.spots, [Spot { area, line: 0, link: Some("https://a.b/x".into()), hides: 1.0 }]);
     assert!(!found.svg.contains("a.b"), "{}", found.svg);
     for bad in
         ["https://evil.example/", "https://a.b/", "https://a.b/x?key=1", "javascript:alert(1)", "file:///etc/hosts", ""]
@@ -1119,7 +1192,7 @@ fn a_program_that_makes_up_links() {
         assert_eq!(ask(&link(bad), text).spots, [], "{bad}");
     }
     let lines = |line: &str| ask(&format!("<rect data-line=\"{line}\" width=\"4\" height=\"2\"/>"), text).spots;
-    assert_eq!(lines("3"), [Spot { area, line: 3, link: None }]);
+    assert_eq!(lines("3"), [Spot { area, line: 3, link: None, hides: 1.0 }]);
     for bad in ["4", "0", "-1", "4294967296", "x"] {
         assert_eq!(lines(bad), [], "{bad}");
     }

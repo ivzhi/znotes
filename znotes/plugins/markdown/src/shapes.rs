@@ -13,6 +13,8 @@ const MOST_STEPS: f64 = 32.0;
 /// Points of a curve, and of a whole path.
 const CURVE: usize = 8;
 const MOST_POINTS: usize = 4000;
+/// `hides` of a circle: the square inside of it.
+const ROUND: f64 = 0.7;
 
 // ---- Moves ---------------------------------------------------------------------------------------------------
 
@@ -39,6 +41,14 @@ impl Matrix {
     /// The rectangle around a moved one.
     pub fn area(self, [x, y, w, h]: Area) -> Area {
         around([(x, y), (x + w, y), (x, y + h), (x + w, y + h)].map(|p| self.point(p)))
+    }
+
+    /// How much of each side of `area` belongs to the turned rectangle: 1 if it is not turned.
+    pub fn share(self, whole: Area) -> f64 {
+        let Matrix([a, b, c, d, _, _]) = self;
+        let moved = self.area(whole);
+        let share = (whole[2] * whole[3] * (a * d - b * c)).abs() / (moved[2] * moved[3]);
+        share.clamp(0.0, 1.0)
     }
 
     /// The attribute `transform`. `None`: it is not understood.
@@ -143,11 +153,13 @@ impl Style {
     }
 }
 
+type Points = Vec<(f64, f64)>;
+
 pub enum Shape {
-    /// What is inside belongs to it.
-    Whole(Area),
-    /// Only the line itself.
-    Line(Vec<(f64, f64)>),
+    /// What is inside belongs to it. The number: `hides`.
+    Whole(Area, f64),
+    /// Only the lines themselves. What a closed one has inside belongs to it.
+    Lines(Vec<Points>),
     Text(Area),
 }
 
@@ -156,86 +168,128 @@ impl Shape {
     pub fn of(node: Node, style: &Style, is_filled: bool) -> Option<Shape> {
         let n = |name| length(node, name).unwrap_or(0.0);
         Some(match node.tag_name().name() {
-            "rect" | "image" => Shape::Whole([n("x"), n("y"), n("width"), n("height")]),
-            "circle" => Shape::Whole([n("cx") - n("r"), n("cy") - n("r"), 2.0 * n("r"), 2.0 * n("r")]),
-            "ellipse" => Shape::Whole([n("cx") - n("rx"), n("cy") - n("ry"), 2.0 * n("rx"), 2.0 * n("ry")]),
-            "line" => Shape::Line(vec![(n("x1"), n("y1")), (n("x2"), n("y2"))]),
-            "polygon" => Shape::Whole(around(pairs(node.attribute("points").unwrap_or("")))),
-            "polyline" => Shape::path(pairs(node.attribute("points").unwrap_or("")), is_filled),
+            "rect" | "image" => Shape::Whole([n("x"), n("y"), n("width"), n("height")], 1.0),
+            "circle" => Shape::Whole([n("cx") - n("r"), n("cy") - n("r"), 2.0 * n("r"), 2.0 * n("r")], ROUND),
+            "ellipse" => Shape::Whole([n("cx") - n("rx"), n("cy") - n("ry"), 2.0 * n("rx"), 2.0 * n("ry")], ROUND),
+            "line" => Shape::Lines(vec![vec![(n("x1"), n("y1")), (n("x2"), n("y2"))]]),
+            "polygon" => Shape::path(vec![pairs(node.attribute("points").unwrap_or(""))], true),
+            "polyline" => Shape::path(vec![pairs(node.attribute("points").unwrap_or(""))], is_filled),
             "path" => Shape::path(points(node.attribute("d").unwrap_or("")), is_filled),
             "text" => Shape::Text(text(node, style)),
-            "use" => Shape::Line(Vec::new()),
+            "use" => Shape::Lines(Vec::new()),
             _ => return None,
         })
     }
 
-    fn path(points: Vec<(f64, f64)>, is_filled: bool) -> Shape {
-        let ends = points.first().zip(points.last());
-        let is_closed = ends.is_some_and(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < 1.0) && points.len() > 2;
-        if is_closed || is_filled {
-            Shape::Whole(around(points))
-        } else {
-            Shape::Line(points)
+    fn path(parts: Vec<Points>, is_filled: bool) -> Shape {
+        if !is_filled {
+            return Shape::Lines(parts);
+        }
+        let area = around(parts.iter().flatten().copied());
+        let share = parts.iter().map(|p| inside(p)).fold(0.0, f64::max) / (area[2] * area[3]);
+        // A diamond and a triangle have a half of their rectangle.
+        let hides = match share {
+            0.9.. => 1.0,
+            0.7.. => ROUND,
+            0.45.. => 0.5,
+            _ => 0.0,
+        };
+        Shape::Whole(area, hides)
+    }
+
+    /// How much of its rectangle, around the middle, hides what is under it if it has a color: a part of each side.
+    pub fn hides(&self) -> f64 {
+        match self {
+            Shape::Whole(_, hides) => *hides,
+            Shape::Lines(_) => 0.0,
+            // Its width is not exact.
+            Shape::Text(_) => 0.9,
         }
     }
 
     pub fn areas(self) -> Vec<Area> {
-        let is_good = |a: &Area| a.iter().all(|n| n.is_finite());
-        let points = match self {
-            Shape::Whole(area) | Shape::Text(area) => return Some(area).filter(is_good).into_iter().collect(),
-            Shape::Line(points) => points,
-        };
-        let length: f64 = points.windows(2).map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)).sum();
-        let step = STEP.max(length / MOST_STEPS);
-        let mut out: Vec<Area> = Vec::new();
-        let mut add = |points: &[(f64, f64)]| {
-            let [x, y, w, h] = around(points.iter().copied());
-            out.push([x - NEAR, y - NEAR, w + 2.0 * NEAR, h + 2.0 * NEAR]);
-        };
-        // Points that are close to each other go together, a long part of a line is cut.
-        let mut last: Vec<(f64, f64)> = Vec::new();
-        for pair in points.windows(2) {
-            let (from, to) = (pair[0], pair[1]);
-            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-            let is_straight = dx.abs() < 1.0 || dy.abs() < 1.0;
-            if dx.hypot(dy) <= step {
-                if last.is_empty() {
-                    last.push(from);
-                }
-                last.push(to);
-                let [_, _, w, h] = around(last.iter().copied());
-                if w.hypot(h) >= step {
-                    add(&last);
-                    last.clear();
-                }
-                continue;
+        let mut out = match self {
+            Shape::Whole(area, _) | Shape::Text(area) => vec![area],
+            Shape::Lines(parts) => {
+                let step = STEP.max(parts.iter().map(|p| length_of(p)).sum::<f64>() / MOST_STEPS);
+                parts
+                    .iter()
+                    .flat_map(|p| if is_closed(p) { vec![around(p.iter().copied())] } else { cut(p, step) })
+                    .collect()
             }
-            if !last.is_empty() {
+        };
+        out.retain(|a| a.iter().all(|n| n.is_finite()));
+        out
+    }
+}
+
+fn is_closed(points: &[(f64, f64)]) -> bool {
+    let ends = points.first().zip(points.last());
+    ends.is_some_and(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < 1.0) && points.len() > 2
+}
+
+fn length_of(points: &[(f64, f64)]) -> f64 {
+    points.windows(2).map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)).sum()
+}
+
+/// How large it is inside.
+fn inside(points: &[(f64, f64)]) -> f64 {
+    let next = points.iter().cycle().skip(1);
+    points.iter().zip(next).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f64>().abs() / 2.0
+}
+
+/// Rectangles along a line.
+fn cut(points: &[(f64, f64)], step: f64) -> Vec<Area> {
+    let mut out: Vec<Area> = Vec::new();
+    let mut add = |points: &[(f64, f64)]| {
+        let [x, y, w, h] = around(points.iter().copied());
+        out.push([x - NEAR, y - NEAR, w + 2.0 * NEAR, h + 2.0 * NEAR]);
+    };
+    // Points that are close to each other go together, a long part of a line is cut.
+    let mut last: Vec<(f64, f64)> = Vec::new();
+    for pair in points.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let is_straight = dx.abs() < 1.0 || dy.abs() < 1.0;
+        if dx.hypot(dy) <= step {
+            if last.is_empty() {
+                last.push(from);
+            }
+            last.push(to);
+            let [_, _, w, h] = around(last.iter().copied());
+            if w.hypot(h) >= step {
                 add(&last);
                 last.clear();
             }
-            let parts = if is_straight { 1.0 } else { (dx.hypot(dy) / step).ceil() };
-            let at = |i: f64| (from.0 + dx * i / parts, from.1 + dy * i / parts);
-            (0..parts as usize).for_each(|i| add(&[at(i as f64), at(i as f64 + 1.0)]));
+            continue;
         }
         if !last.is_empty() {
             add(&last);
+            last.clear();
         }
-        out.retain(is_good);
-        out
+        let parts = if is_straight { 1.0 } else { (dx.hypot(dy) / step).ceil() };
+        let at = |i: f64| (from.0 + dx * i / parts, from.1 + dy * i / parts);
+        (0..parts as usize).for_each(|i| add(&[at(i as f64), at(i as f64 + 1.0)]));
     }
+    if !last.is_empty() {
+        add(&last);
+    }
+    out
 }
 
 fn pairs(text: &str) -> Vec<(f64, f64)> {
     numbers(text).chunks_exact(2).take(MOST_POINTS).map(|p| (p[0], p[1])).collect()
 }
 
-/// Points of a path: its corners, and some of its curves. Several parts are taken for one.
-fn points(d: &str) -> Vec<(f64, f64)> {
-    let mut out: Vec<(f64, f64)> = Vec::new();
+/// Points of the parts of a path: the corners, and some of the curves. Between two parts nothing is drawn.
+fn points(d: &str) -> Vec<Points> {
+    let mut all = Vec::new();
+    let mut out = Points::new();
+    // In `all`.
+    let mut before = 0;
     let (mut at, mut start, mut hand) = ((0.0, 0.0), (0.0, 0.0), None);
     let mut rest = d;
-    while let Some(i) = rest.find(|c: char| c.is_ascii_alphabetic()) {
+    'all: while let Some(i) = rest.find(|c: char| c.is_ascii_alphabetic()) {
         let command = rest.as_bytes()[i];
         rest = &rest[i + 1..];
         // `1e-5` is a number.
@@ -253,14 +307,23 @@ fn points(d: &str) -> Vec<(f64, f64)> {
             b'Z' => {
                 at = start;
                 out.push(at);
+                before += out.len();
+                all.push(std::mem::take(&mut out));
                 hand = None;
                 continue;
             }
-            _ => return out,
+            _ => break,
         };
         for (i, n) in numbers.chunks_exact(count).enumerate() {
-            if out.len() >= MOST_POINTS {
-                return out;
+            if before + out.len() >= MOST_POINTS {
+                break 'all;
+            }
+            if command.eq_ignore_ascii_case(&b'M') && i == 0 {
+                before += out.len();
+                all.push(std::mem::take(&mut out));
+            } else if out.is_empty() {
+                // After `Z` a part may start without a move.
+                out.push(at);
             }
             let from = if relative { at } else { (0.0, 0.0) };
             let p = |i: usize| (n[i] + from.0, n[i + 1] + from.1);
@@ -312,7 +375,10 @@ fn points(d: &str) -> Vec<(f64, f64)> {
             out.push(at);
         }
     }
-    out
+    all.push(out);
+    // A move alone draws nothing.
+    all.retain(|p| p.len() > 1);
+    all
 }
 
 fn curve(out: &mut Vec<(f64, f64)>, at: impl Fn(f64) -> (f64, f64)) {
@@ -508,11 +574,44 @@ mod tests {
     fn lines_are_narrow() {
         check(r#"<line x1="0" y1="10" x2="100" y2="10"/>"#, &[[-4.0, 6.0, 108.0, 8.0]]);
         check(r#"<path fill="none" d="M0,0L0,50L40,50"/>"#, &[[-4.0, -4.0, 8.0, 58.0], [-4.0, 46.0, 48.0, 8.0]]);
-        let slanted = Shape::Line(vec![(0.0, 0.0), (1000.0, 1000.0)]).areas();
+        let slanted = Shape::Lines(vec![vec![(0.0, 0.0), (1000.0, 1000.0)]]).areas();
         assert!(slanted.len() == 32 && slanted.iter().all(|a| a[2] < 45.0), "{slanted:?}");
         let curved = points("M0,0C0,100 100,100 100,0");
         assert!(Shape::path(curved, false).areas().iter().all(|a| a[2] * a[3] < 1600.0));
-        assert!(Shape::Line(vec![(f64::NAN, 0.0), (1.0, 1.0)]).areas().is_empty());
+        assert!(Shape::Lines(vec![vec![(f64::NAN, 0.0), (1.0, 1.0)]]).areas().is_empty());
+    }
+
+    /// The pen goes up between the parts: nothing is drawn there. A table of Mermaid is one path.
+    #[test]
+    fn parts_of_a_path() {
+        let lines = [[-4.0, -4.0, 108.0, 8.0], [-4.0, 46.0, 108.0, 8.0]];
+        check(r#"<path fill="none" d="M0,0L100,0M0,50L100,50"/>"#, &lines);
+        check(r#"<path fill="none" d="M0,0h100m-100,50h100"/>"#, &lines);
+        let table = r#"<path fill="none" d="M0,0L100,0L100,50L0,50ZM0,25L100,25M50,0L50,50"/>"#;
+        check(table, &[[0.0, 0.0, 100.0, 50.0], [-4.0, 21.0, 108.0, 8.0], [46.0, -4.0, 8.0, 58.0]]);
+        // After `Z` the pen is where the part began.
+        check(r#"<path fill="none" d="M10,10h20v20zh50"/>"#, &[[10.0, 10.0, 20.0, 20.0], [6.0, 6.0, 58.0, 8.0]]);
+        check(r#"<path fill="none" d="M5,5M9,9"/>"#, &[]);
+        check(r#"<path d="M0,0h10v10zM50,50h10v10z"/>"#, &[[0.0, 0.0, 60.0, 60.0]]);
+    }
+
+    #[test]
+    fn what_hides() {
+        let is = |inside: &str, want: f64| {
+            let file = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inside}</svg>");
+            let document = roxmltree::Document::parse(&file).unwrap();
+            let node = document.root_element().first_element_child().unwrap();
+            assert_eq!(Shape::of(node, &Style::default(), true).unwrap().hides(), want, "{inside}");
+        };
+        is(r#"<rect width="9" height="9"/>"#, 1.0);
+        is(r#"<circle r="5"/>"#, ROUND);
+        is(r#"<path d="M10,0A10,10 0 0 1 -10,0A10,10 0 0 1 10,0"/>"#, ROUND);
+        // A note with a corner.
+        is(r#"<path d="M0,0V30H100V10L90,0Z"/>"#, 1.0);
+        is(r#"<polygon points="10,0 20,10 10,20 0,10"/>"#, 0.5);
+        is(r#"<path d="M0,0L100,100L98,100Z"/>"#, 0.0);
+        is(r#"<line x2="9" y2="9"/>"#, 0.0);
+        is(r#"<polygon points=""/>"#, 0.0);
     }
 
     #[test]
@@ -531,7 +630,9 @@ mod tests {
         {
             points(d);
         }
-        assert!(points(&"L1 1 ".repeat(100_000)).len() <= MOST_POINTS);
-        assert!(points(&"C1 1 2 2 3 3 ".repeat(100_000)).len() <= MOST_POINTS + CURVE);
+        let count = |d: &str| points(&d.repeat(100_000)).iter().map(Vec::len).sum::<usize>();
+        for d in ["L1 1 ", "C1 1 2 2 3 3 ", "M1 1L2 2", "M1 1L2 2z", "zL1 1"] {
+            assert!((MOST_POINTS / 2..=MOST_POINTS + CURVE).contains(&count(d)), "{d}: {}", count(d));
+        }
     }
 }

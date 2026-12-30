@@ -64,6 +64,22 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
         XCTAssertEqual(try selection("link"), 0, "a link does not move the cursor")
     }
 
+    // What is drawn over the line of a participant hides it: a note, and the words of a message to another one.
+    func testANoteOverALine() throws {
+        let code = "sequenceDiagram\n  participant Ann\n  participant Bob\n  participant Cid\n  Note over Bob: Checks the password\n  Ann->>Cid: straight through"
+        let text = "top\n\n" + block(code) + "\nend\n"
+        let places = [("note", (0.5, 0.365), "Note over"), ("line", (0.5, 0.457), "participant Bob"), ("words", (0.5, 0.505), "Ann->>Cid")]
+        var steps = [["op": "window-grow", "size": 300], open(try file("a.md", text)), command("mode-split"), until(drawn, "1", timeout: 30)]
+        for (name, place, _) in places { steps += [select(0), click(place), pause(300), ui("page-" + name)] }
+        steps += [command("mode-wysiwyg"), formatted, select(at("end", text)), ready, pause(300)]
+        for (name, place, _) in places { steps += [mouse("click", place), pause(300), ui("text-" + name), select(at("end", text)), pause(300)] }
+        try launch(steps)
+        for (name, _, line) in places {
+            XCTAssertEqual(try selection("page-" + name), at(line, text), name)
+            XCTAssertEqual(try selection("text-" + name), at(line, text), name)
+        }
+    }
+
     // The picture of an older text: its lines are not those of the text. A file of a diagram has no fence.
     func testLinesOfAnotherText() throws {
         let text = "top\n\n" + block(code), broken = at("A --> B", text)

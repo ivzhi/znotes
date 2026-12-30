@@ -168,6 +168,8 @@ pub struct Spot {
     pub line: u32,
     /// As it is in the text.
     pub link: Option<Arc<str>>,
+    /// How much of each side, around the middle, hides what has been drawn before: 1 is everything, 0 is nothing.
+    pub hides: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -323,7 +323,7 @@ pub fn call(host: Host, place: Place, answer: &Answer) -> String {
 fn map(spots: &[Spot], js: &mut String) {
     let mut links: Vec<&str> = Vec::new();
     js.push_str(", spots: [");
-    for Spot { area: [x, y, w, h], line, link } in spots {
+    for Spot { area: [x, y, w, h], line, link, hides } in spots {
         let link = link.as_deref().map(|l| {
             // As few as `MOST_LINKS` of diagram_map.rs.
             links.iter().position(|known| *known == l).unwrap_or_else(|| {
@@ -332,7 +332,7 @@ fn map(spots: &[Spot], js: &mut String) {
             })
         });
         let link = link.map_or(-1, |l| l as i64);
-        let _ = write!(js, "[{x:.1},{y:.1},{w:.1},{h:.1},{line},{link}],");
+        let _ = write!(js, "[{x:.1},{y:.1},{w:.1},{h:.1},{line},{link},{hides:.2}],");
     }
     js.push_str("], links: [");
     for link in links {

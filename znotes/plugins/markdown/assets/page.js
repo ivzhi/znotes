@@ -407,18 +407,26 @@
   }
 
   /**
-   * The part of a picture under the mouse (diagram_map.rs): the smallest one, for a small thing stands on a large one. A
-   * part: left, top, width and height in points of the picture, the line of the code or 0, the number of a link or -1.
+   * The part of a picture under the mouse, as `spot` in diagram_map.rs finds it: the smallest one of those that are seen
+   * there. A part: left, top, width and height in points of the picture, the line of the code or 0, the number of a link
+   * or -1, how much of its sides around the middle hides what is before it in `spots`.
    */
   function partAt({ image, width, height, spots }, e) {
     const r = image.getBoundingClientRect();
     const x = (e.clientX - r.left) * width / r.width, y = (e.clientY - r.top) * height / r.height;
-    let best = null;
+    const middle = ([left, top, w, h], part) => [left + w * (1 - part) / 2, top + h * (1 - part) / 2, w * part, h * part];
+    const has = ([left, top, w, h], x, y) => x >= left && y >= top && x <= left + w && y <= top + h;
+    let seen = [];
     for (const s of spots) {
-      const inside = x >= s[0] && y >= s[1] && x <= s[0] + s[2] && y <= s[1] + s[3];
-      if (inside && (!best || s[2] * s[3] <= best[2] * best[3])) best = s;
+      if (!has(s, x, y)) continue;
+      const hides = s[6] > 0 && has(middle(s, s[6]), x, y);
+      if (s[4] || s[5] >= 0) seen = hides ? [s] : [...seen, s];
+      else if (hides) {
+        const [left, top, w, h] = middle(s, 0.5);
+        seen = seen.filter((under) => has(under, left, top) && has(under, left + w, top + h));
+      }
     }
-    return best;
+    return seen.reduce((best, s) => (best && s[2] * s[3] > best[2] * best[3] ? best : s), null);
   }
   const linkAt = (holder, e) => {
     const { good } = holder;
