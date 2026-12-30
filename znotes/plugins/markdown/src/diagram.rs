@@ -1,7 +1,7 @@
 //! Diagrams of the page: which blocks of code they are, what is drawn already, and what the page is told.
 
 use crate::diagram_load::{Drawer, Pictured, Source, Trouble};
-use crate::diagram_wire::{Backing, Drawing, Fault, Language, Part, LARGEST_TEXT, MERMAID, PLANTUML};
+use crate::diagram_wire::{Backing, Drawing, Fault, Language, Part, Spot, LARGEST_TEXT, MERMAID, PLANTUML};
 use crate::includes::{visible, Problem};
 use crate::strings::{self, Text};
 use crate::tab::quote;
@@ -57,7 +57,9 @@ struct Known {
 impl Known {
     /// With the text of its block, which may be long when the answer is only an error.
     fn size(&self, source: &Source) -> usize {
-        OVERHEAD + source.text.len() + self.answer.as_ref().map_or(0, |f| f.1.svg.len())
+        OVERHEAD
+            + source.text.len()
+            + self.answer.as_ref().map_or(0, |f| f.1.svg.len() + f.1.spots.len() * size_of::<Spot>())
     }
 }
 
@@ -205,6 +207,9 @@ const WARNINGS: [(&str, &Text); 4] = [
 pub struct Explained {
     /// Empty when something has to be allowed.
     pub reason: String,
+    /// The line of the text it is about, from 1, and how `reason` starts with it: that is a link. 0: there is none.
+    pub line: u32,
+    pub at: String,
     pub needs: Vec<Need>,
 }
 
@@ -237,15 +242,18 @@ pub fn explain(host: Host, trouble: &Trouble) -> Explained {
             button: button.get(host).into_owned(),
             list,
         });
-        return Explained { reason: String::new(), needs: needs.collect() };
+        return Explained { reason: String::new(), line: 0, at: String::new(), needs: needs.collect() };
     }
-    let mut reason = reason(host, trouble);
-    if let Trouble::Failed(f) = trouble {
-        if f.line > 0 {
-            reason = format!("{}: {reason}", strings::DIAGRAM_LINE.with(host, &f.line.to_string()));
+    let reason = reason(host, trouble);
+    match trouble {
+        Trouble::Failed(f) if f.line > 0 => {
+            let at = strings::DIAGRAM_LINE.with(host, &f.line.to_string());
+            // A line of an included file is not in the text.
+            let line = if f.file == 0 { f.line } else { 0 };
+            Explained { reason: format!("{at}: {reason}"), line, at, needs: Vec::new() }
         }
+        _ => Explained { reason, line: 0, at: String::new(), needs: Vec::new() },
     }
-    Explained { reason, needs: Vec::new() }
 }
 
 /// What stands under a picture.
@@ -284,12 +292,14 @@ pub fn call(host: Host, place: Place, answer: &Answer) -> String {
                 js.push(',');
             }
             js.push(']');
+            map(&d.spots, &mut js);
         }
         Err(trouble) => {
-            let Explained { reason, needs } = explain(host, trouble);
+            let Explained { reason, line, at, needs } = explain(host, trouble);
             add("error", &reason);
+            add("at", &at);
             add("old", &strings::OLD_DIAGRAM.get(host));
-            js.push_str(", needs: [");
+            let _ = write!(js, ", line: {line}, needs: [");
             for Need { what, text, button, list } in needs {
                 let _ = write!(js, "{{ what: '{what}', text: ");
                 quote(&text, &mut js);
@@ -307,6 +317,29 @@ pub fn call(host: Host, place: Place, answer: &Answer) -> String {
     }
     js.push_str(" })");
     js
+}
+
+/// `spots` and `links`, as `partAt` of page.js takes them.
+fn map(spots: &[Spot], js: &mut String) {
+    let mut links: Vec<&str> = Vec::new();
+    js.push_str(", spots: [");
+    for Spot { area: [x, y, w, h], line, link } in spots {
+        let link = link.as_deref().map(|l| {
+            // As few as `MOST_LINKS` of diagram_map.rs.
+            links.iter().position(|known| *known == l).unwrap_or_else(|| {
+                links.push(l);
+                links.len() - 1
+            })
+        });
+        let link = link.map_or(-1, |l| l as i64);
+        let _ = write!(js, "[{x:.1},{y:.1},{w:.1},{h:.1},{line},{link}],");
+    }
+    js.push_str("], links: [");
+    for link in links {
+        quote(link, js);
+        js.push(',');
+    }
+    js.push(']');
 }
 
 /// The kind and the title, for VoiceOver.
@@ -386,7 +419,16 @@ mod tests {
     fn drawing(size: usize) -> Drawing {
         let (kind, title) = (String::new(), String::new());
         let svg = "x".repeat(size);
-        Drawing { svg, size: (1.0, 1.0), backing: Backing::App, shown: (1, 1), kind, title, warnings: vec![] }
+        Drawing {
+            svg,
+            size: (1.0, 1.0),
+            backing: Backing::App,
+            shown: (1, 1),
+            kind,
+            title,
+            warnings: vec![],
+            spots: vec![],
+        }
     }
 
     #[test]

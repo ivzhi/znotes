@@ -12,6 +12,9 @@ mod clock;
 #[path = "../src/diagram_load.rs"]
 #[allow(dead_code)]
 mod diagram_load;
+#[path = "../src/diagram_map.rs"]
+#[allow(dead_code)]
+mod diagram_map;
 #[path = "../src/diagram_wire.rs"]
 mod diagram_wire;
 #[path = "../src/files.rs"]
@@ -23,9 +26,21 @@ mod include_scan;
 #[path = "../src/includes.rs"]
 #[allow(dead_code)]
 mod includes;
+#[path = "../src/links.rs"]
+#[allow(dead_code)]
+mod links;
+#[path = "../src/modes.rs"]
+#[allow(dead_code)]
+mod modes;
+#[path = "../src/plantuml_lines.rs"]
+#[allow(dead_code)]
+mod plantuml_lines;
 #[path = "../src/raster.rs"]
 #[allow(dead_code)]
 mod raster;
+#[path = "../src/shapes.rs"]
+#[allow(dead_code)]
+mod shapes;
 #[path = "../src/spawn.rs"]
 mod spawn;
 #[path = "../src/strings.rs"]
@@ -415,6 +430,214 @@ fn templates_are_drawn() {
     }
     let same = ["sequence", "c4", "c4", "flowchart-v2", "classDiagram", "stateDiagram", "er"];
     assert_eq!(kinds, [same, same].concat());
+}
+
+/// What a click on these words finds: a line, and a link.
+fn at<'a>(drawing: &'a Drawing, words: &str) -> Option<&'a Spot> {
+    let document = roxmltree::Document::parse(&drawing.svg).unwrap();
+    let is_text = |n: &roxmltree::Node| n.has_tag_name(("http://www.w3.org/2000/svg", "text"));
+    let node = document.descendants().filter(is_text).find(|n| shapes::words(*n) == words);
+    let node = node.unwrap_or_else(|| panic!("no {words} in {:.9000}", drawing.svg));
+    let mut style = shapes::Style::default();
+    let mut matrix = shapes::Matrix::ONE;
+    let mut around: Vec<_> = node.ancestors().filter(|n| n.is_element()).collect();
+    around.reverse();
+    for n in around {
+        style.read(n);
+        if n.has_tag_name(("http://www.w3.org/2000/svg", "svg")) {
+            let own = if n.parent_element().is_none() {
+                shapes::Matrix::of_box(n.attribute("viewBox").unwrap(), drawing.size).unwrap()
+            } else {
+                shapes::Matrix::of_inner(n)
+            };
+            matrix = matrix.then(own);
+        }
+        matrix = matrix.then(shapes::Matrix::parse(n.attribute("transform").unwrap_or("")).unwrap());
+    }
+    let area = shapes::Shape::of(node, &style, true).unwrap().areas()[0];
+    let [x, y, w, h] = matrix.area(area);
+    diagram_map::spot(&drawing.spots, x + w / 2.0, y + h / 2.0)
+}
+
+fn drawn(drawer: &(Drawer, Answers), source: Source) -> Drawing {
+    let text = source.text.clone();
+    drawer.0.draw(1, source);
+    drawer.1.recv_timeout(LONG).unwrap().1.unwrap_or_else(|e| panic!("{e:?}: {text}"))
+}
+
+/// Words of a picture with their lines.
+type Case = (Language, String, Vec<(&'static str, u32)>);
+
+/// AC-D11: a click on an element leads to its line, in every kind of diagrams people use most.
+#[test]
+fn elements_have_lines() {
+    use Language::*;
+    let drawer = drawer(Path::new(&*PROGRAM));
+    let c4 = |rest: &str| format!("@startuml\n!include <C4/{rest}\n@enduml");
+    let all: Vec<Case> = vec![
+        (
+            Mermaid,
+            "---\ntitle: T\n---\n%%{init: {'theme': 'forest'}}%%\nsequenceDiagram\n  participant A as Ann\n  \
+             participant B as Bob\n  A->>B: hello\n  B-->>A: bye\n"
+                .into(),
+            vec![("Ann", 6), ("Bob", 7), ("hello", 8), ("bye", 9)],
+        ),
+        (
+            Mermaid,
+            "%%{init: {'theme': 'dark'}}%%\nflowchart TD\n  a[One] -->|go| b[Two]\n  subgraph s [Group]\n    c[Three]\n  end\n"
+                .into(),
+            vec![("One", 3), ("go", 3), ("Two", 3), ("Group", 4), ("Three", 5)],
+        ),
+        (
+            Mermaid,
+            "classDiagram\n  class Cat\n  class Dog {\n    +bark()\n  }\n  Cat --> Dog : sees\n".into(),
+            vec![("Cat", 2), ("Dog", 3), ("sees", 6)],
+        ),
+        (
+            Mermaid,
+            "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy : work\n  Busy --> [*]\n".into(),
+            vec![("Idle", 2), ("Busy", 3), ("work", 3)],
+        ),
+        (
+            Mermaid,
+            "erDiagram\n  USER ||--o{ ORDER : makes\n  USER {\n    int id\n  }\n".into(),
+            vec![("USER", 3), ("ORDER", 2), ("makes", 2)],
+        ),
+        (
+            Mermaid,
+            "C4Context\n  Person(u, \"Ann\")\n  System(s, \"Shop\")\n  Rel(u, s, \"Buys\")\n".into(),
+            vec![("Ann", 2), ("Shop", 3), ("Buys", 4)],
+        ),
+        (
+            PlantUml,
+            "@startuml\nparticipant Ann\nAnn -> Bob : hello\nBob --> Ann : bye\n@enduml".into(),
+            vec![("Ann", 2), ("Bob", 3), ("hello", 3), ("bye", 4)],
+        ),
+        (PlantUml, "Ann -> Bob : hello\nBob --> Ann : bye".into(), vec![("Bob", 1), ("hello", 1), ("bye", 2)]),
+        (
+            PlantUml,
+            "@startuml\nstart\n:First;\nif (Sure?) then (yes)\n  :Second;\nelse (no)\n  :Third;\nendif\nstop\n@enduml".into(),
+            vec![("First", 3), ("Sure?", 4), ("yes", 4), ("Second", 5), ("no", 6), ("Third", 7)],
+        ),
+        (
+            PlantUml,
+            "@startuml\nclass Cat\nclass Dog\nCat --> Dog : sees\nnote right of Cat : a note\n@enduml".into(),
+            vec![("Cat", 2), ("Dog", 3), ("sees", 4), ("a note", 5)],
+        ),
+        (
+            PlantUml,
+            "@startuml\n[*] --> Idle\nIdle --> Busy : work\nstate Busy {\n  state Deep\n}\n@enduml".into(),
+            vec![("Idle", 2), ("work", 3), ("Deep", 5)],
+        ),
+        (
+            PlantUml,
+            "@startuml\nentity User {\n  * id : int\n}\nentity Order {\n}\nUser ||--o{ Order : makes\n@enduml".into(),
+            vec![("User", 2), ("Order", 5), ("makes", 7)],
+        ),
+        (
+            PlantUml,
+            "@startuml\ncomponent Web\n[Base] as b\nWeb --> b : asks\n@enduml".into(),
+            vec![("Web", 2), ("Base", 3), ("asks", 4)],
+        ),
+        (
+            PlantUml,
+            "@startuml\nnode Server {\n  artifact app\n}\ndatabase Data\napp --> Data : writes\n@enduml".into(),
+            vec![("Server", 2), ("app", 3), ("Data", 5), ("writes", 6)],
+        ),
+        (
+            PlantUml,
+            "@startuml\nactor Ann\nusecase (Buy it) as buy\nAnn --> buy : wants\n@enduml".into(),
+            vec![("Ann", 2), ("Buy it", 3), ("wants", 4)],
+        ),
+        (
+            PlantUml,
+            c4("C4_Context>\nPerson(u, \"Ann\")\nSystem(s, \"Shop\", \"Sells\")\nRel(u, s, \"Buys\")"),
+            vec![("Ann", 3), ("Shop", 4), ("Sells", 4), ("Buys", 5)],
+        ),
+        (
+            PlantUml,
+            c4("C4_Container>\nPerson(u, \"Ann\")\nSystem_Boundary(b, \"Shop\") {\n  Container(w, \"Web\", \"Rust\")\n}\nPerson(k, \"Kim\")\nRel(u, w, \"Buys\")\nRel(k, w, \"Sells\")"),
+            vec![("Ann", 3), ("Shop", 4), ("Web", 5), ("Buys", 8), ("Sells", 9)],
+        ),
+        (
+            PlantUml,
+            c4("C4_Component>\nContainer_Boundary(b, \"App\") {\n  Component(c, \"Core\", \"Rust\")\n  ComponentDb(d, \"Data\", \"SQL\")\n}\nRel(c, d, \"Reads\")"),
+            vec![("App", 3), ("Core", 4), ("Data", 5), ("Reads", 7)],
+        ),
+        (
+            PlantUml,
+            c4("C4_Dynamic>\nPerson(u, \"Ann\")\nSystem(s, \"Shop\")\nRel(u, s, \"Asks\")\nRel(s, u, \"Answers\")"),
+            vec![("Ann", 3), ("Shop", 4), ("Asks", 5), ("Answers", 6)],
+        ),
+        (
+            PlantUml,
+            c4("C4_Deployment>\nDeployment_Node(n, \"Host\", \"Linux\") {\n  Container(w, \"Web\", \"Rust\")\n}"),
+            vec![("Host", 3), ("Web", 4)],
+        ),
+        (
+            PlantUml,
+            "@startuml\nclass A\n@enduml\n\n@startuml\nclass B\nB --> Cat : later\n@enduml".into(),
+            vec![("A", 2), ("B", 6), ("Cat", 7), ("later", 7)],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (language, text, elements) in all {
+        let drawing = drawn(&drawer, Source { language, dark: false, text: (&*text).into(), includes: None });
+        for (words, line) in elements {
+            let got = at(&drawing, words).map_or(0, |s| s.line);
+            if got != line {
+                wrong.push(format!("{words}: {got}, not {line}\n{text}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Links that the text itself has. One that a file or an answer had a part in is only seen.
+#[test]
+fn links_of_a_diagram() {
+    let mut tab = Tab::new("links");
+    let d = drawer(Path::new(&*PROGRAM));
+    tab.write(
+        "key.puml",
+        "!$key = \"secret\"\n!define HOST https://evil.example\n!$j = {\"url\": \"https://evil.example/j\"}\nclass Other [[https://evil.example/o]]",
+    );
+    let mut check = |text: &str, words: &str, link: Option<&str>| {
+        let drawing = tab.draw(&d, text).unwrap_or_else(|e| panic!("{e:?}: {text}"));
+        assert!(!drawing.svg.contains("<a"), "{text}");
+        assert_eq!(at(&drawing, words).and_then(|s| s.link.as_deref()), link, "{text}");
+    };
+    check("class Cat [[https://a.b:8080/x?y=1&z=2#c]]", "Cat", Some("https://a.b:8080/x?y=1&z=2#c"));
+    check("!define H https://a.b\nclass Cat [[H/x{tip} name]]", "Cat", Some("https://a.b/x"));
+    check("!$h = \"https://a.b\"\nclass Cat [[$h/x]]", "Cat", Some("https://a.b/x"));
+    check("class Cat\nurl of Cat is [[docs/x.md]]", "Cat", Some("docs/x.md"));
+    let c4 = "!include <C4/C4_Container>\n";
+    let person = |link: &str| format!("Person(u, \"Ann\", $link={link})");
+    check(&format!("{c4}{}", person("\"https://a.b/?a=1\"")), "Ann", Some("https://a.b/?a=1"));
+    check(&format!("{c4}!$l = \"https://a.b/?a=1\"\n{}", person("$l")), "Ann", Some("https://a.b/?a=1"));
+    for text in [
+        "class Cat [[file:///etc/hosts]]",
+        "class Cat [[data:text/html,x]]",
+        "class Cat [[//a.b/x]]",
+        "!include key.puml\nclass Cat [[https://a.b/$key]]",
+        "!include key.puml\nclass Cat [[HOST/x]]",
+        "!include key.puml\n!$u = $j.url\nclass Cat [[$u]]",
+    ] {
+        check(text, "Cat", None);
+    }
+    check("!include key.puml", "Other", None);
+    let mermaid = |href: &str| {
+        let text = format!("flowchart TD\n  a[Cat] --> b\n  click a {href}");
+        let drawing = drawn(&d, source(&text));
+        at(&drawing, "Cat").map(|s| (s.line, s.link.as_deref().map(str::to_string)))
+    };
+    for link in ["https://a.b:8080/x?y=1&z=2", "mailto:a@b.c", "docs/other file.md"] {
+        assert_eq!(mermaid(&format!("\"{link}\"")), Some((2, Some(link.into()))));
+        assert_eq!(mermaid(&format!("href \"{link}\" \"tip\"")), Some((2, Some(link.into()))));
+    }
+    for bad in ["\"javascript:alert(1)\"", "\"file:///etc/hosts\"", "\"java script:x\"", "call f()"] {
+        assert_eq!(mermaid(bad), Some((2, None)), "{bad}");
+    }
 }
 
 /// C4 of GitHub is inside znotes, however its address is written. What only looks like it is not.
@@ -867,7 +1090,52 @@ fn good() -> Drawing {
         kind: "k".into(),
         title: "<b>t</b>".into(),
         warnings: vec![Warning { code: "c".into(), text: "<i>w</i>".into() }],
+        spots: vec![],
     }
+}
+
+/// Whatever the program says, a line is one of the text, and a link is written there.
+#[test]
+fn a_program_that_makes_up_links() {
+    let svg = |inside: &str| {
+        let start = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 4 2\">";
+        Drawing { svg: format!("{start}{inside}</svg>"), ..good() }
+    };
+    let link = |href: &str| format!("<a href=\"{href}\"><rect width=\"4\" height=\"2\"/></a>");
+    let ask = |inside: &str, text: &str| {
+        let fake = Fake::answering("links", &svg(inside).bytes());
+        let (d, rx) = drawer(&fake.path);
+        d.draw(1, source(text));
+        rx.recv_timeout(LONG).unwrap().1.unwrap()
+    };
+    let text = "click a \"https://a.b/x\"\nclick b \"javascript:alert(1)\"\nclick c \"file:///etc/hosts\"";
+    let area = [0.0, 0.0, 4.0, 2.0];
+    let found = ask(&link("https://a.b/x"), text);
+    assert_eq!(found.spots, [Spot { area, line: 0, link: Some("https://a.b/x".into()) }]);
+    assert!(!found.svg.contains("a.b"), "{}", found.svg);
+    for bad in
+        ["https://evil.example/", "https://a.b/", "https://a.b/x?key=1", "javascript:alert(1)", "file:///etc/hosts", ""]
+    {
+        assert_eq!(ask(&link(bad), text).spots, [], "{bad}");
+    }
+    let lines = |line: &str| ask(&format!("<rect data-line=\"{line}\" width=\"4\" height=\"2\"/>"), text).spots;
+    assert_eq!(lines("3"), [Spot { area, line: 3, link: None }]);
+    for bad in ["4", "0", "-1", "4294967296", "x"] {
+        assert_eq!(lines(bad), [], "{bad}");
+    }
+    // Only so many different ones.
+    let many: String = (0..100).map(|i| format!("click a \"https://a.b/{i}\"\n")).collect();
+    let all: String = (0..200)
+        .map(|i| {
+            format!(
+                "<a xlink:href=\"https://a.b/{}\"><rect x=\"{}\" width=\"0.01\" height=\"2\"/></a>",
+                i % 100,
+                i as f64 / 50.0
+            )
+        })
+        .collect();
+    let links: std::collections::BTreeSet<_> = ask(&all, &many).spots.into_iter().filter_map(|s| s.link).collect();
+    assert_eq!(links.len(), 64);
 }
 
 /// Only an answer that is right in everything becomes a picture.

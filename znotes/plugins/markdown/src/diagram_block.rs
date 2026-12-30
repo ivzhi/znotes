@@ -35,8 +35,10 @@ pub enum Event {
     Sheet(sheet::Event),
     /// The view may have come to the screen or left it.
     Moved,
-    /// The code is wanted.
-    Click,
+    /// The code is wanted: a click at this point of the window.
+    Click(NSPoint),
+    /// A click on the line of the error, from 1.
+    Line(u32),
     /// The button of `Explained::needs` with this number. `turn`: of the answer that stood there.
     Allow {
         turn: u32,
@@ -88,7 +90,7 @@ define_class!(
             // A selection up to here, or one more cursor.
             match unsafe { self.superview() }.filter(|_| event.modifierFlags().intersects(keys)) {
                 Some(text) => text.mouseDown(event),
-                None => self.send(Event::Click),
+                None => self.send(Event::Click(event.locationInWindow())),
             }
         }
 
@@ -113,6 +115,13 @@ define_class!(
             if let Some(button) = sender.filter(|_| is_read) {
                 button.setEnabled(false);
                 self.send(Event::Allow { turn: self.ivars().turn.get(), number: button.tag().unsigned_abs() });
+            }
+        }
+
+        #[unsafe(method(goToLine:))]
+        fn go_to_line(&self, sender: Option<&NSButton>) {
+            if let Some(line) = sender.and_then(|b| u32::try_from(b.tag()).ok()) {
+                self.send(Event::Line(line));
             }
         }
 
@@ -194,6 +203,24 @@ impl BlockView {
         let target: &AnyObject = sheet.canvas();
 
         let menu = NSMenu::new(mtm);
+        // SAFETY: the canvas takes this action and lives as long as the block.
+        let open = unsafe {
+            let title = NSString::from_str(&strings::OPEN_LINK.get(host));
+            let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(mtm),
+                &title,
+                Some(sel!(openLink:)),
+                ns_string!(""),
+            );
+            item.setTarget(Some(target));
+            item
+        };
+        let items = vec![open, NSMenuItem::separatorItem(mtm)];
+        for item in &items {
+            item.setHidden(true);
+            menu.addItem(item);
+        }
+        sheet.set_link_items(items);
         let tools = NSBox::new(mtm);
         tools.setBoxType(NSBoxType::Custom);
         tools.setTitlePosition(NSTitlePosition::NoTitle);
@@ -302,7 +329,11 @@ impl BlockView {
                 add(&label(&strings::OLD_DIAGRAM.get(host), &NSFont::boldSystemFontOfSize(small), &plain));
             }
             if !trouble.reason.is_empty() {
-                add(&label(&trouble.reason, &NSFont::systemFontOfSize(small), &plain));
+                let text = label(&trouble.reason, &NSFont::systemFontOfSize(small), &plain);
+                if trouble.line > 0 {
+                    link_line(&self.root, &text, &trouble.at, trouble.line);
+                }
+                add(&text);
             }
             for (i, need) in trouble.needs.iter().enumerate() {
                 add(&label(&need.text, &NSFont::systemFontOfSize(small), &plain));
@@ -456,6 +487,40 @@ impl BlockView {
         ((size.width, size.height), label)
     }
 
+    /// Tests: a click of the mouse at a point of the window, with all that decides who gets it.
+    pub fn click(&self, at: NSPoint) -> Option<()> {
+        let window = self.root.window()?;
+        let content = window.contentView()?;
+        // SAFETY: on the main thread, the view is retained at once.
+        let hit = content.hitTest(unsafe { content.superview() }?.convertPoint_fromView(at, None))?;
+        if let Some(button) = hit.downcast_ref::<NSButton>() {
+            // SAFETY: a plain call.
+            unsafe { button.performClick(None) };
+            return Some(());
+        }
+        hit.mouseDown(&*mouse(&window, NSEventType::LeftMouseDown, at)?);
+        Some(())
+    }
+
+    /// Tests: a point of the window on the line of the error.
+    pub fn line_point(&self) -> Option<NSPoint> {
+        let mut texts = self.trouble.iter().filter_map(|v| v.downcast_ref::<NSTextField>());
+        let button = texts.find_map(|t| t.subviews().iter().find_map(|v| v.downcast::<NSButton>().ok()))?;
+        let size = button.bounds().size;
+        Some(button.convertPoint_toView(NSPoint::new(size.width / 2.0, size.height / 2.0), None))
+    }
+
+    /// Tests: the menu there, without what is hidden. `press`: the first item is chosen.
+    pub fn menu(&self, at: NSPoint, press: bool) -> Option<Vec<String>> {
+        let window = self.root.window()?;
+        let menu = self.sheet.canvas().menuForEvent(&*mouse(&window, NSEventType::RightMouseDown, at)?)?;
+        let shown: Vec<_> = menu.itemArray().iter().filter(|i| !i.isHidden() && !i.isSeparatorItem()).collect();
+        if press {
+            menu.performActionForItemAtIndex(menu.indexOfItem(shown.first()?));
+        }
+        Some(shown.iter().map(|i| i.title().to_string()).collect())
+    }
+
     /// Tests: as if a button of the error were pressed.
     pub fn press(&self, number: usize) {
         let buttons = self.trouble.iter().filter_map(|v| v.downcast_ref::<NSButton>());
@@ -464,6 +529,50 @@ impl BlockView {
             unsafe { button.performClick(None) };
         }
     }
+}
+
+/// The text starts with `at`, the number of a line: that is a link to it. A button is there for the mouse and for
+/// VoiceOver, on the words of the text, which can be selected with the rest from its end.
+fn link_line(root: &Root, text: &NSTextField, at: &str, line: u32) {
+    let all = text.stringValue();
+    let link = NSRange::new(0, NSString::from_str(at).length().min(all.length()));
+    let Some(font) = text.font() else { return };
+    let attributed = NSMutableAttributedString::from_nsstring(&all);
+    // SAFETY: constants of AppKit with values of their types, for ranges of this text.
+    let size = unsafe {
+        let whole = NSRange::new(0, all.length());
+        attributed.addAttribute_value_range(NSFontAttributeName, &font, whole);
+        attributed.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), whole);
+        attributed.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::linkColor(), link);
+        attributed.attributedSubstringFromRange(link).size()
+    };
+    text.setAttributedStringValue(&attributed);
+    let target: &AnyObject = root;
+    // SAFETY: the root takes this action and lives as long as the button.
+    let button = unsafe {
+        let title = NSString::from_str(at);
+        NSButton::buttonWithTitle_target_action(&title, Some(target), Some(sel!(goToLine:)), root.mtm())
+    };
+    button.setTransparent(true);
+    button.setTag(line as isize);
+    // A label has two points before its text.
+    button.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(size.width + 4.0, size.height + 2.0)));
+    text.addSubview(&button);
+}
+
+/// Tests: an event of the mouse.
+pub fn mouse(window: &NSWindow, kind: NSEventType, at: NSPoint) -> Option<Retained<NSEvent>> {
+    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        kind,
+        at,
+        NSEventModifierFlags::empty(),
+        0.0,
+        window.windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    )
 }
 
 fn lines(text: &str) -> usize {
