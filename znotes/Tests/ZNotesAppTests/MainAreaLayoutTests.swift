@@ -72,7 +72,8 @@ final class MainAreaLayoutTests: XCTestCase {
     }
 
     /// Presses the view found at the point. Not `sendEvent`: a window that is not active keeps the first click to itself.
-    private func press(_ x: CGFloat, _ y: CGFloat, clicks: Int = 1, dragTo end: CGFloat? = nil) throws {
+    private func press(_ x: CGFloat, _ y: CGFloat, clicks: Int = 1, dragTo end: CGFloat? = nil,
+                       file: StaticString = #filePath, line: UInt = #line) throws {
         let window = wc.window!
         func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: wc.rootView.convert(NSPoint(x: x, y: y), to: nil), modifierFlags: [],
@@ -82,8 +83,10 @@ final class MainAreaLayoutTests: XCTestCase {
         let down = try event(.leftMouseDown, x)
         // A tab takes these from the queue.
         if let end { NSApp.postEvent(try event(.leftMouseDragged, end), atStart: false) }
-        NSApp.postEvent(try event(.leftMouseUp, end ?? x), atStart: false)
-        try XCTUnwrap(hit(x, y)).mouseDown(with: down)
+        let up = try event(.leftMouseUp, end ?? x)
+        NSApp.postEvent(up, atStart: false)
+        let view = try XCTUnwrap(hit(x, y))
+        withDragDeadline(releaseAt: up.locationInWindow, in: window, file: file, line: line) { view.mouseDown(with: down) }
         while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil {}
         wc.rootView.layoutSubtreeIfNeeded()
     }

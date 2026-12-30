@@ -306,7 +306,7 @@ final class PluginPanelTests: XCTestCase {
         let split = wc.sideSplit
         NSApp.postEvent(mouse(.leftMouseUp, x: 10, number: 17), atStart: false)
         dragWithMouse(to: [300], queuedBehind: [mouse(.leftMouseDragged, x: 20, number: 18), mouse(.leftMouseUp, x: 20, number: 19)])
-        XCTAssertLessThan(split.panel.frame.width, split.bounds.width / 2 - 20)
+        XCTAssertLessThan(split.panel.frame.width, split.bounds.width / 2 - 20, "the drag went on to the events queued behind it")
         // An event of the drag itself that nobody took is still a failure.
         let notTracked = XCTExpectedFailure.Options()
         notTracked.issueMatcher = { $0.compactDescription.contains("tracked to the end") } // not a drag that never ends

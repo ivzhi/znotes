@@ -371,9 +371,12 @@ final class CSVTableTests: XCTestCase {
         settle()
     }
 
-    private func drag(in view: NSView, from: NSPoint, to: NSPoint) {
-        for e in [mouse(.leftMouseDragged, to, in: view), mouse(.leftMouseUp, to, in: view)] { NSApp.postEvent(e, atStart: false) }
-        view.mouseDown(with: mouse(.leftMouseDown, from, in: view))
+    private func drag(in view: NSView, from: NSPoint, to: NSPoint, file: StaticString = #filePath, line: UInt = #line) {
+        let up = mouse(.leftMouseUp, to, in: view)
+        for e in [mouse(.leftMouseDragged, to, in: view), up] { NSApp.postEvent(e, atStart: false) }
+        withDragDeadline(releaseAt: up.locationInWindow, in: window, file: file, line: line) {
+            view.mouseDown(with: mouse(.leftMouseDown, from, in: view))
+        }
         settle()
     }
 
