@@ -216,10 +216,17 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
             [command("test-save-to", path(name)), command("diagram-svg"), until("document.getElementById('note').textContent", "сохранена"),
              eval("(document.getElementById('note').textContent = '', 1)", "x")]
         }
-        try launch([open(try file("a.md", text)), command("mode-split"), until(label, "Live"), eval(options, "options"),
-                    eval("document.querySelectorAll('.diagram figcaption, .diagram .bad').length", "remarks")] + save("live.svg")
-                   + [choose(1), until(label, "Динамика")] + save("steps.svg") + [choose(2), until(label, "По тегам")] + save("ours.svg")
-                   + [choose(0), until(label, "Live"), eval(click, "x"), pause(500), ["op": "dump", "path": path("clicked")]])
+        // In parts: one expression of this length takes the compiler too long.
+        var ops: [[String: Any]] = [open(try file("a.md", text)), command("mode-split"), until(label, "Live"), eval(options, "options")]
+        ops.append(eval("document.querySelectorAll('.diagram figcaption, .diagram .bad').length", "remarks"))
+        ops += save("live.svg")
+        ops += [choose(1), until(label, "Динамика")]
+        ops += save("steps.svg")
+        ops += [choose(2), until(label, "По тегам")]
+        ops += save("ours.svg")
+        ops += [choose(0), until(label, "Live"), eval(click, "x"), pause(500)]
+        ops.append(["op": "dump", "path": path("clicked")])
+        try launch(ops)
         let all = try value("options")
         XCTAssertTrue(all.contains("(live)") && all.contains("(steps)") && all.contains("(ours)") && !all.contains("(all)"), all)
         XCTAssertEqual(try value("remarks"), "0")
