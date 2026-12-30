@@ -71,8 +71,7 @@ final class SyntaxE2ETests: XCTestCase {
         ])])
         XCTAssertTrue(appears(done, from: app, within: 30))
         Thread.sleep(forTimeInterval: 1.6) // the usual delay of the session writer (1 s) is a part of the check: no quit writes it here
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
         let tabs = try restoredTabs()
         let query = try XCTUnwrap(tabs.first { ($0["text"] as? String) == "select 1" })
         XCTAssertEqual(query["language"] as? String, "sql")

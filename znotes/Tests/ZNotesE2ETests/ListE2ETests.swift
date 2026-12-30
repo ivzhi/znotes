@@ -13,7 +13,7 @@ final class ListE2ETests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        for p in launched where p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+        for p in launched where p.isRunning { killAndWait(p) }
         try? FileManager.default.removeItem(at: root)
     }
 
@@ -54,8 +54,7 @@ final class ListE2ETests: XCTestCase {
             ["op": "action", "name": "toggleChecklist:"], ["op": "session-wait"], ["op": "mark", "path": marker],
         ])])
         XCTAssertTrue(appears(marker, from: app), "script did not finish")
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
 
         let text = try restoredState()
         XCTAssertTrue(text.contains(#"- [ ] milk\n- [ ] bread"#), text)
@@ -71,8 +70,7 @@ final class ListE2ETests: XCTestCase {
             key("insertNewline:"), key("deleteBackward:"), ["op": "session-wait"], ["op": "mark", "path": marker],
         ])])
         XCTAssertTrue(appears(marker, from: app), "script did not finish")
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
 
         let text = try restoredState()
         XCTAssertTrue(text.contains(#"8. a\n9. new\n    1. deep\n    \n10. b\n    1. x\n11. c"#), text)

@@ -75,7 +75,7 @@ final class CrashGuardE2ETests: XCTestCase {
         try p.run()
         let deadline = Date().addingTimeInterval(60)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { reportStuck(p); kill(p.processIdentifier, SIGKILL); XCTFail("app did not end") }
+        if p.isRunning { reportStuck(p); killAndWait(p); XCTFail("app did not end") }
         return p.terminationReason
     }
 

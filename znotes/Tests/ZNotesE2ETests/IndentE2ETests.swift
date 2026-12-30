@@ -112,8 +112,7 @@ final class IndentE2ETests: XCTestCase {
             ["op": "mark", "path": done],
         ])])
         XCTAssertTrue(appears(done, from: app, within: 30))
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
         let tabs = try restoredTabs()
         XCTAssertEqual(tabs.first { ($0["path"] as? String) == file.path }?["indent"] as? String, "tab")
         XCTAssertEqual(tabs.first { $0["path"] == nil }?["indent"] as? String, "spaces:8")

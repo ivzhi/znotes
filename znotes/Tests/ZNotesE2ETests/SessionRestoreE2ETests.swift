@@ -48,8 +48,7 @@ final class SessionRestoreE2ETests: XCTestCase {
     }
 
     private func killHard(_ p: Process) {
-        kill(p.processIdentifier, SIGKILL)
-        p.waitUntilExit()
+        killAndWait(p)
         XCTAssertEqual(p.terminationReason, .uncaughtSignal)
     }
 
@@ -372,7 +371,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         app.terminate() // SIGTERM right away, before the 1 s timer: AppKit flushes on terminate
         let deadline = Date().addingTimeInterval(10)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if app.isRunning { reportStuck(app); kill(app.processIdentifier, SIGKILL) }
+        if app.isRunning { reportStuck(app); killAndWait(app); XCTFail("the app did not end on SIGTERM") }
         let texts = try restoredTabs().compactMap { $0["text"] as? String }
         XCTAssertEqual(texts, ["до выхода"])
     }
@@ -390,7 +389,7 @@ final class SessionRestoreE2ETests: XCTestCase {
         let deadline = Date().addingTimeInterval(30)
         while app.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertFalse(app.isRunning, "quit must not stop at a question")
-        if app.isRunning { reportStuck(app); kill(app.processIdentifier, SIGKILL) }
+        if app.isRunning { reportStuck(app); killAndWait(app) }
         XCTAssertEqual(app.terminationReason, .exit)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "на диске\n", "quit does not save files")
         let tabs = try restoredTabs()

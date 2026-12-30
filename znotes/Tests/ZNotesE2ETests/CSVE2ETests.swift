@@ -775,7 +775,7 @@ final class CSVE2ETests: XCTestCase {
         try p.run()
         let deadline = Date().addingTimeInterval(90)
         while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        if p.isRunning { kill(p.processIdentifier, SIGKILL); XCTFail("app did not quit", file: file, line: line) }
+        if p.isRunning { reportStuck(p); killAndWait(p); XCTFail("app did not quit", file: file, line: line) }
         let why = (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").suffix(4).joined(separator: "\n") ?? ""
         XCTAssertEqual(p.terminationStatus, 0, why, file: file, line: line)
     }

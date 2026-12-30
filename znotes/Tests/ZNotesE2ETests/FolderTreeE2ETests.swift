@@ -50,8 +50,7 @@ final class FolderTreeE2ETests: LanguageE2ECase {
             step("tree-size", ["size": 333]), step("session-wait"), step("mark", ["path": path("ready")]), step("wait", ["ms": 60_000]), // killed meanwhile
         ])
         XCTAssertTrue(appears(path("ready"), from: app, within: 60))
-        kill(app.processIdentifier, SIGKILL)
-        app.waitUntilExit()
+        killAndWait(app)
         XCTAssertEqual(try part("tree", "first.json")["created"] as? Bool, false, "nothing is made or read before it is opened")
         try run([step("tree-wait", ["path": x]), step("tree-wait", ["path": open, "name": "open"]), dumpStep("after.json")])
         let tree = try part("tree", "after.json")
