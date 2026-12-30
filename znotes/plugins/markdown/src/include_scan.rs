@@ -4,6 +4,7 @@
 //! of a server, can get into it or choose it. That is why values come only from the text itself, and why both branches
 //! of every `!if` count. What this reader does not understand it calls uncertain: it never guesses.
 
+use crate::diagram_wire::Language;
 use std::collections::{HashMap, HashSet};
 
 /// Values of a name, and paths of one line.
@@ -14,6 +15,8 @@ const DEEPEST: usize = 8;
 const LONGEST: usize = 1024;
 /// So many bytes of paths and values are read for one text. Values may name each other many times over.
 const MOST_READ: usize = 256 << 10;
+/// Tokens with values in them that may be links. Each may be as long as `LONGEST`.
+const MOST_FOUND: usize = 20_000;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Scan {
@@ -36,10 +39,10 @@ pub fn includes(text: &str) -> bool {
 }
 
 /// Of one text. The rest is not drawn: the same number is in assets/plantuml-glue.js.
-const MOST_DIAGRAMS: usize = 20;
+pub const MOST_DIAGRAMS: usize = 20;
 
 /// Diagrams of a text, as the engine is given them: each up to its end, the first with what is before it.
-fn diagrams(text: &str) -> impl Iterator<Item = &str> {
+pub fn diagrams(text: &str) -> impl Iterator<Item = &str> {
     let sign = |line: &str, word: &str| {
         let line = line.trim_start();
         line.starts_with(['@', '\\']) && line.get(1..=word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word))
@@ -73,6 +76,51 @@ pub fn scan_all(text: &str) -> Scan {
         out.names.extend(its.names);
     }
     out
+}
+
+/// Every link that a text itself may have, with values of the same text in it. There is much that is no link: it only
+/// has to be told whether an address of the engine is one of them. Whole ones, so that nothing can be added to any.
+pub fn links(text: &str, language: Language) -> HashSet<String> {
+    let mut out = HashSet::new();
+    if language == Language::Mermaid {
+        for line in text.split(['\n', '\r']).filter(|l| !l.trim_start().starts_with("%%")) {
+            quoted(line).chain(line.split_whitespace()).for_each(|t| _ = out.insert(t.to_string()));
+        }
+        return out;
+    }
+    for its in diagrams(text) {
+        let (mut reader, mut read) = (Reader::default(), 0);
+        for line in its.split(['\n', '\r']) {
+            let was_comment = reader.comment;
+            reader.line(line);
+            if was_comment || reader.comment || line.trim_start().starts_with('\'') {
+                continue;
+            }
+            let line = &*without_comments(line);
+            let brackets = line.split("[[").skip(1).filter_map(|t| {
+                let inside = t.split("]]").next()?.trim_start_matches('[');
+                inside.split(|c: char| c.is_whitespace() || c == '{').next()
+            });
+            // Of a macro: `$link=$home`.
+            let values = line.split([',', '(', ')']).map(|t| {
+                let value = t.split_once('=').filter(|t| t.0.trim_start().starts_with('$')).map_or(t, |t| t.1);
+                value.trim()
+            });
+            for token in quoted(line).chain(brackets).chain(values).filter(|t| !t.is_empty()) {
+                if reader.names.is_empty() && !token.contains('$') && token.len() <= LONGEST {
+                    out.insert(token.to_string());
+                } else if out.len() < MOST_FOUND {
+                    out.extend(reader.expand(token, 0, &mut read).unwrap_or_default());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What is between each two quotes.
+fn quoted(line: &str) -> impl Iterator<Item = &str> {
+    line.split('"').skip(1).step_by(2)
 }
 
 enum Value {
@@ -255,7 +303,7 @@ impl Reader {
     }
 }
 
-fn is_name(c: char) -> bool {
+pub fn is_name(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -409,6 +457,67 @@ mod tests {
         linear("names", 2000, |n| (0..n).map(|i| format!("!$v{i} = \"a\"\n")).collect(), work);
         linear("comments in a line", 20_000, |n| format!("!include {}", "/''/".repeat(n)), work);
         linear("a long line", 1 << 18, |n| format!("!include {}", "/".repeat(n)), work);
+    }
+
+    #[track_caller]
+    fn check_links(language: Language, text: &str, yes: &[&str], no: &[&str]) {
+        let got = links(text, language);
+        let has = |l: &&&str| got.contains(**l);
+        assert!(yes.iter().all(|l| has(&l)) && !no.iter().any(|l| has(&l)), "{text}: {got:?}");
+    }
+
+    #[test]
+    fn links_of_a_text() {
+        use Language::*;
+        check_links(
+            PlantUml,
+            "class A [[https://a.b/x?y=1&z=2#c{tip} name]]\nA : [[[docs/x.md label]]]\nclass B [[\"https://a.b/c d\"]]\n\
+             url of A is [[https://a.b:8080/]]\nContainer(w, \"W\", $link=\"https://a.b/?a=1\")",
+            &["https://a.b/x?y=1&z=2#c", "docs/x.md", "https://a.b/c d", "https://a.b:8080/", "https://a.b/?a=1"],
+            &["https://a.b/x", "https://a.b/c", "https://a.b/"],
+        );
+        check_links(
+            PlantUml,
+            "!define HOST https://a.b\n!$x = \"https://c.d\"\nclass A [[HOST/x]]\nclass B [[$x/y]]\n\
+             Person(p, \"P\", $link=$x)\nPerson(q, \"Q\", $x)",
+            &["https://a.b/x", "https://c.d/y", "https://c.d"],
+            &["HOST/x", "$x/y"],
+        );
+        // What another file or an answer may have a part in.
+        check_links(
+            PlantUml,
+            "!$j = %load_json(\"a.json\")\n!$u = \"https://a.b/\" + $j.x\n!include b.puml\n\
+             class A [[$u]]\nclass B [[$other/x]]\nclass C [[https://a.b/$j]]\n' [[https://no.t/1]]\n\
+             /' [[https://no.t/2]]\n[[https://no.t/3]] '/",
+            &["https://a.b/"],
+            &["$u", "$other/x", "https://a.b/$j", "https://no.t/1", "https://no.t/2", "https://no.t/3"],
+        );
+        // Each diagram has values of its own.
+        check_links(
+            PlantUml,
+            "@startuml\n!define H https://a.b\n@enduml\n@startuml\nclass A [[H/x]]\n@enduml",
+            &["H/x"],
+            &["https://a.b/x"],
+        );
+        check_links(
+            Mermaid,
+            "flowchart TD\nclick A \"https://a.b/c d\" \"tip\"\nclick B href \"docs/x.md\"\nclick C https://a.b/?x=1\n\
+             %% https://no.t",
+            &["https://a.b/c d", "docs/x.md", "https://a.b/?x=1"],
+            &["https://a.b/", "https://no.t"],
+        );
+    }
+
+    #[test]
+    fn links_take_little_time() {
+        let find = |text: &String| _ = std::hint::black_box(links(text, Language::PlantUml));
+        linear("links", 2000, |n| (0..n).map(|i| format!("class A{i} [[https://a.b/{i}]]\n")).collect(), find);
+        linear("quotes", 20_000, |n| "\"[[(".repeat(n), find);
+        let start = thread_time();
+        let values: String = (0..16).map(|i| format!("!$v ?= \"{}{i}\"\n", "x".repeat(1000))).collect();
+        find(&format!("{values}{}", "class A [[$v]]\n".repeat(10_000)));
+        let took = thread_time() - start;
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

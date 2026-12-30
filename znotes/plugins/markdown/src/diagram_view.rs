@@ -2,8 +2,9 @@
 //!
 //! As in view.rs, AppKit calls the handlers directly: they only put an `Event` into the main queue, or close the window.
 
+use crate::diagram_block::mouse;
 use crate::diagram_sheet::{action, is_dark, Emit, Event, Sheet, Shot, Zoom};
-use crate::diagram_wire::{Drawing, Part};
+use crate::diagram_wire::{Drawing, Part, Spot};
 use crate::figures::Act;
 use crate::view::{document_window, guarded};
 use objc2::rc::Retained;
@@ -208,6 +209,19 @@ impl LargeView {
     /// What has to be drawn now; `None`: the pixels are there, or some are on their way.
     pub fn next_part(&mut self) -> Option<(u64, Part)> {
         self.sheet.next_part()
+    }
+
+    /// What the diagram has at a point of the window.
+    pub fn spot(&self, at: NSPoint) -> Option<Spot> {
+        self.sheet.spot(at)
+    }
+
+    /// Tests: a click. The place is as in `Sheet::window_point`.
+    pub fn click(&self, x: f64, y: f64) {
+        let at = self.sheet.window_point(x, y);
+        if let Some(event) = mouse(&self.window, NSEventType::LeftMouseDown, at) {
+            self.sheet.canvas().mouseDown(&event);
+        }
     }
 
     /// The pixels of a request, or `None` if there are none.
