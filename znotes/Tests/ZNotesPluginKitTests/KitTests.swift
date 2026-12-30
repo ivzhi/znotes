@@ -50,6 +50,9 @@ final class KitTests: XCTestCase {
         XCTAssertEqual(raw(.widget(.checkbox(checked: false))).widget_flags, 0)
         XCTAssertEqual(raw(.widget(.rule)).widget_kind, ZN_WIDGET_HRULE.rawValue)
         XCTAssertEqual(raw(.widget(.custom)).widget_kind, ZN_WIDGET_CUSTOM.rawValue)
+        XCTAssertEqual(raw(.widget(.custom)).widget_flags, 0)
+        XCTAssertEqual(raw(.widget(.customBelow)).widget_kind, ZN_WIDGET_CUSTOM.rawValue)
+        XCTAssertEqual(raw(.widget(.customBelow)).widget_flags, UInt32(ZN_WIDGET_BELOW))
     }
 
     func testTableFields() {
