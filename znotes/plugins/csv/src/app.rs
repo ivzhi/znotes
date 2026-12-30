@@ -475,8 +475,18 @@ impl App {
             self.show_toolbar(key)?;
             let text = if matches!(work.kind, Kind::Convert(_)) { &strings::CHANGE_STOPPED } else { &strings::STOPPED };
             self.tell(key, &text.get(self.host))?;
+            if matches!(work.kind, Kind::Convert(_)) {
+                self.resume(key);
+            }
         }
         Ok(())
+    }
+
+    /// A change of the delimiter that has changed nothing has come instead of the check that waited.
+    fn resume(&mut self, key: Key) {
+        if self.tabs.get(&key).is_some_and(|t| t.own && t.is_stale) {
+            self.start(key, PAUSE, false, None, None);
+        }
     }
 
     fn worker_says(&mut self, out: Out) {
@@ -571,12 +581,16 @@ impl App {
             Some(Done::Converted(change)) => self.converted(key, doc, &work, *change),
             Some(Done::Refused(error)) => self.refused(key, doc, &error),
             Some(Done::TooLarge) => {
+                self.resume(key);
                 self.show_toolbar(key)?;
                 self.tell(key, &strings::TOO_LARGE_TO_CHANGE.get(self.host))
             }
             None => {
-                self.show_toolbar(key)?;
                 let is_change = matches!(work.kind, Kind::Convert(_));
+                if is_change {
+                    self.resume(key);
+                }
+                self.show_toolbar(key)?;
                 let text = if is_change { &strings::CHANGE_FAILED } else { &strings::FAILED };
                 self.tell(key, &text.get(self.host))
             }
@@ -713,6 +727,7 @@ impl App {
         let (Some(rev), Kind::Convert(to)) = (work.rev, work.kind) else { return Ok(()) };
         // The delimiter the whole text is read by, before the edit.
         let before = self.reading(key, None)?;
+        let is_same = change.edits.is_empty();
         let edits: Vec<Edit> =
             change.edits.into_iter().map(|(at, len, text)| Edit::new(Range16::new(at, len), text)).collect();
         let clock = Instant::now();
@@ -721,6 +736,8 @@ impl App {
             self.host.log(LogLevel::Warn, &format!("a delimiter is not changed: {e}"));
             return self.tell(key, &strings::CHANGE_FAILED.get(self.host));
         }
+        // znotes has put the break of the tab in the place of line feeds: the plugin is not told which one it is.
+        let has_other_breaks = doc.info()?.length != change.after.length;
         let [cursor, top] = change.marks;
         match work.part {
             // The part stays selected.
@@ -749,13 +766,20 @@ impl App {
             }
         }
         self.show_toolbar(key)?;
-        let text = strings::REPLACED.with(self.host, &[&change.replaced.to_string(), &change.quoted.to_string()]);
+        let text = if has_other_breaks {
+            strings::BREAKS_CHANGED.get(self.host).into_owned()
+        } else if is_same {
+            strings::NOTHING_TO_CHANGE.get(self.host).into_owned()
+        } else {
+            strings::REPLACED.with(self.host, &[&change.replaced.to_string(), &change.quoted.to_string()])
+        };
         self.tell(key, &text)
     }
 
     /// The text has an error: it is shown, and nothing is changed.
     fn refused(&mut self, key: Key, doc: Doc, error: &Finding) -> Result<()> {
         doc.set_selection(&[Range16::new(error.at, 0)])?;
+        self.resume(key);
         self.show_toolbar(key)?;
         let why = doc::describe(self.host, error);
         let text = format!("{}. {why}", strings::NOT_CHANGED.get(self.host));

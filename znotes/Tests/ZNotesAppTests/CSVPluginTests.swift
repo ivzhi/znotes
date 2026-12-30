@@ -87,6 +87,31 @@ final class CSVPluginTests: DecorationTestCase {
         XCTAssertNotNil(attribute(.underlineStyle, at: 8 + 3, as: Int.self))
     }
 
+    // MARK: The delimiter
+
+    /// The plugin is not told the line break of the tab. When that one has taken the place of line feeds, it says so.
+    func testLineFeedsThatBecomeTheBreakOfTheTabAreTold() throws {
+        let rows = 12_000
+        try open(String(repeating: "a;b\n", count: rows))
+        try until(issues: 0)
+        doc.chooseLineEnding(.crlf)
+        window.orderFront(nil)
+        for command in ["convert", "test-done"] {
+            XCTAssertEqual(runtime.runCommand(pluginID: id, commandID: command, doc: doc), ZnStatus(ZN_OK))
+            settle()
+        }
+        let want = "line breaks are now those of the tab", answer = support.appendingPathComponent("told.json")
+        let deadline = Date().addingTimeInterval(8)
+        var told = ""
+        while !told.contains(want), !told.contains("переводы строк стали"), Date() < deadline {
+            XCTAssertEqual(runtime.runCommand(pluginID: id, commandID: "test-state:" + answer.path, doc: doc), ZnStatus(ZN_OK))
+            settle()
+            told = try String(contentsOf: answer, encoding: .utf8)
+        }
+        XCTAssertTrue(told.contains(want) || told.contains("переводы строк стали"), told)
+        XCTAssertEqual(doc.text.utf16.count, rows * 5)
+    }
+
     // MARK: An old znotes
 
     func testZnotesWithoutWhatThePluginNeeds() throws {

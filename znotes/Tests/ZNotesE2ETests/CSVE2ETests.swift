@@ -236,6 +236,25 @@ final class CSVE2ETests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(json("stopped")["status"] as? String).hasPrefix("Смена разделителя CSV отменена"))
     }
 
+    /// The check that waits for a pause in typing is not lost when the change is refused.
+    func testTheCheckComesBackAfterARefusal() throws {
+        let csv = try file("a.csv", "a;b\n1;2\n3;\"c\n")
+        try launch([
+            install(), open(csv), checked(1, "semicolon"), command("test-slow", "400"), ["op": "select", "range": [7, 0]], type(";x"),
+            command("convert"), command("test-done"), window("Разделитель не изменён"), command("test-done"),
+            command("test-slow", "0"), checked(2, "semicolon"),
+        ])
+    }
+
+    func testTheSameDelimiterChangesNothing() throws {
+        let csv = try file("a.csv", "a;b\n1;2\n")
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), command("convert"), command("test-convert", nil, "1,1"),
+            has("status", "Менять нечего"), ui("after"),
+        ])
+        XCTAssertEqual(try json("after")["dirty"] as? Bool, false)
+    }
+
     // MARK: Other files
 
     /// A part of a text file: nothing is shown before the command, and only the selection is checked.
@@ -429,7 +448,12 @@ final class CSVE2ETests: XCTestCase {
                         pause(100), command("convert"), window("\"window\":[\"", "\(language).ask"), command("test-done"), checked(1, "semicolon"), ui("\(language).changed")],
                        env: ["ZNOTES_LANG": language, "ZNOTES_SUPPORT_DIR": path("support-" + language), "ZNOTES_BUILTIN_PLUGINS_DIR": shipped.path])
             let bar = try XCTUnwrap(json(language)["toolbar"] as? [[String: Any]])
-            let texts = bar.flatMap { [$0["title"] as? String ?? "", $0["label"] as? String ?? ""] } + [try json(language)["status"] as? String ?? ""] + (try window("\(language).window")) + (try window("\(language).ask")) + [try json("\(language).changed")["status"] as? String ?? ""]
+            // Part by part: the compiler of CI does not type-check the sum of these arrays in reasonable time.
+            var texts: [String] = bar.flatMap { [$0["title"] as? String ?? "", $0["label"] as? String ?? ""] }
+            texts.append(try json(language)["status"] as? String ?? "")
+            texts += try window("\(language).window")
+            texts += try window("\(language).ask")
+            texts.append(try json("\(language).changed")["status"] as? String ?? "")
             let all = texts.joined(separator: "\n")
             XCTAssertNil(all.range(of: "[А-Яа-я]", options: .regularExpression), "\(language): \(all)")
             XCTAssertTrue(seen.insert(all).inserted, language)
