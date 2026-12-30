@@ -6,7 +6,7 @@
 
 use crate::decorate::{decorations, link_at, Decoration};
 use crate::diagram_wire::Language;
-use crate::html::{render, render_file, Section};
+use crate::html::{render, render_file, view_blocks, Section};
 use crate::parse::heading;
 use crate::sync::Lines;
 use crate::toolbox::Buttons;
@@ -33,13 +33,14 @@ pub enum Out {
     /// Typing paused: read the text.
     Due(Key),
     /// `None`: the parser panicked.
-    Rendered { key: Key, job: u64, page: Option<(Vec<Section>, Lines)> },
+    /// `blocks`: `html::view_blocks`; `None`: not of a document.
+    Rendered { key: Key, job: u64, page: Option<(Vec<Section>, Lines)>, blocks: Option<Vec<String>> },
     /// Offset of the heading asked for in `find`.
     Heading { key: Key, job: u64, at: Option<u32> },
     /// Address of the link asked for in `find`.
     Link { key: Key, href: Option<String> },
     /// `None`: the parser panicked. `took`: the time of the parser.
-    Decorated { key: Key, job: u64, rev: u64, look: Option<Vec<Decoration>>, took: Duration },
+    Decorated { key: Key, job: u64, rev: u64, look: Option<Vec<Decoration>>, blocks: Vec<String>, took: Duration },
     /// `None`: the parser panicked.
     Buttons { key: Key, buttons: Option<Buttons> },
     /// The time asked for in `call_later` has come.
@@ -266,7 +267,9 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
                 assert!(!panic_now, "asked for by a test");
                 decorations(&text)
             }));
-            work.push(Out::Decorated { key, job, rev, look: look.ok(), took: start.elapsed() });
+            let took = start.elapsed();
+            let blocks = catch_unwind(|| view_blocks(&text)).unwrap_or_default();
+            work.push(Out::Decorated { key, job, rev, look: look.ok(), blocks, took });
         }
         if let Some((key, job, text, goal)) = search {
             work.push(match goal {
@@ -282,7 +285,11 @@ fn run(shared: &Shared, sink: &Sink, idle: Duration) {
                 assert!(!panic_now, "asked for by a test");
                 (file.map_or_else(|| render(&text), |l| render_file(&text, l)), Lines::new(&text))
             }));
-            work.push(Out::Rendered { key, job, page: page.ok() });
+            let blocks = match file {
+                None => catch_unwind(|| view_blocks(&text)).ok(),
+                Some(_) => None,
+            };
+            work.push(Out::Rendered { key, job, page: page.ok(), blocks });
         }
         let alive = work.into_iter().all(|w| sink(w));
         s = shared.lock();
@@ -384,7 +391,7 @@ mod tests {
         w.parse(2, 1, "a".into(), None);
         let first = rx.recv_timeout(HARD);
         assert!(matches!(first, Ok(Out::Buttons { key: 1, buttons: Some(Buttons::UNKNOWN) })), "{first:?}");
-        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { key: 2, job: 1, page: Some(_) })));
+        assert!(matches!(rx.recv_timeout(LONG), Ok(Out::Rendered { key: 2, job: 1, page: Some(_), .. })));
     }
 
     #[test]

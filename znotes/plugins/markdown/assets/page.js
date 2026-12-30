@@ -326,8 +326,7 @@
       select.addEventListener('change', () => {
         // It says which list the reader has seen: another one may be on its way.
         post(`view ${number} ${list.turn} ${select.value}`);
-        holder.switched = holder.turn + 1;
-        ask(holder);
+        viewChanged(holder);
       });
     }
     if (bad) {
@@ -546,7 +545,21 @@
     holder.sources.set(++holder.turn, holder.source);
     const request = `${holder.number} ${holder.turn} ${Number(night.matches)}`;
     if (holder.reread) post(`picture ${request} ${holder.picture}`);
-    else post(`diagram ${request} ${from(holder.source)}\n${holder.source.text}`);
+    else post(`diagram ${request} ${nth(holder)} ${from(holder.source)}\n${holder.source.text}`);
+  }
+
+  /** Which of the diagrams with this text the holder is, from 0; -1: it is not on the page yet. Only for a list of views. */
+  function nth(holder) {
+    const { language, text } = holder.source;
+    if (!/^structurizr/i.test(language)) return 0;
+    const all = [...document.getElementsByClassName('diagram')];
+    return all.filter((h) => h.source.text === text && h.source.language === language).indexOf(holder);
+  }
+
+  /** Another view has been chosen for this holder, on the page or elsewhere. */
+  function viewChanged(holder) {
+    holder.switched = holder.turn + 1;
+    ask(holder);
   }
   night.addEventListener('change', askNear);
 
@@ -822,6 +835,16 @@
     },
     drawn,
     read,
+    view(number) {
+      const holder = holders.get(number)?.deref();
+      // One that is gone from the page has a text of before.
+      if (holder?.isConnected) viewChanged(holder);
+    },
+    /** The keyboard goes to the list of views; `at` and `keyboard` as for `command`. */
+    list(at, keyboard) {
+      const holder = chosen(at, keyboard);
+      (holder?.querySelector('select') ?? document.querySelector('.diagram select'))?.focus();
+    },
     /** Size of the font and the margins, as in the editor; the width of the text, in 'characters', 'percent' or 'none'. */
     sizes(font, margin, unit = 'none', width = 0) {
       look();

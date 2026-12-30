@@ -5,6 +5,7 @@
 #   make l10n      write the translation template and check the texts of the interface (docs/localization.md)
 #   make app       release znotes.app in build/
 #   make dmg       the app in a disk image to install from: build/znotes-<version>-<arch>.dmg (scripts/dmg.sh)
+#   make dist      every file of a release in build/dist: the image, the plugins that are not in the app, checksums (scripts/dist.sh)
 #   make run       build the app and open it
 #   make measure   launch time and memory of the release app (median of several runs)
 #   make bench-typing  typing latency in a generated 50 MB file (release app)
@@ -32,7 +33,7 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test l10n l10n-check app dmg run measure bench-typing measure-typing bench-actions markdown bench-markdown csv bench-csv install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
+.PHONY: build test l10n l10n-check app dmg dist run measure bench-typing measure-typing bench-actions markdown bench-markdown csv bench-csv install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
 
 build:
 	@$(ENV) swift build --arch $$ARCH
@@ -62,6 +63,9 @@ app:
 
 dmg: app
 	@scripts/dmg.sh
+
+dist: app
+	@scripts/dist.sh
 
 run: app
 	open build/znotes.app

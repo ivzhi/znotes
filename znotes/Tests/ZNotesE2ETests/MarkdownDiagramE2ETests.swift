@@ -465,6 +465,7 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
     func testTemplates() throws {
         let names = ["sequence", "c4-context", "c4-container", "class", "state", "er"]
         let commands = names.map { "diagram-plantuml-" + $0 } + ["diagram-plantuml-activity", "diagram-mermaid-flowchart"] + names.map { "diagram-mermaid-" + $0 }
+            + ["diagram-structurizr-c4-context", "diagram-structurizr-c4-container"]
         let folder = root.appendingPathComponent("plugins")
         try FileManager.default.copyItem(at: dist(), to: folder)
         for name in ["lang-es", "lang-pt-br", "lang-pt-pt"] {
@@ -473,9 +474,9 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         for (language, customer) in [("ru", "Покупатель"), ("en", "Customer"), ("es", "Cliente"), ("pt-BR", "Cliente"), ("pt-PT", "Cliente")] {
             let url = try file("\(language).md", "")
             var steps = [open(url), command("mode-split")] + commands.map { command($0) }
-            steps += [until("document.querySelectorAll('.diagram').length", "14", timeout: 20)]
+            steps += [until("document.querySelectorAll('.diagram').length", "\(commands.count)", timeout: 20)]
             // Pictures are drawn when they are close to the screen.
-            for n in 0..<14 {
+            for n in commands.indices {
                 steps += [eval("document.querySelectorAll('.diagram')[\(n)].scrollIntoView(), 1", "x"),
                           until("document.querySelectorAll('.diagram')[\(n)].querySelector('img')?.naturalWidth > 50", "true", timeout: 20)]
             }

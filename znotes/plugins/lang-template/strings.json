@@ -5473,7 +5473,7 @@
         "en": "{}: C4 Containers",
         "note": "a command: inserts an example; containers are the second level of the C4 model of software architecture",
         "values": {
-          "{}": "“PlantUML” or “Mermaid”"
+          "{}": "“PlantUML”, “Mermaid” or “Structurizr”"
         },
         "text": ""
       },
@@ -5482,7 +5482,7 @@
         "en": "{}: C4 Context",
         "note": "a command: inserts an example; context is the first level of the C4 model of software architecture",
         "values": {
-          "{}": "“PlantUML” or “Mermaid”"
+          "{}": "“PlantUML”, “Mermaid” or “Structurizr”"
         },
         "text": ""
       },

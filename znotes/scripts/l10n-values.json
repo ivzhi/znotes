@@ -678,10 +678,10 @@
       "“PlantUML” or “Mermaid”"
     ],
     "{}: C4 Containers": [
-      "“PlantUML” or “Mermaid”"
+      "“PlantUML”, “Mermaid” or “Structurizr”"
     ],
     "{}: C4 Context": [
-      "“PlantUML” or “Mermaid”"
+      "“PlantUML”, “Mermaid” or “Structurizr”"
     ],
     "{}: Classes": [
       "“PlantUML” or “Mermaid”"

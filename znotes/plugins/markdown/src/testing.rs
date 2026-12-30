@@ -70,6 +70,12 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
             }
             return Ok(());
         }
+        "test-large-view" => {
+            if let Some(view) = &app.figures.large {
+                view.take_view(arg.parse().unwrap_or(usize::MAX));
+            }
+            return Ok(());
+        }
         "test-large-click" => {
             let at = arg.split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
             if let Some((view, (x, y))) = app.figures.large.as_ref().zip(at) {
@@ -110,6 +116,10 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
         }
         let (number, before) = arg.split_once(' ').map_or((arg, None), |(n, address)| (n, Some(address)));
         return app.press_diagram(key, number.parse().unwrap_or(0), before).ok_or(Error::PLUGIN);
+    }
+    // The list of views of the first diagram in the text that has one: `<number>`.
+    if name == "test-choose-view" {
+        return app.take_view(key, arg.parse().unwrap_or(usize::MAX)).ok_or(Error::PLUGIN);
     }
     // `<file>\n<what>`: see `mouse_in_diagram`.
     if name == "test-mouse" {

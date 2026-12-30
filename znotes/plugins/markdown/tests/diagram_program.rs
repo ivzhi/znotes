@@ -434,7 +434,33 @@ fn templates_are_drawn() {
         }
     }
     let same = ["sequence", "c4", "c4", "flowchart-v2", "classDiagram", "stateDiagram", "er"];
-    assert_eq!(kinds, [same, same].concat());
+    assert_eq!(kinds, [&same[..], &same, &["systemContext", "container"]].concat());
+}
+
+/// FR-22: whatever a translation has, the text around it is read as before.
+#[test]
+fn labels_do_not_break_the_templates_of_structurizr() {
+    let mut raw = Raw::new(Language::Structurizr);
+    for t in templates::ALL.iter().filter(|t| t.language == Language::Structurizr) {
+        let lines = |d: &Drawing, text: &str| {
+            let map = |root: roxmltree::Node| diagram_map::spots(root, d.size, t.language, text);
+            let (_, spots) = svg_clean::clean_and(&d.svg, d.size, map).unwrap();
+            let lines: std::collections::BTreeSet<u32> = spots.iter().map(|s| s.line).collect();
+            lines
+        };
+        let text = t.text(|l| l.en.into());
+        let good = raw.draw(&text).unwrap();
+        let known = lines(&good, &text);
+        assert!(known.len() >= 5, "{known:?}");
+        for part in ["\"", "{", "}", "\\", "${", "${a}", "\\n", "\n", "//", "#", "\"\"\"", "\" {", "->", "*/"] {
+            for place in ["LP", "L P L", "PL"] {
+                let text = t.text(|l| place.replace('P', part).replace('L', l.en));
+                let drawing = raw.draw(&text).unwrap_or_else(|e| panic!("{part:?}: {e:?}\n{text}"));
+                assert_eq!((&*drawing.warnings, drawing.views.len()), (&[][..], 1), "{part:?}\n{text}");
+                assert_eq!((&drawing.kind, lines(&drawing, &text)), (&good.kind, known.clone()), "{part:?}\n{text}");
+            }
+        }
+    }
 }
 
 /// What a click on these words finds: a line, and a link.

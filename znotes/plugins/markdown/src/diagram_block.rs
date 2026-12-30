@@ -3,7 +3,7 @@
 //! As in view.rs, AppKit calls the handlers directly: they only put an `Event` into the main queue.
 
 use crate::diagram::{Explained, Need};
-use crate::diagram_sheet::{self as sheet, action, Sheet};
+use crate::diagram_sheet::{self as sheet, action, List, Sheet, ViewList};
 use crate::diagram_wire::Drawing;
 use crate::figures::Act;
 use crate::image_view::Area;
@@ -170,11 +170,14 @@ pub struct Look<'a> {
     /// While there is no picture. `None`: the code stands above the block.
     pub code: Option<&'a str>,
     pub captions: Vec<String>,
+    /// The views of the text, and whether one can be taken.
+    pub views: (List, bool),
 }
 
 pub struct BlockView {
     root: Retained<Root>,
     pub sheet: Sheet,
+    pub views: ViewList,
     tools: Retained<NSBox>,
     frame: Retained<NSBox>,
     /// What the box with the error has, from the top.
@@ -273,7 +276,8 @@ impl BlockView {
         code.setDrawsBackground(true);
         code.setBackgroundColor(Some(&NSColor::labelColor().colorWithAlphaComponent(0.07)));
         let picture: &NSView = sheet.view();
-        for view in [&frame, &code, picture, &tools] as [&NSView; 4] {
+        let views = ViewList::new(host, sheet.canvas());
+        for view in [views.view(), &frame, &code, picture, &tools] as [&NSView; 5] {
             root.addSubview(view);
         }
         let over: &NSView = &tools;
@@ -291,7 +295,7 @@ impl BlockView {
             )
         };
         root.addTrackingArea(&area);
-        Some(BlockView { root, sheet, tools, frame, trouble: Vec::new(), code, lines: 0, captions: Vec::new() })
+        Some(BlockView { root, sheet, views, tools, frame, trouble: Vec::new(), code, lines: 0, captions: Vec::new() })
     }
 
     /// A drawing that is not the one there.
@@ -308,6 +312,8 @@ impl BlockView {
         self.root.ivars().turn.set(look.turn);
         self.trouble.drain(..).for_each(|v| v.removeFromSuperview());
         self.captions.drain(..).for_each(|v| v.removeFromSuperview());
+        let (list, enabled) = look.views;
+        self.views.fill(list, enabled);
         let has_picture = self.sheet.drawing().is_some();
         let is_wrong = look.trouble.is_some();
         self.frame.setHidden(!is_wrong);
@@ -387,10 +393,17 @@ impl BlockView {
         // The buttons are on the picture.
         let small = TOOLS.width + 2.0 * GAP;
         let least = if has_texts || picture.is_none() { area.column } else { small };
-        let width = picture.map_or(0.0, |p| p.0).max(least).min(area.width);
+        let popup = self.views.view();
+        let list = (!popup.isHidden()).then(|| popup.fittingSize());
+        let width = picture.map_or(0.0, |p| p.0).max(least).max(list.map_or(0.0, |l| l.width)).min(area.width);
         let mut y = 0.0;
+        if let Some(size) = list {
+            place(popup, 0.0, 0.0, size.width.min(width), size.height);
+            y = size.height + GAP;
+        }
         if !self.trouble.is_empty() {
-            y = INSET;
+            let top = y;
+            y += INSET;
             for view in &self.trouble {
                 let (w, h) = match view.downcast_ref::<NSTextField>() {
                     Some(text) => (width - 2.0 * INSET, height_of(text, width - 2.0 * INSET)),
@@ -403,7 +416,7 @@ impl BlockView {
                 y += h + GAP;
             }
             y += INSET - GAP;
-            place(&self.frame, 0.0, 0.0, width, y);
+            place(&self.frame, 0.0, top, width, y - top);
             y += GAP;
         }
         match picture {
@@ -478,6 +491,11 @@ impl BlockView {
         }
         out.extend(self.captions.iter().map(|c| c.stringValue().to_string()));
         out
+    }
+
+    /// Tests: how far from the top of the block the picture starts, 0 without one.
+    pub fn picture_top(&self) -> f64 {
+        self.sheet.drawing().map_or(0.0, |_| self.sheet.view().frame().origin.y)
     }
 
     /// Tests: size, label and frame of the picture, as the view has them.
