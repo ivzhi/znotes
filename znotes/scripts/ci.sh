@@ -37,7 +37,7 @@ if [ -z "$selection" ]; then
   if [ $changed = 1 ]; then all=; else all=--full; fi
   python3 -B scripts/select_tests.py $all --out "$selection"
 fi
-# SELECTED and RUN_TESTS, RUN_SDK, RUN_MARKDOWN, RUN_BUNDLE: 0 or 1.
+# SELECTED and RUN_TESTS, RUN_SDK, RUN_MARKDOWN, RUN_CSV, RUN_BUNDLE: 0 or 1.
 steps=$(python3 -B scripts/select_tests.py --steps "$selection")
 eval "$steps"
 if [ $changed = 0 ] && [ "$SELECTED" != full ]; then echo "ci.sh: the choice is not a full one: use --changed" >&2; exit 1; fi
@@ -55,11 +55,10 @@ if [ "${ZNOTES_OPTIMIZED_TESTS:-0}" = 1 ]; then
 fi
 logs="$temp"
 # The tests always need the example plugin, the Markdown and the CSV one; their own checks are needed only after a change there.
-# A change of the CSV plugin is a full run, as one of the SDK.
 rust() {
   if [ "$RUN_SDK" = 1 ]; then scripts/sdk.sh; else sdk/rust/examples/uppercase/build.sh; fi &&
     if [ "$RUN_MARKDOWN" = 1 ]; then scripts/markdown.sh; else plugins/markdown/build.sh; fi &&
-    if [ "$RUN_SDK" = 1 ]; then scripts/csv.sh; else plugins/csv/build.sh; fi
+    if [ "$RUN_CSV" = 1 ]; then scripts/csv.sh; else plugins/csv/build.sh; fi
 }
 # shellcheck disable=SC2086 # several options
 tests() { swift build $TEST_BUILD && swift build $TEST_BUILD --build-tests; }

@@ -21,6 +21,8 @@ find =
 tree =
     TreeTests
     TreeE2ETests
+csv =
+    CSVTests
 language =
     LanguageTests
 split =
@@ -53,12 +55,14 @@ FILES = {
     "znotes/Sources/App/Tree/Tree.swift": "struct Tree {}\n",
     "znotes/Sources/App/Hooks.swift": "enum Hooks {}\n",
     "znotes/plugins/markdown/src/lib.rs": "",
+    "znotes/plugins/csv/src/lib.rs": "",
     "znotes/Tests/Fixtures/plug/a.c": "",
     CORE + "CoreTests.swift": swift("CoreTests"),
     APP + "FindTests.swift": swift("FindTests"),
     APP + "TreeTests.swift": swift("TreeTests", "BaseCase"),
     APP + "LanguageTests.swift": swift("LanguageTests"),
     APP + "TableTests.swift": swift("TableTests", "BaseCase"),
+    APP + "CSVTests.swift": swift("CSVTests"),
     APP + "SmokeTests.swift": swift("SmokeTests", body="    let hidden = Hidden()\n"),
     APP + "OtherTests.swift": swift("OtherTests", body="    // Tree\n    let bar = FindBar()\n"),
     APP + "BaseCase.swift": "class BaseCase: XCTestCase {\n    let helper = Helper()\n}\n",
@@ -98,7 +102,8 @@ class Sets(unittest.TestCase):
             choose(changes, base)
 
     def test_everything(self):
-        for path in (".github/workflows/znotes.yml", "scripts/early_intel.py", "znotes/scripts/ci.sh", "znotes/plugins/csv/src/lib.rs", "znotes/Makefile",
+        for path in (".github/workflows/znotes.yml", "scripts/early_intel.py", "znotes/scripts/ci.sh", "znotes/scripts/csv.sh", "znotes/Makefile",
+                     "znotes/plugins/csv/Cargo.toml", "znotes/plugins/csv/Cargo.lock", "znotes/plugins/csv/build.rs", "znotes/plugins/csv/build.sh",
                      "znotes/scripts/select_tests.py", "znotes/scripts/test_bench_actions.py",
                      "znotes/Package.swift", "znotes/Package.resolved", "znotes/plugins/markdown/Cargo.lock",
                      "znotes/plugins/markdown/emojis/Cargo.toml", "znotes/plugins/markdown/build.rs",
@@ -124,7 +129,7 @@ class Sets(unittest.TestCase):
         self.assertEqual((choice["kind"], choice["areas"], choice["repeat"]), ("app", ["find"], False))
         # OtherTests names FindBar, and nobody asks for the tree.
         self.assertEqual(names(choice), ALWAYS | {"FindTests", "OtherTests"})
-        self.assertEqual(choice["steps"], {"tests": True, "sdk": False, "markdown": False, "bundle": True})
+        self.assertEqual(choice["steps"], {"tests": True, "sdk": False, "markdown": False, "csv": False, "bundle": True})
 
     def test_comments_and_private_types_are_no_mention(self):
         self.assertEqual(names(choose({"znotes/Sources/App/Tree/Tree.swift": "struct Tree { }\n"})),
@@ -155,7 +160,28 @@ class Sets(unittest.TestCase):
                 choice = choose({path: "new"})
                 self.assertEqual(choice["kind"], "markdown")
                 self.assertEqual(names(choice), ALWAYS | {"LanguageTests", "MarkdownE2ETests", "TableTests"})
-                self.assertEqual(choice["steps"], {"tests": True, "sdk": False, "markdown": checks, "bundle": True})
+                self.assertEqual(choice["steps"], {"tests": True, "sdk": False, "markdown": checks, "csv": False, "bundle": True})
+
+    def test_csv(self):
+        for path in ("src/lib.rs", "src/table/view.rs", "plugin.json", "THIRD_PARTY_LICENSES.txt"):
+            with self.subTest(path=path):
+                choice = choose({"znotes/plugins/csv/" + path: "new"})
+                self.assertEqual((choice["kind"], choice["areas"], choice["repeat"]), ("csv", ["csv", "language"], False))
+                self.assertEqual(names(choice), ALWAYS | {"CSVTests", "LanguageTests"})
+                self.assertEqual(choice["steps"], {"tests": True, "sdk": False, "markdown": False, "csv": True, "bundle": True})
+
+    def test_csv_with_other_changes(self):
+        csv = {"znotes/plugins/csv/src/lib.rs": "x"}
+        tests = choose({**csv, APP + "FindTests.swift": swift("FindTests", body="    // new\n")})
+        self.assertEqual((tests["kind"], tests["repeat"]), ("csv", False))
+        self.assertEqual(names(tests), ALWAYS | {"CSVTests", "LanguageTests", "FindTests"})
+        markdown = choose({**csv, "znotes/plugins/markdown/src/lib.rs": "x"})
+        self.assertEqual(names(markdown), ALWAYS | {"CSVTests", "LanguageTests", "MarkdownE2ETests", "TableTests"})
+        self.assertTrue(markdown["steps"]["markdown"] and markdown["steps"]["csv"])
+        app = choose({**csv, "znotes/Sources/App/FindBar.swift": ""})
+        self.assertEqual((app["kind"], app["steps"]["csv"]), ("app", True))
+        self.assertEqual(names(app), ALWAYS | {"CSVTests", "LanguageTests", "FindTests", "OtherTests"})
+        self.assert_full({**csv, "znotes/plugins/csv/Cargo.lock": "x"}, "CI, build")
 
     def test_app_with_markdown_and_tests(self):
         choice = choose({"znotes/Sources/App/FindBar.swift": "", "znotes/plugins/markdown/src/lib.rs": "x",
@@ -168,7 +194,7 @@ class Sets(unittest.TestCase):
     def test_only_tests(self):
         choice = choose({APP + "FindTests.swift": swift("FindTests", body="    // new\n"), "znotes/README.md": "new"})
         self.assertEqual((choice["kind"], choice["repeat"], names(choice)), ("tests", True, {"FindTests"}))
-        self.assertEqual(choice["steps"], {"tests": True, "sdk": False, "markdown": False, "bundle": False})
+        self.assertEqual(choice["steps"], {"tests": True, "sdk": False, "markdown": False, "csv": False, "bundle": False})
         self.assertEqual(names(choose({CORE + "CoreTests.swift": swift("CoreTests")})), {"CoreTests"})
 
     def test_shared_test_files(self):
@@ -344,7 +370,8 @@ class Counter(unittest.TestCase):
             self.assertIn(part, text)
 
     def test_other_changes_keep_their_set(self):
-        for changes, kind in (({"znotes/plugins/markdown/src/lib.rs": "x"}, "markdown"), ({"znotes/README.md": ""}, "docs"),
+        for changes, kind in (({"znotes/plugins/markdown/src/lib.rs": "x"}, "markdown"),
+                              ({"znotes/plugins/csv/src/lib.rs": "x"}, "csv"), ({"znotes/README.md": ""}, "docs"),
                               ({APP + "FindTests.swift": swift("FindTests")}, "tests"),
                               ({select_tests.MAP: FILES[select_tests.MAP] + "\n"}, "map"), ({"znotes/Makefile": ""}, "full")):
             for number in (4, OSError("no network")):
@@ -468,10 +495,10 @@ class Output(unittest.TestCase):
                 self.assertEqual(select.call_args.args[3] is not None, event == "pull_request")
                 written = json.loads(pathlib.Path(files["out"]).read_text())
                 self.assertEqual(written["by_files"], None if event == "workflow_dispatch" else ["a"])
-            self.assertIn("tests=true\nsdk=false\nmarkdown=true\nbundle=true\n", pathlib.Path(files["GITHUB_OUTPUT"]).read_text())
+            self.assertIn("tests=true\nsdk=false\nmarkdown=true\ncsv=false\nbundle=true\n", pathlib.Path(files["GITHUB_OUTPUT"]).read_text())
             self.assertIn("Skipped: checks of the Rust SDK", pathlib.Path(files["GITHUB_STEP_SUMMARY"]).read_text())
             self.assertEqual(self.run_main("--steps", files["out"]),
-                             "SELECTED=markdown\nRUN_TESTS=1\nRUN_SDK=0\nRUN_MARKDOWN=1\nRUN_BUNDLE=1\n")
+                             "SELECTED=markdown\nRUN_TESTS=1\nRUN_SDK=0\nRUN_MARKDOWN=1\nRUN_CSV=0\nRUN_BUNDLE=1\n")
 
     def test_names_of_files_are_not_markdown(self):
         choice = select_tests.everything("x", ["a`<img src=x>\n# b"], None)
@@ -490,6 +517,21 @@ class Workflow(unittest.TestCase):
         # A misspelt output is empty, and its step would never run.
         steps = select_tests.result("docs", "", [], set(), None)["steps"]
         self.assertLessEqual(set(re.findall(r"steps\.select\.outputs\.(\w+)", self.text)), set(steps))
+
+
+class Repository(unittest.TestCase):
+    """The map and the scripts as they are."""
+
+    def test_every_class_has_an_area(self):
+        tests = select_tests.Tests(select_tests.WorkingTree())
+        known = select_tests.Map((select_tests.ROOT / select_tests.MAP).read_text(encoding="utf-8")).named()
+        self.assertEqual([test for test in tests.classes
+                          if test.split(".")[0] in select_tests.WINDOWED and test.split(".")[1] not in known], [])
+
+    def test_ci_uses_every_step(self):
+        text = (select_tests.ROOT / "znotes/scripts/ci.sh").read_text()
+        for step in select_tests.result("docs", "", [], set(), None)["steps"]:
+            self.assertRegex(text, rf'"\$RUN_{step.upper()}" = [01]')
 
 
 if __name__ == "__main__":
