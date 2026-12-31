@@ -33,7 +33,7 @@ final class EditorDecorations {
 
     var isEmpty: Bool { store.isEmpty }
 
-    /// Decorations of the paragraph at `range`. None in a line that TextKit has in pieces.
+    /// Decorations of the paragraph at `range`. None in a line that TextKit has in pieces, unless a grid stands for it.
     func placed(in range: NSRange) -> [DecorationStore.Placed] {
         guard !store.isEmpty, !isInPieces(range.location) else { return [] }
         var placed = store.decorations(in: range)
@@ -237,7 +237,12 @@ final class EditorDecorations {
         return !store.isRevealed(byCaretAt: location, lines: lines)
     }
 
-    private func isInPieces(_ location: Int) -> Bool { textView.isInPieces(lines.contentRange(ofLine: lines.line(at: location))) }
+    /// In pieces and shown as text. A line of a table that is a grid keeps the decorations: without them its row would
+    /// be left out of the grid, with the other rows still hidden behind it.
+    private func isInPieces(_ location: Int) -> Bool {
+        let line = lines.contentRange(ofLine: lines.line(at: location))
+        return textView.isInPieces(line) && shownTable(at: line) == nil
+    }
 
     /// The source with a view under it (`Decoration.isBelow`) that has `location` in one of its lines.
     func sourceAboveWidget(at location: Int) -> NSRange? { store.isEmpty ? nil : store.sourceAboveWidget(at: location, lines: lines) }
