@@ -16,7 +16,7 @@ mod styles;
 mod tests;
 mod views;
 
-use crate::diagram_wire::{Failure, Fault, Link, Views, Warning};
+use crate::diagram_wire::{Failure, Fault, Link, Views, Warning, LARGEST_VIEW_NAME};
 use crate::structurizr_lines::{wrong, Result, Wrong};
 use crate::structurizr_says::{Says, NEXT};
 use std::collections::HashMap;
@@ -95,27 +95,63 @@ pub struct Drawn {
     pub views: Views,
 }
 
-/// `dark`: the theme of the app. `view`: see `Request::Draw`. `tell` gets the list of views before anything that may take long.
+/// See `Request::Draw`.
+#[derive(Clone, Copy, Default)]
+pub struct Which<'a> {
+    pub view: Option<u64>,
+    pub key: Option<&'a str>,
+}
+
+/// Of the keys that a message names, in bytes. It is shorter than `LARGEST_NOTE`.
+const MOST_KEYS: usize = 3 << 10;
+
+fn no_such_key(key: &str, all: &[String]) -> Failure {
+    if all.is_empty() {
+        return Wrong { says: Says::NoKeys, values: vec![key.into()] }.at(0);
+    }
+    let mut failure = Wrong { says: Says::NoSuchKey, values: vec![key.into()] }.at(0);
+    let (mut named, mut between) = (String::new(), "");
+    for one in all {
+        named += between;
+        between = ", ";
+        if named.len() + one.len() > MOST_KEYS {
+            named.push('…');
+            break;
+        }
+        named += one;
+    }
+    failure.message = format!("{}{NEXT}{named}", failure.message);
+    failure
+}
+
+/// `dark`: the theme of the app. `tell` gets the list of views before anything that may take long.
 pub fn read(
     text: &str,
     files: &Files,
     dark: bool,
-    view: Option<u64>,
+    which: Which,
     tell: impl FnOnce(&Views),
 ) -> std::result::Result<Drawn, Failure> {
     let work = parse::parse(text, files)?;
-    // Not all views of the text are in the list.
-    let (views, places) = views::list(&work);
-    tell(&views);
+    let (views, its) = match which.key {
+        Some(key) => {
+            let its = views::by_key(&work, key).map_err(|all| no_such_key(key, &all))?;
+            (Views::default(), Some(its))
+        }
+        None => {
+            // Not all views of the text are in the list.
+            let (views, places) = views::list(&work);
+            tell(&views);
+            let known = which.view.and_then(|id| views.iter().position(|v| v.id == id));
+            let its = known.or_else(|| views.iter().position(|v| v.first)).map(|at| places[at]);
+            (views, its)
+        }
+    };
     let failed = |failure: Failure| Failure { views: views.clone(), ..work.places.put(failure) };
-    if work.model.elements.is_empty() {
-        return Err(failed(Wrong { says: Says::Nothing, values: Vec::new() }.at(0)));
-    }
-    let known = view.and_then(|id| views.iter().position(|v| v.id == id));
-    let Some(at) = known.or_else(|| views.iter().position(|v| v.first)) else {
+    let Some(its) = its.filter(|_| !work.model.elements.is_empty()) else {
         return Err(failed(Wrong { says: Says::Nothing, values: Vec::new() }.at(0)));
     };
-    let its = &work.views[places[at]];
+    let its = &work.views[its];
     let content = select::content(&work, its).map_err(failed)?;
     let scene = scene::scene(&work, its, &content, dark).map_err(failed)?;
     let warnings = [
@@ -132,5 +168,6 @@ pub fn read(
         Warning { code: says.code().into(), text: named.join(", ") + more }
     });
     let warnings = warnings.collect();
-    Ok(Drawn { scene, kind: its.kind.name(), title: views[at].name.clone(), warnings, views })
+    let title = crate::diagram_wire::cut(&views::name(&work, its), LARGEST_VIEW_NAME).into();
+    Ok(Drawn { scene, kind: its.kind.name(), title, warnings, views })
 }

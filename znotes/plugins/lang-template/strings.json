@@ -5315,6 +5315,24 @@
         },
         "text": ""
       },
+      "There is no view with the key {}. The file has: {}": {
+        "ru": "Нет вида с ключом {}. В файле есть: {}",
+        "en": "There is no view with the key {}. The file has: {}",
+        "note": "instead of an image x.dsl#key; the second value is a list of all keys in the file",
+        "values": {
+          "{}": "first the key of a view that the document asks for, then the list of all keys in the file"
+        },
+        "text": ""
+      },
+      "There is no view with the key {}: views in the file have no keys": {
+        "ru": "Нет вида с ключом {}: в файле у видов нет ключей",
+        "en": "There is no view with the key {}: views in the file have no keys",
+        "note": "instead of an image x.dsl#key, when no view in the file has a key",
+        "values": {
+          "{}": "key of a view that the document asks for"
+        },
+        "text": ""
+      },
       "There is nothing to show: the text has no elements": {
         "ru": "Нечего показывать: в тексте нет ни одного элемента",
         "en": "There is nothing to show: the text has no elements",

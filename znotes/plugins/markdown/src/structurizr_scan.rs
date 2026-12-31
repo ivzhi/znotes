@@ -3,6 +3,8 @@
 //! As in include_scan.rs, an address is offered to the user only if it is written in one text. So a value counts only if
 //! it is given in the same text above the address, and is made of such values. `!var` does not count after `!include`:
 //! that file may have given it another value. The environment of znotes is never looked at.
+//!
+//! The address of a link is offered only as it stands in the text, without any values.
 
 use crate::include_scan::Scan;
 use crate::structurizr_lines::{lines, words, Result, Values, LONGEST_PATH};
@@ -32,6 +34,32 @@ struct Reader {
 /// Of one text, up to the first line that cannot be right: the program does not go further either.
 pub fn scan(text: &str) -> Scan {
     let mut reader = Reader::default();
+    statements(text, |first, words| {
+        let is_right = reader.statement(first, words).is_ok();
+        reader.out.uncertain |= !is_right;
+        is_right
+    });
+    reader.out
+}
+
+/// Every address after `url` that stands in the text itself, whole.
+pub fn links(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    statements(text, |first, words| {
+        if let ("url", [_, url]) = (first, words) {
+            // The name of a value is not a part of an address, and Structurizr has its own addresses of other views and
+            // workspaces: `{workspace}/…`.
+            if !url.contains("${") && !url.starts_with('{') {
+                out.insert(url.clone());
+            }
+        }
+        true
+    });
+    out
+}
+
+/// Lines that say something, with the first word in small letters, as long as `each` wants more.
+fn statements(text: &str, mut each: impl FnMut(&str, &[String]) -> bool) {
     let mut inside = None;
     for line in lines(text).unwrap_or_default() {
         let text = line.text.trim();
@@ -53,14 +81,12 @@ pub fn scan(text: &str) -> Scan {
                 let first = words[0].to_ascii_lowercase();
                 if opens && (first == "!script" || first == "!plugin") {
                     inside = Some(Inside::Code);
-                } else if reader.statement(&first, &words).is_err() {
-                    reader.out.uncertain = true;
+                } else if !each(&first, &words) {
                     break;
                 }
             }
         }
     }
-    reader.out
 }
 
 impl Reader {
@@ -155,6 +181,21 @@ mod tests {
         check("!var A x\n!include ${KEY}\n!const B ${A}\n!include https://a.b/${B}", &[], true);
         // The program stops there.
         check("!include a\n!const A x\n!const A y\n!include b", &["a"], true);
+    }
+
+    #[test]
+    fn links_of_a_text() {
+        let text = "!const H https://a.b\nurl https://a.b/x?y=1#z\n URL \"docs/a b.md\"\nurl ${H}/x\nurl {workspace}/diagrams#a\n\
+                    // url https://no.t/1\n/*\nurl https://no.t/2\n*/\n!script groovy {\nurl https://no.t/3\n}\n\
+                    url https://no.t/4 x\nperson https://no.t/5\nurl https://c.\\\n  d/e";
+        let want = ["https://a.b/x?y=1#z", "docs/a b.md", "https://c.d/e"];
+        assert_eq!(links(text), want.map(String::from).into());
+        linear(
+            "links",
+            5000,
+            |n| (0..n).map(|i| format!("url https://a.b/{i}\n")).collect(),
+            |t: &String| _ = std::hint::black_box(links(t)),
+        );
     }
 
     #[test]

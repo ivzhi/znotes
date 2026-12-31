@@ -1035,14 +1035,12 @@ impl App {
         let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
         let includes = self.access_from(tab, language, text, base);
         // Only a text of Structurizr has several views.
-        let view = match language {
-            Language::Structurizr => {
-                let nth = u32::try_from(nth).ok();
-                self.tabs.get_mut(&tab).and_then(|t| t.views.of(Holder::Page(holder), text, nth))
-            }
-            _ => None,
-        };
-        let source = Source { language, dark, text: text.into(), includes, view };
+        let views = self.tabs.get_mut(&tab).filter(|_| language == Language::Structurizr).map(|t| &mut t.views);
+        let (view, key) = views.map_or((None, None), |views| {
+            let at = Holder::Page(holder);
+            (views.of(at, text, u32::try_from(nth).ok()), views.key_at(at))
+        });
+        let source = Source { language, dark, text: text.into(), includes, view, key };
         if let Some(answer) = self.diagrams.ask(place, source) {
             self.tell_diagram(place, &answer);
         }

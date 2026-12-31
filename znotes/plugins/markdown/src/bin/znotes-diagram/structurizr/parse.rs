@@ -36,6 +36,7 @@ pub enum Step {
     Is {
         line: u32,
         words: Vec<String>,
+        url: Option<Rc<str>>,
     },
 }
 
@@ -162,7 +163,8 @@ enum Place {
     View(usize),
     /// Steps in a dynamic view that are parallel to others.
     Parallel(usize),
-    Step,
+    /// The last step of the view.
+    Step(usize),
     Styles(Scheme),
     /// Of relationships? The tag.
     Style(bool, Scheme, Rc<str>),
@@ -575,9 +577,10 @@ impl Parser {
                 };
                 return self.may_open(Place::Properties(owner));
             }
-            (Place::Relations(_) | Place::Element(_) | Place::Elements(..), "perspectives" | "url")
-            | (Place::Archetype(..), "perspectives")
-            | (Place::Step, "url")
+            (Place::Relations(_) | Place::Element(_) | Place::Elements(..) | Place::Step(_), "url") => {
+                return self.url(&place, words)
+            }
+            (Place::Relations(_) | Place::Element(_) | Place::Elements(..) | Place::Archetype(..), "perspectives")
             | (Place::Views, "branding")
             | (Place::Workspace, "configuration")
             | (Place::View(_), "animation") => return self.may_open(Place::Skipped),
@@ -617,7 +620,7 @@ impl Parser {
             }
             Place::Views => self.in_views(&first, words),
             Place::View(v) | Place::Parallel(v) => self.in_view(v, &first, words),
-            Place::Step => wrong(Says::Unexpected, &[&words[0]]),
+            Place::Step(_) => wrong(Says::Unexpected, &[&words[0]]),
             Place::Styles(scheme) => match first.as_str() {
                 "element" | "relationship" => {
                     let grammar = format!("{} <tag> {{", words[0]);
@@ -633,6 +636,30 @@ impl Parser {
             Place::Terminology => self.term(&first, words),
             _ => Ok(()),
         }
+    }
+
+    /// Any address: whether it is a link is up to the plugin.
+    fn url(&mut self, place: &Place, words: &[String]) -> Result<()> {
+        check(words, 1, 1, "url <url>")?;
+        let url = Some(short(&words[1])?).filter(|u| !u.is_empty());
+        match place {
+            Place::Element(e) => self.work.model.elements[*e].url = url,
+            Place::Elements(all, _) => {
+                self.change(all.len())?;
+                all.iter().for_each(|e| self.work.model.elements[*e].url = url.clone());
+            }
+            Place::Relations(all) => {
+                self.change(all.len())?;
+                all.iter().for_each(|s| self.work.model.said[*s].url = url.clone());
+            }
+            Place::Step(v) => {
+                if let Some(Step::Is { url: its, .. }) = self.work.views[*v].steps.last_mut() {
+                    *its = url;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// `false`: it is not one of those that may stand anywhere.
@@ -866,6 +893,7 @@ impl Parser {
             properties,
             parent,
             group,
+            url: None,
             first_group: group,
             line: self.line,
             id: None,
@@ -911,6 +939,7 @@ impl Parser {
             properties: Vec::new(),
             parent: Some(node),
             group,
+            url: None,
             first_group: group,
             line: self.line,
             id: None,
@@ -999,6 +1028,7 @@ impl Parser {
         model.said.push(Said {
             tags: ["Relationship".into()].into_iter().chain(its).collect(),
             properties: like.properties.clone(),
+            url: None,
             is_shared: !is_one,
         });
         let said = model.said.len() - 1;
@@ -1375,8 +1405,8 @@ impl Parser {
                 }
                 self.steps += 1;
                 self.steps_here += 1;
-                view.steps.push(Step::Is { line, words: words.to_vec() });
-                return self.may_open(Place::Step);
+                view.steps.push(Step::Is { line, words: words.to_vec(), url: None });
+                return self.may_open(Place::Step(v));
             }
             "include" | "exclude" => {
                 check(words, 1, usize::MAX - 1, &format!("{first} <identifier|expression>"))?;

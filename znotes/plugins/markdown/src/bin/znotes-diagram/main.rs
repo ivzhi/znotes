@@ -86,12 +86,13 @@ fn main() -> ExitCode {
             }
         };
         let sent = objc2::rc::autoreleasepool(|_| match request {
-            Request::Draw { dark, font, text, files, links, bounds, view } => {
+            Request::Draw { dark, font, text, files, links, bounds, view, key } => {
                 let drawn = match language {
                     Language::Structurizr => {
                         // When nobody reads it, the answer fails too.
                         let tell = |views: &Views| _ = send(&mut to, &views_bytes(views));
-                        engine.draw_view(&text, &structurizr::Files::new(&files, &links), dark, &font, view, tell)
+                        let which = structurizr::Which { view, key: key.as_deref() };
+                        engine.draw_view(&text, &structurizr::Files::new(&files, &links), dark, &font, which, tell)
                     }
                     _ => engine.include(&files, &links).and_then(|()| engine.draw(&text, dark, &font, bounds)),
                 };

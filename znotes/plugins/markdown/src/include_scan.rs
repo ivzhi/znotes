@@ -5,6 +5,7 @@
 //! of every `!if` count. What this reader does not understand it calls uncertain: it never guesses.
 
 use crate::diagram_wire::Language;
+use crate::structurizr_scan;
 use std::collections::{HashMap, HashSet};
 
 /// Values of a name, and paths of one line.
@@ -82,6 +83,9 @@ pub fn scan_all(text: &str) -> Scan {
 /// has to be told whether an address of the engine is one of them. Whole ones, so that nothing can be added to any.
 pub fn links(text: &str, language: Language) -> HashSet<String> {
     let mut out = HashSet::new();
+    if language == Language::Structurizr {
+        return structurizr_scan::links(text);
+    }
     if language == Language::Mermaid {
         for line in text.split(['\n', '\r']).filter(|l| !l.trim_start().starts_with("%%")) {
             quoted(line).chain(line.split_whitespace()).for_each(|t| _ = out.insert(t.to_string()));

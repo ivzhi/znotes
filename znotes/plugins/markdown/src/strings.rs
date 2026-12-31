@@ -314,6 +314,10 @@ texts! {
     DSL_NO_EXPRESSION: "Такое условие отбора пока не поддерживается: {}", "This expression is not supported yet: {}";
     // note: instead of a diagram; {} is the kind of the view, a word of the Structurizr language
     DSL_NO_SUCH_VIEW: "Вид не поддерживается: {}", "This view is not supported: {}";
+    // note: instead of an image x.dsl#key; the second value is a list of all keys in the file
+    DSL_NO_SUCH_KEY: "Нет вида с ключом {}. В файле есть: {}", "There is no view with the key {}. The file has: {}";
+    // note: instead of an image x.dsl#key, when no view in the file has a key
+    DSL_NO_KEYS: "Нет вида с ключом {}: в файле у видов нет ключей", "There is no view with the key {}: views in the file have no keys";
     // note: instead of a diagram
     DSL_EMPTY_VIEW: "В виде нет элементов", "The view has no elements";
     // note: instead of a diagram: its text describes nothing

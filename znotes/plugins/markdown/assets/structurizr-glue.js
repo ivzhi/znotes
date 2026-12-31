@@ -173,7 +173,11 @@
     `<text x="${n1(x)}" y="${n1(y + l.y)}" font-size="${l.size}"${l.bold ? ' font-weight="bold"' : ''} text-anchor="${anchor}" fill="${fill}">${escape(l.line)}</text>`)).join('');
   /** A label stands over lines, and what is under it is hardly seen. */
   const under = ({ w, h }, x, y, colors) => `<rect x="${n1(x - 3)}" y="${n1(y - 1)}" width="${n1(w + 6)}" height="${n1(h + 2)}" fill="${colors.back}" fill-opacity="0.88"/>`;
-  const from = (line, content, more = '') => `<g data-line="${Number(line)}"${more}>${content}</g>`;
+  /** The first one is what the scene says about it. The plugin decides which address is a link (diagram_map.rs). */
+  const from = ({ line, url }, content, more = '') => {
+    const part = `<g data-line="${Number(line)}"${more}>${content}</g>`;
+    return url ? `<a href="${escape(url)}">${part}</a>` : part;
+  };
 
   /** How much more place a shape needs than its text: at the sides, above and below. */
   const MORE = {
@@ -311,9 +315,9 @@
       // The look is meant for the page of Structurizr: what cannot be seen on this one gets another color.
       const isSeen = f.fore && Math.abs(light(f.fore) - light(behind.back)) > 60;
       const fore = isSeen ? f.fore : f.back ? readable(f.back) : colors.dim;
-      frames.push(from(f.line, `<rect x="${n1(x0)}" y="${n1(H - y1)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" rx="4" fill="${f.back ?? 'none'}" stroke="${edge}"${dash}/>`, seen(f)));
+      frames.push(from(f, `<rect x="${n1(x0)}" y="${n1(H - y1)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" rx="4" fill="${f.back ?? 'none'}" stroke="${edge}"${dash}/>`, seen(f)));
       const [x, y] = [x0 + 10, H - y0 - f.block.h - 8];
-      labels.push(from(f.line, under(f.block, x, y, behind) + words(f.block, x, y, fore, 'start'), seen(f)));
+      labels.push(from(f, under(f.block, x, y, behind) + words(f.block, x, y, fore, 'start'), seen(f)));
     });
     for (const e of result.edges ?? []) {
       const r = scene.relations[Number(e.id)];
@@ -332,7 +336,7 @@
       const thick = r.thick === undefined ? 1.4 : Number(r.thick) * THICKNESS;
       // The head of a thick line is as wide as the line at least.
       const spread = Math.max(1, thick / (0.4 * Math.hypot(end[0] - last[0], end[1] - last[1]) || 1));
-      lines.push(from(r.line, `<path d="M${point([start[0], start[1] - reach])}${reach ? `L${point(start)}` : ''}C${curve.slice(1).map(point).join(' ')}${more ? `L${point(touch)}L${point(last)}` : ''}" fill="none" stroke="${fore}" stroke-width="${n1(thick)}"${DASHES[r.dash] ?? ''}/>`
+      lines.push(from(r, `<path d="M${point([start[0], start[1] - reach])}${reach ? `L${point(start)}` : ''}C${curve.slice(1).map(point).join(' ')}${more ? `L${point(touch)}L${point(last)}` : ''}" fill="none" stroke="${fore}" stroke-width="${n1(thick)}"${DASHES[r.dash] ?? ''}/>`
         + `<path d="M${point(end)}L${point([last[0] - dx * spread, last[1] + dy * spread])}L${point([last[0] + dx * spread, last[1] - dy * spread])}Z" fill="${fore}"/>`, seen(r)));
       if (e.lp && r.block.lines.length) {
         // Where Graphviz has kept room for the words, or where the author wants them.
@@ -343,7 +347,7 @@
         const [x, y] = r.at === undefined ? numbers(e.lp) : along(pieces, Number(r.at)), { w, h } = r.block;
         [west, north] = [Math.min(west, x - w / 2 - 3), Math.min(north, H - y - h / 2 - 1)];
         [east, south] = [Math.max(east, x + w / 2 + 3), Math.max(south, H - y + h / 2 + 1)];
-        labels.push(from(r.line, under(r.block, x - w / 2, H - y - h / 2, colors) + words(r.block, x, H - y - h / 2, r.fore ?? colors.dim, 'middle'), seen(r)));
+        labels.push(from(r, under(r.block, x - w / 2, H - y - h / 2, colors) + words(r.block, x, H - y - h / 2, r.fore ?? colors.dim, 'middle'), seen(r)));
       }
     }
     scene.nodes.forEach((n, i) => {
@@ -354,7 +358,7 @@
       const fore = n.fore ?? (n.back ? readable(n.back) : colors.fore);
       const middle = top + above + (n.h - above - below - n.block.h) / 2;
       const look = `fill="${back}" stroke="${edge}"${outline(n)}`;
-      nodes.push(from(n.line, shape(n.shape, left, top, n.w, n.h, look) + words(n.block, x, middle, fore, 'middle'), seen(n)));
+      nodes.push(from(n, shape(n.shape, left, top, n.w, n.h, look) + words(n.block, x, middle, fore, 'middle'), seen(n)));
     });
 
     // What the author says about the whole view.

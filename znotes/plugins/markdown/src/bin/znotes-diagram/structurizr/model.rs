@@ -91,6 +91,8 @@ pub struct Element {
     pub properties: Properties,
     pub parent: Option<usize>,
     pub group: Option<usize>,
+    /// Where a click leads, if the plugin finds the address in the text of the diagram too.
+    pub url: Option<Rc<str>>,
     /// `!element` may put it into another group later. An expression with a group means those that were made there.
     pub first_group: Option<usize>,
     /// Where it is declared.
@@ -159,6 +161,8 @@ pub struct Relation {
 pub struct Said {
     pub tags: Vec<Rc<str>>,
     pub properties: Properties,
+    /// As that of an element.
+    pub url: Option<Rc<str>>,
     /// It is of several relationships that one line has made.
     pub is_shared: bool,
 }
@@ -356,6 +360,18 @@ impl Model {
         let outer = before(Some(relation));
         let all = [before(outer), outer, Some(relation)];
         all.into_iter().flatten().flat_map(|r| self.own_tags(r))
+    }
+
+    /// An instance has the one of its original, unless it has its own.
+    pub fn url_of_element(&self, element: usize) -> Option<&Rc<str>> {
+        let of = |e: usize| self.elements[e].url.as_ref();
+        of(element).or_else(|| of(self.of(element)?))
+    }
+
+    /// Of the relationship that the author has written: this one, or the one that it follows from.
+    pub fn url_of_relation(&self, relation: usize) -> Option<&Rc<str>> {
+        let mut all = std::iter::successors(Some(relation), |r| self.relations[*r].implied_by);
+        all.find_map(|r| self.said_of(r)?.url.as_ref())
     }
 
     pub fn own_tags(&self, relation: usize) -> &[Rc<str>] {

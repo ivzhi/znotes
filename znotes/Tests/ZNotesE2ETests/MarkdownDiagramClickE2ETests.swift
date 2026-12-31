@@ -153,6 +153,18 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
         }
     }
 
+    // AC-14 of Structurizr (IVZH-364): the address of an element opens, any other element leads to its line.
+    func testAnAddressInStructurizr() throws {
+        let code = "workspace {\n  model {\n    ann = person \"Ann\"\n    shop = softwareSystem \"Shop\" {\n      url \(link)\n    }\n    ann -> shop \"Buys\"\n  }\n}"
+        let text = "top\n\n" + block(code, "structurizr") + "\nend\n"
+        try launch([open(try file("a.md", text)), command("mode-split"), until(drawn, "1", timeout: 40), select(0),
+                    click(top), pause(300), ui("ann"), md("before"), select(0), click((0.5, 0.88)), state(opened), eval("window.title_", "title"), pause(200), ui("shop")])
+        XCTAssertEqual(try selection("ann"), at("ann = person", text))
+        XCTAssertEqual(try json("before.md")["opened"] as? [String], [])
+        XCTAssertEqual(try value("title"), "\"\(link)\"")
+        XCTAssertEqual(try selection("shop"), 0)
+    }
+
     // FR-D26: a link opens from the menu, and the code stays closed. A click goes to the line.
     func testALinkInTheFormattedText() throws {
         for (name, text) in documents where ["plain", "both"].contains(name) {

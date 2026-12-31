@@ -7,7 +7,7 @@ use std::path::Path;
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/structurizr");
 
 fn read(text: &str, view: Option<u64>) -> std::result::Result<Drawn, Failure> {
-    super::read(text, &Files::default(), false, view, |_| ())
+    super::read(text, &Files::default(), false, Which { view, key: None }, |_| ())
 }
 
 fn parse(text: &str) -> std::result::Result<Work, Failure> {
@@ -398,7 +398,7 @@ fn styles_of_a_theme_and_words_for_kinds() {
     let views = "systemLandscape {\ninclude *\n}\ncontainer b {\ninclude *\n}\nterminology {\nperson Actor\nsoftwareSystem Product\ncontainer \"\"\n}\n\
         styles {\nelement Person {\nbackground #000002\nstroke #000003\n}\ndark {\nelement Person {\nbackground #000001\n}\n}\nlight {\nelement Person {\ncolor #000004\n}\n}\n}";
     let text = format!("workspace {{\nmodel {{\n{model}\n}}\nviews {{\n{views}\n}}\n}}");
-    let scene = |dark| super::read(&text, &Files::default(), dark, None, |_| ()).unwrap();
+    let scene = |dark| super::read(&text, &Files::default(), dark, Which::default(), |_| ()).unwrap();
     let (light, dark) = (scene(false), scene(true));
     assert!(light.warnings.is_empty() && dark.warnings.is_empty());
     for part in ["\"back\":\"#000002\"", "\"fore\":\"#000004\"", "\"edge\":\"#000003\""] {
@@ -415,7 +415,7 @@ fn styles_of_a_theme_and_words_for_kinds() {
         "styles {\ndark {\nelement Element {\nbackground #000001\n}\n}\nelement Element {\nbackground #000002\n}\n}",
     );
     let later = later.replace("views {", "views {\nsystemLandscape {\ninclude *\n}");
-    let drawn = super::read(&later, &Files::default(), true, None, |_| ()).unwrap();
+    let drawn = super::read(&later, &Files::default(), true, Which::default(), |_| ()).unwrap();
     assert!(drawn.scene.contains("#000002") && !drawn.scene.contains("#000001"), "{}", drawn.scene);
     // The brackets are not changed, and the picture is there.
     let brackets = read(&in_views("terminology {\nmetadata round\n}"), None).unwrap();
@@ -646,6 +646,90 @@ fn views_that_are_filtered_are_hidden() {
     assert_eq!(read(&text, Some(drawn.views[2].id)).unwrap().kind, "systemContext");
 }
 
+/// FR-5: `x.dsl#key` is one view without a list, also one that others are taken from.
+#[test]
+fn a_view_by_its_key() {
+    let by_key = |text: &str, key: &str| {
+        let which = Which { view: None, key: Some(key) };
+        super::read(text, &Files::default(), false, which, |_| panic!("there is no list"))
+    };
+    let text = in_views("systemLandscape all \"All of it\" {\ninclude *\n}\nfiltered all exclude Container one\nsystemContext a around {\ninclude *\ntitle Near\n}\nsystemContext b {\ninclude *\ndefault\n}\ncustom other {\n}");
+    for (key, kind, title) in
+        [("all", "systemLandscape", ""), ("one", "filtered", ""), ("around", "systemContext", "Near")]
+    {
+        let drawn = by_key(&text, key).unwrap();
+        assert_eq!((drawn.kind, &*drawn.title, drawn.views.len()), (kind, title, 0), "{key}");
+    }
+    let fails = |text: &str, key: &str| {
+        let f = by_key(text, key).err().unwrap();
+        assert!(f.views.is_empty() && f.message.len() < crate::diagram_wire::LARGEST_NOTE);
+        format!("{} {}|{}", f.line, f.code, f.message.replace(NEXT, "|"))
+    };
+    assert_eq!(fails(&text, "other"), "22 NoSuchView|custom");
+    assert_eq!(fails(&text, "All"), "0 NoSuchKey|All|all, one, around, other");
+    assert_eq!(fails(&text, ""), "0 NoSuchKey||all, one, around, other");
+    assert_eq!(fails(&in_model("person A"), "a\u{1f}b"), "0 NoKeys|a b");
+    let many: String = (0..500).map(|i| format!("systemLandscape {}{i}\n", "k".repeat(1000))).collect();
+    let many = fails(&in_views(&many), &"x".repeat(5000));
+    assert!(many.ends_with(", …"), "{many}");
+}
+
+/// FR-23. Which of them is a link the plugin decides.
+#[test]
+fn addresses_of_elements_and_relationships() {
+    let count = |text: &str, url: &str| {
+        let scene = read(text, None).unwrap().scene;
+        scene.matches(&format!("\"url\":\"{url}\"")).count()
+    };
+    let text = in_model("!const H https://a.b\na = softwareSystem A {\nurl ${H}/a\nw = container W\n}\nb = softwareSystem B {\nurl http://b.b\nurl \"\"\n}\nw -> b Uses {\nurl https://a.b/r\n}");
+    // The relationship of the systems follows from that of the container.
+    for (url, n) in [("https://a.b/a", 1), ("https://a.b/r", 1), ("http://b.b", 0)] {
+        assert_eq!(count(&text, url), n, "{url}");
+    }
+    let live = "deploymentEnvironment Live {\ndeploymentNode N {\nurl http://n.n\ninstanceOf a\ninstanceOf a {\nurl http://i.i\n}\n}\n}";
+    let text = in_views("deployment * Live {\ninclude *\n}")
+        .replace("a -> b Uses", live)
+        .replace("w = container W", "url http://a.a");
+    for url in ["http://n.n", "http://a.a", "http://i.i"] {
+        assert_eq!(count(&text, url), 1, "{url}");
+    }
+    let text = in_views("dynamic * x {\na -> b {\nurl http://s.s\n}\na -> b Again\n}")
+        .replace("a -> b Uses", "a -> b Uses {\nurl http://r.r\n}");
+    assert_eq!((count(&text, "http://s.s"), count(&text, "http://r.r")), (1, 1));
+    says(&in_model("a = softwareSystem A {\nurl\n}"), "4 Expected|url <url>");
+    says(&in_model("a = softwareSystem A {\nurl a b\n}"), "4 TooManyWords|url <url>");
+    says(&in_model("a = softwareSystem A {\nurl a {\n}\n}"), "4 Unexpected|{");
+}
+
+/// What `!elements` and `!relationships` find gets the address, and nothing else does.
+#[test]
+fn addresses_of_many() {
+    let urls = |text: &str| {
+        let work = parse(text).unwrap();
+        let model = &work.model;
+        let own = |url: Option<&std::rc::Rc<str>>| url.map_or("-", |u| u).to_string();
+        let elements: Vec<_> = (0..model.elements.len()).map(|e| own(model.url_of_element(e))).collect();
+        let relations: Vec<_> = (0..model.relations.len()).map(|r| own(model.url_of_relation(r))).collect();
+        (elements.join(" "), relations.join(" "))
+    };
+    let all = "a = softwareSystem A x T\nb = softwareSystem B x T\nc = softwareSystem C\n";
+    let of = |text: &str| urls(&in_model(&format!("{all}{text}")));
+    assert_eq!(of("!elements element.tag==T {\nurl http://t.t\n}").0, "http://t.t http://t.t -");
+    assert_eq!(
+        of("!elements element.tag==T {\nurl http://t.t\n}\n!element b {\nurl http://b.b\n}").0,
+        "http://t.t http://b.b -"
+    );
+    let related = "a -> b One x F\nb -> c Two x F\nc -> a Three\n";
+    let found = of(&format!("{related}!relationships relationship.tag==F {{\nurl http://f.f\n}}"));
+    assert_eq!(found, ("- - -".into(), "http://f.f http://f.f -".into()));
+    // One line makes two relationships with one address, and then one of them gets its own.
+    let shared = "!elements element.tag==T {\nthis -> c Uses {\nurl http://two.two\n}\n}\n";
+    assert_eq!(of(shared).1, "http://two.two http://two.two");
+    let one = format!("{shared}!relationships \"a -> c\" {{\nurl http://one.one\n}}");
+    assert_eq!(of(&one).1, "http://one.one http://two.two");
+    says(&in_model(&format!("{all}!elements element.tag==T {{\nurl\n}}")), "7 Expected|url <url>");
+}
+
 /// Expressions in expressions are not read without end.
 #[test]
 fn long_expressions() {
@@ -788,7 +872,7 @@ fn elements_of_a_file_have_the_line_that_includes_it() {
     let texts = ["b = person B\n!script x {\n}\na -> b".into()];
     let links = [Link { from: 0, path: "a".into(), to: 1 }];
     let text = in_model("a = person A\n!include a");
-    let drawn = super::read(&text, &Files::new(&texts, &links), false, None, |_| ()).unwrap();
+    let drawn = super::read(&text, &Files::new(&texts, &links), false, Which::default(), |_| ()).unwrap();
     assert_eq!(drawn.warnings[0].text, "4");
     assert_eq!(drawn.scene.matches("\"line\":4").count(), 2, "{}", drawn.scene);
 }
@@ -798,7 +882,9 @@ fn elements_of_a_file_have_the_line_that_includes_it() {
 fn a_view_of_a_file() {
     let texts = ["\nsystemLandscape {\ninclude nobody\n}".into()];
     let links = [Link { from: 0, path: "a".into(), to: 1 }];
-    let failure = super::read(&in_views("!include a"), &Files::new(&texts, &links), false, None, |_| ()).err().unwrap();
+    let failure = super::read(&in_views("!include a"), &Files::new(&texts, &links), false, Which::default(), |_| ())
+        .err()
+        .unwrap();
     assert_eq!((failure.line, failure.file, failure.top, failure.views.len()), (3, 1, 10, 1));
 }
 

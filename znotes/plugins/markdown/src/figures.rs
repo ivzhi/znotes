@@ -162,8 +162,9 @@ impl App {
         let includes = self.access_from(tab, language, text, base);
         let views = self.tabs.get_mut(&tab).filter(|_| language == Language::Structurizr).map(|t| &mut t.views);
         let block = views.and_then(|v| v.block(Holder::Page(holder)));
-        let view = block.and_then(|b| self.tabs.get(&tab)?.views.view(b));
-        let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes, view };
+        let chosen = block.and_then(|b| self.tabs.get(&tab).map(|t| (t.views.view(b), t.views.key(b))));
+        let (view, key) = chosen.unwrap_or_default();
+        let source = Source { language, dark: dark && act == Act::Open, text: text.into(), includes, view, key };
         self.want(Wanted { tab, act, source, from, block, large: false, quiet: false });
         Some(())
     }
@@ -379,7 +380,8 @@ impl App {
         let list = list_of(host, &drawing.views, wanted.source.view);
         // The same text and view again: the theme has changed, the place and the zoom stay.
         let again = self.figures.shown.as_ref().is_some_and(|s| {
-            (s.tab, &s.source.text, s.source.view) == (wanted.tab, &wanted.source.text, wanted.source.view)
+            let its = |w: &Wanted| (w.tab, w.source.text.clone(), w.source.view, w.source.key.clone());
+            its(s) == its(wanted)
         });
         let Some(view) = &mut self.figures.large else { return };
         self.figures.shown = Some(wanted.clone());
