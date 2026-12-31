@@ -5146,6 +5146,15 @@
         },
         "text": ""
       },
+      "The numbers in lines {} were not applied as written: they must be whole numbers within the limits": {
+        "ru": "Числа из строк {} не применены как есть: нужно целое число в допустимых пределах",
+        "en": "The numbers in lines {} were not applied as written: they must be whole numbers within the limits",
+        "note": "under a diagram; {} are numbers of lines",
+        "values": {
+          "{}": "numbers of lines, such as “4, 7”"
+        },
+        "text": ""
+      },
       "The picture could not be copied": {
         "ru": "Не удалось скопировать картинку",
         "en": "The picture could not be copied",

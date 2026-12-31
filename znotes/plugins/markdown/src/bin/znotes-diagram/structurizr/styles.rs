@@ -6,13 +6,43 @@ use std::rc::Rc;
 /// `#rrggbb`, whatever the author has written: nothing of the text gets into the picture as a color.
 pub type Color = [u8; 3];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
+macro_rules! shapes {
+    ($($name:ident,)*) => {
+        /// Those of Structurizr. `Pipe` is a queue: a cylinder that lies.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Shape { $($name,)* }
+
+        impl Shape {
+            const ALL: &[Shape] = &[$(Shape::$name),*];
+
+            /// As in assets/structurizr-glue.js: small letters.
+            pub fn name(self) -> String {
+                match self { $(Shape::$name => stringify!($name),)* }.to_ascii_lowercase()
+            }
+        }
+    };
+}
+
+shapes! {
     Box,
-    Person,
+    RoundedBox,
+    Circle,
+    Ellipse,
+    Hexagon,
+    Diamond,
     Cylinder,
-    /// A queue: a cylinder that lies.
+    Bucket,
     Pipe,
+    Person,
+    Robot,
+    Folder,
+    WebBrowser,
+    Window,
+    Terminal,
+    Shell,
+    MobileDevicePortrait,
+    MobileDeviceLandscape,
+    Component,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,78 +52,87 @@ pub enum Dash {
     Dotted,
 }
 
-/// What is not said has no value.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Look {
-    pub background: Option<Color>,
-    pub color: Option<Color>,
-    pub stroke: Option<Color>,
-    pub shape: Option<Shape>,
-    pub dash: Option<Dash>,
-}
+macro_rules! look {
+    ($($(#[$about:meta])* $name:ident: $type:ty,)*) => {
+        /// What is not said has no value. Numbers are those of the text: what they mean in a picture is decided there.
+        #[derive(Debug, Clone, Copy, PartialEq, Default)]
+        pub struct Look { $($(#[$about])* pub $name: Option<$type>,)* }
 
-impl Look {
-    /// This look, and what it does not say from another one.
-    fn over(self, under: Look) -> Look {
-        Look {
-            background: self.background.or(under.background),
-            color: self.color.or(under.color),
-            stroke: self.stroke.or(under.stroke),
-            shape: self.shape.or(under.shape),
-            dash: self.dash.or(under.dash),
+        impl Look {
+            /// This look, and what it does not say from another one.
+            fn over(self, under: Look) -> Look {
+                Look { $($name: self.$name.or(under.$name),)* }
+            }
         }
-    }
+    };
 }
 
-/// By tags: of elements and of relationships.
+look! {
+    background: Color,
+    color: Color,
+    stroke: Color,
+    shape: Shape,
+    /// Of the line of a relationship, or of the border of an element.
+    dash: Dash,
+    /// Of an element, or of the words of a relationship.
+    width: u16,
+    height: u16,
+    stroke_width: u16,
+    thickness: u16,
+    font_size: u16,
+    opacity: u16,
+    /// Where on its line the words of a relationship stand, in percents.
+    position: u16,
+    metadata: bool,
+    description: bool,
+}
+
+/// In which theme a style is meant to be used: in any, or only in a light or a dark one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scheme {
+    #[default]
+    Any,
+    Light,
+    Dark,
+}
+
+/// By tags: of elements and of relationships, for each `Scheme`.
 #[derive(Default)]
 pub struct Styles {
-    elements: HashMap<Rc<str>, Look>,
-    relations: HashMap<Rc<str>, Look>,
+    elements: HashMap<Rc<str>, [Look; 3]>,
+    relations: HashMap<Rc<str>, [Look; 3]>,
 }
 
 impl Styles {
     /// Of the styles of one tag the later ones are stronger.
-    pub fn add(&mut self, of_relations: bool, tag: Rc<str>, look: Look) {
+    pub fn add(&mut self, of_relations: bool, scheme: Scheme, tag: Rc<str>, look: Look) {
         let all = if of_relations { &mut self.relations } else { &mut self.elements };
-        let known = all.entry(tag).or_default();
+        let known = &mut all.entry(tag).or_default()[scheme as usize];
         *known = look.over(*known);
     }
 
-    /// Later tags are stronger.
-    pub fn look<'a>(&self, of_relations: bool, tags: impl Iterator<Item = &'a Rc<str>>) -> Look {
+    /// Later tags are stronger. Of one tag, what is said for the theme is stronger than what is said for any.
+    pub fn look<'a>(&self, of_relations: bool, dark: bool, tags: impl Iterator<Item = &'a Rc<str>>) -> Look {
         let all = if of_relations { &self.relations } else { &self.elements };
-        tags.filter_map(|t| all.get(t)).fold(Look::default(), |under, look| look.over(under))
+        let scheme = if dark { Scheme::Dark } else { Scheme::Light } as usize;
+        tags.filter_map(|t| all.get(t)).fold(Look::default(), |under, its| its[scheme].over(its[0]).over(under))
     }
 }
 
-/// `Err`: there is no such shape. `Ok(None)`: Structurizr has it, and znotes does not.
-pub fn shape(name: &str) -> Result<Option<Shape>, ()> {
-    const OTHERS: [&str; 15] = [
-        "roundedbox",
-        "circle",
-        "ellipse",
-        "hexagon",
-        "diamond",
-        "bucket",
-        "robot",
-        "folder",
-        "webbrowser",
-        "window",
-        "terminal",
-        "shell",
-        "mobiledeviceportrait",
-        "mobiledevicelandscape",
-        "component",
-    ];
-    match name.to_ascii_lowercase().as_str() {
-        "box" => Ok(Some(Shape::Box)),
-        "person" => Ok(Some(Shape::Person)),
-        "cylinder" => Ok(Some(Shape::Cylinder)),
-        "pipe" => Ok(Some(Shape::Pipe)),
-        other if OTHERS.contains(&other) => Ok(None),
-        _ => Err(()),
+/// `None`: there is no such shape.
+pub fn shape(name: &str) -> Option<Shape> {
+    Shape::ALL.iter().copied().find(|s| s.name().eq_ignore_ascii_case(name))
+}
+
+/// A whole number from `least` to `most`. The second: is it not as written? One that is too small or too large
+/// becomes the nearest that may be, and what is no number is nothing.
+pub fn number(text: &str, least: u16, most: u16) -> (Option<u16>, bool) {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return (None, true);
     }
+    let written = text.parse::<u64>().unwrap_or(u64::MAX);
+    let taken = written.clamp(least.into(), most.into());
+    (Some(taken as u16), taken != written)
 }
 
 /// `#rrggbb`, or a name of CSS.

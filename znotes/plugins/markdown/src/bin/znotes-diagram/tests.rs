@@ -715,6 +715,82 @@ fn colors_and_shapes_of_a_view() {
     assert!(dark.svg != drawn.svg && dark.svg.contains("#112233") && dark.size == drawn.size);
 }
 
+#[test]
+fn all_shapes_and_their_texts() {
+    let engine = structurizr();
+    let shapes = [
+        "Box", "RoundedBox", "Circle", "Ellipse", "Hexagon", "Diamond", "Cylinder", "Bucket", "Pipe", "Person", "Robot",
+        "Folder", "WebBrowser", "Window", "Terminal", "Shell", "MobileDevicePortrait", "MobileDeviceLandscape", "Component",
+    ];
+    // The smallest size and the largest font, with a word that has nowhere to break.
+    for asked in ["", "width 50\nheight 50\nfontSize 72\n", "width 2000\nheight 2000\n"] {
+        let elements: String = shapes.iter().map(|s| format!("{s} = softwareSystem \"{s} {}\" \"text {s}\" {s}\n", "w".repeat(40))).collect();
+        let relations: String = shapes.windows(2).map(|w| format!("{} -> {} \"uses\"\n", w[0], w[1])).collect();
+        let styles: String = shapes.iter().map(|s| format!("element {s} {{\nshape {s}\n{asked}}}\n")).collect();
+        let text = format!("workspace {{\nmodel {{\n{elements}{relations}}}\nviews {{\nsystemLandscape {{\ninclude *\n}}\nstyles {{\n{styles}}}\n}}\n}}");
+        let drawn = view(&engine, &text, false);
+        assert!(drawn.warnings.is_empty(), "{:?}", drawn.warnings);
+        check_dot(&engine.dot().replace(",shape=ellipse]", "]").replace(",shape=diamond]", "]"));
+        let document = roxmltree::Document::parse(&drawn.svg).unwrap();
+        // The outline of each element, and no text of it goes out of the outline to a side.
+        let number = |n: &roxmltree::Node, a: &str| n.attribute(a).map(|v| v.parse::<f64>().unwrap());
+        let mut seen = 0;
+        for group in document.descendants().filter(|n| n.tag_name().name() == "g") {
+            let (mut left, mut right) = (f64::MAX, f64::MIN);
+            for part in group.children() {
+                if let (Some(x), Some(w)) = (number(&part, "x"), number(&part, "width")) {
+                    (left, right) = (left.min(x), right.max(x + w));
+                } else if let (Some(x), Some(r)) = (number(&part, "cx"), number(&part, "rx")) {
+                    (left, right) = (left.min(x - r), right.max(x + r));
+                } else if let Some(d) = part.attribute("d") {
+                    // Paths of shapes start at their leftmost or rightmost point, or go through both.
+                    let numbers: Vec<f64> = d.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == ' ')).flat_map(|p| p.split(' ').next()?.parse().ok()).collect();
+                    numbers.into_iter().for_each(|x| (left, right) = (left.min(x), right.max(x)));
+                }
+            }
+            // Words of a line stand on a box of their own.
+            if group.children().any(|n| n.attribute("fill-opacity").is_some()) {
+                continue;
+            }
+            let texts: Vec<_> = group.children().filter(|n| n.tag_name().name() == "text").collect();
+            if left < right && !texts.is_empty() {
+                seen += 1;
+                assert!(texts.iter().all(|t| number(t, "x").is_some_and(|x| x > left && x < right)), "{asked}");
+            }
+        }
+        assert_eq!(seen, shapes.len());
+        svg_clean::clean_and(&drawn.svg, drawn.size, |_| ()).unwrap();
+    }
+}
+
+#[test]
+fn outlines_lines_distances_and_themes() {
+    let engine = structurizr();
+    let text = |auto: &str, styles: &str| {
+        format!(
+            "workspace {{\nmodel {{\na = softwareSystem A \"About\" Own\nb = softwareSystem B\na -> b \"uses\" HTTP Thick\n}}\n\
+             views {{\nsystemLandscape {{\ninclude *\n{auto}\n}}\nstyles {{\n{styles}\n}}\n}}\n}}"
+        )
+    };
+    let plain = view(&engine, &text("autoLayout lr", ""), false);
+    let styles = "element Own {\nstrokeWidth 6\nborder dotted\nopacity 40\ndescription false\nmetadata false\n}\n\
+                  relationship Thick {\nthickness 8\nstyle solid\nopacity 50\nfontSize 48\nposition 10\nwidth 60\n}";
+    let drawn = view(&engine, &text("autoLayout lr", styles), false);
+    for part in ["stroke-width=\"3\"", "stroke-dasharray=\"2 4\"", "opacity=\"0.4\"", "stroke-width=\"5.6\"", "opacity=\"0.5\"", "font-size=\"22\""] {
+        assert!(drawn.svg.contains(part), "{part}: {}", drawn.svg);
+    }
+    assert!(plain.svg.contains(">About<") && !drawn.svg.contains(">About<"));
+    assert_eq!(plain.svg.matches("[Software System]").count() - 1, drawn.svg.matches("[Software System]").count());
+    let far = view(&engine, &text("autoLayout lr 900 300", ""), false);
+    assert!(engine.dot().contains("nodesep=0.7;ranksep=2.4;"), "{}", engine.dot());
+    assert!(far.size.0 > plain.size.0 + 50.0);
+    // The theme of the app chooses between `light` and `dark`.
+    let themed = text("", "light {\nelement Own {\nbackground #111111\n}\n}\ndark {\nelement Own {\nbackground #222222\n}\n}");
+    let (light, dark) = (view(&engine, &themed, false), view(&engine, &themed, true));
+    assert!(light.svg.contains("#111111") && !light.svg.contains("#222222"));
+    assert!(dark.svg.contains("#222222") && !dark.svg.contains("#111111"));
+}
+
 /// The same in names of nodes and in steps.
 #[test]
 fn texts_of_deployment_and_of_steps_are_only_drawn() {

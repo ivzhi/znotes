@@ -1,12 +1,12 @@
 //! The grammar. Every line is a statement of the block it stands in, and there is a stack of blocks instead of recursion.
 
 use super::model::{At, Deployed, Element, Group, Implied, Kind, Model, Named, Relation};
-use super::styles::{self, Dash, Look, Styles};
+use super::styles::{self, Dash, Look, Scheme, Styles};
 use super::*;
 use crate::diagram_wire::{ViewKind, LARGEST_FILES, MOST_LINKS, MOST_VIEWS};
 use crate::structurizr_lines::{lines, words, Line, Values, DEEPEST_INCLUDE, LONGEST_PATH};
 use crate::structurizr_text::is_remark;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,6 +61,9 @@ pub struct View {
     pub environment: Option<usize>,
     pub words: Vec<String>,
     pub direction: Direction,
+    /// Of `autoLayout`: between ranks, and between elements of one rank.
+    pub ranks: Option<u16>,
+    pub gaps: Option<u16>,
     pub is_first: bool,
     pub is_made: bool,
     pub picks: Vec<Pick>,
@@ -125,6 +128,9 @@ pub struct Work {
     pub not_run: Vec<(u32, String)>,
     pub no_style: Vec<(u32, String)>,
     pub no_color: Vec<(u32, String)>,
+    pub no_number: Vec<(u32, String)>,
+    /// What the author calls kinds of elements, by the names that Structurizr has for them.
+    pub terms: HashMap<&'static str, Rc<str>>,
 }
 
 impl Work {
@@ -152,9 +158,10 @@ enum Place {
     /// Steps in a dynamic view that are parallel to others.
     Parallel(usize),
     Step,
-    Styles,
+    Styles(Scheme),
     /// Of relationships? The tag.
-    Style(bool, Rc<str>),
+    Style(bool, Scheme, Rc<str>),
+    Terminology,
     /// Of the model or of something else.
     Properties(bool),
     /// Nothing in it matters.
@@ -516,17 +523,19 @@ impl Parser {
             Place::Views => self.in_views(&first, words),
             Place::View(v) | Place::Parallel(v) => self.in_view(v, &first, words),
             Place::Step => wrong(Says::Unexpected, &[&words[0]]),
-            Place::Styles => match first.as_str() {
+            Place::Styles(scheme) => match first.as_str() {
                 "element" | "relationship" => {
                     let grammar = format!("{} <tag> {{", words[0]);
                     check(words, 1, 1, &grammar)?;
-                    self.must_open(Place::Style(first == "relationship", short(&words[1])?), &grammar)
+                    self.must_open(Place::Style(first == "relationship", scheme, short(&words[1])?), &grammar)
                 }
-                "light" | "dark" => self.no_style(words),
+                "light" if scheme == Scheme::Any => self.must_open(Place::Styles(Scheme::Light), "light {"),
+                "dark" if scheme == Scheme::Any => self.must_open(Place::Styles(Scheme::Dark), "dark {"),
                 "theme" | "themes" => self.no_style(words),
                 _ => wrong(Says::Unexpected, &[&words[0]]),
             },
-            Place::Style(of_relations, tag) => self.in_style(of_relations, tag, &first, words),
+            Place::Style(of_relations, scheme, tag) => self.in_style(of_relations, scheme, tag, &first, words),
+            Place::Terminology => self.term(&first, words),
             _ => Ok(()),
         }
     }
@@ -927,8 +936,9 @@ impl Parser {
     fn in_views(&mut self, first: &str, words: &[String]) -> Result<()> {
         // Where the key is, and how many words come before it.
         let (kind, key, grammar) = match first {
-            "styles" => return self.must_open(Place::Styles, "styles {"),
-            "theme" | "themes" | "terminology" => return self.no_style(words),
+            "styles" => return self.must_open(Place::Styles(Scheme::Any), "styles {"),
+            "terminology" => return self.must_open(Place::Terminology, "terminology {"),
+            "theme" | "themes" => return self.no_style(words),
             "systemlandscape" => (ViewKind::Landscape, 1, "systemLandscape [key] [description] {"),
             "systemcontext" => {
                 (ViewKind::Context, 2, "systemContext <software system identifier> [key] [description] {")
@@ -988,6 +998,8 @@ impl Parser {
             environment: None,
             words: about,
             direction: Direction::Down,
+            ranks: None,
+            gaps: None,
             is_first: false,
             is_made: false,
             picks: Vec::new(),
@@ -1018,7 +1030,6 @@ impl Parser {
             _ if !select::is_drawn(view.kind) => return self.may_open(Place::Skipped),
             _ if view.kind == ViewKind::Filtered => return wrong(Says::Unexpected, &[&words[0]]),
             "autolayout" => {
-                // The distances say nothing to this layout.
                 check(words, 0, 3, "autoLayout [tb|bt|lr|rl] [rankSeparation] [nodeSeparation]")?;
                 view.direction = match word(words, 1).to_ascii_lowercase().as_str() {
                     "" | "tb" => Direction::Down,
@@ -1027,6 +1038,12 @@ impl Parser {
                     "rl" => Direction::Left,
                     _ => return wrong(Says::WrongValue, &[&words[1]]),
                 };
+                let distance = |i: usize| words.get(i).map_or((None, false), |w| styles::number(w, 0, MOST_DISTANCE));
+                let ((ranks, is_bad), (gaps, is_bad_too)) = (distance(2), distance(3));
+                (view.ranks, view.gaps) = (ranks, gaps);
+                if is_bad || is_bad_too {
+                    self.work.no_number.push((line, words[0].clone()));
+                }
             }
             _ if view.kind == ViewKind::Dynamic => {
                 if self.steps_here >= MOST_STEPS {
@@ -1049,58 +1066,108 @@ impl Parser {
         Ok(())
     }
 
-    fn in_style(&mut self, of_relations: bool, tag: Rc<str>, first: &str, words: &[String]) -> Result<()> {
-        const OF_ELEMENTS: [&str; 10] = [
-            "icon",
-            "iconposition",
-            "width",
-            "height",
-            "strokewidth",
-            "fontsize",
-            "border",
-            "opacity",
-            "metadata",
-            "description",
-        ];
-        const OF_RELATIONS: [&str; 7] = ["thickness", "routing", "jump", "fontsize", "width", "position", "opacity"];
-        let value = word(words, 1);
-        let color = styles::color(value);
-        let look = match first {
-            "color" | "colour" => Look { color, ..Look::default() },
-            "background" if !of_relations => Look { background: color, ..Look::default() },
-            "stroke" if !of_relations => Look { stroke: color, ..Look::default() },
-            "shape" if !of_relations => {
-                check(words, 1, 1, "shape <shape>")?;
-                match styles::shape(value) {
-                    Ok(Some(shape)) => Look { shape: Some(shape), ..Look::default() },
-                    Ok(None) => return self.no_style(words),
-                    Err(()) => return wrong(Says::WrongValue, &[value]),
-                }
-            }
-            "style" | "dashed" if of_relations => {
-                check(words, 1, 1, "style <solid|dashed|dotted>")?;
-                let dash = match (first, value.to_ascii_lowercase().as_str()) {
-                    ("style", "solid") | ("dashed", "false") => Dash::Solid,
-                    ("style", "dashed") | ("dashed", "true") => Dash::Dashed,
-                    ("style", "dotted") => Dash::Dotted,
-                    _ => return wrong(Says::WrongValue, &[value]),
-                };
-                Look { dash: Some(dash), ..Look::default() }
-            }
-            f if (if of_relations { &OF_RELATIONS[..] } else { &OF_ELEMENTS }).contains(&f) => {
-                return self.no_style(words);
-            }
+    fn term(&mut self, first: &str, words: &[String]) -> Result<()> {
+        let kind = match first {
+            "person" => Kind::Person,
+            "softwaresystem" => Kind::System,
+            "container" => Kind::Container,
+            "component" => Kind::Component,
+            "deploymentnode" => Kind::Node,
+            "infrastructurenode" => Kind::Infrastructure,
+            // No picture says what kind of thing a line is.
+            "relationship" => return self.no_style(words),
             _ => return wrong(Says::Unexpected, &[&words[0]]),
         };
-        if look == Look::default() {
-            check(words, 1, 1, &format!("{} <#rrggbb|color name>", words[0]))?;
-            self.work.no_color.push((self.line, value.into()));
+        check(words, 1, 1, &format!("{} <term>", words[0]))?;
+        if let (Some(tag), false) = (kind.tag(), words[1].is_empty()) {
+            self.work.terms.insert(tag, short(&words[1])?);
+        }
+        Ok(())
+    }
+
+    fn in_style(
+        &mut self,
+        of_relations: bool,
+        scheme: Scheme,
+        tag: Rc<str>,
+        first: &str,
+        words: &[String],
+    ) -> Result<()> {
+        // There are no icons yet, and the layout chooses the way of a line itself.
+        const OF_ELEMENTS: [&str; 2] = ["icon", "iconposition"];
+        const OF_RELATIONS: [&str; 2] = ["routing", "jump"];
+        let value = word(words, 1);
+        let mut look = Look::default();
+        let numbered = match (of_relations, first) {
+            (false, "width") => Some((&mut look.width, 50, 2000)),
+            (false, "height") => Some((&mut look.height, 50, 2000)),
+            (false, "strokewidth") => Some((&mut look.stroke_width, 1, 10)),
+            (true, "width") => Some((&mut look.width, 50, 1000)),
+            (true, "thickness") => Some((&mut look.thickness, 1, 10)),
+            (true, "position") => Some((&mut look.position, 0, 100)),
+            (_, "fontsize") => Some((&mut look.font_size, 8, 72)),
+            (_, "opacity") => Some((&mut look.opacity, 0, 100)),
+            _ => None,
+        };
+        if let Some((field, least, most)) = numbered {
+            check(words, 1, 1, &format!("{} <number>", words[0]))?;
+            let (number, is_bad) = styles::number(value, least, most);
+            *field = number;
+            if is_bad {
+                self.work.no_number.push((self.line, words[0].clone()));
+            }
+        } else {
+            match first {
+                "color" | "colour" => look.color = styles::color(value),
+                "background" if !of_relations => look.background = styles::color(value),
+                "stroke" if !of_relations => look.stroke = styles::color(value),
+                "shape" if !of_relations => {
+                    check(words, 1, 1, "shape <shape>")?;
+                    let Some(shape) = styles::shape(value) else { return wrong(Says::WrongValue, &[value]) };
+                    look.shape = Some(shape);
+                }
+                "style" | "dashed" if of_relations => {
+                    check(words, 1, 1, "style <solid|dashed|dotted>")?;
+                    look.dash = Some(match (first, value.to_ascii_lowercase().as_str()) {
+                        ("style", "solid") | ("dashed", "false") => Dash::Solid,
+                        ("style", "dashed") | ("dashed", "true") => Dash::Dashed,
+                        ("style", "dotted") => Dash::Dotted,
+                        _ => return wrong(Says::WrongValue, &[value]),
+                    });
+                }
+                "border" if !of_relations => {
+                    check(words, 1, 1, "border <solid|dashed|dotted>")?;
+                    look.dash = Some(match value.to_ascii_lowercase().as_str() {
+                        "solid" => Dash::Solid,
+                        "dashed" => Dash::Dashed,
+                        "dotted" => Dash::Dotted,
+                        _ => return wrong(Says::WrongValue, &[value]),
+                    });
+                }
+                "metadata" | "description" if !of_relations => {
+                    check(words, 1, 1, &format!("{} <true|false>", words[0]))?;
+                    let is_shown = match value.to_ascii_lowercase().as_str() {
+                        "true" => true,
+                        "false" => false,
+                        _ => return wrong(Says::WrongValue, &[value]),
+                    };
+                    *if first == "metadata" { &mut look.metadata } else { &mut look.description } = Some(is_shown);
+                }
+                f if (if of_relations { OF_RELATIONS } else { OF_ELEMENTS }).contains(&f) => {
+                    return self.no_style(words);
+                }
+                _ => return wrong(Says::Unexpected, &[&words[0]]),
+            }
+            if look == Look::default() {
+                check(words, 1, 1, &format!("{} <#rrggbb|color name>", words[0]))?;
+                self.work.no_color.push((self.line, value.into()));
+            }
         }
         // Structurizr takes the look of the frame of a group from here too. An element may have such a tag as well.
         if !of_relations && (&*tag == "Group" || tag.starts_with("Group:")) {
             self.no_style(words)?;
         }
-        self.work.styles.add(of_relations, tag, look);
+        self.work.styles.add(of_relations, scheme, tag, look);
         Ok(())
     }
 }

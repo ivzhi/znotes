@@ -336,6 +336,8 @@ texts! {
     DSL_NO_STYLE: "Оформление из строк {} не поддерживается и пропущено", "The styling in lines {} is not supported and was skipped";
     // note: under a diagram; {} are numbers of lines; #rrggbb is how a color is written
     DSL_NO_COLOR: "Цвета из строк {} не применены: нужен #rrggbb или известное имя цвета", "The colors in lines {} were not applied: they must be #rrggbb or a known color name";
+    // note: under a diagram; {} are numbers of lines
+    DSL_NO_NUMBER: "Числа из строк {} не применены как есть: нужно целое число в допустимых пределах", "The numbers in lines {} were not applied as written: they must be whole numbers within the limits";
     // note: under a diagram, when a block has several of them: "Showing 1 of 3"
     SHOWN_OF: "Показано {} из {}", "Showing {} of {}";
     // note: under a diagram; ELK is a way to lay it out
