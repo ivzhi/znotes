@@ -496,7 +496,7 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         for (name, script, want) in [
             ("ends", "exit 1", "не дала верного ответа"),
             ("noise", "head -c 1 >/dev/null; printf 'ZNS2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; sleep 1", "не дала верного ответа"),
-            ("html", "head -c 1 >/dev/null; printf 'ZNE3\\000\\007\\000\\000\\000\\000\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!\\000\\000\\000\\000\\000\\000\\000\\000'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
+            ("html", "head -c 1 >/dev/null; printf 'ZNE4\\000\\007\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!\\000\\000\\000\\000\\000\\000\\000\\000'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
         ] {
             try? FileManager.default.removeItem(at: root.appendingPathComponent("plugins"))
             try launch([open(try file("\(name).md", text)), command("mode-split"), until(words, want, timeout: 20),
