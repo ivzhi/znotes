@@ -114,8 +114,7 @@ pub fn read(
     let its = &work.views[places[at]];
     let content = select::content(&work, its).map_err(failed)?;
     let scene = scene::scene(&work, its, &content, dark).map_err(failed)?;
-    let warnings =
-        [
+    let warnings = [
         (Says::Incomplete, &work.not_run),
         (Says::NoStyle, &work.no_style),
         (Says::NoColor, &work.no_color),

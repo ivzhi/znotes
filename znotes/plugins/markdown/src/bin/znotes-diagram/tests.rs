@@ -719,12 +719,32 @@ fn colors_and_shapes_of_a_view() {
 fn all_shapes_and_their_texts() {
     let engine = structurizr();
     let shapes = [
-        "Box", "RoundedBox", "Circle", "Ellipse", "Hexagon", "Diamond", "Cylinder", "Bucket", "Pipe", "Person", "Robot",
-        "Folder", "WebBrowser", "Window", "Terminal", "Shell", "MobileDevicePortrait", "MobileDeviceLandscape", "Component",
+        "Box",
+        "RoundedBox",
+        "Circle",
+        "Ellipse",
+        "Hexagon",
+        "Diamond",
+        "Cylinder",
+        "Bucket",
+        "Pipe",
+        "Person",
+        "Robot",
+        "Folder",
+        "WebBrowser",
+        "Window",
+        "Terminal",
+        "Shell",
+        "MobileDevicePortrait",
+        "MobileDeviceLandscape",
+        "Component",
     ];
     // The smallest size and the largest font, with a word that has nowhere to break.
     for asked in ["", "width 50\nheight 50\nfontSize 72\n", "width 2000\nheight 2000\n"] {
-        let elements: String = shapes.iter().map(|s| format!("{s} = softwareSystem \"{s} {}\" \"text {s}\" {s}\n", "w".repeat(40))).collect();
+        let elements: String = shapes
+            .iter()
+            .map(|s| format!("{s} = softwareSystem \"{s} {}\" \"text {s}\" {s}\n", "w".repeat(40)))
+            .collect();
         let relations: String = shapes.windows(2).map(|w| format!("{} -> {} \"uses\"\n", w[0], w[1])).collect();
         let styles: String = shapes.iter().map(|s| format!("element {s} {{\nshape {s}\n{asked}}}\n")).collect();
         let text = format!("workspace {{\nmodel {{\n{elements}{relations}}}\nviews {{\nsystemLandscape {{\ninclude *\n}}\nstyles {{\n{styles}}}\n}}\n}}");
@@ -744,7 +764,10 @@ fn all_shapes_and_their_texts() {
                     (left, right) = (left.min(x - r), right.max(x + r));
                 } else if let Some(d) = part.attribute("d") {
                     // Paths of shapes start at their leftmost or rightmost point, or go through both.
-                    let numbers: Vec<f64> = d.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == ' ')).flat_map(|p| p.split(' ').next()?.parse().ok()).collect();
+                    let numbers: Vec<f64> = d
+                        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == ' '))
+                        .flat_map(|p| p.split(' ').next()?.parse().ok())
+                        .collect();
                     numbers.into_iter().for_each(|x| (left, right) = (left.min(x), right.max(x)));
                 }
             }
@@ -776,7 +799,14 @@ fn outlines_lines_distances_and_themes() {
     let styles = "element Own {\nstrokeWidth 6\nborder dotted\nopacity 40\ndescription false\nmetadata false\n}\n\
                   relationship Thick {\nthickness 8\nstyle solid\nopacity 50\nfontSize 48\nposition 10\nwidth 60\n}";
     let drawn = view(&engine, &text("autoLayout lr", styles), false);
-    for part in ["stroke-width=\"3\"", "stroke-dasharray=\"2 4\"", "opacity=\"0.4\"", "stroke-width=\"5.6\"", "opacity=\"0.5\"", "font-size=\"22\""] {
+    for part in [
+        "stroke-width=\"3\"",
+        "stroke-dasharray=\"2 4\"",
+        "opacity=\"0.4\"",
+        "stroke-width=\"5.6\"",
+        "opacity=\"0.5\"",
+        "font-size=\"22\"",
+    ] {
         assert!(drawn.svg.contains(part), "{part}: {}", drawn.svg);
     }
     assert!(plain.svg.contains(">About<") && !drawn.svg.contains(">About<"));
@@ -785,7 +815,8 @@ fn outlines_lines_distances_and_themes() {
     assert!(engine.dot().contains("nodesep=0.7;ranksep=2.4;"), "{}", engine.dot());
     assert!(far.size.0 > plain.size.0 + 50.0);
     // The theme of the app chooses between `light` and `dark`.
-    let themed = text("", "light {\nelement Own {\nbackground #111111\n}\n}\ndark {\nelement Own {\nbackground #222222\n}\n}");
+    let themed =
+        text("", "light {\nelement Own {\nbackground #111111\n}\n}\ndark {\nelement Own {\nbackground #222222\n}\n}");
     let (light, dark) = (view(&engine, &themed, false), view(&engine, &themed, true));
     assert!(light.svg.contains("#111111") && !light.svg.contains("#222222"));
     assert!(dark.svg.contains("#222222") && !dark.svg.contains("#111111"));
