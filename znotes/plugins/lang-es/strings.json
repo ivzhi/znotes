@@ -3604,6 +3604,10 @@
         "ru": "В этой папке лежит файл, который её подключает: {}. Подключите отдельные файлы или другую папку.",
         "text": "En esta carpeta está el archivo que la incluye: {}. Incluya archivos sueltos u otra carpeta."
       },
+      "The icon cannot be read: {}": {
+        "ru": "Не удалось прочитать значок: {}",
+        "text": "No se puede leer el icono: {}"
+      },
       "The included folder has a link to a folder or to a file outside it: {}": {
         "ru": "В подключаемой папке есть ссылка на папку или на файл вне её: {}",
         "text": "La carpeta incluida tiene un enlace a una carpeta o a un archivo fuera de ella: {}"
@@ -3687,6 +3691,26 @@
       "The text must start with workspace { … }": {
         "ru": "Текст должен начинаться с workspace { … }",
         "text": "El texto debe empezar con workspace { … }"
+      },
+      "The theme cannot be read, it is not JSON: {}": {
+        "ru": "Тема не прочитана, это не JSON: {}",
+        "text": "No se puede leer el tema, no es JSON: {}"
+      },
+      "The theme takes icons from the internet:": {
+        "ru": "Тема берёт значки из интернета:",
+        "text": "El tema toma iconos de internet:"
+      },
+      "The themes and icons in lines {} are not loaded: their addresses are put together from another file": {
+        "ru": "Темы и значки из строк {} не загружаются: их адрес собран из другого файла",
+        "text": "Los temas e iconos de las líneas {} no se cargan: su dirección se compone con otro archivo"
+      },
+      "The themes and icons of the diagram are on the internet:": {
+        "ru": "Темы и значки схемы лежат в интернете:",
+        "text": "Los temas e iconos del diagrama están en internet:"
+      },
+      "The themes and icons of the diagram are outside the folder of the document:": {
+        "ru": "Темы и значки схемы лежат не в папке документа:",
+        "text": "Los temas e iconos del diagrama están fuera de la carpeta del documento:"
       },
       "The values of !const and !var are too long: one takes up to 64 KB, all substitutions up to 4 MB": {
         "ru": "Слишком длинные значения !const и !var: одно — до 64 КБ, все подстановки — до 4 МБ",
