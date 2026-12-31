@@ -224,16 +224,22 @@ fn no_requests() {
 #[test]
 fn limits() {
     // No time of the clock here: it depends on what else the machine does. The way the process ends says which limit worked.
-    // Every group is ten of the one before. A long path: the memory is full long before the time of the processor is over.
-    let path = "L1 1L2 0".repeat(10_000);
+    // Every group is ten of the one before. The memory is full long before the time of the processor is over. Five levels:
+    // past the limit it grows slowly. With more it takes gigabytes in a moment, and when the program is a little late
+    // to look, or the machine is short of memory, the system kills it first.
+    let path = "L1 1L2 0".repeat(1000);
     let mut groups = format!("<g id=\"a0\"><path d=\"M0 0{path}Z\" fill-opacity=\".1\"/></g>");
-    for level in 1..=8 {
+    for level in 1..=5 {
         groups += &format!("<g id=\"a{level}\">{}</g>", format!("<use href=\"#a{}\"/>", level - 1).repeat(10));
     }
     use std::os::unix::process::ExitStatusExt;
-    let output = run(&svg(40, 20, &groups), (800, 600));
-    let ended = (output.status.code(), output.status.signal(), output.stdout.len());
-    assert_eq!(ended, (Some(2), None, 0), "too much memory");
+    let ended = || {
+        let output = run(&svg(40, 20, &groups), (800, 600));
+        (output.status.code(), output.status.signal(), output.stdout.len())
+    };
+    // SIGKILL is never of the program: the system had no memory for it, which says nothing about the limit.
+    let ended = (0..3).map(|_| ended()).find(|e| e.1 != Some(9));
+    assert_eq!(ended, Some((Some(2), None, 0)), "too much memory; None: the system killed it every time");
 
     // Little memory and much work: large areas one over another.
     let layers = "<path d=\"M0 0H2000V2000H0Z\" fill=\"#00f\" fill-opacity=\".01\"/>".repeat(100_000);

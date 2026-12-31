@@ -140,6 +140,8 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
     private func large(_ want: String) -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-large", "path": path("until-\(UUID().uuidString)"), "pattern": want, "timeout": 30]
     }
+    /// The window has the picture of this view. Its name alone is in the list of views all the time.
+    private func largeShows(_ kind: String) -> [String: Any] { large("{\"title\":\"\(kind)") }
     private func large(saved name: String) -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-large", "path": path(name + ".large.json"), "pattern": "", "timeout": 10]
     }
@@ -193,17 +195,17 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
     func testTheListOfTheLargeWindow() throws {
         let url = try file("a.md", "top\n\n" + block(shop) + "\nend\n")
         try launch([open(url), command("mode-split"), until(label, "Контейнеры"), choose(0), until(label, "Контекст системы"),
-                    command("diagram-open"), large("Контекст системы"), large(saved: "open"),
+                    command("diagram-open"), largeShows("Контекст системы"), large(saved: "open"),
                     command("test-large-key", "cmd l"), pause(200), large(saved: "keyboard"),
                     command("test-large-key", "cmd ="), command("test-large-key", "cmd ="), command("test-large-key", "cmd ="),
                     takeLarge(2), large("\"size\":[0,0]"), large(saved: "custom"),
                     until("document.querySelector('.diagram .bad')?.innerText ?? ''", "custom"), eval(chosen, "custom"),
-                    takeLarge(1), large("Контейнеры"), large(saved: "containers"), until(label, "Контейнеры"), eval(chosen, "containers"),
+                    takeLarge(1), largeShows("Контейнеры"), large(saved: "containers"), until(label, "Контейнеры"), eval(chosen, "containers"),
                     // Chosen on the page: the window follows.
-                    choose(0), large("Контекст системы"), large(saved: "follows"),
+                    choose(0), largeShows("Контекст системы"), large(saved: "follows"),
                     command("test-large-key", "escape"), command("mode-wysiwyg"), formatted, drawn("Контекст системы"), sharp,
                     command("diagram-open"), large("\"open\":true"), large(saved: "text"),
-                    takeLarge(1), large("Контейнеры"), drawn("Контейнеры"), sharp, md("text")])
+                    takeLarge(1), largeShows("Контейнеры"), drawn("Контейнеры"), sharp, md("text")])
         let open = try json("open.large.json")
         XCTAssertEqual(open["view"] as? Int, 0)
         XCTAssertEqual((open["views"] as? [String])?.count, 3)
