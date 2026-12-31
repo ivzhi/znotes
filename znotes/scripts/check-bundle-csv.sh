@@ -30,7 +30,7 @@ ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_LANG=ru ZNOTES_TEST_SCRIPT="$TMP/script
 pid=$!
 i=0
 while kill -0 "$pid" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
-kill -0 "$pid" 2>/dev/null && { kill -9 "$pid"; fail "app did not quit"; }
+kill -0 "$pid" 2>/dev/null && { python3 -B scripts/report_hang.py "$pid" install "$TMP/log" || true; kill -9 "$pid"; fail "app did not quit"; }
 [ -f "$TMP/state.json" ] || { cat "$TMP/log" >&2; fail "the plugin has not checked the file"; }
 ! grep -q "dev.znotes.csv" "$TMP/before.json" || fail "the plugin is there before it was installed"
 echo "check-bundle-csv: the signed app has no CSV plugin and installs it OK"

@@ -45,6 +45,9 @@ wait_for() { # <file>: $TMP/<name>.<extension>
   [ ! -s "$1" ] || return 0
   cat "$TMP"/*.log >&2
   [ $i -ge 1800 ] || fail "no $(basename "$1"): the app has ended without it"
+  name=$(basename "$1")
+  name=${name%.*}
+  [ -z "$pid" ] || python3 -B scripts/report_hang.py "$pid" "$name" "$TMP/$name.log" || true
   # znotes itself starts the app after a restart: whether that one still runs is not known.
   fail "no $(basename "$1") in 3 minutes${pid:+: the app hangs}"
 }

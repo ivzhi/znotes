@@ -23,11 +23,11 @@ cat > "$TMP/script.json" <<JSON
  {"op": "pluginState", "path": "$TMP/state.json"},
  {"op": "quit"}]
 JSON
-ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_LANG=ru ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP/Contents/MacOS/znotes" >/dev/null 2>&1 &
+ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_LANG=ru ZNOTES_TEST_SCRIPT="$TMP/script.json" "$APP/Contents/MacOS/znotes" >"$TMP/log" 2>&1 &
 pid=$!
 i=0
 while kill -0 "$pid" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
-kill -0 "$pid" 2>/dev/null && { kill -9 "$pid"; echo "check-bundle-plugin: app did not quit" >&2; exit 1; }
+kill -0 "$pid" 2>/dev/null && { python3 -B scripts/report_hang.py "$pid" command "$TMP/log" || true; kill -9 "$pid"; echo "check-bundle-plugin: app did not quit" >&2; exit 1; }
 grep -q '"text" : "HELLO"' "$TMP/state.json" || { echo "check-bundle-plugin: plugin command did not run" >&2; cat "$TMP/state.json" >&2; exit 1; }
 grep -q '"loaded" : true' "$TMP/state.json" || { echo "check-bundle-plugin: plugin not loaded" >&2; exit 1; }
 echo "check-bundle-plugin: signed app loads the ad-hoc signed example plugin OK"

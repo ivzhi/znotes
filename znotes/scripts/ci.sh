@@ -31,6 +31,8 @@ python3 -B scripts/test_clean_test_temp.py --quiet
 python3 -B scripts/clean_test_temp.py
 # The queue of the runs on one Mac.
 python3 -B scripts/test_run_queue.py --quiet
+# What an app that does not quit is doing (check-bundle-*.sh).
+python3 -B scripts/test_report_hang.py --quiet
 # This script and make test: an interrupted build, the order of the queue and the build (stubs of the build).
 python3 -B scripts/test_ci.py --quiet
 temp=$(mktemp -d)
