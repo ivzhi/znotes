@@ -39,6 +39,8 @@ final class FolderTree: NSObject {
     /// The tree went to an open file before it was known here as open: its real path is asked for in the background.
     /// Then the file goes up to the open ones, maybe on another page, and the tree goes after it.
     private var openFileToFollow: String?
+    /// The last going to a file because it was edited: the path of the tab and, once there, the selected row.
+    private var followedEdit: (path: String, arrived: Bool, selected: String?)?
     /// The name of a row is being changed: until then the rows stay as they are.
     var rename: TreeRename?
     /// Folders whose rows wait for it.
@@ -294,6 +296,7 @@ final class FolderTree: NSObject {
         let changed = model.setListing(listing)
         if model.isRevealing { advance(model.continueReveal()); return }
         guard changed else { return }
+        forgetMissedEdit(under: listing.path)
         sync([listing.path])
         if showWhenRead == listing.path {
             showWhenRead = nil
@@ -301,6 +304,13 @@ final class FolderTree: NSObject {
         }
         // A folder may be gone, or be there again.
         monitor.show(model.shownFolders)
+    }
+
+    /// The edited file was not there to be selected, and something came or went on its way: the next edit looks again.
+    private func forgetMissedEdit(under folder: String) {
+        guard let last = followedEdit, last.arrived, last.selected?.caseInsensitiveCompare(last.path) != .orderedSame,
+              FilePath.isInside(last.path, folder) else { return }
+        followedEdit = nil
     }
 
     private func folderSetChanged() {
@@ -324,7 +334,23 @@ final class FolderTree: NSObject {
         rename?.leave()
         goesToOpenFile = isOpenFile
         openFileToFollow = nil
+        followedEdit = nil
         advance(model.reveal(path, expandsLast: expandsLast))
+    }
+
+    /// The single selected row; nil with none or several.
+    private var onlySelected: String? { outline.numberOfSelectedRows == 1 ? node(at: outline.selectedRow)?.key : nil }
+
+    /// Goes to an edited file unless it is selected. Asked on every typed character: the disk is not touched and the rows
+    /// are not walked when there is nothing to do. A name that is being typed in the tree is left alone.
+    func follow(edited url: URL) {
+        guard isRunning, rename == nil else { return }
+        let path = url.path, selected = onlySelected
+        if selected == path { return }
+        // The row may have another spelling than the tab, or the file is not there to be selected.
+        if let last = followedEdit, last.path == path, last.arrived ? last.selected == selected : model.isRevealing { return }
+        reveal(url.standardizedFileURL.path, isOpenFile: true)
+        followedEdit = (path, !model.isRevealing, onlySelected)
     }
 
     private func advance(_ step: TreeModel.RevealStep) {
@@ -335,6 +361,7 @@ final class FolderTree: NSObject {
             // One that is read for the first time is on its way already.
             if model.listing(of: folder) != nil { monitor.reload(folder) }
         case .done(let path?):
+            defer { arriveAfterEdit() }
             guard let row = row(of: path) else { return }
             outline.selectRowIndexes([row], byExtendingSelection: false)
             show(row)
@@ -342,8 +369,12 @@ final class FolderTree: NSObject {
             selectionWasChosen()
             if goesToOpenFile, node(at: row)?.entry?.state == .closed { openFileToFollow = path }
             if model.isExpanded(path), model.listing(of: path) == nil { showWhenRead = path }
-        case .done(nil): break
+        case .done(nil): arriveAfterEdit()
         }
+    }
+
+    private func arriveAfterEdit() {
+        if let path = followedEdit?.path { followedEdit = (path, true, onlySelected) }
     }
 
     /// Not at the edge: the neighbors are of interest too.
