@@ -53,6 +53,7 @@ test: l10n-check queue
 	@python3 -B scripts/test_dmg_layout.py --quiet
 	@python3 -B scripts/test_clean_test_temp.py --quiet
 	@python3 -B scripts/test_run_queue.py --quiet
+	@python3 -B scripts/test_report_hang.py --quiet
 	@python3 -B scripts/test_ci.py --quiet
 	@python3 -B scripts/clean_test_temp.py
 	@$(ENV) swift test --arch $$ARCH

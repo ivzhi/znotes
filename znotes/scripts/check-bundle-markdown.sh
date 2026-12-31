@@ -59,18 +59,18 @@ P=dev.znotes.markdown
 state() { printf '{"op": "pluginUntil", "name": "%s/test-state", "path": "%s/s.json", "pattern": "%s", "timeout": 20}' "$P" "$TMP" "$1"; }
 FRAME=$(state 'c.png\":\"frame+')
 IMAGE=$(state 'c.png\":\"image (32')
-# run <script>: the app with this script, to its end.
+# run <scenario>: the app with the script $TMP/<scenario>.json, to its end.
 run() {
-    ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_LANG=ru ZNOTES_TEST_SCRIPT="$1" "$APP/Contents/MacOS/znotes" >"$TMP/log" 2>&1 &
+    ZNOTES_SUPPORT_DIR="$TMP/support" ZNOTES_LANG=ru ZNOTES_TEST_SCRIPT="$TMP/$1.json" "$APP/Contents/MacOS/znotes" >"$TMP/log" 2>&1 &
     pid=$!
     i=0
     while kill -0 "$pid" 2>/dev/null && [ $i -lt 450 ]; do sleep 0.1; i=$((i + 1)); done
-    kill -0 "$pid" 2>/dev/null && { kill -9 "$pid"; fail "the app did not quit"; }
+    kill -0 "$pid" 2>/dev/null && { python3 -B scripts/report_hang.py "$pid" "$1" "$TMP/log" || true; kill -9 "$pid"; fail "the app did not quit: $1"; }
     wait "$pid" || { tail -20 "$TMP/log" >&2; fail "no page or no image: $1"; }
 }
 # Other programs of this computer may look into any open port, so only the images count.
 requests() { grep -c "^/$1 " "$TMP/requests" || true; }
-cat > "$TMP/script.json" <<JSON
+cat > "$TMP/split.json" <<JSON
 [{"op": "open", "path": "$TMP/a.md"},
  {"op": "pluginCommand", "name": "$P/mode-split"},
  {"op": "pluginUntil", "name": "$P/test-eval", "path": "$TMP/text.json", "pattern": "it works", "timeout": 20,
@@ -86,7 +86,7 @@ cat > "$TMP/script.json" <<JSON
  {"op": "pluginState", "path": "$TMP/state.json"},
  {"op": "quit"}]
 JSON
-run "$TMP/script.json"
+run split
 grep -q '"enabled" : true' "$TMP/state.json" || fail "the plugin is off in a clean profile"
 [ "$(requests b.png)" = 1 ] || fail "one request for the image was expected: $(cat "$TMP/requests")"
 
@@ -105,7 +105,7 @@ cat > "$TMP/wysiwyg.json" <<JSON
  $IMAGE,
  {"op": "quit"}]
 JSON
-run "$TMP/wysiwyg.json"
+run wysiwyg
 before=$(awk -v load="$(cat "$TMP/load")" '$1 == "/c.png" && $2 < load' "$TMP/requests")
 [ -z "$before" ] || fail "a request before \"Load\": $before"
 count=$(requests c.png)
@@ -116,6 +116,6 @@ cat > "$TMP/again.json" <<JSON
  {"op": "action", "name": "closeTab:"}, {"op": "wait", "ms": 300}, {"op": "action", "name": "reopenClosedTab:"},
  $FRAME, {"op": "wait", "ms": 1000}, {"op": "quit"}]
 JSON
-run "$TMP/again.json"
+run again
 [ "$(requests c.png)" = "$count" ] || fail "a request without the permission: $(cat "$TMP/requests")"
 echo "check-bundle-markdown: signed app shows Markdown, diagrams, a local image and one from the web in both modes OK"
