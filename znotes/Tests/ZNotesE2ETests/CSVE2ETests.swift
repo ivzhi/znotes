@@ -573,6 +573,20 @@ final class CSVE2ETests: XCTestCase {
         XCTAssertEqual((try json("table")["announced"] as? [String])?.last, "xBob. Запись 3, столбец 2, name")
     }
 
+    /// The space bar shows the whole value.
+    func testTheWholeValueWithItsFirstCharacter() throws {
+        let text = "a,b\n1,\"\u{FEFF}x\n\"\n", csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), checked(0, "comma"), click("table"), table(1, 2), press("\u{F703}"), press(" "),
+            state("x\\u000a\"]", "whole"), ui("shown"),
+        ])
+        XCTAssertEqual(try part("whole")["block"] as? [Int], [0, 1, 0, 1])
+        XCTAssertEqual((try part("whole")["whole"] as? [String])?.count, 1)
+        XCTAssertEqual(try cover("shown"), "table")
+        XCTAssertEqual(try json("shown")["dirty"] as? Bool, false)
+        XCTAssertEqual(try Data(contentsOf: csv), Data(text.utf8))
+    }
+
     // MARK: A cell is changed in the table
 
     /// The delimiter and the quotes of the value are escaped, only this cell changes, and one ⌘Z takes it back.
