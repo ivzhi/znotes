@@ -196,7 +196,12 @@ fn mistakes_have_a_reason_and_a_line() {
     for (text, wanted) in [
         ("model {\n}", "1 NoWorkspace"),
         ("// nothing", "1 NoWorkspace"),
-        ("workspace extends other.dsl {\n}", "1 NotSupported|extends"),
+        ("workspace extends other.dsl {\n}", "1 base|other.dsl"),
+        ("workspace extends other.JSON {\n}", "1 NotSupported|workspace extends <*.json>"),
+        ("workspace extends {\n}", "1 Expected|workspace extends <file|url> {"),
+        ("workspace extends other.dsl\n", "1 Expected|workspace extends <file|url> {"),
+        ("workspace extends a b {\n}", "1 TooManyWords|workspace extends <file|url> {"),
+        ("workspace Extends other.dsl {\n}", "0 Nothing"),
         ("workspace {\n}\nworkspace {\n}", "3 Twice|workspace"),
         ("workspace {\nmodel {\n", "2 NotClosed"),
         ("workspace {\n}\n}", "3 Unexpected|}"),
@@ -1080,4 +1085,105 @@ fn files_in_files_have_a_limit() {
     assert!(with_files(&in_model(&"!include a\n".repeat(10)), &all).is_ok());
     fails(&in_model(&"!include a\n".repeat(11)), &all, "TooManyIncludes", (13, 0, 0));
     fails(&in_model(&format!("!include {}", "x".repeat(1025))), &[], "TooLongText", (3, 0, 0));
+}
+
+/// Structurizr says the same of the views: own/extends*.dsl. Here are the lines.
+#[test]
+fn a_workspace_goes_on_with_another() {
+    let base = "\n\nworkspace {\nmodel {\na = person A\nb = person B\na -> b\n}\n}";
+    let text = "// x\nworkspace extends base {\nmodel {\nc = person C\nc -> a\nb = person B Again\n}\n}";
+    let work = with_files(text, &[(0, "base", base)]).unwrap();
+    let top = |line: u32| work.places.top(line);
+    // One that is declared again stands where that is.
+    assert_eq!(work.model.elements.iter().map(|e| top(e.line)).collect::<Vec<_>>(), [2, 6, 4]);
+    assert_eq!(work.model.relations.iter().map(|r| top(r.line)).collect::<Vec<_>>(), [2, 5]);
+
+    let fail = |base: &str, says: &str, at: (u32, u32, u32)| fails(text, &[(0, "base", base)], says, at);
+    fail("workspace {\nwhat\n}", "Unexpected", (2, 1, 2));
+    fail("\nworkspace {\nmodel {\n}", "NotClosed", (2, 1, 2));
+    fail("// nothing", "NoWorkspace", (1, 1, 2));
+    fail("", "NoWorkspace", (1, 1, 2));
+    fail("workspace {\n}\nmodel {\n}", "Unexpected", (3, 1, 2));
+    // Its braces are its own.
+    fail("workspace {\n}\n}", "Unexpected", (3, 1, 2));
+    fail("\u{feff} \n{\"model\": {}}", "NotSupported", (2, 0, 0));
+    // After the base the lines are those of the text again.
+    fails("workspace extends base {\nwhat\n}", &[(0, "base", base)], "Unexpected", (2, 0, 0));
+    fails("workspace extends base {\n", &[(0, "base", base)], "NotClosed", (1, 0, 0));
+    fails("workspace extends base {\n}\nworkspace {\n}", &[(0, "base", base)], "Twice", (3, 0, 0));
+    fails("workspace {\n}\nworkspace extends base {\n}", &[(0, "base", base)], "Twice", (3, 0, 0));
+    // A folder has several files, or it is empty: that is for the plugin to say.
+    fails(text, &[(0, "base", base), (0, "base", base)], "base", (2, 0, 0));
+}
+
+/// A base of a base, with a value that both of the others use.
+#[test]
+fn a_base_has_a_base() {
+    let far = "!const NAME Shop\nworkspace {\nmodel {\nann = person Ann\n}\n}";
+    let base = "workspace extends far {\nmodel {\nbob = person Bob\nann -> bob Knows\n}\n}";
+    let text = "workspace extends base {\nmodel {\nshop = softwareSystem \"${NAME}\"\nbob -> shop Uses\n}\n\
+                views {\nsystemLandscape all {\ninclude *\n}\n}\n}";
+    let texts = [base.into(), far.into()];
+    let links = [(0, "base", 1), (1, "far", 2)].map(|(from, path, to)| Link { from, path: path.into(), to });
+    let drawn = super::read(text, &Files::new(&texts, &links, &Styling::default()), false, Which::default(), |_| ());
+    let scene = drawn.map_err(|f| format!("{f:?}")).unwrap().scene;
+    assert!(["Ann", "Bob", "Knows", "Shop", "Uses"].iter().all(|w| scene.contains(&format!("\"{w}\""))), "{scene}");
+}
+
+/// What stands above `workspace extends` is known neither to the base nor after it.
+#[test]
+fn values_and_a_base() {
+    let base = "workspace {\n!const OWN base\nmodel {\nperson \"${ABOVE} ${OWN}\"\n}\n}";
+    let text =
+        "!const ABOVE above\n!const PATH base\nworkspace extends ${PATH} {\nmodel {\nperson \"${ABOVE}-${OWN}\"\n}\n}";
+    let work = with_files(text, &[(0, "base", base)]).unwrap();
+    let names: Vec<&str> = work.model.elements.iter().map(|e| &*e.name).collect();
+    assert_eq!(names, ["${ABOVE} base", "${ABOVE}-base"]);
+}
+
+#[test]
+fn bases_and_includes_have_one_limit() {
+    let names: Vec<String> = (0..20).map(|i| i.to_string()).collect();
+    let deep = |count: usize, is_mixed: bool| {
+        let text = |i: usize| match i {
+            _ if i == count => "workspace {\nmodel {\nperson A\n}\n}".to_string(),
+            // The file that is included extends the next one.
+            _ if is_mixed && i % 2 == 0 => format!("!include {i}"),
+            _ => format!("workspace extends {i} {{\n}}"),
+        };
+        let texts: Vec<String> = (0..=count).map(text).collect();
+        let all: Vec<_> = (0..count).map(|i| (i as u32, &*names[i], &*texts[i + 1])).collect();
+        with_files(&texts[0], &all).map(|_| ()).map_err(|f| (f.code, f.line, f.file, f.top))
+    };
+    for is_mixed in [false, true] {
+        assert_eq!(deep(16, is_mixed), Ok(()), "{is_mixed}");
+        assert_eq!(deep(17, is_mixed), Err(("TooDeep".into(), 1, 16, 1)), "{is_mixed}");
+    }
+    let circle = |texts: [&str; 3]| {
+        let links =
+            [(0, "a", 1), (1, "b", 2), (2, "a", 1)].map(|(from, path, to)| Link { from, path: path.into(), to });
+        let files: Vec<Arc<str>> = texts[1..].iter().map(|t| (*t).into()).collect();
+        let Err(f) = parse::parse(texts[0], &Files::new(&files, &links, &Styling::default())) else {
+            panic!("{texts:?}")
+        };
+        assert_eq!((f.fault, &*f.message, f.file, f.top), (Fault::Circle, "a", 2, 1), "{texts:?}");
+    };
+    let extends = ["workspace extends a {\n}", "workspace extends b {\n}", "workspace extends a {\n}"];
+    circle(extends);
+    circle([extends[0], extends[1], "!include a"]);
+    circle([extends[0], "!include b", extends[2]]);
+    circle([extends[0], "workspace {\n!include b\n}", "!include a"]);
+}
+
+/// Every base keeps its model for its views, and tags are counted for that.
+#[test]
+fn a_base_with_views_is_counted() {
+    let tags = "x,".repeat(400_000);
+    let part = format!("softwareSystem A {{\ntags {tags}\n}}");
+    let base = |views: &str| format!("workspace {{\nmodel {{\n{part}\n}}\n{views}}}");
+    let next = |path: &str| format!("workspace extends {path} {{\nviews {{\nsystemLandscape {{\n}}\n}}\n}}");
+    let first = base("views {\nsystemLandscape {\n}\n}\n");
+    let all = [(0, "a", &*next("b")), (1, "b", &*next("c")), (2, "c", &*first)];
+    fails(&next("a"), &all, "TooManyChanges", (1, 0, 0));
+    assert!(with_files(&next("a"), &[(0, "a", &*base(""))]).is_ok());
 }

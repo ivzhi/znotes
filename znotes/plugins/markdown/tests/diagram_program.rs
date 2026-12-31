@@ -28,6 +28,7 @@ mod include_scan;
 #[path = "../src/includes.rs"]
 #[allow(dead_code)]
 mod includes;
+mod launch;
 #[path = "../src/links.rs"]
 #[allow(dead_code)]
 mod links;
@@ -73,15 +74,15 @@ use address::Address;
 use diagram_load::{Drawer, Source, Trouble, LONGEST};
 use diagram_wire::*;
 use includes::{Access, Lacks, Needs, Page, Problem};
+use launch::Launched;
 use raster::Raster;
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_void};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -171,21 +172,11 @@ fn wait(mut what: impl FnMut() -> bool) -> bool {
 }
 
 /// A process that is asked without the plugin: what it says is not cleaned.
-struct Raw(Child);
+struct Raw(Launched);
 
 impl Raw {
     fn new(language: Language) -> Raw {
-        let mut command = Command::new(&*PROGRAM);
-        command.arg(language.name()).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped());
-        // What started the tests may have left files open, as the runner of GitHub does: the program would refuse to work.
-        // SAFETY: between `fork` and `exec` it only sets a flag of files: FD_CLOEXEC.
-        unsafe {
-            command.pre_exec(|| {
-                (3..256).for_each(|fd| _ = fcntl(fd, 2, 1));
-                Ok(())
-            })
-        };
-        Raw(command.spawn().unwrap())
+        Raw(Launched::start(&PROGRAM, &[language.name()]))
     }
 
     fn draw(&mut self, text: &str) -> Result<Drawing, Failure> {
@@ -205,27 +196,20 @@ impl Raw {
             styling: Styling::default(),
         };
         send(self.0.stdin.as_mut().unwrap(), &request.bytes()).unwrap();
-        read_view(self.0.stdout.as_mut().unwrap(), |_| ()).unwrap()
+        read_view(&mut self.0.stdout, |_| ()).unwrap()
     }
 
     fn raster(&mut self, svg: &str, size: (f64, f64)) -> Raster {
         let part = Part { svg: svg.into(), scale: 0.5, area: [0.0, 0.0, size.0, size.1], background: [255; 4] };
         let largest = part.pixels().unwrap();
         send(self.0.stdin.as_mut().unwrap(), &Request::Raster(part).bytes()).unwrap();
-        let from = self.0.stdout.as_mut().unwrap();
+        let from = &mut self.0.stdout;
         let mut answer = vec![0; Raster::HEADER];
         from.read_exact(&mut answer).unwrap();
         let length = Raster::about(&answer, largest).unwrap().length();
         answer.resize(Raster::HEADER + length, 0);
         from.read_exact(&mut answer[Raster::HEADER..]).unwrap();
         Raster::read(answer, largest).unwrap()
-    }
-}
-
-impl Drop for Raw {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
     }
 }
 
@@ -2377,8 +2361,8 @@ fn the_program_does_not_outlive_its_reader() {
     let mut raw = Raw::new(Language::Mermaid);
     raw.draw("graph TD; A-->B").unwrap();
     drop(raw.0.stdin.take());
-    assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.success())));
+    assert!(wait(|| raw.0.ended().is_some_and(|s| s.success())));
     let mut raw = Raw::new(Language::PlantUml);
     raw.0.stdin.as_mut().unwrap().write_all(b"ZND6\0\0\0\xff\xff\xff\xff").unwrap();
-    assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.code() == Some(1))));
+    assert!(wait(|| raw.0.ended().is_some_and(|s| s.code() == Some(1))));
 }

@@ -1061,6 +1061,217 @@ VIEW ComponentView	couplings	Component View: Shop - API
   E Container	Shop/Database			PostgreSQL	Element,Container,Back,Storage
   R Shop/API/Orders	Shop/API/Stock	Asks	
   R Shop/API/Stock	Shop/Database	Reads	
+FILE own/extends-again.dsl
+VIEW SystemLandscapeView	tagged	System Landscape View			
+  E Person	User		Of the child		Element,Person,New
+VIEW DeploymentView	there	Deployment View: Shop - Live			
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Server				Element,Deployment Node	x1
+VIEW DynamicView	steps	Dynamic View: Shop			
+  E Container	Shop/DB				Element,Container,Old,New
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the child		Element,Person,New
+  S 1	User	>	Shop/Web	First	
+  S 2	Shop/Web	>	Shop/DB	Reads	
+VIEW FilteredView	less	Filtered: Container View: Shop			
+  E Container	Shop/Web				Element,Container
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User		Of the child		Element,Person,New
+  E SoftwareSystem	Bank		Team A Child		Element,Software System
+  E SoftwareSystem	Shop				Element,Software System
+  R Shop	Bank	Pays	
+VIEW ContainerView		Container View: Shop			
+  E Container	Shop/DB				Element,Container,Old,New
+  E Container	Shop/Jobs			Queue	Element,Container,Queue
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the child		Element,Person,New
+  E SoftwareSystem	Bank		Team A Child		Element,Software System
+  R Shop/DB	Shop/Web	Tells	
+  R Shop/Web	Bank	Pays	
+  R Shop/Web	Shop/DB	Reads	
+  R Shop/Web	Shop/Jobs	Puts	
+  R User	Shop/Web	Uses	
+VIEW DeploymentView		Deployment View: Shop - Live			
+  E ContainerInstance	Other/Jobs#1				Container Instance
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Other				Element,Deployment Node	x1
+  E DeploymentNode	Server				Element,Deployment Node	x1
+  R Server/Web#1	Other/Jobs#1	Puts	
+VIEW FilteredView	own	Filtered: Container View: Shop			
+  E Container	Shop/DB				Element,Container,Old,New
+  E Person	User		Of the child		Element,Person,New
+VIEW FilteredView	rest	Filtered: System Landscape View		Base view	
+  E SoftwareSystem	Shop				Element,Software System
+VIEW SystemLandscapeView	last	System Landscape View			default
+  E Person	User		Of the child		Element,Person,New
+  E SoftwareSystem	Bank		Team A Child		Element,Software System
+  E SoftwareSystem	Shop				Element,Software System
+  E SoftwareSystem	Shop 2		Team A Child		Element,Software System
+  R Shop	Bank	Pays	
+  R User	Bank	Asks	
+  R User	Shop 2	Uses	
+VIEW ContainerView		Container View: Shop 2			
+  E Container	Shop 2/Web				Element,Container
+  E Person	User		Of the child		Element,Person,New
+  R User	Shop 2/Web	Uses	
+FILE own/extends-base.dsl
+VIEW SystemLandscapeView	all	System Landscape View		Base view	
+  E Person	User		Of the base		Element,Person
+  E SoftwareSystem	Shop				Element,Software System
+VIEW SystemLandscapeView	tagged	System Landscape View			
+  E Person	User		Of the base		Element,Person
+VIEW DeploymentView	there	Deployment View: Shop - Live			
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Server				Element,Deployment Node	x1
+  R Server/Web#1	Server/DB#1	Reads	
+VIEW DynamicView	steps	Dynamic View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  S 1	User	>	Shop/Web	First	
+  S 2	Shop/Web	>	Shop/DB	Reads	
+VIEW FilteredView	less	Filtered: Container View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  R Shop/Web	Shop/DB	Reads	
+  R User	Shop/Web	Uses	
+FILE own/extends-declared-twice.dsl
+VIEW SystemLandscapeView	all	System Landscape View		Base view	
+  E Person	User		Of the base		Element,Person
+  E SoftwareSystem	Shop				Element,Software System
+VIEW SystemLandscapeView	tagged	System Landscape View			
+  E Person	User		Of the base		Element,Person
+VIEW DeploymentView	there	Deployment View: Shop - Live			
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Server				Element,Deployment Node	x1
+  R Server/Web#1	Server/DB#1	Reads	
+VIEW DynamicView	steps	Dynamic View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  S 1	User	>	Shop/Web	First	
+  S 2	Shop/Web	>	Shop/DB	Reads	
+VIEW FilteredView	less	Filtered: Container View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  R Shop/Web	Shop/DB	Reads	
+  R User	Shop/Web	Uses	
+VIEW SystemLandscapeView	now	System Landscape View			
+  E Person	A		Two		Element,Person,X,Y
+  E Person	User		Of the base		Element,Person
+  E SoftwareSystem	Shop				Element,Software System
+FILE own/extends-implied.dsl
+VIEW SystemLandscapeView	all	System Landscape View		Base view	
+  E Person	User		Of the base		Element,Person
+  E SoftwareSystem	Shop				Element,Software System
+VIEW SystemLandscapeView	tagged	System Landscape View			
+  E Person	User		Of the base		Element,Person
+VIEW DeploymentView	there	Deployment View: Shop - Live			
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Server				Element,Deployment Node	x1
+  R Server/Web#1	Server/DB#1	Reads	
+VIEW DynamicView	steps	Dynamic View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  S 1	User	>	Shop/Web	First	
+  S 2	Shop/Web	>	Shop/DB	Reads	
+VIEW FilteredView	less	Filtered: Container View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  R Shop/Web	Shop/DB	Reads	
+  R User	Shop/Web	Uses	
+VIEW SystemLandscapeView	now	System Landscape View			
+  E Person	Guest				Element,Person
+  E Person	User		Of the base		Element,Person
+  E SoftwareSystem	Shop				Element,Software System
+  R Guest	Shop	Looks	
+FILE own/extends-nothing-more.dsl
+VIEW SystemLandscapeView	all	System Landscape View		Base view	
+  E Person	User		Of the base		Element,Person
+  E SoftwareSystem	Shop				Element,Software System
+VIEW SystemLandscapeView	tagged	System Landscape View			
+  E Person	User		Of the base		Element,Person
+VIEW DeploymentView	there	Deployment View: Shop - Live			
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Server				Element,Deployment Node	x1
+  R Server/Web#1	Server/DB#1	Reads	
+VIEW DynamicView	steps	Dynamic View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  S 1	User	>	Shop/Web	First	
+  S 2	Shop/Web	>	Shop/DB	Reads	
+VIEW FilteredView	less	Filtered: Container View: Shop			
+  E Container	Shop/DB		Old	SQL	Element,Container,Old
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the base		Element,Person
+  R Shop/Web	Shop/DB	Reads	
+  R User	Shop/Web	Uses	
+FILE own/extends-same-element-no-name.dsl
+ERROR 3
+FILE own/extends-same-element-other-name.dsl
+ERROR 3
+FILE own/extends-same-environment.dsl
+ERROR 3
+FILE own/extends-same-key.dsl
+ERROR 3
+FILE own/extends-same-name.dsl
+ERROR 3
+FILE own/extends-same-value.dsl
+ERROR 2
+FILE own/extends.dsl
+VIEW SystemLandscapeView	tagged	System Landscape View			
+  E Person	User		Of the child		Element,Person,New
+VIEW DeploymentView	there	Deployment View: Shop - Live			
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Server				Element,Deployment Node	x1
+VIEW DynamicView	steps	Dynamic View: Shop			
+  E Container	Shop/DB				Element,Container,Old,New
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the child		Element,Person,New
+  S 1	User	>	Shop/Web	First	
+  S 2	Shop/Web	>	Shop/DB	Reads	
+VIEW FilteredView	less	Filtered: Container View: Shop			
+  E Container	Shop/Web				Element,Container
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User		Of the child		Element,Person,New
+  E SoftwareSystem	Bank		Team A Child		Element,Software System
+  E SoftwareSystem	Shop				Element,Software System
+  R Shop	Bank	Pays	
+VIEW ContainerView		Container View: Shop			
+  E Container	Shop/DB				Element,Container,Old,New
+  E Container	Shop/Jobs			Queue	Element,Container,Queue
+  E Container	Shop/Web				Element,Container
+  E Person	User		Of the child		Element,Person,New
+  E SoftwareSystem	Bank		Team A Child		Element,Software System
+  R Shop/DB	Shop/Web	Tells	
+  R Shop/Web	Bank	Pays	
+  R Shop/Web	Shop/DB	Reads	
+  R Shop/Web	Shop/Jobs	Puts	
+  R User	Shop/Web	Uses	
+VIEW DeploymentView		Deployment View: Shop - Live			
+  E ContainerInstance	Other/Jobs#1				Container Instance
+  E ContainerInstance	Server/DB#1				Container Instance
+  E ContainerInstance	Server/Web#1				Container Instance
+  E DeploymentNode	Other				Element,Deployment Node	x1
+  E DeploymentNode	Server				Element,Deployment Node	x1
+  R Server/Web#1	Other/Jobs#1	Puts	
+VIEW FilteredView	own	Filtered: Container View: Shop			
+  E Container	Shop/DB				Element,Container,Old,New
+  E Person	User		Of the child		Element,Person,New
+VIEW FilteredView	rest	Filtered: System Landscape View		Base view	
+  E SoftwareSystem	Shop				Element,Software System
 FILE own/filtered.dsl
 VIEW FilteredView	before	Filtered: System Landscape View	Everything	All of them	
   E SoftwareSystem	A				Element,Software System,Old,Both
@@ -1275,6 +1486,21 @@ VIEW SystemContextView		System Context View: B
   E SoftwareSystem	A				Element,Software System
   E SoftwareSystem	B				Element,Software System
   R B	A	Makes API calls to	HTTPS
+FILE upstream/archetypes-from-workspace-extension-child.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A		Default Description		Element,Software System,Default Tag
+  E SoftwareSystem	B		Default Description		Element,Software System,Default Tag
+  R A	B	Default Description	Default Technology
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A		Default Description		Element,Software System,Default Tag
+  E SoftwareSystem	B		Default Description		Element,Software System,Default Tag
+  R A	B	Default Description	Default Technology
+VIEW SystemContextView		System Context View: B			
+  E SoftwareSystem	A		Default Description		Element,Software System,Default Tag
+  E SoftwareSystem	B		Default Description		Element,Software System,Default Tag
+  R A	B	Default Description	Default Technology
+FILE upstream/archetypes-from-workspace-extension-parent.dsl
+VIEW SystemLandscapeView		System Landscape View			
 FILE upstream/archetypes.dsl
 VIEW SystemLandscapeView		System Landscape View			
   E SoftwareSystem	A				Element,Software System
@@ -1497,6 +1723,11 @@ FILE upstream/color-schemes.dsl
 VIEW SystemLandscapeView		System Landscape View			
 FILE upstream/constant.dsl
 ERROR 3
+FILE upstream/constants-and-variables-from-workspace-extension-child.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	Name		Description		Element,Software System
+VIEW SystemContextView		System Context View: Name			
+  E SoftwareSystem	Name		Description		Element,Software System
 FILE upstream/constants-and-variables-from-workspace-extension-parent.dsl
 VIEW SystemLandscapeView		System Landscape View			
 FILE upstream/custom-view-animation.dsl
@@ -1680,6 +1911,47 @@ VIEW ContainerView		Container View: A
   E Container	A/B				Element,Container
 VIEW ComponentView		Component View: A - B			
   E Component	A/B/C				Element,Component
+FILE upstream/find-element.dsl
+VIEW DeploymentView	AmazonWebServicesDeployment	Deployment View: Spring PetClinic - Live			
+  E ContainerInstance	Amazon Web Services/US-East-1/Amazon RDS/MySQL/Database#1				Container Instance
+  E ContainerInstance	Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1				Container Instance
+  E DeploymentNode	Amazon Web Services				Element,Deployment Node,Amazon Web Services - Cloud	x1
+  E DeploymentNode	Amazon Web Services/US-East-1				Element,Deployment Node,Amazon Web Services - Region	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Amazon RDS				Element,Deployment Node,Amazon Web Services - RDS	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Amazon RDS/MySQL				Element,Deployment Node,Amazon Web Services - RDS MySQL instance	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Autoscaling group				Element,Deployment Node,Amazon Web Services - Auto Scaling	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2				Element,Deployment Node,Amazon Web Services - EC2	x1
+  E InfrastructureNode	Amazon Web Services/US-East-1/Elastic Load Balancer				Element,Infrastructure Node,Amazon Web Services - Elastic Load Balancing
+  E InfrastructureNode	Amazon Web Services/US-East-1/Route 53				Element,Infrastructure Node,Amazon Web Services - Route 53
+  R Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1	Amazon Web Services/US-East-1/Amazon RDS/MySQL/Database#1	Reads from and writes to	MySQL Protocol/SSL
+  R Amazon Web Services/US-East-1/Elastic Load Balancer	Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1	Forwards requests to	HTTPS
+  R Amazon Web Services/US-East-1/Route 53	Amazon Web Services/US-East-1/Elastic Load Balancer	Forwards requests to	HTTPS
+VIEW DeploymentView		Deployment View: Live			
+  E ContainerInstance	Amazon Web Services/US-East-1/Amazon RDS/MySQL/Database#1				Container Instance
+  E ContainerInstance	Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1				Container Instance
+  E DeploymentNode	Amazon Web Services				Element,Deployment Node,Amazon Web Services - Cloud	x1
+  E DeploymentNode	Amazon Web Services/New deployment node				Element,Deployment Node	x1
+  E DeploymentNode	Amazon Web Services/US-East-1				Element,Deployment Node,Amazon Web Services - Region	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Amazon RDS				Element,Deployment Node,Amazon Web Services - RDS	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Amazon RDS/MySQL				Element,Deployment Node,Amazon Web Services - RDS MySQL instance	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Autoscaling group				Element,Deployment Node,Amazon Web Services - Auto Scaling	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2				Element,Deployment Node,Amazon Web Services - EC2	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/New deployment node 1				Element,Deployment Node	x1
+  E DeploymentNode	Amazon Web Services/US-East-1/New deployment node 2				Element,Deployment Node	x1
+  E DeploymentNode	New deployment node 3				Element,Deployment Node	x1
+  E InfrastructureNode	Amazon Web Services/New deployment node/New infrastructure node				Element,Infrastructure Node
+  E InfrastructureNode	Amazon Web Services/US-East-1/Elastic Load Balancer				Element,Infrastructure Node,Amazon Web Services - Elastic Load Balancing
+  E InfrastructureNode	Amazon Web Services/US-East-1/New deployment node 1/New infrastructure node 1				Element,Infrastructure Node
+  E InfrastructureNode	Amazon Web Services/US-East-1/New deployment node 2/New infrastructure node 2				Element,Infrastructure Node
+  E InfrastructureNode	Amazon Web Services/US-East-1/Route 53				Element,Infrastructure Node,Amazon Web Services - Route 53
+  E InfrastructureNode	New deployment node 3/New infrastructure node 3				Element,Infrastructure Node
+  R Amazon Web Services/New deployment node/New infrastructure node	Amazon Web Services/US-East-1/Route 53		
+  R Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1	Amazon Web Services/US-East-1/Amazon RDS/MySQL/Database#1	Reads from and writes to	MySQL Protocol/SSL
+  R Amazon Web Services/US-East-1/Elastic Load Balancer	Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1	Forwards requests to	HTTPS
+  R Amazon Web Services/US-East-1/New deployment node 1/New infrastructure node 1	Amazon Web Services/US-East-1/Route 53		
+  R Amazon Web Services/US-East-1/New deployment node 2/New infrastructure node 2	Amazon Web Services/US-East-1/Route 53		
+  R Amazon Web Services/US-East-1/Route 53	Amazon Web Services/US-East-1/Elastic Load Balancer	Forwards requests to	HTTPS
+  R New deployment node 3/New infrastructure node 3	Amazon Web Services/US-East-1/Route 53		
 FILE upstream/find-elements-in-flat-group.dsl
 VIEW SystemLandscapeView		System Landscape View			
   E Person	User				Element,Person
@@ -1945,6 +2217,19 @@ VIEW SystemLandscapeView	shapes	System Landscape View		An example of all shapes 
   E SoftwareSystem	Robot				Element,Software System,Robot
   E SoftwareSystem	RoundedBox				Element,Software System,RoundedBox
   E SoftwareSystem	WebBrowser				Element,Software System,Web Browser
+FILE upstream/source-child.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A				Element,Software System
+VIEW SystemContextView		System Context View: B			
+  E SoftwareSystem	B				Element,Software System
+FILE upstream/source-parent.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A				Element,Software System
 FILE upstream/static-view-animation.dsl
 VIEW SystemLandscapeView		System Landscape View			
   E SoftwareSystem	A				Element,Software System
@@ -2039,6 +2324,59 @@ FILE upstream/workspace-properties.dsl
 VIEW SystemLandscapeView		System Landscape View			
 FILE upstream/workspace-with-bom-model.dsl
 ERROR 1
+FILE extend/1.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User 1				Element,Person
+FILE extend/2.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User 1				Element,Person
+  E Person	User 2				Element,Person
+FILE extend/3.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User 1				Element,Person
+  E Person	User 2				Element,Person
+  E Person	User 3				Element,Person
+FILE extend/4.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User 1				Element,Person
+  E Person	User 2				Element,Person
+  E Person	User 3				Element,Person
+FILE extend/extend-workspace-from-dsl-file.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System 1				Element,Software System
+  E SoftwareSystem	Software System 2				Element,Software System
+  E SoftwareSystem	Software System 3				Element,Software System
+  R User	Software System 1	Uses	
+VIEW SystemContextView		System Context View: Software System 1			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System 1				Element,Software System
+  R User	Software System 1	Uses	
+VIEW ContainerView		Container View: Software System 1			
+  E Container	Software System 1/Web Application				Element,Container
+VIEW SystemContextView		System Context View: Software System 2			
+  E SoftwareSystem	Software System 2				Element,Software System
+VIEW SystemContextView		System Context View: Software System 3			
+  E SoftwareSystem	Software System 3				Element,Software System
+VIEW ContainerView		Container View: Software System 3			
+  E Container	Software System 3/Database				Element,Container
+  E Container	Software System 3/Web Application				Element,Container
+  R Software System 3/Web Application	Software System 3/Database		
+FILE extend/workspace.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System 1				Element,Software System
+  E SoftwareSystem	Software System 2				Element,Software System
+  E SoftwareSystem	Software System 3				Element,Software System
+VIEW SystemContextView		System Context View: Software System 1			
+  E SoftwareSystem	Software System 1				Element,Software System
+VIEW SystemContextView		System Context View: Software System 2			
+  E SoftwareSystem	Software System 2				Element,Software System
+VIEW SystemContextView		System Context View: Software System 3			
+  E SoftwareSystem	Software System 3				Element,Software System
+VIEW ContainerView		Container View: Software System 3			
+  E Container	Software System 3/Database				Element,Container
+  E Container	Software System 3/Web Application				Element,Container
 FILE include/workspace.dsl
 VIEW SystemLandscapeView	all	System Landscape View	Ours		
   E Person	Ann				Element,Person

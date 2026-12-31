@@ -5,8 +5,8 @@ use super::model::{check_name, At, Deployed, Element, Group, Implied, Kind, Mode
 use super::styles::{self, Look, Scheme, Sheet, Styles};
 use super::theme::{self, Style};
 use super::*;
-use crate::diagram_wire::{ViewKind, LARGEST_FILES, MOST_LINKS, MOST_VIEWS};
-use crate::structurizr_lines::{lines, words, Line, Values, DEEPEST_INCLUDE, LONGEST_PATH};
+use crate::diagram_wire::{ViewKind, ASKS_FOR_BASE, LARGEST_FILES, MOST_LINKS, MOST_VIEWS};
+use crate::structurizr_lines::{is_json_name, lines, words, Line, Values, DEEPEST_INCLUDE, EXTENDS_WORD, LONGEST_PATH};
 use crate::structurizr_text::is_remark;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -74,9 +74,11 @@ pub struct View {
     pub filter: Option<Filter>,
     /// It is in the list, but it cannot be drawn.
     pub trouble: Option<Wrong>,
+    /// Of a workspace that another one extends: the model at its end. What comes later is not in the view.
+    pub model: Option<Rc<Model>>,
 }
 
-/// A file that is included: its text goes in the place of the line that includes it.
+/// A file that is included or extended: its text goes in the place of the line that names it.
 #[derive(Debug)]
 struct Included {
     file: u32,
@@ -143,6 +145,11 @@ pub struct Work {
 }
 
 impl Work {
+    /// What the picks and the steps of a view are looked for in. Numbers in it are those of the whole model too.
+    pub fn model_of<'a>(&'a self, view: &'a View) -> &'a Model {
+        view.model.as_deref().unwrap_or(&self.model)
+    }
+
     /// A command that is not run may have made it.
     pub fn not_found<T>(&self, id: &str) -> Result<T> {
         match self.not_run.last() {
@@ -286,13 +293,28 @@ struct Parser {
     line: u32,
     /// The line ends with `{`, and nothing has taken it yet.
     opens: bool,
-    /// What the last line includes.
-    include: Option<String>,
     /// The text it is in, as in `Link`.
     file: u32,
     /// Themes that have been read.
     themes: HashSet<u32>,
     of_icons: HashMap<(By, Rc<str>), u32>,
+    /// What the last line includes or extends.
+    asks: Option<Asks>,
+    /// The workspace goes on with that of another file, and there is something in it: its elements may be declared again.
+    is_extending: bool,
+    /// So many views know what they are about.
+    found: usize,
+}
+
+struct Asks {
+    path: String,
+    is_base: bool,
+}
+
+/// What waits until the workspace that is extended ends.
+struct Outer {
+    line: u32,
+    seen: HashSet<&'static str>,
 }
 
 /// A text that is being read. Those it is included in are under it.
@@ -302,6 +324,8 @@ struct Reading {
     lines: std::vec::IntoIter<Line>,
     /// Files that the last line includes, the first one at the end.
     next: Vec<u32>,
+    /// It is a workspace of its own, and that of this one goes on with it.
+    outer: Option<Outer>,
 }
 
 /// The texts, one in another. There may be few of them but they may be included many times.
@@ -313,18 +337,27 @@ struct Texts<'a> {
 }
 
 impl Texts<'_> {
-    fn open(&mut self, file: u32, text: &str, places: &mut Places) -> std::result::Result<(), Failure> {
+    fn open(
+        &mut self,
+        file: u32,
+        text: &str,
+        outer: Option<Outer>,
+        places: &mut Places,
+    ) -> std::result::Result<(), Failure> {
         let start = places.add(text);
         let lines = lines(text).map_err(|line| Wrong { says: Says::TextNotClosed, values: vec![] }.at(start + line))?;
-        self.open.push(Reading { file, start, lines: lines.into_iter(), next: Vec::new() });
+        self.open.push(Reading { file, start, lines: lines.into_iter(), next: Vec::new(), outer });
         Ok(())
     }
 
-    /// The line `number` of the last text includes this.
-    fn include(&mut self, path: String, number: u32) -> std::result::Result<(), Failure> {
+    /// The line `number` of the last text includes or extends this.
+    fn include(&mut self, Asks { path, is_base }: Asks, number: u32) -> std::result::Result<(), Failure> {
         let from = self.open.last().map_or(0, |r| r.file);
-        let Some(all) = self.files.links.get(&(from, &*path)) else {
-            return Err(Failure::new(Fault::Asked, number, path));
+        // A base is one file. If it is a folder, the plugin has something to say about it.
+        let all = self.files.links.get(&(from, &*path)).filter(|all| !is_base || all.len() == 1);
+        let Some(all) = all else {
+            let code = if is_base { ASKS_FOR_BASE } else { "" };
+            return Err(Failure { code: code.into(), ..Failure::new(Fault::Asked, number, path) });
         };
         if self.open.iter().any(|r| r.file > 0 && all.contains(&r.file)) {
             return Err(Failure::new(Fault::Circle, number, path));
@@ -355,40 +388,85 @@ pub fn parse(text: &str, files: &Files) -> std::result::Result<Work, Failure> {
 impl Parser {
     fn all(&mut self, text: &str, files: &Files) -> std::result::Result<(), Failure> {
         let mut texts = Texts { files, open: Vec::new(), times: 0, size: 0 };
-        texts.open(0, text, &mut self.work.places)?;
+        texts.open(0, text, None, &mut self.work.places)?;
+        let mut base = None;
         while let Some(reading) = texts.open.last_mut() {
             if let Some(file) = reading.next.pop() {
+                let text = &files.texts[file as usize - 1];
+                if base.is_some() && is_json(text) {
+                    return Err(no_json().at(self.line));
+                }
                 let places = &mut self.work.places;
                 let top = places.top(self.line);
                 places.all.push(Included { file, top, start: places.last });
-                texts.open(file, &files.texts[file as usize - 1], places)?;
+                texts.open(file, text, base.take(), places)?;
             } else if let Some(line) = reading.lines.next() {
                 self.line = reading.start + line.number;
                 self.file = reading.file;
                 self.read(line, files).map_err(|w| w.at(self.line))?;
-                if let Some(path) = self.include.take() {
-                    texts.include(path, self.line)?;
+                if let Some(asks) = self.asks.take() {
+                    let is_base = asks.is_base;
+                    texts.include(asks, self.line)?;
+                    base = is_base.then(|| self.start_base());
                 }
-            } else {
-                texts.open.pop();
+            } else if let Some(Reading { start, outer: Some(outer), .. }) = texts.open.pop() {
+                self.end_base(start, outer)?;
             }
         }
-        self.finish()
-    }
-
-    fn finish(&mut self) -> std::result::Result<(), Failure> {
-        if let Some(open) = self.blocks.last() {
-            return Err(Wrong { says: Says::NotClosed, values: vec![] }.at(open.line));
-        }
-        if !self.seen.contains("workspace") {
-            return Err(Wrong { says: Says::NoWorkspace, values: vec![] }.at(1));
-        }
-        views::find_subjects(&mut self.work);
+        self.end(0)?;
         if self.work.views.is_empty() {
             views::make(&mut self.work).map_err(|w| w.at(0))?;
         }
         Ok(())
     }
+
+    /// Structurizr reads a base by itself. Nothing of what goes on with it is known there, and values that stand above
+    /// `workspace extends` are not known after it either.
+    fn start_base(&mut self) -> Outer {
+        self.values.clear();
+        (self.work.model.is_hierarchical, self.work.model.implied) = (false, Implied::default());
+        Outer { line: self.line, seen: std::mem::take(&mut self.seen) }
+    }
+
+    /// Its names, values and archetypes stay, and so does everything in its model and its views.
+    fn end_base(&mut self, start: u32, outer: Outer) -> std::result::Result<(), Failure> {
+        let first = self.found;
+        self.end(start)?;
+        (self.line, self.seen) = (outer.line, outer.seen);
+        let model = &self.work.model;
+        if first < self.work.views.len() {
+            let count = model.elements.iter().map(|e| e.tags.len() + e.properties.len()).sum::<usize>()
+                + model.said.iter().map(|s| s.tags.len() + s.properties.len()).sum::<usize>();
+            self.change(count).map_err(|w| w.at(self.line))?;
+            let model = Rc::new(self.work.model.clone());
+            self.work.views[first..].iter_mut().for_each(|v| v.model = Some(model.clone()));
+        }
+        self.is_extending = !self.work.model.elements.is_empty();
+        self.work.model.implied = Implied::default();
+        self.open(Place::Workspace).map_err(|w| w.at(self.line))
+    }
+
+    /// Of a workspace. `start` is before its first line.
+    fn end(&mut self, start: u32) -> std::result::Result<(), Failure> {
+        if let Some(open) = self.blocks.last() {
+            return Err(Wrong { says: Says::NotClosed, values: vec![] }.at(open.line));
+        }
+        if !self.seen.contains("workspace") {
+            return Err(Wrong { says: Says::NoWorkspace, values: vec![] }.at(start + 1));
+        }
+        views::find_subjects(&mut self.work, self.found);
+        self.found = self.work.views.len();
+        Ok(())
+    }
+}
+
+fn no_json() -> Wrong {
+    Wrong { says: Says::NotSupported, values: vec!["workspace extends <*.json>".into()] }
+}
+
+/// No text of the language starts so.
+fn is_json(text: &str) -> bool {
+    text.trim_start_matches('\u{feff}').trim_start().starts_with('{')
 }
 
 fn short(text: &str) -> Result<Rc<str>> {
@@ -516,10 +594,14 @@ impl Parser {
         }
         check(&words, 1, 1, "!include <file|directory|url>")?;
         let path = self.values.put(words.into_iter().nth(1).unwrap_or_default())?;
+        self.ask(path, false)
+    }
+
+    fn ask(&mut self, path: String, is_base: bool) -> Result<()> {
         if path.len() > LONGEST_PATH {
             return wrong(Says::TooLongText, &[]);
         }
-        self.include = Some(path);
+        self.asks = Some(Asks { path, is_base });
         Ok(())
     }
 
@@ -726,13 +808,21 @@ impl Parser {
 
     fn workspace(&mut self, first: &str, words: &[String]) -> Result<()> {
         const GRAMMAR: &str = "workspace [name] [description] {";
+        const EXTENDS: &str = "workspace extends <file|url> {";
         if first != "workspace" {
             let is_after = self.seen.contains("workspace");
             return if is_after { wrong(Says::Unexpected, &[&words[0]]) } else { wrong(Says::NoWorkspace, &[]) };
         }
         self.once("workspace")?;
-        if word(words, 1) == "extends" {
-            return wrong(Says::NotSupported, &["extends"]);
+        if word(words, 1) == EXTENDS_WORD {
+            check(words, 2, 2, EXTENDS)?;
+            if !std::mem::take(&mut self.opens) {
+                return wrong(Says::Expected, &[EXTENDS]);
+            }
+            if is_json_name(&words[2]) {
+                return Err(no_json());
+            }
+            return self.ask(words[2].clone(), true);
         }
         check(words, 0, 2, GRAMMAR)?;
         self.must_open(Place::Workspace, GRAMMAR)
@@ -761,6 +851,7 @@ impl Parser {
         };
         let made = kinds.iter().find_map(|k| Some((*k, self.archetype(Sort::Element(*k), first)?)));
         let is_instance = matches!(first, "instanceof" | "softwaresysteminstance" | "containerinstance");
+        let before = self.work.model.elements.len();
         let made = match (made, inside) {
             (Some((kind, like)), _) => Some(self.element(kind, words, at, group, &like)?),
             (None, Some(node)) if is_instance && kind == Some(Kind::Node) => {
@@ -769,6 +860,10 @@ impl Parser {
             _ => None,
         };
         if let Some(e) = made {
+            // One that is declared again needs the name it has.
+            if e < before && (id.is_none() || self.work.model.elements[e].id.is_none()) {
+                return wrong(Says::Exists, &[&words[1]]);
+            }
             if let Some(id) = id {
                 self.work.model.name(&id, Named::Element(e))?;
             }
@@ -896,15 +991,30 @@ impl Parser {
         }
         // Structurizr does not give properties to those outside of C4.
         let properties = if kind == Kind::Custom { Vec::new() } else { like.properties.clone() };
+        let is_of_c4 = matches!(kind, Kind::Person | Kind::System | Kind::Container | Kind::Component);
+        let again = model.declared(kind, parent, &name).filter(|_| self.is_extending && is_of_c4);
         self.change(like.tags.len() + properties.len())?;
         let own = like.tags.iter().cloned().map(Ok).chain(tags(word(words, at[2])));
-        let tags = ["Element"].into_iter().chain(kind.tag()).map(short).chain(own).collect::<Result<_>>()?;
         let said = |i: usize| words.get(i).filter(|_| i > 0);
+        let description = said(at[0]).map_or_else(|| Ok(like.description.clone()), |d| long(d))?;
+        let technology = said(at[1]).map_or_else(|| Ok(like.technology.clone()), |t| short(t))?;
+        if let Some(e) = again {
+            let own = own.collect::<Result<Vec<_>>>()?;
+            let its = &mut self.work.model.elements[e];
+            (its.description, its.technology, its.line) = (description, technology, self.line);
+            its.tags.extend(own);
+            its.properties.extend(properties);
+            if group.is_some() {
+                (its.group, its.first_group) = (group, group);
+            }
+            return Ok(e);
+        }
+        let tags = ["Element"].into_iter().chain(kind.tag()).map(short).chain(own).collect::<Result<_>>()?;
         self.work.model.add(Element {
             kind,
             name,
-            description: said(at[0]).map_or_else(|| Ok(like.description.clone()), |d| long(d))?,
-            technology: said(at[1]).map_or_else(|| Ok(like.technology.clone()), |t| short(t))?,
+            description,
+            technology,
             tags,
             properties,
             parent,
@@ -1149,7 +1259,7 @@ impl Parser {
     /// `!elements` and `!relationships`.
     fn many(&mut self, first: &str, words: &[String], at: At) -> Result<()> {
         check(words, 1, 1, &format!("{first} <expression>"))?;
-        let found = Finder { work: &self.work, at, asks: For::Model }.all(&words[1])?;
+        let found = Finder { work: &self.work, model: &self.work.model, at, asks: For::Model }.all(&words[1])?;
         let is_elements = first == "!elements";
         let mut all = if is_elements { found.elements } else { found.relations };
         // Outer elements before inner ones: a relationship of an inner one makes one of the outer one, and then its own is
@@ -1426,6 +1536,7 @@ impl Parser {
             steps: Vec::new(),
             filter,
             trouble,
+            model: None,
         });
         self.may_open(Place::View(self.work.views.len() - 1))
     }
