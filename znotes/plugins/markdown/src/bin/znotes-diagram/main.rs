@@ -21,6 +21,9 @@ mod render;
 mod structurizr;
 #[path = "../../structurizr_says.rs"]
 mod structurizr_says;
+#[path = "../../structurizr_text.rs"]
+#[allow(dead_code)] // whether a text is one of Structurizr the plugin asks
+mod structurizr_text;
 #[cfg(test)]
 #[path = "../../svg_clean.rs"]
 mod svg_clean;

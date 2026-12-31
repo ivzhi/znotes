@@ -535,3 +535,25 @@ fn long_expressions() {
         assert!(read(&text, None).is_err());
     }
 }
+
+/// The plugin asks `is_structurizr` whether a text is for this parser: both have to skip the same lines at the start.
+#[test]
+fn the_plugin_knows_the_same_texts() {
+    use crate::structurizr_text::is_structurizr;
+    for start in [
+        "",
+        "\u{feff}",
+        "// a\n# b\n\n",
+        "/* a */\n",
+        "/* a\nb\n c */  \n",
+        "!const A b\n!var C \"d\"\n",
+        "!const A \\\n  b\n",
+        "!const A \"\"\"\nmodel\n\"\"\"\n",
+        "!identifiers flat\n!impliedRelationships true\n",
+    ] {
+        let text = format!("{start}Workspace {{\n}}\n");
+        assert!(super::parse::parse(&text).is_ok() && is_structurizr(&text), "{text}");
+        let text = format!("{start}model {{\n}}\n");
+        assert!(super::parse::parse(&text).is_err() && !is_structurizr(&text), "{text}");
+    }
+}

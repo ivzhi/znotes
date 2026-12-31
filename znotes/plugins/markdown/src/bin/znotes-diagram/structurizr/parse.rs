@@ -1,10 +1,11 @@
 //! The grammar. Every line is a statement of the block it stands in, and there is a stack of blocks instead of recursion.
 
-use super::lines::{is_remark, lines, words, Line, Values};
+use super::lines::{lines, words, Line, Values};
 use super::model::{At, Deployed, Element, Group, Implied, Kind, Model, Named, Relation};
 use super::styles::{self, Dash, Look, Styles};
 use super::*;
 use crate::diagram_wire::{ViewKind, MOST_VIEWS};
+use crate::structurizr_text::is_remark;
 use std::collections::HashSet;
 use std::rc::Rc;
 
