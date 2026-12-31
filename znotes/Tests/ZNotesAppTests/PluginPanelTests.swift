@@ -256,10 +256,6 @@ final class PluginPanelTests: XCTestCase {
         XCTAssertEqual(wc.sideSplit.panel.frame.width, 300, accuracy: 1)
     }
 
-    /// Tells the events of a test in the system queue from those of the real mouse, which have running numbers counted from the start
-    /// of the session. A posted event keeps only 16 bits of its number.
-    private static let ownEventNumber = -0x5A4E
-
     private func mouse(_ type: NSEvent.EventType, x: CGFloat, number: Int) -> NSEvent {
         let split = wc.sideSplit
         return NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: x, y: split.bounds.midY), to: nil), modifierFlags: [],
@@ -315,6 +311,8 @@ final class PluginPanelTests: XCTestCase {
         var events = widths.map { event(.leftMouseDragged, $0) }
         if release { events.append(end) }
         if let extraStep { events.append(event(.leftMouseDragged, extraStep)) }
+        // Without its own release the drag waits for the system queue: one of the real mouse there would end it at once.
+        if !release { _ = takeMouseEvents() }
         let left = withMouseEvents(events) {
             withDragDeadline(deadline, releaseAt: end.locationInWindow, in: wc.window!, file: file, line: line) {
                 split.mouseDown(with: start)
@@ -840,7 +838,7 @@ final class PluginPanelTests: XCTestCase {
         // Dragged to a place between two points.
         func event(_ type: NSEvent.EventType, _ y: CGFloat) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: split.convert(NSPoint(x: 50, y: y), to: nil), modifierFlags: [], timestamp: 0,
-                                             windowNumber: wc.window!.windowNumber, context: nil, eventNumber: Self.ownEventNumber, clickCount: 1, pressure: 1))
+                                             windowNumber: wc.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
         let from = split.primary.frame.maxY + split.dividerThickness / 2, start = try event(.leftMouseDown, from)
         _ = takeMouseEvents()
