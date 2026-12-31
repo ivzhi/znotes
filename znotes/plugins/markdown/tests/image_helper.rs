@@ -1,5 +1,6 @@
 //! `znotes-markdown-image`, the process that decodes images, as the plugin starts it.
 
+mod launch;
 #[path = "../src/raster.rs"]
 #[allow(dead_code)]
 mod raster;
@@ -12,10 +13,8 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use raster::Raster;
 use std::ffi::{c_char, c_int, c_void};
-use std::io::Write;
 use std::net::TcpListener;
 use std::os::fd::AsRawFd;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,39 +29,18 @@ extern "C" {
     fn sandbox_check(pid: c_int, operation: *const c_char, kind: c_int, ...) -> c_int;
 }
 
-/// What started the tests may have left files open, as the runner of GitHub does: the program would refuse to work.
-fn without_other_files(command: &mut Command) -> &mut Command {
-    // SAFETY: between `fork` and `exec` it only sets a flag of files: FD_CLOEXEC.
-    unsafe {
-        command.pre_exec(|| {
-            (3..256).for_each(|fd| _ = fcntl(fd, 2, 1));
-            Ok(())
-        })
-    }
-}
-
 fn run(data: &[u8], (width, height): (u32, u32)) -> Output {
-    let mut child = without_other_files(&mut Command::new(PROGRAM))
-        .args([width.to_string(), height.to_string()])
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut to = child.stdin.take().unwrap();
-    let data = data.to_vec();
-    let write = std::thread::spawn(move || to.write_all(&data));
-    let output = child.wait_with_output().unwrap();
-    let _ = write.join().unwrap(); // it may have ended without reading all
-    output
+    launch::output(PROGRAM, &[&width.to_string(), &height.to_string()], data)
 }
 
-fn decode(data: &[u8], largest: (u32, u32)) -> Option<Raster> {
-    let output = run(data, largest);
-    let raster = Raster::read(output.stdout, largest);
-    assert_eq!(raster.is_some(), output.status.success());
-    raster
+/// `Err`: how this very run has ended and what it has said.
+fn decode(data: &[u8], largest: (u32, u32)) -> Result<Raster, String> {
+    let Output { status, stdout, stderr } = run(data, largest);
+    let length = stdout.len();
+    let said = format!("{status}, {length} bytes of an answer, errors: {:?}", String::from_utf8_lossy(&stderr));
+    let raster = Raster::read(stdout, largest);
+    assert_eq!(raster.is_some(), status.success(), "{said}");
+    raster.ok_or(said)
 }
 
 fn bitmap(w: isize, h: isize) -> Retained<NSBitmapImageRep> {
@@ -163,10 +141,10 @@ fn what_cannot_be_shown() {
         data[29..33].copy_from_slice(&(!crc).to_be_bytes());
         data
     };
-    assert!(decode(&sized(1, 1), (100, 100)).is_some(), "the header is still good");
-    assert!(decode(&sized(20_000, 20_000), (100, 100)).is_none());
+    assert!(decode(&sized(1, 1), (100, 100)).is_ok(), "the header is still good");
+    assert!(decode(&sized(20_000, 20_000), (100, 100)).is_err());
     for data in [&b"not an image"[..], b"", b"<html>", b"<svg"] {
-        assert!(decode(data, (100, 100)).is_none());
+        assert!(decode(data, (100, 100)).is_err());
     }
     for args in [&[][..], &["1"], &["0", "1"], &["1", "x"], &["1", "1", "1"]] {
         let output = Command::new(PROGRAM).args(args).stdin(Stdio::null()).output().unwrap();
@@ -215,7 +193,7 @@ fn no_requests() {
         "<image xlink:href=\"http://127.0.0.1:{port}/a.png\" width=\"9\" height=\"9\"/><use href=\"http://127.0.0.1:{port}/b.svg#x\"/>\
          <style>@import url(http://127.0.0.1:{port}/c.css);</style>"
     );
-    assert!(decode(&svg(40, 20, &more), (100, 100)).is_some());
+    assert!(decode(&svg(40, 20, &more), (100, 100)).is_ok());
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(count.load(Ordering::Relaxed), 0);
 }
@@ -251,9 +229,9 @@ fn limits() {
 #[test]
 fn ends_with_its_parent() {
     // The shell starts it with an input that never ends, says its number and goes away.
-    let script = "sleep 30 | \"$0\" 10 10 >/dev/null & sleep 1; pgrep -P $$ -f \"$0\"";
-    let mut shell = Command::new("/bin/sh");
-    let output = without_other_files(&mut shell).args(["-c", script, PROGRAM]).stderr(Stdio::null()).output().unwrap();
+    // What `sleep` would hold open of the answer of this shell is closed: otherwise it is waited for.
+    let script = "exec 2>/dev/null; sleep 30 | \"$0\" 10 10 >/dev/null & sleep 1; pgrep -P $$ -f \"$0\"";
+    let output = launch::output("/bin/sh", &["-c", script, PROGRAM], b"");
     let pid = String::from_utf8(output.stdout).unwrap().lines().last().unwrap_or_default().to_string();
     assert!(!pid.is_empty(), "it has started");
     let alive = || Command::new("/bin/kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success();
@@ -277,7 +255,7 @@ fn formats_that_need_more() {
         ("WebP", include_bytes!("images/halves.webp")),
         ("SVG", svg),
     ] {
-        let r = decode(data, (1000, 1000)).unwrap_or_else(|| panic!("{name}: {:?}", run(data, (1000, 1000))));
+        let r = decode(data, (1000, 1000)).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(r.size, (64.0, 40.0), "{name}");
         let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 40);
         assert!(near(color(&r, 0.25, 0.5), [255, 0, 0, 255]), "{name}: {:?}", color(&r, 0.25, 0.5));
@@ -306,6 +284,9 @@ fn what_the_program_is_given() {
     let file = std::fs::File::open("/etc/hosts").unwrap();
     // SAFETY: the flag that closes the file in new processes is taken away.
     assert_eq!(unsafe { fcntl(file.as_raw_fd(), 2, 0) }, 0);
+    // The tests start it in another way, and it must not get this file then either.
+    let answered = run(&png(1, 1), (1, 1));
+    assert!(answered.status.success(), "{answered:?}");
     let (mut child, to, _from) = spawn::start(Path::new(PROGRAM), &[c"10", c"10"], &[]).unwrap();
     let found = Command::new("/usr/bin/pgrep")
         .args(["-P", &std::process::id().to_string(), "-f", "znotes-markdown-image 10 10$"])
