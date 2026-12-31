@@ -1647,9 +1647,10 @@ fn wrong_pixels() {
 #[test]
 fn a_program_that_asks_for_too_much() {
     let asking = |name: &str, answer: Vec<u8>| {
-        // The whole request has to be read: it may be longer than a pipe holds.
+        // The whole request has to be read: it may be longer than a pipe holds. It is counted before the answer goes out,
+        // so the count is there when the answer is.
         let script =
-            "while :; do n=$(cat n); n=$((n + 1)); echo $n >n; dd bs=1048576 count=1 of=/dev/null 2>/dev/null; \
+            "while :; do dd bs=1048576 count=1 of=/dev/null 2>/dev/null; n=$(cat n); n=$((n + 1)); echo $n >n; \
             sed \"s/NUMBER/$(printf %06d $n)/\" answer; done";
         let fake = Fake::new(name, script);
         std::fs::write(fake.folder.join("n"), "0").unwrap();
