@@ -158,7 +158,7 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
 }
 
 /// Two clicks on the first button of a frame, or of a diagram without `url`. The second one comes as soon as the next
-/// question is there.
+/// question is there, and counts as such however late it is.
 fn double(app: &mut App, key: u64, url: Option<String>) -> Result<()> {
     let was = question(app, key, url.as_deref()).ok_or(Error::PLUGIN)?;
     press_first(app, key, url.as_deref());
@@ -184,7 +184,7 @@ fn press_first(app: &mut App, key: u64, url: Option<&str>) {
 
 fn second_click(app: &mut App, key: u64, url: Option<String>, was: String) {
     if question(app, key, url.as_deref()).is_some_and(|q| q != was) {
-        press_first(app, key, url.as_deref());
+        crate::question::at_once(|| press_first(app, key, url.as_deref()));
         app.second_clicks += 1;
         return;
     }
