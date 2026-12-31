@@ -1324,10 +1324,14 @@ enum TestHooks {
         return path(a) == path(b)
     }
 
-    /// Writes the dump (next to the script) and exits with code 3.
+    /// Writes the reason and the dump next to the script and exits with code 3. The reason is in a file too: after a restart
+    /// the app has no output.
     private static func fail(_ app: AppController, _ why: String) -> Never {
         NSLog("znotes test: \(why)")
-        if let p = scriptPath { writeDump(app, to: p + ".fail.json") }
+        if let p = scriptPath {
+            try? Data(why.utf8).write(to: URL(fileURLWithPath: p + ".fail.txt"))
+            writeDump(app, to: p + ".fail.json")
+        }
         exit(3)
     }
 

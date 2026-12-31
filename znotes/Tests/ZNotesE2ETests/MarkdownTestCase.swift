@@ -126,6 +126,7 @@ class MarkdownTestCase: XCTestCase {
         let p = Process()
         p.executableURL = try binary()
         var env = ProcessInfo.processInfo.environment
+        env["HOME"] = try makeTestHome(in: root)
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_BUILTIN_PLUGINS_DIR"] = try dist().path
         env["ZNOTES_LANG"] = "ru"

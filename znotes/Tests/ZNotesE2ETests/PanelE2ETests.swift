@@ -273,6 +273,7 @@ final class PanelE2ETests: XCTestCase {
         let p = Process()
         p.executableURL = try binary()
         var env = ProcessInfo.processInfo.environment
+        env["HOME"] = try makeTestHome(in: root)
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_LANG"] = "ru"
         env["ZNOTES_TEST_SCRIPT"] = script.path
