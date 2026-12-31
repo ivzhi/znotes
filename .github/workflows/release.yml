@@ -21,8 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0  # main and its history: the commit of the tag has to be there
           persist-credentials: false
-      - name: The tag is the version of the app
+      - name: The tag is the version of the app, its commit is in main
         run: python3 scripts/draft_release.py check
 
   build:
