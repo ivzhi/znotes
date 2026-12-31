@@ -7,11 +7,12 @@
 use crate::bytes::Bytes;
 use crate::diagram_wire::{
     read_drawing, read_failure, read_names, read_paths, read_view, Bounds, Drawing, Failure, Fault, Language, Part,
-    Paths, Request, Views, ALL, FAILED,
+    Paths, Request, Views, Warning, ALL, FAILED,
 };
 use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
 use crate::raster::{self, Raster};
+use crate::structurizr_says::Says;
 use crate::styling::{self, Decoded, Found};
 use crate::{diagram_map, spawn, svg_clean};
 use objc2::MainThreadMarker;
@@ -318,6 +319,44 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
+    let (language, text) = (source.language, source.text.clone());
+    let mut first = None;
+    let drawn = draw_with_icons(shared, process, source, lockdown, &mut first);
+    // Icons of a theme never take the picture away that was there without them.
+    match (drawn, first) {
+        (Err(_), Some(first)) => finished(process, first, language, &text, true),
+        (drawn, _) => drawn,
+    }
+}
+
+/// `is_without`: it lacks icons for a reason that is not in `lacks`.
+fn finished(
+    process: &mut Option<Process>,
+    mut drawing: Drawing,
+    language: Language,
+    text: &str,
+    is_without: bool,
+) -> Result<Drawing, Trouble> {
+    let map = |root: Node| diagram_map::spots(root, drawing.size, language, text);
+    let Some((svg, spots)) = svg_clean::clean_and(&drawing.svg, drawing.size, map) else {
+        *process = None;
+        return Err(Trouble::NoAnswer);
+    };
+    let code = Says::NoIcons.code();
+    if is_without && drawing.warnings.iter().all(|w| w.code != code) {
+        drawing.warnings.push(Warning { code: code.into(), text: String::new() });
+    }
+    Ok(Drawing { svg, spots, wanted: Vec::new(), ..drawing })
+}
+
+/// `first`: the picture without the icons of its themes, while they are looked for and drawn.
+fn draw_with_icons(
+    shared: &Arc<Shared>,
+    process: &mut Option<Process>,
+    source: Source,
+    lockdown: bool,
+    first: &mut Option<Drawing>,
+) -> Result<Drawing, Trouble> {
     let Source { language, dark, text, includes, view, key } = source;
     let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
     // Paths of the others are not known.
@@ -374,11 +413,14 @@ fn draw(
             (it, _) => it,
         });
         let failure = match answer? {
-            Ok(drawing) => {
+            Ok(mut drawing) => {
                 // The process that draws knows all of the texts. What it asks for is only a choice from the names that a
                 // process without them has read in the theme.
                 if !is_last && !drawing.wanted.is_empty() {
+                    let kept = first.insert(Drawing { lacks: its.lacks.clone(), ..drawing.clone() });
                     if !work.are_named(&its, &drawing.wanted)? {
+                        // Nothing of such a process is shown.
+                        *first = None;
                         *work.process = None;
                         return Err(Trouble::NoAnswer);
                     }
@@ -389,18 +431,18 @@ fn draw(
                             (its, it)
                         })?;
                         (its, included) = (back, Some(it));
-                        if work.decode(&mut its) {
+                        let is_new = work.decode(&mut its);
+                        kept.lacks = its.lacks.clone();
+                        if is_new {
                             found = Some(its);
                             continue;
                         }
                     }
                 }
-                let map = |root: Node| diagram_map::spots(root, drawing.size, language, &text);
-                let Some((svg, spots)) = svg_clean::clean_and(&drawing.svg, drawing.size, map) else {
-                    *work.process = None;
-                    return Err(Trouble::NoAnswer);
-                };
-                return Ok(Drawing { svg, spots, lacks: its.lacks, wanted: Vec::new(), ..drawing });
+                drawing.lacks = its.lacks;
+                // There were more of them than are asked for at once.
+                let is_without = is_last && !drawing.wanted.is_empty();
+                return finished(work.process, drawing, language, &text, is_without);
             }
             Err(failure) => failure,
         };

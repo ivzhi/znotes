@@ -2,7 +2,7 @@ use super::model::Kind;
 use super::parse::{self, Work};
 use super::*;
 use crate::clock::linear;
-use crate::diagram_wire::{Icon, IconLink, ViewKind};
+use crate::diagram_wire::{Icon, IconLink, ViewKind, MOST_ICON_NAMES};
 use std::path::Path;
 
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/structurizr");
@@ -545,6 +545,24 @@ fn icons_of_a_theme_are_only_named() {
     let drawn = themed(&own, &[theme], &[(By::Theme(1), "a/b.png", 1)]);
     assert_eq!(drawn.warnings, [Warning { code: "Foreign".into(), text: "16".into() }]);
     says(&with_theme("", "element A {\niconPosition right\n}"), "16 WrongValue|right");
+}
+
+/// The list of names and the picture end at the same one.
+#[test]
+fn icons_after_the_limit_are_not_asked_for() {
+    let theme = |last: &str| {
+        let many: String =
+            (0..MOST_ICON_NAMES).map(|i| format!("{{\"tag\": \"t\", \"icon\": \"{i}.png\"}},")).collect();
+        format!("{{\"elements\": [{many}{{\"tag\": \"Element\", \"icon\": \"{last}\"}}]}}")
+    };
+    for (last, wanted, codes) in [("7.png", vec![(1, "7.png".into())], vec![]), ("late.png", vec![], vec!["NoIcons"])] {
+        let theme = theme(last);
+        let names = icons(&theme);
+        assert_eq!((names.len(), names.contains(&"late.png".into())), (MOST_ICON_NAMES, false));
+        let drawn = themed(&with_theme("theme 1", ""), &[&theme], &[]);
+        assert_eq!((drawn.wanted, drawn.warnings.iter().map(|w| &*w.code).collect()), (wanted, codes), "{last}");
+        assert!(drawn.scene.contains("\"name\":\"A\""));
+    }
 }
 
 #[test]

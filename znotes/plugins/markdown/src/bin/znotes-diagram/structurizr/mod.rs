@@ -117,7 +117,7 @@ pub struct Drawn {
 pub fn icons(theme: &str) -> Vec<Arc<str>> {
     let mut seen = std::collections::HashSet::new();
     let all = theme::read(theme).unwrap_or_default().into_iter().filter_map(|s| s.icon);
-    all.filter(|i| seen.insert(i.clone())).map(Into::into).collect()
+    all.filter(|i| i != theme::ONE_TOO_MANY && seen.insert(i.clone())).map(Into::into).collect()
 }
 
 /// See `Request::Draw`.

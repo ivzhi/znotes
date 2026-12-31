@@ -1884,6 +1884,85 @@ fn a_program_that_makes_up_icons() {
     }
 }
 
+/// Whatever happens after the first picture, it stays, and it is said that icons are missing.
+#[test]
+fn icons_never_take_the_picture_away() {
+    // The process that has read the theme `{}` to its end draws the second picture.
+    let script = "while :; do sign=$(dd bs=1 count=4 2>/dev/null); \
+                  case $sign in ZNT1) dd bs=1 count=6 >/dev/null 2>&1; if [ -e names ]; then cat names; continue; fi; while :; do sleep 0.2; done;; esac; \
+                  if [ -e drawn ]; then touch again; cat second; else touch drawn; cat answer; fi; \
+                  while [ ! -e next ]; do sleep 0.05; done; done";
+    let names = names_bytes(&["a.svg".into(), "b.svg".into()]);
+    let failed = Failure::new(Fault::Limit, 0, "").bytes();
+    let bad_svg = Drawing { svg: "<svg".into(), ..good() }.bytes();
+    let more = Drawing { wanted: vec![(1, "b.svg".into())], ..good() }.bytes();
+    let cases = [
+        ("no-names", None, None, false),
+        ("bad-names", Some(&b"ZNA1\xff\xff\xff\xff"[..]), None, false),
+        ("hangs", Some(&names[..]), None, true),
+        ("fails", Some(&names), Some(&failed), true),
+        ("bad-answer", Some(&names), Some(&b"nothing"[..].to_vec()), true),
+        ("bad-svg", Some(&names), Some(&bad_svg), true),
+        ("wants-more", Some(&names), Some(&more), true),
+    ];
+    let check = |(name, names, second, draws_again): (&str, Option<&[u8]>, Option<&Vec<u8>>, bool)| {
+        let fake = Fake::new(&format!("keeps-{name}"), script);
+        std::fs::copy(env!("CARGO_BIN_EXE_znotes-markdown-image"), fake.folder.join(raster::PROGRAM)).unwrap();
+        let first = Drawing { wanted: vec![(1, "a.svg".into())], ..good() };
+        std::fs::write(fake.folder.join("answer"), first.bytes()).unwrap();
+        for (file, bytes) in [("names", names), ("second", second.map(|s| &s[..]))] {
+            if let Some(bytes) = bytes {
+                std::fs::write(fake.folder.join(file), bytes).unwrap();
+            }
+        }
+        // Those that hang take all of it.
+        let longest = if names.is_none() || name == "hangs" { Duration::from_secs(12) } else { PATIENT };
+        let d = drawer_with(&fake.path, longest, NEVER_IDLE);
+        let mut tab = Tab::new(&format!("keeps-{name}"));
+        tab.write("t.json", "{}");
+        tab.write("a.svg", SVG);
+        // Another question stays under the picture.
+        let icon = "https://a.b/own.png";
+        let views = format!("theme t.json\nstyles {{\nelement Own {{\nicon {icon}\n}}\n}}");
+        let drawn = tab.styled(&d, &views).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(drawn.size, good().size, "{name}");
+        assert_eq!(drawn.warnings.iter().filter(|w| w.code == "NoIcons").count(), 1, "{name}");
+        assert_eq!(drawn.lacks.needs.icons, web(&[icon]), "{name}");
+        assert_eq!(fake.folder.join("again").exists(), draws_again, "{name}");
+    };
+    let check = &check;
+    std::thread::scope(|s| cases.into_iter().for_each(|case| _ = s.spawn(move || check(case))));
+}
+
+/// A theme with more names than the list of them takes, and more icons than one picture has.
+#[test]
+fn themes_with_very_many_icons() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("many-icons");
+    let codes = |d: &Drawing| d.warnings.iter().map(|w| w.code.to_string()).collect::<Vec<_>>();
+    let of = |tag: &str, icon: &str| format!(r#"{{"tag": "{tag}", "icon": "{icon}"}}"#);
+    let names: Vec<_> =
+        (0..12_000).map(|i| of("Nobody", &format!("{i}.png"))).chain([of("Element", "last.png")]).collect();
+    tab.write("large.json", &format!(r#"{{"elements": [{}]}}"#, names.join(",")));
+    let plain = tab.styled(&d, "").unwrap();
+    let drawn = tab.styled(&d, "theme large.json").unwrap();
+    assert_eq!((&drawn.svg, codes(&drawn), drawn.lacks), (&plain.svg, vec!["NoIcons".to_string()], Lacks::default()));
+
+    // Before they are there and after that.
+    let theme: Vec<_> = (0..MOST_ICONS + 5).map(|i| of(&format!("T{i}"), &format!("{i}.svg"))).collect();
+    tab.page("https://a.b/t.json", &format!(r#"{{"elements": [{}]}}"#, theme.join(",")));
+    let model: Vec<_> = (0..MOST_ICONS + 5).map(|i| format!("s{i} = softwareSystem S{i} \"\" T{i}")).collect();
+    let (model, views) = (model.join("\n"), "theme https://a.b/t.json");
+    let before = tab.styled_model(&d, &model, views).unwrap();
+    assert_eq!((before.lacks.needs.of_themes.len(), codes(&before)), (MOST_ICONS, vec!["NoIcons".to_string()]));
+    for address in &before.lacks.needs.of_themes {
+        tab.access.icons.insert(address.clone(), Page::Icon(SVG.as_bytes().into()));
+    }
+    let after = tab.styled_model(&d, &model, views).unwrap();
+    assert_eq!((after.svg.matches("<image ").count(), codes(&after)), (MOST_ICONS, vec!["NoIcons".to_string()]));
+    assert_eq!(after.lacks, Lacks::default());
+}
+
 #[test]
 fn requests_with_styling() {
     let icon = Icon { width: 1, height: 2, pixels: vec![7; 8].into() };

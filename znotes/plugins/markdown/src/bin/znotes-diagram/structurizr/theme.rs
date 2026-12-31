@@ -5,6 +5,8 @@
 //! but what a style has.
 
 use super::styles::{self, Look, Scheme};
+use crate::diagram_wire::MOST_ICON_NAMES;
+use std::collections::HashSet;
 
 /// Levels of `{ }` and `[ ]`.
 const DEEPEST: usize = 64;
@@ -47,11 +49,15 @@ struct Open {
     name: String,
 }
 
+/// Instead of the name of an icon after the first `MOST_ICON_NAMES`: nobody asks for those. A theme has no such name.
+pub const ONE_TOO_MANY: &str = "";
+
 /// `None`: it is no JSON, or not an object.
 pub fn read(text: &str) -> Option<Vec<Style>> {
     let mut from = Reader { text: text.trim_start_matches('\u{feff}'), at: 0 };
     let mut out = Vec::new();
     let mut style = Style::default();
+    let mut names = HashSet::new();
     let mut open: Vec<Open> = Vec::new();
     let mut expected = Expected::Value;
     loop {
@@ -61,6 +67,13 @@ pub fn read(text: &str) -> Option<Vec<Style>> {
         if is_end {
             from.at += 1;
             if open.pop()?.level == Level::Style {
+                if let Some(icon) = style.icon.as_mut().filter(|i| !names.contains(*i)) {
+                    if names.len() < MOST_ICON_NAMES {
+                        names.insert(icon.clone());
+                    } else {
+                        *icon = ONE_TOO_MANY.into();
+                    }
+                }
                 out.push(std::mem::take(&mut style));
             }
             if open.is_empty() {

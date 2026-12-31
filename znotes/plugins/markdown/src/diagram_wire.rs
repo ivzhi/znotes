@@ -512,7 +512,8 @@ pub fn read_names(from: &mut impl Read) -> io::Result<Vec<Arc<str>>> {
     names.collect()
 }
 
-/// As much as `read_names` takes.
+/// As much as `read_names` takes. The one who reads the theme keeps to the same limits, or else names that the picture
+/// needs would not be in the list.
 pub fn names_bytes(names: &[Arc<str>]) -> Vec<u8> {
     let mut left = LARGEST_FILE;
     let fits = |n: &&Arc<str>| {

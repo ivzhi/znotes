@@ -195,6 +195,7 @@ impl Icons<'_> {
                     _ => self.is_without = true,
                 }
             }
+            (None, By::Theme(_)) if &**name == super::theme::ONE_TOO_MANY => self.is_without = true,
             (None, By::Theme(_)) if self.wanted.contains(&icon) => {}
             (None, By::Theme(_)) if self.wanted.len() < MOST_ICONS => self.wanted.push(icon),
             _ => self.is_without = true,
