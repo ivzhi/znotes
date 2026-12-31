@@ -499,9 +499,20 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
             ("!include ..", "Строка 3 диаграммы: В этой папке лежит файл, который её подключает: .."),
             ("!include links", "Строка 3 диаграммы: В подключаемой папке есть ссылка на папку или на файл вне её: links/b.dsl"),
         ]
-        let text = cases.map { block(model($0.0)) }.joined(separator: "\n")
+        let extended: [(String, String)] = [
+            ("workspace extends base.dsl {\n!include \(evil)/${KEY}\n}", "Строка 2 диаграммы: \(built)"),
+            ("!const OWN secret\nworkspace extends baseuses.dsl {\n}", "baseuses.dsl:1: znotes загружает только адреса https с именем сервера: \(evil)/${OWN}"),
+            ("workspace extends links {\n}", "Строка 1 диаграммы: Это не обычный файл: links"),
+            ("workspace extends \(evil)/x.json {\n}", "в znotes не поддерживается: workspace extends <*.json>"),
+            ("workspace extends round.dsl {\n}", "Строка 1 диаграммы: round.dsl:2: Файл подключает сам себя: round.dsl"),
+        ]
+        _ = try file("doc/base.dsl", "!const KEY secret\nworkspace {\nmodel {\nperson \"Partial\"\n}\n}")
+        _ = try file("doc/baseuses.dsl", "workspace extends \(evil)/${OWN} {\n}")
+        _ = try file("doc/round.dsl", "workspace {\n!include round.dsl\n}")
+        let all = cases.map { (model($0.0), $0.1) } + extended
+        let text = all.map { block($0.0) }.joined(separator: "\n")
         let done = """
-            [...document.querySelectorAll('.diagram')].filter(d => d.querySelector('img, .bad')).length === \(cases.count)
+            [...document.querySelectorAll('.diagram')].filter(d => d.querySelector('img, .bad')).length === \(all.count)
               || (scrollTo(0, (globalThis.y = ((globalThis.y ?? 0) + 400) % document.body.scrollHeight)), false)
             """
         let bad = "[...document.querySelectorAll('.diagram .bad')].map(d => d.innerText).join('\\n')"
@@ -511,14 +522,18 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         XCTAssertEqual(try requests("all"), [])
         XCTAssertEqual(try value("count"), "0", "no picture and nothing to allow")
         let said = try JSONDecoder().decode(String.self, from: Data(try value("bad").utf8))
-        for (source, reason) in cases { XCTAssertTrue(said.contains(reason), "\(source): \(said)") }
+        for (source, reason) in all { XCTAssertTrue(said.contains(reason), "\(source): \(said)") }
     }
 
     // What is in a file has no line in the document: a click leads to the line that includes it.
     func testAClickOnWhatIsIncluded() throws {
         try folder("parts")
         _ = try file("parts/ann.dsl", "\n\nperson \"Ann\"")
-        let text = "top\n\n" + block(model("!const A 1\n!include parts"))
+        try clickOnAnn("top\n\n" + block(model("!const A 1\n!include parts")), "!include parts\n")
+    }
+
+    /// The caret goes to this line.
+    private func clickOnAnn(_ text: String, _ wanted: String) throws {
         let click = """
             (i => { const r = i.getBoundingClientRect(), [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
               i.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true })); return 1 })(document.querySelector('.diagram img'))
@@ -529,6 +544,53 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         let tabs = (dump["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]]
         let caret = try XCTUnwrap((tabs?.first?["selection"] as? [Int])?.first)
         let line = (text as NSString).substring(with: (text as NSString).lineRange(for: NSRange(location: caret, length: 0)))
-        XCTAssertEqual(line, "!include parts\n")
+        XCTAssertEqual(line, wanted)
+    }
+
+    // MARK: workspace extends (IVZH-375)
+
+    /// The document goes on with a file next to it, and that one with an address.
+    private func bases() throws -> String {
+        try folder("doc")
+        _ = try file("doc/base.dsl", "workspace extends \(far) {\nmodel {\nbob = person \"Bob\"\nann -> bob \"Knows\"\n}\n}")
+        return "top\n\n" + block("""
+            workspace extends base.dsl {
+            model {
+            shop = softwareSystem "${NAME}"
+            bob -> shop "Uses"
+            }
+            views {
+            systemLandscape all {
+            include *
+            }
+            }
+            }
+            """) + "\nend\n"
+    }
+    private let farBase = "!const NAME \"Shop\"\nworkspace {\nmodel {\nann = person \"Ann\"\n}\n}"
+
+    // AC-13: nothing is asked of the network before "Load", in the page and in the formatted text.
+    func testAWorkspaceExtendsAFileAndAnAddress() throws {
+        let text = try bases(), url = try file("doc/a.md", text)
+        var ops: [[String: Any]] = [open(url), web(far, "moved", moved), web(moved, "text", farBase), command("mode-split")]
+        ops += [until(asked, "\(far) | Загрузить", timeout: 40), pause(1200), md("address")]
+        ops += [press, until(asked, "\(moved) | Загрузить"), pause(1200), md("moved")]
+        ops += [press, until(label, "Ландшафт систем"), md("drawn")]
+        ops += [command("test-save-to", path("page.svg")), command("diagram-svg"), until("document.getElementById('note').textContent", "сохранена")]
+        ops += [open(try file("doc/b.md", text)), command("mode-wysiwyg"), formatted, state("[Загрузить]", timeout: 40), pause(500), md("other")]
+        try launch(ops)
+        XCTAssertEqual(try requests("address"), [])
+        XCTAssertEqual(try requests("moved"), [far])
+        XCTAssertEqual(try requests("drawn"), [far, moved])
+        XCTAssertEqual(try requests("other"), [far, moved], "another tab asks again, and loads nothing")
+        let svg = try String(contentsOfFile: path("page.svg"), encoding: .utf8)
+        for name in [">Ann<", ">Bob<", ">Knows<", ">Shop<", ">Uses<"] { XCTAssertTrue(svg.contains(name), name) }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
+    // An element of the base has no line in the document either.
+    func testAClickOnWhatIsExtended() throws {
+        _ = try file("base.dsl", "\n\nworkspace {\nmodel {\nperson \"Ann\"\n}\n}")
+        try clickOnAnn("top\n\n" + block("!const A 1\nworkspace extends base.dsl {\n}"), "workspace extends base.dsl {\n")
     }
 }

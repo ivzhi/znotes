@@ -23,6 +23,8 @@ const MOST_FOUND: usize = 20_000;
 pub struct Scan {
     /// As the engine asks for them, each once.
     pub paths: Vec<String>,
+    /// Those of `paths` that `workspace extends` of Structurizr names.
+    pub bases: HashSet<String>,
     /// There is a line whose path only the engine can put together.
     pub uncertain: bool,
     /// Words that the text gives a value, whatever it is: in a text that includes this one they are other words.

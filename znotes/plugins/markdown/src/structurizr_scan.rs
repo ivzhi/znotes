@@ -1,20 +1,24 @@
-//! What a text of Structurizr includes, read without the program that draws.
+//! What a text of Structurizr includes and extends, read without the program that draws.
 //!
 //! As in include_scan.rs, an address is offered to the user only if it is written in one text. So a value counts only if
 //! it is given in the same text above the address, and is made of such values. `!var` does not count after `!include`:
-//! that file may have given it another value. The environment of znotes is never looked at.
+//! that file may have given it another value. After `workspace extends` no value above it counts: the program forgets them
+//! and takes those of the file. The environment of znotes is never looked at.
 //!
 //! The address of a link is offered only as it stands in the text, without any values.
 
 use crate::include_scan::Scan;
-use crate::structurizr_lines::{lines, words, Result, Values, LONGEST_PATH};
+use crate::structurizr_lines::{is_json_name, lines, words, Result, Values, EXTENDS_WORD, LONGEST_PATH};
 use crate::structurizr_text::is_remark;
 use std::collections::HashSet;
 
 /// Is there anything to look for?
 pub fn includes(text: &str) -> bool {
     const WORD: &str = "!include";
-    text.match_indices('!').any(|(at, _)| text.get(at..at + WORD.len()).is_some_and(|w| w.eq_ignore_ascii_case(WORD)))
+    text.contains(EXTENDS_WORD)
+        || text
+            .match_indices('!')
+            .any(|(at, _)| text.get(at..at + WORD.len()).is_some_and(|w| w.eq_ignore_ascii_case(WORD)))
 }
 
 /// What does not matter up to its end.
@@ -96,20 +100,45 @@ impl Reader {
                 (Some(name), Some(value)) => self.values.set(&name, value, first == "!var")?,
                 (Some(name), None) => self.values.forget(&name),
                 // It may be any of them.
-                (None, _) => self.values = Values::default(),
+                (None, _) => self.values.clear(),
             },
             ("!include", [_, path]) => {
-                match self.known(path)?.filter(|p| p.len() <= LONGEST_PATH) {
-                    Some(path) if self.seen.insert(path.clone()) => self.out.paths.push(path),
-                    Some(_) => {}
-                    None => self.out.uncertain = true,
+                if let Some(path) = self.path(path)? {
+                    self.add(path);
                 }
                 self.values.forget_vars();
             }
-            (_, [_, word, ..]) if word == "extends" => self.values.forget_vars(),
+            ("workspace", [_, word, rest @ ..]) => {
+                let word = self.known(word)?;
+                // If nobody knows the word, it may be this one.
+                if word.as_ref().is_some_and(|w| w != EXTENDS_WORD) {
+                    return Ok(());
+                }
+                self.out.uncertain |= word.is_none();
+                if let (Some(_), [path, brace]) = (word, rest) {
+                    if let Some(path) = self.path(path)?.filter(|p| brace == "{" && !is_json_name(p)) {
+                        self.out.bases.insert(path.clone());
+                        self.add(path);
+                    }
+                }
+                self.values.clear();
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    /// `None`: only the program can put it together.
+    fn path(&mut self, word: &str) -> Result<Option<String>> {
+        let path = self.known(word)?.filter(|p| p.len() <= LONGEST_PATH);
+        self.out.uncertain |= path.is_none();
+        Ok(path)
+    }
+
+    fn add(&mut self, path: String) {
+        if self.seen.insert(path.clone()) {
+            self.out.paths.push(path);
+        }
     }
 
     /// With values in the places of names. `None`: one of them is not known here.
@@ -172,15 +201,59 @@ mod tests {
             "!var A x\n!var A \"${KEY}\"\n!include https://a.b/${A}",
             "!include https://a.b/${A}\n!const A x",
             "workspace extends ${KEY} {\n!include https://a.b/${A}",
-            "!var A x\nworkspace extends base.dsl {\n!include https://a.b/${A}",
             "!var A x\n!var ${KEY} y\n!include https://a.b/${A}",
         ] {
             check(text, &[], true);
         }
+        check("!const A x\nworkspace extends base.dsl {\n!include https://a.b/${A}", &["base.dsl"], true);
+        check("!var A x\nworkspace extends base.dsl {\n!include https://a.b/${A}", &["base.dsl"], true);
         check("!var A x\n!include a\n!include https://a.b/${A}", &["a"], true);
         check("!var A x\n!include ${KEY}\n!const B ${A}\n!include https://a.b/${B}", &[], true);
         // The program stops there.
         check("!include a\n!const A x\n!const A y\n!include b", &["a"], true);
+    }
+
+    #[test]
+    fn what_a_workspace_extends() {
+        let bases = |text: &str| -> Vec<String> {
+            let mut all: Vec<_> = scan(text).bases.into_iter().collect();
+            all.sort();
+            all
+        };
+        for (text, path) in [
+            ("workspace extends a.dsl {\n}", "a.dsl"),
+            ("// b\nWorkspace \"extends\" \"a b.dsl\" {", "a b.dsl"),
+            ("workspace extends https://a.b/x.dsl {", "https://a.b/x.dsl"),
+            ("!const H https://a.b\n!var P x\nworkspace extends ${H}/${P} {", "https://a.b/x"),
+            ("!const E extends\nworkspace ${E} a.dsl {", "a.dsl"),
+        ] {
+            check(text, &[path], false);
+            assert_eq!(bases(text), [path], "{text}");
+        }
+        // The program stops there, or does not read such a file.
+        for text in [
+            "workspace extends a.dsl",
+            "workspace extends {",
+            "workspace extends a.dsl b.dsl {",
+            "workspace Extends a.dsl {",
+            "workspace \"Name\" extends {",
+            "workspace extends https://a.b/x.json {",
+            "workspace extends x.JSON {",
+            "person extends https://a.b/x {",
+        ] {
+            check(text, &[], false);
+        }
+        check("workspace extends a {\n!include b\n}", &["a", "b"], false);
+        assert_eq!(bases("workspace extends a {\n!include b\n}"), ["a"]);
+        // What stands above it is not known any more, and the file may have given all of them other values.
+        for above in ["!const A x", "!var A x"] {
+            check(&format!("{above}\nworkspace extends a {{\n!include https://a.b/${{A}}"), &["a"], true);
+        }
+        check("workspace extends a {\n!const A x\n!include https://a.b/${A}", &["a", "https://a.b/x"], false);
+        // It may be `extends`.
+        check("!const A x\nworkspace ${W} a {\n!include https://a.b/${A}", &[], true);
+        check("!const A x\n!const N y\nworkspace ${N} a {\n!include https://a.b/${A}", &["https://a.b/x"], false);
+        assert!(includes("workspace extends a {") && !includes("workspace a {"));
     }
 
     #[test]
@@ -219,6 +292,8 @@ mod tests {
         linear("values and paths", 5000, |n| (0..n).map(|i| format!("!var V{i} a\n!include a\n")).collect(), work);
         let first = |n| (0..n).map(|i| format!("!var V{i} a\n")).collect::<String>() + &"!include a\n".repeat(n);
         linear("values, then paths", 5000, first, work);
+        let bases = |n| (0..n).map(|i| format!("!const V{i} a\nworkspace extends ${{V{i}}} {{\n")).collect();
+        linear("values and bases", 5000, bases, work);
         linear("a value again and again", 5000, |n| "!var V a\n!var V ${X}\n".repeat(n), work);
         for (about, part) in [
             ("signs", "${"),
@@ -257,6 +332,8 @@ mod tests {
             "#",
             "!script x {",
             "extends ",
+            "workspace ",
+            "workspace extends x {\n",
             "я",
             "\u{feff}",
             "\0",

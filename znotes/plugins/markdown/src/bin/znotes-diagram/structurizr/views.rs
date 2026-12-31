@@ -7,9 +7,9 @@ use crate::diagram_wire::{self as wire, cut, ViewKind, LARGEST_VIEW_KEY, LARGEST
 use std::collections::HashMap;
 
 /// What the views are about. It is looked for when the whole model is known: a view about nothing stays in the list, and
-/// says why it cannot be drawn.
-pub fn find_subjects(work: &mut Work) {
-    for v in 0..work.views.len() {
+/// says why it cannot be drawn. Those before `first` know it.
+pub fn find_subjects(work: &mut Work, first: usize) {
+    for v in first..work.views.len() {
         let subject = subject(work, &work.views[v]);
         let environment = environment(work, &work.views[v]);
         // It looks like the one it is taken from, and has its words if it has none of its own.
@@ -134,6 +134,7 @@ fn made(kind: ViewKind, subject: Option<usize>) -> View {
         steps: Vec::new(),
         filter: None,
         trouble: None,
+        model: None,
     }
 }
 

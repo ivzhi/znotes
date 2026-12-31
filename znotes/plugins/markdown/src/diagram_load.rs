@@ -7,7 +7,7 @@
 use crate::bytes::Bytes;
 use crate::diagram_wire::{
     read_drawing, read_failure, read_paths, read_view, Bounds, Drawing, Failure, Fault, Language, Part, Paths, Request,
-    Views, ALL, FAILED,
+    Views, ALL, ASKS_FOR_BASE, FAILED,
 };
 use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
@@ -369,6 +369,9 @@ fn draw(
                     included = Some(it);
                     continue;
                 }
+                if failure.code == ASKS_FOR_BASE {
+                    it.is_base(failure.file, &failure.message);
+                }
                 let supply = move || it.supply(failure.file, &failure.message, &built.all).map(|()| it);
                 match work.within(supply)? {
                     Ok(it) => included = Some(it),
@@ -381,7 +384,9 @@ fn draw(
                     Err(problem) => return Err(at(Trouble::Include(problem))),
                 }
             }
-            (Fault::Asked, None) => return Err(Trouble::Failed(Failure { fault: Fault::Missing, ..failure })),
+            (Fault::Asked, None) => {
+                return Err(Trouble::Failed(Failure { fault: Fault::Missing, code: String::new(), ..failure }));
+            }
             (Fault::Circle, Some(_)) if language == Language::Structurizr => {
                 return Err(at(Trouble::Include(Problem::Circle(failure.message))));
             }

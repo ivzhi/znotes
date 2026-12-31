@@ -113,6 +113,9 @@ pub struct Paths {
     pub most: u32,
 }
 
+/// `Failure::code` of `Fault::Asked`: the path is that of `workspace extends`, and only a file will do.
+pub const ASKS_FOR_BASE: &str = "base";
+
 /// Files have numbers from 1, and 0 is the text of the diagram.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
