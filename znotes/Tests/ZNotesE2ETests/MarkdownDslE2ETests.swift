@@ -164,7 +164,9 @@ final class MarkdownDslE2ETests: MarkdownTestCase {
                     select(word, 9), type("work"), until("document.querySelectorAll('.diagram .bad').length", "2"), pause(700), eval(label, "broken"),
                     command("mode-wysiwyg"), state("\"formatted\":true"), state("workspace {"), pause(700), md("formatted"),
                     select(word, 4), type("workspace"), select(0), state("\"label\":\"Контекст системы", timeout: 40),
-                    command("mode-split"), until(label, "Контекст системы"), eval("document.querySelectorAll('.diagram .bad').length", "errors"),
+                    command("mode-split"), until(label, "Контекст системы"),
+                    // The error stays with the last picture until there is a new one.
+                    until("document.querySelectorAll('.diagram .bad').length", "1"), eval("document.querySelectorAll('.diagram .bad').length", "errors"),
                     ["op": "save"], pause(300)])
         XCTAssertEqual(try value("count"), "2")
         XCTAssertTrue(try value("code").contains("DefinitionBlock"))
