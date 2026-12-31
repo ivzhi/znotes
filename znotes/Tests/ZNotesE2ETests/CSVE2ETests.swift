@@ -566,12 +566,119 @@ final class CSVE2ETests: XCTestCase {
         let csv = try file("a.csv", "id,name\n1,Ann\n2,Bob\n")
         try launch([
             install(), open(csv), checked(0, "comma"), command("table"), table(2, 2), press("shift+down"), press("cmd+down"), press("cmd+right"),
-            press("return"), state("\"table\":null"), ui("text"), type("x"), command("table"), table(2, 2, "table"),
+            command("table"), state("\"table\":null"), ui("text"), type("x"), command("table"), table(2, 2, "table"),
         ])
         XCTAssertEqual(try json("text")["selection"] as? [Int], [16, 0])
         XCTAssertEqual(try part("table")["block"] as? [Int], [1, 1, 1, 1])
         XCTAssertEqual((try json("table")["announced"] as? [String])?.last, "xBob. Запись 3, столбец 2, name")
     }
+
+    /// The space bar shows the whole value.
+    func testTheWholeValueWithItsFirstCharacter() throws {
+        let text = "a,b\n1,\"\u{FEFF}x\n\"\n", csv = try file("a.csv", text)
+        try launch([
+            install(), open(csv), checked(0, "comma"), click("table"), table(1, 2), press("\u{F703}"), press(" "),
+            state("x\\u000a\"]", "whole"), ui("shown"),
+        ])
+        XCTAssertEqual(try part("whole")["block"] as? [Int], [0, 1, 0, 1])
+        XCTAssertEqual((try part("whole")["whole"] as? [String])?.count, 1)
+        XCTAssertEqual(try cover("shown"), "table")
+        XCTAssertEqual(try json("shown")["dirty"] as? Bool, false)
+        XCTAssertEqual(try Data(contentsOf: csv), Data(text.utf8))
+    }
+
+    // MARK: A cell is changed in the table
+
+    /// The delimiter and the quotes of the value are escaped, only this cell changes, and one ⌘Z takes it back.
+    func testEditingWithTheDelimiter() throws {
+        let cases: [(delimiter: String, name: String, end: String)] = [(",", "comma", "\n"), (";", "semicolon", "\r\n"), ("\t", "tab", "\n"), ("|", "pipe", "\r\n")]
+        var steps = [install()]
+        for (i, c) in cases.enumerated() {
+            let csv = try file("\(i).csv", rows([["id", "name", "note"], ["1", "\"Ann\"", " x "], ["2", "Bob", ""]], c.delimiter, c.end))
+            steps += [open(csv), checked(0, c.name), command("table"), table(2, 3), press("\u{F703}"), press("\u{F701}"), press("return"), opened("Bob"),
+                      typeHere("\(c.delimiter)\"y\""), press("return"), table(2, 3, "\(i).table"), checked(0, c.name), ui("\(i).changed"),
+                      system("cmd+z"), checked(0, c.name), table(2, 3), ui("\(i).undone"), command("table"), state("\"table\":null")]
+        }
+        try launch(steps)
+        for (i, c) in cases.enumerated() {
+            let text = { (bob: String) in self.rows([["id", "name", "note"], ["1", "\"Ann\"", " x "], ["2", bob, ""]], c.delimiter, c.end) }
+            XCTAssertEqual(try json("\(i).changed")["text"] as? String, text("\"Bob\(c.delimiter)\"\"y\"\"\""), c.name)
+            XCTAssertEqual(try json("\(i).undone")["text"] as? String, text("Bob"), c.name)
+            XCTAssertEqual(try json("\(i).undone")["dirty"] as? Bool, false, c.name)
+            XCTAssertEqual(try part("\(i).table")["open"] as? [String], [], c.name)
+        }
+    }
+
+    /// ⇧↩ gives the break of the file. ⌘S while the cell is open saves what is typed in it. Esc changes nothing.
+    func testEditingWithBreaksAndSaving() throws {
+        for (name, end) in [("lf", "\n"), ("crlf", "\r\n")] {
+            let csv = try file("\(name).csv", rows([["a", "b"], ["1", "2"], ["3", "4"]], ",", end))
+            try launch([
+                install(), open(csv), checked(0, "comma"), command("table"), table(2, 2), press("return"), opened("1"), typeHere("x"), press("shift+return"), typeHere("y"),
+                system("cmd+s"), pause(200), ui("\(name).saved"), state("", "\(name).closed"),
+                press("return"), typeHere("no"), press("\u{1b}"), pause(100), ui("\(name).escaped"),
+            ])
+            let want = rows([["a", "b"], ["\"1x\(end)y\"", "2"], ["3", "4"]], ",", end)
+            XCTAssertEqual(try String(decoding: Data(contentsOf: csv), as: UTF8.self), want, name)
+            for n in ["saved", "escaped"] {
+                XCTAssertEqual(try json("\(name).\(n)")["text"] as? String, want, name)
+                XCTAssertEqual(try json("\(name).\(n)")["dirty"] as? Bool, false, name)
+            }
+        }
+    }
+
+    /// The table of a part stays with new bounds, for the next edits and for ⌘Z.
+    func testEditingInATableOfAPart() throws {
+        let csv = try file("a.csv", "a;b\n1;2\n3;4\n5;6\n7;8\n")
+        try launch([
+            install(), open(csv), checked(0, "semicolon"), ["op": "select", "range": [4, 12]], command("table-part"), table(3, 2),
+            press("return"), opened("1"), typeHere(";long"), press("return"), table(3, 2, "first"), checked(0, "semicolon"),
+            press("cmd+down"), press("cmd+right"), press("return"), opened("6"), typeHere("0"), press("return"), table(3, 2, "second"), checked(0, "semicolon"), ui("changed"),
+            system("cmd+z"), checked(0, "semicolon"), table(3, 2, "undone"), ui("text"),
+        ])
+        XCTAssertEqual(try json("changed")["text"] as? String, "a;b\n\"1;long\";2\n3;4\n5;60\n7;8\n")
+        XCTAssertEqual(try json("text")["text"] as? String, "a;b\n\"1;long\";2\n3;4\n5;6\n7;8\n")
+        for name in ["first", "second", "undone"] { XCTAssertEqual(try part(name)["part"] as? Bool, true, name) }
+    }
+
+    /// Another tab and quitting while a cell is open: what is typed is in the text.
+    func testLeavingAnOpenCell() throws {
+        let a = try file("a.csv", "a,b\n1,2\n"), b = try file("b.txt", "text"), c = try file("c.csv", "a,b\n1,2\n")
+        let start = [checked(0, "comma"), command("table"), table(1, 2), press("return"), opened("1"), typeHere("typed")]
+        try launch([install(), open(a)] + start + [open(b), pause(200), open(a), pause(200), ui("a")] + [open(c)] + start)
+        XCTAssertEqual(try json("a")["text"] as? String, "a,b\n1typed,2\n")
+        try launch([open(c), pause(200), ui("c")])
+        XCTAssertEqual(try json("c")["text"] as? String, "a,b\n1typed,2\n", "after a restart")
+    }
+
+    /// ⌘W while a cell is open: the question is about the text with what is typed.
+    func testClosingTheTabWithAnOpenCell() throws {
+        let csv = try file("a.csv", "a,b\n1,2\n")
+        try launch([
+            install(), open(csv), checked(0, "comma"), command("table"), table(1, 2), press("return"), opened("1"), typeHere(",x"),
+            press("cmd+w"), pause(300), ["op": "answer", "name": "first"], pause(500),
+        ])
+        XCTAssertEqual(try String(decoding: Data(contentsOf: csv), as: UTF8.self), "a,b\n\"1,x\",2\n")
+    }
+
+    /// No key is lost while a large table is read again after an edit.
+    func testFastTypingInALargeTable() throws {
+        let csv = try file("a.csv", "a,b\n" + (0..<60_000).map { "\($0),some text\n" }.joined())
+        try launch([
+            install(), open(csv), checked(0, "comma"), command("table"), table(60_000, 2), press("return"), opened("0"), typeHere("x"), press("return"), press("return"),
+            press("y"), press("return"), press("return"), press("z"), press("tab"),
+            state("\"open\":[]"), checked(0, "comma"), table(60_000, 2, "table"), ui("text"),
+        ])
+        XCTAssertTrue(try XCTUnwrap(json("text")["text"] as? String).hasPrefix("a,b\n0x,some text\n1y,some text\n2z,some text\n3,"))
+        XCTAssertEqual(try part("table")["block"] as? [Int], [2, 1, 2, 1])
+    }
+
+    private func rows(_ rows: [[String]], _ delimiter: String, _ end: String) -> String { rows.map { $0.joined(separator: delimiter) + end }.joined() }
+    /// A cell is open with this value.
+    private func opened(_ value: String) -> [String: Any] { state("\"open\":[\"\(value)\"]") }
+    /// Into the open cell.
+    private func typeHere(_ text: String) -> [String: Any] { ["op": "type", "text": text, "flags": ["focus"]] }
+    private func system(_ key: String) -> [String: Any] { ["op": "system-key", "name": key] }
 
     func testTheCellOfTheCursor() throws {
         let line = "1,2,3\n", csv = try file("a.csv", String(repeating: line, count: 20_000))
@@ -674,7 +781,9 @@ final class CSVE2ETests: XCTestCase {
         let before = "Письмо\n\n", csv = "a,b;c\n1,2;3\n", txt = try file("a.txt", before + csv + "Конец\n")
         try launch([
             install(), open(txt), pause(300), ["op": "select", "range": [before.utf16.count, csv.utf16.count]],
-            command("table"), table(1, 2, "part"), ui("shown"), ["op": "toolbarClick", "name": "delimiter", "index": 1], table(1, 2, "comma"),
+            command("table"), table(1, 2, "part"), ui("shown"), ["op": "toolbarClick", "name": "delimiter", "index": 1],
+            // Not by the size: the table by the other delimiter is as large.
+            state(#""titles":["a","b;c"]"#, "comma"),
             click("header"), table(2, 2, "header"), command("table"), state("\"table\":null"), pause(100), ui("text"),
             ["op": "select", "range": [0, 0]], command("table"), table(5, 2, "whole"), ui("whole.ui"), command("table"),
         ])

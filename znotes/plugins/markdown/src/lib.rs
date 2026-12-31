@@ -45,6 +45,7 @@ mod rows;
 mod shapes;
 mod spawn;
 mod strings;
+mod structurizr_says;
 mod svg_clean;
 mod sync;
 mod tab;
@@ -54,6 +55,7 @@ mod testing;
 mod text_diagrams;
 mod toolbox;
 mod view;
+mod views;
 mod worker;
 mod wysiwyg;
 

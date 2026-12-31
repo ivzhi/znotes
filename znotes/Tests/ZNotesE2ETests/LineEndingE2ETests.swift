@@ -48,12 +48,11 @@ final class LineEndingE2ETests: XCTestCase {
         XCTAssertEqual(p.terminationStatus, 0, line: line)
     }
 
-    /// Runs the steps, gives the session time to be written (1 s) and kills the app.
+    /// Runs the steps, waits until the session with them is written (1 s after a change) and kills the app.
     private func runAndKill(_ steps: [[String: Any]]) throws {
         let mark = root.appendingPathComponent("mark-\(UUID().uuidString)").path
-        let p = try launch(steps + [["op": "mark", "path": mark]])
+        let p = try launch(steps + [["op": "session-wait"], ["op": "mark", "path": mark]])
         XCTAssertTrue(appears(mark, from: p), "the script did not finish")
-        Thread.sleep(forTimeInterval: 1.6)
         killAndWait(p)
     }
 

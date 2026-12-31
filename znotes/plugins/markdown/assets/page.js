@@ -238,10 +238,20 @@
   function putAll() {
     putting = 0;
     look();
-    const to = aim ?? (typeof kept === 'string' ? kept : null), at_top = stay ?? pin();
-    for (const [holder, node] of ready) { holder.replaceChildren(node); widen(holder); }
+    // The start of a diagram stays where it is on the screen when the reader takes another view of it.
+    const chosen = ready.find(([holder]) => holder.switched && holder.seen >= holder.switched)?.[0];
+    const to = chosen ? null : aim ?? (typeof kept === 'string' ? kept : null);
+    const at_top = chosen ? { element: chosen, top: topOf(chosen) } : stay ?? pin();
+    const active = document.activeElement;
+    for (const [holder, node] of ready) {
+      const choosing = active instanceof HTMLSelectElement && holder.contains(active);
+      holder.replaceChildren(node);
+      if (choosing) holder.querySelector('select')?.focus({ preventScroll: true });
+      widen(holder);
+    }
+    if (chosen) chosen.switched = 0;
     ready = [];
-    if (to) go(to); else if (at_top) { restore(at_top); remember(); stay = at_top; }
+    if (to) go(to); else if (at_top) { restore(at_top); remember(); stay = chosen ? null : at_top; }
     color();
     report('self');
   }
@@ -265,7 +275,8 @@
   /**
    * A diagram lives in a holder. `source`: its text and language; `good`: the last picture that was right, with what is
    * under it; `bad`: why there is no picture of the text as it is now; `turn`: the number of its last request; `seen`: the
-   * last one that has been answered; `asked`: with what theme.
+   * last one that has been answered; `asked`: with what theme; `switched`: the first request for the view that the user has
+   * chosen, until it is answered.
    */
   const holders = new Map();
   let lastHolder = 0;
@@ -284,7 +295,7 @@
     holder.className = 'diagram';
     Object.assign(holder, {
       source,
-      number: ++lastHolder, turn: 0, seen: 0, good: null, bad: null, asked: null, tries: 0,
+      number: ++lastHolder, turn: 0, seen: 0, good: null, bad: null, asked: null, tries: 0, switched: 0,
       question: { said: '', since: -Infinity }, // what can be allowed, and since when it stands in the place of another one
       zoom: null, // pixels of the page in a point of the picture; null: fitted
       sources: new Map(), // the source of each request that has no answer yet
@@ -304,6 +315,20 @@
       if (to) to.appendChild(node); else out.push(node);
       return node;
     };
+    // A text with an error may have no list: then it is the one of the old picture, and there is nothing to choose.
+    const list = bad?.views.length ? bad : good;
+    if (list?.views.length) {
+      const select = add('select', '', '', add('div', 'views'));
+      select.setAttribute('aria-label', images.view);
+      select.disabled = list !== (bad ?? good);
+      list.views.forEach((name, i) => { add('option', '', name, select).value = i; });
+      select.value = list.view;
+      select.addEventListener('change', () => {
+        // It says which list the reader has seen: another one may be on its way.
+        post(`view ${number} ${list.turn} ${select.value}`);
+        viewChanged(holder);
+      });
+    }
     if (bad) {
       const box = add('div', 'bad');
       if (good) add('p', 'old', bad.old, box);
@@ -459,7 +484,7 @@
     else {
       const { text } = it.good.source;
       if (name === 'open') opened = new WeakRef(it);
-      post(`figure ${name} ${Number(night.matches)} ${from(it.good.source)}\n${text}`);
+      post(`figure ${name} ${Number(night.matches)} ${it.number} ${from(it.good.source)}\n${text}`);
     }
   }
 
@@ -520,7 +545,21 @@
     holder.sources.set(++holder.turn, holder.source);
     const request = `${holder.number} ${holder.turn} ${Number(night.matches)}`;
     if (holder.reread) post(`picture ${request} ${holder.picture}`);
-    else post(`diagram ${request} ${from(holder.source)}\n${holder.source.text}`);
+    else post(`diagram ${request} ${nth(holder)} ${from(holder.source)}\n${holder.source.text}`);
+  }
+
+  /** Which of the diagrams with this text the holder is, from 0; -1: it is not on the page yet. Only for a list of views. */
+  function nth(holder) {
+    const { language, text } = holder.source;
+    if (!/^structurizr/i.test(language)) return 0;
+    const all = [...document.getElementsByClassName('diagram')];
+    return all.filter((h) => h.source.text === text && h.source.language === language).indexOf(holder);
+  }
+
+  /** Another view has been chosen for this holder, on the page or elsewhere. */
+  function viewChanged(holder) {
+    holder.switched = holder.turn + 1;
+    ask(holder);
   }
   night.addEventListener('change', askNear);
 
@@ -542,7 +581,10 @@
     holder.seen = turn;
     for (const old of holder.sources.keys()) if (old <= turn) holder.sources.delete(old);
     // Only what went wrong has it, maybe empty.
+    const switched = holder.switched > 0 && turn >= holder.switched;
     if (answer.needs) {
+      // The picture of another view is not an old one of this.
+      if (switched) Object.assign(holder, { good: null, zoom: null });
       holder.bad = { ...answer, turn, source: asked };
       const said = answer.needs.length ? JSON.stringify(answer.needs) : holder.question.said;
       if (said !== holder.question.said) {
@@ -556,7 +598,8 @@
     image.title = answer.engine;
     image.addEventListener('load', () => {
       if (holder.seen !== turn) return;
-      holder.good = { ...answer, image, source: asked };
+      if (switched) holder.zoom = null;
+      holder.good = { ...answer, turn, image, source: asked };
       holder.bad = null;
       holder.tries = 0;
       redraw(holder);
@@ -584,8 +627,8 @@
       const before = old.shift();
       if (!before) break;
       // It is the same place for the plugin too: requests for the old text are not needed any more.
-      const { number, turn, seen, good, bad, question, zoom, sources } = before;
-      Object.assign(holder, { number, turn, seen, good, bad, question, zoom, sources });
+      const { number, turn, seen, good, bad, question, zoom, sources, switched } = before;
+      Object.assign(holder, { number, turn, seen, good, bad, question, zoom, sources, switched });
       holder.replaceChildren(...parts(holder));
       // Now, with its new text: the reader is looking at it, or the picture is on its way there anyway.
       if (before.asked !== null) ask(holder);
@@ -792,6 +835,16 @@
     },
     drawn,
     read,
+    view(number) {
+      const holder = holders.get(number)?.deref();
+      // One that is gone from the page has a text of before.
+      if (holder?.isConnected) viewChanged(holder);
+    },
+    /** The keyboard goes to the list of views; `at` and `keyboard` as for `command`. */
+    list(at, keyboard) {
+      const holder = chosen(at, keyboard);
+      (holder?.querySelector('select') ?? document.querySelector('.diagram select'))?.focus();
+    },
     /** Size of the font and the margins, as in the editor; the width of the text, in 'characters', 'percent' or 'none'. */
     sizes(font, margin, unit = 'none', width = 0) {
       look();
@@ -807,7 +860,7 @@
   let noting = 0;
 
   /** Which section and what in it has the keyboard: after an update the same place gets it again. */
-  const focusable = (s) => (s ? [...s.querySelectorAll('a[href], button, input, summary, .sheet')] : []);
+  const focusable = (s) => (s ? [...s.querySelectorAll('a[href], button, input, select, summary, .sheet')] : []);
   function focused(gone) {
     const i = gone.findIndex((s) => s.contains(document.activeElement));
     return i < 0 ? null : [i, focusable(gone[i]).indexOf(document.activeElement)];

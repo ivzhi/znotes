@@ -29,6 +29,8 @@ python3 -B scripts/test_dmg_layout.py --quiet
 # What killed runs of the tests left in the temporary folder.
 python3 -B scripts/test_clean_test_temp.py --quiet
 python3 -B scripts/clean_test_temp.py
+# The queue of the runs on one Mac.
+python3 -B scripts/test_run_queue.py --quiet
 temp=$(mktemp -d)
 report="$temp/report"
 : >"$report"
@@ -44,6 +46,9 @@ steps=$(python3 -B scripts/select_tests.py --steps "$selection")
 eval "$steps"
 if [ $changed = 0 ] && [ "$SELECTED" != full ]; then echo "ci.sh: the choice is not a full one: use --changed" >&2; exit 1; fi
 if [ "$RUN_TESTS" = 0 ]; then echo "ci.sh: this change needs no build and no tests"; exit 0; fi
+# From here to the end no other working copy on this Mac builds for its tests or runs them. Not in CI. Without: ZNOTES_NO_QUEUE=1
+if [ $changed = 1 ]; then name="make check"; else name="make ci"; fi
+python3 -B scripts/run_queue.py --owner $$ "$name"
 swift --version
 # Everything is built first, at the same time: Rust (the E2E tests install the example plugin), the tests, the release app.
 # The release build has its own folder: SwiftPM allows one build at a time in a folder.
@@ -97,5 +102,5 @@ scripts/check-bundle-markdown.sh
 scripts/check-bundle-csv.sh
 # Texts of macOS in the signed app follow the language chosen in znotes, not the one of macOS.
 scripts/check-bundle-language.sh
-# The disk image, with its own checks: the app in it is the same.
-scripts/dmg.sh
+# The files of a release, with their own checks: the disk image with the same app and the archives of the plugins.
+scripts/dist.sh

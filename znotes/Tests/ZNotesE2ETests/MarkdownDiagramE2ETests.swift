@@ -465,6 +465,7 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
     func testTemplates() throws {
         let names = ["sequence", "c4-context", "c4-container", "class", "state", "er"]
         let commands = names.map { "diagram-plantuml-" + $0 } + ["diagram-plantuml-activity", "diagram-mermaid-flowchart"] + names.map { "diagram-mermaid-" + $0 }
+            + ["diagram-structurizr-c4-context", "diagram-structurizr-c4-container"]
         let folder = root.appendingPathComponent("plugins")
         try FileManager.default.copyItem(at: dist(), to: folder)
         for name in ["lang-es", "lang-pt-br", "lang-pt-pt"] {
@@ -473,9 +474,9 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         for (language, customer) in [("ru", "Покупатель"), ("en", "Customer"), ("es", "Cliente"), ("pt-BR", "Cliente"), ("pt-PT", "Cliente")] {
             let url = try file("\(language).md", "")
             var steps = [open(url), command("mode-split")] + commands.map { command($0) }
-            steps += [until("document.querySelectorAll('.diagram').length", "14", timeout: 20)]
+            steps += [until("document.querySelectorAll('.diagram').length", "\(commands.count)", timeout: 20)]
             // Pictures are drawn when they are close to the screen.
-            for n in 0..<14 {
+            for n in commands.indices {
                 steps += [eval("document.querySelectorAll('.diagram')[\(n)].scrollIntoView(), 1", "x"),
                           until("document.querySelectorAll('.diagram')[\(n)].querySelector('img')?.naturalWidth > 50", "true", timeout: 20)]
             }
@@ -494,8 +495,8 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         let text = block("graph TD; A-->B") + "\nafter\n"
         for (name, script, want) in [
             ("ends", "exit 1", "не дала верного ответа"),
-            ("noise", "head -c 1 >/dev/null; printf 'ZNS1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; sleep 1", "не дала верного ответа"),
-            ("html", "head -c 1 >/dev/null; printf 'ZNE2\\000\\007\\000\\000\\000\\000\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
+            ("noise", "head -c 1 >/dev/null; printf 'ZNS2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'; sleep 1", "не дала верного ответа"),
+            ("html", "head -c 1 >/dev/null; printf 'ZNE3\\000\\007\\000\\000\\000\\000\\000\\000\\000\\016\\000\\000\\000<b>wrong</b>!!\\000\\000\\000\\000\\000\\000\\000\\000'; sleep 5", "Строка 7 диаграммы: <b>wrong</b>!!"),
         ] {
             try? FileManager.default.removeItem(at: root.appendingPathComponent("plugins"))
             try launch([open(try file("\(name).md", text)), command("mode-split"), until(words, want, timeout: 20),

@@ -2920,6 +2920,14 @@
         "ru": "Блок кода или HTML не закрыт: схема не вставлена",
         "text": "Hay un bloque de código o HTML sin cerrar: no se insertó el diagrama"
       },
+      "A name can have only Latin letters, digits, _ and -: {}": {
+        "ru": "В имени могут быть только латинские буквы, цифры, _ и -: {}",
+        "text": "Un nombre solo puede tener letras latinas, cifras, _ y -: {}"
+      },
+      "A view of this kind cannot show this element: {}": {
+        "ru": "На виде такого типа этот элемент показать нельзя: {}",
+        "text": "Una vista de este tipo no puede mostrar este elemento: {}"
+      },
       "Address": {
         "ru": "Адрес",
         "text": "Dirección"
@@ -2939,6 +2947,10 @@
       "Allow": {
         "ru": "Разрешить",
         "text": "Permitir"
+      },
+      "An element cannot have a relationship with the one it is in": {
+        "ru": "Нельзя связать элемент с тем, внутри которого он находится",
+        "text": "Un elemento no puede tener una relación con el que lo contiene"
       },
       "Back to the text": {
         "ru": "Назад к тексту",
@@ -3000,6 +3012,14 @@
         "ru": "Колонки (от 1 до 10)",
         "text": "Columnas (de 1 a 10)"
       },
+      "Components": {
+        "ru": "Компоненты",
+        "text": "Componentes"
+      },
+      "Containers": {
+        "ru": "Контейнеры",
+        "text": "Contenedores"
+      },
       "Copy Picture": {
         "ru": "Копировать картинку",
         "text": "Copiar imagen"
@@ -3007,6 +3027,10 @@
       "Could not load {}. To try again, refresh the preview.": {
         "ru": "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.",
         "text": "No se ha podido cargar {}. Para volver a intentarlo, actualiza la vista previa."
+      },
+      "Custom": {
+        "ru": "Произвольный вид",
+        "text": "Personalizada"
       },
       "Customer": {
         "ru": "Покупатель",
@@ -3027,6 +3051,10 @@
       "Delete Table Row": {
         "ru": "Удалить строку таблицы",
         "text": "Eliminar fila de la tabla"
+      },
+      "Deployment": {
+        "ru": "Развёртывание",
+        "text": "Despliegue"
       },
       "Description": {
         "ru": "Описание",
@@ -3072,6 +3100,14 @@
         "ru": "Готово",
         "text": "Listo"
       },
+      "Dynamic": {
+        "ru": "Динамика",
+        "text": "Dinámica"
+      },
+      "Elements of these kinds cannot have a relationship: {} -> {}": {
+        "ru": "Элементы таких типов связать нельзя: {} -> {}",
+        "text": "Los elementos de estos tipos no pueden tener una relación: {} -> {}"
+      },
       "Entity relationship diagram": {
         "ru": "Диаграмма «сущность — связь»",
         "text": "Diagrama entidad-relación"
@@ -3084,6 +3120,10 @@
         "ru": "Файл или адрес",
         "text": "Archivo o dirección"
       },
+      "Filtered": {
+        "ru": "По тегам",
+        "text": "Filtrada"
+      },
       "Fit": {
         "ru": "Вписать",
         "text": "Ajustar"
@@ -3091,6 +3131,10 @@
       "Flowchart": {
         "ru": "Блок-схема",
         "text": "Diagrama de flujo"
+      },
+      "For a group in a group, set structurizr.groupSeparator in the properties of the model": {
+        "ru": "Для группы внутри группы задайте в properties модели structurizr.groupSeparator",
+        "text": "Para un grupo dentro de otro, defina structurizr.groupSeparator en properties del modelo"
       },
       "Formulas are shown as text": {
         "ru": "Формулы показаны текстом",
@@ -3200,6 +3244,26 @@
         "ru": "Интеллект-карта",
         "text": "Mapa mental"
       },
+      "More than {} elements": {
+        "ru": "Элементов больше {}",
+        "text": "Más de {} elementos"
+      },
+      "More than {} levels of nesting": {
+        "ru": "Вложенность больше {} уровней",
+        "text": "Más de {} niveles de anidamiento"
+      },
+      "More than {} relationships, with the implied ones": {
+        "ru": "Связей больше {}, считая подразумеваемые",
+        "text": "Más de {} relaciones, incluidas las implícitas"
+      },
+      "More than {} steps in dynamic views": {
+        "ru": "Шагов в динамических видах больше {}",
+        "text": "Más de {} pasos en las vistas dinámicas"
+      },
+      "More than {} views": {
+        "ru": "Видов больше {}",
+        "text": "Más de {} vistas"
+      },
       "New": {
         "ru": "Новый",
         "text": "Nuevo"
@@ -3215,6 +3279,10 @@
       "No diagram: the commands for diagrams work in Split and WYSIWYG": {
         "ru": "Нет диаграммы: команды для диаграмм работают в «Сплите» и WYSIWYG",
         "text": "No hay diagrama: las órdenes de diagramas funcionan en «Dividido» y WYSIWYG"
+      },
+      "Not a valid value: {}": {
+        "ru": "Недопустимое значение: {}",
+        "text": "Valor no válido: {}"
       },
       "Not an ordinary file: {}": {
         "ru": "Это не обычный файл: {}",
@@ -3380,6 +3448,10 @@
         "ru": "Некоторые значки не нарисованы",
         "text": "Algunos iconos no se han dibujado"
       },
+      "Something is missing. It is written so: {}": {
+        "ru": "Не хватает слов. Образец: {}",
+        "text": "Falta algo. Se escribe así: {}"
+      },
       "Source": {
         "ru": "Исходник",
         "text": "Código"
@@ -3404,9 +3476,25 @@
         "ru": "Зачёркнутый",
         "text": "Tachado"
       },
+      "Structurizr has it, but znotes does not support it: {}": {
+        "ru": "Есть в Structurizr, но в znotes не поддерживается: {}",
+        "text": "Existe en Structurizr, pero znotes no lo admite: {}"
+      },
+      "Structurizr has no {} any more: use {}": {
+        "ru": "В Structurizr больше нет {}, вместо него — {}",
+        "text": "Structurizr ya no tiene {}: use {}"
+      },
       "Synchronized scrolling": {
         "ru": "Синхронная прокрутка",
         "text": "Desplazamiento sincronizado"
+      },
+      "System context": {
+        "ru": "Контекст системы",
+        "text": "Contexto del sistema"
+      },
+      "System landscape": {
+        "ru": "Ландшафт систем",
+        "text": "Panorama de sistemas"
       },
       "Table": {
         "ru": "Таблица",
@@ -3431,6 +3519,10 @@
       "The address of the image has the text of the diagram. Drawn here, without a request to plantuml.com": {
         "ru": "Адрес картинки содержит текст схемы. Нарисовано здесь, без запроса к plantuml.com",
         "text": "La dirección de la imagen contiene el texto del diagrama. Dibujado aquí, sin petición a plantuml.com"
+      },
+      "The colors in lines {} were not applied: they must be #rrggbb or a known color name": {
+        "ru": "Цвета из строк {} не применены: нужен #rrggbb или известное имя цвета",
+        "text": "Los colores de las líneas {} no se aplicaron: use #rrggbb o un nombre de color conocido"
       },
       "The cursor is not on a link": {
         "ru": "Курсор стоит не на ссылке",
@@ -3492,6 +3584,10 @@
         "ru": "Файл схемы лежит не в папке документа:",
         "text": "El archivo del diagrama está fuera de la carpeta del documento:"
       },
+      "The key of a view can have only Latin letters, digits, _ and -: {}": {
+        "ru": "В ключе вида могут быть только латинские буквы, цифры, _ и -: {}",
+        "text": "La clave de una vista solo puede tener letras latinas, cifras, _ y -: {}"
+      },
       "The last correct version of the diagram is shown": {
         "ru": "Показан последний верный вариант диаграммы",
         "text": "Se muestra la última versión correcta del diagrama"
@@ -3499,6 +3595,10 @@
       "The markup is too complex: nothing was changed": {
         "ru": "Слишком сложная разметка: команда не выполнена",
         "text": "El marcado es demasiado complejo: no se ha cambiado nada"
+      },
+      "The model may be incomplete: commands in lines {} were not run": {
+        "ru": "Модель может быть неполной: команды в строках {} не выполнены",
+        "text": "El modelo puede estar incompleto: no se ejecutaron los comandos de las líneas {}"
       },
       "The picture could not be copied": {
         "ru": "Не удалось скопировать картинку",
@@ -3540,9 +3640,45 @@
         "ru": "Готовый вид документа рядом с исходником и правка в оформленном виде: CommonMark и GFM.",
         "text": "El documento con formato junto a su código, y edición en una vista con formato: CommonMark y GFM."
       },
+      "The styling in lines {} is not supported and was skipped": {
+        "ru": "Оформление из строк {} не поддерживается и пропущено",
+        "text": "El estilo de las líneas {} no se admite y se ha omitido"
+      },
+      "The text is too long: a name, a technology, a tag and a key take up to 1 KB, a description up to 4 KB": {
+        "ru": "Слишком длинный текст: у названия, технологии, тега и ключа — до 1 КБ, у описания — до 4 КБ",
+        "text": "Texto demasiado largo: nombre, tecnología, etiqueta y clave, hasta 1 KB; descripción, hasta 4 KB"
+      },
+      "The text must start with workspace { … }": {
+        "ru": "Текст должен начинаться с workspace { … }",
+        "text": "El texto debe empezar con workspace { … }"
+      },
+      "The values of !const and !var are too long: one takes up to 64 KB, all substitutions up to 4 MB": {
+        "ru": "Слишком длинные значения !const и !var: одно — до 64 КБ, все подстановки — до 4 МБ",
+        "text": "Los valores de !const y !var son demasiado largos: uno, hasta 64 KB; todas las sustituciones, hasta 4 MB"
+      },
+      "The view has no elements": {
+        "ru": "В виде нет элементов",
+        "text": "La vista no tiene elementos"
+      },
       "There is no ELK layout: the usual one is used": {
         "ru": "Раскладки ELK нет, взята обычная",
         "text": "No hay disposición ELK: se usa la habitual"
+      },
+      "There is no closing \"\"\"": {
+        "ru": "Нет закрывающих кавычек \"\"\"",
+        "text": "Faltan las comillas de cierre \"\"\""
+      },
+      "There is no closing }": {
+        "ru": "Нет закрывающей скобки }",
+        "text": "Falta la llave de cierre }"
+      },
+      "There is no element, relationship or view named {}": {
+        "ru": "Нет элемента, связи или вида с именем {}",
+        "text": "No hay ningún elemento, relación ni vista con el nombre {}"
+      },
+      "There is no element, relationship or view named {}. Maybe it is made by {} in line {}: znotes does not run this command": {
+        "ru": "Нет элемента, связи или вида с именем {}. Возможно, его создаёт {} в строке {}: znotes эту команду не выполняет",
+        "text": "No hay ningún elemento, relación ni vista con el nombre {}. Quizá lo crea {} en la línea {}: znotes no ejecuta este comando"
       },
       "There is no such kind of diagram": {
         "ru": "Нет такого вида диаграмм",
@@ -3552,9 +3688,61 @@
         "ru": "Такой раскладки нет, взята обычная",
         "text": "No existe esa disposición: se usa la habitual"
       },
+      "There is no view above with the key {} that filtered can be applied to": {
+        "ru": "Выше нет вида с ключом {}, к которому можно применить filtered",
+        "text": "Más arriba no hay ninguna vista con la clave {} a la que se pueda aplicar filtered"
+      },
+      "There is nothing to show: the text has no elements": {
+        "ru": "Нечего показывать: в тексте нет ни одного элемента",
+        "text": "No hay nada que mostrar: el texto no tiene elementos"
+      },
+      "These elements have no such relationship: {} and {}": {
+        "ru": "Между этими элементами нет такой связи: {} и {}",
+        "text": "Estos elementos no tienen esa relación: {} y {}"
+      },
+      "This cannot be here: {}": {
+        "ru": "Здесь не может быть: {}",
+        "text": "Esto no puede estar aquí: {}"
+      },
       "This diagram has no picture yet": {
         "ru": "У этой диаграммы ещё нет картинки",
         "text": "Este diagrama aún no tiene imagen"
+      },
+      "This expression is not supported yet: {}": {
+        "ru": "Такое условие отбора пока не поддерживается: {}",
+        "text": "Esta expresión aún no se admite: {}"
+      },
+      "This is given twice: {}": {
+        "ru": "Указано второй раз: {}",
+        "text": "Se indica dos veces: {}"
+      },
+      "This must be a softwareSystem or a container, and this is something else: {}": {
+        "ru": "Здесь нужен softwareSystem или container, а это другой элемент: {}",
+        "text": "Debe ser un softwareSystem o un container, y esto es otra cosa: {}"
+      },
+      "This name is already taken: {}": {
+        "ru": "Такое имя уже есть: {}",
+        "text": "Este nombre ya existe: {}"
+      },
+      "This relationship already exists: {} -> {}": {
+        "ru": "Такая связь уже есть: {} -> {}",
+        "text": "Esta relación ya existe: {} -> {}"
+      },
+      "This view is about a container, and this is something else: {}": {
+        "ru": "Этот вид строится для container, а это другой элемент: {}",
+        "text": "Esta vista es de un container, y esto es otra cosa: {}"
+      },
+      "This view is about a softwareSystem, and this is something else: {}": {
+        "ru": "Этот вид строится для softwareSystem, а это другой элемент: {}",
+        "text": "Esta vista es de un softwareSystem, y esto es otra cosa: {}"
+      },
+      "This view is about {}: it cannot be excluded": {
+        "ru": "Этот вид посвящён {}: исключить этот элемент нельзя",
+        "text": "Esta vista trata de {}: no se puede excluir"
+      },
+      "This view is not supported: {}": {
+        "ru": "Вид не поддерживается: {}",
+        "text": "Esta vista no se admite: {}"
       },
       "Timeline": {
         "ru": "Лента времени",
@@ -3568,6 +3756,10 @@
         "ru": "Отметить пункт",
         "text": "Marcar o desmarcar"
       },
+      "Too many words; maybe quotes are missing. It is written so: {}": {
+        "ru": "Лишние слова, возможно, нужны кавычки. Образец: {}",
+        "text": "Sobran palabras; quizá faltan comillas. Se escribe así: {}"
+      },
       "Updating the preview…": {
         "ru": "Рендер обновляется…",
         "text": "Actualizando la vista previa…"
@@ -3575,6 +3767,10 @@
       "User journey": {
         "ru": "Путь пользователя",
         "text": "Recorrido del usuario"
+      },
+      "View of the diagram": {
+        "ru": "Вид диаграммы",
+        "text": "Vista del diagrama"
       },
       "WYSIWYG": {
         "ru": "WYSIWYG",
@@ -3599,6 +3795,10 @@
       "contains": {
         "ru": "содержит",
         "text": "contiene"
+      },
+      "made automatically": {
+        "ru": "создан автоматически",
+        "text": "creada automáticamente"
       },
       "no": {
         "ru": "нет",

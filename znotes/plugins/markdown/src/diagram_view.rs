@@ -3,9 +3,10 @@
 //! As in view.rs, AppKit calls the handlers directly: they only put an `Event` into the main queue, or close the window.
 
 use crate::diagram_block::mouse;
-use crate::diagram_sheet::{action, is_dark, Emit, Event, Sheet, Shot, Zoom};
+use crate::diagram_sheet::{action, is_dark, Emit, Event, List, Sheet, Shot, ViewList, Zoom};
 use crate::diagram_wire::{Drawing, Part, Spot};
 use crate::figures::Act;
+use crate::strings;
 use crate::view::{document_window, guarded};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
@@ -25,6 +26,7 @@ fn shortcut(key: &str) -> Option<Option<Event>> {
         "0" => Some(Some(Event::Zoom(Zoom::Fit))),
         "c" => Some(Some(Event::Act(Act::Copy))),
         "s" => Some(Some(Event::Act(Act::Save))),
+        "l" => Some(Some(Event::List)),
         // Closes this window, not the tab behind it.
         "w" => Some(None),
         _ => None,
@@ -73,6 +75,7 @@ define_class!(
 pub struct LargeView {
     window: Retained<Window>,
     sheet: Sheet,
+    views: ViewList,
     percent: Retained<NSTextField>,
     note: Retained<NSTextField>,
     /// How many times the window has come forward, for tests.
@@ -119,6 +122,12 @@ impl LargeView {
         bar.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
         );
+        let views = ViewList::new(host, sheet.canvas());
+        let popup = views.view();
+        popup.setToolTip(Some(&NSString::from_str(&format!("{} (⌘L)", strings::CHOOSE_VIEW.get(host)))));
+        // A long name must not push the buttons out of the window.
+        popup.setContentCompressionResistancePriority_forOrientation(200.0, NSLayoutConstraintOrientation::Horizontal);
+        bar.addArrangedSubview(popup);
         for act in [Act::Out, Act::In, Act::Fit, Act::Copy, Act::Save, Act::SaveSvg] {
             let target: &AnyObject = sheet.canvas();
             let title = NSString::from_str(&act.title().get(host));
@@ -144,7 +153,7 @@ impl LargeView {
 
         window.setDelegate(Some(ProtocolObject::from_ref(sheet.canvas())));
         window.makeFirstResponder(Some(sheet.canvas()));
-        Some(LargeView { window, sheet, percent, note, raised: 0 })
+        Some(LargeView { window, sheet, views, percent, note, raised: 0 })
     }
 
     /// `again`: the same diagram drawn anew, its place and zoom stay.
@@ -160,6 +169,31 @@ impl LargeView {
             self.window.makeKeyAndOrderFront(None);
         }
         self.moved();
+    }
+
+    /// The views of the text, above the diagram.
+    pub fn list(&mut self, list: List) {
+        self.views.fill(list, true);
+    }
+
+    /// Nothing is drawn of what is chosen now.
+    pub fn clear(&mut self, title: &str) {
+        self.window.setTitle(&NSString::from_str(title));
+        self.sheet.clear();
+        self.percent.setStringValue(ns_string!(""));
+    }
+
+    pub fn open_list(&self, test: bool) {
+        self.views.open(test);
+    }
+
+    pub fn view_at(&self, turn: isize, number: usize) -> Option<u64> {
+        self.views.view_at(turn, number)
+    }
+
+    /// Tests: as if the user took this item of the list.
+    pub fn take_view(&self, number: usize) {
+        self.views.take(number);
     }
 
     pub fn window(&self) -> Retained<NSWindow> {
@@ -231,7 +265,8 @@ impl LargeView {
 
     /// Tests: zoom, sizes and pixels, as JSON.
     pub fn state(&self) -> String {
-        format!("\"open\":{},{},\"raised\":{}", self.is_open(), self.sheet.state(), self.raised)
+        let views = self.views.state();
+        format!("\"open\":{},{},\"raised\":{},{views}", self.is_open(), self.sheet.state(), self.raised)
     }
 
     pub fn title(&self) -> String {

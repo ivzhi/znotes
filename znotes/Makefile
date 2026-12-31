@@ -5,6 +5,7 @@
 #   make l10n      write the translation template and check the texts of the interface (docs/localization.md)
 #   make app       release znotes.app in build/
 #   make dmg       the app in a disk image to install from: build/znotes-<version>-<arch>.dmg (scripts/dmg.sh)
+#   make dist      every file of a release in build/dist: the image, the plugins that are not in the app, checksums (scripts/dist.sh)
 #   make run       build the app and open it
 #   make measure   launch time and memory of the release app (median of several runs)
 #   make bench-typing  typing latency in a generated 50 MB file (release app)
@@ -32,12 +33,16 @@ ENV := . scripts/env.sh;
 APPDIR ?= /Applications
 BINDIR ?= /usr/local/bin
 
-.PHONY: build test l10n l10n-check app dmg run measure bench-typing measure-typing bench-actions markdown bench-markdown csv bench-csv install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
+.PHONY: build queue test l10n l10n-check app dmg dist run measure bench-typing measure-typing bench-actions markdown bench-markdown csv bench-csv install uninstall sdk-test example-plugin gen-abi leak-check quick which-tests check ci clean
 
 build:
 	@$(ENV) swift build --arch $$ARCH
 
-test: l10n-check build
+# One run of the tests at a time on this Mac: make test, make check and make ci of other working copies wait (scripts/run_queue.py).
+queue:
+	@python3 -B scripts/run_queue.py --owner $$PPID "make test"
+
+test: l10n-check queue build
 	@python3 -B scripts/test_command.py --quiet
 	@python3 -B scripts/test_retry_tests.py --quiet
 	@python3 -B scripts/test_bench_actions.py --quiet
@@ -45,6 +50,7 @@ test: l10n-check build
 	@python3 -B scripts/select_tests.py --check-map
 	@python3 -B scripts/test_dmg_layout.py --quiet
 	@python3 -B scripts/test_clean_test_temp.py --quiet
+	@python3 -B scripts/test_run_queue.py --quiet
 	@python3 -B scripts/clean_test_temp.py
 	@$(ENV) swift test --arch $$ARCH
 
@@ -62,6 +68,9 @@ app:
 
 dmg: app
 	@scripts/dmg.sh
+
+dist: app
+	@scripts/dist.sh
 
 run: app
 	open build/znotes.app

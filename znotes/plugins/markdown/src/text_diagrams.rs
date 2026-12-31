@@ -8,12 +8,13 @@ use crate::app::{later, App};
 use crate::diagram::{self, Answer, Place};
 use crate::diagram_block::{self, BlockView, Event, Look as Parts};
 use crate::diagram_load::{Pixels, Source, Trouble};
-use crate::diagram_sheet::{self as sheet, Shot, Zoom, LARGEST_ZOOM, SMALLEST_ZOOM, STEP};
-use crate::diagram_wire::Language;
-use crate::figures::{Act, Origin, Wanted};
+use crate::diagram_sheet::{self as sheet, List, Shot, Zoom, LARGEST_ZOOM, SMALLEST_ZOOM, STEP};
+use crate::diagram_wire::{Language, View};
+use crate::figures::{self, Act, Origin, Wanted};
 use crate::image_view::Area;
 use crate::includes::{Needs, Problem};
 use crate::strings;
+use crate::views::{self, Holder};
 use crate::wysiwyg::{cursor, selected, touches, Look};
 use objc2::rc::autoreleasepool;
 use std::collections::HashSet;
@@ -67,6 +68,8 @@ pub struct TextDiagram {
     good: Option<(Source, u64)>,
     /// With the number of the request; 0: there are no pixels.
     bad: Option<(u32, Trouble)>,
+    /// The view that `bad` is about: `Source::view` of its request.
+    wanted: Option<u64>,
     /// No pixels for this picture: not again by itself.
     stuck: bool,
     /// `None`: the whole diagram is seen.
@@ -82,7 +85,18 @@ impl TextDiagram {
         self.turns.is_empty() && self.asked.is_some() && !self.view.sheet.is_asked()
     }
 
+    /// The views of the text, or those of the older picture while the text has an error.
+    fn list(&self, host: Host) -> (List, bool) {
+        let bad = self.bad.as_ref().map(|b| (views::of_trouble(&b.1), self.wanted));
+        let now = bad.filter(|b| !b.0.is_empty());
+        let good = self.view.sheet.drawing().zip(self.good.as_ref()).map(|(d, g)| (&d.views[..], g.0.view));
+        let enabled = now.is_some() || self.bad.is_none();
+        let (all, view) = now.or(good).unwrap_or((&[], None));
+        (figures::list_of(host, all, view), enabled)
+    }
+
     fn tell(&mut self, host: Host) {
+        let views = self.list(host);
         let captions = self.view.sheet.drawing().map(|d| diagram::captions(host, d)).unwrap_or_default();
         self.view.tell(Parts {
             trouble: self.bad.as_ref().map(|b| diagram::explain(host, &b.1)),
@@ -90,6 +104,7 @@ impl TextDiagram {
             engine: diagram::engine(self.language),
             code: (!self.open).then_some(&*self.text),
             captions,
+            views,
         });
     }
 
@@ -110,16 +125,37 @@ impl TextDiagram {
         self.stuck = false;
         match (answer, source) {
             (Ok((number, drawing)), Some(source)) => {
-                if self.good.as_ref().is_none_or(|g| g.1 != *number) {
+                if self.is_another_view(&drawing.views, source.view) {
+                    // Its pixels and zoom are not for this one.
+                    self.view.sheet.clear();
+                    self.zoom = None;
+                }
+                if self.good.as_ref().is_none_or(|g| g.1 != *number) || self.view.sheet.drawing().is_none() {
                     self.view.draw(drawing.clone(), &diagram::label(host, drawing));
                 }
                 (self.good, self.bad) = (Some((source, *number)), None);
             }
-            (Err(trouble), _) => self.bad = Some((turn, trouble.clone())),
+            (Err(trouble), source) => {
+                let view = source.and_then(|s| s.view);
+                if self.is_another_view(views::of_trouble(trouble), view) {
+                    // The picture of one view is not an old one of another.
+                    self.view.sheet.clear();
+                    (self.good, self.zoom) = (None, None);
+                }
+                (self.bad, self.wanted) = (Some((turn, trouble.clone())), view);
+            }
             _ => {}
         }
         self.tell(host);
         true
+    }
+
+    /// Whether an answer with these views, asked for `view`, is about another view than the picture there.
+    fn is_another_view(&self, all: &[View], view: Option<u64>) -> bool {
+        let Some((drawing, (source, _))) = self.view.sheet.drawing().zip(self.good.as_ref()) else { return false };
+        let id = |all: &[View], view| all.get(views::shown(all, view)).map(|v| v.id);
+        // A text with an error may have no list: the view is the same then.
+        !all.is_empty() && id(&drawing.views, source.view) != id(all, view)
     }
 
     fn zoom(&mut self, to: Zoom, area: Area) {
@@ -240,8 +276,9 @@ impl Look {
                 out
             };
             let texts: Vec<String> = d.view.texts().iter().map(|t| quoted(t)).collect();
+            let (list, top) = (d.view.views.state(), d.view.picture_top());
             out.push(format!(
-                "{{\"id\":{id},\"visible\":{},\"picture\":{},\"ready\":{},\"label\":{},\"of\":{},\"texts\":[{}],\"frame\":[{width},{height}],\"bytes\":{},{}}}",
+                "{{\"id\":{id},\"visible\":{},\"picture\":{},\"ready\":{},\"label\":{},\"of\":{},\"texts\":[{}],\"frame\":[{width},{height}],\"bytes\":{},\"top\":{top},{list},{}}}",
                 d.view.is_visible(),
                 d.good.is_some(),
                 d.is_answered(),
@@ -282,6 +319,7 @@ impl App {
             turns: Vec::new(),
             good: None,
             bad: None,
+            wanted: None,
             stuck: false,
             zoom: None,
             size: (0.0, 0.0),
@@ -312,8 +350,9 @@ impl App {
                     self.follow(key, &link);
                 }
             }
+            Event::Sheet(sheet::Event::View { turn, number }) => self.view_of_text(key, id, turn, number),
             // Only of the large window.
-            Event::Sheet(sheet::Event::Click(_)) => {}
+            Event::Sheet(sheet::Event::Click(_) | sheet::Event::List) => {}
             Event::Sheet(sheet::Event::Closed) => {}
             Event::Click(at) => {
                 let look = self.tabs.get(&key).and_then(|t| t.look.as_ref());
@@ -340,6 +379,40 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The reader of the formatted text has taken a view from the list of a diagram.
+    fn view_of_text(&mut self, key: u64, id: u64, turn: isize, number: usize) {
+        let Some(d) = self.text_diagram(key, id) else { return };
+        let (holder, view) = (Holder::Text(d.holder), d.view.views.view_at(turn, number));
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let Some((view, block)) = view.zip(tab.views.block(holder)) else { return };
+        tab.views.set(block, view);
+        self.view_chosen(key, block, Some(holder));
+    }
+
+    /// The command that opens the list of views: of the diagram with the cursor, or of the first one on the screen that
+    /// has a list.
+    pub fn text_list(&mut self, key: u64) {
+        let Some(tab) = self.tabs.get(&key) else { return };
+        let Some(look) = &tab.look else { return };
+        let cursor = selected(tab.doc);
+        let at_cursor = look.drawn().find(|d| touches(d.1, &cursor)).and_then(|d| look.diagrams.get(&d.0));
+        let has_list = |d: &&TextDiagram| d.view.is_visible() && !d.view.views.view().isHidden();
+        let first = || look.drawn().filter_map(|d| look.diagrams.get(&d.0)).find(has_list);
+        match at_cursor.filter(has_list).or_else(first) {
+            Some(d) => d.view.views.open(self.testing),
+            None => self.tell(key, strings::NO_DIAGRAM.get(self.host).into_owned()),
+        }
+    }
+
+    /// Tests: takes an item of the list of views of the first diagram that has one.
+    pub fn take_view(&mut self, key: u64, number: usize) -> Option<()> {
+        let look = self.tabs.get(&key)?.look.as_ref()?;
+        let mut all = look.drawn().filter_map(|d| look.diagrams.get(&d.0));
+        let d = all.find(|d| !d.view.views.view().isHidden())?;
+        d.view.views.take(number);
+        Some(())
     }
 
     /// The cursor has moved: a diagram may stand under its code now, or in place of it again.
@@ -401,7 +474,9 @@ impl App {
     fn want_diagram(&mut self, tab: u64, act: Act, source: Source, id: u64) {
         // A copy of a diagram without colors of its own is light.
         let source = Source { dark: source.dark && act == Act::Open, ..source };
-        self.want(Wanted { tab, act, source, from: Origin::Text(id), large: false, quiet: false });
+        let holder = self.text_diagram(tab, id).filter(|d| d.language == Language::Structurizr).map(|d| d.holder);
+        let block = holder.and_then(|h| self.tabs.get_mut(&tab)?.views.block(Holder::Text(h)));
+        self.want(Wanted { tab, act, source, from: Origin::Text(id), block, large: false, quiet: false });
     }
 
     /// A command of the menu: for the diagram with the cursor, or for the first one on the screen.
@@ -421,7 +496,11 @@ impl App {
             Act::Out => Zoom::Out,
             Act::Fit => Zoom::Fit,
             Act::Open | Act::Copy | Act::Save | Act::SaveSvg => {
-                let source = self.source_of(key, language, text);
+                let mut source = self.source_of(key, language, text);
+                // The diagram is there when it is on the screen, and has asked for its view then.
+                if let Some(holder) = self.text_diagram(key, id).map(|d| d.holder) {
+                    source.view = self.tabs.get(&key).and_then(|t| t.views.chosen(Holder::Text(holder)));
+                }
                 return self.want_diagram(key, act, source, id);
             }
         };
@@ -438,7 +517,18 @@ impl App {
         let look = self.tabs.get(&key).and_then(|t| t.look.as_ref());
         let view = look.and_then(|l| l.diagrams.values().next()).map(|d| &d.view);
         let dark = view.map_or_else(sheet::is_app_dark, BlockView::is_dark);
-        Source { language, dark, text, includes }
+        Source { language, dark, text, includes, view: None }
+    }
+
+    /// The view that is chosen for a block of the formatted text.
+    fn view_in_text(&mut self, key: u64, id: u64) -> Option<u64> {
+        let tab = self.tabs.get_mut(&key)?;
+        let look = tab.look.as_ref()?;
+        let (_, _, _, text) = look.drawn().find(|d| d.0 == id)?;
+        let before = look.drawn().take_while(|d| d.0 != id);
+        let nth = before.filter(|d| d.2 == Language::Structurizr && d.3 == text).count();
+        let holder = look.diagrams.get(&id)?.holder;
+        tab.views.of(Holder::Text(holder), text, u32::try_from(nth).ok())
     }
 
     /// Asks for pictures and pixels of the diagrams on the screen, if they are not there.
@@ -457,7 +547,10 @@ impl App {
             if self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()).is_some_and(Look::measure) {
                 moved.push(key);
             }
-            let source = self.source_of(key, language, text);
+            let mut source = self.source_of(key, language, text);
+            if language == Language::Structurizr {
+                source.view = self.view_in_text(key, id);
+            }
             let turn = self.id() as u32;
             let Some(d) = self.text_diagram(key, id) else { continue };
             let is_typed = d.open && d.asked.as_ref().is_some_and(|a| a.text != source.text);

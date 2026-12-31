@@ -195,10 +195,10 @@ final class CSVTableTests: XCTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
-    func testReturnAndADoubleClickGoToTheText() throws {
+    func testCommandReturnGoesToTheText() throws {
         try open("a,b\n1,\"q\"\n3,4\n")
         try choose(0, 1)
-        press("\r")
+        commandReturn()
         waitForText()
         XCTAssertEqual(doc.editor!.textView.selectedRange(), NSRange(location: 7, length: 0), "in the quotes")
         XCTAssertTrue(window.firstResponder === doc.editor!.textView)
@@ -206,7 +206,7 @@ final class CSVTableTests: XCTestCase {
         XCTAssertEqual(try block(), [0, 1, 0, 1])
         click(1, 0, count: 1)
         XCTAssertEqual(try block(), [1, 0, 1, 0])
-        click(1, 0, count: 2)
+        commandReturn()
         waitForText()
         XCTAssertEqual(doc.editor!.textView.selectedRange(), NSRange(location: 10, length: 0))
     }
@@ -338,7 +338,323 @@ final class CSVTableTests: XCTestCase {
         window.appearance = nil
     }
 
+    // MARK: A cell is changed
+
+    /// The keys of the open cell: where they go, and what is in the file after each.
+    func testKeysOfAnOpenCell() throws {
+        try open("a,b\n1,2\n3,4\n")
+        try choose(0, 0)
+        press("\r")
+        XCTAssertEqual(try opened(), "1")
+        XCTAssertTrue(field === window.firstResponder)
+        try retype("x")
+        press("\r")
+        XCTAssertNil(try opened())
+        XCTAssertEqual(try block(), [1, 0, 1, 0], "the cell below")
+        XCTAssertTrue(window.firstResponder === table)
+        XCTAssertEqual(doc.text, "a,b\nx,2\n3,4\n")
+        try begin()
+        try retype("y")
+        press("\t")
+        XCTAssertEqual(try block(), [1, 1, 1, 1], "to the right")
+        try begin()
+        try retype("z")
+        press("\u{19}", .shift)
+        XCTAssertEqual(try block(), [1, 0, 1, 0], "to the left")
+        XCTAssertEqual(doc.text, "a,b\nx,2\ny,z\n")
+        try begin()
+        try retype("no")
+        press("\u{1b}")
+        XCTAssertNil(try opened())
+        XCTAssertEqual(try block(), [1, 0, 1, 0])
+        XCTAssertEqual(doc.text, "a,b\nx,2\ny,z\n", "Esc")
+        XCTAssertEqual(shown(1, 0), "y")
+        for want in ["a,b\nx,2\ny,4\n", "a,b\nx,2\n3,4\n", "a,b\n1,2\n3,4\n"] {
+            doc.undoManager.undo()
+            XCTAssertEqual(doc.text, want, "one step for one cell")
+        }
+        XCTAssertFalse(doc.undoManager.canUndo)
+        try wait("read again") { try info("ready") as? Bool == true }
+        XCTAssertEqual(shown(0, 0), "1")
+    }
+
+    func testADoubleClickOpensACellAndAClickOutsideWritesIt() throws {
+        try open("a,b\n1,2\n3,4\n")
+        window.makeFirstResponder(table)
+        click(1, 1, count: 2)
+        XCTAssertEqual(try opened(), "4")
+        try retype("x;\"y\"")
+        click(0, 0, count: 1)
+        XCTAssertNil(try opened())
+        XCTAssertEqual(doc.text, "a,b\n1,2\n3,\"x;\"\"y\"\"\"\n")
+        XCTAssertEqual(try block(), [0, 0, 0, 0])
+        XCTAssertEqual(shown(1, 1), "x;\"y\"")
+    }
+
+    /// Both keys give the break of the file, and the field grows.
+    func testBreaksOfLines() throws {
+        for (end, flags) in [("\n", NSEvent.ModifierFlags.shift), ("\r\n", .option), ("\r", .shift)] {
+            try open(["a,b", "1,2", "3,4", ""].joined(separator: end))
+            try choose(0, 1)
+            try begin()
+            let height = try XCTUnwrap(field?.enclosingScrollView?.frame.height)
+            press("\r", flags)
+            type("x")
+            press("\r", flags)
+            type("y")
+            XCTAssertGreaterThan(try XCTUnwrap(field?.enclosingScrollView?.frame.height), height * 2)
+            press("\r")
+            XCTAssertEqual(doc.text, ["a,b", "1,\"2", "x", "y\"", "3,4", ""].joined(separator: end))
+            XCTAssertEqual(shown(0, 1), "2⏎x⏎y")
+            try choose(0, 1)
+            try begin()
+            XCTAssertEqual(try opened(), ["2", "x", "y"].joined(separator: end), "real breaks")
+            press("\u{1b}")
+        }
+    }
+
+    /// A value that is typed as it was leaves the file alone.
+    func testTheSameValueChangesNothing() throws {
+        let text = "a,b\n \"1\" ,\"2\"\n\"x\ny\",\n"
+        try open(text)
+        for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            try choose(row, column)
+            try begin()
+            let value = try XCTUnwrap(opened())
+            try retype("other")
+            try retype(value)
+            press("\t")
+            XCTAssertEqual(doc.text, text)
+        }
+        XCTAssertFalse(doc.undoManager.canUndo)
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// U+FEFF at the start of a cell is a character of the value like any other.
+    func testTheFirstCharacterOfACellIsKept() throws {
+        let mark = "\u{FEFF}", values = [mark + "x", mark, mark + mark + "y,"]
+        let text = "a,b,c\n\(values[0]),\(values[1]),\"\(values[2])\"\n1,2,3\n"
+        try open(text)
+        for (column, value) in values.enumerated() {
+            XCTAssertEqual(shown(0, column), value)
+            for key in ["\r", "\t"] {
+                try choose(0, column)
+                try begin()
+                XCTAssertEqual(field?.string, value)
+                press(key)
+                XCTAssertNil(try opened())
+                XCTAssertEqual(doc.text, text)
+                XCTAssertFalse(doc.isDirty)
+            }
+        }
+        XCTAssertFalse(doc.undoManager.canUndo)
+        for column in values.indices {
+            try choose(0, column)
+            try begin()
+            type("z")
+            press("\r")
+            try wait("read again") { try info("ready") as? Bool == true }
+        }
+        XCTAssertEqual(doc.text, "a,b,c\n\(values[0])z,\(values[1])z,\"\(values[2])z\"\n1,2,3\n")
+    }
+
+    func testSeveralLinesArePastedIntoOneCell() throws {
+        try open("a;b\r\n1;2\r\n")
+        try choose(0, 0)
+        try begin()
+        let board = NSPasteboard.general, before = board.string(forType: .string)
+        defer {
+            board.clearContents()
+            if let before { board.setString(before, forType: .string) }
+        }
+        board.clearContents()
+        board.setString("x\ty\n\"z\";", forType: .string)
+        try XCTUnwrap(field).selectAll(nil)
+        XCTAssertTrue(NSApp.sendAction(#selector(NSText.paste(_:)), to: field, from: nil))
+        press("\r")
+        XCTAssertEqual(doc.text, "a;b\r\n\"x\ty\r\n\"\"z\"\";\";2\r\n")
+        XCTAssertEqual(table.numberOfRows, 1)
+        XCTAssertEqual(table.numberOfColumns, 2)
+    }
+
+    func testACellThatIsMissing() throws {
+        try open("a,b,c,d\n1\n2,3\n")
+        try choose(0, 2)
+        try begin()
+        XCTAssertEqual(try opened(), "")
+        press("\r")
+        XCTAssertEqual(doc.text, "a,b,c,d\n1\n2,3\n", "nothing typed")
+        try choose(0, 2)
+        try begin()
+        try retype("x")
+        press("\r")
+        XCTAssertEqual(doc.text, "a,b,c,d\n1,,x\n2,3\n")
+        XCTAssertFalse(try cell(0, 1).drawsBackground)
+        XCTAssertTrue(try cell(0, 3).drawsBackground)
+    }
+
+    /// An input method: its keys are its own, and what it has not finished is not lost.
+    func testAnInputMethod() throws {
+        try open("a,b\n1,2\n")
+        try choose(0, 0)
+        try begin()
+        let nowhere = NSRange(location: NSNotFound, length: 0)
+        try XCTUnwrap(field).selectAll(nil)
+        field?.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: nowhere)
+        XCTAssertTrue(try XCTUnwrap(field).hasMarkedText())
+        XCTAssertEqual(doc.text, "a,b\n1,2\n")
+        field?.insertText("日本", replacementRange: nowhere)
+        XCTAssertEqual(try opened(), "日本")
+        field?.setMarkedText("ご", selectedRange: NSRange(location: 1, length: 0), replacementRange: nowhere)
+        click(0, 1, count: 1)
+        XCTAssertEqual(doc.text, "a,b\n日本ご,2\n")
+    }
+
+    func testVoiceOverInAnOpenCell() throws {
+        try open("id,name\n1,Ann\n")
+        try choose(0, 1)
+        try begin()
+        let field = try XCTUnwrap(field)
+        XCTAssertEqual(field.accessibilityLabel(), L("Запись 2, столбец 2, name", "Record 2, column 2, name"))
+        XCTAssertEqual(field.accessibilityValue() as? String, "Ann")
+        XCTAssertEqual(field.accessibilityRole(), .textArea)
+        press("\u{1b}")
+    }
+
+    /// ⌘Z in the field is about what was typed there.
+    func testUndoInAnOpenCell() throws {
+        try open("a,b\n1,2\n")
+        try choose(0, 0)
+        try begin()
+        type("x")
+        XCTAssertEqual(try opened(), "1x")
+        XCTAssertTrue(NSApp.sendAction(Selector(("undo:")), to: field, from: nil))
+        XCTAssertEqual(try opened(), "1")
+        press("\r")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// The text of the record is not what the field was opened with: nothing is written, and nothing is lost.
+    func testTheTextIsChangedUnderAnOpenCell() throws {
+        try open("a,b\n1,2\n3,4\n")
+        let board = NSPasteboard.general, before = board.string(forType: .string)
+        defer {
+            board.clearContents()
+            if let before { board.setString(before, forType: .string) }
+        }
+        try choose(1, 0)
+        try begin()
+        try retype("typed")
+        doc.editor!.textView.apply([TextEdit(NSRange(location: 4, length: 1), "100")])
+        settle()
+        XCTAssertEqual(try opened(), "typed", "a change above")
+        doc.editor!.textView.apply([TextEdit(NSRange(location: 12, length: 1), "5")])
+        settle()
+        XCTAssertEqual(doc.text, "a,b\n100,2\n3,5\n")
+        press("\r")
+        XCTAssertEqual(doc.text, "a,b\n100,2\n3,5\n")
+        XCTAssertTrue(try opened() == "typed" || board.string(forType: .string) == "typed")
+        press("\u{1b}")
+    }
+
+    /// A cell that could not be written stays the only open one, with its text and the keys.
+    func testAnotherCellIsNotOpenedOverOneThatIsNotWritten() throws {
+        for isDoubleClick in [false, true] {
+            try open("a,b\n1,2\n3,4\n")
+            try choose(1, 0)
+            try begin()
+            try retype("typed")
+            doc.editor!.textView.apply([TextEdit(NSRange(location: 8, length: 1), "5")])
+            settle()
+            click(1, 1, count: 1)
+            XCTAssertEqual(try opened(), "typed")
+            XCTAssertTrue(window.firstResponder === field, "after a click")
+            if isDoubleClick {
+                click(0, 1, count: 2)
+            } else {
+                window.makeFirstResponder(table)
+                press(NSUpArrowFunctionKey)
+                press("\r")
+            }
+            try wait("read again") { try info("ready") as? Bool == true }
+            XCTAssertEqual(try opened(), "typed")
+            XCTAssertEqual(fields, 1)
+            XCTAssertTrue(window.firstResponder === field)
+            XCTAssertEqual(doc.text, "a,b\n1,2\n5,4\n")
+            press("\u{1b}")
+            XCTAssertNil(try opened())
+            XCTAssertEqual(fields, 0)
+            // The table works as before.
+            try choose(0, 0)
+            try begin()
+            try retype("x")
+            press("\r")
+            XCTAssertEqual(doc.text, "a,b\nx,2\n5,4\n")
+        }
+    }
+
+    /// The record goes on behind the selected part: the cell is missing only there.
+    func testAMissingCellAtTheEndOfAPart() throws {
+        for (text, part, want) in [
+            ("a;b;c\n1;2;3\n", "a;b;c\n1", nil), ("a;b;c\n1;2;3\n", "a;b;c\n1;", nil), ("a;b;c\n12;3\n", "a;b;c\n1", nil),
+            ("a;b;c\n1\n2;3;4\n", "a;b;c\n1", "a;b;c\n1;;x\n2;3;4\n"), ("a;b;c\n1", "a;b;c\n1", "a;b;c\n1;;x"),
+        ] as [(String, String, String?)] {
+            try open(text, table: false)
+            doc.editor!.textView.setSelectedRange(NSRange(location: 0, length: part.utf16.count))
+            run("table-part")
+            try wait("the table is ready") { try info("ready") as? Bool == true }
+            try choose(0, 2)
+            try begin()
+            try retype("x")
+            press("\r")
+            XCTAssertEqual(doc.text, want ?? text, part)
+            XCTAssertEqual(try opened(), want == nil ? "x" : nil, part)
+            press("\u{1b}")
+        }
+    }
+
+    /// Where the table would be read with another delimiter after the edit, the one it has is kept.
+    func testTheTableKeepsItsShape() throws {
+        for (text, row, column, value, want) in [
+            ("a\nb\nc\n", 0, 0, "", "a\n\"\"\nc\n"), ("a\nb\nc\n", 0, 0, "x,y", "a\n\"x,y\"\nc\n"), ("a\nb\nc\n", 1, 0, "x;y", "a\nb\nx;y\n"),
+            ("a|b\n1|2\n", 0, 1, "x|y,z", "a|b\n1|\"x|y,z\"\n"), ("a\tb\n1\t2\n", 0, 0, "x\ty", "a\tb\n\"x\ty\"\t2\n"),
+        ] {
+            try open(text)
+            let size = [table.numberOfRows, table.numberOfColumns]
+            try choose(row, column)
+            try begin()
+            try retype(value)
+            press("\r")
+            try wait("read again") { try info("ready") as? Bool == true }
+            XCTAssertEqual([table.numberOfRows, table.numberOfColumns], size, text)
+            XCTAssertEqual(shown(row, column), value.replacingOccurrences(of: "\t", with: "⇥"))
+            if value != "x;y" { XCTAssertEqual(doc.text, want) }
+        }
+    }
+
     // MARK: Helpers
+
+    /// The text view of the open cell.
+    private var field: NSTextView? { find(in: wc.cover!) }
+    /// So many cells are open on the screen.
+    private var fields: Int {
+        func count(_ view: NSView) -> Int { view.subviews.reduce(view is NSTextView ? 1 : 0) { $0 + count($1) } }
+        return count(table)
+    }
+    private func opened() throws -> String? { try XCTUnwrap(info("open") as? [String]).first }
+
+    /// Return on the current cell.
+    private func begin(line: UInt = #line) throws {
+        press("\r")
+        try wait("the cell is open", line: line) { try opened() != nil }
+    }
+
+    private func type(_ text: String) { field?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+
+    private func retype(_ text: String) throws {
+        try XCTUnwrap(field).selectAll(nil)
+        type(text)
+    }
 
     private var table: NSTableView { find(in: wc.cover!)! }
 
@@ -417,6 +733,13 @@ final class CSVTableTests: XCTestCase {
     private func press(_ key: String, _ flags: NSEvent.ModifierFlags = []) {
         window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
                                           context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)!)
+        settle()
+    }
+
+    /// ⌘↩ as it comes from the keyboard: the plugin sees it before the menus.
+    private func commandReturn() {
+        NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber,
+                                         context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
         settle()
     }
 

@@ -258,7 +258,7 @@ impl App {
             Err(trouble) => return self.picture_failed(key, task, trouble),
         };
         let includes = if language == Language::PlantUml { self.access_from(key, &text, base) } else { None };
-        let source = Source { language, dark: is_app_dark(), text, includes };
+        let source = Source { language, dark: is_app_dark(), text, includes, view: None };
         self.pictures.last = self.pictures.last.wrapping_add(1);
         let holder = self.pictures.last;
         self.pictures.waiting.insert(holder, (key, task, source.clone()));
@@ -355,7 +355,7 @@ impl App {
         };
         // A copy of a diagram without colors of its own is light.
         let source = Source { dark: source.dark && act == Act::Open, ..source };
-        self.want(Wanted { tab: key, act, source, from: Origin::Image, large: false, quiet: false });
+        self.want(Wanted { tab: key, act, source, from: Origin::Image, block: None, large: false, quiet: false });
     }
 
     /// A command of the menu when the cursor is in the line of such an image. `false`: it is not.

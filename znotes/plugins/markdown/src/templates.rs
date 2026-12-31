@@ -39,11 +39,15 @@ impl Template {
     }
 }
 
-/// A translation comes from a file anybody may write: it must not end the label, or the line it is in.
+/// A translation comes from a file anybody may write: it must not end the label, or the line it is in. In Structurizr DSL
+/// `\"` is a quote, `{` at the end of a line opens a block, and `${…}` is a value.
 fn plain(label: &str) -> String {
     let safe = |c: char| match c {
         '"' => '”',
         ';' => ',',
+        '\\' => '/',
+        '{' => '(',
+        '}' => ')',
         '#' | '`' | '%' => ' ',
         c if c.is_control() => ' ',
         c => c,
@@ -56,7 +60,7 @@ pub const COMMAND: &str = "diagram";
 
 macro_rules! templates {
     ($($language:ident $name:literal $kind:literal $end:literal $title:ident;)*) => {
-        pub const ALL: [Template; 14] = [$(Template {
+        pub const ALL: [Template; 16] = [$(Template {
             language: Language::$language,
             kind: $kind,
             title: &strings::$title,
@@ -80,6 +84,8 @@ templates! {
     Mermaid "mermaid" "class" ".mmd" NEW_CLASS;
     Mermaid "mermaid" "state" ".mmd" NEW_STATE;
     Mermaid "mermaid" "er" ".mmd" NEW_ER;
+    Structurizr "structurizr" "c4-context" ".dsl" NEW_C4_CONTEXT;
+    Structurizr "structurizr" "c4-container" ".dsl" NEW_C4_CONTAINER;
 }
 
 const LABELS: [(&str, &Text); 23] = [
@@ -127,6 +133,7 @@ pub fn name(language: Language) -> &'static str {
     match language {
         Language::Mermaid => "Mermaid",
         Language::PlantUml => "PlantUML",
+        Language::Structurizr => "Structurizr",
     }
 }
 
@@ -162,16 +169,25 @@ mod tests {
         for (n, t) in ALL.iter().enumerate() {
             assert_eq!(find(&t.command(), Language::Mermaid).map(Template::command), Some(t.command()));
             assert_eq!(find(&format!("diagram:{n}"), Language::PlantUml).map(Template::command), Some(t.command()));
-            let other = find(&format!("diagram:{n}"), Language::Mermaid).unwrap();
-            assert_eq!(other.command(), ALL[(n + 7) % 14].command(), "Mermaid is the first");
+        }
+        for (first, order) in [
+            (Language::PlantUml, [0..7, 7..14, 14..16]),
+            (Language::Mermaid, [7..14, 0..7, 14..16]),
+            (Language::Structurizr, [14..16, 0..7, 7..14]),
+        ] {
+            for (n, at) in order.into_iter().flatten().enumerate() {
+                let found = find(&format!("diagram:{n}"), first).unwrap();
+                assert_eq!(found.command(), ALL[at].command(), "{first:?} is the first");
+            }
         }
         for id in [
             "diagram",
             "diagram:",
-            "diagram:14",
+            "diagram:16",
             "diagram:-1",
             "diagram-mermaid",
             "diagram-mermaid-activity",
+            "diagram-structurizr-class",
             "table:0",
         ] {
             assert!(find(id, Language::Mermaid).is_none(), "{id}");
@@ -191,6 +207,7 @@ mod tests {
             assert!(ALL.iter().any(|t| t.text.contains(&format!("%{name}%"))), "{name} is not used");
         }
         assert_eq!(plain("“a” \"b\";\r\n"), "“a” ”b”,  ");
+        assert_eq!(plain("${a}\\n\\"), "$(a)/n/");
     }
 
     #[test]

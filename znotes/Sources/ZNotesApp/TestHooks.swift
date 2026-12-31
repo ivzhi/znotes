@@ -3,7 +3,8 @@ import ZNotesCore
 import ZNotesPlugins
 
 /// Hooks for end-to-end tests and measurements, enabled only by environment variables:
-/// - `ZNOTES_TEST_SCRIPT=<json>`: run steps after launch (`new`, `open`, `type`, `wait`, `mark`, `snapshot`, `quit`;
+/// - `ZNOTES_TEST_SCRIPT=<json>`: run steps after launch (`new`, `open`, `type`, `wait`, `mark`, `snapshot`, `quit`; after a
+///   step the next one starts when the app is quiet again, see `settle`;
 ///   `regex` opens the regex editor and sets its fields, `regex-type` (text; name: pattern,
 ///   replacement or none for the test text) types into it,
 ///   `regex-action` (name: selector) acts as its menu command, `regex-dump` writes its state).
@@ -136,7 +137,9 @@ enum TestHooks {
         MainLatency.step = step.op
         let rest = steps.dropFirst()
         let next = { (delay: Double) in
-            after(delay) { run(rest, app) }
+            let go = { run(rest, app) }
+            // `wait` is a pause of the script itself; after other steps the app gets as long as it has something to do.
+            if step.op == "wait" || delay == 0 { after(delay, go) } else { settle(app, atMost: delay, go) }
         }
         if performWithoutWindow(step, app, next) { return }
         let chosen = step.window.flatMap { app.windowControllers.indices.contains($0) ? app.windowControllers[$0] : nil }
@@ -982,6 +985,57 @@ enum TestHooks {
         let aimed = ((w as? MainWindow)?.menuBar?.menus ?? []).flatMap(items).filter { $0.target == nil && $0.action != nil }
         for i in aimed { i.target = chain.first { $0.responds(to: i.action!) } }
         return { aimed.forEach { $0.target = nil } }
+    }
+
+    /// Goes on when the app is quiet, twice in a row: the main run loop has nothing more to do (what a step changed is
+    /// laid out and drawn), no other thread runs, and no event of the editor or correction of a restored scroll position is
+    /// put off to a timer. After `limit` seconds goes on anyway: an app that is never quiet is not waited for longer than
+    /// that. Other timers and other processes are not seen here: a step that needs them waits for them by name.
+    private static func settle(_ app: AppController, atMost limit: Double, _ done: @escaping () -> Void) {
+        let deadline = Date().addingTimeInterval(limit)
+        var quiet = 0
+        func check() {
+            whenMainLoopSleeps {
+                quiet = otherThreadsRest() && !hasPutOffWork(app) ? quiet + 1 : 0
+                if quiet >= 2 || Date() >= deadline { done() } else { after(0.002, check) }
+            }
+        }
+        check()
+    }
+
+    private static func hasPutOffWork(_ app: AppController) -> Bool {
+        app.plugins?.runtime.hasPendingEditorEvents == true
+            || app.windowControllers.contains { $0.activeDocument?.editor?.restored?.pending != nil }
+    }
+
+    private static func whenMainLoopSleeps(_ body: @escaping () -> Void) {
+        // The last of the observers: windows are drawn by one that runs before it.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
+            // Not from inside the observer: the loop is about to sleep and would not see what the step queues.
+            after(0, body)
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    private static func otherThreadsRest() -> Bool {
+        var threads: thread_act_array_t?, count = mach_msg_type_number_t(0)
+        guard task_threads(mach_task_self_, &threads, &count) == KERN_SUCCESS, let threads else { return false }
+        defer {
+            for i in 0..<Int(count) { mach_port_deallocate(mach_task_self_, threads[i]) }
+            vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: threads)), vm_size_t(Int(count) * MemoryLayout<thread_act_t>.stride))
+        }
+        let own = pthread_mach_thread_np(pthread_self())
+        return (0..<Int(count)).allSatisfy { i in
+            var info = thread_basic_info()
+            var size = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+            let result = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(size)) { thread_info(threads[i], thread_flavor_t(THREAD_BASIC_INFO), $0, &size) }
+            }
+            // A thread that has just ended has no info.
+            return threads[i] == own || result != KERN_SUCCESS
+                || (info.run_state != TH_STATE_RUNNING && info.run_state != TH_STATE_UNINTERRUPTIBLE)
+        }
     }
 
     /// `asyncAfter` lets macOS join timers of an app that is not active: on the CI runner a step came up to 150 ms late
