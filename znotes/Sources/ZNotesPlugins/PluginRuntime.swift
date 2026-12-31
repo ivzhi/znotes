@@ -606,6 +606,12 @@ public final class PluginRuntime {
         }, text: replacement)
     }
 
+    /// An event of the editor that is put off has not been delivered yet. For the test hooks: a SCROLL may wait for the
+    /// next frame on a timer.
+    public var hasPendingEditorEvents: Bool {
+        !selectionChangeScheduled.isEmpty || !scrollScheduled.isEmpty || !visibleCheckScheduled.isEmpty
+    }
+
     /// Coalesced to one event per runloop turn.
     public func selectionChanged(_ doc: PluginDocument) {
         let h = handle(for: doc)
