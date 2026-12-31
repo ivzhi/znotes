@@ -3,24 +3,28 @@ import ZNotesCore
 
 /// A one-line field of the find bar that can hold real line breaks. Each one is a single character for the caret and
 /// deletion, drawn as the label `⏎LF`, `⏎CR` or `⏎CRLF`, and leaves the field as the same break when copied.
-final class BreakField: NSTextField {
-    override class var cellClass: AnyClass? {
-        get { BreakFieldCell.self }
-        set {}
+/// A value of any length and shape is fine (see `PieceField`).
+final class BreakField: PieceField {
+    /// The editor of this field alone; the shared one of the window would take pasted text as it is.
+    override func makeEditor() -> PieceFieldEditor {
+        let editor = BreakFieldEditor(frame: .zero, textContainer: PlainTextView.containerInPieces())
+        editor.becomeFieldEditor(richText: true) // the labels are attachments
+        return editor
     }
 
-    /// The editor of this field alone; the shared one of the window would take pasted text as it is. The field keeps it,
-    /// not the cell: AppKit copies cells.
-    fileprivate let editor: BreakFieldEditor = {
-        let editor = BreakFieldEditor(frame: .zero)
-        editor.isFieldEditor = true
-        return editor
-    }()
+    private var breakEditor: BreakFieldEditor { editor as! BreakFieldEditor }
+
+    override var keepsHistory: Bool { true }
+
+    override var spokenValue: String? {
+        let shown = attributedStringValue
+        return shown.containsAttachments ? LineBreakAttachment.spokenText(of: shown) : nil
+    }
 
     /// See `BreakFieldEditor.documentState`.
     var documentState: () -> AnyHashable? {
-        get { editor.documentState }
-        set { editor.documentState = newValue }
+        get { breakEditor.documentState }
+        set { breakEditor.documentState = newValue }
     }
 
     override init(frame: NSRect) {
@@ -36,7 +40,7 @@ final class BreakField: NSTextField {
         get { LineBreakAttachment.text(of: attributedStringValue) }
         set {
             attributedStringValue = LineBreakAttachment.string(newValue, attributes: textAttributes)
-            editor.forgetChanges()
+            breakEditor.forgetChanges()
         }
     }
 
@@ -72,12 +76,6 @@ final class BreakField: NSTextField {
             }
         }
         return out
-    }
-
-    private var textAttributes: [NSAttributedString.Key: Any] {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byClipping
-        return [.font: font ?? .systemFont(ofSize: 12), .foregroundColor: textColor ?? .textColor, .paragraphStyle: paragraph]
     }
 }
 
@@ -209,24 +207,12 @@ final class LineBreakAttachment: NSTextAttachment {
     }
 }
 
-final class BreakFieldCell: NSTextFieldCell {
-    override func fieldEditor(for controlView: NSView) -> NSTextView? { (controlView as? BreakField)?.editor }
-
-    override func accessibilityValue() -> Any? {
-        attributedStringValue.containsAttachments ? LineBreakAttachment.spokenText(of: attributedStringValue) : super.accessibilityValue()
-    }
-}
-
-final class BreakFieldEditor: PlainTextView {
+final class BreakFieldEditor: PieceFieldEditor {
     /// Clipboard used by copy/cut/paste (tests use a private pasteboard).
     var pasteboard = NSPasteboard.general
-    /// Undo of the field's own changes: the window hands out the undo manager of the document.
-    private let history = UndoManager()
     /// What tells one state of the document from another; the field's changes are the latest ones while it is the same.
     var documentState: () -> AnyHashable? = { nil }
     private var stateAtChange: AnyHashable?
-
-    override var undoManager: UndoManager? { history }
 
     override func didChangeText() {
         super.didChangeText()
@@ -242,11 +228,11 @@ final class BreakFieldEditor: PlainTextView {
         return history.canUndo || history.canRedo ? history : window?.undoManager
     }
 
-    @objc func undo(_ sender: Any?) {
+    override func undo(_ sender: Any?) {
         if let target = undoTarget, target.canUndo { target.undo() }
     }
 
-    @objc func redo(_ sender: Any?) {
+    override func redo(_ sender: Any?) {
         if let target = undoTarget, target.canRedo { target.redo() }
     }
 
