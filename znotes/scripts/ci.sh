@@ -31,10 +31,19 @@ python3 -B scripts/test_clean_test_temp.py --quiet
 python3 -B scripts/clean_test_temp.py
 # The queue of the runs on one Mac.
 python3 -B scripts/test_run_queue.py --quiet
+# This script and make test: an interrupted build, the order of the queue and the build (stubs of the build).
+python3 -B scripts/test_ci.py --quiet
 temp=$(mktemp -d)
 report="$temp/report"
 : >"$report"
-trap 'cat "$report"; rm -rf "$temp"' EXIT
+# Also after Ctrl+C and kill. What is still at work ends before this script does, because its end frees the queue.
+finish() {
+  trap '' INT TERM HUP
+  python3 -B scripts/stop_tree.py $$ || true
+  cat "$report"
+  rm -rf "$temp"
+}
+trap finish EXIT
 selection=${ZNOTES_TEST_SELECTION:-}
 if [ -z "$selection" ]; then
   selection="$temp/selection.json"
@@ -71,9 +80,13 @@ rust() {
 tests() { swift build $TEST_BUILD && swift build $TEST_BUILD --build-tests; }
 # shellcheck disable=SC2086 # several options
 release() { [ "$RUN_BUNDLE" = 0 ] || swift build -c release --arch "$ARCH" $RELEASE_LINK --product znotes --scratch-path "$RELEASE_BUILD"; }
-rust >"$logs/rust" 2>&1 & rust_pid=$!
-tests >"$logs/tests" 2>&1 & tests_pid=$!
-release >"$logs/release" 2>&1 & release_pid=$!
+# -m: every build has its own process group. Ctrl+C reaches only this script, and `finish` ends the builds with all their processes.
+# Otherwise a compiler could lose its parent and work on unseen.
+set -m
+rust </dev/null >"$logs/rust" 2>&1 & rust_pid=$!
+tests </dev/null >"$logs/tests" 2>&1 & tests_pid=$!
+release </dev/null >"$logs/release" 2>&1 & release_pid=$!
+set +m
 failed=
 wait $rust_pid || failed="$failed rust"
 wait $tests_pid || failed="$failed tests"

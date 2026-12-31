@@ -184,7 +184,7 @@ class Queue(unittest.TestCase):
     def test_the_runs_of_the_project_use_the_queue(self):
         self.assertRegex((SCRIPTS / "ci.sh").read_text(), r"(?m)^python3 -B scripts/run_queue\.py --owner \$\$ ")
         makefile = (SCRIPTS.parent / "Makefile").read_text()
-        self.assertRegex(makefile, r"(?m)^test: l10n-check queue build$")
+        self.assertRegex(makefile, r"(?m)^test: l10n-check queue$")
         self.assertTrue(re.search(r"(?m)^queue:\n\t@python3 -B scripts/run_queue\.py --owner \$\$PPID ", makefile))
 
 

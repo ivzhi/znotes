@@ -119,6 +119,8 @@ final class Document {
     private var pendingText: String
     private(set) var editor: EditorController?
     var onChange: ((Document) -> Void)?
+    /// The text was changed by an edit: typing, undo, a command. Not by reading the file.
+    var onUserEdit: ((Document) -> Void)?
 
     init(id: UUID = UUID(), text: String = "", fileURL: URL? = nil, untitledNumber: Int? = nil,
          encoding: TextEncoding = .utf8, hasBOM: Bool = false, lineEnding: LineEnding = .lf, lineEndingChosen: Bool = false, isDirty: Bool = false) {
@@ -236,6 +238,7 @@ final class Document {
         contentVersion += 1
         compareWithSaved()
         notifyChange()
+        onUserEdit?(self)
     }
 
     func notifyChange() { onChange?(self) }

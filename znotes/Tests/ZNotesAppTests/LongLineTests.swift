@@ -346,6 +346,49 @@ final class LongLineTests: XCTestCase {
         return starts == expected
     }
 
+    /// A line that is not long but has a very long character is in pieces, too: the same commands see the whole line.
+    func testLineCommandsInALineWithAVeryLongCharacter() throws {
+        let line = "alpha " + String(repeating: "क्", count: 1_500) + " omega", text = "first\n" + line + "\nthird"
+        make(text, name: "a.swift", undoByEvent: false)
+        let start = 6, end = start + (line as NSString).length, caret = start + 2
+        XCTAssertGreaterThan(boundaries.count, 3)
+        show(caret)
+        tv.moveToEndOfParagraph(nil) // ⌃E
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: end, length: 0))
+        tv.moveToBeginningOfParagraph(nil) // ⌃A
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: start, length: 0))
+        show(caret)
+        tv.moveParagraphForwardAndModifySelection(nil)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: caret, length: end - caret))
+        show(caret)
+        try drag(point(caret), clicks: 3)
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: start, length: end + 1 - start), "triple click")
+        show(0)
+        XCTAssertEqual(editor.ruler.visibleLines().map(\.line).prefix(2), [0, 1])
+        XCTAssertEqual(Set(editor.ruler.visibleLines().map(\.line)).count, editor.ruler.visibleLines().count, "one number")
+        XCTAssertTrue(paragraphsMatchTheText("in pieces"))
+        show(caret)
+        XCTAssertTrue(editor.caretLineHasNoColors)
+        undoGroup { tv.deleteToEndOfParagraph(nil) } // ⌃K
+        XCTAssertEqual(tv.string, "first\nal\nthird")
+        XCTAssertFalse(editor.caretLineHasNoColors)
+        doc.undoManager.undo()
+        XCTAssertEqual(tv.string, text)
+        XCTAssertTrue(paragraphsMatchTheText("undone"))
+    }
+
+    /// The first screen of such a text and a key typed in it.
+    func testTextOfOneVeryLongCharacterIsShown() {
+        let text = String(repeating: "क्", count: 200_000), start = ProcessInfo.processInfo.systemUptime
+        make(text)
+        window.display()
+        show(1)
+        tv.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        window.display()
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 5)
+        XCTAssertEqual(tv.text.length, 400_001)
+    }
+
     /// ⌃Y brings back what ⌃K deleted last, not something older.
     func testYankAfterKillingALongLine() {
         let text = "first\n" + Self.words + "\nthird", length = (Self.words as NSString).length
@@ -465,6 +508,23 @@ final class LongLineTests: XCTestCase {
         tv.insertText("", replacementRange: NSRange(location: start + 11, length: 1))
         waitForColor(start, true)
         XCTAssertTrue(hasColor(start), "colors are back")
+    }
+
+    func testNoColorsInALineWithAVeryLongCharacter() {
+        let long = "let a = \"" + String(repeating: "क्", count: 1_000) + "\"; let c = 3"
+        make("let b = 2\n" + long + "\n", name: "a.swift")
+        show(0)
+        waitForColor(0, true)
+        XCTAssertTrue(hasColor(0))
+        XCTAssertFalse(hasColor(10))
+        let before = EditorController.recolored
+        editor.colorsChanged()
+        spin()
+        XCTAssertEqual(EditorController.recolored, before)
+        tv.insertText("", replacementRange: NSRange(location: 19, length: 1_900))
+        XCTAssertEqual(boundaries, [])
+        waitForColor(10, true)
+        XCTAssertTrue(hasColor(10), "colors are back")
     }
 
     // MARK: Search, clipboard, replacing
