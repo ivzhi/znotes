@@ -6,11 +6,15 @@ use crate::diagram::{Answer, Place};
 use crate::diagram_load::Trouble;
 use crate::diagram_wire::{View, Views};
 use crate::strings;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 
-/// Chosen for blocks that are not in the text now.
+/// Blocks that are not in the text now.
 const MOST_KEPT: usize = 1000;
+
+/// The most pairs of an old and a new block whose lines are compared.
+const MOST_COMPARED: usize = 10_000;
 
 /// A place that shows a block: a holder on the page, or a widget of the formatted text. Each counts its own numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +28,8 @@ struct Block {
     id: u64,
     /// Of its text.
     text: u64,
+    /// Of the different lines of its text, sorted: to tell which block an edited one was.
+    lines: Box<[u64]>,
     /// `View::id`. A text may not have such a view now, but it may come back. `None`: the default view.
     view: Option<u64>,
 }
@@ -58,7 +64,9 @@ pub struct Choices {
 
 impl Choices {
     /// The document has these blocks now. A block is the one with the same text in its place, then one with the same
-    /// text anywhere, then, among those that are left, the next one: its text has been changed.
+    /// text anywhere, then one of those that are left: its text has been changed. When there are fewer new texts than
+    /// old blocks left, some are removed, and each text goes to the block that has most lines in common with it.
+    /// Otherwise they are taken in order.
     pub fn sync(&mut self, texts: &[String]) {
         let new: Vec<u64> = texts.iter().map(|t| self.hasher.hash_one(t.as_str())).collect();
         let old = std::mem::take(&mut self.blocks);
@@ -77,21 +85,73 @@ impl Choices {
         for (to, &text) in made.iter_mut().zip(&new).filter(|m| m.0.is_none()) {
             let moved = old.iter_mut().find(|b| b.as_ref().is_some_and(|b| b.text == text)).and_then(Option::take);
             *to = moved.or_else(|| {
-                let back = self.gone.iter().rposition(|b| b.text == text);
+                // One with a choice first: a block with the same text and none may have been removed with it.
+                let same = |b: &Block| b.text == text;
+                let chosen = self.gone.iter().rposition(|b| same(b) && b.view.is_some());
+                let back = chosen.or_else(|| self.gone.iter().rposition(same));
                 back.map(|i| self.gone.remove(i))
             });
         }
-        let mut changed = old.into_iter().flatten();
-        for (block, text) in made.into_iter().zip(new) {
-            let mut block = block.or_else(|| changed.next()).unwrap_or_else(|| {
+        let mut changed: Vec<Option<Block>> = old.into_iter().filter(Option::is_some).collect();
+        let lines: Vec<Box<[u64]>> = made
+            .iter()
+            .zip(texts)
+            .zip(&new)
+            .map(|((block, t), &hash)| match block {
+                Some(b) if b.text == hash && !b.lines.is_empty() => Box::default(),
+                _ => self.lines(t),
+            })
+            .collect();
+        let left: Vec<usize> = (0..made.len()).filter(|&i| made[i].is_none()).collect();
+        if left.len() < changed.len() && left.len() * changed.len() <= MOST_COMPARED {
+            let mut pairs = Vec::new();
+            for &to in &left {
+                for (from, block) in changed.iter().enumerate() {
+                    let alike = block.as_ref().map_or(0, |b| alike(&b.lines, &lines[to]));
+                    if alike > 0 {
+                        pairs.push((alike, to, from));
+                    }
+                }
+            }
+            // The order of equal ones stays.
+            pairs.sort_by_key(|p| Reverse(p.0));
+            for (_, to, from) in pairs {
+                if made[to].is_none() {
+                    made[to] = changed[from].take();
+                }
+            }
+        }
+        let mut in_order = 0;
+        for to in left {
+            if made[to].is_none() {
+                made[to] = changed.iter_mut().skip(in_order).find_map(|b| {
+                    in_order += 1;
+                    b.take()
+                });
+            }
+        }
+        for ((block, text), lines) in made.into_iter().zip(new).zip(lines) {
+            let mut block = block.unwrap_or_else(|| {
                 self.last += 1;
-                Block { id: self.last, text, view: None }
+                Block { id: self.last, text, lines: Box::default(), view: None }
             });
             block.text = text;
+            if !lines.is_empty() {
+                block.lines = lines;
+            }
             self.blocks.push(block);
         }
-        self.gone.extend(changed.filter(|b| b.view.is_some()));
+        // Also those without a choice: the large window may still be open on one.
+        self.gone.extend(changed.into_iter().flatten());
         self.make_room();
+    }
+
+    fn lines(&self, text: &str) -> Box<[u64]> {
+        let each = text.lines().map(str::trim).filter(|l| !l.is_empty());
+        let mut all: Vec<u64> = each.map(|l| self.hasher.hash_one(l)).collect();
+        all.sort_unstable();
+        all.dedup();
+        all.into()
     }
 
     /// What to draw for a holder that has this text now. `None`: the default view. `nth`: which of the blocks with this
@@ -122,7 +182,7 @@ impl Choices {
         // The document has not been parsed with this text.
         self.last += 1;
         place.block = Some(self.last);
-        self.gone.push(Block { id: self.last, text: place.text, view: None });
+        self.gone.push(Block { id: self.last, text: place.text, lines: Box::default(), view: None });
         self.make_room();
         Some(self.last)
     }
@@ -182,6 +242,12 @@ impl Choices {
         let extra = self.gone.len().saturating_sub(MOST_KEPT);
         self.gone.drain(..extra);
     }
+}
+
+/// The share of common lines, in thousandths. Both are sorted.
+fn alike(a: &[u64], b: &[u64]) -> usize {
+    let common = a.iter().filter(|l| b.binary_search(l).is_ok()).count();
+    (2000 * common).checked_div(a.len() + b.len()).unwrap_or(0)
 }
 
 /// The block of the document that a place shows, or the one it showed before the text became another one.
@@ -373,6 +439,52 @@ mod tests {
         }
     }
 
+    /// A block is removed and another one is edited before the text is parsed again.
+    #[test]
+    fn an_edited_block_is_told_from_a_removed_one_by_its_lines() {
+        let (x, a, edited) = ("w {\n x\n y\n}", "w {\n a\n b\n}", "w {\n a\n c\n}");
+        for (before, number, after, want) in [
+            (&[x, a][..], 1, &[edited][..], &[Some(20)][..]),
+            (&[a, x], 0, &[edited], &[Some(20)]),
+            (&["p", x, a, "q"], 2, &["p", edited, "q"], &[None, Some(20), None]),
+            (&[x, "m", a], 2, &["m", edited], &[None, Some(20)]),
+            // Two are edited and one is removed: each finds its own.
+            (&[x, "m\nn", a], 2, &["m\no", edited], &[None, Some(20)]),
+            // Nothing in common: the first one left.
+            (&["b", "c"], 0, &["d"], &[Some(20)]),
+        ] {
+            let mut c = chosen(before, number);
+            c.sync(&texts(after));
+            assert_eq!(of_blocks(&c), want, "{before:?} {after:?}");
+        }
+    }
+
+    /// The large window stays open on a block that is removed, or cut and put back, and a view is chosen there.
+    #[test]
+    fn a_removed_block_without_a_choice_can_still_be_given_one() {
+        let mut c = Choices::default();
+        c.sync(&texts(&["a", "b"]));
+        let block = c.blocks[1].id;
+        c.sync(&texts(&["a"]));
+        c.set(block, 20);
+        assert_eq!(c.view(block), Some(20));
+        c.sync(&texts(&["a", "b"]));
+        assert_eq!((c.blocks[1].id, of_blocks(&c)), (block, vec![None, Some(20)]));
+    }
+
+    #[test]
+    fn a_choice_does_not_go_to_a_removed_block_with_the_same_text() {
+        for (all, number, between, back, want) in [
+            (&["p", "a", "a"][..], 1, &["p"][..], &["p", "a", "a"][..], &[None, Some(20), None][..]),
+            (&["a", "a"], 0, &[], &["a"], &[Some(20)]),
+        ] {
+            let mut c = chosen(all, number);
+            c.sync(&texts(between));
+            c.sync(&texts(back));
+            assert_eq!(of_blocks(&c), want, "{all:?} {back:?}");
+        }
+    }
+
     #[test]
     fn a_block_that_comes_back_has_its_choice() {
         let mut c = chosen(&["a", "b"], 1);
@@ -414,7 +526,6 @@ mod tests {
         let mut c = Choices::default();
         for i in 0..MOST_KEPT + 10 {
             c.sync(&[i.to_string()]);
-            c.set(c.blocks[0].id, 1);
             c.sync(&[]);
         }
         assert_eq!(c.gone.len(), MOST_KEPT);
