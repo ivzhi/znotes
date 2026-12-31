@@ -45,7 +45,10 @@ mod rows;
 mod shapes;
 mod spawn;
 mod strings;
+#[allow(dead_code)] // the program reads all of the language
+mod structurizr_lines;
 mod structurizr_says;
+mod structurizr_scan;
 mod svg_clean;
 mod sync;
 mod tab;

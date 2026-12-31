@@ -203,6 +203,7 @@ pub fn of_trouble(trouble: &Trouble) -> &[View] {
     let views: Option<&Views> = match trouble {
         Trouble::Failed(failure) => Some(&failure.views),
         Trouble::OfView(views, _) => Some(views),
+        Trouble::At(_, trouble) => return of_trouble(trouble),
         _ => None,
     };
     views.map_or(&NONE, |v| v)

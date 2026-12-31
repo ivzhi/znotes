@@ -212,6 +212,7 @@ impl Engine {
                 line: number(part(2)) as u32,
                 message: part(3),
                 file: number(part(4)) as u32,
+                top: 0,
                 code: String::new(),
                 views: Views::default(),
             }),
@@ -224,12 +225,13 @@ impl Engine {
     pub fn draw_view(
         &self,
         text: &str,
+        files: &structurizr::Files,
         dark: bool,
         font: &str,
         view: Option<u64>,
         tell: impl FnOnce(&Views),
     ) -> Result<Drawing, Failure> {
-        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, view, tell)?;
+        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, files, view, tell)?;
         match self.draw(&scene, dark, font, Bounds::NONE) {
             Ok(drawing) => Ok(Drawing { kind: kind.into(), title, warnings, views, ..drawing }),
             Err(failure) => Err(Failure { views, ..failure }),

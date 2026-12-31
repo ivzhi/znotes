@@ -4,9 +4,10 @@ use crate::address::Address;
 use crate::app::{folder_of, later, App};
 use crate::diagram::{Answer, Place};
 use crate::diagram_load::Trouble;
+use crate::diagram_wire::Language;
 use crate::image_load::Loaded;
-use crate::include_scan;
 use crate::includes::{self, Access, Needs, Page, Problem};
+use crate::{include_scan, structurizr_scan};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,8 +30,13 @@ impl Includes {
 
 impl App {
     /// For a diagram with this text. `None`: it includes nothing.
-    pub fn access(&mut self, key: u64, text: &str) -> Option<Arc<Access>> {
-        let tab = self.tabs.get(&key).filter(|_| include_scan::includes(text))?;
+    pub fn access(&mut self, key: u64, language: Language, text: &str) -> Option<Arc<Access>> {
+        let includes = match language {
+            Language::Mermaid => false,
+            Language::PlantUml => include_scan::includes(text),
+            Language::Structurizr => structurizr_scan::includes(text),
+        };
+        let tab = self.tabs.get(&key).filter(|_| includes)?;
         let folder = folder_of(tab.doc);
         if tab.includes.access.epoch == 0 || tab.includes.access.folder != folder {
             self.change_access(key, |a| a.folder = folder);
@@ -85,7 +91,10 @@ impl App {
     pub fn grant(&mut self, key: u64, needs: Needs, what: &str) {
         match what {
             "files" => {
-                self.change_access(key, |a| a.files.extend(needs.files));
+                self.change_access(key, |a| {
+                    a.files.extend(needs.files);
+                    a.folders.extend(needs.folders);
+                });
                 self.draw_again(key);
             }
             "web" => {
@@ -140,8 +149,14 @@ impl App {
     }
 
     /// As `access`, for the text of a picture: its relative paths start in the folder of its file.
-    pub fn access_from(&mut self, key: u64, text: &str, base: Option<PathBuf>) -> Option<Arc<Access>> {
-        let access = self.access(key, text)?;
+    pub fn access_from(
+        &mut self,
+        key: u64,
+        language: Language,
+        text: &str,
+        base: Option<PathBuf>,
+    ) -> Option<Arc<Access>> {
+        let access = self.access(key, language, text)?;
         match base {
             Some(base) if access.folder.as_ref() != Some(&base) => {
                 let mut access = (*access).clone();
