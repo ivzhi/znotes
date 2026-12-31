@@ -370,6 +370,8 @@ texts! {
     ALLOW: "Разрешить", "Allow";
     // note: before a list of addresses that a diagram includes; under it is the button "Load"
     WEB_FILES: "Диаграмма подключает файлы из интернета:", "The diagram includes files from the internet:";
+    // note: above such a list, when there is no place for all of it; there is no button "Allow" or "Load" then
+    LONG_LIST: "Список слишком длинный и не виден здесь целиком, поэтому разрешить его нельзя. Попробуйте расширить окно.", "The list is too long to be seen here as a whole, so it cannot be allowed. Try a wider window.";
     SAVE_TO_INCLUDE: "Сохраните файл, чтобы диаграмма могла подключать другие файлы", "Save the file so that the diagram can include other files";
     // note: a folder or a device instead of a file; {} is its path
     NOT_A_FILE: "Это не обычный файл: {}", "Not an ordinary file: {}";
