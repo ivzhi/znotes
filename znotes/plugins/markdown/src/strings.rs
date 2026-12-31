@@ -274,6 +274,10 @@ texts! {
     DSL_NOT_FOUND: "Нет элемента, связи или вида с именем {}", "There is no element, relationship or view named {}";
     // note: values: a name; a command of the diagram such as !script; the number of its line
     DSL_NOT_FOUND_AFTER: "Нет элемента, связи или вида с именем {}. Возможно, его создаёт {} в строке {}: znotes эту команду не выполняет", "There is no element, relationship or view named {}. Maybe it is made by {} in line {}: znotes does not run this command";
+    // note: an error in the text of a diagram; {} is the name of an element; instances run in deployment environments
+    DSL_NO_INSTANCES: "У {} нет экземпляров ни в одной среде", "{} has no instances in any environment";
+    // note: an error in the text of a diagram; {} is a condition that chooses elements or relationships, in the Structurizr language
+    DSL_NOTHING_FOUND: "По этому условию ничего не найдено: {}", "Nothing matches this expression: {}";
     // note: an error in the text of a diagram; {} is the name of something in it
     DSL_WRONG_NAME: "В имени могут быть только латинские буквы, цифры, _ и -: {}", "A name can have only Latin letters, digits, _ and -: {}";
     // note: an error in the text of a diagram; {} is the key of a view
@@ -328,6 +332,8 @@ texts! {
     DSL_TOO_MANY_VIEWS: "Видов больше {}", "More than {} views";
     // note: {} is a number; steps of dynamic views, which show in what order elements work
     DSL_TOO_MANY_STEPS: "Шагов в динамических видах больше {}", "More than {} steps in dynamic views";
+    // note: "!elements", "!relationships" and "archetypes" are words of the Structurizr language; {} is a number
+    DSL_TOO_MANY_CHANGES: "!elements, !relationships и archetypes раздают больше {} тегов и свойств", "!elements, !relationships and archetypes hand out more than {} tags and properties";
     // note: an error in the text of a diagram; KB are kilobytes
     DSL_TOO_LONG_TEXT: "Слишком длинный текст: у названия, технологии, тега и ключа — до 1 КБ, у описания — до 4 КБ", "The text is too long: a name, a technology, a tag and a key take up to 1 KB, a description up to 4 KB";
     // note: an error in the text of a diagram; "!const" and "!var" are words of its language; KB and MB are kilobytes and megabytes
@@ -340,6 +346,8 @@ texts! {
     DSL_NO_STYLE: "Оформление из строк {} не поддерживается и пропущено", "The styling in lines {} is not supported and was skipped";
     // note: under a diagram; {} are numbers of lines; #rrggbb is how a color is written
     DSL_NO_COLOR: "Цвета из строк {} не применены: нужен #rrggbb или известное имя цвета", "The colors in lines {} were not applied: they must be #rrggbb or a known color name";
+    // note: under a diagram; {} are numbers of lines
+    DSL_NO_NUMBER: "Числа из строк {} не применены как есть: нужно целое число в допустимых пределах", "The numbers in lines {} were not applied as written: they must be whole numbers within the limits";
     // note: under a diagram, when a block has several of them: "Showing 1 of 3"
     SHOWN_OF: "Показано {} из {}", "Showing {} of {}";
     // note: under a diagram; ELK is a way to lay it out

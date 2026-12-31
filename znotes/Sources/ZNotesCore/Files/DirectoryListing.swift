@@ -263,12 +263,16 @@ public enum FilePath {
 
     public static func join(_ folder: String, _ name: String) -> String { folder == root ? root + name : folder + "/" + name }
 
+    // By bytes, as the disk sees a path. By characters Swift takes seconds to get back through a long name (quadratic in a
+    // row of flags), and a slash with a combining mark after it is not found.
     public static func parent(_ path: String) -> String {
-        guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { return root }
+        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")), slash != path.startIndex else { return root }
         return String(path[..<slash])
     }
 
-    public static func name(_ path: String) -> String { path.lastIndex(of: "/").map { String(path[path.index(after: $0)...]) } ?? path }
+    public static func name(_ path: String) -> String {
+        path.utf8.lastIndex(of: UInt8(ascii: "/")).map { String(path[path.utf8.index(after: $0)...]) } ?? path
+    }
 
     /// Is the path somewhere inside the folder?
     public static func isInside(_ path: String, _ folder: String) -> Bool {

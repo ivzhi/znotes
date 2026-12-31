@@ -154,6 +154,28 @@ final class MarkdownDslE2ETests: MarkdownTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), body)
     }
 
+    // IVZH-403: an image whose file includes only a folder outside. Its frame has at once the height of the whole question,
+    // and the answer is enough for the picture.
+    func testAnImageThatIncludesAFolderOutside() throws {
+        let long = "shared-" + String(repeating: "W", count: 200), far = long + "/" + long
+        for folder in ["doc/c4", far] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        _ = try file("\(far)/bob.dsl", "bob = person \"Bob\"")
+        _ = try file("doc/c4/x.dsl", "workspace {\nmodel {\n!include ../../\(far)\n}\n}\n")
+        let text = "top\n\n![](c4/x.dsl)\n\nend\n", url = try file("doc/a.md", text)
+        try launch([["op": "window-width", "size": 700], open(url), command("mode-wysiwyg"), state("\"c4/x.dsl\":\"frame+", timeout: 40), md("first"),
+                    pause(1200), md("later"), command("test-press-load", "c4/x.dsl"), state("\"c4/x.dsl\":\"image", timeout: 40),
+                    ["op": "save"], pause(300)])
+        let frame = { (name: String) in try XCTUnwrap((self.json(name + ".md")["images"] as? [String: String])?["c4/x.dsl"], name) }
+        let first = try frame("first")
+        XCTAssertTrue(first.hasPrefix("frame+ Диаграмма подключает файлы не из папки документа:\n"), first)
+        XCTAssertTrue(first.contains("/\(far)/ ("), first)
+        XCTAssertFalse(first.hasSuffix(" cut"), first)
+        XCTAssertEqual(try frame("later"), first)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
     // AC-2, AC-19 for a block, FR-20: code of another language stays code, and a diagram stays a diagram with an error in it.
     func testBlocks() throws {
         let text = "```dsl\n\(acpi)```\n\n```dsl\n\(shop)```\n\n```structurizr-dsl\nmodel {\n}\n```\n"
@@ -164,7 +186,9 @@ final class MarkdownDslE2ETests: MarkdownTestCase {
                     select(word, 9), type("work"), until("document.querySelectorAll('.diagram .bad').length", "2"), pause(700), eval(label, "broken"),
                     command("mode-wysiwyg"), state("\"formatted\":true"), state("workspace {"), pause(700), md("formatted"),
                     select(word, 4), type("workspace"), select(0), state("\"label\":\"Контекст системы", timeout: 40),
-                    command("mode-split"), until(label, "Контекст системы"), eval("document.querySelectorAll('.diagram .bad').length", "errors"),
+                    command("mode-split"), until(label, "Контекст системы"),
+                    // The error stays with the last picture until there is a new one.
+                    until("document.querySelectorAll('.diagram .bad').length", "1"), eval("document.querySelectorAll('.diagram .bad').length", "errors"),
                     ["op": "save"], pause(300)])
         XCTAssertEqual(try value("count"), "2")
         XCTAssertTrue(try value("code").contains("DefinitionBlock"))

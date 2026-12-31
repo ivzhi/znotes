@@ -18,11 +18,13 @@ struct Frame {
     name: String,
     about: String,
     look: Look,
+    is_group: bool,
     depth: usize,
 }
 
 struct Frames<'a> {
     work: &'a Work,
+    dark: bool,
     all: Vec<Frame>,
     of_elements: HashMap<usize, usize>,
     /// By what is around it and its name.
@@ -52,13 +54,15 @@ impl Frames<'_> {
         let (mut name, mut technology, mut look) = (its.name.to_string(), "", Look::default());
         if its.kind == Kind::Node {
             technology = &its.technology;
-            look = self.work.styles.look(false, its.tags.iter());
+            look = self.work.styles.look(false, self.dark, its.tags.iter());
             if let Some(count) = its.deployed.as_ref().map(|d| &*d.count).filter(|c| *c != "1") {
                 name = format!("{name} x{count}");
             }
         }
-        let (line, url, about) = (its.line, its.url.clone(), about(its.kind, technology));
-        let frame = self.add(Frame { outer, line, url, name, about, look, depth: self.depth(outer) })?;
+        let about = about(self.work, its.kind, technology);
+        let (line, url) = (its.line, its.url.clone());
+        let frame =
+            self.add(Frame { outer, line, url, name, about, look, is_group: false, depth: self.depth(outer) })?;
         self.of_elements.insert(element, frame);
         Ok(frame)
     }
@@ -82,7 +86,8 @@ impl Frames<'_> {
                     None => {
                         let (line, name, depth) = (group.line, name.to_string(), self.depth(around));
                         let (outer, about, look) = (around, String::new(), Look::default());
-                        let frame = self.add(Frame { outer, line, url: None, name, about, look, depth })?;
+                        let frame =
+                            self.add(Frame { outer, line, url: None, name, about, look, is_group: true, depth })?;
                         self.of_groups.insert(key, frame);
                         frame
                     }
@@ -93,9 +98,9 @@ impl Frames<'_> {
     }
 }
 
-/// `[Container: Java]`, as Structurizr writes it.
-fn about(kind: Kind, technology: &str) -> String {
-    match kind.tag() {
+/// `[Container: Java]`, as Structurizr writes it, with the word of the author for the kind.
+fn about(work: &Work, kind: Kind, technology: &str) -> String {
+    match kind.tag().map(|k| work.terms.get(k).map_or(k, |term| &**term)) {
         Some(kind) if technology.is_empty() => format!("[{kind}]"),
         Some(kind) => format!("[{kind}: {technology}]"),
         None if technology.is_empty() => String::new(),
@@ -137,10 +142,36 @@ fn color(name: &str, color: Option<Color>, out: &mut String) {
     }
 }
 
-fn colors(look: &Look, out: &mut String) {
+fn number(name: &str, number: Option<u16>, out: &mut String) {
+    if let Some(n) = number {
+        let _ = write!(out, ",\"{name}\":{n}");
+    }
+}
+
+/// Of an element or a frame.
+fn looks(look: &Look, out: &mut String) {
     color("back", look.background, out);
     color("fore", look.color, out);
     color("edge", look.stroke, out);
+    if let Some(dash) = look.dash {
+        field("border", dash_name(dash), out);
+    }
+    let numbers = [
+        ("wide", look.width),
+        ("high", look.height),
+        ("stroke", look.stroke_width),
+        ("size", look.font_size),
+        ("alpha", look.opacity),
+    ];
+    numbers.into_iter().for_each(|(name, n)| number(name, n, out));
+}
+
+fn dash_name(dash: Dash) -> &'static str {
+    match dash {
+        Dash::Solid => "solid",
+        Dash::Dashed => "dashed",
+        Dash::Dotted => "dotted",
+    }
 }
 
 /// What stands at the end of a line.
@@ -153,7 +184,7 @@ enum End {
 /// Such a relationship may have a look of its own.
 const RESPONSE: &str = "Relationship/Response";
 
-pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result<String, Failure> {
+pub fn scene(work: &Work, view: &View, content: &Content, dark: bool) -> std::result::Result<String, Failure> {
     let model = &work.model;
     // In the order of the text: a new relationship does not move everything else.
     let mut elements = content.elements.clone();
@@ -161,7 +192,7 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
     let mut relations = content.relations.clone();
     relations.sort_unstable();
 
-    let mut frames = Frames { work, all: Vec::new(), of_elements: HashMap::new(), of_groups: HashMap::new() };
+    let mut frames = Frames { work, dark, all: Vec::new(), of_elements: HashMap::new(), of_groups: HashMap::new() };
     let mut out = String::from("{\"nodes\":[");
     let mut ends = HashMap::new();
     let mut n = 0;
@@ -173,7 +204,7 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         }
         ends.insert(e, End::Element(n));
         let around = frames.around(e)?.map_or(-1, |f| f as i64);
-        let look = work.styles.look(false, model.tags_of_element(e));
+        let look = work.styles.look(false, dark, model.tags_of_element(e));
         let shape = match look.shape {
             None if its.kind == Kind::Person => Shape::Person,
             None => Shape::Box,
@@ -187,13 +218,14 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
             out,
             "{comma}{{\"in\":{around},\"line\":{},\"shape\":\"{}\"",
             work.places.top(its.line),
-            shape_name(shape)
+            shape.name()
         );
         field("name", &its.name, &mut out);
-        field("about", &about(whole.kind, &whole.technology), &mut out);
-        field("text", text, &mut out);
+        let kind = about(work, whole.kind, &whole.technology);
+        field("about", if look.metadata == Some(false) { "" } else { &kind }, &mut out);
+        field("text", if look.description == Some(false) { "" } else { text }, &mut out);
         address(model.url_of_element(e), &mut out);
-        colors(&look, &mut out);
+        looks(&look, &mut out);
         out.push('}');
         n += 1;
     }
@@ -205,12 +237,12 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
             out,
             "{comma}{{\"in\":{outer},\"line\":{},\"group\":{}",
             work.places.top(frame.line),
-            frame.about.is_empty()
+            frame.is_group
         );
         field("name", &frame.name, &mut out);
-        field("about", &frame.about, &mut out);
+        field("about", if frame.look.metadata == Some(false) { "" } else { &frame.about }, &mut out);
         address(frame.url.as_ref(), &mut out);
-        colors(&frame.look, &mut out);
+        looks(&frame.look, &mut out);
         out.push('}');
     }
     out.push_str("],\"relations\":[");
@@ -219,13 +251,9 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         let its = &model.relations[r];
         let is_response = step.is_some_and(|s| s.is_response);
         let response = is_response.then(|| RESPONSE.into());
-        let look = work.styles.look(true, model.tags_of_relation(r).chain(&response));
-        let dash = match look.dash {
-            Some(Dash::Solid) => "solid",
-            Some(Dash::Dotted) => "dotted",
-            // As in Structurizr.
-            Some(Dash::Dashed) | None => "dashed",
-        };
+        let look = work.styles.look(true, dark, model.tags_of_relation(r).chain(&response));
+        // As in Structurizr.
+        let dash = dash_name(look.dash.unwrap_or(Dash::Dashed));
         let comma = if n > 0 { "," } else { "" };
         let _ =
             write!(out, "{comma}{{\"line\":{},\"dash\":\"{dash}\",\"back\":{is_response}", work.places.top(its.line));
@@ -253,6 +281,14 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         field("about", &technology, &mut out);
         address(step.and_then(|s| s.url.as_ref()).or_else(|| model.url_of_relation(r)), &mut out);
         color("fore", look.color, &mut out);
+        let numbers = [
+            ("thick", look.thickness),
+            ("size", look.font_size),
+            ("alpha", look.opacity),
+            ("wide", look.width),
+            ("at", look.position),
+        ];
+        numbers.into_iter().for_each(|(name, n)| number(name, n, &mut out));
         out.push('}');
     }
     let direction = match view.direction {
@@ -262,17 +298,10 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         Direction::Left => "RL",
     };
     let _ = write!(out, "],\"direction\":\"{direction}\"");
+    number("ranks", view.ranks, &mut out);
+    number("gaps", view.gaps, &mut out);
     field("title", &view.title, &mut out);
     field("text", &view.description, &mut out);
     out.push('}');
     Ok(out)
-}
-
-fn shape_name(shape: Shape) -> &'static str {
-    match shape {
-        Shape::Box => "box",
-        Shape::Person => "person",
-        Shape::Cylinder => "cylinder",
-        Shape::Pipe => "pipe",
-    }
 }

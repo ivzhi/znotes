@@ -231,7 +231,7 @@ impl Engine {
         which: structurizr::Which,
         tell: impl FnOnce(&Views),
     ) -> Result<Drawing, Failure> {
-        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, files, which, tell)?;
+        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, files, dark, which, tell)?;
         match self.draw(&scene, dark, font, Bounds::NONE) {
             Ok(drawing) => Ok(Drawing { kind: kind.into(), title, warnings, views, ..drawing }),
             Err(failure) => Err(Failure { views, ..failure }),

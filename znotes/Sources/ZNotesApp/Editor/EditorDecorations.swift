@@ -278,7 +278,13 @@ final class EditorDecorations {
         guard let first = changed.first else { return }
         let anchor = anchor(ifChangedFrom: first.location)
         // One by one: edits reported together become one range from the first to the last.
-        for r in changed { storage.edited(.editedAttributes, range: r, changeInLength: 0) }
+        // Each in an editing session of its own: at its end TextKit is done with the range. Without one it keeps the range until
+        // the next layout, and a letter typed before that would move the caret to the end of the range.
+        for r in changed {
+            storage.beginEditing()
+            storage.edited(.editedAttributes, range: r, changeInLength: 0)
+            storage.endEditing()
+        }
         // TextKit forgets the layout, but only an edit of the user makes the view ask for a new one.
         textView.needsLayout = true
         editor?.decorationsChanged()

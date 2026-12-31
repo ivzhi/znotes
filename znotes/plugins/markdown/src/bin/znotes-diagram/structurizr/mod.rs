@@ -5,6 +5,7 @@
 //! The text may be written by anybody. So it is read without recursion, everything that grows is counted before it is
 //! made, and nothing is taken from outside: no files but those that the plugin gives, no variables of the environment.
 
+mod expression;
 mod model;
 mod parse;
 mod scene;
@@ -32,8 +33,12 @@ const MOST_STEPS_OF_ALL: usize = 10_000;
 /// Of a name, a technology, a tag, a key; of a description. In bytes, with the values of constants in them.
 const LONGEST_NAME: usize = 1 << 10;
 const LONGEST_DESCRIPTION: usize = 4 << 10;
+/// Tags, properties and elements that `!elements`, `!relationships` and archetypes hand out: one line may do it for all.
+const MOST_CHANGES: usize = 1_000_000;
 /// So many lines are named in a warning.
 const MOST_LINES: usize = 10;
+/// Of `autoLayout`.
+const MOST_DISTANCE: u16 = 1000;
 
 /// What the text includes, with numbers from 1 as in `Link`.
 #[derive(Default)]
@@ -63,6 +68,7 @@ impl Wrong {
             | Says::TooManyRelations
             | Says::TooManyViews
             | Says::TooManySteps
+            | Says::TooManyChanges
             | Says::TooLongText
             | Says::TooManyIncludes
             | Says::TooLongValues => Fault::Limit,
@@ -118,8 +124,14 @@ fn no_such_key(key: &str, all: &[String]) -> Failure {
     failure
 }
 
-/// `tell` gets the list of views before anything that may take long.
-pub fn read(text: &str, files: &Files, which: Which, tell: impl FnOnce(&Views)) -> std::result::Result<Drawn, Failure> {
+/// `dark`: the theme of the app. `tell` gets the list of views before anything that may take long.
+pub fn read(
+    text: &str,
+    files: &Files,
+    dark: bool,
+    which: Which,
+    tell: impl FnOnce(&Views),
+) -> std::result::Result<Drawn, Failure> {
     let work = parse::parse(text, files)?;
     let (views, its) = match which.key {
         Some(key) => {
@@ -141,9 +153,13 @@ pub fn read(text: &str, files: &Files, which: Which, tell: impl FnOnce(&Views)) 
     };
     let its = &work.views[its];
     let content = select::content(&work, its).map_err(failed)?;
-    let scene = scene::scene(&work, its, &content).map_err(failed)?;
-    let warnings =
-        [(Says::Incomplete, &work.not_run), (Says::NoStyle, &work.no_style), (Says::NoColor, &work.no_color)];
+    let scene = scene::scene(&work, its, &content, dark).map_err(failed)?;
+    let warnings = [
+        (Says::Incomplete, &work.not_run),
+        (Says::NoStyle, &work.no_style),
+        (Says::NoColor, &work.no_color),
+        (Says::NoNumber, &work.no_number),
+    ];
     let warnings = warnings.into_iter().filter(|w| !w.1.is_empty()).map(|(says, lines)| {
         let mut lines: Vec<u32> = lines.iter().map(|l| work.places.top(l.0)).collect();
         lines.dedup();

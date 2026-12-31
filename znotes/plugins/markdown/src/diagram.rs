@@ -468,6 +468,8 @@ fn text_of(says: Says) -> &'static Text {
         Says::Exists => &strings::DSL_EXISTS,
         Says::NotFound => &strings::DSL_NOT_FOUND,
         Says::NotFoundAfter => &strings::DSL_NOT_FOUND_AFTER,
+        Says::NoInstances => &strings::DSL_NO_INSTANCES,
+        Says::NothingFound => &strings::DSL_NOTHING_FOUND,
         Says::WrongName => &strings::DSL_WRONG_NAME,
         Says::WrongKey => &strings::DSL_WRONG_KEY,
         Says::WrongValue => &strings::DSL_WRONG_VALUE,
@@ -495,12 +497,14 @@ fn text_of(says: Says) -> &'static Text {
         Says::TooManyRelations => &strings::DSL_TOO_MANY_RELATIONS,
         Says::TooManyViews => &strings::DSL_TOO_MANY_VIEWS,
         Says::TooManySteps => &strings::DSL_TOO_MANY_STEPS,
+        Says::TooManyChanges => &strings::DSL_TOO_MANY_CHANGES,
         Says::TooLongText => &strings::DSL_TOO_LONG_TEXT,
         Says::TooLongValues => &strings::DSL_TOO_LONG_VALUES,
         Says::TooManyIncludes => &strings::DSL_TOO_MANY_INCLUDES,
         Says::Incomplete => &strings::DSL_INCOMPLETE,
         Says::NoStyle => &strings::DSL_NO_STYLE,
         Says::NoColor => &strings::DSL_NO_COLOR,
+        Says::NoNumber => &strings::DSL_NO_NUMBER,
     }
 }
 
