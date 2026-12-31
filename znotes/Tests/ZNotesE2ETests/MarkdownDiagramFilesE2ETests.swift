@@ -423,10 +423,11 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
                         state("\"\(puml)\":\"frame", timeout: 40), state(tooLong), pause(500), md("narrow"), ["op": "snapshot", "path": path(picture + "-narrow.png")],
                         press(puml), pause(500), md("pressed"),
                         ["op": "window-width", "size": 1000], pause(500), md("wide"), ["op": "snapshot", "path": path(picture + "-wide.png")],
-                        ["op": "window-width", "size": 420], pause(500), press(puml), pause(500), md("again"),
+                        // The button is still there for a moment.
+                        ["op": "window-width", "size": 420], press(puml), pause(500), md("at once"), press(puml), pause(500), md("again"),
                         ["op": "window-width", "size": 1000], pause(500), press(puml), pause(500), md("allowed")])
             let question = "\(web)\n\(addresses.joined(separator: "\n")) ("
-            for step in ["narrow", "pressed", "again"] {
+            for step in ["narrow", "pressed", "at once", "again"] {
                 let frame = try XCTUnwrap(images(step)[puml], step)
                 XCTAssertTrue(frame.hasPrefix("frame \(tooLong)\n\(question)"), "\(picture), \(step): \(frame.prefix(300))")
                 XCTAssertFalse(frame.hasSuffix(" cut"), "\(picture), \(step): the reason is not seen")
