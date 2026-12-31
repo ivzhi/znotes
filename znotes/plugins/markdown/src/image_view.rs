@@ -111,8 +111,9 @@ impl Asked {
     }
 
     /// How high a frame has to be in this place: for the text next to the button, or without one if there is no place for
-    /// a text there, or if with it the frame would be higher than it can be. The scroller counts as shown: a frame without a button is lower, and with the place of a scroller
-    /// that is not needed any more it would have a button again, and the scroller, and so on without end.
+    /// a text there, or if with it the frame would be higher than it can be. The scroller counts as shown: a frame
+    /// without a button is lower, and with the place of a scroller that is not needed any more it would have a button
+    /// again, and the scroller, and so on without end.
     pub fn height(&self, area: &Area, in_block: bool) -> Option<f32> {
         let beside = self.beside()?;
         if area.width - area.scroller - beside >= READABLE {

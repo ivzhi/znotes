@@ -426,6 +426,7 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         let height = try XCTUnwrap(sides.last)
         XCTAssertLessThan(height, 10_000)
         XCTAssertLessThanOrEqual(height, heightOfText(text, width: try XCTUnwrap(sides.first) - 21) + 4)
+        XCTAssertGreaterThanOrEqual(height, heightOfText(text, width: try XCTUnwrap(sides.first) - 20) + 4)
     }
 
     // IVZH-389: the height of one question is not taken for the next one, nor that of one width for another.
