@@ -583,6 +583,28 @@ final class FileRelocatorTests: XCTestCase {
         XCTAssertFalse(exists(root + "/f198.txt"))
     }
 
+    /// A very long composed character in the name field: the window goes on, and the system refuses the name.
+    func testLongPastedNameIsRefusedAtOnce() throws {
+        let a = try file("a.txt")
+        showRoot()
+        for unit in ["\u{915}\u{94D}", "\u{1F1E6}"] {
+            let name = String(repeating: unit, count: 30_000)
+            let field = try startField(a)
+            let editor = try XCTUnwrap(field.field.currentEditor() as? NSTextView)
+            editor.selectAll(nil)
+            let start = Date()
+            editor.insertText(name, replacementRange: editor.selectedRange())
+            wc.window?.displayIfNeeded()
+            try press(36, "\r")
+            waitUntil("the reason") { !field.reason.isHidden }
+            wc.window?.displayIfNeeded()
+            XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+            XCTAssertEqual((field.field.stringValue as NSString).length, (name as NSString).length, "the name is not cut")
+            field.close()
+        }
+        XCTAssertEqual(read(a), "text")
+    }
+
     /// ↩ is pressed, the field goes before the answer.
     func testReasonComesAfterTheFieldIsGone() throws {
         let a = try file("a.txt")

@@ -5,8 +5,8 @@ import ZNotesCore
 
 @testable import ZNotesApp
 
-/// The multi-line fields of the regex editor and of the encoding sheet with very long composed characters: TextKit gets
-/// the text in pieces, and the text itself stays what it was.
+/// The fields of the regex editor and of the encoding sheet with very long composed characters: TextKit gets the text in
+/// pieces, and the text itself stays what it was.
 @MainActor
 final class ToolFieldLongCharactersTests: XCTestCase {
     private var root: URL!
@@ -156,6 +156,117 @@ final class ToolFieldLongCharactersTests: XCTestCase {
                            NSFont.monospacedSystemFont(ofSize: 12, weight: .regular))
             XCTAssertEqual(storage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, .textColor)
         }
+    }
+
+    /// Long enough to take many seconds as one piece.
+    private let longTexts: [String] = [
+        String(repeating: "\u{915}\u{94D}", count: 30_000),
+        String(repeating: "\u{1F1E6}", count: 30_000),
+        "a" + String(repeating: "\u{301}", count: 60_000),
+        String(repeating: "\u{1100}", count: 60_000),
+        String(repeating: "\u{1F468}\u{200D}", count: 20_000),
+    ]
+
+    private func assertQuick(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ work: () -> Void) {
+        let start = Date()
+        work()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2, what, file: file, line: line)
+    }
+
+    private func show(_ window: NSWindow?) {
+        window?.contentView?.layoutSubtreeIfNeeded()
+        window?.displayIfNeeded()
+        CATransaction.flush()
+    }
+
+    private func editor(of field: NSTextField) throws -> NSTextView {
+        XCTAssertTrue(field.window?.makeFirstResponder(field) ?? false)
+        return try XCTUnwrap(field.currentEditor() as? NSTextView)
+    }
+
+    func testOneLineFieldsTakeLongTextAtOnce() throws {
+        let wc = makeWindow()
+        wc.apply(RegexEditorState())
+        for (n, text) in longTexts.enumerated() {
+            for field in [wc.patternField, wc.replacementField] {
+                let name = "text \(n) in \(field.accessibilityLabel() ?? "")"
+                field.stringValue = ""
+                var view = try editor(of: field)
+                assertQuick("paste " + name) { paste(text, into: view); show(wc.window) }
+                assertQuick("type " + name) {
+                    edit(view) { view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                    show(wc.window)
+                }
+                assertQuick("leave " + name) { wc.window?.makeFirstResponder(nil); show(wc.window) }
+                XCTAssertEqual(Array(field.stringValue.utf16), Array((text + "x").utf16), name)
+                assertQuick("enter " + name) {
+                    view = (try? editor(of: field)) ?? view
+                    show(wc.window)
+                }
+                XCTAssertEqual(copied(from: view), text + "x", name)
+                wc.window?.makeFirstResponder(nil)
+                assertQuick("set " + name) { field.stringValue = text; show(wc.window) }
+            }
+        }
+    }
+
+    func testSavedLongTextDoesNotDelayTheWindow() throws {
+        for (n, text) in longTexts.enumerated() {
+            var state = RegexEditorState()
+            state.pattern = text
+            state.replacement = text
+            state.save(to: root.appendingPathComponent("regex-editor.json"))
+            assertQuick("text \(n)") {
+                let wc = makeWindow()
+                show(wc.window)
+                XCTAssertEqual((wc.patternField.stringValue as NSString).length, (text as NSString).length)
+                wc.window?.close()
+            }
+        }
+    }
+
+    /// The cell that draws a long value itself is only for the time the value is long.
+    func testOneLineFieldLooksAsBeforeAfterALongValue() throws {
+        let wc = makeWindow()
+        wc.apply(RegexEditorState())
+        let field = wc.patternField
+        wc.window?.makeFirstResponder(nil)
+        show(wc.window)
+        func drawers() -> [String] { field.subviews.map { String(describing: type(of: $0)) }.sorted() }
+        let before = drawers(), label = field.accessibilityLabel(), placeholder = field.placeholderString
+        for text in longTexts.prefix(2) {
+            field.stringValue = text
+            show(wc.window)
+            XCTAssertEqual(field.accessibilityLabel(), label)
+            field.stringValue = "a"
+            show(wc.window)
+            XCTAssertEqual(drawers(), before)
+            XCTAssertEqual(field.accessibilityLabel(), label)
+            XCTAssertEqual(field.placeholderString, placeholder)
+
+            let view = try editor(of: field)
+            view.selectAll(nil)
+            paste(text, into: view)
+            assertQuick("Return") { view.insertNewline(nil); show(wc.window) }
+            assertQuick("Tab") { (field.currentEditor() as? NSTextView)?.insertTab(nil); show(wc.window) }
+            XCTAssertEqual((field.stringValue as NSString).length, (text as NSString).length)
+            wc.window?.makeFirstResponder(nil)
+            field.stringValue = ""
+        }
+    }
+
+    func testOneLineFieldKeepsItsUndoAndLineBreaks() throws {
+        let wc = makeWindow()
+        wc.apply(RegexEditorState())
+        let view = try editor(of: wc.patternField)
+        view.undoManager?.groupsByEvent = false
+        paste("a\nb\r\nc", into: view)
+        XCTAssertEqual(wc.patternField.stringValue, "a b  c")
+        edit(view) { view.insertText("d", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        XCTAssertTrue(NSApp.sendAction(Selector(("undo:")), to: view, from: nil))
+        XCTAssertEqual(wc.patternField.stringValue, "a b  c")
+        XCTAssertTrue(NSApp.sendAction(Selector(("redo:")), to: view, from: nil))
+        XCTAssertEqual(view.string, "a b  cd")
     }
 
     func testPreviewOfTheEncodingSheetIsInPieces() async throws {

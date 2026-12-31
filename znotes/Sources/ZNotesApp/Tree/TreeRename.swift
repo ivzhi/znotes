@@ -5,7 +5,7 @@ import ZNotesCore
 /// open, the rows of the tree stay as they are.
 final class TreeRename: NSObject, NSTextFieldDelegate {
     let path: String
-    let field = NSTextField()
+    let field: NSTextField = PieceField()
     let reason = TreeReasonView()
     private weak var tree: FolderTree?
     private weak var cell: TreeEntryView?
