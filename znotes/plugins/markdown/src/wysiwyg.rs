@@ -493,9 +493,11 @@ impl Look {
                 let guess = || {
                     let in_line = (area.width / 8.0).max(20.0) as usize;
                     let lines = |l: usize| l.div_ceil(in_line);
-                    let lines: usize = match n.files.is_empty() {
-                        true => n.addresses.iter().map(|a| lines(a.as_str().len())).sum(),
-                        false => n.files.iter().map(|f| lines(f.as_os_str().len())).sum(),
+                    // Addresses are asked for after files and folders.
+                    let disk = || n.files.iter().chain(&n.folders);
+                    let lines: usize = match disk().next() {
+                        None => n.addresses.iter().map(|a| lines(a.as_str().len())).sum(),
+                        Some(_) => disk().map(|f| lines(f.as_os_str().len())).sum(),
                     };
                     FRAME + 16.0 * lines as f32
                 };
@@ -714,7 +716,11 @@ impl Look {
 
     /// Those that waited for a permission are wanted again.
     pub fn retry_pictures(&mut self) -> bool {
-        let waits = |i: &&mut Loaded| matches!(i.load, Load::Undrawn(DiagramTrouble::Include(_)));
+        let waits = |i: &&mut Loaded| match &i.load {
+            Load::Undrawn(DiagramTrouble::At(_, trouble)) => matches!(**trouble, DiagramTrouble::Include(_)),
+            Load::Undrawn(trouble) => matches!(trouble, DiagramTrouble::Include(_)),
+            _ => false,
+        };
         self.images.values_mut().filter(waits).map(|i| i.load = Load::Waiting).count() > 0
     }
 
@@ -1305,6 +1311,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::alert::Alert;
+    use crate::diagram_load::Spot;
 
     fn look(text: &str) -> Look {
         let mut look = Look::new(13.0, true, true, Some(Alert::ALL.map(|a| a.label().en.into())));
@@ -1709,6 +1716,39 @@ mod tests {
         assert_eq!(l.size("b", true, 0.0), (600.0, 150.0));
         assert!(l.images["b"].is_wanted(l.area) && !l.images["a"].is_wanted(l.area));
         assert_eq!(l.hidden(3).count(), 1);
+    }
+
+    /// The height of a frame that asks for files, folders or addresses, before its text is measured.
+    #[test]
+    fn a_question_has_a_height_at_once() {
+        let mut l = look("![x](a)\n");
+        let folders = |all: &[&str]| all.iter().map(PathBuf::from).collect();
+        let files = Needs { files: folders(&["/f"]), ..Needs::default() };
+        let one = Needs { folders: folders(&["/a"]), ..Needs::default() };
+        let both = Needs { files: folders(&["/f"]), folders: folders(&["/a", "/b"]), ..Needs::default() };
+        for (needs, lines) in [(files, 1.0), (one, 1.0), (both, 3.0)] {
+            let load = Load::Undrawn(DiagramTrouble::Include(Problem::Needs(needs)));
+            l.images.insert("a".into(), Loaded::new(load, false));
+            assert_eq!(l.size("a", true, 0.0).1, FRAME + 16.0 * lines);
+        }
+    }
+
+    /// After a permission all images are drawn again that could not include something, wherever that was said to be.
+    #[test]
+    fn images_that_include_something_are_tried_again() {
+        let include = || DiagramTrouble::Include(Problem::NotLoaded("https://a.b/x".into()));
+        let at = |trouble| DiagramTrouble::At(Spot { line: 2, file: None }, Box::new(trouble));
+        for (trouble, want) in [
+            (include(), true),
+            (at(include()), true),
+            (at(DiagramTrouble::NotStructurizr), false),
+            (DiagramTrouble::NotStructurizr, false),
+        ] {
+            let mut l = look("![x](a)\n");
+            l.images.insert("a".into(), Loaded::new(Load::Undrawn(trouble), false));
+            assert_eq!(l.retry_pictures(), want);
+            assert_eq!(l.images["a"].is_wanted(l.area), want);
+        }
     }
 
     #[test]
