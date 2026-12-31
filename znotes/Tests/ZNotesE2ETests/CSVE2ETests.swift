@@ -250,6 +250,28 @@ final class CSVE2ETests: XCTestCase {
         XCTAssertEqual(try selected("delimiter", "undone"), 0, "found by itself, as before")
     }
 
+    /// Only a match of the search can begin between the CR and the LF of a CRLF. That CRLF stays when the lone LFs of the
+    /// selection are few, and when they are so many that they go into the edit.
+    func testASelectionThatBeginsInsideACRLF() throws {
+        for (name, rows) in [("few", 3), ("many", 10_001)] {
+            let head = "a;b\r", part = "\n" + String(repeating: "c;d\n", count: rows)
+            let csv = try file("\(name).csv", head + part)
+            let length = (part as NSString).length
+            try launch([
+                install(), open(csv), checked(1, "semicolon"),
+                ["op": "find", "path": "(?<=\\r)\\n[\\s\\S]*", "flags": ["regex"]], pause(300),
+                ["op": "action", "name": "findNext:"], pause(500), ui("\(name).found"),
+                command("convert"), command("test-done"), has("status", "Разделитель изменён"), ui("\(name).changed"),
+                ["op": "save"], pause(500), ["op": "system-key", "name": "cmd+z"], pause(300), ui("\(name).undone"),
+            ])
+            XCTAssertEqual(try json("\(name).found")["selection"] as? [Int], [4, length], name)
+            let want = head + part.replacingOccurrences(of: ";", with: ",")
+            XCTAssertEqual(Data(try XCTUnwrap(json("\(name).changed")["text"] as? String).utf8), Data(want.utf8), name)
+            XCTAssertEqual(try Data(contentsOf: csv), Data(want.utf8), name)
+            XCTAssertEqual(Data(try XCTUnwrap(json("\(name).undone")["text"] as? String).utf8), Data((head + part).utf8), name)
+        }
+    }
+
     func testTheLineOfExcelGetsTheNewDelimiter() throws {
         let csv = try file("a.csv", "sep=;\na\"b,c;d\n")
         try launch([install(), open(csv), checked(1, "semicolon"), command("convert"), command("test-done"), checked(0, "comma"), ui("changed")])

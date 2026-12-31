@@ -199,11 +199,22 @@ pub fn lone_feeds(text: &str) -> impl Iterator<Item = usize> + '_ {
 }
 
 /// The edits that turn `old` into `converted.text`: bytes of `old` and the text in their place. They do not overlap and go
-/// from the start to the end. `before_feed`: a line feed comes right after `old` in the document.
-pub fn edits<'a>(old: &str, converted: &'a Converted, split: bool, before_feed: bool) -> Vec<(Range<usize>, &'a str)> {
+/// from the start to the end. `after_return`, `before_feed`: a CR comes right before `old` in the document, a line feed right
+/// after it.
+pub fn edits<'a>(
+    old: &str,
+    converted: &'a Converted,
+    split: bool,
+    after_return: bool,
+    before_feed: bool,
+) -> Vec<(Range<usize>, &'a str)> {
     let new = &converted.text;
     let mut edits = Vec::new();
     let mut put = |mut a: Range<usize>, mut b: Range<usize>| {
+        // The LF of a CRLF whose CR is before the edit stays out: znotes would take the two for two breaks and swap them.
+        if after_return && a.start == 0 && old[a.clone()].starts_with('\n') {
+            (a.start, b.start) = (1, b.start + 1);
+        }
         // A CR at the end of an edit and the LF behind it would be taken for two breaks.
         if before_feed && a.end == old.len() && old[a.clone()].ends_with('\r') {
             (a.end, b.end) = (a.end - 1, b.end - 1);
@@ -304,11 +315,28 @@ mod tests {
 
         for (old, before_feed) in [("a;\"1\n2\";b\r\nc;d\n\n;e\r", false), ("a;b\r", true), ("\nx;y\n", false)] {
             let c = convert(old, Some(Semicolon), Comma, &[], &mut |_| true).unwrap();
-            let edits = edits(old, &c, true, before_feed);
+            let edits = edits(old, &c, true, false, before_feed);
             assert!(edits.iter().all(|(_, t)| lone_feeds(t).next().is_none()), "{old:?}: {edits:?}");
             assert!(!before_feed || edits.iter().all(|(r, _)| !old[r.clone()].ends_with('\r')));
             assert_eq!(apply(old, &edits), c.text, "{old:?}");
         }
+    }
+
+    /// A selection may begin between the CR and the LF of a CRLF, and end there.
+    #[test]
+    fn a_selection_inside_a_crlf_keeps_it() {
+        for feeds in [1, FEW_FEEDS + 1] {
+            let old = format!("\n{}c;d\r", "a;b\n".repeat(feeds));
+            let split = split_feeds(&old, &old);
+            assert_eq!(split, feeds == 1);
+            let c = convert(&old, Some(Semicolon), Comma, &[], &mut |_| true).unwrap();
+            let edits = edits(&old, &c, split, true, true);
+            assert!(edits.iter().all(|(r, _)| r.start > 0 && r.end < old.len()), "{feeds}");
+            assert_eq!(apply(&old, &edits), c.text);
+        }
+        // Nothing but that LF.
+        let c = convert("\n", Some(Semicolon), Comma, &[], &mut |_| true).unwrap();
+        assert_eq!(edits("\n", &c, false, true, false), []);
     }
 
     #[test]
@@ -316,7 +344,7 @@ mod tests {
         let old = "a;b;c\n".repeat(10);
         let c = convert_in(&old, Some(Semicolon), Comma, &[], 15, &mut |_| true).unwrap();
         assert_eq!(c.cuts.iter().map(|c| c.0).collect::<Vec<_>>(), [18, 36, 54]);
-        let edits = edits(&old, &c, false, false);
+        let edits = edits(&old, &c, false, false, false);
         assert_eq!((edits.len(), apply(&old, &edits)), (4, c.text.clone()));
         // One record that is longer.
         let old = "abc;".repeat(20);
@@ -392,7 +420,7 @@ mod tests {
                 assert_eq!((&a.0, a.2), (&b.0, b.2), "{text:?}");
                 assert!(!a.1 || b.1, "quotes stay: {text:?}");
             }
-            assert_eq!(apply(&text, &edits(&text, &c, true, false)), c.text);
+            assert_eq!(apply(&text, &edits(&text, &c, true, false, false)), c.text);
             let back = convert(&c.text, Some(new), from, &[], &mut |_| true).unwrap();
             let values = |f: Vec<(String, bool, End)>| f.into_iter().map(|f| (f.0, f.2)).collect::<Vec<_>>();
             assert_eq!(values(read(&back.text, from)), values(before), "{text:?}");
