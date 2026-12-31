@@ -364,7 +364,10 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
             if steps.count == 1 { steps.append(command("mode-wysiwyg")) }
             steps.append(state("\"a.puml\":\"frame+", timeout: 40))
             for width in widths {
-                steps += [["op": "window-width", "size": width], pause(400), md("\(name)\(width)"), pause(400), md("\(name)\(width)later")]
+                // On a busy machine a frame may need longer than the pause to say that it has no place.
+                let settled = width >= (narrowest[name] ?? 0) ? "frame+" : "frame \(tooLong)"
+                steps += [["op": "window-width", "size": width], pause(400), state("\"a.puml\":\"\(settled)", timeout: 40), md("\(name)\(width)"),
+                          pause(400), md("\(name)\(width)later")]
             }
         }
         try launch(steps)
@@ -420,12 +423,12 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         for (picture, before, addresses) in [("many", "", many), ("one", list, one)] {
             let url = try file("\(picture).md", "x\n\n\(before)![](\(picture).puml)\n"), puml = picture + ".puml"
             try launch([["op": "window-grow", "size": 300], ["op": "window-width", "size": 420], open(url), command("mode-wysiwyg"),
-                        state("\"\(puml)\":\"frame", timeout: 40), state(tooLong), pause(500), md("narrow"), ["op": "snapshot", "path": path(picture + "-narrow.png")],
+                        state("\"\(puml)\":\"frame", timeout: 40), state(tooLong, timeout: 40), pause(500), md("narrow"), ["op": "snapshot", "path": path(picture + "-narrow.png")],
                         press(puml), pause(500), md("pressed"),
-                        ["op": "window-width", "size": 1000], pause(500), md("wide"), ["op": "snapshot", "path": path(picture + "-wide.png")],
+                        ["op": "window-width", "size": 1000], pause(500), state("\"\(puml)\":\"frame+", timeout: 40), md("wide"), ["op": "snapshot", "path": path(picture + "-wide.png")],
                         // The button is still there for a moment.
-                        ["op": "window-width", "size": 420], press(puml), pause(500), md("at once"), press(puml), pause(500), md("again"),
-                        ["op": "window-width", "size": 1000], pause(500), press(puml), pause(500), md("allowed")])
+                        ["op": "window-width", "size": 420], press(puml), pause(500), state(tooLong, timeout: 40), md("at once"), press(puml), pause(500), md("again"),
+                        ["op": "window-width", "size": 1000], pause(500), state("\"\(puml)\":\"frame+", timeout: 40), press(puml), pause(500), md("allowed")])
             let question = "\(web)\n\(addresses.joined(separator: "\n")) ("
             for step in ["narrow", "pressed", "at once", "again"] {
                 let frame = try XCTUnwrap(images(step)[puml], step)
