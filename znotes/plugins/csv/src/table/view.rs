@@ -122,41 +122,49 @@ impl Shared {
     fn cell_text(&self, cell: Cell) -> Retained<AnyObject> {
         let shown = self.data().and_then(|d| d.shown(cell)).unwrap_or_default();
         if shown.signs.is_empty() {
-            return NSString::from_str(&shown.text).into();
+            return ns_string(&shown.text).into();
         }
-        let text = self.with_signs(&shown, &self.font);
+        let text = with_signs(&shown, &self.font);
         let all = NSRange::new(0, text.length());
         // SAFETY: the value of this attribute is a paragraph style, the range is that of the text.
         unsafe { text.addAttribute_value_range(NSParagraphStyleAttributeName, &self.style, all) };
         text.into()
     }
+}
 
-    /// Signs do not look like the text around them.
-    fn with_signs(&self, shown: &Shown, font: &NSFont) -> Retained<NSMutableAttributedString> {
-        let text = NSMutableAttributedString::initWithString(
-            NSMutableAttributedString::alloc(),
-            &NSString::from_str(&shown.text),
-        );
-        let all = NSRange::new(0, text.length());
-        // SAFETY: the values fit the attributes, the ranges are in the text.
-        unsafe {
-            text.addAttribute_value_range(NSFontAttributeName, font, all);
-            text.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::controlTextColor(), all);
-            for (at, sign) in &shown.signs {
-                let range = NSRange::new(*at, 1);
-                let color = match sign {
-                    Sign::Space => NSColor::secondaryLabelColor(),
-                    Sign::Bad => NSColor::systemRedColor(),
-                };
-                text.addAttribute_value_range(NSForegroundColorAttributeName, &color, range);
-                if *sign == Sign::Bad {
-                    let back = NSColor::systemRedColor().colorWithAlphaComponent(0.2);
-                    text.addAttribute_value_range(NSBackgroundColorAttributeName, &back, range);
-                }
+/// The same characters, all of them: `from_str` takes away U+FEFF at the start.
+pub fn ns_string(text: &str) -> Retained<NSString> {
+    if !text.starts_with('\u{feff}') {
+        return NSString::from_str(text);
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let start = NonNull::from(units.as_slice()).cast();
+    // SAFETY: the units are copied, and there are as many of them as it is told.
+    unsafe { NSString::initWithCharacters_length(NSString::alloc(), start, units.len()) }
+}
+
+/// Signs do not look like the text around them.
+fn with_signs(shown: &Shown, font: &NSFont) -> Retained<NSMutableAttributedString> {
+    let text = NSMutableAttributedString::initWithString(NSMutableAttributedString::alloc(), &ns_string(&shown.text));
+    let all = NSRange::new(0, text.length());
+    // SAFETY: the values fit the attributes, the ranges are in the text.
+    unsafe {
+        text.addAttribute_value_range(NSFontAttributeName, font, all);
+        text.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::controlTextColor(), all);
+        for (at, sign) in shown.signs.iter().filter(|s| s.0 < all.length) {
+            let range = NSRange::new(*at, 1);
+            let color = match sign {
+                Sign::Space => NSColor::secondaryLabelColor(),
+                Sign::Bad => NSColor::systemRedColor(),
+            };
+            text.addAttribute_value_range(NSForegroundColorAttributeName, &color, range);
+            if *sign == Sign::Bad {
+                let back = NSColor::systemRedColor().colorWithAlphaComponent(0.2);
+                text.addAttribute_value_range(NSBackgroundColorAttributeName, &back, range);
             }
         }
-        text
     }
+    text
 }
 
 fn index_of(column: Option<&NSTableColumn>) -> Option<usize> {
@@ -243,7 +251,7 @@ define_class!(
                     cell.setBackgroundColor(Some(&absent()));
                 }
                 // One cell draws the whole column, so the words of the cell before are taken away.
-                let words = nothing(self.ivars().host, shown.as_ref()).map(|w| NSString::from_str(&w));
+                let words = nothing(self.ivars().host, shown.as_ref()).map(|w| ns_string(&w));
                 cell.setAccessibilityLabel(words.as_deref());
             });
         }
@@ -266,7 +274,7 @@ define_class!(
                 data.shown(cell).filter(|s| !s.signs.is_empty())?;
                 Some(whole(&data.value(cell)?.chars().take(TIP).collect::<String>()).text)
             });
-            NSString::from_str(&text.unwrap_or_default())
+            ns_string(&text.unwrap_or_default())
         }
 
         /// A double click on the edge of a title.
@@ -601,7 +609,7 @@ impl Grid {
         copy(&text);
         // SAFETY: a constant of AppKit.
         let kind = unsafe { NSPasteboardTypeTabularText };
-        NSPasteboard::generalPasteboard().setString_forType(&NSString::from_str(&text), kind);
+        NSPasteboard::generalPasteboard().setString_forType(&ns_string(&text), kind);
     }
 
     // ---- The whole value -----------------------------------------------------------------------------------
@@ -634,7 +642,7 @@ impl Grid {
             shown.signs.retain(|s| s.0 < units);
             shown.text += &format!("…\n\n{}", strings::FIRST_CHARACTERS.with(shared.host, &[&LONGEST.to_string()]));
         }
-        let text = shared.with_signs(&shown, &NSFont::systemFontOfSize(13.0));
+        let text = with_signs(&shown, &NSFont::systemFontOfSize(13.0));
         let room = NSSize::new(440.0, 1_000_000.0);
         // A long text is not measured: it takes all the room there is.
         let size = if shown.text.len() > 20_000 {
@@ -751,7 +759,7 @@ impl Numbers {
             };
             let text = NSMutableAttributedString::initWithString(
                 NSMutableAttributedString::alloc(),
-                &NSString::from_str(&data.record(row).to_string()),
+                &ns_string(&data.record(row).to_string()),
             );
             let all = NSRange::new(0, text.length());
             // SAFETY: the values fit the attributes.
@@ -772,7 +780,7 @@ pub fn copy(text: &str) {
     let board = NSPasteboard::generalPasteboard();
     board.clearContents();
     // SAFETY: a constant of AppKit.
-    board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
+    board.setString_forType(&ns_string(text), unsafe { NSPasteboardTypeString });
 }
 
 fn number_font() -> Retained<NSFont> {
@@ -805,7 +813,7 @@ pub fn text_width(text: &str, font: &NSFont) -> f64 {
     // SAFETY: the value of this attribute is a font.
     let attributes = unsafe { NSDictionary::from_slices(&[NSFontAttributeName], &[font as &AnyObject]) };
     // SAFETY: as above.
-    let size = unsafe { NSString::from_str(text).sizeWithAttributes(Some(&attributes)) };
+    let size = unsafe { ns_string(text).sizeWithAttributes(Some(&attributes)) };
     size.width.ceil() + PADDING
 }
 
@@ -871,7 +879,7 @@ impl View {
         grid.setAllowsColumnSelection(false);
         grid.setAllowsTypeSelect(false);
         grid.setFocusRingType(NSFocusRingType::None);
-        grid.setAccessibilityLabel(Some(&NSString::from_str(&strings::TABLE_NAME.get(host))));
+        grid.setAccessibilityLabel(Some(&ns_string(&strings::TABLE_NAME.get(host))));
         let titles = Titles::alloc(mtm).set_ivars(shared.clone());
         let frame = grid.headerView().map_or(NSRect::ZERO, |h| h.frame());
         // SAFETY: the initializer of a view.
@@ -945,7 +953,7 @@ impl View {
         message
             .setContentCompressionResistancePriority_forOrientation(200.0, NSLayoutConstraintOrientation::Horizontal);
         let target: &AnyObject = &source;
-        let title = NSString::from_str(&strings::GO_TO_ERROR.get(host));
+        let title = ns_string(&strings::GO_TO_ERROR.get(host));
         // SAFETY: the target has this action and lives as long as the button.
         let button = unsafe { NSButton::buttonWithTitle_target_action(&title, Some(target), Some(sel!(error:)), mtm) };
         button.setControlSize(NSControlSize::Small);
@@ -1047,9 +1055,9 @@ impl View {
 
     fn set_title(&self, column: &NSTableColumn, data: &Data, i: usize) {
         let title = data.title(i);
-        column.setTitle(&NSString::from_str(&title));
+        column.setTitle(&ns_string(&title));
         let tip = crate::doc::describe_column(self.host, i as u32 + 1, data.name(i).as_deref());
-        column.setHeaderToolTip(Some(&NSString::from_str(&tip)));
+        column.setHeaderToolTip(Some(&ns_string(&tip)));
     }
 
     /// Adds the columns that are not there yet, as many as fit into a turn of the main thread.
@@ -1060,7 +1068,7 @@ impl View {
         self.shared.adding.set(true);
         let mut n = self.grid.numberOfColumns() as usize;
         while n < data.columns && clock.elapsed() < TURN {
-            let id = NSString::from_str(&n.to_string());
+            let id = ns_string(&n.to_string());
             let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(self.mtm), &id);
             column.setMinWidth(NARROWEST);
             column.setMaxWidth(LIMIT);
@@ -1158,7 +1166,7 @@ impl View {
         self.strip.setHidden(text.is_none());
         self.strip.setFrame(NSRect::new(NSPoint::new(0.0, size.height - STRIP), NSSize::new(size.width, STRIP)));
         self.scroll.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(size.width, (size.height - strip).max(0.0))));
-        let text = NSString::from_str(text.unwrap_or(""));
+        let text = ns_string(text.unwrap_or(""));
         self.message.setStringValue(&text);
         self.message.setToolTip(Some(&text));
         self.grid.place_editor();
@@ -1257,5 +1265,51 @@ pub fn place(host: Host, data: &Data, (row, column): Cell) -> String {
     match data.name(column) {
         Some(name) => strings::CELL_NAMED.with(host, &[&record, &number, &crate::doc::short(&name)]),
         None => strings::CELL.with(host, &[&record, &number]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::data::one_line;
+    use super::*;
+
+    /// Every text of up to four of these characters: AppKit has the same one, and only the signs have the colors of signs.
+    #[test]
+    fn signs_are_at_their_places() {
+        const CHARS: [char; 8] = ['\u{feff}', 'x', '\n', '\t', '\0', '\u{fffd}', '😀', 'я'];
+        let mut values = vec![String::new()];
+        let mut last = 0;
+        for _ in 0..4 {
+            let next: Vec<String> =
+                values[last..].iter().flat_map(|v| CHARS.iter().map(move |c| format!("{v}{c}"))).collect();
+            last = values.len();
+            values.extend(next);
+        }
+        assert_eq!(values.len(), 1 + 8 + 64 + 512 + 4096);
+        let font = NSFont::systemFontOfSize(13.0);
+        let (plain, space, bad) =
+            (NSColor::controlTextColor(), NSColor::secondaryLabelColor(), NSColor::systemRedColor());
+        for value in &values {
+            for shown in [one_line(value), whole(value)] {
+                let text = with_signs(&shown, &font);
+                let units: Vec<u16> = shown.text.encode_utf16().collect();
+                assert_eq!(text.string().to_string(), shown.text, "{value:?}");
+                assert_eq!(text.length(), units.len(), "{value:?}");
+                for (i, unit) in units.iter().enumerate() {
+                    assert_eq!(text.string().characterAtIndex(i), *unit, "{value:?} at {i}");
+                    let want = match char::from_u32(*unit as u32) {
+                        Some('⏎' | '⇥') => &space,
+                        Some('␀' | '\u{fffd}') => &bad,
+                        _ => &plain,
+                    };
+                    // SAFETY: the place is in the text, and nothing is written through the null pointer.
+                    let color = unsafe {
+                        text.attribute_atIndex_effectiveRange(NSForegroundColorAttributeName, i, std::ptr::null_mut())
+                    };
+                    let color = color.and_then(|c| c.downcast::<NSColor>().ok());
+                    assert_eq!(color.as_ref(), Some(want), "{value:?} at {i}");
+                }
+            }
+        }
     }
 }

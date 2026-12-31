@@ -430,6 +430,34 @@ final class CSVTableTests: XCTestCase {
         XCTAssertFalse(doc.isDirty)
     }
 
+    /// U+FEFF at the start of a cell is a character of the value like any other.
+    func testTheFirstCharacterOfACellIsKept() throws {
+        let mark = "\u{FEFF}", values = [mark + "x", mark, mark + mark + "y,"]
+        let text = "a,b,c\n\(values[0]),\(values[1]),\"\(values[2])\"\n1,2,3\n"
+        try open(text)
+        for (column, value) in values.enumerated() {
+            XCTAssertEqual(shown(0, column), value)
+            for key in ["\r", "\t"] {
+                try choose(0, column)
+                try begin()
+                XCTAssertEqual(field?.string, value)
+                press(key)
+                XCTAssertNil(try opened())
+                XCTAssertEqual(doc.text, text)
+                XCTAssertFalse(doc.isDirty)
+            }
+        }
+        XCTAssertFalse(doc.undoManager.canUndo)
+        for column in values.indices {
+            try choose(0, column)
+            try begin()
+            type("z")
+            press("\r")
+            try wait("read again") { try info("ready") as? Bool == true }
+        }
+        XCTAssertEqual(doc.text, "a,b,c\n\(values[0])z,\(values[1])z,\"\(values[2])z\"\n1,2,3\n")
+    }
+
     func testSeveralLinesArePastedIntoOneCell() throws {
         try open("a;b\r\n1;2\r\n")
         try choose(0, 0)

@@ -1,7 +1,7 @@
 {
   "id": "dev.znotes.csv",
   "name": "CSV",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "api_version": 1,
   "library": "libznotes_csv.dylib",
   "description": {
