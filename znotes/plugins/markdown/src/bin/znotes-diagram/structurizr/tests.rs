@@ -135,6 +135,10 @@ fn comparable(text: &str) -> String {
     let line = |l: &str| {
         let mut words: Vec<&str> = l.split('\t').collect();
         let is_other = ["VIEW FilteredView", "VIEW CustomView", "VIEW ImageView"].contains(&words[0]);
+        // Without a title of its own that is the name of its file.
+        if words[0] == "VIEW ImageView" {
+            words[3] = "";
+        }
         // The name of a view with a title is its title.
         if l.starts_with("VIEW") && (!words[3].is_empty() || is_other) {
             words[2] = "";
@@ -220,9 +224,32 @@ fn mistakes_have_a_reason_and_a_line() {
         ("a = person A\n!script x.groovy\na -> b", "5 NotFoundAfter|b|!script|4"),
         ("a = person A\n!ref a {\n}", "4 Removed|!ref|!element"),
         ("!extend a {\n}", "3 Removed|!extend|!element"),
-        ("archetypes {\n}", "3 NotSupported|archetypes"),
-        ("!elements \"*\" {\n}", "3 NotSupported|!elements"),
-        ("a = person A\nb = person B\na --x-> b", "5 NotSupported|archetypes"),
+        ("archetypes", "3 Expected|archetypes {"),
+        ("archetypes {\nx = y {\n}\n}", "4 Unexpected|y"),
+        // It is not there yet when it is made of itself.
+        ("archetypes {\nx = x {\n}\n}", "4 Unexpected|x"),
+        ("archetypes {\nx = --X-> {\n}\n}", "4 Unexpected|--X->"),
+        ("archetypes {\nx = y\ny = x\n}", "4 Unexpected|y"),
+        ("archetypes {\nx! = person\n}", "4 WrongName|x!"),
+        ("archetypes {\nx = group {\n}\n}", "4 Unexpected|{"),
+        ("archetypes {\nproperties {\n}\n}", "4 Unexpected|properties"),
+        ("archetypes {\nx = person {\ntechnology Y\n}\n}", "5 Unexpected|technology"),
+        ("archetypes {\nx = person {\ntag A B\n}\n}", "5 TooManyWords|tag <tag>"),
+        ("softwareSystem A {\narchetypes {\n}\n}", "4 Unexpected|archetypes"),
+        ("a = person A\nb = person B\na --x-> b", "5 Unexpected|--x->"),
+        ("a = person A\nb = softwareSystem B {\n--x-> a\n}", "5 Unexpected|--x->"),
+        ("!elements {\n}", "3 Expected|!elements <expression>"),
+        ("!elements a b {\n}", "3 TooManyWords|!elements <expression>"),
+        ("!elements nobody {\n}", "3 NothingFound|nobody"),
+        ("!elements element==nobody {\n}", "3 NotFound|nobody"),
+        ("person A\n!script x\n!elements element==nobody {\n}", "5 NotFoundAfter|nobody|!script|4"),
+        ("!elements element.group==A {\n}", "3 NoExpression|element.group==A"),
+        ("!elements \"element.tag==A && \" {\n}", "3 Unexpected|&&"),
+        ("person A\n!relationships \"*->*\" {\n}", "4 NothingFound|*->*"),
+        ("a = person A\n!elements a {\na -> nobody\n}", "5 NotFound|nobody"),
+        ("a = person A\n!elements a {\n-> this\n}", "5 NotFound|this"),
+        ("a = person A\n!elements a {\n!elements a\n}", "5 Unexpected|!elements"),
+        ("a = person A\na -> a\n!relationships \"a->*\" {\ndescription B\n}", "6 Unexpected|description"),
         ("enterprise E {\n}", "3 Removed|enterprise|group"),
         ("group A", "3 Expected|group <name> {"),
         ("group A {\ngroup B {\n}\n}", "4 NoGroupSeparator"),
@@ -265,11 +292,10 @@ fn a_view_with_a_mistake_stays_in_the_list() {
         ("systemLandscape x {\ninclude nobody\n}", "11 NotFound|nobody"),
         ("systemLandscape x {\ninclude w\n}", "11 NotInThisView|w"),
         ("systemContext a x {\nexclude a\n}", "11 IsTheSubject|A"),
-        ("systemLandscape x {\ninclude element.technology==Java\n}", "11 NoExpression|element.technology==Java"),
-        (
-            "systemLandscape x {\ninclude \"element.tag==A && element.tag==B\"\n}",
-            "11 NoExpression|element.tag==A && element.tag==B",
-        ),
+        ("systemLandscape x {\ninclude element.group==A\n}", "11 NoExpression|element.group==A"),
+        ("systemLandscape x {\ninclude element.properties[a]\n}", "11 NoExpression|element.properties[a]"),
+        ("systemLandscape x {\ninclude \"element.tag==A && element.tag==B\"\n}", "10 EmptyView"),
+        ("systemLandscape x {\ninclude \"->element.tag==A\"\n}", "11 NothingFound|element.tag==A"),
         ("systemLandscape x {\ninclude element.type==Node\n}", "11 WrongValue|Node"),
         ("systemLandscape x {\ninclude \"->\"\n}", "11 Unexpected|->"),
         ("custom x Title {\ndiagram {\n}\n}", "10 NoSuchView|custom"),
@@ -525,6 +551,22 @@ fn mistakes_in_an_environment() {
         says(&deployed(text), wanted);
     }
     says(&in_model("deploymentEnvironment E\ndeploymentEnvironment E"), "4 Exists|E");
+    // It is there, but nothing runs it.
+    let model =
+        "a = softwareSystem A\nb = softwareSystem B\ndeploymentEnvironment E {\ndeploymentNode N {\ninstanceOf a\n}\n}";
+    let view = |what: &str| format!("views {{\ndeployment * E {{\ninclude \"{what}\"\n}}\n}}");
+    for (what, wanted) in [
+        ("b", "13 NoInstances|b"),
+        ("->b->", "13 NoInstances|b"),
+        ("element==b", "13 NoInstances|b"),
+        ("c", "13 NotFound|c"),
+    ] {
+        says(&format!("workspace {{\nmodel {{\n{model}\n}}\n{}\n}}", view(what)), wanted);
+    }
+    // After `&&` or `||` it is just nothing.
+    let what = "*\"\ninclude \"element.tag==X && b\"\ninclude \"element.tag==X || b";
+    let text = format!("workspace {{\nmodel {{\n{model}\n}}\n{}\n}}", view(what));
+    assert!(read(&text, None).is_ok());
     says(&in_model("person A\ndeploymentGroup G"), "4 Unexpected|deploymentGroup");
 }
 
@@ -607,12 +649,79 @@ fn views_that_are_filtered_are_hidden() {
 /// Expressions in expressions are not read without end.
 #[test]
 fn long_expressions() {
-    for (start, end) in
-        [("element==", "*"), ("relationship.source==", "a"), ("->", "a"), ("a->", "b"), ("element!=", "a")]
-    {
+    for (start, end) in [
+        ("element==", "*"),
+        ("relationship.source==", "a"),
+        ("->", "a"),
+        ("a->", "b"),
+        ("element!=", "a"),
+        ("relationship.source==element!=", "a -> a"),
+    ] {
         let text = in_views(&format!("systemLandscape {{\ninclude \"{}{end}\"\n}}", start.repeat(20_000)));
         assert!(read(&text, None).is_err());
     }
+    // Only the first two count.
+    let text = in_views(&format!("systemLandscape {{\ninclude \"{}nobody\"\n}}", "element==a && ".repeat(20_000)));
+    assert!(read(&text, None).is_ok());
+}
+
+/// Structurizr 5.0.3 looks for the archetype by the word after the arrow, and does not find it.
+#[test]
+fn many_may_have_an_arrow_of_an_archetype() {
+    let archetypes = "archetypes {\ntls = -> {\ntechnology TLS\ntags Secure\n}\n}";
+    let text = in_model(&format!("{archetypes}\na = person A\nb = person B\n!elements a {{\n--tls-> b Asks\n}}"));
+    let model = parse(&text).unwrap().model;
+    assert_eq!((&*model.relations[0].technology, &*model.own_tags(0)[1]), ("TLS", "Secure"));
+}
+
+/// A relationship of a component makes one of its container too: that of the container itself has to come first.
+/// Structurizr 5.0.3 takes them in the order of a hash, so it opens such a text or not by chance: no example for expected.txt.
+#[test]
+fn many_are_related_from_the_outside_in() {
+    let model = "log = softwareSystem Log\ns = softwareSystem S {\ndb = container Db\nc = container C {\n\
+                 k = component K {\n-> db Reads\n}\n}\n}";
+    for what in ["element.type==Component || element.type==Container", "->db"] {
+        let text = in_model(&format!("{model}\n!elements \"{what}\" {{\n-> log Writes\n}}"));
+        let model = parse(&text).unwrap_or_else(|f| panic!("{what}: {f:?}")).model;
+        let written = model.relations.iter().filter(|r| &*r.description == "Writes" && r.implied_by.is_none());
+        assert_eq!(written.count(), 3, "{what}");
+    }
+}
+
+/// Commands for many elements at once: what they do is counted, and is done in time.
+#[test]
+fn limits_of_many_at_once() {
+    use crate::clock::thread_time;
+    let people = |n: usize| (0..n).map(|i| format!("p{i} = person P{i} \"\" T{i}\n")).collect::<String>();
+    let start = thread_time();
+    let tags = "tags A,B,C,D\nproperties {\na b\n}\ndescription X";
+    let all = "element.type==Person && element.tag!=Old";
+    let related = format!(
+        "x = softwareSystem X\n!elements \"{all}\" {{\n{tags}\nthis -> x Uses\n-> x Asks {{\ntags E\n}}\n}}\n\
+         !relationships \"relationship.source==element.tag==A || relationship.tag==E\" {{\ntags F\n}}"
+    );
+    let work = parse(&in_model(&format!("{}{related}", people(1999)))).unwrap();
+    assert_eq!(work.model.relations.len(), 2 * 1999);
+    assert!((0..2 * 1999).all(|r| work.model.own_tags(r).iter().any(|t| **t == *"F")));
+    let took = thread_time() - start;
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+
+    let model = |text: &str, wanted: &str| says(&in_model(text), wanted);
+    let many = |n: usize| people(2000) + "!elements * {\n" + &"tags A\n".repeat(n) + "}";
+    assert!(parse(&in_model(&many(499))).is_ok());
+    model(&many(500), "2503 TooManyChanges|1000000");
+    let many = "!elements * {\nproperties {\na b\n}\n}\n".repeat(300);
+    model(&(people(2000) + &many), "3253 TooManyChanges|1000000");
+    // Every archetype has all that the one before has.
+    let tags = (0..100).map(|i| format!("t{i}")).collect::<Vec<_>>().join(",");
+    let chain: String = (1..1000).map(|i| format!("a{i} = a{} {{\ntags {tags}\n}}\n", i - 1)).collect();
+    let chain = format!("archetypes {{\na0 = person\n{chain}}}");
+    assert!(matches!(read(&in_model(&chain), None), Err(f) if f.code == "TooManyChanges" && f.fault == Fault::Limit));
+    let tags = (0..1000).map(|i| format!("t{i}")).collect::<Vec<_>>().join(" ");
+    let wide = format!("archetypes {{\nx = person {{\ntags {tags}\n}}\n}}\n");
+    let xs: String = (0..1500).map(|i| format!("x X{i}\n")).collect();
+    model(&(wide + &xs), "1008 TooManyChanges|1000000");
+    model(&(people(200) + "!elements * {\nthis -> this\n}"), "204 TooManyRelations|10000");
 }
 
 /// The plugin asks `is_structurizr` whether a text is for this parser: both have to skip the same lines at the start.

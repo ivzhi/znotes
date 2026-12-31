@@ -41,6 +41,10 @@ says! {
     NotFound,
     /// [the name, a command that is not run, its line]
     NotFoundAfter,
+    /// [the name] In a deployment view: nothing runs it.
+    NoInstances,
+    /// [the expression]
+    NothingFound,
     /// [the name]
     WrongName,
     /// [the key]
@@ -91,6 +95,8 @@ says! {
     TooManyViews,
     /// [steps]
     TooManySteps,
+    /// [tags and properties]
+    TooManyChanges,
     TooLongText,
     TooLongValues,
     /// [times]

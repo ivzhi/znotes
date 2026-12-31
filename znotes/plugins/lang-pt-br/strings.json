@@ -2916,6 +2916,10 @@
       }
     },
     "dev.znotes.markdown": {
+      "!elements, !relationships and archetypes hand out more than {} tags and properties": {
+        "ru": "!elements, !relationships и archetypes раздают больше {} тегов и свойств",
+        "text": "!elements, !relationships e archetypes distribuem mais de {} tags e propriedades"
+      },
       "A block of code or HTML is not closed: no diagram was inserted": {
         "ru": "Блок кода или HTML не закрыт: схема не вставлена",
         "text": "Há um bloco de código ou HTML não fechado: o diagrama não foi inserido"
@@ -3303,6 +3307,10 @@
       "Note": {
         "ru": "Примечание",
         "text": "Nota"
+      },
+      "Nothing matches this expression: {}": {
+        "ru": "По этому условию ничего не найдено: {}",
+        "text": "Nada corresponde a esta expressão: {}"
       },
       "Numbered List": {
         "ru": "Нумерованный список",
@@ -3847,6 +3855,10 @@
       "znotes loads only https addresses with the name of a server: {}": {
         "ru": "znotes загружает только адреса https с именем сервера: {}",
         "text": "O znotes só carrega endereços https com o nome de um servidor: {}"
+      },
+      "{} has no instances in any environment": {
+        "ru": "У {} нет экземпляров ни в одной среде",
+        "text": "{} não tem instâncias em nenhum ambiente"
       },
       "{}: Activity": {
         "ru": "{}: действия",

@@ -4039,6 +4039,15 @@
       }
     },
     "dev.znotes.markdown": {
+      "!elements, !relationships and archetypes hand out more than {} tags and properties": {
+        "ru": "!elements, !relationships и archetypes раздают больше {} тегов и свойств",
+        "en": "!elements, !relationships and archetypes hand out more than {} tags and properties",
+        "note": "\"!elements\", \"!relationships\" and \"archetypes\" are words of the Structurizr language; {} is a number",
+        "values": {
+          "{}": "the most tags and properties there may be"
+        },
+        "text": ""
+      },
       "A block of code or HTML is not closed: no diagram was inserted": {
         "ru": "Блок кода или HTML не закрыт: схема не вставлена",
         "en": "A block of code or HTML is not closed: no diagram was inserted",
@@ -4644,6 +4653,15 @@
         "ru": "Примечание",
         "en": "Note",
         "note": "a heading over a quote that starts with [!NOTE], as on GitHub: useful information",
+        "text": ""
+      },
+      "Nothing matches this expression: {}": {
+        "ru": "По этому условию ничего не найдено: {}",
+        "en": "Nothing matches this expression: {}",
+        "note": "an error in the text of a diagram; {} is a condition that chooses elements or relationships, in the Structurizr language",
+        "values": {
+          "{}": "a condition in the Structurizr language"
+        },
         "text": ""
       },
       "Numbered List": {
@@ -5522,6 +5540,15 @@
         "en": "znotes loads only https addresses with the name of a server: {}",
         "values": {
           "{}": "address"
+        },
+        "text": ""
+      },
+      "{} has no instances in any environment": {
+        "ru": "У {} нет экземпляров ни в одной среде",
+        "en": "{} has no instances in any environment",
+        "note": "an error in the text of a diagram; {} is the name of an element; instances run in deployment environments",
+        "values": {
+          "{}": "name of the element"
         },
         "text": ""
       },

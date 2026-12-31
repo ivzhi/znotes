@@ -1,6 +1,7 @@
 //! The grammar. Every line is a statement of the block it stands in, and there is a stack of blocks instead of recursion.
 
-use super::model::{At, Deployed, Element, Group, Implied, Kind, Model, Named, Relation};
+use super::expression::{Finder, For};
+use super::model::{check_name, At, Deployed, Element, Group, Implied, Kind, Model, Named, Properties, Relation, Said};
 use super::styles::{self, Dash, Look, Scheme, Styles};
 use super::*;
 use crate::diagram_wire::{ViewKind, LARGEST_FILES, MOST_LINKS, MOST_VIEWS};
@@ -151,8 +152,12 @@ enum Place {
     Element(usize),
     /// The second is for `-/>`: the relationship that is not there. New ones say the same if they say nothing.
     Environment(usize, Option<usize>),
-    /// Of a relationship: where its tags are in `Model::tags`.
-    Relation(usize),
+    /// Of relationships: what `Model::said` has about them.
+    Relations(Rc<[usize]>),
+    /// `!elements`, and where names in it stand.
+    Elements(Rc<[usize]>, At),
+    Archetypes,
+    Archetype(Sort, Rc<str>),
     Views,
     View(usize),
     /// Steps in a dynamic view that are parallel to others.
@@ -162,13 +167,89 @@ enum Place {
     /// Of relationships? The tag.
     Style(bool, Scheme, Rc<str>),
     Terminology,
-    /// Of the model or of something else.
-    Properties(bool),
+    Properties(Owner),
     /// Nothing in it matters.
     Skipped,
     /// Code in another language, up to a line with nothing but `}`.
     Code,
     Remark,
+}
+
+/// Whose properties they are.
+#[derive(Debug, Clone, PartialEq)]
+enum Owner {
+    Model,
+    Elements(Rc<[usize]>),
+    Relations(Rc<[usize]>),
+    Archetype(Sort, Rc<str>),
+    /// Of something else: nothing asks about them.
+    Other,
+}
+
+/// What an archetype is one of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Sort {
+    Group,
+    Element(Kind),
+    Relation,
+}
+
+impl Sort {
+    /// Of two archetypes with the same name the first one counts in `archetypes`.
+    const ALL: [Sort; 9] = [
+        Sort::Group,
+        Sort::Element(Kind::Custom),
+        Sort::Element(Kind::Person),
+        Sort::Element(Kind::System),
+        Sort::Element(Kind::Container),
+        Sort::Element(Kind::Component),
+        Sort::Element(Kind::Node),
+        Sort::Element(Kind::Infrastructure),
+        Sort::Relation,
+    ];
+
+    /// In small letters. An archetype with this name is what all of them have.
+    fn word(self) -> &'static str {
+        match self {
+            Sort::Group => "group",
+            Sort::Relation => ARROW,
+            Sort::Element(Kind::Custom) => "element",
+            Sort::Element(Kind::Person) => "person",
+            Sort::Element(Kind::System) => "softwaresystem",
+            Sort::Element(Kind::Container) => "container",
+            Sort::Element(Kind::Component) => "component",
+            Sort::Element(Kind::Node) => "deploymentnode",
+            Sort::Element(Kind::Infrastructure) => "infrastructurenode",
+            // They have none.
+            Sort::Element(Kind::SystemInstance | Kind::ContainerInstance) => "",
+        }
+    }
+
+    fn has_technology(self) -> bool {
+        match self {
+            Sort::Group => false,
+            Sort::Relation => true,
+            Sort::Element(kind) => kind.has_technology(),
+        }
+    }
+}
+
+const ARROW: &str = "->";
+
+/// `--name->`
+fn arrow_name(word: &str) -> Option<&str> {
+    word.strip_prefix("--")?.strip_suffix(ARROW).filter(|n| !n.is_empty())
+}
+
+/// What an element or a relationship has if its line does not say it.
+#[derive(Debug, Clone, Default)]
+struct Archetype {
+    description: Rc<str>,
+    /// Of an element outside of C4: its metadata.
+    technology: Rc<str>,
+    tags: Vec<Rc<str>>,
+    /// Structurizr does not give them to archetypes of this one.
+    properties: Properties,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +267,10 @@ struct Parser {
     /// Blocks that may be there only once.
     seen: HashSet<&'static str>,
     keys: HashSet<String>,
+    /// By their names in small letters.
+    archetypes: HashMap<Sort, HashMap<Rc<str>, Rc<Archetype>>>,
+    /// See `MOST_CHANGES`.
+    changes: usize,
     /// Of all dynamic views, and of the last one.
     steps: usize,
     steps_here: usize,
@@ -320,10 +405,6 @@ fn check(words: &[String], least: usize, most: usize, grammar: &str) -> Result<(
     } else {
         Ok(())
     }
-}
-
-fn has_technology(kind: Kind) -> bool {
-    matches!(kind, Kind::Container | Kind::Component | Kind::Node | Kind::Infrastructure)
 }
 
 /// How many instances of a node there are: `4`, `1..4`, `2..N`, `1..*`.
@@ -467,10 +548,8 @@ impl Parser {
     }
 
     fn statement(&mut self, place: Option<Place>, id: Option<String>, words: &[String]) -> Result<()> {
-        if let Some(Place::Properties(of_model)) = place {
-            if of_model && words[0] == "structurizr.groupSeparator" {
-                self.work.model.separator = short(word(words, 1))?.to_string();
-            }
+        if let Some(Place::Properties(owner)) = place {
+            self.property(&owner, words)?;
             return self.may_open(Place::Skipped);
         }
         let first = words[0].to_ascii_lowercase();
@@ -481,12 +560,23 @@ impl Parser {
         // A group in an element is not the element.
         let is_group = matches!(place, Place::Element(_)) && self.blocks.last().is_some_and(|b| b.group.is_some());
         match (&place, first.as_str()) {
-            (Place::Environment(..), "properties") => return wrong(Says::Unexpected, &[&words[0]]),
+            (Place::Environment(..) | Place::Archetypes, "properties") => return wrong(Says::Unexpected, &[&words[0]]),
             (_, "properties" | "perspectives" | "url") if is_group => {
                 return wrong(Says::Unexpected, &[&words[0]]);
             }
-            (_, "properties") => return self.may_open(Place::Properties(place == Place::Model)),
-            (Place::Relation(_) | Place::Element(_), "perspectives" | "url")
+            (_, "properties") => {
+                let owner = match place {
+                    Place::Model => Owner::Model,
+                    Place::Element(e) => Owner::Elements([e].into()),
+                    Place::Elements(all, _) => Owner::Elements(all),
+                    Place::Relations(all) => Owner::Relations(all),
+                    Place::Archetype(sort, name) => Owner::Archetype(sort, name),
+                    _ => Owner::Other,
+                };
+                return self.may_open(Place::Properties(owner));
+            }
+            (Place::Relations(_) | Place::Element(_) | Place::Elements(..), "perspectives" | "url")
+            | (Place::Archetype(..), "perspectives")
             | (Place::Step, "url")
             | (Place::Views, "branding")
             | (Place::Workspace, "configuration")
@@ -510,13 +600,18 @@ impl Parser {
             Place::Element(e) => self.in_model(id, &first, words, At::Element(e)),
             Place::Environment(e, _) if word(words, 1) == "-/>" => self.without(words, e),
             Place::Environment(e, _) => self.in_model(id, &first, words, At::Environment(e)),
-            Place::Relation(t) => {
+            Place::Elements(all, at) => self.in_elements(&first, words, &all, at),
+            Place::Archetypes => self.in_archetypes(id, &first, words),
+            Place::Archetype(sort, name) => self.in_archetype(sort, &name, &first, words),
+            Place::Relations(all) => {
                 if first != "tags" && first != "tag" {
                     return wrong(Says::Unexpected, &[&words[0]]);
                 }
                 check(words, 1, usize::MAX - 1, "tags <tags>")?;
                 for tag in words[1..].iter().flat_map(|w| tags(w)) {
-                    self.work.model.tags[t].push(tag?);
+                    let tag = tag?;
+                    self.change(all.len())?;
+                    all.iter().for_each(|s| self.work.model.said[*s].tags.push(tag.clone()));
                 }
                 Ok(())
             }
@@ -576,8 +671,7 @@ impl Parser {
                     c => return wrong(Says::WrongValue, &[c]),
                 };
             }
-            "!elements" | "!relationships" => return wrong(Says::NotSupported, &[&words[0]]),
-            "!element" | "!relationship"
+            "!element" | "!relationship" | "!elements" | "!relationships"
                 if matches!(place, Some(Place::Model | Place::Element(_) | Place::Environment(..))) =>
             {
                 return Ok(false)
@@ -604,32 +698,28 @@ impl Parser {
     // ---- The model ---------------------------------------------------------------------------------------------
 
     fn in_model(&mut self, id: Option<String>, first: &str, words: &[String], at: At) -> Result<()> {
-        if word(words, 1) == "->" && words.len() > 2 {
-            return self.relation(id, [&words[0], &words[2]], &words[3..], at);
+        if let Some(like) = self.arrow(word(words, 1)).filter(|_| words.len() > 2) {
+            return self.relation(id, [&words[0], &words[2]], &words[3..], at, &like);
         }
         let inside = if let At::Element(e) = at { Some(e) } else { None };
-        if first == "->" && inside.is_some() {
+        if let Some(like) = self.arrow(first).filter(|_| inside.is_some()) {
             check(words, 1, 4, "-> <identifier> [description] [technology] [tags]")?;
-            return self.relation(id, ["", &words[1]], &words[2..], at);
-        }
-        if [word(words, 0), word(words, 1)].iter().any(|w| w.len() > 4 && w.starts_with("--") && w.ends_with("->")) {
-            return wrong(Says::NotSupported, &["archetypes"]);
+            return self.relation(id, ["", &words[1]], &words[2..], at, &like);
         }
         let group = self.blocks.last().and_then(|b| b.group);
         let kind = inside.map(|e| self.work.model.elements[e].kind);
-        let made = match (first, at, kind) {
-            ("person", At::Top, _) => Some(Kind::Person),
-            ("softwaresystem", At::Top, _) => Some(Kind::System),
-            ("element", At::Top, _) => Some(Kind::Custom),
-            ("container", _, Some(Kind::System)) => Some(Kind::Container),
-            ("component", _, Some(Kind::Container)) => Some(Kind::Component),
-            ("deploymentnode", At::Environment(_), _) | ("deploymentnode", _, Some(Kind::Node)) => Some(Kind::Node),
-            ("infrastructurenode", _, Some(Kind::Node)) => Some(Kind::Infrastructure),
-            _ => None,
+        let kinds: &[Kind] = match (at, kind) {
+            (At::Top, _) => &[Kind::Custom, Kind::Person, Kind::System],
+            (At::Environment(_), _) => &[Kind::Node],
+            (_, Some(Kind::System)) => &[Kind::Container],
+            (_, Some(Kind::Container)) => &[Kind::Component],
+            (_, Some(Kind::Node)) => &[Kind::Node, Kind::Infrastructure],
+            _ => &[],
         };
+        let made = kinds.iter().find_map(|k| Some((*k, self.archetype(Sort::Element(*k), first)?)));
         let is_instance = matches!(first, "instanceof" | "softwaresysteminstance" | "containerinstance");
         let made = match (made, inside) {
-            (Some(kind), _) => Some(self.element(kind, words, at, group)?),
+            (Some((kind, like)), _) => Some(self.element(kind, words, at, group, &like)?),
             (None, Some(node)) if is_instance && kind == Some(Kind::Node) => {
                 Some(self.instance(first, words, node, group)?)
             }
@@ -641,7 +731,9 @@ impl Parser {
             }
             return self.may_open(Place::Element(e));
         }
-        match (first, inside) {
+        let is_group = kind != Some(Kind::Component) && self.archetype(Sort::Group, first).is_some();
+        match (if is_group { "group" } else { first }, inside) {
+            ("!elements" | "!relationships", _) => self.many(first, words, at),
             ("!element" | "!relationship", _) => self.known(first, words, at),
             ("group", Some(e)) if kind == Some(Kind::Component) => {
                 check(words, 1, 1, "group <name>")?;
@@ -706,19 +798,29 @@ impl Parser {
                 self.work.model.elements[e].description = long(&words[1])?;
                 Ok(())
             }
-            ("technology", Some(e)) if group.is_none() && kind.is_some_and(has_technology) => {
+            ("technology", Some(e)) if group.is_none() && kind.is_some_and(Kind::has_technology) => {
                 check(words, 1, 1, "technology <technology>")?;
                 self.work.model.elements[e].technology = short(&words[1])?;
                 Ok(())
             }
-            ("archetypes", _) => wrong(Says::NotSupported, &[&words[0]]),
+            ("archetypes", None) if at == At::Top => self.must_open(Place::Archetypes, "archetypes {"),
             ("enterprise", _) => wrong(Says::Removed, &[&words[0], "group"]),
-            _ => wrong(Says::Unexpected, &[&words[0]]),
+            // An archetype of relationships that is not there.
+            _ => {
+                wrong(Says::Unexpected, &[words.iter().take(2).find(|w| arrow_name(w).is_some()).unwrap_or(&words[0])])
+            }
         }
     }
 
     /// Not an instance.
-    fn element(&mut self, kind: Kind, words: &[String], place: At, group: Option<usize>) -> Result<usize> {
+    fn element(
+        &mut self,
+        kind: Kind,
+        words: &[String],
+        place: At,
+        group: Option<usize>,
+        like: &Archetype,
+    ) -> Result<usize> {
         const NODE: &str = "deploymentNode <name> [description] [technology] [tags] [instances] {";
         // Where the description, the technology and the tags are.
         let (grammar, at) = match kind {
@@ -749,16 +851,22 @@ impl Parser {
         if let (Some(deployed), true) = (&mut deployed, words.len() > 5) {
             deployed.count = count(&words[5])?;
         }
-        let own = tags(word(words, at[2]));
+        // Structurizr does not give properties to those outside of C4.
+        let properties = if kind == Kind::Custom { Vec::new() } else { like.properties.clone() };
+        self.change(like.tags.len() + properties.len())?;
+        let own = like.tags.iter().cloned().map(Ok).chain(tags(word(words, at[2])));
         let tags = ["Element"].into_iter().chain(kind.tag()).map(short).chain(own).collect::<Result<_>>()?;
+        let said = |i: usize| words.get(i).filter(|_| i > 0);
         self.work.model.add(Element {
             kind,
             name,
-            description: long(word(words, at[0]))?,
-            technology: short(if at[1] > 0 { word(words, at[1]) } else { "" })?,
+            description: said(at[0]).map_or_else(|| Ok(like.description.clone()), |d| long(d))?,
+            technology: said(at[1]).map_or_else(|| Ok(like.technology.clone()), |t| short(t))?,
             tags,
+            properties,
             parent,
             group,
+            first_group: group,
             line: self.line,
             id: None,
             deployed,
@@ -800,8 +908,10 @@ impl Parser {
             description: "".into(),
             technology: "".into(),
             tags,
+            properties: Vec::new(),
             parent: Some(node),
             group,
+            first_group: group,
             line: self.line,
             id: None,
             deployed: None,
@@ -818,7 +928,14 @@ impl Parser {
     }
 
     /// `rest`: the description, the technology and the tags. `ends`: the first one is empty if it is where this stands.
-    fn relation(&mut self, id: Option<String>, ends: [&str; 2], rest: &[String], at: At) -> Result<()> {
+    fn relation(
+        &mut self,
+        id: Option<String>,
+        ends: [&str; 2],
+        rest: &[String],
+        at: At,
+        like: &Archetype,
+    ) -> Result<()> {
         if rest.len() > 3 {
             return wrong(Says::TooManyWords, &["<identifier> -> <identifier> [description] [technology] [tags]"]);
         }
@@ -854,23 +971,48 @@ impl Parser {
             Some(Place::Environment(_, gone)) => gone.map(|r| &model.relations[r]),
             _ => None,
         };
-        let said = |i: usize| rest.get(i).map(String::as_str);
-        let description = long(said(0).or(gone.map(|g| &*g.description)).unwrap_or(""))?;
-        let technology = short(said(1).or(gone.map(|g| &*g.technology)).unwrap_or(""))?;
-        let its = [short("Relationship")].into_iter().chain(tags(word(rest, 2))).collect::<Result<_>>()?;
-        self.work.model.tags.push(its);
-        let tags = self.work.model.tags.len() - 1;
+        let like = match gone {
+            Some(gone) => {
+                let (description, technology) = (gone.description.clone(), gone.technology.clone());
+                &Archetype { description, technology, ..like.clone() }
+            }
+            None => like,
+        };
+        let own = tags(word(rest, 2)).collect::<Result<Vec<_>>>()?;
+        self.relate(id, [&from, &to], rest, like, like.tags.iter().cloned().chain(own))
+    }
+
+    /// Every one of the first ones with every one of the others.
+    fn relate(
+        &mut self,
+        id: Option<String>,
+        [from, to]: [&[usize]; 2],
+        rest: &[String],
+        like: &Archetype,
+        its: impl Iterator<Item = Rc<str>>,
+    ) -> Result<()> {
+        let description = rest.first().map_or_else(|| Ok(like.description.clone()), |d| long(d))?;
+        let technology = rest.get(1).map_or_else(|| Ok(like.technology.clone()), |t| short(t))?;
+        self.change(like.tags.len() + like.properties.len())?;
+        let is_one = from.len() * to.len() == 1;
+        let model = &mut self.work.model;
+        model.said.push(Said {
+            tags: ["Relationship".into()].into_iter().chain(its).collect(),
+            properties: like.properties.clone(),
+            is_shared: !is_one,
+        });
+        let said = model.said.len() - 1;
         let mut made = None;
         for (from, to) in from.iter().flat_map(|f| to.iter().map(|t| (*f, *t))) {
             let (description, technology, line) = (description.clone(), technology.clone(), self.line);
-            let (tags, implied_by, is_gone) = (Some(tags), None, false);
-            let relation = Relation { from, to, description, technology, tags, implied_by, line, is_gone };
-            made = Some(self.work.model.relate(relation)?);
+            let (said, implied_by, is_gone) = (Some(said), None, false);
+            let relation = Relation { from, to, description, technology, said, implied_by, line, is_gone };
+            made = Some(model.relate(relation)?);
         }
-        if let (Some(id), Some(r), true) = (id, made, from.len() * to.len() == 1) {
-            self.work.model.name(&id, Named::Relation(r))?;
+        if let (Some(id), Some(r), true) = (id, made, is_one) {
+            model.name(&id, Named::Relation(r))?;
         }
-        self.may_open(Place::Relation(tags))
+        self.may_open(Place::Relations([said].into()))
     }
 
     /// `a -/> b {`: instances in this environment are not related as the originals are.
@@ -918,12 +1060,191 @@ impl Parser {
                 self.may_open(Place::Element(e))
             }
             ("!element", Some(Named::Environment(e))) => self.may_open(Place::Environment(e, None)),
-            ("!relationship", Some(Named::Relation(r))) => match model.relations[r].tags {
-                Some(tags) => self.may_open(Place::Relation(tags)),
+            ("!relationship", Some(Named::Relation(r))) => match model.relations[r].said {
+                Some(said) => self.may_open(Place::Relations([said].into())),
                 None => Ok(()),
             },
             _ => self.work.not_found(id),
         }
+    }
+
+    // ---- Many at once, and archetypes ---------------------------------------------------------------------------
+
+    /// One line may change as much as there is, and there may be many such lines: so it is counted first.
+    fn change(&mut self, count: usize) -> Result<()> {
+        self.changes += count;
+        if self.changes > MOST_CHANGES {
+            return too_many(Says::TooManyChanges, MOST_CHANGES);
+        }
+        Ok(())
+    }
+
+    fn property(&mut self, owner: &Owner, words: &[String]) -> Result<()> {
+        if *owner == Owner::Model && words[0] == "structurizr.groupSeparator" {
+            self.work.model.separator = short(word(words, 1))?.to_string();
+        }
+        let [name, value] = words else { return Ok(()) };
+        let own: (Rc<str>, Rc<str>) = (name.as_str().into(), value.as_str().into());
+        match owner {
+            Owner::Elements(all) => {
+                self.change(all.len())?;
+                all.iter().for_each(|e| self.work.model.elements[*e].properties.push(own.clone()));
+            }
+            Owner::Relations(all) => {
+                self.change(all.len())?;
+                all.iter().for_each(|s| self.work.model.said[*s].properties.push(own.clone()));
+            }
+            Owner::Archetype(sort, name) => self.archetype_mut(*sort, name).properties.push(own),
+            Owner::Model | Owner::Other => {}
+        }
+        Ok(())
+    }
+
+    /// `!elements` and `!relationships`.
+    fn many(&mut self, first: &str, words: &[String], at: At) -> Result<()> {
+        check(words, 1, 1, &format!("{first} <expression>"))?;
+        let found = Finder { work: &self.work, at, asks: For::Model }.all(&words[1])?;
+        let is_elements = first == "!elements";
+        let mut all = if is_elements { found.elements } else { found.relations };
+        // Outer elements before inner ones: a relationship of an inner one makes one of the outer one, and then its own is
+        // there already.
+        all.sort_unstable();
+        if all.is_empty() {
+            return wrong(Says::NothingFound, &[&words[1]]);
+        }
+        if !self.opens {
+            return Ok(());
+        }
+        self.change(all.len())?;
+        if is_elements {
+            // In it Structurizr does not look for names of the environment around.
+            let at = if matches!(at, At::Environment(_)) { At::Top } else { at };
+            return self.open(Place::Elements(all.into(), at));
+        }
+        let mut said = Vec::with_capacity(all.len());
+        for r in all {
+            let its = self.work.model.said_of(r).filter(|s| s.is_shared);
+            self.change(its.map_or(0, |s| s.tags.len() + s.properties.len()))?;
+            said.push(self.work.model.say_of(r));
+        }
+        self.open(Place::Relations(said.into()))
+    }
+
+    fn in_elements(&mut self, first: &str, words: &[String], all: &[usize], at: At) -> Result<()> {
+        let find = |id: &str, is_this: bool| match self.work.model.find(id, at) {
+            Some(Named::Element(e)) => Ok(vec![e]),
+            None if is_this && id.eq_ignore_ascii_case("this") => Ok(all.to_vec()),
+            _ => self.work.not_found(id),
+        };
+        let related = if let Some(like) = self.arrow(word(words, 1)).filter(|_| words.len() > 2) {
+            check(words, 2, 5, "<identifier> -> <identifier> [description] [technology] [tags]")?;
+            Some((like, find(&words[0], true)?, find(&words[2], true)?, &words[3..]))
+        } else if let Some(like) = self.arrow(first) {
+            check(words, 1, 4, "-> <identifier> [description] [technology] [tags]")?;
+            Some((like, all.to_vec(), find(&words[1], false)?, &words[2..]))
+        } else {
+            None
+        };
+        if let Some((like, from, to, rest)) = related {
+            // Not together with those of the archetype, as elsewhere.
+            let own = tags(word(rest, 2)).collect::<Result<Vec<_>>>()?;
+            let its = if rest.len() > 2 { own } else { like.tags.clone() };
+            return self.relate(None, [&from, &to], rest, &like, its.into_iter());
+        }
+        match first {
+            "description" => {
+                check(words, 1, 1, "description <description>")?;
+                let description = long(&words[1])?;
+                all.iter().for_each(|e| self.work.model.elements[*e].description = description.clone());
+            }
+            "technology" => {
+                check(words, 1, 1, "technology <technology>")?;
+                let technology = short(&words[1])?;
+                let elements = &mut self.work.model.elements;
+                for e in all.iter().filter(|e| elements[**e].kind.has_technology()).copied().collect::<Vec<_>>() {
+                    elements[e].technology = technology.clone();
+                }
+            }
+            "tag" | "tags" => {
+                check(words, 1, usize::MAX - 1, "tags <tags>")?;
+                for tag in words[1..].iter().flat_map(|w| tags(w)) {
+                    let tag = tag?;
+                    self.change(all.len())?;
+                    all.iter().for_each(|e| self.work.model.elements[*e].tags.push(tag.clone()));
+                }
+            }
+            _ => return wrong(Says::Unexpected, &[&words[0]]),
+        }
+        Ok(())
+    }
+
+    /// The archetype of this name, or an empty one for a word of the language. `None`: it is neither.
+    fn archetype(&self, sort: Sort, name: &str) -> Option<Rc<Archetype>> {
+        let own = self.archetypes.get(&sort).and_then(|all| all.get(name)).cloned();
+        own.or_else(|| (name == sort.word()).then(Rc::default))
+    }
+
+    fn archetype_mut(&mut self, sort: Sort, name: &Rc<str>) -> &mut Archetype {
+        Rc::make_mut(self.archetypes.entry(sort).or_default().entry(name.clone()).or_default())
+    }
+
+    /// `->` or `--name->`.
+    fn arrow(&self, word: &str) -> Option<Rc<Archetype>> {
+        let name = if word == ARROW { word } else { arrow_name(word)? };
+        self.archetype(Sort::Relation, &name.to_ascii_lowercase())
+    }
+
+    /// `[name =] <word or archetype> {`. What it is made of stands above it, so there are no circles.
+    fn in_archetypes(&mut self, id: Option<String>, first: &str, words: &[String]) -> Result<()> {
+        let found = Sort::ALL.into_iter().find_map(|sort| match sort {
+            Sort::Relation => Some((sort, self.arrow(first)?)),
+            _ => Some((sort, self.archetype(sort, first)?)),
+        });
+        let Some((sort, like)) = found else { return wrong(Says::Unexpected, &[&words[0]]) };
+        let name: Rc<str> = match id {
+            Some(id) => {
+                check_name(&id)?;
+                short(&id.to_ascii_lowercase())?
+            }
+            None => sort.word().into(),
+        };
+        self.change(like.tags.len())?;
+        *self.archetype_mut(sort, &name) = Archetype { properties: Vec::new(), ..Archetype::clone(&like) };
+        if sort == Sort::Group {
+            return Ok(());
+        }
+        self.may_open(Place::Archetype(sort, name))
+    }
+
+    fn in_archetype(&mut self, sort: Sort, name: &Rc<str>, first: &str, words: &[String]) -> Result<()> {
+        let is_custom = sort == Sort::Element(Kind::Custom);
+        match first {
+            "description" => {
+                check(words, 1, 1, "description <description>")?;
+                self.archetype_mut(sort, name).description = long(&words[1])?;
+            }
+            "technology" if sort.has_technology() => {
+                check(words, 1, 1, "technology <technology>")?;
+                self.archetype_mut(sort, name).technology = short(&words[1])?;
+            }
+            "metadata" if is_custom => {
+                check(words, 1, 1, "metadata <metadata>")?;
+                self.archetype_mut(sort, name).technology = short(&words[1])?;
+            }
+            // Here a comma is a part of it.
+            "tag" => {
+                check(words, 1, 1, "tag <tag>")?;
+                let tag = short(words[1].trim())?;
+                self.archetype_mut(sort, name).tags.extend(Some(tag).filter(|t| !t.is_empty()));
+            }
+            "tags" => {
+                check(words, 1, usize::MAX - 1, "tags <tags>")?;
+                let own = words[1..].iter().flat_map(|w| tags(w)).collect::<Result<Vec<_>>>()?;
+                self.archetype_mut(sort, name).tags.extend(own);
+            }
+            _ => return wrong(Says::Unexpected, &[&words[0]]),
+        }
+        Ok(())
     }
 
     // ---- Views -------------------------------------------------------------------------------------------------
