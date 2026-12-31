@@ -7,7 +7,7 @@ use std::path::Path;
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/structurizr");
 
 fn read(text: &str, view: Option<u64>) -> std::result::Result<Drawn, Failure> {
-    super::read(text, &Files::default(), view, |_| ())
+    super::read(text, &Files::default(), false, view, |_| ())
 }
 
 fn parse(text: &str) -> std::result::Result<Work, Failure> {
@@ -344,11 +344,60 @@ fn what_is_not_done_is_said() {
 
 #[test]
 fn looks_that_are_not_there_are_said() {
-    let styles = "styles {\nelement A {\nshape Hexagon\nbackground red\nbackground #12\ncolor \"#fff\\\"/><script>\"\n}\nlight {\nelement B {\n}\n}\n}\ntheme default\nterminology {\nperson x\n}";
+    let styles = "styles {\nelement A {\nicon a.png\nbackground red\nbackground #12\ncolor \"#fff\\\"/><script>\"\n}\nrelationship B {\nrouting Curved\njump true\n}\n}\ntheme default\nterminology {\nrelationship x\n}";
     let text = in_views(&format!("systemLandscape {{\ninclude *\n}}\n{styles}"));
     let warnings = read(&text, None).unwrap().warnings;
     let warnings: Vec<_> = warnings.iter().map(|w| (&*w.code, &*w.text)).collect();
-    assert_eq!(warnings, [("NoStyle", "15, 20, 25, 26"), ("NoColor", "17, 18")]);
+    assert_eq!(warnings, [("NoStyle", "15, 21, 22, 25, 27"), ("NoColor", "17, 18")]);
+}
+
+#[test]
+fn numbers_that_are_not_taken_as_written_are_said() {
+    let element = "element Element {\nwidth wide\nheight 1\nstrokeWidth 11\nfontSize -2\nopacity 101\n}";
+    let relation = "relationship Relationship {\nthickness 0\nposition 1.5\nwidth 99999999999999999999\n}";
+    let view = "systemLandscape {\ninclude *\nautoLayout lr 5000 x\n}";
+    let drawn = read(&in_views(&format!("{view}\nstyles {{\n{element}\n{relation}\n}}")), None).unwrap();
+    let warnings: Vec<_> = drawn.warnings.iter().map(|w| (&*w.code, &*w.text)).collect();
+    assert_eq!(warnings, [("NoNumber", "12, 16, 17, 18, 19, 20, 23, 24, 25")]);
+    // What is too large or too small becomes the nearest that may be, what is no number is nothing.
+    for part in ["\"high\":50", "\"stroke\":10", "\"alpha\":100", "\"thick\":1", "\"wide\":1000", "\"ranks\":1000"] {
+        assert!(drawn.scene.contains(part), "{part}: {}", drawn.scene);
+    }
+    assert!(!drawn.scene.contains("\"gaps\"") && !drawn.scene.contains("\"size\"") && !drawn.scene.contains("\"at\""));
+}
+
+#[test]
+fn styles_of_a_theme_and_words_for_kinds() {
+    let model = "a = person A\nb = softwareSystem B {\nc = container C \"\" Rust\n}\na -> c";
+    let views = "systemLandscape {\ninclude *\n}\ncontainer b {\ninclude *\n}\nterminology {\nperson Actor\nsoftwareSystem Product\ncontainer \"\"\n}\n\
+        styles {\nelement Person {\nbackground #000002\nstroke #000003\n}\ndark {\nelement Person {\nbackground #000001\n}\n}\nlight {\nelement Person {\ncolor #000004\n}\n}\n}";
+    let text = format!("workspace {{\nmodel {{\n{model}\n}}\nviews {{\n{views}\n}}\n}}");
+    let scene = |dark| super::read(&text, &Files::default(), dark, None, |_| ()).unwrap();
+    let (light, dark) = (scene(false), scene(true));
+    assert!(light.warnings.is_empty() && dark.warnings.is_empty());
+    for part in ["\"back\":\"#000002\"", "\"fore\":\"#000004\"", "\"edge\":\"#000003\""] {
+        assert!(light.scene.contains(part), "{part}: {}", light.scene);
+    }
+    assert!(dark.scene.contains("\"back\":\"#000001\"") && !dark.scene.contains("#000004"));
+    // What is said for any theme stays where the theme says nothing else.
+    assert!(dark.scene.contains("\"edge\":\"#000003\""));
+    assert!(light.scene.contains("[Actor]") && light.scene.contains("[Product]"), "{}", light.scene);
+    let containers = read(&text, Some(light.views[1].id)).unwrap().scene;
+    assert!(containers.contains("[Container: Rust]") && containers.contains("\"[Product]\""), "{containers}");
+    // Of one tag the later style is stronger, also when an earlier one is for the theme.
+    let later = in_views(
+        "styles {\ndark {\nelement Element {\nbackground #000001\n}\n}\nelement Element {\nbackground #000002\n}\n}",
+    );
+    let later = later.replace("views {", "views {\nsystemLandscape {\ninclude *\n}");
+    let drawn = super::read(&later, &Files::default(), true, None, |_| ()).unwrap();
+    assert!(drawn.scene.contains("#000002") && !drawn.scene.contains("#000001"), "{}", drawn.scene);
+    // The brackets are not changed, and the picture is there.
+    let brackets = read(&in_views("terminology {\nmetadata round\n}"), None).unwrap();
+    assert_eq!(brackets.warnings.iter().map(|w| &*w.code).collect::<Vec<_>>(), ["NoStyle"]);
+    says(&in_views("styles {\nlight {\ndark {\n}\n}\n}"), "12 Unexpected|dark");
+    says(&in_views("terminology {\nenterprise x\n}"), "11 Unexpected|enterprise");
+    says(&in_views("styles {\nelement A {\nborder wavy\n}\n}"), "12 WrongValue|wavy");
+    says(&in_views("styles {\nelement A {\nmetadata no\n}\n}"), "12 WrongValue|no");
 }
 
 #[test]
@@ -630,7 +679,7 @@ fn elements_of_a_file_have_the_line_that_includes_it() {
     let texts = ["b = person B\n!script x {\n}\na -> b".into()];
     let links = [Link { from: 0, path: "a".into(), to: 1 }];
     let text = in_model("a = person A\n!include a");
-    let drawn = super::read(&text, &Files::new(&texts, &links), None, |_| ()).unwrap();
+    let drawn = super::read(&text, &Files::new(&texts, &links), false, None, |_| ()).unwrap();
     assert_eq!(drawn.warnings[0].text, "4");
     assert_eq!(drawn.scene.matches("\"line\":4").count(), 2, "{}", drawn.scene);
 }
@@ -640,7 +689,7 @@ fn elements_of_a_file_have_the_line_that_includes_it() {
 fn a_view_of_a_file() {
     let texts = ["\nsystemLandscape {\ninclude nobody\n}".into()];
     let links = [Link { from: 0, path: "a".into(), to: 1 }];
-    let failure = super::read(&in_views("!include a"), &Files::new(&texts, &links), None, |_| ()).err().unwrap();
+    let failure = super::read(&in_views("!include a"), &Files::new(&texts, &links), false, None, |_| ()).err().unwrap();
     assert_eq!((failure.line, failure.file, failure.top, failure.views.len()), (3, 1, 10, 1));
 }
 
