@@ -14,7 +14,52 @@ final class SoftTextStorageTests: XCTestCase {
 
     private func raw(_ s: ZSoftTextStorage) -> NSString { s.rawText as! NSString }
 
-    /// Boundaries ascend, start a composed character, exist only in long lines and leave no piece over 4 000 characters.
+    /// Characters of more than one code point that can go on without end, and a row of flags.
+    private static let chains = ["devanagari": "क्", "accents": "\u{301}", "jamo": "\u{1100}", "joined emoji": "👨\u{200d}",
+                                 "skin tones": "\u{1F3FD}", "flags": "🇷🇺"]
+
+    private static func chain(_ unit: String, _ length: Int) -> String {
+        let n = unit.utf16.count
+        return (n == 1 ? "a" : "") + String(repeating: unit, count: (length - (n == 1 ? 1 : 0)) / n)
+    }
+
+    /// UTF-16 units of the characters above.
+    private static let chainUnits = Set(chains.values.joined().utf16)
+
+    /// Whether what is before `i` is a very long character: nearly all of 495 units are of those above. Nearly, because the
+    /// system joins a letter to the virama before it.
+    private func isAfterChain(_ text: NSString, _ i: Int) -> Bool {
+        i >= 495 && (i - 495..<i).filter { Self.chainUnits.contains(text.character(at: $0)) }.count >= 485
+    }
+
+    private func hasChain(_ text: NSString, _ line: NSRange) -> Bool {
+        var units = [unichar](repeating: 0, count: line.length)
+        text.getCharacters(&units, range: line)
+        var count = 0
+        for i in units.indices {
+            if Self.chainUnits.contains(units[i]) { count += 1 }
+            if i >= 495, Self.chainUnits.contains(units[i - 495]) { count -= 1 }
+            if count >= 485 { return true }
+        }
+        return false
+    }
+
+    /// The longest composed character or row of flags in `r` alone.
+    private func longestChain(_ text: NSString, _ r: NSRange) -> Int {
+        let piece = text.substring(with: r) as NSString
+        var longest = 0, flags = 0, i = 0
+        while i < piece.length {
+            let c = piece.rangeOfComposedCharacterSequence(at: i)
+            let isFlag = c.length == 4 && piece.character(at: i) == 0xD83C && (0xDDE6...0xDDFF).contains(piece.character(at: i + 1))
+            flags = isFlag ? flags + 4 : 0
+            longest = max(longest, NSMaxRange(c) - i, flags)
+            i = NSMaxRange(c)
+        }
+        return longest
+    }
+
+    /// Boundaries ascend and leave no piece over 4 000 characters. They start a composed character or divide a very long one,
+    /// and only lines that are long or have such a character have them.
     private func check(_ s: ZSoftTextStorage, _ note: String, lines: LineIndex? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let text = raw(s).copy() as! NSString
         let bounds = s.boundaries.map(\.intValue)
@@ -26,13 +71,20 @@ final class SoftTextStorageTests: XCTestCase {
         for l in 0..<index.lineCount {
             let r = index.contentRange(ofLine: l)
             var from = r.location
+            let mayHaveBoundaries = i < bounds.count && bounds[i] <= NSMaxRange(r) && (r.length > ZSoftLongLine || hasChain(text, r))
             while i < bounds.count, bounds[i] <= NSMaxRange(r) {
                 let b = bounds[i]
-                guard r.length > ZSoftLongLine else {
+                guard mayHaveBoundaries else {
                     return XCTFail("\(note): boundary \(b) in a line of \(r.length)", file: file, line: line)
                 }
                 guard b > r.location else { return XCTFail("\(note): boundary at a line start", file: file, line: line) }
-                XCTAssertEqual(text.rangeOfComposedCharacterSequence(at: b).location, b, "\(note): cuts a character", file: file, line: line)
+                // A part of the text: the system goes back to the start of a character, however long it is.
+                let near = max(r.location, b - 2_000), part = text.substring(with: NSRange(location: near, length: min(b + 2, text.length) - near)) as NSString
+                if part.rangeOfComposedCharacterSequence(at: b - near).location != b - near {
+                    XCTAssertTrue(isAfterChain(text, b), "\(note): cuts a character at \(b)", file: file, line: line)
+                }
+                XCTAssertFalse(UTF16.isTrailSurrogate(text.character(at: b)) && UTF16.isLeadSurrogate(text.character(at: b - 1)),
+                               "\(note): cuts a pair", file: file, line: line)
                 XCTAssertLessThanOrEqual(b - from, ZSoftMaxPiece, "\(note): long piece", file: file, line: line)
                 from = b
                 i += 1
@@ -103,7 +155,7 @@ final class SoftTextStorageTests: XCTestCase {
                 if step % 3 == 0, let b = storage.boundaries.randomElement(using: &rng) { at = near(b.intValue) }
                 var count = 0
                 var insert = ""
-                switch Int.random(in: 0..<14, using: &rng) {
+                switch Int.random(in: 0..<16, using: &rng) {
                 case 0...4: insert = Self.text(1, newlines: 30, &rng)
                 case 5, 6: count = min(1, length - at)
                 case 7: insert = "\n" // splits a line
@@ -116,6 +168,7 @@ final class SoftTextStorageTests: XCTestCase {
                 case 12:
                     count = min(length - at, Int.random(in: 0...300, using: &rng))
                     insert = Self.text(300, newlines: 200, &rng)
+                case 13: insert = Self.chain(Self.chains.sorted { $0.key < $1.key }.randomElement(using: &rng)!.value, Int.random(in: 300...3_000, using: &rng))
                 default:
                     if !history.isEmpty {
                         doc.undoManager.undo()
@@ -144,6 +197,115 @@ final class SoftTextStorageTests: XCTestCase {
                 check(storage, note, lines: lines)
                 if step == 111 { doc.undoManager.undo(); doc.undoManager.undo(); history.removeLast(); model.setString(history.removeLast() as String); check(storage, note) }
             }
+        }
+    }
+
+    // MARK: Very long characters
+
+    /// In one long line, in many lines that are not long and in one such line.
+    func testLongCharactersAreInManyPieces() {
+        for (name, unit) in Self.chains {
+            let line = Self.chain(unit, 9_998)
+            for text in [Self.chain(unit, 30_000), line, "word\n" + Array(repeating: line, count: 3).joined(separator: "\r\n") + "\nword"] {
+                let s = storage(text), string = raw(s), note = "\(name), \(string.length)"
+                check(s, note)
+                XCTAssertGreaterThan(s.boundaries.count, string.length / 1_000, note)
+                let edges = [0] + s.boundaries.map(\.intValue) + [string.length]
+                let index = LineIndex(string)
+                for (a, b) in zip(edges, edges.dropFirst()) where index.line(at: a) == index.line(at: b) {
+                    XCTAssertLessThanOrEqual(longestChain(string, NSRange(location: a, length: b - a)), 1_000, note)
+                }
+                guard name == "flags" else { continue }
+                for b in s.boundaries.map(\.intValue) {
+                    XCTAssertEqual((b - index.start(ofLine: index.line(at: b))) % 4, 0, "\(note): a flag is whole")
+                }
+            }
+        }
+    }
+
+    /// Whatever is before it in the line.
+    func testLongCharacterAfterOtherText() {
+        for (name, unit) in Self.chains {
+            for before in [1, 2, 499, 500, 1_999, 3_000] {
+                for length in [1_100, 6_000] {
+                    let s = storage("a\n" + String(repeating: "x", count: before) + " " + Self.chain(unit, length) + " end\nb")
+                    let note = "\(name), \(before) before \(length)"
+                    check(s, note)
+                    let string = raw(s), edges = [2] + s.boundaries.map(\.intValue) + [string.length - 2]
+                    XCTAssertGreaterThan(edges.count, 2, note)
+                    for (a, b) in zip(edges, edges.dropFirst()) {
+                        XCTAssertLessThanOrEqual(longestChain(string, NSRange(location: a, length: b - a)), 1_000, note)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A character with a letter or a new base in every place where the storage could look.
+    func testLongCharactersOfUnequalParts() {
+        let parts = [String(repeating: "क्", count: 249) + "e\u{94d}", "👨" + String(repeating: "\u{fe0f}", count: 497) + "\u{200d}",
+                     "👨" + String(repeating: "\u{fe0f}", count: 997) + "\u{200d}", "क" + String(repeating: "\u{301}", count: 498) + "\u{94d}"]
+        for (i, part) in parts.enumerated() {
+            for length in [9_998, 30_000] {
+                let s = storage(String(repeating: part, count: length / part.utf16.count))
+                let edges = [0] + s.boundaries.map(\.intValue) + [s.length]
+                for (a, b) in zip(edges, edges.dropFirst()) {
+                    XCTAssertLessThanOrEqual(longestChain(raw(s), NSRange(location: a, length: b - a)), 1_000, "part \(i), \(length)")
+                }
+            }
+        }
+    }
+
+    /// Characters of real texts leave a line that is not long whole.
+    func testShortLinesWithOrdinaryCharactersStayWhole() {
+        let accents = "e" + String(repeating: "\u{301}", count: 40)
+        let scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"
+        for unit in ["слово ", "漢字", "नमस्ते", "क्षि", "한국어", "\u{1112}\u{1161}\u{11ab}", "😀", "👨‍👩‍👧", "👍🏽", accents, scotland, "עברית", "a"] {
+            let line = String(repeating: unit, count: 9_990 / unit.utf16.count)
+            XCTAssertEqual(storage(line + "\n" + line).boundaries, [], unit)
+        }
+        let flags = String(repeating: "🇷🇺", count: 100)
+        XCTAssertEqual(storage(String(repeating: flags + " ", count: 20)).boundaries, [], "100 flags in a row")
+    }
+
+    /// Both ways: a line gets boundaries when a character in it becomes very long and loses them again.
+    func testCharacterCrossingTheLimitBothWays() {
+        let s = storage("first\n" + Self.chain("क्", 400) + "\nlast")
+        XCTAssertEqual(s.boundaries, [])
+        s.replaceCharacters(in: NSRange(location: 6, length: 0), with: Self.chain("क्", 800))
+        XCTAssertGreaterThan(s.boundaries.count, 0)
+        XCTAssertTrue(s.dividesLine(NSRange(location: 6, length: 1_200)))
+        XCTAssertFalse(s.dividesLine(NSRange(location: 0, length: 5)))
+        XCTAssertFalse(s.dividesLine(NSRange(location: 1_207, length: 4)))
+        check(s, "longer")
+        s.replaceCharacters(in: NSRange(location: 6, length: 800), with: "")
+        XCTAssertEqual(s.boundaries, [])
+    }
+
+    /// The time to load grows as the length.
+    func testLoadingTimeOfFlags() {
+        func seconds(_ length: Int) -> Double {
+            let text = Self.chain("🇷🇺", length)
+            return (0..<3).map { _ in
+                let start = ProcessInfo.processInfo.systemUptime
+                XCTAssertGreaterThan(storage(text).boundaries.count, length / 1_000)
+                return ProcessInfo.processInfo.systemUptime - start
+            }.min()!
+        }
+        XCTAssertLessThan(seconds(4_000_000), 8 * seconds(1_000_000))
+    }
+
+    /// A composed character is looked for inside one piece, also in a line of a single one.
+    func testComposedCharacterStaysInItsPiece() {
+        let s = storage(Self.chain("क्", 50_000)), string = object(s)
+        let edges = [0] + s.boundaries.map(\.intValue) + [string.length]
+        for (a, b) in zip(edges, edges.dropFirst()) {
+            XCTAssertEqual(string.rangeOfComposedCharacterSequence(at: (a + b) / 2), NSRange(location: a, length: b - a))
+        }
+        var rng = Random(state: 5)
+        let mixed = storage(Self.text(20_000, newlines: 0, &rng)), plain = raw(mixed).copy() as! NSString
+        for i in 0..<plain.length {
+            XCTAssertEqual(object(mixed).rangeOfComposedCharacterSequence(at: i), plain.rangeOfComposedCharacterSequence(at: i))
         }
     }
 

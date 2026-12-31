@@ -457,7 +457,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     // MARK: Tabs
 
     func addDocument(_ doc: Document, activate: Bool = true, at index: Int? = nil) {
-        doc.onChange = { [weak self] d in self?.documentChanged(d) }
+        watch(doc)
         let i = index.map { min(max(0, $0), documents.count) } ?? documents.count
         documents.insert(doc, at: i)
         if activate { activeIndex = i } else if i <= activeIndex, documents.count > 1 { activeIndex += 1 }
@@ -581,6 +581,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         refreshTree()
     }
 
+    private func watch(_ doc: Document) {
+        doc.onChange = { [weak self] d in self?.documentChanged(d) }
+        doc.onUserEdit = { [weak self] d in self?.documentEdited(d) }
+    }
+
     private func documentChanged(_ doc: Document) {
         refreshTabs()
         if doc === activeDocument {
@@ -609,7 +614,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         guard let old = activeDocument else { addDocument(doc); return }
         if shownEditor === old.editor { hideShownEditor(); shownEditor = nil }
         old.onChange = nil
-        doc.onChange = { [weak self] d in self?.documentChanged(d) }
+        watch(doc)
         documents[activeIndex] = doc
         if let runtime = PluginHost.shared?.runtime {
             runtime.documentClosed(old)

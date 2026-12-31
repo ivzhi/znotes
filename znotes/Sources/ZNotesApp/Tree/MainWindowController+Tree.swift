@@ -117,9 +117,14 @@ extension MainWindowController {
         app.markSessionChanged()
     }
 
-    /// Only when asked: switching tabs does not move the tree.
+    /// When asked, and on an edit (`documentEdited`): switching tabs does not move the tree.
     func showCurrentFile() {
         if let url = activeDocument?.fileURL { folderTree?.reveal(url.standardizedFileURL.path, isOpenFile: true) }
+    }
+
+    /// The tree goes to the file the user edits. A plugin's edit in a background tab does not move it.
+    func documentEdited(_ doc: Document) {
+        if doc === activeDocument, let url = doc.fileURL { folderTree?.follow(edited: url) }
     }
 
     /// Where a tab without a file is offered to be saved. Nil: the tree is not on the screen, has no current folder, or
