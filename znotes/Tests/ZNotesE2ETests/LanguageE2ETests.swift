@@ -7,6 +7,7 @@ class LanguageE2ECase: XCTestCase {
     var launched: [Process] = []
     /// Some launch had a script for the run after a restart, so there may be a copy of znotes that is not in `launched`.
     private var restarts = false
+    private var home: URL { root.appendingPathComponent("home") }
     var settings: URL { root.appendingPathComponent("support/settings.json") }
 
     override func setUpWithError() throws {
@@ -15,12 +16,30 @@ class LanguageE2ECase: XCTestCase {
         // as `treeTestFolder` of ZNotesAppTests does.
         root = FileManager.default.temporaryDirectory.appendingPathComponent("!!znotes-tests/zn-l-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("support"), withIntermediateDirectories: true)
+        // The shell of a console starts with profiles and a history of its own. With those of the user it can wait ten
+        // seconds for the lock of the history, and a program of the profile looks like the one a test waits for.
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        // The prompt of macOS has the names of the user and of the Mac, and the report on a failed test shows the console.
+        for (name, text) in [".zshenv": "", ".zprofile": "", ".zshrc": "PS1='$ '\n", ".bash_profile": "PS1='$ '\n"] {
+            try Data(text.utf8).write(to: home.appendingPathComponent(name))
+        }
     }
 
     override func tearDownWithError() throws {
+        if let run = testRun, run.totalFailureCount > 0 { FileHandle.standardOutput.write(Data(launchReport().utf8)) }
         for p in launched where p.isRunning { killAndWait(p) }
         if restarts { endRestartedCopies() }
         try? FileManager.default.removeItem(at: root)
+    }
+
+    /// How each launch ended, what it wrote, and the state that a step of a script left when it gave up waiting.
+    func launchReport() -> String {
+        launched.enumerated().map { i, p in
+            let output = (try? String(contentsOfFile: path("output-\(i).txt"), encoding: .utf8)) ?? ""
+            let end = p.isRunning ? "still running" : "ended with \(p.terminationStatus)"
+            let state = p.environment?["ZNOTES_TEST_SCRIPT"].flatMap { try? String(contentsOfFile: $0 + ".fail.json", encoding: .utf8) }
+            return "=== launch \(i): \(end)\n\(output)\n" + (state.map { "--- the state when the script failed\n\($0)\n" } ?? "")
+        }.joined() + "=== end of the launches\n"
     }
 
     /// The copy that znotes starts when it restarts itself writes its session when it quits, which can be after the test
@@ -93,6 +112,7 @@ class LanguageE2ECase: XCTestCase {
         p.executableURL = try binary()
         p.arguments = ["-AppleLanguages", "(\(system))"] + (region.map { ["-AppleLocale", $0] } ?? [])
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ZNOTES_") }
+        env["HOME"] = home.path
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_TEST_SCRIPT"] = try write(steps)
         if let restart {
@@ -101,8 +121,13 @@ class LanguageE2ECase: XCTestCase {
         }
         extra.forEach { env[$0.key] = $0.value }
         p.environment = env
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
+        // Shown when the test fails, see `launchReport`.
+        let output = path("output-\(launched.count).txt")
+        try Data().write(to: URL(fileURLWithPath: output))
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: output))
+        defer { try? handle.close() }
+        p.standardOutput = handle
+        p.standardError = handle
         try p.run()
         launched.append(p)
         return p
@@ -120,6 +145,7 @@ class LanguageE2ECase: XCTestCase {
             json = FileManager.default.contents(atPath: path(name)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             return json != nil
         }
+        if !found { launched.last.map(reportStuck) }
         XCTAssertTrue(found, "no \(name)", file: file, line: line)
         return try XCTUnwrap(json, file: file, line: line)
     }
@@ -213,7 +239,9 @@ final class LanguageE2ETests: LanguageE2ECase {
         try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
         let cases: [(steps: [[String: Any]], question: String)] = [
             ([["op": "open", "path": path("a.txt")], ["op": "type", "text": "x"]], "quitWithUnsavedDocuments"),
-            ([["op": "console-toggle"], ["op": "console-send", "text": "sleep 1000\n"], ["op": "console-wait-busy"]], "quitWithRunningProcesses"),
+            // `sleep` only when the shell has run a command: while it starts, another program may have the terminal for a moment.
+            ([["op": "console-toggle"], ["op": "console-send", "text": "echo __ZN_OK''_1__\n"], ["op": "console-wait-for", "text": "__ZN_OK_1__"],
+              ["op": "console-send", "text": "sleep 1000\n"], ["op": "console-wait-busy"]], "quitWithRunningProcesses"),
         ]
         for (i, c) in cases.enumerated() {
             try? FileManager.default.removeItem(at: root.appendingPathComponent("support/session"))
