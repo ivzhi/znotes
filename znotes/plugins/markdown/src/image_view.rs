@@ -9,11 +9,12 @@ use crate::question::Question;
 use crate::strings;
 use crate::view::guarded;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol};
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 use znotes_plugin::Host;
@@ -50,10 +51,15 @@ thread_local! {
 
 /// The narrowest column with a letter in every line. For a narrower one AppKit tells the height of a text that has no
 /// place at all, which is less.
-pub const LETTER: u32 = 5;
+const LETTER: u32 = 5;
+
+/// The narrowest column with a place for any sign, however wide.
+const READABLE: f64 = 20.0;
+/// How long a frame has to be too small for its question before it says so, in seconds.
+const SETTLED: f64 = 0.2;
 
 /// What a frame takes from its width for all but its note. `None`: not on the main thread, nothing can be measured.
-pub fn beside_note(title: &str) -> Option<f64> {
+fn beside_note(title: &str) -> Option<f64> {
     let button = NSButton::new(MainThreadMarker::new()?);
     button.setTitle(&NSString::from_str(title));
     small(&button);
@@ -62,13 +68,63 @@ pub fn beside_note(title: &str) -> Option<f64> {
 }
 
 /// How high a frame has to be to show all of the note in a column of this width. `None`: as above.
-pub fn height_of_frame(note: &str, column: u32) -> Option<f32> {
+fn height_of_frame(note: &str, column: u32) -> Option<f32> {
     let mtm = MainThreadMarker::new()?;
     MEASURED.with(|m| m.set(m.get() + 1));
     let label = label_of_frame(mtm);
     set_lines(&label, true);
     label.setStringValue(&NSString::from_str(note));
     Some((height_of(&label, column.max(LETTER).into()) + 2.0 * EDGE).max(FRAME.into()) as f32)
+}
+
+/// The question of a frame, common for all images that ask the same.
+pub struct Asked {
+    /// The text and the title of the button.
+    pub says: (String, String),
+    /// What a frame takes from its width for all but the text, once it is known.
+    beside: Cell<Option<f64>>,
+    /// Heights of its frames, by the width of the text in points: measured once for all of them.
+    heights: RefCell<HashMap<u32, f32>>,
+}
+
+impl Asked {
+    pub fn new(says: (String, String)) -> Asked {
+        Asked { says, beside: Cell::default(), heights: RefCell::default() }
+    }
+
+    /// Lets the heights go: the widths are others now.
+    pub fn forget_heights(&self) {
+        self.heights.borrow_mut().clear();
+    }
+
+    /// Whether a frame of this size shows all of the text, next to the button.
+    fn is_seen(&self, size: NSSize, in_block: bool) -> bool {
+        // `height` notes what is beside the text.
+        let height = self.height(size.width, in_block);
+        let room = self.beside.get().map_or(0.0, |beside| size.width - beside);
+        room >= READABLE && height.is_some_and(|h| f64::from(h) <= size.height)
+    }
+
+    pub fn height(&self, width: f64, in_block: bool) -> Option<f32> {
+        let beside = self.beside.get().or_else(|| beside_note(&self.says.1))?;
+        self.beside.set(Some(beside));
+        let column = column_of(width - beside, in_block);
+        let known = self.heights.borrow().get(&column).copied();
+        known.or_else(|| {
+            let height = height_of_frame(&self.says.0, column)?;
+            self.heights.borrow_mut().insert(column, height);
+            Some(height)
+        })
+    }
+}
+
+/// The width the text of a frame is measured for. Not more than it has: all of it is seen then. In lists and quotes,
+/// which have many widths, up to an eighth less, so that there are few of them. A wider frame never gets less.
+fn column_of(room: f64, in_block: bool) -> u32 {
+    // A frame without a place for its text is as high as one with the narrowest.
+    let room = (room as u32).max(LETTER);
+    let step = if in_block { (1 << room.ilog2() >> 3).clamp(1, 32) } else { 1 };
+    room / step * step
 }
 
 fn label_of_frame(mtm: MainThreadMarker) -> Retained<NSTextField> {
@@ -93,6 +149,20 @@ fn small(button: &NSButton) {
     button.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
 }
 
+#[derive(Clone)]
+pub struct Asks {
+    pub asked: Rc<Asked>,
+    pub allows: Allows,
+    /// In a list or a quote, see `column_of`.
+    pub in_block: bool,
+}
+
+impl PartialEq for Asks {
+    fn eq(&self, other: &Asks) -> bool {
+        Rc::ptr_eq(&self.asked, &other.asked) && self.allows == other.allows && self.in_block == other.in_block
+    }
+}
+
 /// What stands in place of an image.
 #[derive(Clone, PartialEq)]
 pub enum Shown {
@@ -100,9 +170,10 @@ pub enum Shown {
     Frame {
         note: String,
         button: Option<Button>,
-        /// All of the note has to be seen: it goes on to as many lines as it needs.
-        whole: bool,
     },
+    /// A frame all the text of which has to be seen: it goes on to as many lines as it needs. Without a place for them
+    /// there is no button.
+    Question(Asks),
     /// An empty place: the image was here and comes again.
     Nothing,
 }
@@ -120,7 +191,18 @@ struct Ivars {
     /// `View::id` of the items of the list of views.
     views: RefCell<Vec<u64>>,
     framed: Cell<bool>,
-    button: RefCell<Option<Retained<NSButton>>>,
+    parts: OnceCell<Parts>,
+    /// The question of the frame.
+    asks: RefCell<Option<Asks>>,
+    /// There is no place for all of it.
+    is_short: Cell<bool>,
+}
+
+/// What a frame is made of.
+struct Parts {
+    row: Retained<NSStackView>,
+    label: Retained<NSTextField>,
+    button: Retained<NSButton>,
 }
 
 define_class!(
@@ -136,7 +218,7 @@ define_class!(
         #[unsafe(method(load:))]
         fn load(&self, _sender: Option<&AnyObject>) {
             guarded(self.ivars().host, || {
-                if !self.ivars().question.borrow().takes_answers(Instant::now()) {
+                if !self.shows_question() || !self.ivars().question.borrow().takes_answers(Instant::now()) {
                     return;
                 }
                 let allows = self.ivars().allows.borrow().clone();
@@ -172,13 +254,25 @@ define_class!(
         #[unsafe(method_id(hitTest:))]
         fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
             let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
-            let button = self.ivars().button.borrow();
+            let button = self.ivars().parts.get().map(|p| &p.button);
             let me: &NSView = self;
             let menu = me.menu().is_some() && asks_for_a_menu(self.mtm());
-            hit.and_then(|v| match button.as_ref().is_some_and(|b| v.isDescendantOf(b)) {
+            hit.and_then(|v| match button.is_some_and(|b| v.isDescendantOf(b)) {
                 true => Some(v),
                 false => menu.then(|| me.retain()),
             })
+        }
+
+        /// There may be a place for the question now, or none any more.
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            guarded(self.ivars().host, || self.look_at_place());
+        }
+
+        #[unsafe(method(placeIsSettled))]
+        fn place_is_settled(&self) {
+            guarded(self.ivars().host, || self.write_question(!self.shows_question()));
         }
 
         /// znotes hides a view that is not on the screen.
@@ -216,6 +310,53 @@ define_class!(
     }
 );
 
+impl Root {
+    /// `false`: the frame has a question and no place for all of it.
+    fn shows_question(&self) -> bool {
+        let asks = self.ivars().asks.borrow();
+        asks.as_ref().is_none_or(|a| a.asked.is_seen(self.bounds().size, a.in_block))
+    }
+
+    /// Shows the question as soon as there is a place for it. A frame gets its height a moment after its width: until
+    /// then the button only does nothing, or the text would flicker while a window is resized.
+    fn look_at_place(&self) {
+        let settled = sel!(placeIsSettled);
+        // SAFETY: the method takes nothing, and the run loop keeps the view until the call.
+        unsafe {
+            let _: () = msg_send![NSObject::class(), cancelPreviousPerformRequestsWithTarget: self, selector: settled, object: None::<&AnyObject>];
+        }
+        match (self.shows_question(), self.ivars().is_short.get()) {
+            (true, true) => self.write_question(false),
+            (false, false) => unsafe {
+                let modes = NSArray::from_slice(&[NSRunLoopCommonModes]);
+                let _: () = msg_send![self, performSelector: settled, withObject: None::<&AnyObject>, afterDelay: SETTLED, inModes: &*modes];
+            },
+            _ => {}
+        }
+    }
+
+    /// Puts the question into the frame with its button, or without it and with the reason above.
+    fn write_question(&self, is_short: bool) {
+        let Some(Asks { asked, .. }) = self.ivars().asks.borrow().clone() else { return };
+        let Some(Parts { row, label, button }) = self.ivars().parts.get() else { return };
+        self.ivars().is_short.set(is_short);
+        let note = &asked.says.0;
+        let text = if is_short { &format!("{}\n{note}", strings::LONG_LIST.get(self.ivars().host)) } else { note };
+        let text = NSString::from_str(text);
+        label.setStringValue(&text);
+        label.setToolTip(Some(&text));
+        button.setHidden(is_short);
+        self.start_at_top(row, label, is_short);
+    }
+
+    /// `true`: the text may be cut at its end, and only there.
+    fn start_at_top(&self, row: &NSStackView, label: &NSTextField, top: bool) {
+        let (place, priority) = if top { (NSLayoutAttribute::Top, 100.0) } else { (NSLayoutAttribute::CenterY, 750.0) };
+        row.setAlignment(place);
+        label.setContentCompressionResistancePriority_forOrientation(priority, NSLayoutConstraintOrientation::Vertical);
+    }
+}
+
 pub struct ImageView {
     root: Retained<Root>,
     image: Retained<NSImageView>,
@@ -249,7 +390,9 @@ impl ImageView {
             view,
             views: RefCell::default(),
             framed: Cell::new(false),
-            button: RefCell::default(),
+            parts: OnceCell::new(),
+            asks: RefCell::default(),
+            is_short: Cell::new(false),
         };
         let root: Retained<Root> = unsafe { msg_send![super(Root::alloc(mtm).set_ivars(ivars)), init] };
 
@@ -266,7 +409,6 @@ impl ImageView {
             NSButton::buttonWithTitle_target_action(&title, Some(target), Some(sel!(load:)), mtm)
         };
         small(&button);
-        *root.ivars().button.borrow_mut() = Some(button.clone());
 
         let row = NSStackView::new(mtm);
         row.setSpacing(GAP);
@@ -279,6 +421,7 @@ impl ImageView {
         row.addArrangedSubview(&button);
 
         fill(&root, &row);
+        _ = root.ivars().parts.set(Parts { row: row.clone(), label: label.clone(), button: button.clone() });
         let image = picture(&root);
         let caption = NSTextField::labelWithString(ns_string!(""), mtm);
         caption.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
@@ -374,33 +517,48 @@ impl ImageView {
                 self.clear();
                 self.image.setAccessibilityLabel(Some(&text));
             }
-            Shown::Frame { note, button, whole } => {
+            Shown::Frame { note, button } => {
                 self.clear();
                 if button.is_some() {
                     self.root.ivars().question.borrow_mut().show(note.clone(), Instant::now());
                 }
                 let note = NSString::from_str(note);
-                set_lines(&self.label, *whole);
+                set_lines(&self.label, false);
+                self.root.start_at_top(&self.row, &self.label, false);
                 self.label.setStringValue(&note);
                 self.label.setToolTip(Some(&note));
                 self.button.setHidden(button.is_none());
                 let load = strings::LOAD.get(self.root.ivars().host);
-                let title = button.as_ref().map_or(&*load, |b| &b.title);
-                self.button.setTitle(&NSString::from_str(title));
-                self.button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}: {name}"))));
+                self.name_button(button.as_ref().map_or(&*load, |b| &b.title), name);
+            }
+            Shown::Question(Asks { asked, .. }) => {
+                self.clear();
+                self.root.ivars().question.borrow_mut().show(asked.says.0.clone(), Instant::now());
+                set_lines(&self.label, true);
+                self.name_button(&asked.says.1, name);
             }
         }
-        let framed = matches!(what, Shown::Frame { .. });
-        *self.root.ivars().allows.borrow_mut() = match &what {
-            Shown::Frame { button: Some(b), .. } => Some(b.allows.clone()),
-            _ => None,
+        let (allows, asks) = match &what {
+            Shown::Frame { button: Some(b), .. } => (Some(b.allows.clone()), None),
+            Shown::Question(asks) => (Some(asks.allows.clone()), Some(asks.clone())),
+            _ => (None, None),
         };
+        *self.root.ivars().allows.borrow_mut() = allows;
+        *self.root.ivars().asks.borrow_mut() = asks;
+        self.root.write_question(false);
+        self.root.look_at_place();
+        let framed = matches!(what, Shown::Frame { .. } | Shown::Question(_));
         self.image.setHidden(framed);
         self.row.setHidden(!framed);
         self.root.ivars().framed.set(framed);
         self.place_picture();
         self.root.setNeedsDisplay(true);
         self.shown = Some((name.to_string(), what));
+    }
+
+    fn name_button(&self, title: &str, name: &str) {
+        self.button.setTitle(&NSString::from_str(title));
+        self.button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{title}: {name}"))));
     }
 
     /// Lets the pixels go. A view keeps a copy of them in its layer until it is drawn again, and one in a tab that is not
@@ -455,18 +613,33 @@ impl ImageView {
         }
     }
 
-    /// Tests: a frame has to show all of its note, and does not.
+    /// Tests: what a frame says, and whether it has a button.
+    pub fn frame(&self) -> Option<(String, bool)> {
+        let framed = self.root.ivars().framed.get();
+        framed.then(|| (self.label.stringValue().to_string(), !self.button.isHidden()))
+    }
+
+    /// Tests: a frame has to show all of its question, or why it does not, and there is no place for that.
     pub fn is_cut(&self) -> bool {
-        if !matches!(self.shown(), Some(Shown::Frame { whole: true, .. })) {
-            return false;
-        }
+        let Some(Shown::Question(_)) = self.shown() else { return false };
         self.root.layoutSubtreeIfNeeded();
+        let must = label_of_frame(self.root.mtm());
+        set_lines(&must, true);
+        let reason = strings::LONG_LIST.get(self.root.ivars().host);
+        let text = match self.root.ivars().is_short.get() {
+            true => NSString::from_str(&reason),
+            false => self.label.stringValue(),
+        };
+        must.setStringValue(&text);
         let (place, all) = (self.label.frame(), self.root.bounds());
+        let top = place.origin.y + place.size.height;
         let inside = place.origin.x >= 0.0
             && place.origin.y >= 0.0
             && place.origin.x + place.size.width <= all.size.width
-            && place.origin.y + place.size.height <= all.size.height;
-        !inside || height_of(&self.label, place.size.width) > place.size.height.ceil()
+            && top <= all.size.height;
+        let at_top = !self.root.ivars().is_short.get() || top >= all.size.height - EDGE - 1.0;
+        let has_room = place.size.width >= READABLE;
+        !inside || !at_top || !has_room || height_of(&must, place.size.width) > place.size.height.ceil()
     }
 
     /// Tests: as if the button were pressed.
@@ -561,6 +734,26 @@ impl Area {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn frames_in_blocks_are_measured_for_few_columns() {
+        let mut columns = HashSet::new();
+        let mut last = 0;
+        for room in -200..2000 {
+            let column = column_of(room.into(), true);
+            let has = room.max(LETTER as i32) as u32;
+            assert!(column <= has && column >= has - has / 8, "{room}: {column}");
+            assert!(column >= last, "{room}: a wider one gets less");
+            assert_eq!(column_of(room.into(), false), has);
+            last = column;
+            // What nested frames can have in a window as wide as a small screen.
+            if room < 1000 {
+                columns.insert(column);
+            }
+        }
+        assert!(columns.len() <= 70, "{}", columns.len());
+    }
 
     #[test]
     fn images_fit_the_text() {

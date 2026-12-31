@@ -3612,6 +3612,10 @@
         "ru": "Показан последний верный вариант диаграммы",
         "text": "Se muestra la última versión correcta del diagrama"
       },
+      "The list is too long to be seen here as a whole, so it cannot be allowed. Try a wider window.": {
+        "ru": "Список слишком длинный и не виден здесь целиком, поэтому разрешить его нельзя. Попробуйте расширить окно.",
+        "text": "La lista es demasiado larga y no se ve entera aquí, por lo que no se puede permitir. Pruebe a ensanchar la ventana."
+      },
       "The markup is too complex: nothing was changed": {
         "ru": "Слишком сложная разметка: команда не выполнена",
         "text": "El marcado es demasiado complejo: no se ha cambiado nada"

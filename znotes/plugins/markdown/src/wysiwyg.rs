@@ -13,7 +13,7 @@ use crate::figures::Act;
 use crate::html::view_blocks;
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
-use crate::image_view::{beside_note, height_of_frame, Allows, Area, Button, ImageView, Shown, CAPTION, FRAME, LETTER};
+use crate::image_view::{Allows, Area, Asked, Asks, Button, ImageView, Shown, CAPTION, FRAME};
 use crate::includes::{Needs, Problem};
 use crate::look;
 use crate::modes::Mode;
@@ -21,7 +21,6 @@ use crate::picture::{self, IN_PICTURE};
 use crate::strings;
 use crate::text_diagrams::{TextDiagram, IN_TEXT};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::panic::AssertUnwindSafe;
@@ -85,43 +84,6 @@ struct Loaded {
     outdated: bool,
     /// What its frame asks for.
     question: Option<Rc<Asked>>,
-}
-
-/// The question of a frame, common for all images that ask the same.
-struct Asked {
-    /// The text and the title of the button.
-    says: (String, String),
-    /// What a frame takes from its width for all but the text, once it is known.
-    beside: Cell<Option<f64>>,
-    /// Heights of its frames, by the width of the text in points: measured once for all of them.
-    heights: RefCell<HashMap<u32, f32>>,
-}
-
-impl Asked {
-    fn new(says: (String, String)) -> Asked {
-        Asked { says, beside: Cell::default(), heights: RefCell::default() }
-    }
-
-    fn height(&self, width: f64, in_block: bool) -> Option<f32> {
-        let beside = self.beside.get().or_else(|| beside_note(&self.says.1))?;
-        self.beside.set(Some(beside));
-        let column = column_of(width - beside, in_block);
-        let known = self.heights.borrow().get(&column).copied();
-        known.or_else(|| {
-            let height = height_of_frame(&self.says.0, column)?;
-            self.heights.borrow_mut().insert(column, height);
-            Some(height)
-        })
-    }
-}
-
-/// The width the text of a frame is measured for. Not more than it has: all of it is seen then. In lists and quotes,
-/// which have many widths, up to an eighth less, so that there are few of them. A wider frame never gets less.
-fn column_of(room: f64, in_block: bool) -> u32 {
-    // A frame without a place for its text is as high as one with the narrowest.
-    let room = (room as u32).max(LETTER);
-    let step = if in_block { (1 << room.ilog2() >> 3).clamp(1, 32) } else { 1 };
-    room / step * step
 }
 
 impl Loaded {
@@ -205,7 +167,7 @@ pub struct Look {
     views: HashMap<u64, ImageView>,
     /// Diagrams that have been on the screen, by the numbers of their widgets.
     pub diagrams: HashMap<u64, TextDiagram>,
-    /// Of those in lists and quotes: what the lists and the quotes take from the width of the text.
+    /// Of those in lists and quotes, and of images there: what the lists and the quotes take from the width of the text.
     around: HashMap<u64, f64>,
     /// Those with the cursor: they stand under their code.
     pub open: HashSet<u64>,
@@ -395,7 +357,7 @@ impl Look {
         }
     }
 
-    /// Notes how much place the diagrams in lists and quotes have.
+    /// Notes how much place the diagrams and images in lists and quotes have.
     pub fn note_around(&mut self) {
         let mut around = Around::default();
         let mut ids = self.ids.iter();
@@ -403,7 +365,7 @@ impl Look {
         for m in &self.marks {
             around.enter(m.range, self.taken(&m.what));
             let What::Widget(widget) = &m.what else { continue };
-            if let (Some(id), Widget::Diagram { .. }, false) = (ids.next(), widget, m.wide) {
+            if let (Some(id), Widget::Diagram { .. } | Widget::Image { .. }, false) = (ids.next(), widget, m.wide) {
                 found.insert(*id, around.at(m.range.start));
             }
         }
@@ -563,14 +525,21 @@ impl Look {
         let mut views = std::mem::take(&mut self.views);
         for (id, url, alt) in self.pictures() {
             let Some(view) = views.get_mut(&id) else { continue };
-            let what = match self.images.get(url).map(|i| &i.load) {
+            let image = self.images.get(url);
+            let what = match image.map(|i| &i.load) {
                 Some(Load::Ready(p)) => Shown::Image(p.image.clone()),
                 Some(Load::Unloaded(_)) => Shown::Nothing,
                 Some(Load::Undrawn(trouble)) => {
                     let (reason, button) = picture::explain(host, trouble);
-                    let whole = button.is_some();
-                    let note = if whole { reason } else { format!("{reason}\n{url}") };
-                    Shown::Frame { note, button, whole }
+                    match (button, image.and_then(|i| i.question.as_ref())) {
+                        // Another question is noted first.
+                        (Some(b), Some(asked)) if asked.says.0 == reason && asked.says.1 == b.title => {
+                            let in_block = self.around.get(&id).is_some_and(|around| *around > 0.0);
+                            Shown::Question(Asks { asked: asked.clone(), allows: b.allows, in_block })
+                        }
+                        (Some(_), _) => Shown::Frame { note: reason, button: None },
+                        (None, _) => Shown::Frame { note: format!("{reason}\n{url}"), button: None },
+                    }
                 }
                 load => {
                     let blocked = matches!(load, Some(Load::Blocked));
@@ -585,7 +554,7 @@ impl Look {
                     };
                     let button =
                         blocked.then(|| Button { title: strings::LOAD.get(host).into_owned(), allows: Allows::Images });
-                    Shown::Frame { note, button, whole: false }
+                    Shown::Frame { note, button }
                 }
             };
             let name = if alt.is_empty() { url } else { alt };
@@ -661,7 +630,7 @@ impl Look {
         if (old.width, old.column) != (area.width, area.column) {
             // Heights for the old widths are of no use: they would pile up while a window is resized.
             for asked in self.images.values().filter_map(|i| i.question.as_ref()) {
-                asked.heights.borrow_mut().clear();
+                asked.forget_heights();
             }
         }
         if changed {
@@ -687,8 +656,9 @@ impl Look {
                 (Shown::Image(_), _) => "image".to_string(),
                 (_, Some(Load::Waiting)) => "waiting".to_string(),
                 (Shown::Nothing, _) => "unloaded".to_string(),
-                (Shown::Frame { note, button, .. }, _) => {
-                    format!("frame{} {note}", if button.is_some() { "+" } else { "" })
+                (Shown::Frame { .. } | Shown::Question(_), _) => {
+                    let (note, has_button) = view.frame()?;
+                    format!("frame{} {note}", if has_button { "+" } else { "" })
                 }
             };
             let (caption, menu) = view.texts();
@@ -702,7 +672,7 @@ impl Look {
     /// Tests: the button of the first frame that has one, or of the one of this image.
     pub fn press(&self, url: Option<&str>) {
         let views = self.pictures().filter(|p| url.is_none_or(|u| u == p.1)).filter_map(|p| self.views.get(&p.0));
-        let mut asking = views.filter(|v| matches!(v.shown(), Some(Shown::Frame { button: Some(_), .. })));
+        let mut asking = views.filter(|v| v.frame().is_some_and(|f| f.1));
         if let Some(view) = asking.next() {
             view.press();
         }
@@ -711,10 +681,7 @@ impl Look {
     /// Tests: what the frame of this image says next to its button.
     pub fn question(&self, url: &str) -> Option<String> {
         let view = self.pictures().find(|p| p.1 == url).and_then(|p| self.views.get(&p.0))?;
-        match view.shown()? {
-            Shown::Frame { note, button: Some(_), .. } => Some(note.clone()),
-            _ => None,
-        }
+        view.frame().filter(|f| f.1).map(|f| f.0)
     }
 
     /// Tests: this image asks for something else from now on.
@@ -1742,25 +1709,6 @@ mod tests {
         assert_eq!(l.size("b", true, 0.0), (600.0, 150.0));
         assert!(l.images["b"].is_wanted(l.area) && !l.images["a"].is_wanted(l.area));
         assert_eq!(l.hidden(3).count(), 1);
-    }
-
-    #[test]
-    fn frames_in_blocks_are_measured_for_few_columns() {
-        let mut columns = HashSet::new();
-        let mut last = 0;
-        for room in -200..2000 {
-            let column = column_of(room.into(), true);
-            let has = room.max(LETTER as i32) as u32;
-            assert!(column <= has && column >= has - has / 8, "{room}: {column}");
-            assert!(column >= last, "{room}: a wider one gets less");
-            assert_eq!(column_of(room.into(), false), has);
-            last = column;
-            // What nested frames can have in a window as wide as a small screen.
-            if room < 1000 {
-                columns.insert(column);
-            }
-        }
-        assert!(columns.len() <= 70, "{}", columns.len());
     }
 
     #[test]
