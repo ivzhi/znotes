@@ -1,6 +1,7 @@
 //! What is in a view: `include` and `exclude` in their order, by the rules of Structurizr.
 
-use super::model::{At, Kind, Named};
+use super::expression::{is_expression, Finder, For};
+use super::model::{At, Kind};
 use super::parse::{Filter, View, Work};
 use super::steps::{self, Step};
 use super::*;
@@ -89,48 +90,12 @@ fn drop_empty_nodes(work: &Work, content: &mut Content) {
     keep_related(work, content);
 }
 
-/// Elements and relationships that an expression names.
-#[derive(Default)]
-struct Found {
-    elements: Vec<usize>,
-    relations: Vec<usize>,
-}
-
 struct Selection<'a> {
     work: &'a Work,
     view: &'a View,
     has: Vec<bool>,
     relates: Vec<bool>,
     content: Content,
-}
-
-/// Those znotes does not know are here too: otherwise they would be taken for names.
-fn is_expression(text: &str) -> bool {
-    const STARTS: [&str; 16] = [
-        "element==",
-        "element!=",
-        "element.type==",
-        "element.tag==",
-        "element.tag!=",
-        "element.technology==",
-        "element.technology!=",
-        "element.properties[",
-        "element.parent==",
-        "element.group==",
-        "relationship==",
-        "relationship.tag==",
-        "relationship.tag!=",
-        "relationship.properties[",
-        "relationship.source==",
-        "relationship.destination==",
-    ];
-    text.contains("->") || STARTS.iter().any(|s| after(text, s).is_some())
-}
-
-/// What stands after this start, whatever letters it is written in.
-fn after<'a>(text: &'a str, start: &str) -> Option<&'a str> {
-    let head = text.get(..start.len())?;
-    head.eq_ignore_ascii_case(start).then(|| &text[start.len()..])
 }
 
 impl Selection<'_> {
@@ -353,7 +318,10 @@ impl Selection<'_> {
             return Ok(());
         }
         let is_name = !is_expression(what);
-        let found = self.find(what)?;
+        let asks = if is_deployment { For::Deployment } else { For::Static };
+        let finder = Finder { work: self.work, at: At::Top, asks };
+        // In a deployment view `element!=*` and the like may still be a system: `deployed` below.
+        let found = if is_name && what != "*" { finder.named(what)? } else { finder.all(what)? };
         for e in found.elements {
             if is_deployment {
                 if is_in && is_name && matches!(self.kind(e), Kind::Person | Kind::Component) {
@@ -395,207 +363,5 @@ impl Selection<'_> {
             self.remove(e)?;
         }
         Ok(())
-    }
-
-    fn elements(&self, is_it: impl Fn(usize) -> bool) -> Result<Found> {
-        let elements = (0..self.work.model.elements.len()).filter(|e| is_it(*e)).collect();
-        Ok(Found { elements, relations: Vec::new() })
-    }
-
-    fn relations(&self, is_it: impl Fn(usize) -> bool) -> Result<Found> {
-        let is_there = |r: &usize| !self.work.model.relations[*r].is_gone && is_it(*r);
-        let relations = (0..self.work.model.relations.len()).filter(is_there).collect();
-        Ok(Found { elements: Vec::new(), relations })
-    }
-
-    /// `whole`: for a name, with what is in the group or implied by the relationship.
-    fn named(&self, id: &str) -> Result<Found> {
-        let model = &self.work.model;
-        match model.find(id, At::Top) {
-            Some(Named::Element(e)) => Ok(Found { elements: vec![e], relations: Vec::new() }),
-            // Structurizr does not count elements of its own kinds to a group here.
-            Some(Named::Group(g)) => self.elements(|e| self.kind(e) != Kind::Custom && model.is_in_group(e, g)),
-            Some(Named::Relation(r)) => self.relations(|x| x == r || model.relations[x].implied_by == Some(r)),
-            _ => self.work.not_found(id),
-        }
-    }
-
-    /// An expression may have another one in it, but not without end: these signs are taken off before the rest is read.
-    fn find(&self, text: &str) -> Result<Found> {
-        let model = &self.work.model;
-        let mut what = text.trim();
-        // It says the same as what stands after it.
-        for _ in 0..DEEPEST {
-            match after(what, "element==").or_else(|| after(what, "relationship==")) {
-                Some("*") => what = if after(what, "element==").is_some() { "*" } else { "*->*" },
-                Some(rest) => what = rest.trim(),
-                None => break,
-            }
-        }
-        let no = || wrong(Says::NoExpression, &[text]);
-        // Names, tags and types have neither of these.
-        if what.contains("&&") || what.contains("||") {
-            return no();
-        }
-        if what == "*" {
-            return self.elements(|_| true);
-        }
-        if let Some(rest) = after(what, "element!=") {
-            let is_not = self.mask(self.side(rest, text)?.unwrap_or_else(|| (0..model.elements.len()).collect()));
-            return self.elements(|e| !is_not[e]);
-        }
-        if let Some(rest) = after(what, "relationship.source==") {
-            let from = self.side(rest, text)?.map(|s| self.mask(s));
-            return self.relations(|r| from.as_ref().is_none_or(|f| f[model.relations[r].from]));
-        }
-        if let Some(rest) = after(what, "relationship.destination==") {
-            let to = self.side(rest, text)?.map(|s| self.mask(s));
-            return self.relations(|r| to.as_ref().is_none_or(|t| t[model.relations[r].to]));
-        }
-        if what.contains("->") {
-            return self.arrow(what, text);
-        }
-        if let Some(rest) = after(what, "relationship.tag==") {
-            return self.relations(|r| self.has_tags(r, rest));
-        }
-        if let Some(rest) = after(what, "relationship.tag!=") {
-            return self.relations(|r| !self.has_tags(r, rest));
-        }
-        if is_expression(what) {
-            return match self.about(what)? {
-                Some(is_it) => self.elements(|e| is_it[e]),
-                None => no(),
-            };
-        }
-        self.named_here(what)
-    }
-
-    /// In a deployment view Structurizr does not know a system or a container without instances. Those in another
-    /// environment are enough for it, though the view does not have them.
-    fn named_here(&self, id: &str) -> Result<Found> {
-        let found = self.named(id)?;
-        let model = &self.work.model;
-        let is_nowhere = |e: &usize| {
-            matches!(self.kind(*e), Kind::System | Kind::Container)
-                && !(0..model.elements.len()).any(|i| model.of(i) == Some(*e))
-        };
-        let is_deployment = self.view.kind == ViewKind::Deployment;
-        if is_deployment && !found.elements.is_empty() && found.elements.iter().all(is_nowhere) {
-            return self.work.not_found(id);
-        }
-        Ok(found)
-    }
-
-    /// `a -> b`, and `->a`, `a->`, `->a->`: the element with those it is related to.
-    fn arrow(&self, what: &str, text: &str) -> Result<Found> {
-        let model = &self.work.model;
-        let (before, behind) = (what.strip_prefix("->"), what.strip_suffix("->"));
-        if before.is_none() && behind.is_none() {
-            let (from, to) = what.split_once("->").unwrap_or((what, ""));
-            let (from, to) = (self.side(from, text)?, self.side(to, text)?);
-            let (from, to) = (from.map(|s| self.mask(s)), to.map(|s| self.mask(s)));
-            let fits = |mask: &Option<Vec<bool>>, e: usize| mask.as_ref().is_none_or(|m| m[e]);
-            return self.relations(|r| fits(&from, model.relations[r].from) && fits(&to, model.relations[r].to));
-        }
-        let middle = what.strip_prefix("->").unwrap_or(what);
-        let middle = middle.strip_suffix("->").unwrap_or(middle).trim();
-        if middle.is_empty() {
-            return wrong(Says::Unexpected, &["->"]);
-        }
-        if middle != "*" && !is_expression(middle) {
-            self.named_here(middle)?;
-        }
-        let Some(own) = self.side(middle, text)? else { return self.elements(|_| true) };
-        let mut elements = own.clone();
-        for e in own {
-            if before.is_some() {
-                elements.extend(model.into[e].iter().map(|r| model.relations[*r].from));
-            }
-            if behind.is_some() {
-                elements.extend(model.out[e].iter().map(|r| model.relations[*r].to));
-            }
-        }
-        let mut seen = vec![false; model.elements.len()];
-        elements.retain(|e| !std::mem::replace(&mut seen[*e], true));
-        if self.view.kind == ViewKind::Deployment {
-            elements.retain(|e| !self.kind(*e).is_static() || self.kind(*e) == Kind::Custom);
-        }
-        Ok(Found { elements, relations: Vec::new() })
-    }
-
-    /// Elements at one end of a relationship: a name or a simple expression. `None`: any.
-    fn side(&self, text: &str, whole: &str) -> Result<Option<Vec<usize>>> {
-        let mut text = text.trim();
-        for _ in 0..DEEPEST {
-            text = after(text, "element==").map_or(text, str::trim);
-        }
-        if text == "*" {
-            return Ok(None);
-        }
-        if is_expression(text) {
-            return match self.about(text)? {
-                Some(is_it) => Ok(Some((0..is_it.len()).filter(|e| is_it[*e]).collect())),
-                None => wrong(Says::NoExpression, &[whole]),
-            };
-        }
-        let found = self.named(text)?;
-        if found.relations.is_empty() {
-            if self.view.kind != ViewKind::Deployment {
-                return Ok(Some(found.elements));
-            }
-            Ok(Some(found.elements.into_iter().flat_map(|e| self.deployed(e)).collect()))
-        } else {
-            self.work.not_found(text)
-        }
-    }
-
-    fn mask(&self, elements: Vec<usize>) -> Vec<bool> {
-        let mut mask = vec![false; self.work.model.elements.len()];
-        elements.into_iter().for_each(|e| mask[e] = true);
-        mask
-    }
-
-    /// A condition for an element: its type, its tags, its parent. `None`: another one.
-    fn about(&self, text: &str) -> Result<Option<Vec<bool>>> {
-        let model = &self.work.model;
-        let elements = |is_it: &dyn Fn(usize) -> bool| Ok(Some((0..model.elements.len()).map(is_it).collect()));
-        let has_all = |e: usize, wanted: &str| {
-            wanted.split(',').map(str::trim).all(|t| model.tags_of_element(e).any(|o| **o == *t))
-        };
-        if let Some(name) = after(text, "element.type==") {
-            let is_deployment = self.view.kind == ViewKind::Deployment;
-            let kind = match name.trim().to_ascii_lowercase().as_str() {
-                "custom" => Kind::Custom,
-                "softwaresystem" => Kind::System,
-                "container" => Kind::Container,
-                "person" if !is_deployment => Kind::Person,
-                "component" if !is_deployment => Kind::Component,
-                "deploymentnode" if is_deployment => Kind::Node,
-                "infrastructurenode" if is_deployment => Kind::Infrastructure,
-                "softwaresysteminstance" if is_deployment => Kind::SystemInstance,
-                "containerinstance" if is_deployment => Kind::ContainerInstance,
-                _ => return wrong(Says::WrongValue, &[name]),
-            };
-            return elements(&|e| self.kind(e) == kind);
-        }
-        if let Some(wanted) = after(text, "element.tag==") {
-            return elements(&|e| has_all(e, wanted));
-        }
-        if let Some(wanted) = after(text, "element.tag!=") {
-            return elements(&|e| !has_all(e, wanted));
-        }
-        if let Some(id) = after(text, "element.parent==") {
-            let Some(Named::Element(parent)) = model.find(id.trim(), At::Top) else { return self.work.not_found(id) };
-            return elements(&|e| self.parent(e) == Some(parent));
-        }
-        Ok(None)
-    }
-
-    /// One that follows from another has the tags of that one.
-    fn has_tags(&self, relation: usize, wanted: &str) -> bool {
-        let model = &self.work.model;
-        let of_other = model.relations[relation].implied_by.into_iter().flat_map(|r| model.own_tags(r));
-        let own: Vec<_> = model.own_tags(relation).iter().chain(of_other).collect();
-        wanted.split(',').map(str::trim).all(|t| own.iter().any(|o| ***o == *t))
     }
 }

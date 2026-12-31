@@ -39,6 +39,10 @@ impl Kind {
         }
     }
 
+    pub fn has_technology(self) -> bool {
+        matches!(self, Kind::Container | Kind::Component | Kind::Node | Kind::Infrastructure)
+    }
+
     pub fn tag(self) -> Option<&'static str> {
         match self {
             Kind::Custom => None,
@@ -69,6 +73,13 @@ impl Kind {
     }
 }
 
+/// Names and values. Of those with the same name the last one counts.
+pub type Properties = Vec<(Rc<str>, Rc<str>)>;
+
+fn has(properties: &Properties, name: &str, value: &str) -> bool {
+    properties.iter().rfind(|p| *p.0 == *name).is_some_and(|p| *p.1 == *value)
+}
+
 #[derive(Debug)]
 pub struct Element {
     pub kind: Kind,
@@ -77,14 +88,23 @@ pub struct Element {
     pub technology: Rc<str>,
     /// Its own ones come after those of its kind.
     pub tags: Vec<Rc<str>>,
+    pub properties: Properties,
     pub parent: Option<usize>,
     pub group: Option<usize>,
+    /// `!element` may put it into another group later. An expression with a group means those that were made there.
+    pub first_group: Option<usize>,
     /// Where it is declared.
     pub line: u32,
     /// In full, in small letters.
     pub id: Option<Rc<str>>,
     /// If it belongs to a deployment environment.
     pub deployed: Option<Deployed>,
+}
+
+impl Element {
+    pub fn has(&self, name: &str, value: &str) -> bool {
+        has(&self.properties, name, value)
+    }
 }
 
 #[derive(Debug)]
@@ -124,14 +144,29 @@ pub struct Relation {
     pub to: usize,
     pub description: Rc<str>,
     pub technology: Rc<str>,
-    /// See `Model::tags`. One that the author has not written has none.
-    pub tags: Option<usize>,
+    /// See `Model::said`. One that the author has not written has none.
+    pub said: Option<usize>,
     /// The one that it follows from: it is implied by that one, or it is the same between instances.
     pub implied_by: Option<usize>,
     /// Of the one that the author has written.
     pub line: u32,
     /// `-/>` has taken it away.
     pub is_gone: bool,
+}
+
+/// Tags and properties of relationships.
+#[derive(Debug, Clone, Default)]
+pub struct Said {
+    pub tags: Vec<Rc<str>>,
+    pub properties: Properties,
+    /// It is of several relationships that one line has made.
+    pub is_shared: bool,
+}
+
+impl Said {
+    pub fn has(&self, name: &str, value: &str) -> bool {
+        has(&self.properties, name, value)
+    }
 }
 
 /// Elements that stand together. The same name in the same place is the same group for the picture.
@@ -182,8 +217,8 @@ pub struct Model {
     pub environments: Vec<Environment>,
     /// The environment and the number: groups with the same name are the same one.
     pub deployment_groups: Vec<(usize, usize)>,
-    /// Tags of relationships. Those of one line share them.
-    pub tags: Vec<Vec<Rc<str>>>,
+    /// Those of one line share it.
+    pub said: Vec<Said>,
     pub names: HashMap<Rc<str>, Named>,
     /// Names of elements have those of their parents before them.
     pub is_hierarchical: bool,
@@ -198,6 +233,15 @@ pub struct Model {
     group_numbers: HashMap<Rc<str>, usize>,
     pairs: HashMap<(usize, usize), Vec<usize>>,
     taken: HashSet<Place>,
+}
+
+pub fn check_name(id: &str) -> Result<()> {
+    let is_good = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if id.is_empty() || id.starts_with('-') || !id.chars().all(is_good) {
+        wrong(Says::WrongName, &[id])
+    } else {
+        Ok(())
+    }
 }
 
 impl Model {
@@ -281,7 +325,7 @@ impl Model {
             let Relation { description, technology, line, .. } = &self.relations[r];
             let (description, technology, line) = (description.clone(), technology.clone(), *line);
             let implied_by = Some(r);
-            self.push(Relation { from, to, description, technology, tags: None, implied_by, line, is_gone: false })?;
+            self.push(Relation { from, to, description, technology, said: None, implied_by, line, is_gone: false })?;
         }
         Ok(())
     }
@@ -315,7 +359,23 @@ impl Model {
     }
 
     pub fn own_tags(&self, relation: usize) -> &[Rc<str>] {
-        self.relations[relation].tags.map_or(&[], |t| &self.tags[t])
+        self.said_of(relation).map_or(&[], |s| &s.tags)
+    }
+
+    pub fn said_of(&self, relation: usize) -> Option<&Said> {
+        self.relations[relation].said.map(|s| &self.said[s])
+    }
+
+    /// Where to say something about this relationship and no other one.
+    pub fn say_of(&mut self, relation: usize) -> usize {
+        let its = self.relations[relation].said;
+        if let Some(said) = its.filter(|s| !self.said[*s].is_shared) {
+            return said;
+        }
+        let own = its.map_or_else(Said::default, |s| Said { is_shared: false, ..self.said[s].clone() });
+        self.said.push(own);
+        self.relations[relation].said = Some(self.said.len() - 1);
+        self.said.len() - 1
     }
 
     pub fn add_group(&mut self, group: Group) -> Result<usize> {
@@ -335,9 +395,9 @@ impl Model {
         self.around(element).skip(1).any(|e| e == outer)
     }
 
-    pub fn is_in_group(&self, element: usize, group: usize) -> bool {
+    pub fn is_made_in_group(&self, element: usize, group: usize) -> bool {
         // As many as levels of `{ }`, and `group` of a component adds one each time: `add_group` limits them.
-        std::iter::successors(self.elements[element].group, |g| self.groups[*g].outer).any(|g| g == group)
+        std::iter::successors(self.elements[element].first_group, |g| self.groups[*g].outer).any(|g| g == group)
     }
 
     pub fn are_related(&self, from: usize, to: usize) -> bool {
@@ -378,7 +438,7 @@ impl Model {
             }
             let (description, technology, line) = (description.clone(), technology.clone(), *line);
             let implied_by = Some(number);
-            self.push(Relation { from, to, description, technology, tags: None, implied_by, line, is_gone: false })?;
+            self.push(Relation { from, to, description, technology, said: None, implied_by, line, is_gone: false })?;
         }
         Ok(number)
     }
@@ -412,10 +472,7 @@ impl Model {
 
     /// The name of an element has that of its parent before it, if names are hierarchical.
     pub fn name(&mut self, id: &str, what: Named) -> Result<()> {
-        let is_good = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-        if id.is_empty() || id.starts_with('-') || !id.chars().all(is_good) {
-            return wrong(Says::WrongName, &[id]);
-        }
+        check_name(id)?;
         let mut full = id.to_ascii_lowercase();
         // Root nodes and deployment groups stand in their environment.
         let outer = match what {

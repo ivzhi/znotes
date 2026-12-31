@@ -527,6 +527,9 @@
     ]
   },
   "dev.znotes.markdown": {
+    "!elements, !relationships and archetypes hand out more than {} tags and properties": [
+      "the most tags and properties there may be"
+    ],
     "A file from the internet cannot include a file on the disk: {}": [
       "path of the file"
     ],
@@ -586,6 +589,9 @@
     ],
     "Not loaded: {}": [
       "address or path that the diagram includes"
+    ],
+    "Nothing matches this expression: {}": [
+      "a condition in the Structurizr language"
     ],
     "Section not found: {}": [
       "name of the section"
@@ -688,6 +694,9 @@
     ],
     "znotes loads only https addresses with the name of a server: {}": [
       "address"
+    ],
+    "{} has no instances in any environment": [
+      "name of the element"
     ],
     "{}: Activity": [
       "“PlantUML” or “Mermaid”"

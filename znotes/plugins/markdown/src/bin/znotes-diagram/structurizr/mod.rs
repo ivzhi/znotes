@@ -5,6 +5,7 @@
 //! The text may be written by anybody. So it is read without recursion, everything that grows is counted before it is
 //! made, and nothing is taken from outside: no files but those that the plugin gives, no variables of the environment.
 
+mod expression;
 mod model;
 mod parse;
 mod scene;
@@ -32,6 +33,8 @@ const MOST_STEPS_OF_ALL: usize = 10_000;
 /// Of a name, a technology, a tag, a key; of a description. In bytes, with the values of constants in them.
 const LONGEST_NAME: usize = 1 << 10;
 const LONGEST_DESCRIPTION: usize = 4 << 10;
+/// Tags, properties and elements that `!elements`, `!relationships` and archetypes hand out: one line may do it for all.
+const MOST_CHANGES: usize = 1_000_000;
 /// So many lines are named in a warning.
 const MOST_LINES: usize = 10;
 
@@ -63,6 +66,7 @@ impl Wrong {
             | Says::TooManyRelations
             | Says::TooManyViews
             | Says::TooManySteps
+            | Says::TooManyChanges
             | Says::TooLongText
             | Says::TooManyIncludes
             | Says::TooLongValues => Fault::Limit,
