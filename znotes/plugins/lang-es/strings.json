@@ -3716,6 +3716,10 @@
         "ru": "Указано второй раз: {}",
         "text": "Se indica dos veces: {}"
       },
+      "This is not Structurizr DSL": {
+        "ru": "Это не Structurizr DSL",
+        "text": "Esto no es Structurizr DSL"
+      },
       "This must be a softwareSystem or a container, and this is something else: {}": {
         "ru": "Здесь нужен softwareSystem или container, а это другой элемент: {}",
         "text": "Debe ser un softwareSystem o un container, y esto es otra cosa: {}"

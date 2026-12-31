@@ -4,6 +4,7 @@ use crate::alert::Alert;
 use crate::diagram::{self, Diagrams};
 use crate::diagram_load::{Drawer, Source, Trouble};
 use crate::diagram_wire::{self, Drawing, Language, LARGEST_FILE};
+use crate::dsl_blocks::{Fences, PAUSE};
 use crate::figures::{self, Figures};
 use crate::image_load::{self, Decoder, Downloads, Loaded, Rules};
 use crate::images::{Image, Reader, LARGEST};
@@ -11,8 +12,9 @@ use crate::modes::{self, Mode, Opening};
 use crate::picture::{self, IN_PICTURE};
 use crate::read;
 use crate::strings;
+use crate::structurizr_text::{is_structurizr, LOOKED_AT};
 use crate::sync::{Place, Seen, SourceText, Stand, Step, Sync};
-use crate::tab::{quote, Fail, Reading, Tab, Waiting, WATCH};
+use crate::tab::{quote, DslFile, Fail, Reading, Tab, Waiting, WATCH};
 use crate::templates::LastLanguage;
 use crate::text_diagrams::IN_TEXT;
 use crate::toolbox::{self, Buttons};
@@ -249,7 +251,7 @@ impl App {
                 if let Some(tab) = self.tabs.get_mut(&doc.handle()) {
                     tab.edited(rev, range, utf16_len(text));
                 }
-                self.text_changed(doc)?;
+                self.text_changed(doc, range)?;
             }
             Event::Scroll(doc) => {
                 // The active tab of another window: `ActiveDocChanged` comes for one window only.
@@ -316,7 +318,8 @@ impl App {
         if self.testing && id.starts_with("test-") {
             return testing::command(self, id, doc);
         }
-        let Some(key) = doc.map(|d| d.handle()).filter(|k| self.tabs.contains_key(k)) else { return Ok(()) };
+        let ours = |key: &u64| self.tabs.get(key).is_some_and(|t| !t.is_foreign());
+        let Some(key) = doc.map(|d| d.handle()).filter(ours) else { return Ok(()) };
         // None of the rules of Markdown apply to the file of a diagram.
         let changes_text = toolbox::button(id).is_some()
             || toolbox::table_action(id).is_some()
@@ -412,6 +415,9 @@ impl App {
     fn decide(&mut self, doc: Doc, was_active: bool) -> Result<()> {
         let info = doc.info()?;
         let diagram = modes::diagram_file(info.path.as_deref());
+        if self.look_at_dsl(doc.handle(), diagram, info.length) == DslFile::Foreign {
+            return self.leave(doc.handle());
+        }
         let mut assumed = false;
         if let Some(tab) = self.tabs.get_mut(&doc.handle()) {
             assumed = std::mem::replace(&mut tab.assumed, false);
@@ -427,6 +433,99 @@ impl App {
             last_chosen: self.last.mode,
         });
         self.set_mode(doc.handle(), mode)
+    }
+
+    /// What the text of a file `.dsl` is. It is read only when that is not known. `named`: what the name of the file says.
+    fn look_at_dsl(&mut self, key: u64, named: Option<Language>, length: u32) -> DslFile {
+        let Some(tab) = self.tabs.get_mut(&key) else { return DslFile::Unasked };
+        if named != Some(Language::Structurizr) {
+            tab.dsl_file = DslFile::Unasked;
+        } else if tab.dsl_file == DslFile::Unasked {
+            tab.dsl_file = if is_dsl(tab.doc, length) { DslFile::Structurizr } else { DslFile::Foreign };
+        }
+        tab.dsl_file
+    }
+
+    /// The text is not for this plugin, so the tab looks and works as one without it. If it becomes one of Structurizr,
+    /// `text_changed` finds that out.
+    fn leave(&mut self, key: u64) -> Result<()> {
+        let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
+        let (doc, panel) = (tab.doc, tab.panel);
+        let formatted = tab.look.is_some();
+        (tab.mode, tab.diagram, tab.assumed) = (None, None, false);
+        (tab.note, tab.note_above) = (None, None);
+        if tab.view.is_some() {
+            tab.close_page();
+            tab.view = None;
+        }
+        self.undecorate(key);
+        panel.set_visible(false)?;
+        if formatted {
+            if let Err(e) = doc.set_text_column(false) {
+                self.host.log(LogLevel::Warn, &format!("the column of text: {e}"));
+            }
+        }
+        if !doc.state()?.is_empty() {
+            doc.set_state(&[])?;
+        }
+        self.set_toolbar(key)?;
+        self.look_at_screen();
+        Ok(())
+    }
+
+    /// Typing has stopped, or the timer was too early.
+    fn dsl_waited(&mut self, key: u64, tag: u64) -> bool {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.dsl.timer == tag) else { return false };
+        tab.dsl.timer = 0;
+        if tab.dsl.rest().is_some() {
+            self.wait_for_pause(key);
+        } else if tab.is_foreign() {
+            if let Err(e) = self.look_at_foreign(key) {
+                self.host.log(LogLevel::Warn, &format!("the diagram is not shown: {e}"));
+            }
+        } else if tab.look.is_some() {
+            self.decorate_again(key);
+        } else {
+            tab.stale = true;
+            if !tab.big && may_retry(tab.fail) {
+                self.update(key);
+            }
+        }
+        true
+    }
+
+    fn wait_for_pause(&mut self, key: u64) {
+        let tag = self.id();
+        // One timer at a time: when it is over, the rest of the wait is counted anew.
+        let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.dsl.timer == 0) else { return };
+        tab.dsl.timer = tag;
+        self.worker.call_later(key, tag, tab.dsl.rest().unwrap_or_default().min(PAUSE));
+    }
+
+    /// The text of a tab that the plugin has left may be one of Structurizr now.
+    fn look_at_foreign(&mut self, key: u64) -> Result<()> {
+        let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
+        let length = tab.doc.info()?.length;
+        if !is_dsl(tab.doc, length) {
+            return Ok(());
+        }
+        (tab.dsl_file, tab.diagram) = (DslFile::Structurizr, Some(Language::Structurizr));
+        tab.big = length > modes::BIG;
+        tab.stale = true;
+        let mode = if tab.big { Mode::Source } else { Mode::Split };
+        self.set_mode(key, mode)
+    }
+
+    /// The parser has said which blocks `dsl` of this text are diagrams.
+    pub fn fences_found(&mut self, key: u64, rev: u64, fences: Fences) {
+        // Of an older text: the answer for the new one follows.
+        let is_now = |t: &&mut Tab| t.doc.info().is_ok_and(|i| i.rev == rev);
+        let Some(tab) = self.tabs.get_mut(&key).filter(is_now) else { return };
+        let wait = fences.wait;
+        tab.dsl.found(fences);
+        if wait {
+            self.wait_for_pause(key);
+        }
     }
 
     /// The user's choice: files opened later start with it.
@@ -500,6 +599,9 @@ impl App {
     /// The user sees the tab, so it has been read from the disk.
     fn shown(&mut self, doc: Doc) -> Result<()> {
         self.seen.insert(doc.handle());
+        if self.tabs.get(&doc.handle()).is_some_and(Tab::is_foreign) {
+            return Ok(());
+        }
         if self.tabs.get(&doc.handle()).is_some_and(|t| t.mode.is_none()) {
             self.decide(doc, false)?;
         } else if self.tabs.get(&doc.handle()).is_some_and(|t| t.assumed) {
@@ -526,6 +628,9 @@ impl App {
 
     pub fn set_toolbar(&mut self, key: u64) -> Result<()> {
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
+        if tab.is_foreign() {
+            return if tab.toolbar.take().is_some() { self.host.set_toolbar(Some(tab.doc), &[]) } else { Ok(()) };
+        }
         let mode = tab.mode.unwrap_or(Mode::Source);
         let buttons = (mode == Mode::Wysiwyg).then_some(tab.toolbox.shown);
         let diagram = tab.diagram.is_some();
@@ -564,8 +669,15 @@ impl App {
         self.host.set_toolbar(Some(tab.doc), &items)
     }
 
-    fn text_changed(&mut self, doc: Doc) -> Result<()> {
+    fn text_changed(&mut self, doc: Doc, range: Range16) -> Result<()> {
         let key = doc.handle();
+        if self.tabs.get(&key).is_some_and(Tab::is_foreign) {
+            // Not a look at the text for every key: the file may be large.
+            if range.start < LOOKED_AT as u32 {
+                self.wait_for_pause(key);
+            }
+            return Ok(());
+        }
         self.measure(key);
         let Some(tab) = self.tabs.get_mut(&key) else { return Ok(()) };
         tab.stale = true;
@@ -580,8 +692,24 @@ impl App {
     /// Is the document big, and is it the file of a diagram? Only for tabs that are read already.
     fn measure(&mut self, key: u64) {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
-        let Ok(info) = tab.doc.info() else { return };
+        let tab_doc = tab.doc;
+        let Ok(info) = tab_doc.info() else { return };
         let (big, diagram) = (info.length > modes::BIG, modes::diagram_file(info.path.as_deref()));
+        let was_foreign = tab.is_foreign();
+        let is_foreign = self.look_at_dsl(key, diagram, info.length) == DslFile::Foreign;
+        if was_foreign || is_foreign {
+            let done = match (was_foreign, is_foreign) {
+                (true, true) => Ok(()),
+                // "Save As" with another name.
+                (true, false) => self.decide(tab_doc, true),
+                (false, _) => self.leave(key),
+            };
+            if let Err(e) = done {
+                self.host.log(LogLevel::Warn, &format!("the mode does not change: {e}"));
+            }
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
         // "Save As" may give the file another kind.
         let renamed = std::mem::replace(&mut tab.diagram, diagram) != diagram;
         if tab.big != big || renamed {
@@ -777,6 +905,9 @@ impl App {
     /// Found or selected text must be visible in the page too.
     fn selected(&mut self, doc: Doc) -> Result<()> {
         let key = doc.handle();
+        if self.tabs.get(&key).is_some_and(Tab::is_foreign) {
+            return Ok(());
+        }
         self.look_at_tables(key);
         self.look_at_diagrams(key);
         self.look_at_buttons(key);
@@ -1183,8 +1314,9 @@ impl App {
                 later(self.host, move |a| a.read(key, job));
             }
             Ok(Some(text)) => {
-                tab.ahead = SourceText::at(tab.reading.take().map_or(0, |r| r.rev));
-                self.worker.parse(key, job, text, tab.diagram);
+                tab.parsed = tab.reading.take().map_or(0, |r| r.rev);
+                tab.ahead = SourceText::at(tab.parsed);
+                self.worker.parse(key, job, text, tab.diagram, tab.dsl.fences());
             }
             Err(e) => {
                 tab.stop();
@@ -1200,8 +1332,12 @@ impl App {
                     self.update(key);
                 }
             }
-            Out::Rendered { key, job, page, blocks } => {
-                let Some(tab) = self.tabs.get_mut(&key).filter(|t| t.job == job) else { return };
+            Out::Rendered { key, job, page, blocks, fences } => {
+                let Some(rev) = self.tabs.get(&key).filter(|t| t.job == job).map(|t| t.parsed) else { return };
+                if page.is_some() {
+                    self.fences_found(key, rev, fences);
+                }
+                let Some(tab) = self.tabs.get_mut(&key) else { return };
                 tab.job = 0;
                 // Before the page asks for them.
                 if let Some(blocks) = blocks {
@@ -1224,10 +1360,15 @@ impl App {
             Out::Heading { key, job, at } => self.found(key, job, at),
             Out::Link { key, href: Some(href) } => self.follow(key, &href),
             Out::Link { key, href: None } => self.tell(key, strings::NO_LINK.get(self.host).into_owned()),
-            Out::Decorated { key, job, rev, look, blocks, took } => self.decorated(key, job, rev, look, &blocks, took),
+            Out::Decorated { key, job, rev, look, blocks, fences, took } => {
+                if look.is_some() {
+                    self.fences_found(key, rev, fences);
+                }
+                self.decorated(key, job, rev, look, &blocks, took);
+            }
             Out::Buttons { key, buttons } => self.buttons_found(key, buttons),
             Out::Later { key, tag } => {
-                if self.diagrams_waited(key, tag) {
+                if self.diagrams_waited(key, tag) || self.dsl_waited(key, tag) {
                     return;
                 }
                 let Some(tab) = self.tabs.get_mut(&key) else { return };
@@ -1391,6 +1532,12 @@ impl App {
 pub fn folder_of(doc: Doc) -> Option<PathBuf> {
     let path = PathBuf::from(doc.info().ok()?.path?);
     path.parent().map(Path::to_path_buf)
+}
+
+/// Is a file `.dsl` of this length one of Structurizr? Only its start is read.
+fn is_dsl(doc: Doc, length: u32) -> bool {
+    let start = read::chunk(0, LOOKED_AT as u32, length, |range| doc.text_range(range));
+    start.is_ok_and(|s| is_structurizr(&s.0))
 }
 
 /// After a crash or a hang only the button starts the page again: the text that caused it is still there.

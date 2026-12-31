@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::bytes::Bytes;
 use crate::decorate::{self, Block, Style, What, Widget};
 use crate::diagram_load::{Source, Trouble as DiagramTrouble};
-use crate::diagram_sheet::is_app_dark;
+use crate::diagram_sheet::{is_app_dark, List};
 use crate::diagram_wire::Language;
 use crate::figures::Act;
 use crate::html::view_blocks;
@@ -24,6 +24,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -78,6 +79,10 @@ struct Loaded {
     seen: u64,
     /// What the pixels of a diagram have been made of last.
     diagram: Option<Source>,
+    /// The views of its text: the last answer has said them.
+    views: List,
+    /// Another view has been chosen for it.
+    outdated: bool,
     /// What its frame asks for.
     question: Option<Rc<Asked>>,
 }
@@ -121,7 +126,18 @@ fn column_of(room: f64, in_block: bool) -> u32 {
 
 impl Loaded {
     fn new(load: Load, web: bool) -> Loaded {
-        Loaded { load, web, task: 0, data: None, place: (0, 0), seen: 0, diagram: None, question: None }
+        Loaded {
+            load,
+            web,
+            task: 0,
+            data: None,
+            place: (0, 0),
+            seen: 0,
+            diagram: None,
+            views: List::default(),
+            outdated: false,
+            question: None,
+        }
     }
 
     /// The theme is another one than the diagram was drawn for.
@@ -133,6 +149,7 @@ impl Loaded {
     fn is_wanted(&self, area: Area) -> bool {
         self.task == 0
             && match &self.load {
+                _ if self.outdated => true,
                 Load::Waiting | Load::Unloaded(_) => true,
                 Load::Ready(p) => {
                     let sharper = !p.whole
@@ -579,9 +596,10 @@ impl Look {
                     let note = if note { strings::DRAWN_HERE.get(host) } else { "".into() };
                     // There is no zoom in place: the large window has it.
                     let acts = Act::ALL.into_iter().filter(|a| !matches!(a, Act::In | Act::Out | Act::Fit));
-                    view.about(&note, acts.map(|a| (a, a.title().get(host).into_owned())).collect());
+                    let views = self.images.get(url).map(|i| i.views.clone()).unwrap_or_default();
+                    view.about(&note, acts.map(|a| (a, a.title().get(host).into_owned())).collect(), views);
                 }
-                None => view.about("", Vec::new()),
+                None => view.about("", Vec::new(), List::default()),
             }
         }
         self.views = views;
@@ -733,6 +751,42 @@ impl Look {
         self.images.values_mut().filter(waits).map(|i| i.load = Load::Waiting).count() > 0
     }
 
+    /// The list for the menu of an image: also when the picture of the view cannot be drawn.
+    pub fn picture_views(&mut self, task: u64, list: List) {
+        if let Some(image) = self.task(task) {
+            image.views = list;
+        }
+    }
+
+    pub fn url_of(&self, id: u64) -> Option<&str> {
+        self.pictures().find(|p| p.0 == id).map(|p| p.1)
+    }
+
+    pub fn url_of_task(&self, task: u64) -> Option<&str> {
+        self.images.iter().find(|i| i.1.task == task).map(|i| i.0.as_str())
+    }
+
+    /// Images of these addresses are drawn again. What they show stays until then.
+    pub fn redraw_pictures(&mut self, mut is_one: impl FnMut(&str) -> bool) -> bool {
+        let images = self.images.iter_mut();
+        let ours = images.filter(|(url, _)| picture::kind(url) == Some(picture::Kind::File(Language::Structurizr)));
+        ours.filter(|(url, _)| is_one(url)).map(|(_, i)| i.outdated = true).count() > 0
+    }
+
+    /// Tests: the views in the menu of every image that has them.
+    pub fn views_of_pictures(&self) -> Vec<(String, Vec<String>)> {
+        let of = |(id, url, _): (u64, &str, &str)| Some((url.to_string(), self.views.get(&id)?.views()));
+        self.pictures().filter_map(of).filter(|v| !v.1.is_empty()).collect()
+    }
+
+    /// Tests: takes a view from the menu of the first image that has them.
+    pub fn take_view_of_picture(&self, number: usize) {
+        let mut views = self.pictures().filter_map(|p| self.views.get(&p.0));
+        if let Some(view) = views.find(|v| !v.views().is_empty()) {
+            view.take_view(number);
+        }
+    }
+
     fn image_of(&self, id: u64) -> Option<&Loaded> {
         self.pictures().find(|p| p.0 == id).and_then(|p| self.images.get(p.1))
     }
@@ -878,15 +932,28 @@ impl App {
         if length > SHORT || look.took >= QUICK || self.worker.is_slow() {
             look.job = id;
             look.parsed.1 += 1;
-            self.worker.decorate(key, id, rev, text);
+            self.worker.decorate(key, id, rev, text, tab.dsl.fences());
             return;
         }
         look.parsed.0 += 1;
         let start = Instant::now();
-        let marks = std::panic::catch_unwind(|| decorate::decorations(&text)).ok();
+        let mut fences = tab.dsl.fences();
+        let marks = AssertUnwindSafe(|| decorate::decorations_with(&text, &mut fences));
+        let marks = std::panic::catch_unwind(marks).ok();
         look.took = start.elapsed();
-        let blocks = std::panic::catch_unwind(|| view_blocks(&text)).unwrap_or_default();
+        let blocks = AssertUnwindSafe(|| view_blocks(&text, &mut fences));
+        let blocks = std::panic::catch_unwind(blocks).unwrap_or_default();
+        self.fences_found(key, rev, fences);
         self.take_marks(key, rev, marks, &blocks);
+    }
+
+    /// The same text again: it is read in another way now.
+    pub fn decorate_again(&mut self, key: u64) {
+        if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
+            // The answer that is on its way does not know.
+            look.job = 0;
+        }
+        self.decorate(key);
     }
 
     /// The worker has parsed a text.
@@ -1025,10 +1092,13 @@ impl App {
         let act = Rc::new(move |act| {
             crate::app::later(host, move |a| a.picture_act(key, id, act));
         });
+        let chosen = Rc::new(move |view| {
+            crate::app::later(host, move |a| a.picture_view(key, id, view));
+        });
         let moved = Rc::new(move || {
             crate::app::later(host, App::next_images);
         });
-        let view = ImageView::new(host, load, act, moved)?;
+        let view = ImageView::new(host, load, act, chosen, moved)?;
         let given = view.view();
         look.views.insert(id, view);
         self.want_images(key);
@@ -1141,7 +1211,7 @@ impl App {
                 let Some(image) = look.images.get_mut(&url) else { continue };
                 if picture::kind(&url).is_some() {
                     self.ids += 1;
-                    (image.task, image.place) = (self.ids, look.area.pixels());
+                    (image.task, image.place, image.outdated) = (self.ids, look.area.pixels(), false);
                     drawn.push((*key, image.task, url));
                     continue;
                 }

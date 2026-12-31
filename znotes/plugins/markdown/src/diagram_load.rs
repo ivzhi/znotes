@@ -70,6 +70,8 @@ pub enum Trouble {
     TooLong,
     /// The address of a picture has no text of a diagram that can be read (picture.rs).
     BadLink,
+    /// The file of a picture is called `.dsl`, but its text is in another language.
+    NotStructurizr,
     /// The process did not start.
     NoProcess(String),
     /// It ended, or its answer was wrong.

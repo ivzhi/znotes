@@ -358,6 +358,8 @@ texts! {
     // note: under a diagram drawn from the address of a picture; the server is not asked
     DRAWN_HERE: "Адрес картинки содержит текст схемы. Нарисовано здесь, без запроса к plantuml.com", "The address of the image has the text of the diagram. Drawn here, without a request to plantuml.com";
     BAD_DIAGRAM_ADDRESS: "Адрес plantuml.com повреждён: схему не прочитать", "The plantuml.com address is damaged: the diagram cannot be read";
+    // note: in place of an image whose file is called .dsl but is in another language; "Structurizr DSL" is a name
+    NOT_STRUCTURIZR: "Это не Structurizr DSL", "This is not Structurizr DSL";
     // note: a diagram includes a file or an address that znotes does not load; {} is that address
     NOT_LOADED: "Не загружено: {}", "Not loaded: {}";
     // note: before a list of files that a diagram includes; under it is the button "Allow"

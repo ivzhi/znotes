@@ -618,6 +618,7 @@ pub fn action(act: Act) -> Sel {
 }
 
 /// The views of a text as a list shows them.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct List {
     pub labels: Vec<String>,
     /// `View::id` of each.

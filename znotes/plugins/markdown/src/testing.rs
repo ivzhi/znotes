@@ -121,6 +121,13 @@ pub fn command(app: &mut App, id: &str, doc: Option<Doc>) -> Result<()> {
     if name == "test-choose-view" {
         return app.take_view(key, arg.parse().unwrap_or(usize::MAX)).ok_or(Error::PLUGIN);
     }
+    // The menu of the first image that has views: `<number>`.
+    if name == "test-image-view" {
+        if let Some(look) = app.tabs.get(&key).and_then(|t| t.look.as_ref()) {
+            look.take_view_of_picture(arg.parse().unwrap_or(usize::MAX));
+        }
+        return Ok(());
+    }
     // `<file>\n<what>`: see `mouse_in_diagram`.
     if name == "test-mouse" {
         let (file, what) = arg.split_once('\n').ok_or(Error::PLUGIN)?;
@@ -287,6 +294,13 @@ fn state(app: &App, key: u64) -> String {
                 quote(&url, &mut out);
                 out.push(':');
                 quote(&what, &mut out);
+            }
+            out.push_str("},\"choices\":{");
+            for (i, (url, views)) in l.views_of_pictures().into_iter().enumerate() {
+                out.push_str(if i > 0 { "," } else { "" });
+                quote(&url, &mut out);
+                out.push(':');
+                quote(&views.join("\n"), &mut out);
             }
             out.push_str("},\"pixels\":{");
             for (i, (url, (width, height))) in l.pixels().into_iter().enumerate() {

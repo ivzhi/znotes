@@ -28,6 +28,12 @@ struct Block {
     view: Option<u64>,
 }
 
+/// An image whose file has views. It is none of the blocks: its text is not in the document.
+struct Image {
+    id: u64,
+    view: Option<u64>,
+}
+
 #[derive(Default)]
 struct Shows {
     text: u64,
@@ -35,6 +41,8 @@ struct Shows {
     nth: u32,
     /// `Block::id` of the last time: for a place whose text is not that of the document any more.
     block: Option<u64>,
+    /// `block` is that of an image, whatever the text is.
+    image: bool,
     /// The view this place has been told to draw last.
     given: Option<u64>,
     /// Which request was answered so, and the views in the order of the list. Only their numbers: the names of all lists
@@ -52,6 +60,8 @@ pub struct Choices {
     blocks: Vec<Block>,
     /// Those that are not there and may come back, the oldest first.
     gone: Vec<Block>,
+    /// By their addresses, as they are written in the document. They stay while the tab does.
+    images: HashMap<String, Image>,
     last: u64,
     hasher: RandomState,
 }
@@ -128,10 +138,31 @@ impl Choices {
     }
 
     pub fn view(&self, block: u64) -> Option<u64> {
-        self.blocks.iter().chain(&self.gone).find(|b| b.id == block)?.view
+        let of_text = self.blocks.iter().chain(&self.gone).find(|b| b.id == block).map(|b| b.view);
+        of_text.or_else(|| self.images.values().find(|i| i.id == block).map(|i| i.view))?
+    }
+
+    /// The number of an image, to be used like that of a block.
+    pub fn image(&mut self, url: &str) -> u64 {
+        if let Some(image) = self.images.get(url.trim()) {
+            return image.id;
+        }
+        self.last += 1;
+        self.images.insert(url.trim().to_string(), Image { id: self.last, view: None });
+        self.last
+    }
+
+    /// This place shows an image.
+    pub fn show_image(&mut self, holder: Holder, url: &str) {
+        let id = self.image(url);
+        let place = self.places.entry(holder).or_default();
+        (place.image, place.block) = (true, Some(id));
     }
 
     pub fn set(&mut self, block: u64, view: u64) {
+        if let Some(image) = self.images.values_mut().find(|i| i.id == block) {
+            image.view = Some(view);
+        }
         if let Some(b) = self.blocks.iter_mut().chain(&mut self.gone).find(|b| b.id == block) {
             b.view = Some(view);
         }
@@ -156,15 +187,17 @@ impl Choices {
     /// be told now.
     pub fn outdated(&mut self, by: Option<Holder>) -> Vec<u32> {
         let mut out = Vec::new();
-        for (holder, place) in &mut self.places {
+        let mut places = std::mem::take(&mut self.places);
+        for (holder, place) in &mut places {
             let Holder::Page(number) = *holder else { continue };
             let Some(id) = block_of(&self.blocks, place) else { continue };
-            let view = self.blocks.iter().chain(&self.gone).find(|b| b.id == id).and_then(|b| b.view);
+            let view = self.view(id);
             if by != Some(*holder) && view != place.given {
                 (place.block, place.given) = (Some(id), view);
                 out.push(number);
             }
         }
+        self.places = places;
         out
     }
 
@@ -186,6 +219,9 @@ impl Choices {
 
 /// The block of the document that a place shows, or the one it showed before the text became another one.
 fn block_of(blocks: &[Block], place: &Shows) -> Option<u64> {
+    if place.image {
+        return place.block;
+    }
     let now = blocks.iter().filter(|b| b.text == place.text).nth(place.nth as usize);
     now.map(|b| b.id).or(place.block)
 }
@@ -234,6 +270,7 @@ impl App {
     pub fn view_chosen(&mut self, key: u64, block: u64, by: Option<Holder>) {
         self.refresh_views(key, by);
         self.large_follows(key, block);
+        self.pictures_follow(key, block);
         // The formatted text sees that its diagram is not the one it has asked for.
         self.next_diagrams();
     }
@@ -407,6 +444,31 @@ mod tests {
         let new = [(5, "a", 0), (6, "a", 1), (7, "a", 2), (8, "b", 0)];
         let all = new.map(|(h, t, n)| c.of(Holder::Page(h), t, Some(n)));
         assert_eq!(all, [Some(10), Some(30), None, None]);
+    }
+
+    /// The text of an image may be the one of a block, too.
+    #[test]
+    fn an_image_has_a_choice_of_its_own() {
+        let mut c = Choices::default();
+        c.sync(&texts(&["a"]));
+        let (image, block) = (Holder::Page(1), Holder::Page(2));
+        c.show_image(image, " x.dsl ");
+        for holder in [image, block] {
+            assert_eq!(c.of(holder, "a", Some(0)), None);
+            c.offer(holder, 1, &views(&[10, 20]));
+        }
+        let id = c.choose(image, 1, 1).unwrap();
+        assert_eq!((id, c.block(image)), (c.image("x.dsl"), Some(id)));
+        assert_eq!((c.chosen(image), c.chosen(block), c.view(c.blocks[0].id)), (Some(20), None, None));
+        // The file has been changed, and the page has been made anew.
+        c.close_page();
+        c.sync(&[]);
+        c.show_image(block, "x.dsl");
+        assert_eq!(c.of(block, "b", Some(0)), Some(20));
+        // Chosen in the formatted text.
+        c.set(id, 10);
+        assert_eq!((c.outdated(None), c.outdated(None)), (vec![2], vec![]));
+        assert_ne!(c.image("y.dsl"), id);
     }
 
     #[test]
