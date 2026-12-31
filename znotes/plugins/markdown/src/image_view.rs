@@ -122,8 +122,7 @@ impl Asked {
                 return Some(height);
             }
         }
-        // One point more, as in `beside_note`.
-        self.height_in(column_of(area.width - 2.0 * SIDE - 1.0, in_block), false)
+        self.height_in(column_of(area.width - 2.0 * SIDE, in_block), false)
     }
 
     fn beside(&self) -> Option<f64> {

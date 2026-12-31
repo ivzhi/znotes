@@ -414,19 +414,24 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
     func testAVeryLongListHasNoEmptyPlace() throws {
         let addresses = (10..<90).map { "https://example.com/\($0)" + String(repeating: "W", count: 178) }
         _ = try file("a.puml", addresses.map { "!include \($0)\n" }.joined() + "A -> B")
-        try launch([["op": "window-grow", "size": 300], ["op": "window-width", "size": 420], open(try file("a.md", "x\n\n![](a.puml)\n")),
-                    command("mode-wysiwyg"), state("\"a.puml\":\"frame \(tooLong)", timeout: 40), pause(500), md("first"), pause(500), md("later")])
-        let frame = try XCTUnwrap(images("first")["a.puml"])
-        XCTAssertEqual(try images("later")["a.puml"], frame)
-        XCTAssertFalse(frame.hasSuffix(" cut"))
-        let size = try XCTUnwrap(frame.range(of: #"\([0-9.]+, [0-9.]+\)"#, options: .regularExpression))
-        let sides = frame[size].dropFirst().dropLast().components(separatedBy: ", ").compactMap(Double.init)
-        let text = String(frame[..<size.lowerBound].dropFirst("frame ".count).dropLast())
-        XCTAssertTrue(text.contains(addresses[79]))
-        let height = try XCTUnwrap(sides.last)
-        XCTAssertLessThan(height, 10_000)
-        XCTAssertLessThanOrEqual(height, heightOfText(text, width: try XCTUnwrap(sides.first) - 21) + 4)
-        XCTAssertGreaterThanOrEqual(height, heightOfText(text, width: try XCTUnwrap(sides.first) - 20) + 4)
+        let url = try file("a.md", "x\n\n![](a.puml)\n")
+        // The text has another width with each kind of scrollers.
+        for scrollers in ["Always", "WhenScrolling"] {
+            try launch([["op": "window-grow", "size": 300], ["op": "window-width", "size": 420], open(url), command("mode-wysiwyg"),
+                        state("\"a.puml\":\"frame \(tooLong)", timeout: 40), pause(500), md(scrollers), pause(500), md(scrollers + "later")],
+                       arguments: ["-AppleShowScrollBars", scrollers])
+            let frame = try XCTUnwrap(images(scrollers)["a.puml"], scrollers)
+            XCTAssertEqual(try images(scrollers + "later")["a.puml"], frame, scrollers)
+            XCTAssertFalse(frame.hasSuffix(" cut"), scrollers)
+            let size = try XCTUnwrap(frame.range(of: #"\([0-9.]+, [0-9.]+\)"#, options: .regularExpression), scrollers)
+            let sides = frame[size].dropFirst().dropLast().components(separatedBy: ", ").compactMap(Double.init)
+            let text = String(frame[..<size.lowerBound].dropFirst("frame ".count).dropLast())
+            XCTAssertTrue(text.contains(addresses[79]), scrollers)
+            let height = try XCTUnwrap(sides.last)
+            XCTAssertLessThan(height, 10_000, scrollers)
+            // Neither an empty place under the text nor a frame lower than it: all of the width but the sides.
+            XCTAssertEqual(height, heightOfText(text, width: try XCTUnwrap(sides.first) - 20) + 4, accuracy: 1, scrollers)
+        }
     }
 
     // IVZH-389: the height of one question is not taken for the next one, nor that of one width for another.
