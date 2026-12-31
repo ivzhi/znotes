@@ -42,8 +42,11 @@ enum Alerts {
     }
 
     /// Clicks a button of the sheet that is on the screen now, for tests of real sheets.
+    /// A window closed without an answer keeps its sheet: that one is not on the screen.
     static func click(_ button: Int) -> Bool {
-        guard let alert = sheets.first(where: { $0.window.sheetParent?.attachedSheet === $0.window }),
+        guard let alert = sheets.first(where: { alert in
+            alert.window.sheetParent.map { $0.isVisible && $0.attachedSheet === alert.window } ?? false
+        }),
               alert.buttons.indices.contains(button) else { return false }
         alert.buttons[button].performClick(nil)
         return true
