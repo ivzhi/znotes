@@ -608,6 +608,9 @@
     "The colors in lines {} were not applied: they must be #rrggbb or a known color name": [
       "numbers of lines, such as “4, 7”"
     ],
+    "The numbers in lines {} were not applied as written: they must be whole numbers within the limits": [
+      "numbers of lines, such as “4, 7”"
+    ],
     "The diagram has files from the internet, so a file on the disk is included only if its path is written in the diagram itself: {}": [
       "path of the file"
     ],
