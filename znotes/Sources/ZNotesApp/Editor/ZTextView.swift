@@ -728,6 +728,9 @@ final class ZTextView: PlainTextView {
     /// The live text, for reading only. `string` would bridge (and copy) the whole text on every call.
     var text: NSString { (textStorage as! ZSoftTextStorage).rawText as! NSString }
 
+    /// TextKit has the line with this range (without its break) in pieces: a very long one, or one with a very long character.
+    func isInPieces(_ line: NSRange) -> Bool { (textStorage as! ZSoftTextStorage).dividesLine(line) }
+
     private var columns: Columns { Columns(tabWidth: options.tabWidth) }
     var blockEditor: BlockEditor { BlockEditor(text: text, lines: lineIndex, columns: columns, lineEnding: lineEnding) }
     var lineOps: LineOperations { LineOperations(text: text, lines: lineIndex, lineEnding: lineEnding) }
@@ -881,7 +884,7 @@ final class ZTextView: PlainTextView {
         let old = ranges.count == 1 && selectedRanges.count == 1 ? selectedRange() : nil
         ranges = ranges == selectedRanges ? ranges : ranges.map { NSValue(range: outsideCRLF($0.rangeValue, from: old)) }
         let hadHalf = halfBreaks
-        super.setSelectedRanges(selectingLines ? wholeLongLines(ranges) : ranges, affinity: affinity, stillSelecting: stillSelecting)
+        super.setSelectedRanges(selectingLines ? wholeLinesInPieces(ranges) : ranges, affinity: affinity, stillSelecting: stillSelecting)
         decorations?.caretMoved()
         // While a change is made the caret moves ahead of `didChangeText`, which looks at it.
         if pendingChange == nil { MainActor.assumeIsolated { CompletionController.shared.selectionChanged(in: self) } }
@@ -1522,13 +1525,13 @@ final class ZTextView: PlainTextView {
 
     // MARK: Whole lines
     //
-    // The system finds the ends of a line by paragraphs, and a very long line is several of them. These commands
+    // The system finds the ends of a line by paragraphs, and a line in pieces is several of them. These commands
     // (⌃A, ⌃E, ⌃K, ⌥↑, ⌥↓ and a triple click) work on the real line then; other lines keep the system behavior.
 
-    /// The very long line at `location`, without its line break; nil for other lines.
-    private func longLine(at location: Int) -> NSRange? {
+    /// The line at `location`, without its line break, if TextKit has it in pieces; nil for other lines.
+    private func lineInPieces(at location: Int) -> NSRange? {
         let r = lineIndex.contentRange(ofLine: lineIndex.line(at: min(max(0, location), text.length)))
-        return r.length > ZSoftLongLine ? r : nil
+        return isInPieces(r) ? r : nil
     }
 
     /// Moves the caret, or with `extend` the end of the selection that is not anchored.
@@ -1546,19 +1549,19 @@ final class ZTextView: PlainTextView {
     }
 
     private func moveToLineStart(extend: Bool) -> Bool {
-        guard let line = longLine(at: selectedRange().location) else { return false }
+        guard let line = lineInPieces(at: selectedRange().location) else { return false }
         moveCaret(to: line.location, extend: extend)
         return true
     }
 
     private func moveToLineEnd(extend: Bool) -> Bool {
-        guard let line = longLine(at: NSMaxRange(selectedRange())) else { return false }
+        guard let line = lineInPieces(at: NSMaxRange(selectedRange())) else { return false }
         moveCaret(to: NSMaxRange(line), extend: extend)
         return true
     }
 
     /// ⌥⇧↓ and ⌥⇧↑: to the end (start) of the line, and from there to the end (start) of the next (previous) one.
-    /// False when no very long line is involved.
+    /// False when no line in pieces is involved.
     private func extendByLine(forward: Bool) -> Bool {
         let sel = selectedRange(), from = forward ? NSMaxRange(sel) : sel.location
         var line = lineIndex.line(at: from)
@@ -1566,7 +1569,7 @@ final class ZTextView: PlainTextView {
         if !forward, from == lineIndex.start(ofLine: line), line > 0 { line -= 1 }
         let target = lineIndex.contentRange(ofLine: line)
         // Also when the other end is in one: the system would continue from its paragraph.
-        guard target.length > ZSoftLongLine || longLine(at: sel.location) != nil || longLine(at: NSMaxRange(sel)) != nil else { return false }
+        guard isInPieces(target) || lineInPieces(at: sel.location) != nil || lineInPieces(at: NSMaxRange(sel)) != nil else { return false }
         moveCaret(to: forward ? NSMaxRange(target) : target.location, extend: true)
         return true
     }
@@ -1597,7 +1600,7 @@ final class ZTextView: PlainTextView {
 
     override func deleteToEndOfParagraph(_ sender: Any?) {
         let sel = selectedRange()
-        guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = longLine(at: sel.location),
+        guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = lineInPieces(at: sel.location),
               sel.location < NSMaxRange(line) else { super.deleteToEndOfParagraph(sender); return }
         // The system command deletes a selection as it is and keeps the text for ⌃Y.
         setSelectedRange(NSRange(location: sel.location, length: NSMaxRange(line) - sel.location))
@@ -1606,18 +1609,18 @@ final class ZTextView: PlainTextView {
 
     override func deleteToBeginningOfParagraph(_ sender: Any?) {
         let sel = selectedRange()
-        guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = longLine(at: sel.location),
+        guard !hasMultiSelection, !hasMarkedText(), sel.length == 0, let line = lineInPieces(at: sel.location),
               sel.location > line.location else { super.deleteToBeginningOfParagraph(sender); return }
         setSelectedRange(NSRange(location: line.location, length: sel.location - line.location))
         super.deleteToBeginningOfParagraph(sender)
     }
 
-    /// The ranges of a triple click (and of dragging after it) with the very long lines in them taken as a whole.
-    private func wholeLongLines(_ ranges: [NSValue]) -> [NSValue] {
+    /// The ranges of a triple click (and of dragging after it) with the lines in pieces in them taken as a whole.
+    private func wholeLinesInPieces(_ ranges: [NSValue]) -> [NSValue] {
         ranges.map { value in
             var r = value.rangeValue
             guard r.length > 0 else { return value }
-            for loc in [r.location, NSMaxRange(r) - 1] where longLine(at: loc) != nil {
+            for loc in [r.location, NSMaxRange(r) - 1] where lineInPieces(at: loc) != nil {
                 // With the line break, as the system does.
                 let line = lineIndex.line(at: loc), start = lineIndex.start(ofLine: line)
                 let end = line + 1 < lineIndex.lineCount ? lineIndex.start(ofLine: line + 1) : text.length

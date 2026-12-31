@@ -2,6 +2,9 @@
 
 /// How far back from its usual place a boundary may move so that it does not cut a word.
 enum { kSnapBack = 200 };
+/// A chain: this many characters before a place and the one at it are a single composed character, or a row of flags.
+/// Paragraphs have boundaries inside chains, too, this often.
+enum { kChain = 500 };
 static const NSUInteger kLong = ZSoftLongLine, kPiece = ZSoftPiece, kMaxPiece = ZSoftMaxPiece;
 
 #pragma mark - Characters
@@ -117,7 +120,17 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
 - (unichar)characterAtIndex:(NSUInteger)i { return [raw characterAtIndex:i]; }
 - (void)getCharacters:(unichar *)buffer range:(NSRange)r { [raw getCharacters:buffer range:r]; }
 - (NSString *)substringWithRange:(NSRange)r { return [raw substringWithRange:r]; }
-- (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)i { return [raw rangeOfComposedCharacterSequenceAtIndex:i]; }
+/// Looks only inside the piece at `i`: a chain may go through many of them.
+- (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)i {
+    if (!soft.count || i >= raw.length) return [raw rangeOfComposedCharacterSequenceAtIndex:i];
+    NSUInteger k = firstAfter(&soft, i), from = k ? soft.items[k - 1] : 0, to = k < soft.count ? soft.items[k] : raw.length;
+    // Without boundaries nearby these are short lines, and there is no long chain in them.
+    if (i - from > kMaxPiece) from = i - kMaxPiece;
+    if (to - i > kMaxPiece) to = i + kMaxPiece;
+    NSRange r = [[raw substringWithRange:NSMakeRange(from, to - from)] rangeOfComposedCharacterSequenceAtIndex:i - from];
+    r.location += from;
+    return r;
+}
 - (NSRange)rangeOfString:(NSString *)s options:(NSStringCompareOptions)o range:(NSRange)r locale:(NSLocale *)l {
     return [raw rangeOfString:s options:o range:r locale:l];
 }
@@ -196,10 +209,51 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
 
 #pragma mark Boundaries
 
-- (BOOL)startsCharacterAt:(NSUInteger)i { return [raw rangeOfComposedCharacterSequenceAtIndex:i].location == i; }
+static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low >= 0xDDE6 && low <= 0xDDFF; }
 
-/// Where a boundary goes when it is due at `p`: after the nearest space or punctuation not more than 200 characters
-/// back, otherwise between characters. Always greater than `floor`.
+/// Whether `i` is inside a surrogate pair or a CRLF: no boundary can be there.
+- (BOOL)tearsAt:(NSUInteger)i {
+    if (i == 0 || i >= raw.length) return NO;
+    if (insideCRLF(raw, i)) return YES;
+    return CFStringIsSurrogateLowCharacter([raw characterAtIndex:i]) && CFStringIsSurrogateHighCharacter([raw characterAtIndex:i - 1]);
+}
+
+/// Whether there is a chain before `p` that goes on at `p`.
+- (BOOL)isChainAt:(NSUInteger)p {
+    if (p < kChain || p >= raw.length) return NO;
+    // Two characters before U+0300 are never one, except a CRLF. One may be: the system joins any letter to a virama.
+    if ([raw characterAtIndex:p] < 0x300 && [raw characterAtIndex:p - 1] < 0x300) return NO;
+    // Twice the length: how the first characters of `c` combine may depend on what is before them. If that is so for
+    // kChain of them, they are a chain themselves, and it is found at one of the places before `p`.
+    unichar c[2 * kChain + 2]; // with the second half of a pair at `p`
+    NSUInteger from = p > 2 * kChain ? p - 2 * kChain : 0, at = p - from, n = MIN(at + 2, raw.length - from);
+    [raw getCharacters:c range:NSMakeRange(from, n)];
+    // The system takes flags two by two, so a row of them is many characters, but it looks for the start of the row.
+    NSUInteger row = CFStringIsSurrogateLowCharacter(c[at]) ? at - 1 : at;
+    if (row + 1 < n && isFlagHalf(c[row], c[row + 1])) {
+        while (row >= 2 && row + kChain > at && isFlagHalf(c[row - 2], c[row - 1])) row -= 2;
+        if (row + kChain <= at) return YES;
+    }
+    NSString *near = [[NSString alloc] initWithCharactersNoCopy:c length:n freeWhenDone:NO];
+    return [near rangeOfComposedCharacterSequenceAtIndex:at].location + kChain <= at;
+}
+
+/// Start of the composed character at `i`, or a place inside it when it starts more than a piece before `i`.
+- (NSUInteger)startOfCharacterAt:(NSUInteger)i {
+    NSUInteger from = i > kPiece ? i - kPiece : 0;
+    NSString *near = [raw substringWithRange:NSMakeRange(from, MIN(i + 2, raw.length) - from)];
+    return from + [near rangeOfComposedCharacterSequenceAtIndex:i - from].location;
+}
+
+/// Whether a boundary at `i` is between characters or divides a chain.
+- (BOOL)mayStayAt:(NSUInteger)i {
+    if (i == 0 || i >= raw.length) return YES;
+    if ([self tearsAt:i]) return NO;
+    return [self startOfCharacterAt:i] == i || [self isChainAt:i];
+}
+
+/// Where a boundary goes when it is due at `p` and there is no chain: after the nearest space or punctuation not more
+/// than 200 characters back, otherwise between characters. Always greater than `floor`.
 - (NSUInteger)placeNear:(NSUInteger)p after:(NSUInteger)floor {
     NSUInteger lowest = MAX(floor + 1, p > kSnapBack ? p - kSnapBack : 1);
     NSUInteger from = lowest > 1 ? lowest - 2 : 0;
@@ -208,16 +262,39 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     NSUInteger second = 0;
     for (NSUInteger q = p; q >= lowest; q--) {
         int quality = breakQuality(q > 1 ? c[q - 2 - from] : ' ', c[q - 1 - from], c[q - from]);
-        if (quality == 0 || (quality == 1 && second) || ![self startsCharacterAt:q]) continue;
+        if (quality == 0 || (quality == 1 && second)) continue;
+        NSUInteger start = [self startOfCharacterAt:q];
+        if (start < q) { // go on from the start of the character
+            if (start < lowest) break;
+            q = start + 1;
+            continue;
+        }
         if (quality == 2) return q;
         second = q;
     }
     if (second) return second;
-    NSRange character = [raw rangeOfComposedCharacterSequenceAtIndex:p];
-    return character.location > floor ? character.location : NSMaxRange(character);
+    NSUInteger start = [self startOfCharacterAt:p], earlier;
+    // Asked at an accent after joined emoji, the system stops at the last emoji, and asked there it goes on.
+    while (start > floor && (earlier = [self startOfCharacterAt:start]) < start) start = earlier;
+    if (start > floor) return start;
+    return [self tearsAt:p] && p - 1 > floor ? p - 1 : p;
 }
 
-/// Boundaries for the piece [start, end) of a long line. Places from `kept` stay, too long gaps are divided.
+/// The first boundary that is needed between `x`, where a line or a piece starts, and `y`; `y` when none is.
+- (NSUInteger)nextAfter:(NSUInteger)x before:(NSUInteger)y {
+    BOOL isLong = y - x > kMaxPiece;
+    for (NSUInteger p = x + kChain; isLong ? p <= x + kPiece : p < y; p += kChain) {
+        if (![self isChainAt:p]) continue;
+        if ([self tearsAt:p]) p--;
+        // Flags stay whole: they are pairs of pairs from the start of the row or of the piece.
+        NSUInteger row = p;
+        while (row >= x + 2 && isFlagHalf([raw characterAtIndex:row - 2], [raw characterAtIndex:row - 1])) row -= 2;
+        return (p - row) % 4 ? p - 2 : p;
+    }
+    return isLong ? [self placeNear:x + kPiece after:x] : y;
+}
+
+/// Boundaries for the piece [start, end) of a line. Places from `kept` stay, too long gaps and chains are divided.
 - (void)divideFrom:(NSUInteger)start to:(NSUInteger)end keeping:(const Offsets *)kept into:(Offsets *)out {
     NSUInteger i = firstAfter(kept, start), x = start;
     while (x < end) {
@@ -226,15 +303,28 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
         if (isKept) {
             NSUInteger next = i + 1 < kept->count && kept->items[i + 1] < end ? kept->items[i + 1] : end;
             i++;
-            if (next - x <= kPiece) continue; // both neighbors became small: join them
+            // Both neighbors became small: join them, unless a chain would have to be divided again.
+            if (next - x <= kPiece && [self nextAfter:x before:next] == next) continue;
         }
-        while (y - x > kMaxPiece) {
-            x = [self placeNear:x + kPiece after:x];
-            if (x >= y) break;
+        for (;;) {
+            NSUInteger next = [self nextAfter:x before:y];
+            if (next >= y) break;
+            x = next;
             append(out, x);
         }
         if (isKept) append(out, y);
         x = y;
+    }
+}
+
+/// Divides those of the short lines [from, to) that have a chain.
+- (void)divideShortLinesFrom:(NSUInteger)from to:(NSUInteger)to keeping:(const Offsets *)kept into:(Offsets *)out {
+    for (NSUInteger p = from + kChain; p < to; p += kChain) {
+        if (![self isChainAt:p]) continue;
+        NSUInteger before = findNewline(raw, from, p, YES), after = findNewline(raw, p, to, NO);
+        NSUInteger end = after == NSNotFound ? to : after + 1;
+        [self divideFrom:before == NSNotFound ? from : before + 1 to:end keeping:kept into:out];
+        from = p = end;
     }
 }
 
@@ -249,28 +339,34 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     NSUInteger far = firstAfter(&soft, oldEnd + kSnapBack);
     Offsets moved = {0}, kept = {0}, fresh = {0};
     BOOL changed = NO;
-    for (NSUInteger i = 0; i < near; i++) { // only the last few can be inside the examined part
-        if (near - i > 16) i = near - 16;
-        append(&kept, soft.items[i]);
-    }
+    // The part to examine: up to the ends of the line, or, when they are farther than a long line, two pieces away.
+    // Two characters more: a line of exactly kLong characters has its line breaks right outside of that distance.
+    NSUInteger reach = kLong + 2;
+    NSUInteger limit = r.location > reach ? r.location - reach : 0;
+    // Only these can be inside that part.
+    for (NSUInteger i = MIN(firstAfter(&soft, limit), near > 16 ? near - 16 : 0); i < near; i++) append(&kept, soft.items[i]);
     for (NSUInteger i = near; i < far; i++) {
         NSUInteger b = soft.items[i];
         if (b > r.location && b < oldEnd) { changed = YES; continue; }
         b = b >= oldEnd && b > r.location ? b + delta : b;
         append(&moved, b);
-        if (b > 0 && b < length && !insideCRLF(raw, b)
-            && [self placeNear:b after:b > kSnapBack ? b - kSnapBack - 1 : 0] == b) append(&kept, b);
+        if (b > 0 && b < length && [self mayStayAt:b]
+            && ([self isChainAt:b] || [self placeNear:b after:b > kSnapBack ? b - kSnapBack - 1 : 0] == b)) append(&kept, b);
     }
-    // A flag or a combining character typed before a boundary can change how the following characters combine.
-    while (far < soft.count && ![self startsCharacterAt:soft.items[far] + delta]) {
-        append(&moved, soft.items[far] + delta);
-        far++;
+    // A flag or a combining character typed before a boundary can change how the following characters combine, and an edit
+    // inside a chain ends it: the boundaries up to the last one that has to go.
+    NSUInteger checked = far;
+    for (NSUInteger i = far; i < soft.count; i++) {
+        NSUInteger b = soft.items[i] + delta;
+        if (![self mayStayAt:b]) checked = i + 1;
+        else if (b > newEnd + kChain) break;
+    }
+    for (; far < checked; far++) {
+        NSUInteger b = soft.items[far] + delta;
+        append(&moved, b);
+        if ([self mayStayAt:b]) append(&kept, b);
     }
 
-    // The part to examine: up to the ends of the line, or, when they are farther than a long line, two pieces away.
-    // Two characters more: a line of exactly kLong characters has its line breaks right outside of that distance.
-    NSUInteger reach = kLong + 2;
-    NSUInteger limit = r.location > reach ? r.location - reach : 0;
     NSUInteger newline = findNewline(raw, limit, r.location, YES);
     NSUInteger start;
     BOOL startsLine = YES;
@@ -310,7 +406,8 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     }
 
     // Divide the long lines of that part. The last line break among the next kLong characters skips all short lines before it
-    // at once: looking at every line would slow down opening an ordinary file.
+    // at once, with one look for a chain every kChain characters: looking at every line would slow down opening an
+    // ordinary file.
     NSUInteger from = start;
     if (!startsLine) {
         newline = findNewline(raw, start, end, NO);
@@ -323,10 +420,15 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
         NSUInteger shortest = from + kLong + 1;
         if (isLong && shortest < end && insideCRLF(raw, shortest)) shortest++;
         newline = findNewline(raw, from, isLong ? shortest : end, YES);
-        if (newline != NSNotFound) { from = newline + 1; continue; }
+        if (newline != NSNotFound) {
+            [self divideShortLinesFrom:from to:newline + 1 keeping:&kept into:&fresh];
+            from = newline + 1;
+            continue;
+        }
         if (isLong) newline = findNewline(raw, from + kLong + 1, end, NO);
         NSUInteger to = newline == NSNotFound ? end : newline + 1;
         if (isLong || !endsLine) [self divideFrom:from to:to keeping:&kept into:&fresh];
+        else [self divideShortLinesFrom:from to:to keeping:&kept into:&fresh];
         from = to;
     }
 
@@ -398,6 +500,11 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:_string->soft.count];
     for (NSUInteger i = 0; i < _string->soft.count; i++) [out addObject:@(_string->soft.items[i])];
     return out;
+}
+
+- (BOOL)dividesLine:(NSRange)line {
+    NSUInteger i = firstAfter(&_string->soft, line.location);
+    return i < _string->soft.count && _string->soft.items[i] <= NSMaxRange(line);
 }
 
 - (void)checkRange:(NSRange)r {

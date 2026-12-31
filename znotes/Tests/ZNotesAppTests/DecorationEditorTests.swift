@@ -573,6 +573,19 @@ final class DecorationEditorTests: DecorationTestCase {
         XCTAssertEqual(tv.selectedRange().location, 1, "nothing is hidden there, so nothing is jumped over")
     }
 
+    /// The same in a line that is not long but has a very long character: TextKit has it in pieces, too.
+    func testNoDecorationsInALineWithAVeryLongCharacter() {
+        make("**a" + String(repeating: "क्", count: 1_000) + "\n**b\nc", caret: 0)
+        select(tv.text.length)
+        set([Decoration(.hide, range("**")), Decoration(.hide, range("**", 1))])
+        XCTAssertNil(paragraph(at: 0)?.look)
+        XCTAssertFalse(isHidden(0))
+        XCTAssertTrue(isHidden(range("**", 1).location))
+        select(1)
+        press(#selector(NSResponder.moveLeft(_:)))
+        XCTAssertEqual(tv.selectedRange().location, 0)
+    }
+
     /// The paragraph has its length whatever is in it: surrogate pairs, CRLF, an empty layer around the end.
     func testParagraphsKeepTheirLength() {
         make("😀😀 a\r\nb\r\n\r\n👨‍👩‍👧", caret: 0)
