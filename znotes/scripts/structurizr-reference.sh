@@ -32,6 +32,6 @@ a70e146a6bf2cba4f9cd367169787f50adcfbb57122bc2e9c8390cd0b397ac30 com/fasterxml/j
 d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0 org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
 JARS
 "$javac" -encoding UTF-8 -cp "$tmp/jars/*" -d "$tmp/classes" scripts/structurizr-reference/Dump.java
-LC_ALL=C "$java" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$tmp/classes:$tmp/jars/*" Dump "$TESTS"/own/*.dsl "$TESTS"/upstream/*.dsl "$TESTS"/include/workspace.dsl > "$tmp/expected.txt"
+LC_ALL=C "$java" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$tmp/classes:$tmp/jars/*" Dump "$TESTS"/own/*.dsl "$TESTS"/upstream/*.dsl "$TESTS"/extend/*.dsl "$TESTS"/include/workspace.dsl > "$tmp/expected.txt"
 mv "$tmp/expected.txt" "$TESTS/expected.txt"
 echo "wrote $TESTS/expected.txt"

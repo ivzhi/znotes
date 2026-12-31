@@ -18,9 +18,12 @@ pub fn wrong<T>(says: Says, values: &[&str]) -> Result<T> {
     Err(Wrong { says, values: values.iter().map(|v| v.to_string()).collect() })
 }
 
-/// Of what `!include` names, in bytes: macOS opens no longer paths, and addresses are shorter.
+/// After `workspace`, in just these letters.
+pub const EXTENDS_WORD: &str = "extends";
+
+/// Of what `!include` and `extends` name, in bytes: macOS opens no longer paths, and addresses are shorter.
 pub const LONGEST_PATH: usize = 1024;
-/// How deep files may include each other.
+/// How deep files may include and extend each other.
 pub const DEEPEST_INCLUDE: usize = 16;
 
 /// Of a value and of a word with values in it, in bytes.
@@ -125,6 +128,11 @@ pub fn words(line: &str) -> Vec<String> {
     out
 }
 
+/// A workspace that Structurizr has written itself: znotes extends only texts of the language.
+pub fn is_json_name(path: &str) -> bool {
+    path.len() >= 5 && path.as_bytes()[path.len() - 5..].eq_ignore_ascii_case(b".json")
+}
+
 fn is_of_name(c: char) -> bool {
     c.is_ascii_alphanumeric() || "-_.".contains(c)
 }
@@ -155,6 +163,12 @@ impl Values {
             self.vars.push(name.into());
         }
         Ok(())
+    }
+
+    /// As if nothing had been given. What has been put into words still counts.
+    pub fn clear(&mut self) {
+        self.known.clear();
+        self.vars.clear();
     }
 
     /// Nobody knows any more what it is.

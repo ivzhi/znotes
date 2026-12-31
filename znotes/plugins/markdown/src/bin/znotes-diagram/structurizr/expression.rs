@@ -1,7 +1,7 @@
 //! What an expression means: `element.tag==A && element.technology==B`, `->a->`, `a -> b` and the others, by the rules of
 //! Structurizr. Some of the rules are odd: of `x && y && z` only the first two count, and `&&` is looked for before `||`.
 
-use super::model::{At, Kind, Named};
+use super::model::{At, Kind, Model, Named};
 use super::parse::Work;
 use super::*;
 
@@ -24,6 +24,8 @@ pub enum For {
 
 pub struct Finder<'a> {
     pub work: &'a Work,
+    /// The one of `work`, or one that it was before.
+    pub model: &'a Model,
     /// Where the names stand.
     pub at: At,
     pub asks: For,
@@ -83,7 +85,7 @@ impl Finder<'_> {
             return wrong(Says::Unexpected, &[sign.trim()]);
         }
         let (mut first, second) = (self.one(first, false, depth)?, self.one(second, false, depth)?);
-        let model = &self.work.model;
+        let model = self.model;
         let of = |all: &[usize], count: usize| {
             let mut mask = vec![false; count];
             all.iter().for_each(|i| mask[*i] = true);
@@ -107,7 +109,7 @@ impl Finder<'_> {
 
     /// `is_named`: it stands after `element==` or the like, so if it is a name, it has to be a known one.
     fn one(&self, text: &str, is_named: bool, depth: usize) -> Result<Found> {
-        let model = &self.work.model;
+        let model = self.model;
         let what = text.trim();
         if depth >= DEEPEST {
             return too_many(Says::TooDeep, DEEPEST);
@@ -203,7 +205,7 @@ impl Finder<'_> {
 
     /// An element, what is in a group, or a relationship with those that follow from it.
     pub fn named(&self, id: &str) -> Result<Found> {
-        let model = &self.work.model;
+        let model = self.model;
         let own = match model.find(id, self.at) {
             Some(Named::Element(e)) => vec![e],
             Some(Named::Group(g)) => self.group(g),
@@ -220,7 +222,7 @@ impl Finder<'_> {
     }
 
     fn group(&self, group: usize) -> Vec<usize> {
-        let model = &self.work.model;
+        let model = self.model;
         // Structurizr does not count elements of its own kinds to a group here.
         let is_in = |e: &usize| model.elements[*e].kind != Kind::Custom && model.is_made_in_group(*e, group);
         (0..model.elements.len()).filter(is_in).collect()
@@ -231,7 +233,7 @@ impl Finder<'_> {
         if self.asks != For::Deployment {
             return elements;
         }
-        let model = &self.work.model;
+        let model = self.model;
         let is_original = |e: &usize| matches!(model.elements[*e].kind, Kind::System | Kind::Container);
         let (originals, mut others): (Vec<_>, Vec<_>) = elements.into_iter().partition(is_original);
         let is_it = self.mask(&originals);
@@ -241,7 +243,7 @@ impl Finder<'_> {
 
     /// `->a`, `a->`, `->a->`: the element with those it is related to.
     fn near(&self, what: &str, depth: usize) -> Result<Found> {
-        let model = &self.work.model;
+        let model = self.model;
         let (before, behind) = (what.strip_prefix("->"), what.strip_suffix("->"));
         let middle = before.unwrap_or(what);
         let middle = middle.strip_suffix("->").unwrap_or(middle).trim();
@@ -281,7 +283,7 @@ impl Finder<'_> {
     /// Elements at one end of a relationship. A system is not its instances here: a relationship between instances follows
     /// from that of the originals.
     fn end(&self, text: &str, depth: usize) -> Result<Vec<bool>> {
-        let model = &self.work.model;
+        let model = self.model;
         let text = text.trim();
         if text == "*" || is_expression(text) {
             return Ok(self.mask(&self.both(text, depth + 1)?.elements));
@@ -311,7 +313,7 @@ impl Finder<'_> {
 
     /// `None`: elements of this kind have none.
     fn technology(&self, element: usize) -> Option<&str> {
-        let its = &self.work.model.elements[element];
+        let its = &self.model.elements[element];
         match its.kind {
             Kind::ContainerInstance => self.technology(its.deployed.as_ref()?.of?),
             kind => kind.has_technology().then_some(&*its.technology),
@@ -319,18 +321,18 @@ impl Finder<'_> {
     }
 
     fn elements(&self, is_it: impl Fn(usize) -> bool) -> Result<Found> {
-        let elements = (0..self.work.model.elements.len()).filter(|e| is_it(*e)).collect();
+        let elements = (0..self.model.elements.len()).filter(|e| is_it(*e)).collect();
         Ok(Found { elements, relations: Vec::new() })
     }
 
     fn relations(&self, is_it: impl Fn(usize) -> bool) -> Result<Found> {
-        let is_there = |r: &usize| !self.work.model.relations[*r].is_gone && is_it(*r);
-        let relations = (0..self.work.model.relations.len()).filter(is_there).collect();
+        let is_there = |r: &usize| !self.model.relations[*r].is_gone && is_it(*r);
+        let relations = (0..self.model.relations.len()).filter(is_there).collect();
         Ok(Found { elements: Vec::new(), relations })
     }
 
     fn mask(&self, elements: &[usize]) -> Vec<bool> {
-        let mut mask = vec![false; self.work.model.elements.len()];
+        let mut mask = vec![false; self.model.elements.len()];
         elements.iter().for_each(|e| mask[*e] = true);
         mask
     }

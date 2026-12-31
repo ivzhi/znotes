@@ -80,7 +80,7 @@ fn has(properties: &Properties, name: &str, value: &str) -> bool {
     properties.iter().rfind(|p| *p.0 == *name).is_some_and(|p| *p.1 == *value)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Element {
     pub kind: Kind,
     pub name: Rc<str>,
@@ -109,7 +109,7 @@ impl Element {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Deployed {
     pub environment: usize,
     /// How many of a node there are, as the author says it.
@@ -132,7 +132,7 @@ impl Deployed {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Environment {
     pub name: Rc<str>,
     id: Option<Rc<str>>,
@@ -140,7 +140,7 @@ pub struct Environment {
     instances: Vec<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Relation {
     pub from: usize,
     pub to: usize,
@@ -174,7 +174,7 @@ impl Said {
 }
 
 /// Elements that stand together. The same name in the same place is the same group for the picture.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Group {
     pub name: Rc<str>,
     pub outer: Option<usize>,
@@ -213,7 +213,7 @@ pub enum Implied {
 /// The element and the environment around a name.
 type Place = (Kind, Option<usize>, Option<usize>, Rc<str>);
 
-#[derive(Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Model {
     pub elements: Vec<Element>,
     pub relations: Vec<Relation>,
@@ -269,6 +269,14 @@ impl Model {
         self.into.push(Vec::new());
         self.children.push(Vec::new());
         Ok(number)
+    }
+
+    /// One of these that stands there already, not in an environment.
+    pub fn declared(&self, kind: Kind, parent: Option<usize>, name: &Rc<str>) -> Option<usize> {
+        if !self.taken.contains(&(kind, parent, None, name.clone())) {
+            return None;
+        }
+        self.elements.iter().position(|e| e.kind == kind && e.parent == parent && e.name == *name)
     }
 
     pub fn add_environment(&mut self, name: Rc<str>) -> Result<usize> {
@@ -506,7 +514,12 @@ impl Model {
             return wrong(Says::TooLongText, &[]);
         }
         let full: Rc<str> = full.into();
-        if self.names.contains_key(&full) {
+        // An element of the workspace that this one extends may be declared again.
+        if self.names.get(&full) == Some(&what) {
+            return Ok(());
+        }
+        let has_another = matches!(what, Named::Element(e) if self.elements[e].id.is_some());
+        if self.names.contains_key(&full) || has_another {
             return wrong(Says::Exists, &[id]);
         }
         match what {

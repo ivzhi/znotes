@@ -30,7 +30,7 @@ struct Counter {
 
 pub fn content(work: &Work, view: &View) -> std::result::Result<Content, Failure> {
     let mut content = Content::default();
-    let mut has = vec![false; work.model.elements.len()];
+    let mut has = vec![false; work.model_of(view).elements.len()];
     let mut counters = vec![Counter::default()];
     for step in &view.steps {
         match step {
@@ -71,7 +71,7 @@ pub fn content(work: &Work, view: &View) -> std::result::Result<Content, Failure
 fn read(work: &Work, view: &View, content: &mut Content, has: &mut [bool], words: &[String]) -> Result<Step> {
     const OF_ELEMENTS: &str = "[order:] <identifier> -> <identifier> [description] [technology]";
     const OF_RELATION: &str = "[order:] <identifier> [description]";
-    let model = &work.model;
+    let model = work.model_of(view);
     let (order, words) = match words[0].strip_suffix(':') {
         Some(order) => (order, &words[1..]),
         None => ("", words),
@@ -127,7 +127,7 @@ fn read(work: &Work, view: &View, content: &mut Content, has: &mut [bool], words
 }
 
 fn may_add(work: &Work, view: &View, content: &Content, element: usize) -> bool {
-    let model = &work.model;
+    let model = work.model_of(view);
     let kind = model.elements[element].kind;
     let of_subject = view.subject.map(|s| model.elements[s].kind);
     match (kind, of_subject) {

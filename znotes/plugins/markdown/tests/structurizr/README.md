@@ -5,6 +5,7 @@
   changed. `logo.png` is there for `test.dsl`. Those that need other files, scripts or parts of the language that znotes
   does not have are not here.
 - `own/` is written for znotes: what the examples above do not touch.
+- `extend/` is the folder of the same name next to those of `upstream/`, without what extends JSON or an address.
 - `include/` is written for znotes too: `workspace.dsl` includes the files and folders next to it.
 - `expected.txt` is what Structurizr itself makes of all of them: the views that its page shows, and what is
   in them. Filtering and nodes with nothing in them are the work of that page, so `Dump.java` does it. In `a -> b {` this

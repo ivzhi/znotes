@@ -1,7 +1,7 @@
 //! What is in a view: `include` and `exclude` in their order, by the rules of Structurizr.
 
 use super::expression::{is_expression, Finder, For};
-use super::model::{At, Kind};
+use super::model::{At, Kind, Model};
 use super::parse::{Filter, View, Work};
 use super::steps::{self, Step};
 use super::*;
@@ -42,11 +42,13 @@ pub fn content(work: &Work, view: &View) -> std::result::Result<Content, Failure
 }
 
 fn selected(work: &Work, view: &View) -> std::result::Result<Content, Failure> {
+    let model = work.model_of(view);
     let mut content = Selection {
         work,
+        model,
         view,
-        has: vec![false; work.model.elements.len()],
-        relates: vec![false; work.model.relations.len()],
+        has: vec![false; model.elements.len()],
+        relates: vec![false; model.relations.len()],
         content: Content::default(),
     };
     if view.kind == ViewKind::Context {
@@ -71,11 +73,12 @@ fn filtered(work: &Work, filter: &Filter, mut content: Content) -> Content {
     content
 }
 
-/// A relationship needs both of its ends.
+/// A relationship needs both of its ends. Those that `-/>` has taken away later are not in earlier views either.
 fn keep_related(work: &Work, content: &mut Content) {
     let mut has = vec![false; work.model.elements.len()];
     content.elements.iter().for_each(|e| has[*e] = true);
-    content.relations.retain(|r| has[work.model.relations[*r].from] && has[work.model.relations[*r].to]);
+    let stays = |r: &model::Relation| has[r.from] && has[r.to] && !r.is_gone;
+    content.relations.retain(|r| stays(&work.model.relations[*r]));
 }
 
 /// Structurizr does not draw nodes in which nothing is.
@@ -92,6 +95,7 @@ fn drop_empty_nodes(work: &Work, content: &mut Content) {
 
 struct Selection<'a> {
     work: &'a Work,
+    model: &'a Model,
     view: &'a View,
     has: Vec<bool>,
     relates: Vec<bool>,
@@ -100,16 +104,16 @@ struct Selection<'a> {
 
 impl Selection<'_> {
     fn kind(&self, element: usize) -> Kind {
-        self.work.model.elements[element].kind
+        self.model.elements[element].kind
     }
 
     fn parent(&self, element: usize) -> Option<usize> {
-        self.work.model.elements[element].parent
+        self.model.elements[element].parent
     }
 
     /// Neither what it is in nor what is in it stands in the view.
     fn is_free(&self, element: usize) -> bool {
-        let model = &self.work.model;
+        let model = self.model;
         !self.content.elements.iter().any(|e| model.is_inside(*e, element) || model.is_inside(element, *e))
     }
 
@@ -127,7 +131,7 @@ impl Selection<'_> {
     fn add(&mut self, element: usize) -> bool {
         let kind = self.kind(element);
         let subject = self.view.subject;
-        let is_around = subject.is_some_and(|s| self.work.model.around(s).any(|e| e == element));
+        let is_around = subject.is_some_and(|s| self.model.around(s).any(|e| e == element));
         let may = match (self.view.kind, kind) {
             (ViewKind::Deployment, _) => self.may_be_deployed(element),
             (_, Kind::Custom | Kind::Person) => true,
@@ -140,8 +144,8 @@ impl Selection<'_> {
         if !std::mem::replace(&mut self.has[element], true) {
             self.content.elements.push(element);
         }
-        let work = self.work;
-        for r in work.model.out[element].iter().chain(&work.model.into[element]) {
+        let model = self.model;
+        for r in model.out[element].iter().chain(&model.into[element]) {
             self.relate(*r);
         }
         true
@@ -149,7 +153,7 @@ impl Selection<'_> {
 
     /// Of the same environment, and not a system together with what is in it.
     fn may_be_deployed(&self, element: usize) -> bool {
-        let model = &self.work.model;
+        let model = self.model;
         let kind = self.kind(element);
         if kind == Kind::Custom || self.has[element] {
             return true;
@@ -168,7 +172,7 @@ impl Selection<'_> {
     fn add_deployed(&mut self, element: usize) {
         let is_in = if self.kind(element) == Kind::Node { self.add_node(element) } else { self.add(element) };
         if is_in {
-            for node in self.work.model.around(element).skip(1) {
+            for node in self.model.around(element).skip(1) {
                 self.add(node);
             }
         }
@@ -176,8 +180,7 @@ impl Selection<'_> {
 
     /// `false`: there is nothing in it. Nodes are at most `DEEPEST` levels deep.
     fn add_node(&mut self, node: usize) -> bool {
-        let work = self.work;
-        let model = &work.model;
+        let model = self.model;
         if model.environment_of(node) != self.view.environment {
             return false;
         }
@@ -208,13 +211,13 @@ impl Selection<'_> {
     /// In a deployment view a system or a container is its instances.
     fn deployed(&self, element: usize) -> Vec<usize> {
         match (self.view.environment, self.kind(element)) {
-            (Some(environment), Kind::System | Kind::Container) => self.work.model.instances(element, environment),
+            (Some(environment), Kind::System | Kind::Container) => self.model.instances(element, environment),
             _ => vec![element],
         }
     }
 
     fn relate(&mut self, relation: usize) {
-        let its = &self.work.model.relations[relation];
+        let its = &self.model.relations[relation];
         if self.has[its.from] && self.has[its.to] && !std::mem::replace(&mut self.relates[relation], true) {
             self.content.relations.push(relation);
         }
@@ -222,11 +225,11 @@ impl Selection<'_> {
 
     fn remove(&mut self, element: usize) -> Result<()> {
         if self.view.kind == ViewKind::Context && self.view.subject == Some(element) {
-            return wrong(Says::IsTheSubject, &[&self.work.model.elements[element].name]);
+            return wrong(Says::IsTheSubject, &[&self.model.elements[element].name]);
         }
         if std::mem::replace(&mut self.has[element], false) {
             self.content.elements.retain(|e| *e != element);
-            let relations = &self.work.model.relations;
+            let relations = &self.model.relations;
             self.keep_relations(|r| relations[r].from != element && relations[r].to != element);
         }
         Ok(())
@@ -242,7 +245,7 @@ impl Selection<'_> {
 
     fn all(&self, kind: Kind, parent: Option<usize>) -> Vec<usize> {
         let is_it = |e: &usize| self.kind(*e) == kind && self.parent(*e) == parent;
-        (0..self.work.model.elements.len()).filter(is_it).collect()
+        (0..self.model.elements.len()).filter(is_it).collect()
     }
 
     /// The element, and those of the kind that are related to it.
@@ -250,7 +253,7 @@ impl Selection<'_> {
         if !self.add(element) {
             return;
         }
-        let model = &self.work.model;
+        let model = self.model;
         let near = model.out[element].iter().map(|r| model.relations[*r].to);
         for e in near.chain(model.into[element].iter().map(|r| model.relations[*r].from)) {
             if self.kind(e) == kind {
@@ -288,7 +291,7 @@ impl Selection<'_> {
         for e in &core {
             self.add(*e);
             if self.view.kind == ViewKind::Component {
-                let model = &self.work.model;
+                let model = self.model;
                 for c in self.all(Kind::Container, subject.and_then(|s| self.parent(s))) {
                     if model.are_related(c, *e) || model.are_related(*e, c) {
                         self.add(c);
@@ -302,7 +305,7 @@ impl Selection<'_> {
         if !all_relations {
             let mut is_core = vec![false; self.has.len()];
             core.iter().for_each(|e| is_core[*e] = true);
-            let relations = &self.work.model.relations;
+            let relations = &self.model.relations;
             self.keep_relations(|r| is_core[relations[r].from] || is_core[relations[r].to]);
         }
     }
@@ -319,7 +322,7 @@ impl Selection<'_> {
         }
         let is_name = !is_expression(what);
         let asks = if is_deployment { For::Deployment } else { For::Static };
-        let finder = Finder { work: self.work, at: At::Top, asks };
+        let finder = Finder { work: self.work, model: self.model, at: At::Top, asks };
         // In a deployment view `element!=*` and the like may still be a system: `deployed` below.
         let found = if is_name && what != "*" { finder.named(what)? } else { finder.all(what)? };
         for e in found.elements {
@@ -343,7 +346,7 @@ impl Selection<'_> {
         if found.relations.is_empty() {
             return Ok(());
         }
-        let relations = &self.work.model.relations;
+        let relations = &self.model.relations;
         let mut is_it = vec![false; relations.len()];
         found.relations.iter().for_each(|r| is_it[*r] = true);
         // One between systems is those between their instances.
@@ -359,7 +362,7 @@ impl Selection<'_> {
     fn remove_deployed(&mut self, element: usize) -> Result<()> {
         let mut all = vec![element];
         while let Some(e) = all.pop() {
-            all.extend(&self.work.model.children[e]);
+            all.extend(&self.model.children[e]);
             self.remove(e)?;
         }
         Ok(())
