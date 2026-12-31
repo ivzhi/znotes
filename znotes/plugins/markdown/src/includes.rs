@@ -138,6 +138,27 @@ pub enum Problem {
     Nonsense,
 }
 
+impl Problem {
+    /// About something in a folder, with a name that starts at the folder: with the one that starts as the folder is
+    /// written in this line.
+    fn in_folder(self, written: &str) -> Problem {
+        let whole = |name: String| match name.is_empty() {
+            true => written.to_string(),
+            false => written.trim_end_matches('/').to_string() + &name,
+        };
+        match self {
+            Problem::NoFile(name) => Problem::NoFile(whole(name)),
+            Problem::NotAFile(name) => Problem::NotAFile(whole(name)),
+            Problem::Closed(name) => Problem::Closed(whole(name)),
+            Problem::TooLarge(name) => Problem::TooLarge(whole(name)),
+            Problem::TooMuch(name) => Problem::TooMuch(whole(name)),
+            Problem::LinkInFolder(name) => Problem::LinkInFolder(whole(name)),
+            Problem::LargeFolder(name) => Problem::LargeFolder(whole(name)),
+            other => other,
+        }
+    }
+}
+
 /// Where paths of a text start.
 #[derive(Debug, Clone)]
 enum Base {
@@ -184,6 +205,9 @@ pub struct Included {
     pages: BTreeMap<Address, u32>,
     links: BTreeMap<(u32, String), u32>,
     folders: BTreeMap<(u32, String), Vec<u32>>,
+    /// Folders that have been read, by real path: one has many names, and an error in it is found only by reading. Names
+    /// in errors start at the folder.
+    read: HashMap<PathBuf, Result<Vec<u32>, Problem>>,
     /// All that is written in the texts, also what cannot be included.
     written: HashSet<(u32, String)>,
 }
@@ -209,6 +233,7 @@ impl Included {
             pages: BTreeMap::new(),
             links: BTreeMap::new(),
             folders: BTreeMap::new(),
+            read: HashMap::new(),
             written: HashSet::new(),
         };
         // What is not there yet, and where it is named.
@@ -461,23 +486,35 @@ impl Included {
         if !self.access.allows(&real) {
             return Err(Problem::Needs(Needs { folders: [real].into(), ..Needs::default() }));
         }
-        let read = read_all(&real, &walk(&real, written)?, written)?;
-        if read.is_empty() {
-            return self.add(written.into(), "".into(), Base::Folder(real.clone()), Some(real), depth).map(|n| vec![n]);
+        if let Some(known) = self.read.get(&real) {
+            return known.clone().map_err(|e| e.in_folder(written));
         }
+        let read = match walk(&real, "").and_then(|files| read_all(&real, &files, "")) {
+            Ok(read) => read,
+            Err(e) => {
+                self.read.insert(real, Err(e.clone()));
+                return Err(e.in_folder(written));
+            }
+        };
         let mut all = Vec::new();
-        for Read { name, path, real, text } in read {
+        if read.is_empty() {
+            all.push(self.add(written.into(), "".into(), Base::Folder(real.clone()), Some(real.clone()), depth)?);
+        }
+        let folder = real;
+        for Read { path, real, text } in read {
             let number = match self.files.get(&real) {
                 Some(number) => *number,
                 None => {
-                    let folder = path.parent().unwrap_or(Path::new("/")).to_path_buf();
-                    let number = self.add(name, text, Base::Folder(folder), Some(real.clone()), depth)?;
+                    let name = name_in(&folder, &path, written);
+                    let base = Base::Folder(path.parent().unwrap_or(Path::new("/")).to_path_buf());
+                    let number = self.add(name, text, base, Some(real.clone()), depth)?;
                     self.files.insert(real, number);
                     number
                 }
             };
             all.push(number);
         }
+        self.read.insert(folder, Ok(all.clone()));
         Ok(all)
     }
 
@@ -670,7 +707,6 @@ fn walk(folder: &Path, written: &str) -> Result<Vec<PathBuf>, Problem> {
 
 /// A file of a folder.
 struct Read {
-    name: String,
     path: PathBuf,
     real: PathBuf,
     text: Arc<str>,
@@ -690,7 +726,7 @@ fn read_all(folder: &Path, files: &[PathBuf], written: &str) -> Result<Vec<Read>
         if size > LARGEST_FILES {
             return Err(Problem::TooMuch(name));
         }
-        Ok(Read { name, path: path.clone(), real, text })
+        Ok(Read { path: path.clone(), real, text })
     });
     read.collect()
 }
@@ -1147,6 +1183,40 @@ mod tests {
         // Nothing to read.
         folder(&root, "doc/none/.x");
         assert_eq!(asked("!include none", &access).unwrap(), [""]);
+    }
+
+    /// What is on the disk later does not matter: a folder is read once for all its names, also with an error in it.
+    #[test]
+    fn a_folder_is_read_once() {
+        let root = Folder::new("include-folder-once");
+        let access = access(&root);
+        write(&root, "doc/good/a", "a");
+        let extra = write(&root, "doc/good/b", "b");
+        symlink("good", root.0.join("doc/link")).unwrap();
+        let large = write(&root, "doc/big/sub/x", &"x".repeat(LARGEST_FILE + 1));
+        for i in 0..=1000 {
+            write(&root, &format!("doc/wide/.{i}"), "");
+        }
+        folder(&root, "doc/none");
+        let mut it = dsl("!include good\n!include big\n!include wide\n!include none", &access).unwrap();
+        assert_eq!(it.items.len(), 3);
+        for path in [extra, large] {
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir_all(root.0.join("doc/wide")).unwrap();
+        folder(&root, "doc/wide");
+        write(&root, "doc/none/new", "new");
+        for path in ["./good", "good/", ".//good", "big/../good", "link"] {
+            it.supply(0, path, &[]).unwrap();
+            assert_eq!(it.folders[&(0, path.into())], [1, 2], "{path}");
+        }
+        for path in ["big", "./big", ".//big", "good/../big"] {
+            assert_eq!(it.supply(0, path, &[]), Err(Problem::TooLarge(format!("{path}/sub/x"))));
+        }
+        assert_eq!(it.supply(0, "big//", &[]), Err(Problem::TooLarge("big/sub/x".into())));
+        assert_eq!(it.supply(0, "./wide/", &[]), Err(Problem::LargeFolder("./wide/".into())));
+        it.supply(0, "./none", &[]).unwrap();
+        assert_eq!((it.items.len(), it.name(3)), (3, "none".into()));
     }
 
     /// Such a folder would include itself. It is not even looked at: there is no other error for what is in it.
