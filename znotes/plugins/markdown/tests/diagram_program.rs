@@ -1176,7 +1176,7 @@ fn structurizr(text: &str) -> Source {
 #[test]
 fn views_of_structurizr() {
     let mut raw = Raw::new(Language::Structurizr);
-    let mut kinds = BTreeMap::new();
+    let (mut kinds, mut linked) = (BTreeMap::new(), std::collections::BTreeSet::new());
     for folder in ["structurizr/own", "structurizr/upstream"] {
         for (file, text) in samples(folder, "dsl") {
             let views = match raw.draw(&text) {
@@ -1198,12 +1198,19 @@ fn views_of_structurizr() {
                 let map = |root: roxmltree::Node| diagram_map::spots(root, drawing.size, Language::Structurizr, &text);
                 let (svg, spots) = svg_clean::clean_and(&drawing.svg, drawing.size, map).unwrap();
                 assert_eq!(svg.matches("<text").count(), drawing.svg.matches("<text").count(), "{file:?}");
-                assert!(spots.iter().any(|s| s.line > 0) && spots.iter().all(|s| s.link.is_none()), "{file:?}");
+                assert!(spots.iter().any(|s| s.line > 0), "{file:?}");
+                for link in spots.iter().filter_map(|s| s.link.as_deref()) {
+                    let is_written =
+                        [format!("url {link}\n"), format!("url \"{link}\"\n")].iter().any(|l| text.contains(l));
+                    assert!(is_written, "{file:?}: {link}");
+                    linked.insert(file.file_name().unwrap().to_string_lossy().into_owned());
+                }
                 *kinds.entry(view.kind.name()).or_insert(0) += 1;
             }
         }
     }
-    println!("{kinds:?}");
+    println!("{kinds:?} {linked:?}");
+    assert!(linked.contains("bulk.dsl"), "the address of what `!elements` finds");
     assert_eq!(
         kinds.keys().copied().collect::<Vec<_>>(),
         ["component", "container", "deployment", "dynamic", "filtered", "systemContext", "systemLandscape"]
