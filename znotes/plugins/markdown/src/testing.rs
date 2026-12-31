@@ -258,6 +258,7 @@ fn state(app: &App, key: u64) -> String {
         quote(url, &mut out);
     }
     let _ = write!(out, "],\"second\":{}", app.second_clicks);
+    let _ = write!(out, ",\"measured\":{}", crate::image_view::MEASURED.with(std::cell::Cell::get));
     let _ = write!(out, ",\"goal\":{},\"held\":{}", app.goal.is_some(), app.held.as_ref().map_or(0, Vec::len));
     if let Some(t) = app.tabs.get(&key) {
         let fail = match t.fail {

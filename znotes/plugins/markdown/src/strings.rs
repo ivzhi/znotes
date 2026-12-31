@@ -284,6 +284,10 @@ texts! {
     DSL_RELATION_EXISTS: "Такая связь уже есть: {} -> {}", "This relationship already exists: {} -> {}";
     // note: an error in the text of a diagram: an element is inside the other one
     DSL_PARENT_AND_CHILD: "Нельзя связать элемент с тем, внутри которого он находится", "An element cannot have a relationship with the one it is in";
+    // note: an error in the text of a diagram; values: names of two elements
+    DSL_NOT_PERMITTED: "Элементы таких типов связать нельзя: {} -> {}", "Elements of these kinds cannot have a relationship: {} -> {}";
+    // note: an error in the text of a diagram; values: names of two elements
+    DSL_NOT_RELATED: "Между этими элементами нет такой связи: {} и {}", "These elements have no such relationship: {} and {}";
     // note: an error in the text of a diagram; "structurizr.groupSeparator" is a word of its language
     DSL_NO_GROUP_SEPARATOR: "Для группы внутри группы задайте в properties модели structurizr.groupSeparator", "For a group in a group, set structurizr.groupSeparator in the properties of the model";
     // note: {} is a word of the Structurizr language
@@ -294,6 +298,10 @@ texts! {
     DSL_NOT_A_SYSTEM: "Этот вид строится для softwareSystem, а это другой элемент: {}", "This view is about a softwareSystem, and this is something else: {}";
     // note: an error in the text of a diagram; "container" is a word of its language; {} is a name
     DSL_NOT_A_CONTAINER: "Этот вид строится для container, а это другой элемент: {}", "This view is about a container, and this is something else: {}";
+    // note: an error in the text of a diagram; "softwareSystem" and "container" are words of its language; {} is a name
+    DSL_NOT_A_SYSTEM_OR_CONTAINER: "Здесь нужен softwareSystem или container, а это другой элемент: {}", "This must be a softwareSystem or a container, and this is something else: {}";
+    // note: an error in the text of a diagram; "filtered" is a word of its language; {} is the key of a view
+    DSL_NOT_A_BASE: "Выше нет вида с ключом {}, к которому можно применить filtered", "There is no view above with the key {} that filtered can be applied to";
     // note: an error in the text of a diagram; {} is the name of an element
     DSL_NOT_IN_THIS_VIEW: "На виде такого типа этот элемент показать нельзя: {}", "A view of this kind cannot show this element: {}";
     // note: an error in the text of a diagram; {} is the name of an element
@@ -302,8 +310,6 @@ texts! {
     DSL_NO_EXPRESSION: "Такое условие отбора пока не поддерживается: {}", "This expression is not supported yet: {}";
     // note: instead of a diagram; {} is the kind of the view, a word of the Structurizr language
     DSL_NO_SUCH_VIEW: "Вид не поддерживается: {}", "This view is not supported: {}";
-    // note: instead of a diagram; {} is the kind of the view, a word of the Structurizr language
-    DSL_NO_VIEW_YET: "Вид пока не поддерживается: {}", "This view is not supported yet: {}";
     // note: instead of a diagram
     DSL_EMPTY_VIEW: "В виде нет элементов", "The view has no elements";
     // note: instead of a diagram: its text describes nothing
@@ -316,6 +322,8 @@ texts! {
     DSL_TOO_MANY_RELATIONS: "Связей больше {}, считая подразумеваемые", "More than {} relationships, with the implied ones";
     // note: {} is a number; views are the diagrams that one text describes
     DSL_TOO_MANY_VIEWS: "Видов больше {}", "More than {} views";
+    // note: {} is a number; steps of dynamic views, which show in what order elements work
+    DSL_TOO_MANY_STEPS: "Шагов в динамических видах больше {}", "More than {} steps in dynamic views";
     // note: an error in the text of a diagram; KB are kilobytes
     DSL_TOO_LONG_TEXT: "Слишком длинный текст: у названия, технологии, тега и ключа — до 1 КБ, у описания — до 4 КБ", "The text is too long: a name, a technology, a tag and a key take up to 1 KB, a description up to 4 KB";
     // note: an error in the text of a diagram; "!const" and "!var" are words of its language; KB and MB are kilobytes and megabytes

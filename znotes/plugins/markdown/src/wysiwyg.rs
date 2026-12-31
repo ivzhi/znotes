@@ -13,7 +13,7 @@ use crate::figures::Act;
 use crate::html::view_blocks;
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
-use crate::image_view::{height_of_frame, Allows, Area, Button, ImageView, Shown, CAPTION, FRAME};
+use crate::image_view::{beside_note, height_of_frame, Allows, Area, Button, ImageView, Shown, CAPTION, FRAME, LETTER};
 use crate::includes::{Needs, Problem};
 use crate::look;
 use crate::modes::Mode;
@@ -21,6 +21,7 @@ use crate::picture::{self, IN_PICTURE};
 use crate::strings;
 use crate::text_diagrams::{TextDiagram, IN_TEXT};
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -77,8 +78,45 @@ struct Loaded {
     seen: u64,
     /// What the pixels of a diagram have been made of last.
     diagram: Option<Source>,
-    /// The text and the title of the button of a frame that asks for something.
-    question: Option<(String, String)>,
+    /// What its frame asks for.
+    question: Option<Rc<Asked>>,
+}
+
+/// The question of a frame, common for all images that ask the same.
+struct Asked {
+    /// The text and the title of the button.
+    says: (String, String),
+    /// What a frame takes from its width for all but the text, once it is known.
+    beside: Cell<Option<f64>>,
+    /// Heights of its frames, by the width of the text in points: measured once for all of them.
+    heights: RefCell<HashMap<u32, f32>>,
+}
+
+impl Asked {
+    fn new(says: (String, String)) -> Asked {
+        Asked { says, beside: Cell::default(), heights: RefCell::default() }
+    }
+
+    fn height(&self, width: f64, in_block: bool) -> Option<f32> {
+        let beside = self.beside.get().or_else(|| beside_note(&self.says.1))?;
+        self.beside.set(Some(beside));
+        let column = column_of(width - beside, in_block);
+        let known = self.heights.borrow().get(&column).copied();
+        known.or_else(|| {
+            let height = height_of_frame(&self.says.0, column)?;
+            self.heights.borrow_mut().insert(column, height);
+            Some(height)
+        })
+    }
+}
+
+/// The width the text of a frame is measured for. Not more than it has: all of it is seen then. In lists and quotes,
+/// which have many widths, up to an eighth less, so that there are few of them. A wider frame never gets less.
+fn column_of(room: f64, in_block: bool) -> u32 {
+    // A frame without a place for its text is as high as one with the narrowest.
+    let room = (room as u32).max(LETTER);
+    let step = if in_block { (1 << room.ilog2() >> 3).clamp(1, 32) } else { 1 };
+    room / step * step
 }
 
 impl Loaded {
@@ -472,7 +510,7 @@ impl Look {
             // All that is asked for is seen.
             Some(Load::Undrawn(DiagramTrouble::Include(Problem::Needs(n)))) => {
                 let question = self.images.get(url).and_then(|i| i.question.as_ref());
-                let height = question.and_then(|(note, title)| height_of_frame(note, title, area.width));
+                let height = question.and_then(|q| q.height(area.width, around > 0.0));
                 let guess = || {
                     let in_line = (area.width / 8.0).max(20.0) as usize;
                     let lines = |l: usize| l.div_ceil(in_line);
@@ -492,14 +530,15 @@ impl Look {
 
     /// Notes what the frames ask: `size` measures that.
     fn note_questions(&mut self, host: Host) {
+        let mut asked: HashMap<(String, String), Rc<Asked>> = HashMap::new();
+        for old in self.images.values_mut().filter_map(|i| i.question.take()) {
+            asked.insert(old.says.clone(), old);
+        }
         for image in self.images.values_mut() {
-            image.question = match &image.load {
-                Load::Undrawn(trouble @ DiagramTrouble::Include(Problem::Needs(_))) => {
-                    let (note, button) = picture::explain(host, trouble);
-                    button.map(|b| (note, b.title))
-                }
-                _ => None,
-            };
+            let Load::Undrawn(trouble @ DiagramTrouble::Include(Problem::Needs(_))) = &image.load else { continue };
+            let (note, Some(button)) = picture::explain(host, trouble) else { continue };
+            let says = (note, button.title);
+            image.question = Some(asked.entry(says.clone()).or_insert_with(|| Rc::new(Asked::new(says))).clone());
         }
     }
 
@@ -599,7 +638,14 @@ impl Look {
     pub fn measure(&mut self) -> bool {
         let mut views = self.views.values().map(ImageView::view).chain(self.diagrams.values().map(|d| d.view.view()));
         let area = views.find_map(|v| Area::around(&v)).unwrap_or(self.area);
-        let changed = std::mem::replace(&mut self.area, area) != area;
+        let old = std::mem::replace(&mut self.area, area);
+        let changed = old != area;
+        if (old.width, old.column) != (area.width, area.column) {
+            // Heights for the old widths are of no use: they would pile up while a window is resized.
+            for asked in self.images.values().filter_map(|i| i.question.as_ref()) {
+                asked.heights.borrow_mut().clear();
+            }
+        }
         if changed {
             self.fit_diagrams();
         }
@@ -1626,6 +1672,25 @@ mod tests {
         assert_eq!(l.size("b", true, 0.0), (600.0, 150.0));
         assert!(l.images["b"].is_wanted(l.area) && !l.images["a"].is_wanted(l.area));
         assert_eq!(l.hidden(3).count(), 1);
+    }
+
+    #[test]
+    fn frames_in_blocks_are_measured_for_few_columns() {
+        let mut columns = HashSet::new();
+        let mut last = 0;
+        for room in -200..2000 {
+            let column = column_of(room.into(), true);
+            let has = room.max(LETTER as i32) as u32;
+            assert!(column <= has && column >= has - has / 8, "{room}: {column}");
+            assert!(column >= last, "{room}: a wider one gets less");
+            assert_eq!(column_of(room.into(), false), has);
+            last = column;
+            // What nested frames can have in a window as wide as a small screen.
+            if room < 1000 {
+                columns.insert(column);
+            }
+        }
+        assert!(columns.len() <= 70, "{}", columns.len());
     }
 
     #[test]

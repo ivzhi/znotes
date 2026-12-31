@@ -4313,6 +4313,15 @@
         "note": "name of a kind of diagram in the C4 model: what happens step by step",
         "text": ""
       },
+      "Elements of these kinds cannot have a relationship: {} -> {}": {
+        "ru": "Элементы таких типов связать нельзя: {} -> {}",
+        "en": "Elements of these kinds cannot have a relationship: {} -> {}",
+        "note": "an error in the text of a diagram; values: names of two elements",
+        "values": {
+          "{}": "first name of the element the arrow starts at, then name of the element the arrow ends at"
+        },
+        "text": ""
+      },
       "Entity relationship diagram": {
         "ru": "Диаграмма «сущность — связь»",
         "en": "Entity relationship diagram",
@@ -4539,6 +4548,15 @@
         "note": "{} is a number; implied: between the elements that those with a relationship are in",
         "values": {
           "{}": "the most relationships there may be"
+        },
+        "text": ""
+      },
+      "More than {} steps in dynamic views": {
+        "ru": "Шагов в динамических видах больше {}",
+        "en": "More than {} steps in dynamic views",
+        "note": "{} is a number; steps of dynamic views, which show in what order elements work",
+        "values": {
+          "{}": "the most steps there may be"
         },
         "text": ""
       },
@@ -5210,10 +5228,28 @@
         "note": "under a diagram; a layout is a way to place its parts",
         "text": ""
       },
+      "There is no view above with the key {} that filtered can be applied to": {
+        "ru": "Выше нет вида с ключом {}, к которому можно применить filtered",
+        "en": "There is no view above with the key {} that filtered can be applied to",
+        "note": "an error in the text of a diagram; \"filtered\" is a word of its language; {} is the key of a view",
+        "values": {
+          "{}": "key of the view, from the diagram"
+        },
+        "text": ""
+      },
       "There is nothing to show: the text has no elements": {
         "ru": "Нечего показывать: в тексте нет ни одного элемента",
         "en": "There is nothing to show: the text has no elements",
         "note": "instead of a diagram: its text describes nothing",
+        "text": ""
+      },
+      "These elements have no such relationship: {} and {}": {
+        "ru": "Между этими элементами нет такой связи: {} и {}",
+        "en": "These elements have no such relationship: {} and {}",
+        "note": "an error in the text of a diagram; values: names of two elements",
+        "values": {
+          "{}": "first name of the element the arrow starts at, then name of the element the arrow ends at"
+        },
         "text": ""
       },
       "This cannot be here: {}": {
@@ -5246,6 +5282,15 @@
         "note": "an error in the text of a diagram; {} is a word of its language",
         "values": {
           "{}": "a word of the Structurizr language"
+        },
+        "text": ""
+      },
+      "This must be a softwareSystem or a container, and this is something else: {}": {
+        "ru": "Здесь нужен softwareSystem или container, а это другой элемент: {}",
+        "en": "This must be a softwareSystem or a container, and this is something else: {}",
+        "note": "an error in the text of a diagram; \"softwareSystem\" and \"container\" are words of its language; {} is a name",
+        "values": {
+          "{}": "name of the element"
         },
         "text": ""
       },
@@ -5291,15 +5336,6 @@
         "note": "an error in the text of a diagram; {} is the name of an element",
         "values": {
           "{}": "name of the element"
-        },
-        "text": ""
-      },
-      "This view is not supported yet: {}": {
-        "ru": "Вид пока не поддерживается: {}",
-        "en": "This view is not supported yet: {}",
-        "note": "instead of a diagram; {} is the kind of the view, a word of the Structurizr language",
-        "values": {
-          "{}": "kind of the view, a word of the Structurizr language"
         },
         "text": ""
       },

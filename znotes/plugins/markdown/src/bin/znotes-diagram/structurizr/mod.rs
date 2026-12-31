@@ -10,6 +10,7 @@ mod model;
 mod parse;
 mod scene;
 mod select;
+mod steps;
 mod styles;
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,9 @@ const DEEPEST: usize = 64;
 const MOST_ELEMENTS: usize = 2_000;
 /// With the implied ones.
 const MOST_RELATIONS: usize = 10_000;
+/// Of a dynamic view, and of all of them.
+const MOST_STEPS: usize = 2_000;
+const MOST_STEPS_OF_ALL: usize = 10_000;
 /// Of a name, a technology, a tag, a key; of a description. In bytes, with the values of constants in them.
 const LONGEST_NAME: usize = 1 << 10;
 const LONGEST_DESCRIPTION: usize = 4 << 10;
@@ -53,9 +57,10 @@ impl Wrong {
             | Says::TooManyElements
             | Says::TooManyRelations
             | Says::TooManyViews
+            | Says::TooManySteps
             | Says::TooLongText
             | Says::TooLongValues => Fault::Limit,
-            Says::NoSuchView | Says::NoViewYet => Fault::Kind,
+            Says::NoSuchView => Fault::Kind,
             _ => Fault::Text,
         };
         Failure { code: self.says.code().into(), ..Failure::new(fault, line, values(&self.values)) }
@@ -81,7 +86,8 @@ pub struct Drawn {
 /// `view`: see `Request::Draw`. `tell` gets the list of views before anything that may take long.
 pub fn read(text: &str, view: Option<u64>, tell: impl FnOnce(&Views)) -> std::result::Result<Drawn, Failure> {
     let work = parse::parse(text)?;
-    let views = views::list(&work);
+    // Not all views of the text are in the list.
+    let (views, places) = views::list(&work);
     tell(&views);
     let failed = |failure: Failure| Failure { views: views.clone(), ..failure };
     if work.model.elements.is_empty() {
@@ -91,7 +97,7 @@ pub fn read(text: &str, view: Option<u64>, tell: impl FnOnce(&Views)) -> std::re
     let Some(at) = known.or_else(|| views.iter().position(|v| v.first)) else {
         return Err(failed(Wrong { says: Says::Nothing, values: Vec::new() }.at(0)));
     };
-    let its = &work.views[at];
+    let its = &work.views[places[at]];
     let content = select::content(&work, its).map_err(failed)?;
     let scene = scene::scene(&work, its, &content).map_err(failed)?;
     let warnings =

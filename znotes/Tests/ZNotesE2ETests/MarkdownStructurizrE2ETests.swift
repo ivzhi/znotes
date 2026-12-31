@@ -277,6 +277,72 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         }
     }
 
+    // AC-6, AC-8, AC-14, FR-6, FR-7: steps, instances in nodes, a filtered view without the one it is taken from, and a click on an instance.
+    func testStepsAndDeployment() throws {
+        let dsl = """
+            workspace {
+              model {
+                a = softwareSystem "Shop" "" "Ours"
+                b = softwareSystem "Bank"
+                a -> b "Pays"
+                deploymentEnvironment "Live" {
+                  deploymentNode "Server" "" "Linux" "" 4 {
+                    instanceOf a {
+                      healthCheck "Up" "https://example.com"
+                    }
+                  }
+                }
+              }
+              views {
+                deployment * "Live" live {
+                  include *
+                }
+                dynamic * steps {
+                  a -> b
+                  b -> a "Answers"
+                }
+                systemLandscape all {
+                  include *
+                }
+                filtered all include "Ours" ours
+              }
+            }
+            """
+        let text = "top\n\n" + block(dsl)
+        let click = """
+            (i => { const r = i.getBoundingClientRect(), [x, y] = [r.left + r.width / 2, r.top + 70 * r.height / i.height];
+              i.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true })); return 1 })(document.querySelector('.diagram img'))
+            """
+        func save(_ name: String) -> [[String: Any]] {
+            [command("test-save-to", path(name)), command("diagram-svg"), until("document.getElementById('note').textContent", "сохранена"),
+             eval("(document.getElementById('note').textContent = '', 1)", "x")]
+        }
+        // In parts: one expression of this length takes the compiler too long.
+        var ops: [[String: Any]] = [open(try file("a.md", text)), command("mode-split"), until(label, "Live"), eval(options, "options")]
+        ops.append(eval("document.querySelectorAll('.diagram figcaption, .diagram .bad').length", "remarks"))
+        ops += save("live.svg")
+        ops += [choose(1), until(label, "Динамика")]
+        ops += save("steps.svg")
+        ops += [choose(2), until(label, "По тегам")]
+        ops += save("ours.svg")
+        ops += [choose(0), until(label, "Live"), eval(click, "x"), pause(500)]
+        ops.append(["op": "dump", "path": path("clicked")])
+        try launch(ops)
+        let all = try value("options")
+        XCTAssertTrue(all.contains("(live)") && all.contains("(steps)") && all.contains("(ours)") && !all.contains("(all)"), all)
+        XCTAssertEqual(try value("remarks"), "0")
+        func svg(_ name: String) throws -> String { try String(contentsOfFile: path(name), encoding: .utf8) }
+        let (live, steps, ours) = (try svg("live.svg"), try svg("steps.svg"), try svg("ours.svg"))
+        for part in [">Server x4<", ">[Deployment Node: Linux]<", ">Shop<"] { XCTAssertTrue(live.contains(part), part) }
+        for part in [">1: Pays<", ">2: Answers<"] { XCTAssertTrue(steps.contains(part), part) }
+        XCTAssertTrue(ours.contains(">Shop<") && !ours.contains(">Bank<"), ours)
+        let dump = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("clicked"))) as? [String: Any])
+        let tabs = (dump["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]]
+        let caret = try XCTUnwrap((tabs?.first?["selection"] as? [Int])?.first)
+        let line = (text as NSString).substring(with: (text as NSString).lineRange(for: NSRange(location: caret, length: 0)))
+        XCTAssertTrue(line.contains("instanceOf a"), line)
+    }
+
     private var annAt: (String) -> Int { { ($0 as NSString).range(of: "\"Ann").location + 4 } }
     private var shopText: String { "top\n\n" + block(shop) + "\nend\n" }
     /// The source mode: a name in the block gets more letters.

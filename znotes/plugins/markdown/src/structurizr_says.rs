@@ -50,6 +50,10 @@ says! {
     /// [from, to]
     RelationExists,
     ParentAndChild,
+    /// [from, to]
+    NotPermitted,
+    /// [from, to]
+    NotRelated,
     NoGroupSeparator,
     /// [the word]
     NotSupported,
@@ -62,6 +66,10 @@ says! {
     /// [the name]
     NotAContainer,
     /// [the name]
+    NotASystemOrContainer,
+    /// [the key]
+    NotABase,
+    /// [the name]
     NotInThisView,
     /// [the name]
     IsTheSubject,
@@ -69,8 +77,6 @@ says! {
     NoExpression,
     /// [the word]
     NoSuchView,
-    /// [the word]
-    NoViewYet,
     EmptyView,
     Nothing,
 
@@ -83,6 +89,8 @@ says! {
     TooManyRelations,
     /// [views]
     TooManyViews,
+    /// [steps]
+    TooManySteps,
     TooLongText,
     TooLongValues,
 

@@ -103,7 +103,8 @@
   const parts = (color) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
   const darker = (color) => '#' + parts(color).map((n) => Math.floor(n * 0.7).toString(16).padStart(2, '0')).join('');
   /** Can be read on this color. */
-  const readable = (color) => { const [r, green, b] = parts(color); return r * 0.3 + green * 0.59 + b * 0.11 < 140 ? '#ffffff' : '#1f2328'; };
+  const light = (color) => { const [r, green, b] = parts(color); return r * 0.3 + green * 0.59 + b * 0.11; };
+  const readable = (color) => (light(color) < 140 ? '#ffffff' : '#1f2328');
 
   // ---- The layout --------------------------------------------------------------------------------------------
 
@@ -116,18 +117,31 @@
   /** Room for a label that is drawn here. */
   const room = ({ w, h }) => `<<TABLE BORDER="0" FIXEDSIZE="TRUE" WIDTH="${Math.ceil(w + 6)}" HEIGHT="${Math.ceil(h + 4)}"><TR><TD></TD></TR></TABLE>>`;
 
+  /** Lines between frames go between elements in them, and end at the frames. The first one in each. */
+  function leaves(scene) {
+    const out = [];
+    scene.nodes.forEach((n, i) => {
+      for (let f = n.in; f >= 0 && out[f] === undefined; f = scene.frames[f].in) out[f] = `n${i}`;
+    });
+    return out;
+  }
+
   function layout(scene) {
     const inside = new Map([[-1, []]]);
     scene.frames.forEach((_, i) => inside.set(i, []));
     scene.frames.forEach((f, i) => inside.get(f.in).push([i, null]));
     scene.nodes.forEach((n, i) => inside.get(n.in).push([i, n]));
     const direction = DIRECTIONS.includes(scene.direction) ? scene.direction : 'TB';
-    const out = [`digraph{rankdir=${direction};nodesep=0.7;ranksep=0.8;splines=polyline;node[shape=box,fixedsize=true,label=""];edge[arrowsize=0.8];`];
+    const leaf = leaves(scene);
+    // A line from a frame to itself needs something in it to go around.
+    const loops = new Set(scene.relations.filter((r) => r.tail >= 0 && r.tail === r.head).map((r) => r.tail));
+    const out = [`digraph{compound=true;rankdir=${direction};nodesep=0.7;ranksep=0.8;splines=polyline;node[shape=box,fixedsize=true,label=""];edge[arrowsize=0.8];`];
     // Rust has limited how deep they are.
     const write = (at) => {
       for (const [i, node] of inside.get(at)) {
         if (node) { out.push(`n${i}[width=${inches(node.w)},height=${inches(node.h)}];`); continue; }
         out.push(`subgraph cluster_${i}{margin=18;labelloc=b;labeljust=l;label=${room(scene.frames[i].block)};`);
+        if (loops.has(i)) out.push(`a${i}[width=0.0100,height=0.0100];`);
         write(i);
         out.push('}');
       }
@@ -135,7 +149,10 @@
     write(-1);
     scene.relations.forEach((r, i) => {
       const label = r.block.lines.length ? `,label=${room(r.block)}` : '';
-      out.push(`n${Number(r.from)}->n${Number(r.to)}[id="${i}"${label}];`);
+      const [from, to] = r.tail >= 0 && r.tail === r.head ? [`a${r.tail}`, `a${r.tail}`]
+        : [r.tail < 0 ? `n${Number(r.from)}` : leaf[r.tail], r.head < 0 ? `n${Number(r.to)}` : leaf[r.head]];
+      const ends = from === to ? '' : (r.tail < 0 ? '' : `,ltail=cluster_${Number(r.tail)}`) + (r.head < 0 ? '' : `,lhead=cluster_${Number(r.head)}`);
+      out.push(`${from}->${to}[id="${i}"${label}${ends}${r.back ? ',dir=back' : ''}];`);
     });
     out.push('}');
     dot = out.join('\n');
@@ -174,9 +191,9 @@
   const DASHES = { solid: '', dashed: ' stroke-dasharray="7 5"', dotted: ' stroke-dasharray="2 4"' };
 
   /** How far below the top of its box a person is there: the head is only in the middle. */
-  function down(node, [x, y], { pos }) {
-    if (node.shape !== 'person') return 0;
-    const [middle, center] = pos.split(',').map(Number), side = Math.abs(x - middle);
+  function down(node, [x, y], its) {
+    if (node?.shape !== 'person') return 0;
+    const [middle, center] = its.pos.split(',').map(Number), side = Math.abs(x - middle);
     return Math.abs(center + node.h / 2 - y) < 2 && side > 14 && side < node.w / 2 - 6 ? 30 : 0;
   }
 
@@ -202,20 +219,26 @@
     scene.frames.forEach((f, i) => {
       const [x0, y0, x1, y1] = numbers(known.get(`cluster_${i}`).bb);
       const dash = f.group ? ' stroke-dasharray="6 4"' : '';
-      frames.push(from(f.line, `<rect x="${n1(x0)}" y="${n1(H - y1)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" rx="4" fill="none" stroke="${colors.dim}"${dash}/>`));
+      const edge = f.edge ?? (f.back ? darker(f.back) : colors.dim), behind = { back: f.back ?? colors.back };
+      // The look is meant for the page of Structurizr: what cannot be seen on this one gets another color.
+      const isSeen = f.fore && Math.abs(light(f.fore) - light(behind.back)) > 60;
+      const fore = isSeen ? f.fore : f.back ? readable(f.back) : colors.dim;
+      frames.push(from(f.line, `<rect x="${n1(x0)}" y="${n1(H - y1)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" rx="4" fill="${f.back ?? 'none'}" stroke="${edge}"${dash}/>`));
       const [x, y] = [x0 + 10, H - y0 - f.block.h - 8];
-      labels.push(from(f.line, under(f.block, x, y, colors) + words(f.block, x, y, colors.dim, 'start')));
+      labels.push(from(f.line, under(f.block, x, y, behind) + words(f.block, x, y, fore, 'start')));
     });
     for (const e of result.edges ?? []) {
       const r = scene.relations[Number(e.id)];
       const fore = r.fore ?? colors.edge;
-      // `e,x,y` is where the arrow ends, the rest is a curve of Bézier.
-      const all = e.pos.split(' '), tip = all.find((p) => p.startsWith('e,'));
+      // `e,x,y` is where the arrow ends, or `s,x,y` if it goes back. The rest is a curve of Bézier.
+      const all = e.pos.split(' '), tip = all.find((p) => p.startsWith(r.back ? 's,' : 'e,'));
       const curve = all.filter((p) => !/^[se],/.test(p)).map(numbers);
+      if (r.back) curve.reverse();
+      const [source, target] = r.back ? [r.to, r.from] : [r.from, r.to];
       const point = ([x, y]) => `${n1(x)} ${n1(H - y)}`;
       // Beside the head of a person a line goes on down to the shoulders.
-      const start = curve[0], reach = down(scene.nodes[r.from], start, known.get(`n${r.from}`));
-      const touch = tip ? numbers(tip.slice(2)) : curve.at(-1), more = down(scene.nodes[r.to], touch, known.get(`n${r.to}`));
+      const start = curve[0], reach = down(scene.nodes[source], start, known.get(`n${source}`));
+      const touch = tip ? numbers(tip.slice(2)) : curve.at(-1), more = down(scene.nodes[target], touch, known.get(`n${target}`));
       const last = more ? [touch[0], touch[1] - more + 8] : curve.at(-1), end = [touch[0], touch[1] - more];
       const [dx, dy] = [(end[1] - last[1]) * 0.4, (end[0] - last[0]) * 0.4];
       lines.push(from(r.line, `<path d="M${point([start[0], start[1] - reach])}${reach ? `L${point(start)}` : ''}C${curve.slice(1).map(point).join(' ')}${more ? `L${point(touch)}L${point(last)}` : ''}" fill="none" stroke="${fore}" stroke-width="1.4"${DASHES[r.dash] ?? ''}/>`
