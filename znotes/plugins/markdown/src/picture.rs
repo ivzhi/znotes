@@ -494,7 +494,7 @@ pub fn explain(host: znotes_plugin::Host, trouble: &Trouble) -> (String, Option<
     let explained = diagram::explain(host, trouble);
     match (explained.needs.first(), trouble) {
         (Some(need), Trouble::Include(Problem::Needs(needs))) => {
-            let allows = Allows::Include { needs: needs.clone(), what: need.what };
+            let allows = Allows::Include { needs: (**needs).clone(), what: need.what };
             let button = Button { title: need.button.clone(), allows };
             (format!("{}\n{}", need.text, need.list.join("\n")), Some(button))
         }

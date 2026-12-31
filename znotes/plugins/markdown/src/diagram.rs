@@ -1,10 +1,11 @@
 //! Diagrams of the page: which blocks of code they are, what is drawn already, and what the page is told.
 
+use crate::address::Address;
 use crate::diagram_load::{Drawer, Pictured, Source, Trouble};
 use crate::diagram_wire::{
     Backing, Drawing, Failure, Fault, Language, Part, Spot, View, ViewKind, LARGEST_TEXT, MERMAID, PLANTUML,
 };
-use crate::includes::{visible, Problem};
+use crate::includes::{visible, Needs, Problem};
 use crate::strings::{self, Text};
 use crate::structurizr_says::{Says, NEXT};
 use crate::tab::quote;
@@ -259,34 +260,43 @@ pub struct Explained {
 /// What the user can allow, with the button for that.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Need {
-    /// `files` or `web`.
+    /// `files`, `web` or `icons`: see `App::grant`.
     pub what: &'static str,
     pub text: String,
     pub button: String,
     pub list: Vec<String>,
 }
 
+/// What can be allowed under a picture that is drawn without its theme or icons.
+pub fn offers(host: Host, d: &Drawing) -> Vec<Need> {
+    asks(host, &d.lacks.needs, &strings::STYLE_FILES, &strings::WEB_STYLES)
+}
+
+/// `of_files`, `of_web`: what stands before the lists.
+fn asks(host: Host, needs: &Needs, of_files: &'static Text, of_web: &'static Text) -> Vec<Need> {
+    let files = needs.files.iter().map(|f| visible(&f.to_string_lossy()));
+    let files = files.chain(needs.folders.iter().map(|f| visible(&f.join("").to_string_lossy()))).collect();
+    let addresses = |all: &mut dyn Iterator<Item = &Address>| all.map(|a| visible(a.as_str())).collect();
+    let web = addresses(&mut needs.addresses.iter().chain(needs.icons.difference(&needs.addresses)));
+    let all: [(_, _, _, Vec<String>); 3] = [
+        ("files", of_files, &strings::ALLOW, files),
+        ("web", of_web, &strings::LOAD, web),
+        ("icons", &strings::THEME_ICONS, &strings::LOAD, addresses(&mut needs.of_themes.iter())),
+    ];
+    let needs = all.into_iter().filter(|n| !n.3.is_empty()).map(|(what, text, button, list)| Need {
+        what,
+        text: text.get(host).into_owned(),
+        button: button.get(host).into_owned(),
+        list,
+    });
+    needs.collect()
+}
+
 pub fn explain(host: Host, trouble: &Trouble) -> Explained {
     if let Trouble::Include(Problem::Needs(needs)) = trouble {
-        let files = needs.files.iter().map(|f| visible(&f.to_string_lossy()));
-        let files = files.chain(needs.folders.iter().map(|f| visible(&f.join("").to_string_lossy()))).collect();
-        let addresses = needs.addresses.iter().map(|a| visible(&a.to_string())).collect();
-        let all: [(_, _, _, Vec<String>); 2] = [
-            (
-                "files",
-                if needs.picture { &strings::PICTURE_OUTSIDE } else { &strings::OTHER_FILES },
-                &strings::ALLOW,
-                files,
-            ),
-            ("web", &strings::WEB_FILES, &strings::LOAD, addresses),
-        ];
-        let needs = all.into_iter().filter(|n| !n.3.is_empty()).map(|(what, text, button, list)| Need {
-            what,
-            text: text.get(host).into_owned(),
-            button: button.get(host).into_owned(),
-            list,
-        });
-        return Explained { reason: String::new(), line: 0, at: String::new(), needs: needs.collect() };
+        let files = if needs.picture { &strings::PICTURE_OUTSIDE } else { &strings::OTHER_FILES };
+        let needs = asks(host, needs, files, &strings::WEB_FILES);
+        return Explained { reason: String::new(), line: 0, at: String::new(), needs };
     }
     let reason = reason(host, trouble);
     match trouble {
@@ -316,6 +326,7 @@ pub fn captions(host: Host, d: &Drawing) -> Vec<String> {
     let warnings = WARNINGS.iter().filter(|w| d.warnings.iter().any(|d| d.code == w.0));
     out.extend(warnings.map(|w| w.1.get(host).into_owned()));
     out.extend(d.warnings.iter().filter_map(|w| said(host, &w.code, &w.text)));
+    out.extend(d.lacks.problems.iter().map(|p| included(host, p)));
     out
 }
 
@@ -342,7 +353,8 @@ pub fn call(host: Host, place: Place, answer: &Answer, view: Option<u64>) -> Str
                 quote(&text, &mut js);
                 js.push(',');
             }
-            js.push(']');
+            js.push_str("], offers: ");
+            put_needs(&offers(host, d), &mut js);
             map(&d.spots, &mut js);
         }
         Err(trouble) => {
@@ -350,20 +362,8 @@ pub fn call(host: Host, place: Place, answer: &Answer, view: Option<u64>) -> Str
             add("error", &reason);
             add("at", &at);
             add("old", &strings::OLD_DIAGRAM.get(host));
-            let _ = write!(js, ", line: {line}, needs: [");
-            for Need { what, text, button, list } in needs {
-                let _ = write!(js, "{{ what: '{what}', text: ");
-                quote(&text, &mut js);
-                js.push_str(", button: ");
-                quote(&button, &mut js);
-                js.push_str(", list: [");
-                for one in list {
-                    quote(&one, &mut js);
-                    js.push(',');
-                }
-                js.push_str("] }, ");
-            }
-            js.push(']');
+            let _ = write!(js, ", line: {line}, needs: ");
+            put_needs(&needs, &mut js);
         }
     }
     let views = views::of(answer);
@@ -375,6 +375,23 @@ pub fn call(host: Host, place: Place, answer: &Answer, view: Option<u64>) -> Str
     }
     js.push_str("] })");
     js
+}
+
+fn put_needs(needs: &[Need], js: &mut String) {
+    js.push('[');
+    for Need { what, text, button, list } in needs {
+        let _ = write!(js, "{{ what: '{what}', text: ");
+        quote(text, js);
+        js.push_str(", button: ");
+        quote(button, js);
+        js.push_str(", list: [");
+        for one in list {
+            quote(one, js);
+            js.push(',');
+        }
+        js.push_str("] }, ");
+    }
+    js.push(']');
 }
 
 /// `spots` and `links`, as `partAt` of page.js takes them.
@@ -505,6 +522,9 @@ fn text_of(says: Says) -> &'static Text {
         Says::NoStyle => &strings::DSL_NO_STYLE,
         Says::NoColor => &strings::DSL_NO_COLOR,
         Says::NoNumber => &strings::DSL_NO_NUMBER,
+        Says::Foreign => &strings::DSL_FOREIGN,
+        Says::NoIcons => &strings::NO_ICON,
+        Says::BadTheme => &strings::DSL_BAD_THEME,
     }
 }
 
@@ -528,6 +548,7 @@ fn included(host: Host, problem: &Problem) -> String {
         Problem::LinkInFolder(name) => (&strings::LINK_IN_FOLDER, &**name),
         Problem::LargeFolder(name) => (&strings::LARGE_FOLDER, &**name),
         Problem::DiskFromWeb(name) => (&strings::DISK_FROM_WEB, &**name),
+        Problem::BadIcon(name) => (&strings::BAD_ICON, &**name),
         Problem::Nonsense => (&strings::NO_DIAGRAM_ANSWER, ""),
     };
     text.with(host, &visible(name))
@@ -568,6 +589,8 @@ mod tests {
             warnings: vec![],
             views: Default::default(),
             spots: vec![],
+            wanted: vec![],
+            lacks: Default::default(),
         }
     }
 

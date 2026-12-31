@@ -1,4 +1,4 @@
-//! What a text of Structurizr includes, read without the program that draws.
+//! What a text of Structurizr includes, and which themes and icons it names, read without the program that draws.
 //!
 //! As in include_scan.rs, an address is offered to the user only if it is written in one text. So a value counts only if
 //! it is given in the same text above the address, and is made of such values. `!var` does not count after `!include`:
@@ -11,10 +11,24 @@ use crate::structurizr_lines::{lines, words, Result, Values, LONGEST_PATH};
 use crate::structurizr_text::is_remark;
 use std::collections::HashSet;
 
-/// Is there anything to look for?
+/// Is there anything to look for: a file, a theme or an icon?
 pub fn includes(text: &str) -> bool {
-    const WORD: &str = "!include";
-    text.match_indices('!').any(|(at, _)| text.get(at..at + WORD.len()).is_some_and(|w| w.eq_ignore_ascii_case(WORD)))
+    // `Reader::statement` says more exactly what they are.
+    const WORDS: [&str; 3] = ["!include", "theme", "icon"];
+    let is = |at: usize| WORDS.iter().any(|w| text.get(at..at + w.len()).is_some_and(|t| t.eq_ignore_ascii_case(w)));
+    text.match_indices(['!', 't', 'T', 'i', 'I']).any(|(at, _)| is(at))
+}
+
+/// Themes and icons as the text names them, each one once.
+#[derive(Debug, Default, PartialEq)]
+pub struct Looks {
+    pub themes: Vec<String>,
+    pub icons: Vec<String>,
+}
+
+/// An address with the whole icon in it.
+pub fn is_data(name: &str) -> bool {
+    name.starts_with("data:image/")
 }
 
 /// What does not matter up to its end.
@@ -29,17 +43,40 @@ struct Reader {
     values: Values,
     seen: HashSet<String>,
     out: Scan,
+    looks: Looks,
+    of_looks: HashSet<(bool, String)>,
+    /// Blocks that are open, by their first words. A file that is included may close one or open another: then a look may
+    /// not be found, and it is not there in the picture either.
+    blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Block {
+    /// `views` and `styles`: a theme may stand there.
+    Views,
+    /// `element` in `styles`, or what looks so.
+    Element,
+    Other,
 }
 
 /// Of one text, up to the first line that cannot be right: the program does not go further either.
 pub fn scan(text: &str) -> Scan {
+    read(text).out
+}
+
+/// The same for looks. What is put together from another file is not there: the program says so to the user.
+pub fn looks(text: &str) -> Looks {
+    read(text).looks
+}
+
+fn read(text: &str) -> Reader {
     let mut reader = Reader::default();
     statements(text, |first, words| {
         let is_right = reader.statement(first, words).is_ok();
         reader.out.uncertain |= !is_right;
         is_right
     });
-    reader.out
+    reader
 }
 
 /// Every address after `url` that stands in the text itself, whole.
@@ -91,7 +128,23 @@ fn statements(text: &str, mut each: impl FnMut(&str, &[String]) -> bool) {
 
 impl Reader {
     fn statement(&mut self, first: &str, words: &[String]) -> Result<()> {
+        let place = self.blocks.last().copied();
+        if first == "}" {
+            self.blocks.pop();
+        } else if words.last().is_some_and(|w| w == "{") {
+            self.blocks.push(match first {
+                "views" | "styles" | "light" | "dark" => Block::Views,
+                "element" => Block::Element,
+                _ => Block::Other,
+            });
+        }
+        // The text may be a file that is included in such a block.
+        let is_in = |block: Block| place.is_none_or(|p| p == block);
         match (first, words) {
+            ("theme" | "themes", [_, names @ ..]) if is_in(Block::Views) => {
+                names.iter().try_for_each(|name| self.look(true, name))?;
+            }
+            ("icon", [_, name]) if is_in(Block::Element) => self.look(false, name)?,
             ("!const" | "!var", [_, name, value]) => match (self.known(name)?, self.known(value)?) {
                 (Some(name), Some(value)) => self.values.set(&name, value, first == "!var")?,
                 (Some(name), None) => self.values.forget(&name),
@@ -108,6 +161,17 @@ impl Reader {
             }
             (_, [_, word, ..]) if word == "extends" => self.values.forget_vars(),
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn look(&mut self, is_theme: bool, word: &str) -> Result<()> {
+        // Only an icon may be in the text itself.
+        let fits = |name: &String| name.len() <= LONGEST_PATH || !is_theme && is_data(name);
+        if let Some(name) = self.known(word)?.filter(fits) {
+            if self.of_looks.insert((is_theme, name.clone())) {
+                if is_theme { &mut self.looks.themes } else { &mut self.looks.icons }.push(name);
+            }
         }
         Ok(())
     }
@@ -233,6 +297,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn themes_and_icons() {
+        #[track_caller]
+        fn check(text: &str, themes: &[&str], icons: &[&str]) {
+            let want = |all: &[&str]| all.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+            assert_eq!(looks(text), Looks { themes: want(themes), icons: want(icons) }, "{text}");
+        }
+        let text =
+            "!const H https://a.b\nworkspace {\nviews {\nTheme default\nthemes ${H}/a.json \"b c.json\" default\n\
+                    styles {\ntheme ${H}/c.json\nelement A {\nicon ${H}/a.png\nIcon b.svg\nicon b.svg\n}\nlight {\n\
+                    element B {\nicon data:image/png;base64,AA==\n}\n}\n}\n}\n}";
+        let themes = ["default", "https://a.b/a.json", "b c.json", "https://a.b/c.json"];
+        check(text, &themes, &["https://a.b/a.png", "b.svg", "data:image/png;base64,AA=="]);
+        // A file that is included may start anywhere.
+        check("theme a\nicon b\nelement X {\nicon c\n}\ntheme d", &["a", "d"], &["b", "c"]);
+        // Here they are other words.
+        let other = "views {\nproperties {\ntheme a\nicon b\n}\nicon c\nelement A {\ntheme d\n}\nbranding {\nicon e\n}\n}\n// theme f";
+        check(other, &[], &[]);
+        // The values of other texts.
+        check("theme https://a.b/${KEY}\nicon ${KEY}\ntheme x", &["x"], &[]);
+        check("!var A x\ntheme ${A}\n!include f\ntheme https://a.b/${A}\nicon ${A}", &["x"], &[]);
+        check("!const A \"${KEY}\"\ntheme https://a.b/${A}", &[], &[]);
+        let long = "x".repeat(LONGEST_PATH + 1);
+        check(&format!("theme {long}\nicon {long}"), &[], &[]);
+        let data = format!("data:image/png;base64,{long}");
+        check(&format!("theme {data}\nicon {data}"), &[], &[&data]);
+        for (text, want) in [("x\n THEMES a", true), ("Icon b", true), ("title the item", false)] {
+            assert_eq!(includes(text), want, "{text}");
+        }
+        linear(
+            "looks",
+            5000,
+            |n| (0..n).map(|i| format!("theme {i}\nelement A {{\nicon {i}\n}}\n")).collect(),
+            |t: &String| _ = std::hint::black_box(looks(t)),
+        );
+    }
+
     /// It works in znotes itself: no bytes may stop it.
     #[test]
     fn any_bytes() {
@@ -257,6 +358,9 @@ mod tests {
             "#",
             "!script x {",
             "extends ",
+            "theme ",
+            "icon ",
+            "element {",
             "я",
             "\u{feff}",
             "\0",
@@ -278,6 +382,7 @@ mod tests {
             }
             let text = String::from_utf8_lossy(&bytes);
             let got = scan(&text);
+            assert!(looks(&text).themes.iter().all(|t| t.len() <= LONGEST_PATH), "{n}: {text}");
             assert!(got.paths.iter().all(|p| p.len() <= LONGEST_PATH), "{n}: {text}");
         }
     }

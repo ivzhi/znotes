@@ -638,6 +638,8 @@ mod tests {
             warnings: vec![],
             views: Default::default(),
             spots: vec![],
+            wanted: vec![],
+            lacks: Default::default(),
         }
     }
 

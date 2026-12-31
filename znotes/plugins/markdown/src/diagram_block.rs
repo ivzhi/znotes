@@ -164,12 +164,14 @@ impl Root {
 /// What stands in the block.
 pub struct Look<'a> {
     pub trouble: Option<Explained>,
-    /// Number of the request that `trouble` answers.
+    /// Number of the request that `trouble`, or `offers`, answers.
     pub turn: u32,
     pub engine: String,
     /// While there is no picture. `None`: the code stands above the block.
     pub code: Option<&'a str>,
     pub captions: Vec<String>,
+    /// What the picture is drawn without and can be allowed. It stands under the picture.
+    pub offers: Vec<Need>,
     /// The views of the text, and whether one can be taken.
     pub views: (List, bool),
 }
@@ -185,6 +187,8 @@ pub struct BlockView {
     code: Retained<NSTextField>,
     lines: usize,
     captions: Vec<Retained<NSTextField>>,
+    /// Under the captions, from the top.
+    offers: Vec<Retained<NSView>>,
 }
 
 impl BlockView {
@@ -295,7 +299,18 @@ impl BlockView {
             )
         };
         root.addTrackingArea(&area);
-        Some(BlockView { root, sheet, views, tools, frame, trouble: Vec::new(), code, lines: 0, captions: Vec::new() })
+        Some(BlockView {
+            root,
+            sheet,
+            views,
+            tools,
+            frame,
+            trouble: Vec::new(),
+            code,
+            lines: 0,
+            captions: Vec::new(),
+            offers: Vec::new(),
+        })
     }
 
     /// A drawing that is not the one there.
@@ -312,6 +327,7 @@ impl BlockView {
         self.root.ivars().turn.set(look.turn);
         self.trouble.drain(..).for_each(|v| v.removeFromSuperview());
         self.captions.drain(..).for_each(|v| v.removeFromSuperview());
+        self.offers.drain(..).for_each(|v| v.removeFromSuperview());
         let (list, enabled) = look.views;
         self.views.fill(list, enabled);
         let has_picture = self.sheet.drawing().is_some();
@@ -326,26 +342,19 @@ impl BlockView {
             l
         };
         let (plain, dim) = (NSColor::labelColor(), NSColor::secondaryLabelColor());
-        if let Some(trouble) = look.trouble {
-            if !trouble.needs.is_empty() {
-                self.root.ivars().question.borrow_mut().show(trouble.needs.clone(), Instant::now());
+        let ask = |needs: &[Need], to: &mut Vec<Retained<NSView>>| {
+            if !needs.is_empty() {
+                self.root.ivars().question.borrow_mut().show(needs.to_vec(), Instant::now());
             }
-            let mut add = |view: &NSView| self.trouble.push(view.retain());
-            if has_picture {
-                add(&label(&strings::OLD_DIAGRAM.get(host), &NSFont::boldSystemFontOfSize(small), &plain));
-            }
-            if !trouble.reason.is_empty() {
-                let text = label(&trouble.reason, &NSFont::systemFontOfSize(small), &plain);
-                if trouble.line > 0 {
-                    link_line(&self.root, &text, &trouble.at, trouble.line);
-                }
-                add(&text);
-            }
-            for (i, need) in trouble.needs.iter().enumerate() {
-                add(&label(&need.text, &NSFont::systemFontOfSize(small), &plain));
+            for (i, need) in needs.iter().enumerate() {
+                to.push(Retained::into_super(Retained::into_super(label(
+                    &need.text,
+                    &NSFont::systemFontOfSize(small),
+                    &plain,
+                ))));
                 // SAFETY: a constant of AppKit.
                 let mono = NSFont::monospacedSystemFontOfSize_weight(small, unsafe { NSFontWeightRegular });
-                add(&label(&need.list.join("\n"), &mono, &plain));
+                to.push(Retained::into_super(Retained::into_super(label(&need.list.join("\n"), &mono, &plain))));
                 let target: &AnyObject = &self.root;
                 // SAFETY: the root takes this action and lives as long as the button.
                 let button = unsafe {
@@ -361,13 +370,29 @@ impl BlockView {
                 button.setTag(i as isize);
                 button.setAccessibilityLabel(Some(&NSString::from_str(&format!("{}: {}", need.button, need.text))));
                 self.root.addSubview(&button);
-                add(&button);
+                to.push(Retained::into_super(Retained::into_super(button)));
             }
+        };
+        if let Some(trouble) = look.trouble {
+            let mut add = |view: &NSView| self.trouble.push(view.retain());
+            if has_picture {
+                add(&label(&strings::OLD_DIAGRAM.get(host), &NSFont::boldSystemFontOfSize(small), &plain));
+            }
+            if !trouble.reason.is_empty() {
+                let text = label(&trouble.reason, &NSFont::systemFontOfSize(small), &plain);
+                if trouble.line > 0 {
+                    link_line(&self.root, &text, &trouble.at, trouble.line);
+                }
+                add(&text);
+            }
+            ask(&trouble.needs, &mut self.trouble);
+            let mut add = |view: &NSView| self.trouble.push(view.retain());
             add(&label(&look.engine, &NSFont::systemFontOfSize(small), &dim));
         }
         for text in &look.captions {
             self.captions.push(label(text, &NSFont::systemFontOfSize(small), &dim));
         }
+        ask(&look.offers, &mut self.offers);
         self.sheet.view().setHidden(!has_picture);
         self.sheet.view().setAlphaValue(if is_wrong { OLD } else { 1.0 });
         self.sheet.canvas().setToolTip(Some(&NSString::from_str(&look.engine)));
@@ -389,7 +414,7 @@ impl BlockView {
             view.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(w.max(0.0), h.max(0.0))));
         };
         let picture = self.sheet.drawing().map(|d| fit(d.size, area, zoom));
-        let has_texts = !self.trouble.is_empty() || !self.captions.is_empty();
+        let has_texts = !self.trouble.is_empty() || !self.captions.is_empty() || !self.offers.is_empty();
         // The buttons are on the picture.
         let small = TOOLS.width + 2.0 * GAP;
         let least = if has_texts || picture.is_none() { area.column } else { small };
@@ -405,13 +430,7 @@ impl BlockView {
             let top = y;
             y += INSET;
             for view in &self.trouble {
-                let (w, h) = match view.downcast_ref::<NSTextField>() {
-                    Some(text) => (width - 2.0 * INSET, height_of(text, width - 2.0 * INSET)),
-                    None => {
-                        let size = view.fittingSize();
-                        (size.width, size.height)
-                    }
-                };
+                let (w, h) = size_of(view, width - 2.0 * INSET);
                 place(view, INSET, y, w, h);
                 y += h + GAP;
             }
@@ -446,6 +465,11 @@ impl BlockView {
             place(text, 0.0, y + GAP, width, h);
             y += GAP + h;
         }
+        for view in &self.offers {
+            let (w, h) = size_of(view, width);
+            place(view, 0.0, y + GAP, w, h);
+            y += GAP + h;
+        }
         (width.ceil() as f32, y.ceil().max(1.0) as f32)
     }
 
@@ -477,19 +501,17 @@ impl BlockView {
 
     /// Tests: what is written there, from the top.
     pub fn texts(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for view in &self.trouble {
-            let text = match (view.downcast_ref::<NSTextField>(), view.downcast_ref::<NSButton>()) {
-                (Some(t), _) => t.stringValue().to_string(),
-                (_, Some(b)) => format!("[{}]", b.title()),
-                _ => continue,
-            };
-            out.push(text);
-        }
+        let of = |view: &Retained<NSView>| match (view.downcast_ref::<NSTextField>(), view.downcast_ref::<NSButton>()) {
+            (Some(t), _) => Some(t.stringValue().to_string()),
+            (_, Some(b)) => Some(format!("[{}]", b.title())),
+            _ => None,
+        };
+        let mut out: Vec<String> = self.trouble.iter().filter_map(of).collect();
         if !self.code.isHidden() {
             out.push(format!("code: {}", self.code.stringValue()));
         }
         out.extend(self.captions.iter().map(|c| c.stringValue().to_string()));
+        out.extend(self.offers.iter().filter_map(of));
         out
     }
 
@@ -541,10 +563,21 @@ impl BlockView {
 
     /// Tests: as if a button of the error were pressed.
     pub fn press(&self, number: usize) {
-        let buttons = self.trouble.iter().filter_map(|v| v.downcast_ref::<NSButton>());
+        let buttons = self.trouble.iter().chain(&self.offers).filter_map(|v| v.downcast_ref::<NSButton>());
         if let Some(button) = buttons.into_iter().nth(number) {
             // SAFETY: a plain call.
             unsafe { button.performClick(None) };
+        }
+    }
+}
+
+/// Of a text or a button in a column.
+fn size_of(view: &NSView, width: f64) -> (f64, f64) {
+    match view.downcast_ref::<NSTextField>() {
+        Some(text) => (width, height_of(text, width)),
+        None => {
+            let size = view.fittingSize();
+            (size.width, size.height)
         }
     }
 }

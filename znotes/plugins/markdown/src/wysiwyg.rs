@@ -691,7 +691,7 @@ impl Look {
     /// Tests: this image asks for something else from now on.
     pub fn ask_instead(&mut self, url: &str, needs: Needs) {
         if let Some(image) = self.images.get_mut(url) {
-            image.load = Load::Undrawn(DiagramTrouble::Include(Problem::Needs(needs)));
+            image.load = Load::Undrawn(DiagramTrouble::Include(Problem::Needs(Box::new(needs))));
         }
     }
 }
@@ -716,14 +716,17 @@ impl Look {
         true
     }
 
-    /// Those that waited for a permission are wanted again.
+    /// Those that waited for a permission are wanted again. Those with files in them may be there without their theme or
+    /// icons: they stay until the next picture.
     pub fn retry_pictures(&mut self) -> bool {
+        let has_files = |i: &&mut Loaded| i.diagram.as_ref().is_some_and(|d| d.includes.is_some());
+        let drawn = self.images.values_mut().filter(has_files).map(|i| i.outdated = true).count();
         let waits = |i: &&mut Loaded| match &i.load {
             Load::Undrawn(DiagramTrouble::At(_, trouble)) => matches!(**trouble, DiagramTrouble::Include(_)),
             Load::Undrawn(trouble) => matches!(trouble, DiagramTrouble::Include(_)),
             _ => false,
         };
-        self.images.values_mut().filter(waits).map(|i| i.load = Load::Waiting).count() > 0
+        self.images.values_mut().filter(waits).map(|i| i.load = Load::Waiting).count() + drawn > 0
     }
 
     /// The list for the menu of an image: also when the picture of the view cannot be drawn.
@@ -1729,7 +1732,7 @@ mod tests {
         let one = Needs { folders: folders(&["/a"]), ..Needs::default() };
         let both = Needs { files: folders(&["/f"]), folders: folders(&["/a", "/b"]), ..Needs::default() };
         for (needs, lines) in [(files, 1.0), (one, 1.0), (both, 3.0)] {
-            let load = Load::Undrawn(DiagramTrouble::Include(Problem::Needs(needs)));
+            let load = Load::Undrawn(DiagramTrouble::Include(Problem::Needs(Box::new(needs))));
             l.images.insert("a".into(), Loaded::new(load, false));
             assert_eq!(l.size("a", true, 0.0).1, FRAME + 16.0 * lines);
         }
@@ -1750,6 +1753,20 @@ mod tests {
             l.images.insert("a".into(), Loaded::new(Load::Undrawn(trouble), false));
             assert_eq!(l.retry_pictures(), want);
             assert_eq!(l.images["a"].is_wanted(l.area), want);
+        }
+    }
+
+    #[test]
+    fn images_with_files_are_drawn_again_after_a_permission() {
+        for includes in [None, Some(Default::default())] {
+            let mut l = look("![x](a.dsl)\n");
+            let want = includes.is_some();
+            let mut image = Loaded::new(Load::Failed, false);
+            let text = "workspace {}".into();
+            image.diagram =
+                Some(Source { language: Language::Structurizr, dark: false, text, includes, view: None, key: None });
+            l.images.insert("a.dsl".into(), image);
+            assert_eq!((l.retry_pictures(), l.images["a.dsl"].outdated), (want, want));
         }
     }
 
