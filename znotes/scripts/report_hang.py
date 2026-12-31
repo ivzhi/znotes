@@ -17,8 +17,6 @@ import subprocess
 import sys
 import tempfile
 
-from stop_tree import descendants
-
 PROJECT = pathlib.Path(__file__).resolve().parent.parent
 APP = PROJECT / "build/znotes.app/Contents/MacOS/znotes"
 # The app has no names of its functions, the executable it was copied from has them. The folders of SwiftPM: the new and the old ones.
@@ -98,8 +96,17 @@ def stacks(pid: int) -> str:
         return with_names(file.read_text(errors="replace").split("\nBinary Images:")[0])
 
 
+def family(pid: int) -> list[int]:
+    """The process and what it has started, directly or not. Only the process itself if `ps` gives no list in time."""
+    rows = re.findall(r"(?m)^ *(\d+) +(\d+) *$", output("ps", "-axo", "pid=,ppid="))
+    found = [pid]
+    for parent in found:  # grows while it is read
+        found += [int(child) for child, its_parent in rows if int(its_parent) == parent and int(child) not in found]
+    return found
+
+
 def state(pid: int) -> str:
-    pids = ",".join(map(str, [pid] + descendants(pid)))
+    pids = ",".join(map(str, family(pid)))
     # `ucomm`: the name without the path and the arguments. `U` in `stat`: waits in the kernel, `wchan` tells for what.
     return output("ps", "-o", "pid,ppid,stat,etime,time,%cpu,wchan,ucomm", "-p", pids)
 

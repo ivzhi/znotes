@@ -81,6 +81,18 @@ class Report(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 20)
         self.assertIn("no-such-program", report_hang.output("no-such-program"))
 
+    def test_ps_that_does_not_end(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stub = pathlib.Path(folder, "ps")
+            stub.write_text("#!/bin/sh\nexec sleep 100\n")
+            stub.chmod(0o755)
+            start = time.monotonic()
+            with mock.patch.dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}"), \
+                    mock.patch.object(report_hang.output, "__kwdefaults__", {"limit": 1}):
+                self.assertEqual(report_hang.family(7), [7])
+                self.assertEqual(report_hang.state(7), "ps: no end in 1 s\n")
+            self.assertLess(time.monotonic() - start, 20)
+
     def test_names_of_the_functions(self):
         def line(offset):
             return f"+ 7 ???  (in znotes)  load address 0x1000 + {offset:#x}  [{0x1000 + offset:#x}]"
