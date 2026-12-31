@@ -23,6 +23,8 @@ use znotes_plugin::Host;
 pub const FRAME: f32 = 44.0;
 /// Height of the line under a picture.
 pub const CAPTION: f32 = 18.0;
+/// znotes makes no view higher than this.
+const HIGHEST: f32 = 10_000.0;
 
 /// The button of a frame. It carries what the frame shows: a press allows that and nothing else.
 #[derive(Clone, PartialEq)]
@@ -109,14 +111,18 @@ impl Asked {
     }
 
     /// How high a frame has to be in this place: for the text next to the button, or without one if there is no place for
-    /// a text there. The scroller counts as shown: a frame without a button is lower, and with the place of a scroller
+    /// a text there, or if with it the frame would be higher than it can be. The scroller counts as shown: a frame without a button is lower, and with the place of a scroller
     /// that is not needed any more it would have a button again, and the scroller, and so on without end.
     pub fn height(&self, area: &Area, in_block: bool) -> Option<f32> {
         let beside = self.beside()?;
-        let has_button = area.width - area.scroller - beside >= READABLE;
+        if area.width - area.scroller - beside >= READABLE {
+            let height = self.height_in(column_of(area.width - beside, in_block), true)?;
+            if height <= HIGHEST {
+                return Some(height);
+            }
+        }
         // One point more, as in `beside_note`.
-        let around = if has_button { beside } else { 2.0 * SIDE + 1.0 };
-        self.height_in(column_of(area.width - around, in_block), has_button)
+        self.height_in(column_of(area.width - 2.0 * SIDE - 1.0, in_block), false)
     }
 
     fn beside(&self) -> Option<f64> {

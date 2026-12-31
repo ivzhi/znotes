@@ -129,7 +129,7 @@ class MarkdownTestCase: XCTestCase {
     }
 
     /// `during` gets the number of the process again and again while the app runs, and once right before it is killed.
-    func launch(_ steps: [[String: Any]], env extra: [String: String] = [:], killWhen: String? = nil, during: ((pid_t) -> Void)? = nil,
+    func launch(_ steps: [[String: Any]], env extra: [String: String] = [:], killWhen: String? = nil, arguments: [String] = [], during: ((pid_t) -> Void)? = nil,
                         file: StaticString = #filePath, line: UInt = #line) throws {
         let script = root.appendingPathComponent("script-\(UUID().uuidString).json")
         try JSONSerialization.data(withJSONObject: steps + [["op": "quit"]]).write(to: script)
@@ -137,6 +137,7 @@ class MarkdownTestCase: XCTestCase {
         FileManager.default.createFile(atPath: log.path, contents: nil)
         let p = Process()
         p.executableURL = try binary()
+        p.arguments = arguments
         var env = ProcessInfo.processInfo.environment
         env["HOME"] = try makeTestHome(in: root)
         env["ZNOTES_SUPPORT_DIR"] = path("support")
