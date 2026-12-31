@@ -1682,3 +1682,104 @@ final class TableCellLongCharactersTests: TableTestCase {
         }
     }
 }
+
+/// Lines of a table so long for TextKit that it has them in pieces: every row is still a part of the grid.
+final class TableLongLineTests: TableTestCase {
+    private static let chains: [(name: String, unit: String)] = [("virama", "\u{915}\u{94D}"), ("flags", "\u{1F1E6}"), ("accents", "\u{301}")]
+
+    private func chain(_ unit: String, units: Int) -> String { "x" + String(repeating: unit, count: units / unit.utf16.count) }
+
+    /// `shownText` of every paragraph, also of the pieces after the first one of a line.
+    private func allShownText() throws -> String {
+        let tlm = try XCTUnwrap(tv.textLayoutManager), out = NSMutableString()
+        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
+            guard let p = fragment.textElement as? NSTextParagraph, let at = p.elementRange?.location else { return true }
+            let start = tlm.offset(from: tlm.documentRange.location, to: at), look = (p as? ColoredParagraph)?.look
+            for i in 0..<p.attributedString.length where start + i < self.tv.text.length {
+                if look?.widgets.contains(where: { $0.at == i }) == true { out.append("▢") }
+                else if look?.hidden.contains(where: { NSLocationInRange(i, $0) }) != true { out.append(self.tv.text.substring(with: NSRange(location: start + i, length: 1))) }
+            }
+            return true
+        }
+        return out as String
+    }
+
+    private func assertGrid(_ cells: [String], _ message: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let grid = try XCTUnwrap(grid, message, file: file, line: line)
+        XCTAssertEqual((0..<cells.count).map { grid.shownText(of: $0).utf16.count }, cells.map(\.utf16.count), message, file: file, line: line)
+        XCTAssertEqual(try allShownText(), "one\n\n▢\nend\n", message, file: file, line: line)
+        // The hidden pieces take no room under the grid.
+        let below = try XCTUnwrap(tv.caretRect(at: range("end").location), message, file: file, line: line).minY - tv.convert(grid.bounds, from: grid).maxY
+        XCTAssertTrue((0..<30).contains(below), "\(message): \(below)", file: file, line: line)
+    }
+
+    func testLongHeaderAndLongRowKeepTheGrid() throws {
+        for c in Self.chains {
+            for units in [1_200, 9_000] {
+                let long = chain(c.unit, units: units)
+                let header = "one\n\n| \(long) | b |\n|---|---|\n| c | d |\n| e | f |\n\nend\n"
+                try open(header)
+                try assertGrid([long, "b", "c", "d", "e", "f"], "header, \(c.name), \(units)")
+                XCTAssertEqual(Array(tv.string.utf16), Array(header.utf16), c.name)
+                XCTAssertFalse(doc.isDirty, c.name)
+                try open("one\n\n| a | b |\n|---|---|\n| \(long) | d |\n| e | f |\n\nend\n")
+                try assertGrid(["a", "b", long, "d", "e", "f"], "row, \(c.name), \(units)")
+            }
+        }
+    }
+
+    func testHeaderGrowsAndShrinks() throws {
+        for c in Self.chains {
+            try open(Self.text)
+            enter(after: "| a")
+            let long = chain(c.unit, units: 1_200)
+            grouped { cellEditor?.insertText(long, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            settle()
+            try assertGrid(["a" + long, "b", "c", "d", "e", "f"], "grown, \(c.name)")
+            undo()
+            XCTAssertEqual(tv.string, Self.text, c.name)
+            try assertGrid(["a", "b", "c", "d", "e", "f"], "shrunk, \(c.name)")
+            redo()
+            try assertGrid(["a" + long, "b", "c", "d", "e", "f"], "grown again, \(c.name)")
+        }
+    }
+
+    /// The plugin makes no grid of such a row: the whole table is source.
+    func testTooLongHeaderShowsTheWholeSource() throws {
+        for c in Self.chains {
+            let text = "one\n\n| \(chain(c.unit, units: 10_500)) | b |\n|---|---|\n| c | d |\n\nend\n"
+            try open(text)
+            XCTAssertNil(grid, c.name)
+            XCTAssertEqual(Array(try allShownText().utf16), Array(text.utf16), c.name)
+        }
+    }
+
+    func testSourceAndBackToTheGrid() throws {
+        let long = chain("\u{915}\u{94D}", units: 1_200)
+        let text = "one\n\n| \(long) | b |\n|---|---|\n| c | d |\n\nend\n"
+        try open(text)
+        try click(try middle(2), flags: .command)
+        XCTAssertNil(grid)
+        XCTAssertEqual(Array(try allShownText().utf16), Array(text.utf16))
+        select(0)
+        try assertGrid([long, "b", "c", "d"], "after the source")
+    }
+
+    func testArrowsAroundATableWithALongHeader() throws {
+        let long = chain("\u{915}\u{94D}", units: 1_200)
+        try open("one\n\n| \(long) | b |\n|---|---|\n| c | d |\n\nend\n", caret: 4)
+        press(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(cellEditor?.string, long, "into the header")
+        // Its cell has many lines: down from the last one.
+        select(NSMaxRange(range(long)))
+        try key(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(cellEditor?.string, "c")
+        try key(#selector(NSResponder.moveUp(_:)))
+        XCTAssertEqual(cellEditor?.string, long)
+        select(NSMaxRange(range("| c")))
+        try key(#selector(NSResponder.moveDown(_:)))
+        XCTAssertNil(cellEditor)
+        press(#selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(tv.selectedRange().location, range("end").location)
+    }
+}

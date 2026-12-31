@@ -988,7 +988,7 @@ final class ColoredParagraph: NSTextParagraph {
 
 extension EditorController: NSTextContentStorageDelegate {
     /// The one place where the look of a paragraph is put together: the colors of the syntax first, then the decorations of
-    /// plugins, each with the colors of its code; the layout fragment adds the invisibles. `range` may be a piece of a line; those have neither.
+    /// plugins, each with the colors of its code; the layout fragment adds the invisibles. `range` may be a piece of a line; those have neither, except in a table shown as a grid.
     func textContentStorage(_ storage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
         let placed = decorations.placed(in: range)
         guard !placed.isEmpty || highlighter != nil && range.length > Self.paragraphColors && range.length <= SyntaxHighlighter.longestLine + 2,
