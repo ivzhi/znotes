@@ -85,7 +85,10 @@ impl Choices {
         for (to, &text) in made.iter_mut().zip(&new).filter(|m| m.0.is_none()) {
             let moved = old.iter_mut().find(|b| b.as_ref().is_some_and(|b| b.text == text)).and_then(Option::take);
             *to = moved.or_else(|| {
-                let back = self.gone.iter().rposition(|b| b.text == text);
+                // One with a choice first: a block with the same text and none may have been removed with it.
+                let same = |b: &Block| b.text == text;
+                let chosen = self.gone.iter().rposition(|b| same(b) && b.view.is_some());
+                let back = chosen.or_else(|| self.gone.iter().rposition(same));
                 back.map(|i| self.gone.remove(i))
             });
         }
@@ -467,6 +470,19 @@ mod tests {
         assert_eq!(c.view(block), Some(20));
         c.sync(&texts(&["a", "b"]));
         assert_eq!((c.blocks[1].id, of_blocks(&c)), (block, vec![None, Some(20)]));
+    }
+
+    #[test]
+    fn a_choice_does_not_go_to_a_removed_block_with_the_same_text() {
+        for (all, number, between, back, want) in [
+            (&["p", "a", "a"][..], 1, &["p"][..], &["p", "a", "a"][..], &[None, Some(20), None][..]),
+            (&["a", "a"], 0, &[], &["a"], &[Some(20)]),
+        ] {
+            let mut c = chosen(all, number);
+            c.sync(&texts(between));
+            c.sync(&texts(back));
+            assert_eq!(of_blocks(&c), want, "{all:?} {back:?}");
+        }
     }
 
     #[test]
