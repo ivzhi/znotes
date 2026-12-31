@@ -4,14 +4,37 @@ import CSoftText
 /// A one-line `NSTextField` for pasted text of any shape. TextKit lays out and draws a very long composed character for
 /// seconds, so the field has an editor of its own that gets it in pieces (see `PlainTextView.containerInPieces`), and
 /// measures and draws only the start of a long value. `stringValue` stays exactly the text.
-final class PieceField: NSTextField {
+///
+/// While a long value is edited, only the editor has it: `stringValue` and `attributedStringValue` read it there, but
+/// `objectValue` still gives the value from before, and `abortEditing()` goes back to that one.
+class PieceField: NSTextField {
     override class var cellClass: AnyClass? {
         get { PieceFieldCell.self }
         set {}
     }
 
     /// The field keeps it, not the cell: AppKit copies cells.
-    fileprivate let editor = PieceFieldEditor.make()
+    fileprivate(set) lazy var editor = makeEditor()
+
+    /// For subclasses with an editor of their own.
+    func makeEditor() -> PieceFieldEditor {
+        let editor = PieceFieldEditor(frame: .zero, textContainer: PlainTextView.containerInPieces())
+        editor.becomeFieldEditor(richText: false)
+        return editor
+    }
+
+    /// Whether ⌘Z still takes back the changes of the field after it was left and entered again.
+    var keepsHistory: Bool { false }
+
+    /// What VoiceOver reads when it is not just the text.
+    var spokenValue: String? { nil }
+
+    /// The look of a text that comes with none, for a field that allows attributes.
+    var textAttributes: [NSAttributedString.Key: Any] {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byClipping
+        return [.font: font ?? .systemFont(ofSize: 12), .foregroundColor: textColor ?? .textColor, .paragraphStyle: paragraph]
+    }
 
     /// The editing is ending: the cell takes the value whatever its length.
     private var isEnding = false
@@ -25,9 +48,39 @@ final class PieceField: NSTextField {
     override var stringValue: String {
         get { isLongInEditor ? editor.string : super.stringValue }
         set {
-            super.stringValue = newValue
+            if allowsEditingTextAttributes, isTooLongForCell(newValue as NSString) {
+                attributedStringValue = NSAttributedString(string: newValue, attributes: textAttributes)
+                return
+            }
+            if isTooLongForCell(newValue as NSString) {
+                editor.string = newValue
+                editor.selectAll(nil) // as AppKit does with a short one
+            } else {
+                super.stringValue = newValue
+            }
             chooseCell()
         }
+    }
+
+    override var attributedStringValue: NSAttributedString {
+        get {
+            guard isLongInEditor, let storage = editor.textStorage else { return super.attributedStringValue }
+            return storage.attributedSubstring(from: NSRange(location: 0, length: storage.length))
+        }
+        set {
+            if isTooLongForCell(newValue.string as NSString) {
+                editor.textStorage?.setAttributedString(newValue)
+                editor.selectAll(nil) // as AppKit does with a short one
+            } else {
+                super.attributedStringValue = newValue
+            }
+            chooseCell()
+        }
+    }
+
+    /// A long value set while the field is edited goes to the editor alone, as a typed one does.
+    private func isTooLongForCell(_ text: NSString) -> Bool {
+        !isEnding && currentEditor() === editor && text.length > PieceFieldCell.shown
     }
 
     /// AppKit moves the text of the editor into the cell here.
@@ -47,7 +100,7 @@ final class PieceField: NSTextField {
         isEnding = false
         chooseCell()
         // As with the shared editor of the window, the history does not outlive the editing.
-        if currentEditor() !== editor { editor.history.removeAllActions() }
+        if !keepsHistory, currentEditor() !== editor { editor.history.removeAllActions() }
     }
 
     /// Newer systems draw a text field in a way of their own unless its cell draws itself, and that way measures the
@@ -69,6 +122,8 @@ class PieceFieldCell: NSTextFieldCell {
     fileprivate static let shown = 1000
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? { (controlView as? PieceField)?.editor }
+
+    override func accessibilityValue() -> Any? { (controlView as? PieceField)?.spokenValue ?? super.accessibilityValue() }
 
     // Newer systems measure the whole value to place the editor.
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
@@ -93,7 +148,11 @@ class PieceFieldCell: NSTextFieldCell {
         let text = stringValue as NSString
         var length = Self.shown
         if CFStringIsSurrogateHighCharacter(text.character(at: length - 1)) { length -= 1 }
-        copy.stringValue = text.substring(to: length)
+        if allowsEditingTextAttributes {
+            copy.attributedStringValue = attributedStringValue.attributedSubstring(from: NSRange(location: 0, length: length))
+        } else {
+            copy.stringValue = text.substring(to: length)
+        }
         return copy
     }
 }
@@ -111,18 +170,17 @@ final class LongPieceFieldCell: PieceFieldCell {
     }
 }
 
-final class PieceFieldEditor: PlainTextView {
+class PieceFieldEditor: PlainTextView {
     let history = UndoManager()
 
     override var undoManager: UndoManager? { history }
 
-    static func make() -> PieceFieldEditor {
-        let editor = PieceFieldEditor(frame: .zero, textContainer: PlainTextView.containerInPieces())
-        editor.isFieldEditor = true
-        editor.isRichText = false
-        editor.importsGraphics = false
-        editor.allowsUndo = true
-        return editor
+    /// To be called once, on a view with `PlainTextView.containerInPieces()`. `allowsUndo` is left to AppKit, which turns
+    /// it on for the editing: set here, it would make AppKit drop the history every time the field is entered.
+    func becomeFieldEditor(richText: Bool) {
+        isFieldEditor = true
+        isRichText = richText
+        importsGraphics = false
     }
 
     /// Spelling and data detection go through a long value for tenths of a second when the field is left.

@@ -2,6 +2,7 @@
 """The draft of a release on GitHub (.github/workflows/release.yml). A person publishes it.
 
   draft_release.py check         fails if the tag GITHUB_REF_NAME is not "v" and the version of the app
+                                 or its commit, which is checked out, is not in main; needs the full history
   draft_release.py draft FOLDER  puts the files of `make dist` into the draft of this tag, creates it if there is none
 
 The draft of a tag is only one: another run replaces its files and keeps its title and text, which a person may have edited.
@@ -23,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 INFO = ROOT / "znotes/Resources/Info.plist"
 NOTES = ROOT / "znotes/docs/release-notes.md"
 SUMS = "SHA256SUMS.txt"
+MAIN = "refs/remotes/origin/main"
 
 
 class Failed(Exception):
@@ -42,6 +44,15 @@ def check_tag(tag: str, info: pathlib.Path = INFO) -> str:
     if tag != f"v{version}":
         raise Failed(f"the tag is {tag}, but CFBundleShortVersionString is {version}: expected v{version}")
     return version
+
+
+def check_in_main(tag: str, repository: pathlib.Path = ROOT) -> None:
+    """The commit of the tag is HEAD: the jobs check out and build it."""
+    done = subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", MAIN], cwd=repository, capture_output=True, text=True)
+    if done.returncode == 1:
+        raise Failed(f"the commit of the tag {tag} is not in main: a release is built only from a commit of main")
+    if done.returncode:
+        raise Failed(f"cannot check that the commit of the tag {tag} is in main: {done.stderr.strip()}")
 
 
 def check_files(folder: pathlib.Path, version: str) -> tuple[str, list[pathlib.Path]]:
@@ -107,7 +118,9 @@ def main(arguments: list[str]) -> int:
     tag = os.environ["GITHUB_REF_NAME"]
     try:
         if arguments == ["check"]:
-            print(f"znotes {check_tag(tag)}")
+            version = check_tag(tag)
+            check_in_main(tag)
+            print(f"znotes {version}")
         elif len(arguments) == 2 and arguments[0] == "draft":
             print(draft(tag, os.environ["GITHUB_REPOSITORY"], pathlib.Path(arguments[1])))
         else:

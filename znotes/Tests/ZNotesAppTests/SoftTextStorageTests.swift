@@ -282,6 +282,18 @@ final class SoftTextStorageTests: XCTestCase {
         XCTAssertEqual(s.boundaries, [])
     }
 
+    /// What a table cell asks for: the boundaries strictly inside of its range, and none where there is no chain.
+    func testBoundariesInsideARange() {
+        let words = String(repeating: "word ", count: 900), chain = Self.chain("क्", 2_000)
+        let s = storage(words + chain), all = s.boundaries.map(\.intValue)
+        let cell = NSRange(location: words.utf16.count, length: s.length - words.utf16.count)
+        XCTAssertEqual(s.boundaries(inside: cell).map(\.intValue), all.filter { $0 > cell.location && $0 < NSMaxRange(cell) })
+        XCTAssertGreaterThan(s.boundaries(inside: cell).count, 0)
+        XCTAssertGreaterThan(all.filter { $0 < words.utf16.count }.count, 0, "the words are divided, too")
+        XCTAssertEqual(s.boundaries(inside: NSRange(location: 0, length: words.utf16.count)), [])
+        XCTAssertEqual(s.boundaries(inside: NSRange(location: 0, length: 0)), [])
+    }
+
     /// The time to load grows as the length.
     func testLoadingTimeOfFlags() {
         func seconds(_ length: Int) -> Double {
