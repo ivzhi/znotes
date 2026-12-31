@@ -89,6 +89,13 @@ final class FolderReadingTests: XCTestCase {
         XCTAssertEqual(FilePath.parent("/a/b"), "/a")
         XCTAssertEqual(FilePath.parent("/a"), "/")
         XCTAssertEqual(FilePath.name("/a/b"), "b")
+        // A slash is a slash whatever follows it, and a long name takes no time.
+        XCTAssertEqual(FilePath.parent("/a/\u{301}b"), "/a")
+        XCTAssertEqual(FilePath.name("/a/\u{301}b").unicodeScalars.count, 2)
+        let flags = String(repeating: "\u{1F1E6}", count: 30_000), start = Date()
+        XCTAssertEqual(FilePath.parent("/a/" + flags), "/a")
+        XCTAssertEqual(FilePath.name("/a/" + flags).utf16.count, flags.utf16.count)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
         XCTAssertTrue(FilePath.isInside("/a/b", "/a"))
         XCTAssertTrue(FilePath.isInside("/a", "/"))
         XCTAssertFalse(FilePath.isInside("/ab", "/a"))

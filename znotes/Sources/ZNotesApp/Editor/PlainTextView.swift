@@ -12,6 +12,15 @@ extension PlainTextView {
     /// editor (see CSoftText.h). `string` stays exactly the text. Do not ask such a view for its `layoutManager`: that
     /// moves it to TextKit 1. It grows down and follows the width of its scroll view.
     static func inPieces() -> PlainTextView {
+        let view = PlainTextView(frame: .zero, textContainer: containerInPieces())
+        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        view.isVerticallyResizable = true
+        view.autoresizingMask = [.width]
+        return view
+    }
+
+    /// The container of a text view that gets its text in pieces.
+    static func containerInPieces() -> NSTextContainer {
         let content = ZSoftContentStorage()
         content.textStorage = ZSoftTextStorage()
         let layout = NSTextLayoutManager()
@@ -19,10 +28,6 @@ extension PlainTextView {
         let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         layout.textContainer = container
-        let view = PlainTextView(frame: .zero, textContainer: container)
-        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        view.isVerticallyResizable = true
-        view.autoresizingMask = [.width]
-        return view
+        return container
     }
 }

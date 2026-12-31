@@ -79,8 +79,8 @@ final class RegexWindowController: NSWindowController, NSWindowDelegate, NSTextF
     weak var source: MainWindowController?
     let stateURL: URL
 
-    let patternField = NSTextField()
-    let replacementField = NSTextField()
+    let patternField: NSTextField = PieceField()
+    let replacementField: NSTextField = PieceField()
     let ignoreCaseBox = NSButton(checkboxWithTitle: L("Без учёта регистра", "Ignore case"), target: nil, action: nil)
     let multilineBox = NSButton(checkboxWithTitle: L("^ и $ по строкам", "^ and $ per line"), target: nil, action: nil)
     let dotAllBox = NSButton(checkboxWithTitle: L("Точка включает перевод строки", "Dot matches line breaks"), target: nil, action: nil)
