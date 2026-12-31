@@ -7,7 +7,7 @@ class LanguageE2ECase: XCTestCase {
     var launched: [Process] = []
     /// Some launch had a script for the run after a restart, so there may be a copy of znotes that is not in `launched`.
     private var restarts = false
-    private var home: URL { root.appendingPathComponent("home") }
+    private var home = ""
     var settings: URL { root.appendingPathComponent("support/settings.json") }
 
     override func setUpWithError() throws {
@@ -16,13 +16,7 @@ class LanguageE2ECase: XCTestCase {
         // as `treeTestFolder` of ZNotesAppTests does.
         root = FileManager.default.temporaryDirectory.appendingPathComponent("!!znotes-tests/zn-l-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("support"), withIntermediateDirectories: true)
-        // The shell of a console starts with profiles and a history of its own. With those of the user it can wait ten
-        // seconds for the lock of the history, and a program of the profile looks like the one a test waits for.
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        // The prompt of macOS has the names of the user and of the Mac, and the report on a failed test shows the console.
-        for (name, text) in [".zshenv": "", ".zprofile": "", ".zshrc": "PS1='$ '\n", ".bash_profile": "PS1='$ '\n"] {
-            try Data(text.utf8).write(to: home.appendingPathComponent(name))
-        }
+        home = try makeTestHome(in: root)
     }
 
     override func tearDownWithError() throws {
@@ -32,13 +26,20 @@ class LanguageE2ECase: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    /// How each launch ended, what it wrote, and the state that a step of a script left when it gave up waiting.
+    /// How each launch ended, what it wrote, and the state that a step of a script left when it gave up waiting,
+    /// also of the script for the run after a restart.
     func launchReport() -> String {
         launched.enumerated().map { i, p in
             let output = (try? String(contentsOfFile: path("output-\(i).txt"), encoding: .utf8)) ?? ""
             let end = p.isRunning ? "still running" : "ended with \(p.terminationStatus)"
-            let state = p.environment?["ZNOTES_TEST_SCRIPT"].flatMap { try? String(contentsOfFile: $0 + ".fail.json", encoding: .utf8) }
-            return "=== launch \(i): \(end)\n\(output)\n" + (state.map { "--- the state when the script failed\n\($0)\n" } ?? "")
+            let states = [("ZNOTES_TEST_SCRIPT", "the script"), ("ZNOTES_TEST_RESTART_SCRIPT", "the script after the restart")].compactMap { key, name in
+                p.environment?[key].flatMap { script -> String? in
+                    let part = { try? String(contentsOfFile: script + $0, encoding: .utf8) }
+                    guard let state = part(".fail.json") else { return nil }
+                    return "--- the state when \(name) failed: \(part(".fail.txt") ?? "")\n\(state)\n"
+                }
+            }
+            return "=== launch \(i): \(end)\n\(output)\n" + states.joined()
         }.joined() + "=== end of the launches\n"
     }
 
@@ -112,7 +113,7 @@ class LanguageE2ECase: XCTestCase {
         p.executableURL = try binary()
         p.arguments = ["-AppleLanguages", "(\(system))"] + (region.map { ["-AppleLocale", $0] } ?? [])
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ZNOTES_") }
-        env["HOME"] = home.path
+        env["HOME"] = home
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_TEST_SCRIPT"] = try write(steps)
         if let restart {
@@ -231,6 +232,19 @@ final class LanguageE2ETests: LanguageE2ECase {
             return String(text[try XCTUnwrap(text.range(of: "L=[^=$]+UTF-8=", options: .regularExpression), text)])
         }
         XCTAssertEqual(try consoleLang(first), try consoleLang(second))
+    }
+
+    /// The copy after the restart has no output: the report on a failed test takes the reason from the files of its script.
+    func testReportShowsWhyTheScriptAfterTheRestartFailed() throws {
+        let app = try launch(system: "en", [["op": "language", "name": "ru"], ["op": "wait", "ms": 60000] /* cut short by the restart */],
+                             restart: [["op": "thread-wait", "name": "no-such-thread", "text": "runs", "timeout": 0.5]],
+                             env: ["ZNOTES_TEST_ALERT_ANSWER": "first"])
+        XCTAssertTrue(exits(app))
+        let reported = wait { launchReport().contains("\"language\"") }
+        let report = launchReport()
+        XCTAssertTrue(reported, report)
+        XCTAssertNotNil(report.range(of: "the script after the restart failed: .*no-such-thread", options: .regularExpression), report)
+        XCTAssertFalse(report.contains("the state when the script failed"), report)
     }
 
     /// AC-24: the questions of quitting; "Cancel" is the same as "Later".

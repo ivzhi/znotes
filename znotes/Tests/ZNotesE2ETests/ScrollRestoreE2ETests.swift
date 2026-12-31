@@ -292,8 +292,9 @@ final class ScrollRestoreE2ETests: XCTestCase {
         try JSONSerialization.data(withJSONObject: steps + [["op": "quit"]]).write(to: URL(fileURLWithPath: script))
         let p = Process()
         p.executableURL = try binary()
-        p.environment = ProcessInfo.processInfo.environment.merging(["ZNOTES_SUPPORT_DIR": path("support"), "ZNOTES_LANG": "en", "ZNOTES_TEST_SCRIPT": script]) { $1 }
-            .merging(env) { $1 }
+        p.environment = ProcessInfo.processInfo.environment.merging([
+            "HOME": try makeTestHome(in: root), "ZNOTES_SUPPORT_DIR": path("support"), "ZNOTES_LANG": "en", "ZNOTES_TEST_SCRIPT": script,
+        ]) { $1 }.merging(env) { $1 }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
