@@ -639,6 +639,8 @@ final class CSVTableTests: XCTestCase {
 
     private func long(_ unit: String, _ count: Int) -> String { "a" + String(repeating: unit, count: count / unit.utf16.count) }
 
+    private func codes(_ unit: String) -> String { unit.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ") }
+
     /// The text view lays its text out in pieces: only TextKit 2 does.
     private func assertTextKit2(_ message: String, line: UInt = #line) throws {
         XCTAssertNotNil(try XCTUnwrap(field, line: line).textLayoutManager, message, line: line)
@@ -647,7 +649,7 @@ final class CSVTableTests: XCTestCase {
     /// Opened and closed, a cell changes nothing; what is typed at any place of it is in the file, and nothing else is.
     func testLongCharactersInAnOpenCell() throws {
         for unit in Self.longCharacters {
-            let value = long(unit, 20_000), before = "a,b\n\(value),2\n3,4\n", name = String(unit.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " "))
+            let value = long(unit, 20_000), before = "a,b\n\(value),2\n3,4\n", name = codes(unit)
             try open(before)
             try choose(0, 0)
             try begin()
@@ -676,13 +678,32 @@ final class CSVTableTests: XCTestCase {
         }
     }
 
+    /// The text of the window is in pieces too, and it is not measured as a whole: with flags that takes more than a second.
     func testLongCharactersInTheWindowWithTheValue() throws {
         for unit in Self.longCharacters {
-            let value = long(unit, 9_000)
+            // Under 20 000 bytes: from there on no text is measured, whether it is in pieces or not.
+            let value = long(unit, 19_000 / unit.utf8.count * unit.utf16.count), name = codes(unit)
+            XCTAssertLessThan(value.utf8.count, 20_000, name)
             try open("a,b\n\(value),2\n")
             try choose(0, 0)
+            let start = ProcessInfo.processInfo.systemUptime
             press(" ")
-            XCTAssertTrue((try info("whole") as? [String])?.first == value)
+            let time = ProcessInfo.processInfo.systemUptime - start
+            XCTAssertLessThan(time, 1, name)
+            XCTAssertTrue((try info("whole") as? [String])?.first == value, name)
+            let shown: NSTextView? = NSApp.windows.lazy.filter { $0 !== self.window && $0.isVisible }.compactMap { $0.contentView }
+                .compactMap { self.find(in: $0) { $0.string == value } }.first
+            // Not `string` of Swift, which is a copy without the pieces.
+            let text = try XCTUnwrap(shown?.textStorage?.value(forKey: "string") as? NSString, name)
+            let piece = text.paragraphRange(for: NSRange(location: 0, length: 0)).length
+            // Usual letters in a line of this length stay together.
+            if unit == "字" {
+                XCTAssertEqual(piece, text.length, name)
+            } else {
+                XCTAssertLessThan(piece, text.length, name)
+                // All the room there is. Measured, a letter with its accents would get a small window: this does not depend on the Mac.
+                XCTAssertEqual(shown?.enclosingScrollView?.frame.size, NSSize(width: 472, height: 300), name)
+            }
             // The window that is shown may take the keys from the table.
             window.makeFirstResponder(table)
             press(" ")
