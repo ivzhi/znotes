@@ -1096,7 +1096,10 @@ impl Parser {
         check(words, 1, 1, &format!("{first} <expression>"))?;
         let found = Finder { work: &self.work, at, asks: For::Model }.all(&words[1])?;
         let is_elements = first == "!elements";
-        let all = if is_elements { found.elements } else { found.relations };
+        let mut all = if is_elements { found.elements } else { found.relations };
+        // Outer elements before inner ones: a relationship of an inner one makes one of the outer one, and then its own is
+        // there already.
+        all.sort_unstable();
         if all.is_empty() {
             return wrong(Says::NothingFound, &[&words[1]]);
         }

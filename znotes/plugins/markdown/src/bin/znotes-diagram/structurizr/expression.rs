@@ -192,12 +192,13 @@ impl Finder<'_> {
         if is_named {
             return self.named(what);
         }
-        // Structurizr says nothing about one that is not there, and does not take relationships.
-        let elements = match model.find(what, self.at) {
-            Some(Named::Element(_) | Named::Group(_)) => self.named(what)?.elements,
+        // Structurizr says nothing about one that is not there or has no instances, and does not take relationships.
+        let own = match model.find(what, self.at) {
+            Some(Named::Element(e)) => vec![e],
+            Some(Named::Group(g)) => self.group(g),
             _ => Vec::new(),
         };
-        Ok(Found { elements, relations: Vec::new() })
+        Ok(Found { elements: self.deployed(own), relations: Vec::new() })
     }
 
     /// An element, what is in a group, or a relationship with those that follow from it.

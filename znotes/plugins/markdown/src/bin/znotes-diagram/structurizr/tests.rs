@@ -514,6 +514,10 @@ fn mistakes_in_an_environment() {
     ] {
         says(&format!("workspace {{\nmodel {{\n{model}\n}}\n{}\n}}", view(what)), wanted);
     }
+    // After `&&` or `||` it is just nothing.
+    let what = "*\"\ninclude \"element.tag==X && b\"\ninclude \"element.tag==X || b";
+    let text = format!("workspace {{\nmodel {{\n{model}\n}}\n{}\n}}", view(what));
+    assert!(read(&text, None).is_ok());
     says(&in_model("person A\ndeploymentGroup G"), "4 Unexpected|deploymentGroup");
 }
 
@@ -619,6 +623,20 @@ fn many_may_have_an_arrow_of_an_archetype() {
     let text = in_model(&format!("{archetypes}\na = person A\nb = person B\n!elements a {{\n--tls-> b Asks\n}}"));
     let model = parse(&text).unwrap().model;
     assert_eq!((&*model.relations[0].technology, &*model.own_tags(0)[1]), ("TLS", "Secure"));
+}
+
+/// A relationship of a component makes one of its container too: that of the container itself has to come first.
+/// Structurizr 5.0.3 takes them in the order of a hash, so it opens such a text or not by chance: no example for expected.txt.
+#[test]
+fn many_are_related_from_the_outside_in() {
+    let model = "log = softwareSystem Log\ns = softwareSystem S {\ndb = container Db\nc = container C {\n\
+                 k = component K {\n-> db Reads\n}\n}\n}";
+    for what in ["element.type==Component || element.type==Container", "->db"] {
+        let text = in_model(&format!("{model}\n!elements \"{what}\" {{\n-> log Writes\n}}"));
+        let model = parse(&text).unwrap_or_else(|f| panic!("{what}: {f:?}")).model;
+        let written = model.relations.iter().filter(|r| &*r.description == "Writes" && r.implied_by.is_none());
+        assert_eq!(written.count(), 3, "{what}");
+    }
 }
 
 /// Commands for many elements at once: what they do is counted, and is done in time.

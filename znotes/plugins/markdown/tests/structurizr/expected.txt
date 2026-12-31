@@ -248,6 +248,17 @@ VIEW DeploymentView	watch	Deployment View: Live
   R One/Web#1	One/Edge	Again	
   R Two/Web#1	One/Database#1	Fills	
   R Two/Web#1	One/Edge	Again	
+FILE own/conditions-not-deployed.dsl
+VIEW DeploymentView	both	Deployment View: S - Live			
+  E ContainerInstance	Node/C#1				Container Instance
+  E ContainerInstance	Node/Db#1				Container Instance
+  E DeploymentNode	Node				Element,Deployment Node	x1
+  R Node/C#1	Node/Db#1	Reads	
+VIEW DeploymentView	any	Deployment View: S - Live			
+  E ContainerInstance	Node/C#1				Container Instance
+  E ContainerInstance	Node/Db#1				Container Instance
+  E DeploymentNode	Node				Element,Deployment Node	x1
+  R Node/C#1	Node/Db#1	Reads	
 FILE own/conditions.dsl
 VIEW ComponentView	byTechnology	Component View: Shop - API			
   E Component	Shop/API/Orders			Rust	Element,Component,Core
