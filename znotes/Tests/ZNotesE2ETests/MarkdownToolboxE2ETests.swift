@@ -155,8 +155,8 @@ final class MarkdownToolboxE2ETests: MarkdownTestCase {
                                       form("wysiwyg"), undo, ui("wysiwyg-undo")]
         steps += [command("mode-source"), select(0), command("bold"), ui("source-bold"), command("link"), pause(300), ui("source-link"),
                   form("source"), undo, ui("source-undo")]
-        steps += [command("mode-split"), state("\"fresh\":true", timeout: 30), select(0), command("bold"),
-                  until("document.querySelector('#note')?.textContent", message), ui("split-bold"), command("link"), pause(300),
+        steps += [command("mode-split"), state("\"fresh\":true", timeout: 30), rememberNotes, select(0), command("bold"),
+                  noted(message), ui("split-bold"), command("link"), pause(300),
                   form("split"), undo, ui("split-undo")]
         // Next to it everything works.
         steps += [command("mode-wysiwyg"), state(ready), select(long.count + 2, 3), state(ready), click("bold"), state(ready), ui("end")]
