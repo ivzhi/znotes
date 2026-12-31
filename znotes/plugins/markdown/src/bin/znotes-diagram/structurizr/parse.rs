@@ -4,7 +4,8 @@ use super::model::{At, Deployed, Element, Group, Implied, Kind, Model, Named, Re
 use super::styles::{self, Dash, Look, Styles};
 use super::*;
 use crate::diagram_wire::{ViewKind, LARGEST_FILES, MOST_LINKS, MOST_VIEWS};
-use crate::structurizr_lines::{is_remark, lines, words, Line, Values, DEEPEST_INCLUDE, LONGEST_PATH};
+use crate::structurizr_lines::{lines, words, Line, Values, DEEPEST_INCLUDE, LONGEST_PATH};
+use crate::structurizr_text::is_remark;
 use std::collections::HashSet;
 use std::rc::Rc;
 

@@ -431,6 +431,7 @@ pub fn reason(host: Host, trouble: &Trouble) -> String {
         Trouble::OfView(_, trouble) | Trouble::At(_, trouble) => return reason(host, trouble),
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
         Trouble::BadLink => &strings::BAD_DIAGRAM_ADDRESS,
+        Trouble::NotStructurizr => &strings::NOT_STRUCTURIZR,
         Trouble::NoProcess(_) => &strings::NO_DIAGRAM_PROGRAM,
         Trouble::NoAnswer => &strings::NO_DIAGRAM_ANSWER,
     };

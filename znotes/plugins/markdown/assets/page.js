@@ -151,7 +151,7 @@
   }
 
   // Images that are diagrams: the same ones as for picture.rs.
-  const DIAGRAM_FILE = /\.(puml|plantuml|pu|mmd|mermaid)$/i;
+  const DIAGRAM_FILE = /\.(puml|plantuml|pu|mmd|mermaid|dsl)$/i;
   const ENCODED = /^\/plantuml\/(png|svg|img|uml|txt|utxt|pdf|eps|dpng|dsvg)\/./;
   const decoded = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
 

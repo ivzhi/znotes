@@ -7,6 +7,7 @@
 use crate::allow::Includes;
 use crate::diagram_wire::Language;
 use crate::diff::{diff, portions, Splice};
+use crate::dsl_blocks::Dsl;
 use crate::html::Section;
 use crate::modes::Mode;
 use crate::strings::{self as s, Text};
@@ -77,6 +78,17 @@ impl Waiting {
 /// that is the first in the list of diagrams. `None`: there is no list.
 type ToolbarNow = (Mode, bool, Option<String>, Option<Buttons>, Option<Language>);
 
+/// The name `.dsl` belongs to many languages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DslFile {
+    /// The text has not been looked at, or the file has another name.
+    Unasked,
+    /// Not Structurizr: for the user the tab is one without the plugin.
+    Foreign,
+    /// Until the tab is closed, even if the text has an error at its start now.
+    Structurizr,
+}
+
 pub struct Tab {
     pub doc: Doc,
     /// `None`: not known before the tab is active, looks like the source.
@@ -106,6 +118,8 @@ pub struct Tab {
     pub cut: bool,
     pub partial: bool,
 
+    /// The revision of the text parsed last.
+    pub parsed: u64,
     /// The text that is being parsed. Its lines are not known yet.
     pub ahead: SourceText,
     next: Option<(Vec<Section>, SourceText)>,
@@ -140,6 +154,10 @@ pub struct Tab {
     pub web_images: bool,
     /// The file is one of a diagram, in this language: its name says so.
     pub diagram: Option<Language>,
+    /// What the text of a file `.dsl` is.
+    pub dsl_file: DslFile,
+    /// Blocks `dsl`, and when the text was typed in.
+    pub dsl: Dsl,
     /// The mode was taken for granted before the name of the file was known.
     pub assumed: bool,
     /// What diagrams may include.
@@ -184,6 +202,7 @@ impl Tab {
             started: Instant::now(),
             cut: false,
             partial: false,
+            parsed: 0,
             ahead: SourceText::default(),
             next: None,
             sections: Vec::new(),
@@ -203,6 +222,8 @@ impl Tab {
             reveal_at_top: false,
             web_images: false,
             diagram: None,
+            dsl_file: DslFile::Unasked,
+            dsl: Dsl::default(),
             assumed: false,
             includes: Includes::default(),
             views: Choices::default(),
@@ -358,6 +379,11 @@ impl Tab {
         Some(js)
     }
 
+    /// The plugin has nothing to do with this text.
+    pub fn is_foreign(&self) -> bool {
+        self.dsl_file == DslFile::Foreign
+    }
+
     /// The user changed the text.
     pub fn edited(&mut self, rev: u64, range: Range16, length: u32) {
         for text in
@@ -366,6 +392,7 @@ impl Tab {
             text.edited(rev, range, length);
         }
         self.sync.edited(range, length);
+        self.dsl.edited(range, length);
         if let Some(look) = &mut self.look {
             look.edited(rev, range, length);
         }

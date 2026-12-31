@@ -9,6 +9,7 @@
 use crate::alert::Alert;
 use crate::diagram;
 use crate::diagram_wire::Language;
+use crate::dsl_blocks::Fences;
 use crate::nesting;
 use crate::parse::{line_starts, note_address, note_back_address, note_key, parse};
 use comrak::nodes::{LineColumn, ListType, Node, NodeCodeBlock, NodeValue, TableAlignment};
@@ -29,9 +30,16 @@ pub struct Section {
     pub lines: u32,
 }
 
+#[cfg(test)]
 pub fn render(text: &str) -> Vec<Section> {
+    render_with(text, &mut Fences::new())
+}
+
+/// `fences`: which of the blocks `dsl` are diagrams.
+pub fn render_with(text: &str, fences: &mut Fences) -> Vec<Section> {
     let arena = Arena::new();
     let root = parse(&arena, text);
+    fences.settle(root, text);
     let mut numbers = HashMap::new();
     if text.contains("[^") {
         for n in root.descendants() {
@@ -79,7 +87,7 @@ pub fn render(text: &str) -> Vec<Section> {
 
 /// The file of a diagram: all of it is one picture, and none of the rules of Markdown apply to it.
 pub fn render_file(text: &str, language: Language) -> Vec<Section> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n").replace('\r', "\n");
+    let text = file_text(text);
     if text.trim().is_empty() {
         return Vec::new();
     }
@@ -92,6 +100,11 @@ pub fn render_file(text: &str, language: Language) -> Vec<Section> {
     let mut h = std::hash::DefaultHasher::new();
     (&html, lines).hash(&mut h);
     vec![Section { hash: h.finish(), html, line: 0, lines }]
+}
+
+/// What is drawn of the file of a diagram.
+pub fn file_text(text: &str) -> String {
+    text.strip_prefix('\u{feff}').unwrap_or(text).replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// `line`: the first one of the section; `last`: its last block.
@@ -470,13 +483,16 @@ fn block<'a>(root: Node<'a>, mut depth: usize, first_line: usize, source: &Sourc
 }
 
 /// The texts of the blocks with lists of views, in their order: what the reader has chosen follows them.
-pub fn view_blocks(text: &str) -> Vec<String> {
+pub fn view_blocks(text: &str, fences: &mut Fences) -> Vec<String> {
     // Most documents have none, and need no second look of the parser.
-    if !text.as_bytes().windows(11).any(|w| w.eq_ignore_ascii_case(b"structurizr")) {
+    let has = |name: &[u8]| text.as_bytes().windows(name.len()).any(|w| w.eq_ignore_ascii_case(name));
+    if fences.known.is_empty() && !has(b"structurizr") {
         return Vec::new();
     }
     let arena = Arena::new();
-    let blocks = parse(&arena, text).descendants().filter_map(|node| match &node.data.borrow().value {
+    let root = parse(&arena, text);
+    fences.settle(root, text);
+    let blocks = root.descendants().filter_map(|node| match &node.data.borrow().value {
         NodeValue::CodeBlock(c) if diagram_language(c) == Some(Language::Structurizr) => Some(diagram_text(c)),
         _ => None,
     });
@@ -832,8 +848,8 @@ mod tests {
     #[test]
     fn blocks_with_lists_of_views() {
         let text = "```structurizr\r\na\r\n```\n- x\n\n  ```Structurizr-DSL\n  b\n  ```\n```mermaid\nc\n```\n```structurizr\nd\n";
-        assert_eq!(view_blocks(text), ["a\n", "b\n"]);
-        assert_eq!(view_blocks("```mermaid\nc\n```\n"), [""; 0]);
+        assert_eq!(view_blocks(text, &mut Fences::new()), ["a\n", "b\n"]);
+        assert_eq!(view_blocks("```mermaid\nc\n```\n", &mut Fences::new()), [""; 0]);
     }
 
     #[test]

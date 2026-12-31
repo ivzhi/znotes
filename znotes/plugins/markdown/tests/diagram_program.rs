@@ -55,6 +55,9 @@ mod structurizr_says;
 #[path = "../src/structurizr_scan.rs"]
 #[allow(dead_code)]
 mod structurizr_scan;
+#[path = "../src/structurizr_text.rs"]
+#[allow(dead_code)]
+mod structurizr_text;
 #[path = "../src/svg_clean.rs"]
 mod svg_clean;
 #[path = "../src/templates.rs"]

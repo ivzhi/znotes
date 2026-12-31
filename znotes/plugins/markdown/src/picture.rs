@@ -9,14 +9,16 @@ use crate::diagram::{self, Answer, Place};
 use crate::diagram_load::{Source, Trouble};
 use crate::diagram_sheet::{bitmap, is_app_dark};
 use crate::diagram_wire::{Backing, Failure, Fault, Language, Part, LARGEST_TEXT, MOST_PIXELS};
-use crate::figures::{Act, Origin, Wanted};
+use crate::figures::{list_of, Act, Origin, Wanted};
 use crate::files;
 use crate::image_load::{self, address, Picture};
 use crate::image_view::{Allows, Button};
 use crate::includes::{self, Access, Problem};
 use crate::modes;
 use crate::strings;
+use crate::structurizr_text::is_structurizr;
 use crate::tab::quote;
+use crate::views::{self, Holder};
 use objc2::rc::autoreleasepool;
 use objc2_foundation::{NSString, NSURL};
 use std::collections::HashMap;
@@ -209,13 +211,25 @@ impl Jobs {
     }
 }
 
+/// The text of a file and its folder.
+type File = (Arc<str>, PathBuf);
+
 /// Reads the file of an image off the main thread: it may be on a disk that does not answer.
 fn read_in_background(
     path: String,
+    language: Language,
     access: Arc<Access>,
-    done: impl FnOnce(Result<(Arc<str>, PathBuf), Problem>) + Send + 'static,
+    done: impl FnOnce(Result<File, Trouble>) + Send + 'static,
 ) -> std::io::Result<()> {
-    let work = move || done(includes::picture(&path, &access));
+    let read = move || {
+        let file = includes::picture(&path, &access).map_err(Trouble::Include)?;
+        // The name `.dsl` belongs to many languages.
+        if language == Language::Structurizr && !is_structurizr(&file.0) {
+            return Err(Trouble::NotStructurizr);
+        }
+        Ok(file)
+    };
+    let work = move || done(read());
     std::thread::Builder::new().name("znotes-md-picture".into()).spawn(work).map(|_| ())
 }
 
@@ -232,11 +246,11 @@ impl App {
             return;
         };
         let (access, host) = (self.access_now(key), self.host);
-        let done = move |read: Result<(Arc<str>, PathBuf), Problem>| {
-            let read = read.map(|(text, base)| (text, Some(base))).map_err(Trouble::Include);
+        let done = move |read: Result<File, Trouble>| {
+            let read = read.map(|(text, base)| (text, Some(base)));
             later(host, move |a| a.picture_text(key, task, language, read));
         };
-        if let Err(e) = read_in_background(url.trim().to_string(), access, done) {
+        if let Err(e) = read_in_background(url.trim().to_string(), language, access, done) {
             later(host, move |a| a.picture_failed(key, task, Trouble::NoProcess(e.to_string())));
         }
     }
@@ -258,7 +272,8 @@ impl App {
             Err(trouble) => return self.picture_failed(key, task, trouble),
         };
         let includes = self.access_from(key, language, &text, base);
-        let source = Source { language, dark: is_app_dark(), text, includes, view: None };
+        let view = self.view_of_picture(key, task).filter(|_| language == Language::Structurizr);
+        let source = Source { language, dark: is_app_dark(), text, includes, view };
         self.pictures.last = self.pictures.last.wrapping_add(1);
         let holder = self.pictures.last;
         self.pictures.waiting.insert(holder, (key, task, source.clone()));
@@ -271,6 +286,10 @@ impl App {
     /// The drawing of an image is there, or why there is none.
     pub fn picture_drawn(&mut self, holder: u32, answer: &Answer) {
         let Some((key, task, source)) = self.pictures.waiting.remove(&holder) else { return };
+        let list = list_of(self.host, views::of(answer), source.view);
+        if let Some(look) = self.tabs.get_mut(&key).and_then(|t| t.look.as_mut()) {
+            look.picture_views(task, list);
+        }
         let drawing = match answer {
             Ok((_, drawing)) => drawing.clone(),
             Err(trouble) => return self.picture_failed(key, task, trouble.clone()),
@@ -353,9 +372,40 @@ impl App {
         let Some(source) = source else {
             return self.tell(key, strings::NO_PICTURE.get(self.host).into_owned());
         };
+        let block = self.block_of_picture(key, id).filter(|_| source.language == Language::Structurizr);
         // A copy of a diagram without colors of its own is light.
         let source = Source { dark: source.dark && act == Act::Open, ..source };
-        self.want(Wanted { tab: key, act, source, from: Origin::Image, block: None, large: false, quiet: false });
+        self.want(Wanted { tab: key, act, source, from: Origin::Image, block, large: false, quiet: false });
+    }
+
+    /// The number of the choice for the image of this widget.
+    fn block_of_picture(&mut self, key: u64, id: u64) -> Option<u64> {
+        let tab = self.tabs.get_mut(&key)?;
+        Some(tab.views.image(tab.look.as_ref()?.url_of(id)?))
+    }
+
+    /// The view that is chosen for the image of this task.
+    fn view_of_picture(&mut self, key: u64, task: u64) -> Option<u64> {
+        let tab = self.tabs.get_mut(&key)?;
+        let block = tab.views.image(tab.look.as_ref()?.url_of_task(task)?);
+        tab.views.view(block)
+    }
+
+    /// A view from the menu of an image.
+    pub fn picture_view(&mut self, key: u64, id: u64, view: u64) {
+        let Some(block) = self.block_of_picture(key, id) else { return };
+        self.tabs.entry(key).and_modify(|t| t.views.set(block, view));
+        self.view_chosen(key, block, None);
+    }
+
+    /// The view of an image has been chosen somewhere: the formatted text shows it too.
+    pub fn pictures_follow(&mut self, key: u64, block: u64) {
+        let Some(tab) = self.tabs.get_mut(&key) else { return };
+        let Some(look) = &mut tab.look else { return };
+        let views = &mut tab.views;
+        if look.redraw_pictures(|url| views.image(url) == block) {
+            self.next_images();
+        }
     }
 
     /// A command of the menu when the cursor is in the line of such an image. `false`: it is not.
@@ -389,14 +439,18 @@ impl App {
         let place = Place { tab: key, generation, holder, turn, language };
         match kind {
             Some(Kind::File(_)) => {
+                if language == Language::Structurizr {
+                    let tab = self.tabs.get_mut(&key).filter(|t| t.generation == generation)?;
+                    tab.views.show_image(Holder::Page(holder), &url);
+                }
                 let (access, host) = (self.access_now(key), self.host);
-                let done = move |read: Result<(Arc<str>, PathBuf), Problem>| {
+                let done = move |read: Result<File, Trouble>| {
                     later(host, move |a| match read {
                         Ok((text, base)) => a.picture_for_page(place, &text, Some(base), false),
-                        Err(problem) => a.tell_diagram(place, &Err(Trouble::Include(problem))),
+                        Err(trouble) => a.tell_diagram(place, &Err(trouble)),
                     });
                 };
-                if let Err(e) = read_in_background(url.trim().to_string(), access, done) {
+                if let Err(e) = read_in_background(url.trim().to_string(), language, access, done) {
                     self.tell_diagram(place, &Err(Trouble::NoProcess(e.to_string())));
                 }
             }
@@ -451,6 +505,7 @@ mod tests {
             ("../c%20d.mmd#x", Language::Mermaid),
             ("a#b.plantuml", Language::PlantUml),
             ("/x/y.mermaid", Language::Mermaid),
+            ("c4/workspace.DSL", Language::Structurizr),
             ("%D1%81%D1%85%D0%B5%D0%BC%D0%B0.puml", Language::PlantUml),
         ] {
             assert_eq!(kind(url), Some(Kind::File(language)), "{url}");

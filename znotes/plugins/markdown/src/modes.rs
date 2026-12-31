@@ -84,12 +84,13 @@ pub fn is_markdown(path: Option<&str>) -> bool {
     ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
 }
 
-/// The language of a file of a diagram, by its name.
+/// The language of a file of a diagram, by its name. `.dsl` is only a name: `structurizr_text::is_structurizr` knows more.
 pub fn diagram_file(path: Option<&str>) -> Option<Language> {
     let ext = path.and_then(|p| Path::new(p).extension()).and_then(|e| e.to_str())?.to_ascii_lowercase();
     match ext.as_str() {
         "puml" | "plantuml" | "pu" => Some(Language::PlantUml),
         "mmd" | "mermaid" => Some(Language::Mermaid),
+        "dsl" => Some(Language::Structurizr),
         _ => None,
     }
 }
@@ -176,6 +177,7 @@ mod tests {
         for name in ["a.mmd", "b.MERMAID"] {
             assert_eq!(diagram_file(Some(name)), Some(Language::Mermaid), "{name}");
         }
+        assert_eq!(diagram_file(Some("c4/Workspace.DSL")), Some(Language::Structurizr));
         for name in ["a.md", "puml", "/x.mmd/y", "a.puml.txt"] {
             assert_eq!(diagram_file(Some(name)), None, "{name}");
         }
