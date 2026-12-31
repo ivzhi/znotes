@@ -5,14 +5,16 @@
 # And tables: typing in a cell of a document of 5 000 lines with 20 tables, and of a table of 2 000 cells,
 # also in a narrow window.
 # And diagrams: typing between 20 of them, and how soon they are there.
-# Usage: scripts/bench-markdown.sh [--column] [--wysiwyg | --tables | --diagrams] [runs]   (default 5; typing takes min(runs, 3) runs
-# of 200 keys). Medians are printed. --wysiwyg, --tables, --diagrams: only that part. --column: with the width of the text limited.
+# And pictures: typing in WYSIWYG among 5 000 images of a diagram that asks for a file from the web, and of one that is drawn.
+# Usage: scripts/bench-markdown.sh [--column] [--wysiwyg | --tables | --diagrams | --pictures] [runs]   (default 5; typing takes min(runs, 3) runs
+# of 200 keys). Medians are printed. --wysiwyg, --tables, --diagrams, --pictures: only that part. --column: with the width of the text limited.
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" = "--column" ]; then export COLUMN=1; shift; fi
 if [ "${1:-}" = "--wysiwyg" ]; then export PART=wysiwyg; shift; fi
 if [ "${1:-}" = "--tables" ]; then export PART=tables; shift; fi
 if [ "${1:-}" = "--diagrams" ]; then export PART=diagrams; shift; fi
+if [ "${1:-}" = "--pictures" ]; then export PART=pictures; shift; fi
 RUNS="${1:-5}"
 [ -x build/znotes.app/Contents/MacOS/znotes ] || { echo "build the app first: make app" >&2; exit 1; }
 printf 'machine: %s, macOS %s\n' "$(sysctl -n machdep.cpu.brand_string)" "$(sw_vers -productVersion)"
@@ -286,7 +288,29 @@ def in_text(name, text, count, runs):
     report(f"{name}: memory after a scroll through all", after, "MB")
 
 
+def pictures(runs):
+    """Goal: a diagram that asks for something is not slower to type next to than one that is drawn."""
+    kinds = {"asking": ("!include https://example.com/t.puml\nA -> B\n", '"a.puml":"frame+'), "drawn": ("A -> B\n", '"a.puml":"image')}
+    results = {kind: ([], []) for kind in kinds}
+    # By turns: the load of the machine is the same for both.
+    for _ in range(runs):
+        for kind, (diagram, shown) in kinds.items():
+            r = Run("Some words\n\n" + "![](a.puml)\n" * 5000)
+            with open(r.path("a.puml"), "w") as f:
+                f.write(diagram)
+            r.go([command("mode-wysiwyg"), r.state(shown), {"op": "wait", "ms": 1000}, {"op": "select", "range": [4, 0]}, {"op": "wait", "ms": 300},
+                  {"op": "bench", "count": 200, "at": -1, "intervalMs": 30, "path": r.path("bench.json")}])
+            b = r.read("bench.json")
+            results[kind][0].append(b["latencyP95Ms"])
+            results[kind][1].append(b["latencyMaxMs"])
+    for kind, (p95, longest) in results.items():
+        report(f"5 000 images, {kind}: typing p95 in WYSIWYG", p95)
+        report(f"5 000 images, {kind}: typing max in WYSIWYG", longest)
+
+
 part = os.environ.get("PART", "all")
+if part in ("all", "pictures"):
+    pictures(min(RUNS, 3))
 if part in ("all", "diagrams"):
     diagrams(min(RUNS, 3))
     diagrams(min(RUNS, 3), c4=True)
