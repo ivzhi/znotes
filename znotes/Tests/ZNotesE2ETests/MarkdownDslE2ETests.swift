@@ -125,6 +125,35 @@ final class MarkdownDslE2ETests: MarkdownTestCase {
         XCTAssertEqual(try String(contentsOfFile: path("d.dsl"), encoding: .utf8), acpi)
     }
 
+    // A large foreign file becomes a large document: no formatted text, before anything is typed too.
+    func testAnotherNameOfALargeFile() throws {
+        let text = acpi + String(repeating: "// words of another language\n", count: 100_000)
+        try launch([open(try file("a.dsl", text)), pause(500), ["op": "save-as", "path": path("b.md")], uiUntil("toolbar", has: "\"id\":\"split\""),
+                    command("mode-wysiwyg"), pause(500), md("large"), ui("large")])
+        XCTAssertEqual(try json("large.md")["mode"] as? String, "source")
+        XCTAssertEqual(try pressed("large"), ["source"])
+    }
+
+    // Together with `!include` (IVZH-369): the paths of a file and of an image start in the folder of the file.
+    func testIncludesOfAFile() throws {
+        for folder in ["doc/c4/parts", "shared"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        _ = try file("doc/c4/parts/ann.dsl", "ann = person \"Ann\"")
+        _ = try file("shared/bob.dsl", "bob = person \"Bob\"")
+        let body = "workspace {\nmodel {\n!include parts\n!include ../../shared\nann -> bob \"Knows\"\n}\n}\n"
+        let url = try file("doc/c4/x.dsl", body), picture = try file("doc/a.md", "![](c4/x.dsl)\n\nend\n")
+        let asked = "[...document.querySelectorAll('.diagram .bad')].map(d => d.innerText).join()"
+        let press = eval("(document.querySelector('.diagram .bad button').click(), 1)", "x")
+        // A question is not answered by a click that comes right after it.
+        try launch([open(url), until(asked, "Разрешить", timeout: 40), eval(asked, "asked"), pause(1200), press, until(label, "Ландшафт систем"),
+                    open(picture), command("mode-split"), until(asked, "Разрешить", timeout: 40), pause(1200), press, until(label, "Ландшафт систем"),
+                    command("mode-wysiwyg"), select(16), state("\"c4/x.dsl\":\"image", timeout: 40)])
+        let question = try value("asked")
+        XCTAssertTrue(question.contains("/shared/") && !question.contains("parts"), question)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), body)
+    }
+
     // AC-2, AC-19 for a block, FR-20: code of another language stays code, and a diagram stays a diagram with an error in it.
     func testBlocks() throws {
         let text = "```dsl\n\(acpi)```\n\n```dsl\n\(shop)```\n\n```structurizr-dsl\nmodel {\n}\n```\n"

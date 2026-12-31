@@ -698,6 +698,8 @@ impl App {
         let was_foreign = tab.is_foreign();
         let is_foreign = self.look_at_dsl(key, diagram, info.length) == DslFile::Foreign;
         if was_foreign || is_foreign {
+            // The mode depends on it, and so do the buttons.
+            self.tabs.entry(key).and_modify(|t| t.big = big);
             let done = match (was_foreign, is_foreign) {
                 (true, true) => Ok(()),
                 // "Save As" with another name.
