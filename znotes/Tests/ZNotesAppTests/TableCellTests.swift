@@ -1590,3 +1590,95 @@ final class TableSnippetTests: TableTestCase {
         XCTAssertTrue(tv.string.contains("| a \\|b\\|c\\| d | d |"), tv.string)
     }
 }
+
+/// Cells with very long composed characters: the text of a cell is in pieces for TextKit, and stays what it was.
+final class TableCellLongCharactersTests: TableTestCase {
+    private static let chains: [(name: String, text: String)] = [
+        ("virama", String(repeating: "\u{915}\u{94D}", count: 4_900)),
+        ("flags", String(repeating: "\u{1F1E6}", count: 4_900)),
+        ("accents", "a" + String(repeating: "\u{301}", count: 9_800)),
+        ("jamo", String(repeating: "\u{1100}", count: 9_800)),
+        ("joined emoji", String(repeating: "\u{1F468}\u{200D}", count: 3_200)),
+    ]
+
+    private func table(_ value: String) -> String { "one\n\n| a | b |\n|---|---|\n| \(value) | d |\n\nend\n" }
+
+    /// The longest stretch over which `.pieceInCell` stays the same.
+    private func longestRun(_ text: NSAttributedString) -> Int {
+        var longest = 0
+        text.enumerateAttribute(.pieceInCell, in: NSRange(location: 0, length: text.length)) { _, r, _ in longest = max(longest, r.length) }
+        return longest
+    }
+
+    private func hasPieces(_ text: NSAttributedString) -> Bool {
+        longestRun(text) < text.length
+    }
+
+    func testTextOfTheGridAndOfTheEditorIsInPieces() throws {
+        for c in Self.chains {
+            let text = table(c.text)
+            try open(text)
+            let grid = try XCTUnwrap(grid, c.name)
+            XCTAssertLessThanOrEqual(longestRun(grid.attributedText(of: 2)), 1_000, c.name)
+            XCTAssertEqual(grid.attributedText(of: 2).string, c.text, c.name)
+            enter(after: "| " + c.text)
+            let editor = try XCTUnwrap(cellEditor, c.name)
+            XCTAssertLessThanOrEqual(longestRun(editor.attributedString()), 1_000, c.name)
+            XCTAssertEqual(Array(editor.string.utf16), Array(c.text.utf16), c.name)
+            XCTAssertEqual(Array(tv.string.utf16), Array(text.utf16), c.name)
+            XCTAssertFalse(doc.isDirty, c.name)
+        }
+    }
+
+    /// Also when the row is long enough to be divided in its ordinary text.
+    func testOtherCellsHaveNoPieces() throws {
+        let words = String(repeating: "word ", count: 900), chain = String(repeating: "\u{915}\u{94D}", count: 600)
+        try open("| a | b |\n|---|---|\n| \(words)| \(chain) |\n\nend\n")
+        let grid = try XCTUnwrap(grid)
+        for cell in 0..<3 { XCTAssertFalse(hasPieces(grid.attributedText(of: cell)), "cell \(cell)") }
+        XCTAssertTrue(hasPieces(grid.attributedText(of: 3)))
+    }
+
+    func testTypingUndoAndRedoInsideAChain() throws {
+        for c in Self.chains {
+            let text = table(c.text)
+            try open(text)
+            enter(after: "| " + c.text)
+            try write("xy")
+            // Between two characters in the middle.
+            let start = range(c.text).location
+            let middle = start + (c.text as NSString).rangeOfComposedCharacterSequence(at: c.text.utf16.count / 2).location
+            select(middle)
+            try write("q")
+            let typed = NSMutableString(string: c.text + "xy")
+            typed.insert("q", at: middle - start)
+            XCTAssertEqual(Array(tv.string.utf16), Array(table(typed as String).utf16), c.name)
+            XCTAssertEqual(Array(try XCTUnwrap(cellEditor, c.name).string.utf16), Array((typed as String).utf16), c.name)
+            var steps = 0
+            while doc.undoManager.canUndo, steps < 10 { undo(); steps += 1 }
+            XCTAssertEqual(Array(tv.string.utf16), Array(text.utf16), c.name)
+            for _ in 0..<steps { redo() }
+            XCTAssertEqual(Array(tv.string.utf16), Array(table(typed as String).utf16), c.name)
+        }
+    }
+
+    func testCompositionInsideAChain() throws {
+        for c in Self.chains {
+            let text = table(c.text)
+            try open(text)
+            enter(after: "| " + c.text)
+            let start = range(c.text).location
+            let at = (c.text as NSString).rangeOfComposedCharacterSequence(at: c.text.utf16.count / 2).location
+            select(start + at)
+            try compose("に")
+            try compose("にほ")
+            XCTAssertEqual(Array(tv.string.utf16), Array(text.utf16), c.name)
+            try write("日")
+            let typed = NSMutableString(string: c.text)
+            typed.insert("日", at: at)
+            XCTAssertEqual(Array(tv.string.utf16), Array(table(typed as String).utf16), c.name)
+            undo()
+            XCTAssertEqual(Array(tv.string.utf16), Array(text.utf16), c.name)
+        }
+    }
+}
