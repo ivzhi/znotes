@@ -2,7 +2,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// A line with more characters than this is long: it is laid out in pieces and gets no syntax colors.
+/// A line with more characters than this is long: it is laid out in pieces. Lines in pieces get no decorations and no
+/// syntax colors of their paragraphs (`dividesLine:`).
 static const NSInteger ZSoftLongLine = 10000;
 /// Usual and largest length of a piece of a long line.
 static const NSInteger ZSoftPiece = 2000;
@@ -12,7 +13,8 @@ static const NSInteger ZSoftMaxPiece = 4000;
 ///
 /// TextKit lays out a paragraph as a whole, so a 50 MB file made of one line used to freeze the window. `string` has
 /// exactly the characters of the text, but inside long lines it reports paragraph boundaries every couple of thousand
-/// characters. The boundaries live in a table next to the text: the clipboard, search, undo and files never see them.
+/// characters. A composed character of more than 500 characters (or a row of flags) gets boundaries inside, in a line of
+/// any length. The boundaries live in a table next to the text: the clipboard, search, undo and files never see them.
 /// A paragraph ends at LF, CR or CRLF (as in `LineIndex`); U+2028, U+2029 and U+0085 do not end it.
 ///
 /// It is Objective-C because `string` of a Swift subclass would copy the text into a Swift `String` on every call.
@@ -29,7 +31,10 @@ static const NSInteger ZSoftMaxPiece = 4000;
 /// replacement.
 @property (nonatomic, copy, nullable) void (^willReplaceCharacters)(NSRange range, NSInteger length);
 
-/// Boundaries inside long lines, ascending (tests).
+/// Whether the line with this range (without its break) has boundaries inside: always when it is long.
+- (BOOL)dividesLine:(NSRange)line;
+
+/// Boundaries inside lines, ascending (tests).
 @property (readonly) NSArray<NSNumber *> *boundaries;
 
 @end

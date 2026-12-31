@@ -833,7 +833,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         for l in lineIndex.line(at: r.location)...lineIndex.line(at: NSMaxRange(r)) {
             let line = lineIndex.contentRange(ofLine: l)
             guard line.length > Self.paragraphColors || line.length > 0 && decorated.contains(where: { $0.contains(line) }), line.length <= SyntaxHighlighter.longestLine,
-                  let at = textRange(NSRange(location: line.location, length: 0))?.location,
+                  !textView.isInPieces(line), let at = textRange(NSRange(location: line.location, length: 0))?.location,
                   let paragraph = tlm.textLayoutFragment(for: at)?.textElement as? NSTextParagraph else { continue }
             let shown = (paragraph as? ColoredParagraph)?.tokens ?? []
             guard shown != paragraphTokens(line, code.filter { NSIntersectionRange($0.decoration.range, line).length > 0 }).all,
@@ -966,10 +966,11 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         return (line + 1, loc - lineIndex.start(ofLine: line) + 1, selected)
     }
 
-    /// The caret is in a line that is too long for syntax colors, in a tab that has them.
+    /// The caret is in a line that is too long for syntax colors or is in pieces, in a tab that has them.
     var caretLineHasNoColors: Bool {
-        highlighter != nil && lineIndex.contentRange(ofLine: lineIndex.line(at: textView.selectedRange().location)).length
-            > SyntaxHighlighter.longestLine
+        guard highlighter != nil else { return false }
+        let line = lineIndex.contentRange(ofLine: lineIndex.line(at: textView.selectedRange().location))
+        return line.length > SyntaxHighlighter.longestLine || line.length > Self.paragraphColors && textView.isInPieces(line)
     }
 
     /// Moves the caret to a 1-based line (and optional column) and scrolls there.
@@ -999,14 +1000,15 @@ final class ColoredParagraph: NSTextParagraph {
 
 extension EditorController: NSTextContentStorageDelegate {
     /// The one place where the look of a paragraph is put together: the colors of the syntax first, then the decorations of
-    /// plugins, each with the colors of its code; the layout fragment adds the invisibles. `range` may be a piece of a very long line; those have neither.
+    /// plugins, each with the colors of its code; the layout fragment adds the invisibles. `range` may be a piece of a line; those have neither.
     func textContentStorage(_ storage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
         let placed = decorations.placed(in: range)
         guard !placed.isEmpty || highlighter != nil && range.length > Self.paragraphColors && range.length <= SyntaxHighlighter.longestLine + 2,
               let text = storage.textStorage else { return nil }
         var line = range
         while line.length > 0, [0x0A, 0x0D].contains(textView.text.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
-        guard !placed.isEmpty || line.length > Self.paragraphColors && line.length <= SyntaxHighlighter.longestLine else { return nil }
+        guard !placed.isEmpty || line.length > Self.paragraphColors && line.length <= SyntaxHighlighter.longestLine
+                && !textView.isInPieces(lineIndex.contentRange(ofLine: lineIndex.line(at: range.location))) else { return nil }
         let tokens = paragraphTokens(line, placed)
         guard !tokens.own.isEmpty || !placed.isEmpty else { return nil }
         let colored = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))

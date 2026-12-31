@@ -33,9 +33,9 @@ final class EditorDecorations {
 
     var isEmpty: Bool { store.isEmpty }
 
-    /// Decorations of the paragraph at `range`. None in a very long line: TextKit has it in pieces.
+    /// Decorations of the paragraph at `range`. None in a line that TextKit has in pieces.
     func placed(in range: NSRange) -> [DecorationStore.Placed] {
-        guard !store.isEmpty, lines.contentRange(ofLine: lines.line(at: range.location)).length <= ZSoftLongLine else { return [] }
+        guard !store.isEmpty, !isInPieces(range.location) else { return [] }
         var placed = store.decorations(in: range)
         // A view stands for everything in its lines: a background under it would be seen around it.
         let views = placed.filter { $0.decoration.kind == .widget && $0.decoration.widgetKind == .custom && !$0.isRevealed }
@@ -207,7 +207,7 @@ final class EditorDecorations {
     /// Where an arrow key that was to put the caret at `target` puts it. Not on a line that takes no place: the caret
     /// would not be seen there. `byRow`: the key goes one row up.
     func arrowStop(from: Int, to target: Int, byRow: Bool = false) -> Int {
-        guard !store.isEmpty, !isInLongLine(target) else { return target }
+        guard !store.isEmpty, !isInPieces(target) else { return target }
         let isForward = target >= from
         var at = store.arrowStop(from: from, to: target, entering: true, byRow: byRow)
         while hasNoPlace(at) {
@@ -215,7 +215,7 @@ final class EditorDecorations {
             // Nothing is seen up to the end of the text: only there, for typing.
             guard isForward ? line + 1 < lines.lineCount : line > 0 else { return isForward ? lines.length : 0 }
             let next = isForward ? lines.start(ofLine: line + 1) : NSMaxRange(lines.contentRange(ofLine: line - 1))
-            if isInLongLine(next) { return next }
+            if isInPieces(next) { return next }
             at = store.arrowStop(from: at, to: next, entering: true)
         }
         return at
@@ -224,7 +224,7 @@ final class EditorDecorations {
     /// Both edges of what is hidden around `location`; the same place twice outside of it. An edge where the caret would
     /// not be seen does not count.
     func edges(around location: Int, forCaret: Bool = false) -> (before: Int, after: Int) {
-        guard !store.isEmpty, !isInLongLine(location) else { return (location, location) }
+        guard !store.isEmpty, !isInPieces(location) else { return (location, location) }
         let before = store.arrowStop(from: location + 1, to: location), after = store.arrowStop(from: location, to: location)
         guard forCaret, before != after else { return (before, after) }
         if hasNoPlace(after) { return (before, before) }
@@ -237,7 +237,7 @@ final class EditorDecorations {
         return !store.isRevealed(byCaretAt: location, lines: lines)
     }
 
-    private func isInLongLine(_ location: Int) -> Bool { lines.contentRange(ofLine: lines.line(at: location)).length > ZSoftLongLine }
+    private func isInPieces(_ location: Int) -> Bool { textView.isInPieces(lines.contentRange(ofLine: lines.line(at: location))) }
 
     /// The source with a view under it (`Decoration.isBelow`) that has `location` in one of its lines.
     func sourceAboveWidget(at location: Int) -> NSRange? { store.isEmpty ? nil : store.sourceAboveWidget(at: location, lines: lines) }
