@@ -1,10 +1,10 @@
 //! The grammar. Every line is a statement of the block it stands in, and there is a stack of blocks instead of recursion.
 
-use super::lines::{lines, words, Line, Values};
 use super::model::{At, Deployed, Element, Group, Implied, Kind, Model, Named, Relation};
 use super::styles::{self, Dash, Look, Styles};
 use super::*;
-use crate::diagram_wire::{ViewKind, MOST_VIEWS};
+use crate::diagram_wire::{ViewKind, LARGEST_FILES, MOST_LINKS, MOST_VIEWS};
+use crate::structurizr_lines::{lines, words, Line, Values, DEEPEST_INCLUDE, LONGEST_PATH};
 use crate::structurizr_text::is_remark;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -70,9 +70,54 @@ pub struct View {
     pub trouble: Option<Wrong>,
 }
 
-/// All that a text says.
+/// A file that is included: its text goes in the place of the line that includes it.
+#[derive(Debug)]
+struct Included {
+    file: u32,
+    /// The line of the text of the diagram that includes it, by itself or through other files.
+    top: u32,
+    /// Before its lines.
+    start: u32,
+}
+
+/// Every line has a number, also those of files: they go on after those of the text, for each time a file is included.
+#[derive(Debug, Default)]
+pub struct Places {
+    /// By `start`.
+    all: Vec<Included>,
+    last: u32,
+}
+
+impl Places {
+    fn of(&self, number: u32) -> Option<&Included> {
+        self.all.partition_point(|i| i.start < number).checked_sub(1).map(|i| &self.all[i])
+    }
+
+    /// The line of the text of the diagram, for a click.
+    pub fn top(&self, number: u32) -> u32 {
+        self.of(number).map_or(number, |i| i.top)
+    }
+
+    /// With the file and the line in it.
+    pub fn put(&self, failure: Failure) -> Failure {
+        match self.of(failure.line) {
+            Some(i) => Failure { line: failure.line - i.start, file: i.file, top: i.top, ..failure },
+            None => failure,
+        }
+    }
+
+    /// More lines, after all others.
+    fn add(&mut self, text: &str) -> u32 {
+        let start = self.last;
+        self.last += text.split('\n').count() as u32;
+        start
+    }
+}
+
+/// All that a text says. Its lines are numbers in `places`.
 #[derive(Default)]
 pub struct Work {
+    pub places: Places,
     pub model: Model,
     pub views: Vec<View>,
     pub styles: Styles,
@@ -86,7 +131,7 @@ impl Work {
     /// A command that is not run may have made it.
     pub fn not_found<T>(&self, id: &str) -> Result<T> {
         match self.not_run.last() {
-            Some((line, command)) => wrong(Says::NotFoundAfter, &[id, command, &line.to_string()]),
+            Some((line, command)) => wrong(Says::NotFoundAfter, &[id, command, &self.places.top(*line).to_string()]),
             None => wrong(Says::NotFound, &[id]),
         }
     }
@@ -140,27 +185,103 @@ struct Parser {
     line: u32,
     /// The line ends with `{`, and nothing has taken it yet.
     opens: bool,
+    /// What the last line includes.
+    include: Option<String>,
 }
 
-pub fn parse(text: &str) -> std::result::Result<Work, Failure> {
+/// A text that is being read. Those it is included in are under it.
+struct Reading {
+    file: u32,
+    start: u32,
+    lines: std::vec::IntoIter<Line>,
+    /// Files that the last line includes, the first one at the end.
+    next: Vec<u32>,
+}
+
+/// The texts, one in another. There may be few of them but they may be included many times.
+struct Texts<'a> {
+    files: &'a Files<'a>,
+    open: Vec<Reading>,
+    times: usize,
+    size: usize,
+}
+
+impl Texts<'_> {
+    fn open(&mut self, file: u32, text: &str, places: &mut Places) -> std::result::Result<(), Failure> {
+        let start = places.add(text);
+        let lines = lines(text).map_err(|line| Wrong { says: Says::TextNotClosed, values: vec![] }.at(start + line))?;
+        self.open.push(Reading { file, start, lines: lines.into_iter(), next: Vec::new() });
+        Ok(())
+    }
+
+    /// The line `number` of the last text includes this.
+    fn include(&mut self, path: String, number: u32) -> std::result::Result<(), Failure> {
+        let from = self.open.last().map_or(0, |r| r.file);
+        let Some(all) = self.files.links.get(&(from, &*path)) else {
+            return Err(Failure::new(Fault::Asked, number, path));
+        };
+        if self.open.iter().any(|r| r.file > 0 && all.contains(&r.file)) {
+            return Err(Failure::new(Fault::Circle, number, path));
+        }
+        if self.open.len() > DEEPEST_INCLUDE {
+            return Err(Wrong { says: Says::TooDeep, values: vec![DEEPEST_INCLUDE.to_string()] }.at(number));
+        }
+        self.times += all.len();
+        self.size += all.iter().map(|f| self.files.texts[*f as usize - 1].len()).sum::<usize>();
+        if self.times > MOST_LINKS || self.size > LARGEST_FILES {
+            return Err(Wrong { says: Says::TooManyIncludes, values: vec![MOST_LINKS.to_string()] }.at(number));
+        }
+        if let Some(last) = self.open.last_mut() {
+            last.next = all.iter().rev().copied().collect();
+        }
+        Ok(())
+    }
+}
+
+pub fn parse(text: &str, files: &Files) -> std::result::Result<Work, Failure> {
     let mut parser = Parser::default();
-    let lines = lines(text).map_err(|line| Wrong { says: Says::TextNotClosed, values: vec![] }.at(line))?;
-    for line in lines {
-        parser.line = line.number;
-        parser.read(line).map_err(|w| w.at(parser.line))?;
+    match parser.all(text, files) {
+        Ok(()) => Ok(parser.work),
+        Err(failure) => Err(parser.work.places.put(failure)),
     }
-    if let Some(open) = parser.blocks.last() {
-        return Err(Wrong { says: Says::NotClosed, values: vec![] }.at(open.line));
+}
+
+impl Parser {
+    fn all(&mut self, text: &str, files: &Files) -> std::result::Result<(), Failure> {
+        let mut texts = Texts { files, open: Vec::new(), times: 0, size: 0 };
+        texts.open(0, text, &mut self.work.places)?;
+        while let Some(reading) = texts.open.last_mut() {
+            if let Some(file) = reading.next.pop() {
+                let places = &mut self.work.places;
+                let top = places.top(self.line);
+                places.all.push(Included { file, top, start: places.last });
+                texts.open(file, &files.texts[file as usize - 1], places)?;
+            } else if let Some(line) = reading.lines.next() {
+                self.line = reading.start + line.number;
+                self.read(line).map_err(|w| w.at(self.line))?;
+                if let Some(path) = self.include.take() {
+                    texts.include(path, self.line)?;
+                }
+            } else {
+                texts.open.pop();
+            }
+        }
+        self.finish()
     }
-    if !parser.seen.contains("workspace") {
-        return Err(Wrong { says: Says::NoWorkspace, values: vec![] }.at(1));
+
+    fn finish(&mut self) -> std::result::Result<(), Failure> {
+        if let Some(open) = self.blocks.last() {
+            return Err(Wrong { says: Says::NotClosed, values: vec![] }.at(open.line));
+        }
+        if !self.seen.contains("workspace") {
+            return Err(Wrong { says: Says::NoWorkspace, values: vec![] }.at(1));
+        }
+        views::find_subjects(&mut self.work);
+        if self.work.views.is_empty() {
+            views::make(&mut self.work).map_err(|w| w.at(0))?;
+        }
+        Ok(())
     }
-    let mut work = parser.work;
-    views::find_subjects(&mut work);
-    if work.views.is_empty() {
-        views::make(&mut work).map_err(|w| w.at(0))?;
-    }
-    Ok(work)
 }
 
 fn short(text: &str) -> Result<Rc<str>> {
@@ -255,6 +376,11 @@ impl Parser {
         if self.opens {
             words.pop();
         }
+        // It may stand in any block, and what it brings may close the block.
+        let first = if words.len() >= 3 && words[1] == "=" { 2 } else { 0 };
+        if words.get(first).is_some_and(|w| w.eq_ignore_ascii_case("!include")) {
+            return self.included(words.split_off(first));
+        }
         if place == Some(Place::Skipped) {
             return self.may_open(Place::Skipped);
         }
@@ -278,6 +404,19 @@ impl Parser {
         if std::mem::take(&mut self.opens) {
             return wrong(Says::Unexpected, &["{"]);
         }
+        Ok(())
+    }
+
+    fn included(&mut self, words: Vec<String>) -> Result<()> {
+        if self.opens {
+            return wrong(Says::Unexpected, &["{"]);
+        }
+        check(&words, 1, 1, "!include <file|directory|url>")?;
+        let path = self.values.put(words.into_iter().nth(1).unwrap_or_default())?;
+        if path.len() > LONGEST_PATH {
+            return wrong(Says::TooLongText, &[]);
+        }
+        self.include = Some(path);
         Ok(())
     }
 
@@ -428,7 +567,7 @@ impl Parser {
                     c => return wrong(Says::WrongValue, &[c]),
                 };
             }
-            "!include" | "!elements" | "!relationships" => return wrong(Says::NotSupported, &[&words[0]]),
+            "!elements" | "!relationships" => return wrong(Says::NotSupported, &[&words[0]]),
             "!element" | "!relationship"
                 if matches!(place, Some(Place::Model | Place::Element(_) | Place::Environment(..))) =>
             {

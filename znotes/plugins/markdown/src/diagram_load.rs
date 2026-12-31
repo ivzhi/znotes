@@ -78,6 +78,27 @@ pub enum Trouble {
     NoAnswer,
     /// One of the two above, after the list of views has come: another one may be drawn.
     OfView(Views, Box<Trouble>),
+    /// `Failed` or `Include`, with the line it is about.
+    At(Spot, Box<Trouble>),
+}
+
+/// A line of a text or of a file that it includes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    /// Of the text, from 1. If it is about a file: the line that includes it.
+    pub line: u32,
+    /// The name of the file and the line in it.
+    pub file: Option<(String, u32)>,
+}
+
+impl Spot {
+    fn of(failure: &Failure, included: &Included) -> Spot {
+        let in_file = || (included.name(failure.file), failure.line);
+        match failure.file {
+            0 => Spot { line: failure.line, file: None },
+            _ => Spot { line: failure.top, file: Some(in_file()) },
+        }
+    }
 }
 
 /// Called on a background thread with the number of the job; `false`: the plugin is gone.
@@ -292,13 +313,15 @@ fn draw(
     let mut included = match includes {
         Some(access) => {
             let block = text.clone();
-            let uncertain = work.within(move || scan_all(&block).uncertain)?;
+            // The program does not put addresses together for Structurizr: the plugin finds all there may be.
+            let is_plantuml = language == Language::PlantUml;
+            let uncertain = is_plantuml && work.within(move || scan_all(&block).uncertain)?;
             let built = if uncertain { work.collect(&text)? } else { Arc::default() };
             if uncertain {
                 most = built.most;
             }
             let text = text.clone();
-            Some(work.within(move || Included::find(&text, &built.all, access))?.map_err(Trouble::Include)?)
+            Some(work.within(move || Included::find(&text, language, &built.all, access))?.map_err(Trouble::Include)?)
         }
         None => None,
     };
@@ -327,9 +350,15 @@ fn draw(
             }
             Err(failure) => failure,
         };
+        // PlantUML does not say so well where it is.
+        let spot = included.as_ref().filter(|_| language == Language::Structurizr).map(|it| Spot::of(&failure, it));
+        let at = |trouble| match spot {
+            Some(spot) if spot.line > 0 => Trouble::At(spot, Box::new(trouble)),
+            _ => trouble,
+        };
         match (failure.fault, included.take()) {
             (Fault::Asked, Some(mut it)) => {
-                let own = failure.file == 0 && it.is_doubtful(0, &failure.message);
+                let own = language == Language::PlantUml && failure.file == 0 && it.is_doubtful(0, &failure.message);
                 let built = if own { work.collect(&text)? } else { Arc::default() };
                 if own && built.most < most {
                     // It may have been one of those that will not be drawn now.
@@ -344,11 +373,17 @@ fn draw(
                         *work.process = None;
                         return Err(Trouble::NoAnswer);
                     }
-                    Err(problem) => return Err(Trouble::Include(problem)),
+                    // The user is asked about all of them at once, without lines.
+                    Err(problem @ Problem::Needs(_)) => return Err(Trouble::Include(problem)),
+                    Err(problem) => return Err(at(Trouble::Include(problem))),
                 }
             }
             (Fault::Asked, None) => return Err(Trouble::Failed(Failure { fault: Fault::Missing, ..failure })),
+            (Fault::Circle, Some(_)) if language == Language::Structurizr => {
+                return Err(at(Trouble::Include(Problem::Circle(failure.message))));
+            }
             (Fault::Circle, Some(it)) => return Err(Trouble::Include(Problem::Circle(it.name(failure.file)))),
+            _ if failure.file > 0 => return Err(at(Trouble::Failed(failure))),
             _ => return Err(Trouble::Failed(failure)),
         }
     }

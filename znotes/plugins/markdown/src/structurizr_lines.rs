@@ -1,8 +1,27 @@
-//! From a text to words: lines that go on, blocks of text, quotes, `${names}`.
+//! From a text of Structurizr to words: lines that go on, blocks of text, quotes, `${names}`. The file is a part of the
+//! program that draws and of the plugin, which looks for addresses in the text (structurizr_scan.rs): both read it alike.
 
-use super::{wrong, Result, Says};
+use crate::structurizr_says::Says;
 use crate::structurizr_text::is_remark;
 use std::collections::HashMap;
+
+/// What is wrong, without its line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrong {
+    pub says: Says,
+    pub values: Vec<String>,
+}
+
+pub type Result<T> = std::result::Result<T, Wrong>;
+
+pub fn wrong<T>(says: Says, values: &[&str]) -> Result<T> {
+    Err(Wrong { says, values: values.iter().map(|v| v.to_string()).collect() })
+}
+
+/// Of what `!include` names, in bytes: macOS opens no longer paths, and addresses are shorter.
+pub const LONGEST_PATH: usize = 1024;
+/// How deep files may include each other.
+pub const DEEPEST_INCLUDE: usize = 16;
 
 /// Of a value and of a word with values in it, in bytes.
 const LONGEST_VALUE: usize = 64 << 10;
@@ -115,6 +134,8 @@ fn is_of_name(c: char) -> bool {
 pub struct Values {
     /// The second: may it change?
     known: HashMap<String, (String, bool)>,
+    /// Those that may change.
+    vars: Vec<String>,
     /// How many bytes they have been put into words.
     put: usize,
 }
@@ -130,8 +151,27 @@ impl Values {
         if self.known.get(name).is_some_and(|old| !(may_change && old.1)) {
             return wrong(Says::Exists, &[name]);
         }
-        self.known.insert(name.into(), (value, may_change));
+        if self.known.insert(name.into(), (value, may_change)).is_none() && may_change {
+            self.vars.push(name.into());
+        }
         Ok(())
+    }
+
+    /// Nobody knows any more what it is.
+    pub fn forget(&mut self, name: &str) {
+        self.known.remove(name);
+    }
+
+    /// The same for all that may change.
+    pub fn forget_vars(&mut self) {
+        for name in self.vars.drain(..) {
+            self.known.remove(&name);
+        }
+    }
+
+    /// Has every name in the word a value?
+    pub fn has_all(&self, word: &str) -> bool {
+        word.match_indices("${").all(|(at, _)| name(&word[at..]).is_none_or(|(name, _)| self.known.contains_key(name)))
     }
 
     /// The word with values in the place of their names. A name in a value stays: it has been replaced where the value was
@@ -151,19 +191,22 @@ impl Values {
     }
 }
 
+/// The name in `${name}` at the start of a text, and what comes after it.
+fn name(text: &str) -> Option<(&str, &str)> {
+    let start = text.strip_prefix("${")?;
+    let end = start.find(|c| !is_of_name(c)).unwrap_or(start.len());
+    Some((&start[..end], start[end..].strip_prefix('}')?)).filter(|(name, _)| !name.is_empty())
+}
+
 fn parts<'a>(word: &'a str, known: &'a HashMap<String, (String, bool)>) -> impl Iterator<Item = &'a str> {
     let mut rest = word;
     std::iter::from_fn(move || {
         if rest.is_empty() {
             return None;
         }
-        if let Some(start) = rest.strip_prefix("${") {
-            let end = start.find(|c| !is_of_name(c)).unwrap_or(start.len());
-            let value = known.get(&start[..end]).filter(|_| start[end..].starts_with('}'));
-            if let Some((value, _)) = value {
-                rest = &start[end + 1..];
-                return Some(value.as_str());
-            }
+        if let Some((value, after)) = name(rest).and_then(|(name, after)| Some((&known.get(name)?.0, after))) {
+            rest = after;
+            return Some(value.as_str());
         }
         // Up to the next name, at least one character.
         let first = rest.chars().next().map_or(1, char::len_utf8);

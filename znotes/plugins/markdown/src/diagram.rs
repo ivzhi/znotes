@@ -66,10 +66,11 @@ struct Known {
 impl Known {
     /// With the text of its block, which may be long when the answer is only an error.
     fn size(&self, source: &Source) -> usize {
+        let of_trouble = |trouble: &Trouble| if let Trouble::Failed(f) = trouble { f.message.len() } else { 0 };
         let own = match &self.answer {
             Ok((_, drawing)) => drawing.svg.len() + drawing.spots.len() * size_of::<Spot>(),
-            Err(Trouble::Failed(failure)) => failure.message.len(),
-            Err(_) => 0,
+            Err(Trouble::At(_, trouble)) => of_trouble(trouble),
+            Err(trouble) => of_trouble(trouble),
         };
         OVERHEAD + source.text.len() + own + views::of(&self.answer).iter().map(View::size).sum::<usize>()
     }
@@ -267,7 +268,8 @@ pub struct Need {
 
 pub fn explain(host: Host, trouble: &Trouble) -> Explained {
     if let Trouble::Include(Problem::Needs(needs)) = trouble {
-        let files = needs.files.iter().map(|f| visible(&f.to_string_lossy())).collect();
+        let files = needs.files.iter().map(|f| visible(&f.to_string_lossy()));
+        let files = files.chain(needs.folders.iter().map(|f| visible(&f.join("").to_string_lossy()))).collect();
         let addresses = needs.addresses.iter().map(|a| visible(&a.to_string())).collect();
         let all: [(_, _, _, Vec<String>); 2] = [
             (
@@ -293,6 +295,12 @@ pub fn explain(host: Host, trouble: &Trouble) -> Explained {
             // A line of an included file is not in the text.
             let line = if f.file == 0 { f.line } else { 0 };
             Explained { reason: format!("{at}: {reason}"), line, at, needs: Vec::new() }
+        }
+        Trouble::At(spot, _) => {
+            let at = strings::DIAGRAM_LINE.with(host, &spot.line.to_string());
+            let file = spot.file.as_ref().map(|(name, line)| format!("{}:{line}: ", visible(name)));
+            let reason = format!("{at}: {}{reason}", file.unwrap_or_default());
+            Explained { reason, line: spot.line, at, needs: Vec::new() }
         }
         _ => Explained { reason, line: 0, at: String::new(), needs: Vec::new() },
     }
@@ -420,7 +428,7 @@ pub fn reason(host: Host, trouble: &Trouble) -> String {
             Fault::Missing | Fault::Asked | Fault::Circle => return strings::NOT_LOADED.with(host, &f.message),
         },
         Trouble::Include(problem) => return included(host, problem),
-        Trouble::OfView(_, trouble) => return reason(host, trouble),
+        Trouble::OfView(_, trouble) | Trouble::At(_, trouble) => return reason(host, trouble),
         Trouble::TooLong => &strings::SLOW_DIAGRAM,
         Trouble::BadLink => &strings::BAD_DIAGRAM_ADDRESS,
         Trouble::NotStructurizr => &strings::NOT_STRUCTURIZR,
@@ -487,6 +495,7 @@ fn text_of(says: Says) -> &'static Text {
         Says::TooManySteps => &strings::DSL_TOO_MANY_STEPS,
         Says::TooLongText => &strings::DSL_TOO_LONG_TEXT,
         Says::TooLongValues => &strings::DSL_TOO_LONG_VALUES,
+        Says::TooManyIncludes => &strings::DSL_TOO_MANY_INCLUDES,
         Says::Incomplete => &strings::DSL_INCOMPLETE,
         Says::NoStyle => &strings::DSL_NO_STYLE,
         Says::NoColor => &strings::DSL_NO_COLOR,
@@ -495,7 +504,7 @@ fn text_of(says: Says) -> &'static Text {
 
 fn included(host: Host, problem: &Problem) -> String {
     let (text, name) = match problem {
-        Problem::Needs(needs) if needs.files.is_empty() => (&strings::WEB_FILES, ""),
+        Problem::Needs(needs) if needs.files.is_empty() && needs.folders.is_empty() => (&strings::WEB_FILES, ""),
         Problem::Needs(needs) if needs.picture => (&strings::PICTURE_OUTSIDE, ""),
         Problem::Needs(_) => (&strings::OTHER_FILES, ""),
         Problem::NotSaved => (&strings::SAVE_TO_INCLUDE, ""),
@@ -509,6 +518,10 @@ fn included(host: Host, problem: &Problem) -> String {
         Problem::BuiltPath(path) => (&strings::BUILT_PATH, &**path),
         Problem::NotLoaded(address) => (&strings::NO_ANSWER_FROM, &**address),
         Problem::Circle(name) => (&strings::CIRCLE, &**name),
+        Problem::OwnFolder(name) => (&strings::OWN_FOLDER, &**name),
+        Problem::LinkInFolder(name) => (&strings::LINK_IN_FOLDER, &**name),
+        Problem::LargeFolder(name) => (&strings::LARGE_FOLDER, &**name),
+        Problem::DiskFromWeb(name) => (&strings::DISK_FROM_WEB, &**name),
         Problem::Nonsense => (&strings::NO_DIAGRAM_ANSWER, ""),
     };
     text.with(host, &visible(name))

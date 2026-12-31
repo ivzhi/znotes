@@ -43,7 +43,7 @@ const DRAWN: &[u8; 4] = b"ZNS2";
 const VIEWS: &[u8; 4] = b"ZNV1";
 const PATHS: &[u8; 4] = b"ZNI2";
 /// An error, whatever was asked for.
-pub const FAILED: &[u8; 4] = b"ZNE3";
+pub const FAILED: &[u8; 4] = b"ZNE4";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -115,7 +115,7 @@ pub struct Paths {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub from: u32,
-    /// As the engine names it there.
+    /// As the engine names it there. In Structurizr a path may be a folder: then it has a link for each file, in order.
     pub path: String,
     pub to: u32,
 }
@@ -283,13 +283,15 @@ pub struct Failure {
     pub code: String,
     /// Of a text whose list of views is known, though this one is not drawn.
     pub views: Views,
-    /// `Asked`: where the path is written. `Circle`: which file it is.
+    /// `Asked`: where the path is written. `Circle`: which file it is. In Structurizr: always the file that `line` is of.
     pub file: u32,
+    /// If it is a file of Structurizr: the line of the text that includes it, by itself or through others.
+    pub top: u32,
 }
 
 impl Failure {
     pub fn new(fault: Fault, line: u32, message: impl Into<String>) -> Failure {
-        Failure { fault, line, message: message.into(), code: String::new(), views: Views::default(), file: 0 }
+        Failure { fault, line, message: message.into(), code: String::new(), views: Views::default(), file: 0, top: 0 }
     }
 }
 
@@ -477,9 +479,9 @@ pub fn read_failure(from: &mut impl Read) -> io::Result<Failure> {
         [6] => Fault::Circle,
         _ => return Err(wrong("unknown fault")),
     };
-    let (line, file) = (number(from)?, number(from)?);
+    let (line, file, top) = (number(from)?, number(from)?, number(from)?);
     let (message, code) = (text(from, LARGEST_NOTE)?, text(from, LARGEST_NOTE)?);
-    Ok(Failure { fault, line, file, message, code, views: read_views(from)? })
+    Ok(Failure { fault, line, file, top, message, code, views: read_views(from)? })
 }
 
 // ---- Writing -------------------------------------------------------------------------------------------------
@@ -621,6 +623,7 @@ impl Failure {
         });
         out.extend(self.line.to_le_bytes());
         out.extend(self.file.to_le_bytes());
+        out.extend(self.top.to_le_bytes());
         put_note(&mut out, &self.message);
         put_note(&mut out, &self.code);
         put_views(&mut out, &self.views);

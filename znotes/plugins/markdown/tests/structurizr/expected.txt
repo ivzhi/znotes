@@ -1339,3 +1339,26 @@ FILE upstream/workspace-properties.dsl
 VIEW SystemLandscapeView		System Landscape View			
 FILE upstream/workspace-with-bom-model.dsl
 ERROR 1
+FILE include/workspace.dsl
+VIEW SystemLandscapeView	all	System Landscape View	Ours		
+  E Person	Ann				Element,Person
+  E Person	Bob		After Ann		Element,Person
+  E Person	Capital				Element,Person
+  E Person	Zoe		After Bob		Element,Person
+  E SoftwareSystem	Bank				Element,Software System
+  E SoftwareSystem	First	Outer			Element,Software System
+  E SoftwareSystem	Second				Element,Software System
+  R Ann	Bank	Pays	
+  R Ann	First	Reads	
+  R Ann	Second	Reads	
+VIEW SystemLandscapeView	again	System Landscape View			
+  E Person	Ann				Element,Person
+  E Person	Bob		After Ann		Element,Person
+  E Person	Capital				Element,Person
+  E Person	Zoe		After Bob		Element,Person
+  E SoftwareSystem	Bank				Element,Software System
+  E SoftwareSystem	First	Outer			Element,Software System
+  E SoftwareSystem	Second				Element,Software System
+  R Ann	Bank	Pays	
+  R Ann	First	Reads	
+  R Ann	Second	Reads	

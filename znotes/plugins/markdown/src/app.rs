@@ -1031,7 +1031,7 @@ impl App {
         let place = diagram::Place { tab, generation, holder, turn, language };
         // The file of a picture: its relative paths start in its folder.
         let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
-        let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
+        let includes = self.access_from(tab, language, text, base);
         // Only a text of Structurizr has several views.
         let view = match language {
             Language::Structurizr => {

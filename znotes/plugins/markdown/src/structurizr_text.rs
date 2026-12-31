@@ -1,5 +1,6 @@
 //! Is a text one of Structurizr DSL? Files `.dsl` and blocks `dsl` belong to many languages, so their name is not enough:
-//! the first statement has to be `workspace`. The plugin and the program that draws share this file.
+//! the first statement has to be `workspace`. The plugin asks that; the program that draws takes only `is_remark`
+//! from here.
 
 /// How much of a text is looked at, in bytes: a foreign file may be of any size.
 pub const LOOKED_AT: usize = 64 << 10;

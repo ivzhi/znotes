@@ -453,7 +453,7 @@ fn change(
     let split = split_feeds(text, part);
     let (mut unit, mut byte) = (start, 0);
     let mut out = Vec::new();
-    for (at, new) in edits(part, &converted, split, tail.starts_with('\n')) {
+    for (at, new) in edits(part, &converted, split, head.ends_with('\r'), tail.starts_with('\n')) {
         if new.len() > LARGEST_EDIT {
             return Some(Done::TooLarge);
         }

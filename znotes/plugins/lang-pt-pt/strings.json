@@ -2920,6 +2920,10 @@
         "ru": "Блок кода или HTML не закрыт: схема не вставлена",
         "text": "Há um bloco de código ou HTML por fechar: o diagrama não foi inserido"
       },
+      "A file from the internet cannot include a file on the disk: {}": {
+        "ru": "Файл из интернета не может подключить файл с диска: {}",
+        "text": "Um ficheiro da internet não pode incluir um ficheiro do disco: {}"
+      },
       "A name can have only Latin letters, digits, _ and -: {}": {
         "ru": "В имени могут быть только латинские буквы, цифры, _ и -: {}",
         "text": "Um nome só pode ter letras latinas, algarismos, _ e -: {}"
@@ -3247,6 +3251,10 @@
       "More than {} elements": {
         "ru": "Элементов больше {}",
         "text": "Mais de {} elementos"
+      },
+      "More than {} files or 10 MB by !include, counting each time a file is included": {
+        "ru": "Подключений !include больше {} или 10 МБ, считая повторные",
+        "text": "O !include incorpora mais de {} ficheiros ou 10 MB, contando cada repetição"
       },
       "More than {} levels of nesting": {
         "ru": "Вложенность больше {} уровней",
@@ -3583,6 +3591,18 @@
       "The file of the diagram is outside the folder of the document:": {
         "ru": "Файл схемы лежит не в папке документа:",
         "text": "O ficheiro do diagrama está fora da pasta do documento:"
+      },
+      "The folder has the file that includes it: {}. Include separate files or another folder.": {
+        "ru": "В этой папке лежит файл, который её подключает: {}. Подключите отдельные файлы или другую папку.",
+        "text": "Nesta pasta está o ficheiro que a inclui: {}. Inclua ficheiros separados ou outra pasta."
+      },
+      "The included folder has a link to a folder or to a file outside it: {}": {
+        "ru": "В подключаемой папке есть ссылка на папку или на файл вне её: {}",
+        "text": "A pasta incluída tem uma ligação para uma pasta ou para um ficheiro fora dela: {}"
+      },
+      "The included folder has more than 16 levels or more than 1000 files and folders: {}": {
+        "ru": "В подключаемой папке больше 16 уровней или больше 1000 файлов и папок: {}",
+        "text": "A pasta incluída tem mais de 16 níveis ou mais de 1000 ficheiros e pastas: {}"
       },
       "The key of a view can have only Latin letters, digits, _ and -: {}": {
         "ru": "В ключе вида могут быть только латинские буквы, цифры, _ и -: {}",

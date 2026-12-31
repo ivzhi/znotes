@@ -175,7 +175,12 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         let whole = model.of(e).map_or(its, |of| &model.elements[of]);
         let text = if its.description.is_empty() { &whole.description } else { &its.description };
         let comma = if n > 0 { "," } else { "" };
-        let _ = write!(out, "{comma}{{\"in\":{around},\"line\":{},\"shape\":\"{}\"", its.line, shape_name(shape));
+        let _ = write!(
+            out,
+            "{comma}{{\"in\":{around},\"line\":{},\"shape\":\"{}\"",
+            work.places.top(its.line),
+            shape_name(shape)
+        );
         field("name", &its.name, &mut out);
         field("about", &about(whole.kind, &whole.technology), &mut out);
         field("text", text, &mut out);
@@ -187,7 +192,12 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
     for (n, frame) in frames.all.iter().enumerate() {
         let comma = if n > 0 { "," } else { "" };
         let outer = frame.outer.map_or(-1, |f| f as i64);
-        let _ = write!(out, "{comma}{{\"in\":{outer},\"line\":{},\"group\":{}", frame.line, frame.about.is_empty());
+        let _ = write!(
+            out,
+            "{comma}{{\"in\":{outer},\"line\":{},\"group\":{}",
+            work.places.top(frame.line),
+            frame.about.is_empty()
+        );
         field("name", &frame.name, &mut out);
         field("about", &frame.about, &mut out);
         colors(&frame.look, &mut out);
@@ -207,7 +217,8 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
             Some(Dash::Dashed) | None => "dashed",
         };
         let comma = if n > 0 { "," } else { "" };
-        let _ = write!(out, "{comma}{{\"line\":{},\"dash\":\"{dash}\",\"back\":{is_response}", its.line);
+        let _ =
+            write!(out, "{comma}{{\"line\":{},\"dash\":\"{dash}\",\"back\":{is_response}", work.places.top(its.line));
         // The other one of the two is -1.
         for (name, frame, end) in [("from", "tail", its.from), ("to", "head", its.to)] {
             let (element, number) = match ends[&end] {

@@ -271,7 +271,7 @@ impl App {
             Ok(read) => read,
             Err(trouble) => return self.picture_failed(key, task, trouble),
         };
-        let includes = if language == Language::PlantUml { self.access_from(key, &text, base) } else { None };
+        let includes = self.access_from(key, language, &text, base);
         let view = self.view_of_picture(key, task).filter(|_| language == Language::Structurizr);
         let source = Source { language, dark: is_app_dark(), text, includes, view };
         self.pictures.last = self.pictures.last.wrapping_add(1);
