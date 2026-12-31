@@ -64,6 +64,18 @@ class MarkdownTestCase: XCTestCase {
         ["op": "pluginUntil", "name": "\(id)/test-state", "path": path("until-\(UUID().uuidString)"), "pattern": want, "timeout": timeout]
     }
 
+    /// The page takes a short message away after 4 s. If znotes stands still for longer than that right after a command, a
+    /// step that looks at the page comes too late. So the page remembers its messages from here on, for `noted`.
+    var rememberNotes: [String: Any] {
+        until("""
+        (() => { const note = document.getElementById('note'); globalThis.noted = [];
+          new MutationObserver(() => { if (note.textContent) noted.push(note.textContent); }).observe(note, { childList: true });
+          return 'remembers'; })()
+        """, "remembers")
+    }
+    /// Waits until the page has shown this message, also if it is gone already. Needs `rememberNotes` before the command.
+    func noted(_ want: String) -> [String: Any] { until("noted.join('\\n')", want) }
+
     /// The value of a JavaScript expression → `<name>.js`.
     func eval(_ js: String, _ name: String) -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-eval", "path": path(name + ".js"), "text": js, "pattern": "", "timeout": 20]
