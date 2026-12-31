@@ -1,3 +1,75 @@
+FILE own/archetypes.dsl
+VIEW SystemLandscapeView	all	System Landscape View			
+  E CustomElement	Till		A thing		Element,Metal
+  E Person	Anna	North	Somebody		Element,Person,One, tag,Late
+  E Person	Boris	North			Element,Person,One, tag,Own
+  E SoftwareSystem	Bank		Not ours		Element,Software System,Outer,Far,Remote,Partner
+  E SoftwareSystem	Post		Letters		Element,Software System,Outer,Far,Remote,Slow
+  E SoftwareSystem	Shop	North/Inner			Element,Software System
+  R Anna	Shop	Calls	TLS
+  R Bank	Post	Asks	TCP
+  R Boris	Shop	Looks	TCP
+  R Shop	Bank	Calls	TLS
+  R Till	Shop		
+VIEW SystemLandscapeView	tagged	System Landscape View			
+  E SoftwareSystem	Bank		Not ours		Element,Software System,Outer,Far,Remote,Partner
+  E SoftwareSystem	Post		Letters		Element,Software System,Outer,Far,Remote,Slow
+  R Bank	Post	Asks	TCP
+VIEW SystemLandscapeView	noProperties	System Landscape View			
+  E SoftwareSystem	Post		Letters		Element,Software System,Outer,Far,Remote,Slow
+VIEW SystemLandscapeView	wires	System Landscape View			
+  E CustomElement	Till		A thing		Element,Metal
+  E Person	Anna	North	Somebody		Element,Person,One, tag,Late
+  E Person	Boris	North			Element,Person,One, tag,Own
+  E SoftwareSystem	Bank		Not ours		Element,Software System,Outer,Far,Remote,Partner
+  E SoftwareSystem	Post		Letters		Element,Software System,Outer,Far,Remote,Slow
+  E SoftwareSystem	Shop	North/Inner			Element,Software System
+  R Anna	Shop	Calls	TLS
+  R Shop	Bank	Calls	TLS
+VIEW ContainerView	inside	Container View: Shop			
+  E Container	Shop/Database		Keeps		Element,Container,Data
+  E Container	Shop/Web	Front	Serves	Rust	Element,Container,Service,Second
+  E Person	Anna	North	Somebody		Element,Person,One, tag,Late
+  E Person	Boris	North			Element,Person,One, tag,Own
+  E SoftwareSystem	Bank		Not ours		Element,Software System,Outer,Far,Remote,Partner
+  R Anna	Shop/Web	Calls	TLS
+  R Boris	Shop/Web	Looks	TCP
+  R Shop/Web	Bank	Calls	TLS
+  R Shop/Web	Shop/Database		TCP
+VIEW ComponentView	parts	Component View: Shop - Web			
+  E Component	Shop/Web/Cart				Element,Component
+  E Component	Shop/Web/Pages			Rust module	Element,Component
+  E Container	Shop/Database		Keeps		Element,Container,Data
+  R Shop/Web/Cart	Shop/Database	Reads	ODBC
+  R Shop/Web/Pages	Shop/Web/Cart	Calls	TLS
+VIEW DeploymentView	live	Deployment View: Live			
+  E ContainerInstance	One/Two/Web#1				Container Instance
+  E ContainerInstance	Three/Database#1				Container Instance
+  E DeploymentNode	One	Rack	A host	Linux	Element,Deployment Node,Host	x1
+  E DeploymentNode	One/Two			BSD	Element,Deployment Node,Host,Small	x3
+  E DeploymentNode	Three		A host	Linux	Element,Deployment Node,Host	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node,Edge
+  R One	Three	Calls	TCP
+  R One/Edge	Three/Database#1		TCP
+  R One/Two/Web#1	One/Edge		TCP
+FILE own/bad-archetype-itself.dsl
+ERROR 7
+FILE own/bad-archetype-place.dsl
+ERROR 6
+FILE own/bad-archetype-relation-itself.dsl
+ERROR 4
+FILE own/bad-archetype-unknown.dsl
+ERROR 5
+FILE own/bad-archetype-word.dsl
+ERROR 5
+FILE own/bad-bulk-nothing.dsl
+ERROR 4
+FILE own/bad-bulk-relations.dsl
+ERROR 6
+FILE own/bad-bulk-word.dsl
+ERROR 5
+FILE own/bad-coupling.dsl
+ERROR 8
 FILE own/bad-environment.dsl
 ERROR 18
 FILE own/bad-in-deployment.dsl
@@ -26,6 +98,399 @@ FILE own/bad-without.dsl
 ERROR 13
 FILE own/bad-wrong-kind.dsl
 ERROR 9
+FILE own/bulk.dsl
+VIEW SystemLandscapeView	all	System Landscape View			
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  E SoftwareSystem	Bank				Element,Software System
+  E SoftwareSystem	Shop				Element,Software System,Known
+  R Clerk	Shop	Looks at	
+  R Guest	Shop	Asks	
+  R Shop	Bank	Reports	
+VIEW ComponentView	parts	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+  E Container	Shop/Database			SQL	Element,Container
+  E Container	Shop/Web				Element,Container
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  R Clerk	Shop/API/Orders	Looks at	
+  R Clerk	Shop/API/Stock	Looks at	
+  R Guest	Shop/API/Orders	Asks	
+  R Guest	Shop/API/Stock	Asks	
+  R Guest	Shop/Database	Peeks	SSH
+  R Shop/API/Orders	Shop/Database	Reads	ODBC
+  R Shop/API/Orders	Shop/Web	Tells	
+  R Shop/API/Stock	Shop/Database	Reads	ODBC
+  R Shop/API/Stock	Shop/Web	Tells	
+  R Shop/Web	Shop/Database	Fills	
+VIEW ComponentView	owners	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+VIEW ComponentView	ownerC	Component View: Shop - API			
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+VIEW ComponentView	high	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+  E Container	Shop/Database			SQL	Element,Container
+  E Container	Shop/Web				Element,Container
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  R Clerk	Shop/API/Orders	Looks at	
+  R Clerk	Shop/API/Stock	Looks at	
+  R Shop/API/Stock	Shop/Database	Reads	ODBC
+  R Shop/API/Stock	Shop/Web	Tells	
+  R Shop/Web	Shop/Database	Fills	
+VIEW ComponentView	low	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+  E Container	Shop/Database			SQL	Element,Container
+  E Container	Shop/Web				Element,Container
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  R Clerk	Shop/API/Orders	Looks at	
+  R Clerk	Shop/API/Stock	Looks at	
+  R Guest	Shop/API/Orders	Asks	
+  R Guest	Shop/API/Stock	Asks	
+  R Guest	Shop/Database	Peeks	SSH
+  R Shop/API/Orders	Shop/Database	Reads	ODBC
+  R Shop/API/Orders	Shop/Web	Tells	
+  R Shop/API/Stock	Shop/Web	Tells	
+  R Shop/Web	Shop/Database	Fills	
+VIEW ComponentView	secure	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+  E Container	Shop/Database			SQL	Element,Container
+  E Container	Shop/Web				Element,Container
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  R Guest	Shop/Database	Peeks	SSH
+VIEW ComponentView	rare	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+  E Container	Shop/Database			SQL	Element,Container
+  E Container	Shop/Web				Element,Container
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  R Guest	Shop/API/Orders	Asks	
+  R Guest	Shop/API/Stock	Asks	
+VIEW ComponentView	blue	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+  E Container	Shop/Database			SQL	Element,Container
+  E Container	Shop/Web				Element,Container
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  R Guest	Shop/API/Orders	Asks	
+  R Guest	Shop/API/Stock	Asks	
+  R Guest	Shop/Database	Peeks	SSH
+  R Shop/API/Orders	Shop/Database	Reads	ODBC
+  R Shop/API/Orders	Shop/Web	Tells	
+VIEW ComponentView	slow	Component View: Shop - API			
+  E Component	Shop/API/Orders		A part	Rust 2	Element,Component,Part,Small
+  E Component	Shop/API/Stock		A part	Rust 2	Element,Component,Part,Small
+  E Container	Shop/Database			SQL	Element,Container
+  E Container	Shop/Web				Element,Container
+  E Person	Clerk				Element,Person,Known
+  E Person	Guest				Element,Person,Far
+  R Clerk	Shop/API/Orders	Looks at	
+  R Clerk	Shop/API/Stock	Looks at	
+  R Guest	Shop/API/Orders	Asks	
+  R Guest	Shop/API/Stock	Asks	
+  R Guest	Shop/Database	Peeks	SSH
+  R Shop/API/Orders	Shop/Web	Tells	
+  R Shop/API/Stock	Shop/Web	Tells	
+  R Shop/Web	Shop/Database	Fills	
+VIEW DeploymentView	live	Deployment View: Live			
+  E ContainerInstance	One/API#1				Container Instance,Running
+  E ContainerInstance	One/Database#1				Container Instance,Running
+  E ContainerInstance	One/Web#1				Container Instance,Running
+  E ContainerInstance	Two/Web#1				Container Instance
+  E DeploymentNode	One				Element,Deployment Node	x1
+  E DeploymentNode	Two				Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+  R One/API#1	One/Database#1	Reads	ODBC
+  R One/API#1	One/Edge	Beats	
+  R One/API#1	One/Web#1	Tells	
+  R One/API#1	Two/Web#1	Tells	
+  R One/Database#1	One/Edge	Beats	
+  R One/Database#1	One/Edge	Logs	
+  R One/Edge	One/Web#1	Routes	
+  R One/Web#1	One/Database#1	Fills	
+  R One/Web#1	One/Edge	Again	
+  R One/Web#1	One/Edge	Beats	
+  R One/Web#1	One/Edge	Logs	UDP
+  R Two/Web#1	One/Database#1	Fills	
+  R Two/Web#1	One/Edge	Again	
+VIEW DeploymentView	only	Deployment View: Live			
+  E ContainerInstance	One/API#1				Container Instance,Running
+  E ContainerInstance	One/Database#1				Container Instance,Running
+  E ContainerInstance	One/Web#1				Container Instance,Running
+  E ContainerInstance	Two/Web#1				Container Instance
+  E DeploymentNode	One				Element,Deployment Node	x1
+  E DeploymentNode	Two				Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+  R One/Web#1	One/Edge	Again	
+  R One/Web#1	One/Edge	Beats	
+  R One/Web#1	One/Edge	Logs	UDP
+VIEW DeploymentView	watch	Deployment View: Live			
+  E ContainerInstance	One/API#1				Container Instance,Running
+  E ContainerInstance	One/Database#1				Container Instance,Running
+  E ContainerInstance	One/Web#1				Container Instance,Running
+  E ContainerInstance	Two/Web#1				Container Instance
+  E DeploymentNode	One				Element,Deployment Node	x1
+  E DeploymentNode	Two				Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+  R One/API#1	One/Database#1	Reads	ODBC
+  R One/API#1	One/Web#1	Tells	
+  R One/API#1	Two/Web#1	Tells	
+  R One/Edge	One/Web#1	Routes	
+  R One/Web#1	One/Database#1	Fills	
+  R One/Web#1	One/Edge	Again	
+  R Two/Web#1	One/Database#1	Fills	
+  R Two/Web#1	One/Edge	Again	
+FILE own/conditions.dsl
+VIEW ComponentView	byTechnology	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Container	Shop/Web			JS	Element,Container
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW ComponentView	notTechnology	Component View: Shop - API			
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E Person	Clerk				Element,Person,Staff
+  R Clerk	Shop/Web	Uses	HTTPS
+  R Shop/API/Stock	Shop/Database	Reads	
+VIEW ComponentView	technologyIsExact	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+VIEW ContainerView	byProperty	Container View: Shop			
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Person	Guest	Things			Element,Person
+VIEW ContainerView	oldValue	Container View: Shop			
+  E Container	Shop/Web			JS	Element,Container
+VIEW ContainerView	strangeProperty	Container View: Shop			
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+VIEW ComponentView	and	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+VIEW ComponentView	or	Component View: Shop - API			
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Person	Clerk				Element,Person,Staff
+  E Person	Guest	Things			Element,Person
+VIEW ComponentView	onlyTwo	Component View: Shop - API			
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+VIEW ComponentView	onlyTwoOr	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+VIEW ComponentView	andIsFirst	Component View: Shop - API			
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+VIEW ComponentView	orInside	Component View: Shop - API			
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+VIEW ComponentView	names	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Web			JS	Element,Container
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW SystemLandscapeView	groups	System Landscape View			
+  E Person	Guest	Things			Element,Person
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  E SoftwareSystem	Shop	Things/Ours			Element,Software System
+  R Guest	Shop	Visits	HTTPS
+  R Shop	Bank	Pays	
+VIEW SystemLandscapeView	notGroup	System Landscape View			
+  E CustomElement	Thing	Things			Element,Metal
+  E Person	Clerk				Element,Person,Staff
+VIEW SystemLandscapeView	innerGroup	System Landscape View			
+  E Person	Clerk				Element,Person,Staff
+  E SoftwareSystem	Shop	Things/Ours			Element,Software System
+  R Clerk	Shop	Uses	HTTPS
+VIEW ContainerView	aroundGroup	Container View: Shop			
+  E Container	Shop/API	Back		Rust	Element,Container,Back
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  R Shop/API	Shop/Database	Reads	
+  R Shop/API	Shop/Database	Writes	
+  R Shop/Web	Shop/API	Calls	
+VIEW ContainerView	fromGroup	Container View: Shop			
+  E Container	Shop/API	Back		Rust	Element,Container,Back
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E Person	Clerk				Element,Person,Staff
+  E Person	Guest	Things			Element,Person
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Clerk	Shop/Web	Uses	HTTPS
+  R Guest	Shop/Web	Visits	HTTPS
+VIEW ContainerView	toGroup	Container View: Shop			
+  E Container	Shop/API	Back		Rust	Element,Container,Back
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E Person	Clerk				Element,Person,Staff
+  R Clerk	Shop/Web	Uses	HTTPS
+VIEW ComponentView	sources	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/API/Stock	Shop/Database	Reads	
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW ComponentView	sourcesByCondition	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW ComponentView	arrowOfConditions	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Shop/API/Orders	Bank	Pays	
+  R Shop/API/Stock	Shop/Database	Reads	
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW ComponentView	firstTwoOfArrow	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Shop/API/Orders	Bank	Pays	
+  R Shop/API/Stock	Shop/Database	Reads	
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW ContainerView	relationProperty	Container View: Shop			
+  E Container	Shop/API	Back		Rust	Element,Container,Back
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E Person	Clerk				Element,Person,Staff
+  E Person	Guest	Things			Element,Person
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Guest	Shop/Web	Visits	HTTPS
+  R Shop/API	Bank	Pays	
+  R Shop/API	Shop/Database	Reads	
+  R Shop/API	Shop/Database	Writes	
+  R Shop/Web	Shop/API	Calls	
+VIEW SystemLandscapeView	impliedProperty	System Landscape View			
+  E CustomElement	Thing	Things			Element,Metal
+  E Person	Clerk				Element,Person,Staff
+  E Person	Guest	Things			Element,Person
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  E SoftwareSystem	Shop	Things/Ours			Element,Software System
+  R Guest	Shop	Visits	HTTPS
+  R Shop	Bank	Pays	
+  R Thing	Bank	Beeps	
+VIEW ComponentView	relationOr	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/API/Stock	Shop/Database	Reads	
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW ComponentView	mixed	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Web			JS	Element,Container
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Shop/API/Orders	Bank	Pays	
+  R Shop/Web	Shop/API/Orders	Calls	
+VIEW ComponentView	notCondition	Component View: Shop - API			
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  E Container	Shop/Web			JS	Element,Container
+  E CustomElement	Thing	Things			Element,Metal
+  E Person	Clerk				Element,Person,Staff
+  E Person	Guest	Things			Element,Person
+  E SoftwareSystem	Bank	Later			Element,Software System,Old
+  R Clerk	Shop/Web	Uses	HTTPS
+  R Guest	Shop/Web	Visits	HTTPS
+  R Thing	Bank	Beeps	
+VIEW ComponentView	couplingOfCondition	Component View: Shop - API			
+  E Component	Shop/API/Orders			Rust	Element,Component,Core
+  E Component	Shop/API/Stock			Go	Element,Component,Core,Old
+  E Container	Shop/Database	Back		SQL	Element,Container,Back,Old
+  R Shop/API/Orders	Shop/API/Stock	Asks	
+  R Shop/API/Stock	Shop/Database	Reads	
+VIEW DeploymentView	byTechnologyLive	Deployment View: Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E ContainerInstance	One/Two/API#1				Container Instance
+  E ContainerInstance	One/Two/Web#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E DeploymentNode	One/Two	Rack		BSD	Element,Deployment Node	x1
+  E DeploymentNode	Three			Linux	Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+  E SoftwareSystemInstance	Three/Bank#1				Software System Instance
+  R One/Two/API#1	One/Database#1	Reads	
+  R One/Two/API#1	One/Database#1	Writes	
+  R One/Two/API#1	Three/Bank#1	Pays	
+  R One/Two/Web#1	One/Two/API#1	Calls	
+VIEW DeploymentView	instancesByTechnology	Deployment View: Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+VIEW DeploymentView	notTechnologyLive	Deployment View: Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E ContainerInstance	One/Two/API#1				Container Instance
+  E ContainerInstance	One/Two/Web#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E DeploymentNode	One/Two	Rack		BSD	Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+  R One/Two/API#1	One/Database#1	Reads	
+  R One/Two/API#1	One/Database#1	Writes	
+  R One/Two/Web#1	One/Two/API#1	Calls	
+VIEW DeploymentView	byPropertyLive	Deployment View: Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E ContainerInstance	One/Two/API#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E DeploymentNode	One/Two	Rack		BSD	Element,Deployment Node	x1
+  R One/Two/API#1	One/Database#1	Reads	
+  R One/Two/API#1	One/Database#1	Writes	
+VIEW DeploymentView	couplingLive	Deployment View: Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E ContainerInstance	One/Two/API#1				Container Instance
+  E ContainerInstance	One/Two/Web#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E DeploymentNode	One/Two	Rack		BSD	Element,Deployment Node	x1
+  R One/Two/API#1	One/Database#1	Reads	
+  R One/Two/API#1	One/Database#1	Writes	
+  R One/Two/Web#1	One/Two/API#1	Calls	
+VIEW DeploymentView	groupLive	Deployment View: Live			
+  E ContainerInstance	One/Two/API#1				Container Instance
+  E ContainerInstance	One/Two/Web#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E DeploymentNode	One/Two	Rack		BSD	Element,Deployment Node	x1
+  R One/Two/Web#1	One/Two/API#1	Calls	
+VIEW DeploymentView	andLive	Deployment View: Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+VIEW DeploymentView	notNameLive	Deployment View: Live			
+VIEW DeploymentView	arrowLive	Deployment View: Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E ContainerInstance	One/Two/API#1				Container Instance
+  E ContainerInstance	One/Two/Web#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E DeploymentNode	One/Two	Rack		BSD	Element,Deployment Node	x1
+  E DeploymentNode	Three			Linux	Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+  E SoftwareSystemInstance	Three/Bank#1				Software System Instance
+  R One/Two/API#1	One/Database#1	Reads	
+  R One/Two/API#1	One/Database#1	Writes	
+  R One/Two/API#1	Three/Bank#1	Pays	
+VIEW DeploymentView	relationLive	Deployment View: Shop - Live			
+  E ContainerInstance	One/Database#1				Container Instance
+  E ContainerInstance	One/Two/API#1				Container Instance
+  E ContainerInstance	One/Two/Web#1				Container Instance
+  E DeploymentNode	One			Linux	Element,Deployment Node	x1
+  E DeploymentNode	One/Two	Rack		BSD	Element,Deployment Node	x1
+  E DeploymentNode	Three			Linux	Element,Deployment Node	x1
+  E InfrastructureNode	One/Edge			nginx	Element,Infrastructure Node
+  E SoftwareSystemInstance	Three/Bank#1				Software System Instance
+  R One/Two/API#1	Three/Bank#1	Pays	
+  R One/Two/Web#1	One/Two/API#1	Calls	
 FILE own/deployment-made.dsl
 VIEW SystemLandscapeView		System Landscape View			
   E SoftwareSystem	Alpha				Element,Software System
@@ -751,6 +1216,81 @@ VIEW DeploymentView	AmazonWebServicesDeployment	Deployment View: Spring PetClini
   R Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1	Amazon Web Services/US-East-1/Amazon RDS/MySQL/Database#1	Reads from and writes to	MySQL Protocol/SSL
   R Amazon Web Services/US-East-1/Elastic Load Balancer	Amazon Web Services/US-East-1/Autoscaling group/Amazon EC2/Web Application#1	Forwards requests to	HTTPS
   R Amazon Web Services/US-East-1/Route 53	Amazon Web Services/US-East-1/Elastic Load Balancer	Forwards requests to	HTTPS
+FILE upstream/archetypes-for-custom-elements.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E CustomElement	B				Element,Hardware System
+  E SoftwareSystem	A				Element,Software System
+  R A	B	Gets data from	
+VIEW SystemContextView		System Context View: A			
+  E CustomElement	B				Element,Hardware System
+  E SoftwareSystem	A				Element,Software System
+  R A	B	Gets data from	
+FILE upstream/archetypes-for-defaults.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A		Default Description		Element,Software System,Default Tag
+  E SoftwareSystem	B		Default Description		Element,Software System,Default Tag
+  R A	B	Default Description	Default Technology
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A		Default Description		Element,Software System,Default Tag
+  E SoftwareSystem	B		Default Description		Element,Software System,Default Tag
+  R A	B	Default Description	Default Technology
+VIEW SystemContextView		System Context View: B			
+  E SoftwareSystem	A		Default Description		Element,Software System,Default Tag
+  E SoftwareSystem	B		Default Description		Element,Software System,Default Tag
+  R A	B	Default Description	Default Technology
+FILE upstream/archetypes-for-extension.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A		Description of A.		Element,Software System,Default Tag
+  E SoftwareSystem	B		Description of B.		Element,Software System,Default Tag,External Software System
+  R A	B	Makes API calls to	HTTPS
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A		Description of A.		Element,Software System,Default Tag
+  E SoftwareSystem	B		Description of B.		Element,Software System,Default Tag,External Software System
+  R A	B	Makes API calls to	HTTPS
+VIEW SystemContextView		System Context View: B			
+  E SoftwareSystem	A		Description of A.		Element,Software System,Default Tag
+  E SoftwareSystem	B		Description of B.		Element,Software System,Default Tag,External Software System
+  R A	B	Makes API calls to	HTTPS
+FILE upstream/archetypes-for-implicit-relationships.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R B	A	Makes API calls to	HTTPS
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R B	A	Makes API calls to	HTTPS
+VIEW SystemContextView		System Context View: B			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	B				Element,Software System
+  R B	A	Makes API calls to	HTTPS
+FILE upstream/archetypes.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	X				Element,Software System
+  R A	X	Makes API calls using	HTTPS
+VIEW SystemContextView		System Context View: A			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	X				Element,Software System
+  R A	X	Makes API calls using	HTTPS
+VIEW SystemContextView		System Context View: X			
+  E SoftwareSystem	A				Element,Software System
+  E SoftwareSystem	X				Element,Software System
+  R A	X	Makes API calls using	HTTPS
+VIEW ContainerView		Container View: X			
+  E Container	X/Customer API	Customer Service		Spring Boot	Element,Container,Application,Spring Boot
+  E Container	X/Customer database	Customer Service			Element,Container,Datastore
+  E SoftwareSystem	A				Element,Software System
+  R A	X/Customer API	Makes API calls using	HTTPS
+  R X/Customer API	X/Customer database		
+VIEW ComponentView		Component View: X - Customer API			
+  E Component	X/Customer API/Customer Controller			Spring MVC REST Controller	Element,Component,Spring MVC REST Controller
+  E Component	X/Customer API/Customer Repository			Spring Data Repository	Element,Component,Spring Data Repository
+  E Container	X/Customer database	Customer Service			Element,Container,Datastore
+  E SoftwareSystem	A				Element,Software System
+  R A	X/Customer API/Customer Controller	Makes API calls using	HTTPS
+  R X/Customer API/Customer Controller	X/Customer API/Customer Repository		
+  R X/Customer API/Customer Repository	X/Customer database		
 FILE upstream/big-bank-plc.dsl
 VIEW SystemLandscapeView	SystemLandscape	System Landscape View			
   E Person	Back Office Staff	Big Bank plc	Administration and support staff within the bank.		Element,Person,Bank Staff
@@ -879,6 +1419,69 @@ VIEW DeploymentView	LiveDeployment	Deployment View: Internet Banking System - Li
   R Big Bank plc/bigbank-web***/Apache Tomcat/Web Application#1	Customer's computer/Web Browser/Single-Page Application#1	Delivers to the customer's web browser	
   R Customer's computer/Web Browser/Single-Page Application#1	Big Bank plc/bigbank-api***/Apache Tomcat/API Application#1	Makes API calls to	JSON/HTTPS
   R Customer's mobile device/Mobile App#1	Big Bank plc/bigbank-api***/Apache Tomcat/API Application#1	Makes API calls to	JSON/HTTPS
+FILE upstream/bulk-operations.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System 1				Element,Software System
+  E SoftwareSystem	Software System 2				Element,Software System
+  R User	Software System 1	Uses 1	
+  R User	Software System 2	Uses	
+VIEW SystemContextView		System Context View: Software System 1			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System 1				Element,Software System
+  R User	Software System 1	Uses 1	
+VIEW ContainerView		Container View: Software System 1			
+  E Container	Software System 1/Application				Element,Container
+  E Container	Software System 1/Database Schema				Element,Container
+  E Person	User				Element,Person
+  R Software System 1/Application	Software System 1/Database Schema	Uses 1	
+  R User	Software System 1/Application	Uses 1	
+VIEW ComponentView		Component View: Software System 1 - Application			
+  E Component	Software System 1/Application/ComponentA				Element,Component,Tag 1
+  E Component	Software System 1/Application/ComponentB				Element,Component,Tag 1
+  E Component	Software System 1/Application/ComponentC				Element,Component,Tag 1
+  E Container	Software System 1/Database Schema				Element,Container
+  E Person	User				Element,Person
+  R Software System 1/Application/ComponentA	Software System 1/Database Schema	Uses 1	
+  R Software System 1/Application/ComponentA	Software System 1/Database Schema	Uses 2	
+  R Software System 1/Application/ComponentB	Software System 1/Database Schema	Uses 1	
+  R Software System 1/Application/ComponentB	Software System 1/Database Schema	Uses 2	
+  R Software System 1/Application/ComponentC	Software System 1/Database Schema	Uses 1	
+  R Software System 1/Application/ComponentC	Software System 1/Database Schema	Uses 2	
+  R User	Software System 1/Application/ComponentA	Uses 1	
+  R User	Software System 1/Application/ComponentB	Uses 1	
+  R User	Software System 1/Application/ComponentC	Uses 1	
+VIEW SystemContextView		System Context View: Software System 2			
+  E Person	User				Element,Person
+  E SoftwareSystem	Software System 2				Element,Software System
+  R User	Software System 2	Uses	
+VIEW ContainerView		Container View: Software System 2			
+  E Container	Software System 2/Application				Element,Container
+  E Container	Software System 2/Database Schema				Element,Container
+  E Person	User				Element,Person
+  R Software System 2/Application	Software System 2/Database Schema	Uses 1	
+  R User	Software System 2/Application	Uses	
+VIEW ComponentView		Component View: Software System 2 - Application			
+  E Component	Software System 2/Application/ComponentA				Element,Component,Tag 1
+  E Component	Software System 2/Application/ComponentB				Element,Component,Tag 1
+  E Component	Software System 2/Application/ComponentC				Element,Component,Tag 1
+  E Container	Software System 2/Database Schema				Element,Container
+  E Person	User				Element,Person
+  R Software System 2/Application/ComponentA	Software System 2/Database Schema	Uses 1	
+  R Software System 2/Application/ComponentA	Software System 2/Database Schema	Uses 2	
+  R Software System 2/Application/ComponentA	Software System 2/Database Schema	Uses 3	
+  R Software System 2/Application/ComponentA	Software System 2/Database Schema	Uses 4	
+  R Software System 2/Application/ComponentB	Software System 2/Database Schema	Uses 1	
+  R Software System 2/Application/ComponentB	Software System 2/Database Schema	Uses 2	
+  R Software System 2/Application/ComponentB	Software System 2/Database Schema	Uses 3	
+  R Software System 2/Application/ComponentB	Software System 2/Database Schema	Uses 4	
+  R Software System 2/Application/ComponentC	Software System 2/Database Schema	Uses 1	
+  R Software System 2/Application/ComponentC	Software System 2/Database Schema	Uses 2	
+  R Software System 2/Application/ComponentC	Software System 2/Database Schema	Uses 3	
+  R Software System 2/Application/ComponentC	Software System 2/Database Schema	Uses 4	
+  R User	Software System 2/Application/ComponentA	Uses	
+  R User	Software System 2/Application/ComponentB	Uses	
+  R User	Software System 2/Application/ComponentC	Uses	
 FILE upstream/color-schemes.dsl
 VIEW SystemLandscapeView		System Landscape View			
 FILE upstream/constant.dsl
@@ -1066,6 +1669,52 @@ VIEW ContainerView		Container View: A
   E Container	A/B				Element,Container
 VIEW ComponentView		Component View: A - B			
   E Component	A/B/C				Element,Component
+FILE upstream/find-elements-in-flat-group.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User				Element,Person
+  E SoftwareSystem	A	Group			Element,Software System
+  E SoftwareSystem	B	Group			Element,Software System
+  E SoftwareSystem	C	Group			Element,Software System
+  R User	A	Uses	
+  R User	B	Uses	
+  R User	C	Uses	
+VIEW SystemContextView		System Context View: A			
+  E Person	User				Element,Person
+  E SoftwareSystem	A	Group			Element,Software System
+  R User	A	Uses	
+VIEW SystemContextView		System Context View: B			
+  E Person	User				Element,Person
+  E SoftwareSystem	B	Group			Element,Software System
+  R User	B	Uses	
+VIEW SystemContextView		System Context View: C			
+  E Person	User				Element,Person
+  E SoftwareSystem	C	Group			Element,Software System
+  R User	C	Uses	
+FILE upstream/find-elements-in-nested-group.dsl
+VIEW SystemLandscapeView		System Landscape View			
+  E Person	User 1				Element,Person
+  E Person	User 2				Element,Person
+  E SoftwareSystem	A	Department 1/Team 1			Element,Software System
+  E SoftwareSystem	B	Department 1/Team 2			Element,Software System
+  E SoftwareSystem	C	Department 1/Team 3			Element,Software System
+  R User 1	A	Uses	
+  R User 1	B	Uses	
+  R User 1	C	Uses	
+  R User 2	A	Uses	
+VIEW SystemContextView		System Context View: A			
+  E Person	User 1				Element,Person
+  E Person	User 2				Element,Person
+  E SoftwareSystem	A	Department 1/Team 1			Element,Software System
+  R User 1	A	Uses	
+  R User 2	A	Uses	
+VIEW SystemContextView		System Context View: B			
+  E Person	User 1				Element,Person
+  E SoftwareSystem	B	Department 1/Team 2			Element,Software System
+  R User 1	B	Uses	
+VIEW SystemContextView		System Context View: C			
+  E Person	User 1				Element,Person
+  E SoftwareSystem	C	Department 1/Team 3			Element,Software System
+  R User 1	C	Uses	
 FILE upstream/getting-started-short.dsl
 VIEW SystemContextView		System Context View: Software System			
   E Person	User		A user of my software system.		Element,Person
@@ -1294,6 +1943,46 @@ VIEW SystemLandscapeView		System Landscape View
   E SoftwareSystem	A				Element,Software System
   E SoftwareSystem	B				Element,Software System
   R A	B		
+FILE upstream/test.dsl
+VIEW CustomView	CustomDiagram	Custom View: Title	Title	Description	
+VIEW SystemContextView	SystemContext	System Context View: Software System	Title	Description	
+  E Person	User		Description		Element,Person,Tag
+  E SoftwareSystem	Software System	Organisation - Group	Description		Element,Software System,Tag
+  R User	Software System	Visits	HTTPS
+VIEW ContainerView	Containers	Container View: Software System	Title	Description	
+  E Container	Software System/Web Application		Description	Technology	Element,Container,Tag
+  E Person	User		Description		Element,Person,Tag
+  R User	Software System/Web Application	Visits	HTTPS
+VIEW ComponentView	Components	Component View: Software System - Web Application	Title	Description	
+  E Component	Software System/Web Application/HomePageController		Description	Spring MVC Controller	Element,Component,Tag,Tag 1,Tag 2,Tag 3
+  E Person	User		Description		Element,Person,Tag
+  R User	Software System/Web Application/HomePageController	Visits	HTTPS
+VIEW FilteredView	Filtered1	Filtered: System Landscape View	Title	Description	
+  E Person	User		Description		Element,Person,Tag
+  E SoftwareSystem	E-mail System	Organisation - Group	Description		Element,Software System,Tag
+  E SoftwareSystem	Software System	Organisation - Group	Description		Element,Software System,Tag
+  R User	Software System	Visits	HTTPS
+VIEW FilteredView	Filtered2	Filtered: System Landscape View	Filtered view	Description	
+  E Person	User		Description		Element,Person,Tag
+  E SoftwareSystem	E-mail System	Organisation - Group	Description		Element,Software System,Tag
+  E SoftwareSystem	Software System	Organisation - Group	Description		Element,Software System,Tag
+  R User	Software System	Visits	HTTPS
+VIEW DynamicView	Dynamic	Dynamic View: Software System - Web Application	Title	Description	
+  E Component	Software System/Web Application/HomePageController		Description	Spring MVC Controller	Element,Component,Tag,Tag 1,Tag 2,Tag 3
+  E Person	User		Description		Element,Person,Tag
+  S 1	User	>	Software System/Web Application/HomePageController	Requests via web browser	HTTPS
+  S 2	User	<	Software System/Web Application/HomePageController	Visits	HTTPS
+VIEW DeploymentView	Deployment-Development	Deployment View: Development	Title	Description	
+  E DeploymentNode	Amazon Web Services		Description	Technology	Element,Deployment Node,Tag	x1
+  E SoftwareSystemInstance	Amazon Web Services/Software System#1				Software System Instance
+  E SoftwareSystemInstance	Amazon Web Services/Software System#2				Software System Instance
+VIEW DeploymentView	Deployment-Live	Deployment View: Live	Title	Description	default
+  E ContainerInstance	Amazon Web Services/Amazon Web Services - EC2/Web Application#1				Container Instance
+  E ContainerInstance	Amazon Web Services/Amazon Web Services - EC2/Web Application#2				Container Instance
+  E DeploymentNode	Amazon Web Services		Description	Technology	Element,Deployment Node,Tag	x1
+  E DeploymentNode	Amazon Web Services/Amazon Web Services - EC2		Description	Technology	Element,Deployment Node,Tag	x1
+  E InfrastructureNode	Amazon Web Services/Elastic Load Balancer		Description	Technology	Element,Infrastructure Node,Tag
+VIEW ImageView		logo.png	logo.png		
 FILE upstream/text-block.dsl
 VIEW ImageView	image				
 FILE upstream/this.dsl

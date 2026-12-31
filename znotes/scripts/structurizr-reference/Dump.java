@@ -38,7 +38,9 @@ public class Dump {
 
     static String step(RelationshipView v) {
         Relationship r = v.getRelationship();
-        String description = v.getDescription() == null || v.getDescription().isEmpty() ? r.getDescription() : v.getDescription();
+        // `a -> b {`: this version takes `{` for a description, and znotes does not.
+        boolean none = v.getDescription() == null || v.getDescription().isEmpty() || v.getDescription().equals("{");
+        String description = none ? r.getDescription() : v.getDescription();
         String sign = Boolean.TRUE.equals(v.isResponse()) ? "<" : ">";
         return String.join("\t", "  S " + word(v.getOrder()), path(r.getSource()), sign, path(r.getDestination()), word(description), word(r.getTechnology()));
     }
