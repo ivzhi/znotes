@@ -167,7 +167,11 @@
     `<text x="${n1(x)}" y="${n1(y + l.y)}" font-size="${l.size}"${l.bold ? ' font-weight="bold"' : ''} text-anchor="${anchor}" fill="${fill}">${escape(l.line)}</text>`)).join('');
   /** A label stands over lines, and what is under it is hardly seen. */
   const under = ({ w, h }, x, y, colors) => `<rect x="${n1(x - 3)}" y="${n1(y - 1)}" width="${n1(w + 6)}" height="${n1(h + 2)}" fill="${colors.back}" fill-opacity="0.88"/>`;
-  const from = (line, content) => `<g data-line="${Number(line)}">${content}</g>`;
+  /** `it`: what the scene says about it. The plugin decides which address is a link (diagram_map.rs). */
+  const from = ({ line, url }, content) => {
+    const part = `<g data-line="${Number(line)}">${content}</g>`;
+    return url ? `<a href="${escape(url)}">${part}</a>` : part;
+  };
 
   /** How much more place a shape needs than its text: at the sides, above and below. */
   const MORE = { box: [0, 0, 0], person: [0, 34, 0], cylinder: [0, 16, 6], pipe: [14, 0, 0] };
@@ -223,9 +227,9 @@
       // The look is meant for the page of Structurizr: what cannot be seen on this one gets another color.
       const isSeen = f.fore && Math.abs(light(f.fore) - light(behind.back)) > 60;
       const fore = isSeen ? f.fore : f.back ? readable(f.back) : colors.dim;
-      frames.push(from(f.line, `<rect x="${n1(x0)}" y="${n1(H - y1)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" rx="4" fill="${f.back ?? 'none'}" stroke="${edge}"${dash}/>`));
+      frames.push(from(f, `<rect x="${n1(x0)}" y="${n1(H - y1)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" rx="4" fill="${f.back ?? 'none'}" stroke="${edge}"${dash}/>`));
       const [x, y] = [x0 + 10, H - y0 - f.block.h - 8];
-      labels.push(from(f.line, under(f.block, x, y, behind) + words(f.block, x, y, fore, 'start')));
+      labels.push(from(f, under(f.block, x, y, behind) + words(f.block, x, y, fore, 'start')));
     });
     for (const e of result.edges ?? []) {
       const r = scene.relations[Number(e.id)];
@@ -241,11 +245,11 @@
       const touch = tip ? numbers(tip.slice(2)) : curve.at(-1), more = down(scene.nodes[target], touch, known.get(`n${target}`));
       const last = more ? [touch[0], touch[1] - more + 8] : curve.at(-1), end = [touch[0], touch[1] - more];
       const [dx, dy] = [(end[1] - last[1]) * 0.4, (end[0] - last[0]) * 0.4];
-      lines.push(from(r.line, `<path d="M${point([start[0], start[1] - reach])}${reach ? `L${point(start)}` : ''}C${curve.slice(1).map(point).join(' ')}${more ? `L${point(touch)}L${point(last)}` : ''}" fill="none" stroke="${fore}" stroke-width="1.4"${DASHES[r.dash] ?? ''}/>`
+      lines.push(from(r, `<path d="M${point([start[0], start[1] - reach])}${reach ? `L${point(start)}` : ''}C${curve.slice(1).map(point).join(' ')}${more ? `L${point(touch)}L${point(last)}` : ''}" fill="none" stroke="${fore}" stroke-width="1.4"${DASHES[r.dash] ?? ''}/>`
         + `<path d="M${point(end)}L${point([last[0] - dx, last[1] + dy])}L${point([last[0] + dx, last[1] - dy])}Z" fill="${fore}"/>`));
       if (e.lp && r.block.lines.length) {
         const [x, y] = numbers(e.lp), { w, h } = r.block;
-        labels.push(from(r.line, under(r.block, x - w / 2, H - y - h / 2, colors) + words(r.block, x, H - y - h / 2, r.fore ?? colors.dim, 'middle')));
+        labels.push(from(r, under(r.block, x - w / 2, H - y - h / 2, colors) + words(r.block, x, H - y - h / 2, r.fore ?? colors.dim, 'middle')));
       }
     }
     scene.nodes.forEach((n, i) => {
@@ -255,7 +259,7 @@
       const edge = n.edge ?? (n.back ? darker(n.back) : colors.edge);
       const fore = n.fore ?? (n.back ? readable(n.back) : colors.fore);
       const middle = top + above + (n.h - above - below - n.block.h) / 2;
-      nodes.push(from(n.line, shape(n.shape, left, top, n.w, n.h, `fill="${back}" stroke="${edge}"`) + words(n.block, x, middle, fore, 'middle')));
+      nodes.push(from(n, shape(n.shape, left, top, n.w, n.h, `fill="${back}" stroke="${edge}"`) + words(n.block, x, middle, fore, 'middle')));
     });
 
     // What the author says about the whole view.

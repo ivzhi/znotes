@@ -36,7 +36,7 @@ pub const LARGEST_VIEWS: usize = 128 << 10;
 pub const LARGEST_VIEW_NAME: usize = 160;
 pub const LARGEST_VIEW_KEY: usize = 80;
 
-const DRAW: &[u8; 4] = b"ZND5";
+const DRAW: &[u8; 4] = b"ZND6";
 const COLLECT: &[u8; 4] = b"ZNC2";
 const RASTER: &[u8; 4] = b"ZNP1";
 const DRAWN: &[u8; 4] = b"ZNS2";
@@ -94,6 +94,8 @@ pub enum Request {
         bounds: Bounds,
         /// `View::id`, of a text with several views. `None`, or one that the text does not have: the default view.
         view: Option<u64>,
+        /// The key of the only view that is wanted, also of one that is not in the list. The answer has no list then.
+        key: Option<String>,
     },
     /// What does the text include, if there is nothing in any file? The answer is `Paths`.
     Collect {
@@ -372,7 +374,12 @@ impl Request {
                     [1] => Some(array(from).map(u64::from_le_bytes)?),
                     _ => return Err(wrong("unknown view")),
                 };
-                Request::Draw { dark: dark == 1, font, text: its, files, links, bounds, view }
+                let key = match array(from)? {
+                    [0] => None,
+                    [1] => Some(text(from, LARGEST_NOTE)?),
+                    _ => return Err(wrong("unknown key")),
+                };
+                Request::Draw { dark: dark == 1, font, text: its, files, links, bounds, view, key }
             }
             COLLECT => Request::Collect { text: text(from, LARGEST_TEXT)?, until: decimal(from)? },
             RASTER => {
@@ -537,7 +544,7 @@ impl Request {
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Request::Draw { dark, font, text, files, links, bounds, view } => {
+            Request::Draw { dark, font, text, files, links, bounds, view, key } => {
                 out.extend(DRAW);
                 out.push(u8::from(*dark));
                 put_note(&mut out, font);
@@ -554,6 +561,9 @@ impl Request {
                 out.extend(bounds.most.to_le_bytes());
                 out.push(u8::from(view.is_some()));
                 out.extend(view.iter().flat_map(|v| v.to_le_bytes()));
+                out.push(u8::from(key.is_some()));
+                // The keys of views are shorter: one that is cut is none of them.
+                key.iter().for_each(|k| put_note(&mut out, k));
             }
             Request::Collect { text, until } => {
                 out.extend(COLLECT);

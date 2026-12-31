@@ -3716,6 +3716,14 @@
         "ru": "Выше нет вида с ключом {}, к которому можно применить filtered",
         "text": "Não há acima nenhuma visão com a chave {} à qual filtered possa ser aplicado"
       },
+      "There is no view with the key {}. The file has: {}": {
+        "ru": "Нет вида с ключом {}. В файле есть: {}",
+        "text": "Não há visão com a chave {}. O arquivo tem: {}"
+      },
+      "There is no view with the key {}: views in the file have no keys": {
+        "ru": "Нет вида с ключом {}: в файле у видов нет ключей",
+        "text": "Não há visão com a chave {}: as visões do arquivo não têm chaves"
+      },
       "There is nothing to show: the text has no elements": {
         "ru": "Нечего показывать: в тексте нет ни одного элемента",
         "text": "Não há nada para mostrar: o texto não tem elementos"

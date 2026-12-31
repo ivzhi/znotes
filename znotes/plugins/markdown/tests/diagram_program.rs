@@ -119,7 +119,7 @@ fn drawer_with(program: &Path, longest: Duration, idle: Duration) -> (Drawer, An
 }
 
 fn source(text: &str) -> Source {
-    Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None, view: None }
+    Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None, view: None, key: None }
 }
 
 fn plantuml(text: &str) -> Source {
@@ -186,6 +186,7 @@ impl Raw {
             links: vec![],
             bounds: Bounds::NONE,
             view,
+            key: None,
         };
         send(self.0.stdin.as_mut().unwrap(), &request.bytes()).unwrap();
         read_view(self.0.stdout.as_mut().unwrap(), |_| ()).unwrap()
@@ -689,8 +690,10 @@ fn elements_have_lines() {
     ];
     let mut wrong = Vec::new();
     for (language, text, elements) in all {
-        let drawing =
-            drawn(&drawer, Source { language, dark: false, text: (&*text).into(), includes: None, view: None });
+        let drawing = drawn(
+            &drawer,
+            Source { language, dark: false, text: (&*text).into(), includes: None, view: None, key: None },
+        );
         for (words, line) in elements {
             // All over the words: what is under them must not show through.
             let [x, y, w, h] = area_of(&drawing, words);
@@ -1330,6 +1333,66 @@ fn addresses_of_structurizr() {
     assert_eq!(tab.draw_model(&d, good), placed(4, Some(("https://a.b/x/b.dsl", 2)), disk));
 }
 
+/// FR-23, AC-14: a link stands in the text of the diagram itself, whole, and leads where links of other diagrams may.
+#[test]
+fn links_of_structurizr() {
+    let mut tab = Tab::new("dsl-links");
+    let d = drawer(Path::new(&*PROGRAM));
+    tab.write(
+        "key.dsl",
+        "!const KEY https://evil.example\nfar = person Far {\nurl https://evil.example/far\n}\nnear = person Near {\nurl https://a.b/1\n}",
+    );
+    let long = "https://a.b:8080/x?y=1&z=\\\"<a>'#c";
+    let whole = long.replace('\\', "");
+    let text = format!(
+        "!include key.dsl\nann = person Ann {{\nurl https://a.b/1\n}}\nshop = softwareSystem Shop {{\nurl \"{long}\"\n}}\nann -> shop Buys {{\nurl docs/x.md\n}}"
+    );
+    let drawing = tab.draw_model(&d, &text).unwrap();
+    assert!(!drawing.svg.contains("<a") && !drawing.svg.contains("a.b"), "{}", drawing.svg);
+    let link = |words: &str| at(&drawing, words).map(|s| (s.line, s.link.as_deref()));
+    assert_eq!(link("Ann"), Some((4, Some("https://a.b/1"))));
+    assert_eq!(link("Shop"), Some((7, Some(&*whole))));
+    assert_eq!(link("Buys"), Some((10, Some("docs/x.md"))));
+    assert_eq!(link("Far"), Some((3, None)), "it is written only in the file");
+    assert_eq!(link("Near"), Some((3, Some("https://a.b/1"))));
+    for bad in [
+        "javascript:alert(1)",
+        "\"java script:x\"",
+        "file:///etc/hosts",
+        "data:text/html,x",
+        "//a.b/x",
+        "${KEY}/x",
+        "https://a.b/${KEY}",
+        "https://a.b/${NOTHING}",
+        "{workspace}/diagrams#x",
+        "\"\"",
+    ] {
+        let drawing = tab.draw_model(&d, &format!("!include key.dsl\nperson Ann {{\nurl {bad}\n}}")).unwrap();
+        assert_eq!(at(&drawing, "Ann").map(|s| (s.line, s.link.as_deref())), Some((4, None)), "{bad}");
+    }
+}
+
+/// FR-5: the same text with other keys gives other pictures, and none has a list.
+#[test]
+fn views_by_their_keys() {
+    let d = drawer(Path::new(&*PROGRAM));
+    let text = "workspace {\nmodel {\nann = person Ann\nshop = softwareSystem Shop {\nweb = container Web\n}\nann -> web Buys\n}\nviews {\nsystemContext shop around {\ninclude *\n}\nfiltered around include Person people\ncontainer shop inside {\ninclude *\n}\n}\n}";
+    let with = |key: &str| Source { key: Some(key.into()), ..structurizr(text) };
+    for (key, kind, has_web) in [("around", "systemContext", false), ("inside", "container", true)] {
+        let drawing = drawn(&d, with(key));
+        assert_eq!((&*drawing.kind, drawing.svg.contains(">Web<")), (kind, has_web));
+        assert!(drawing.views.is_empty());
+    }
+    assert_eq!(drawn(&d, structurizr(text)).views.len(), 2);
+    d.0.draw(1, with("no"));
+    match d.1.recv_timeout(LONG).unwrap().1 {
+        Err(Trouble::Failed(f)) => {
+            assert_eq!((&*f.code, f.message), ("NoSuchKey", format!("no{NEXT}around, people, inside")));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// Twice the same file, with other values: it is read each time.
 #[test]
 fn a_file_with_values() {
@@ -1953,6 +2016,6 @@ fn the_program_does_not_outlive_its_reader() {
     drop(raw.0.stdin.take());
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.success())));
     let mut raw = Raw::new(Language::PlantUml);
-    raw.0.stdin.as_mut().unwrap().write_all(b"ZND5\0\0\0\xff\xff\xff\xff").unwrap();
+    raw.0.stdin.as_mut().unwrap().write_all(b"ZND6\0\0\0\xff\xff\xff\xff").unwrap();
     assert!(wait(|| raw.0.try_wait().unwrap().is_some_and(|s| s.code() == Some(1))));
 }

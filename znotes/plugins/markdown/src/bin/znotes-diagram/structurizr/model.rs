@@ -79,6 +79,8 @@ pub struct Element {
     pub tags: Vec<Rc<str>>,
     pub parent: Option<usize>,
     pub group: Option<usize>,
+    /// Where a click leads, if the plugin finds the address in the text of the diagram too.
+    pub url: Option<Rc<str>>,
     /// Where it is declared.
     pub line: u32,
     /// In full, in small letters.
@@ -184,6 +186,8 @@ pub struct Model {
     pub deployment_groups: Vec<(usize, usize)>,
     /// Tags of relationships. Those of one line share them.
     pub tags: Vec<Vec<Rc<str>>>,
+    /// Addresses of relationships, by the same numbers.
+    pub urls: HashMap<usize, Rc<str>>,
     pub names: HashMap<Rc<str>, Named>,
     /// Names of elements have those of their parents before them.
     pub is_hierarchical: bool,
@@ -312,6 +316,18 @@ impl Model {
         let outer = before(Some(relation));
         let all = [before(outer), outer, Some(relation)];
         all.into_iter().flatten().flat_map(|r| self.own_tags(r))
+    }
+
+    /// An instance has the one of its original, unless it has its own.
+    pub fn url_of_element(&self, element: usize) -> Option<&Rc<str>> {
+        let of = |e: usize| self.elements[e].url.as_ref();
+        of(element).or_else(|| of(self.of(element)?))
+    }
+
+    /// Of the relationship that the author has written: this one, or the one that it follows from.
+    pub fn url_of_relation(&self, relation: usize) -> Option<&Rc<str>> {
+        let mut all = std::iter::successors(Some(relation), |r| self.relations[*r].implied_by);
+        all.find_map(|r| self.urls.get(&self.relations[r].tags?))
     }
 
     pub fn own_tags(&self, relation: usize) -> &[Rc<str>] {

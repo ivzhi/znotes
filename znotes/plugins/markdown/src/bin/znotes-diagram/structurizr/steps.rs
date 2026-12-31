@@ -4,6 +4,7 @@ use super::model::{At, Kind, Named};
 use super::parse::{self, View, Work};
 use super::select::Content;
 use super::*;
+use std::rc::Rc;
 
 /// One relationship of the model at work.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub struct Step {
     pub order: String,
     /// Empty: that of the relationship.
     pub description: String,
+    /// If it has one of its own.
+    pub url: Option<Rc<str>>,
     /// It goes from the end of the relationship to its start.
     pub is_response: bool,
 }
@@ -44,8 +47,9 @@ pub fn content(work: &Work, view: &View) -> std::result::Result<Content, Failure
                     outer.has_counted |= !inner.has_counted;
                 }
             }
-            parse::Step::Is { line, words } => {
+            parse::Step::Is { line, words, url } => {
                 let mut step = read(work, view, &mut content, &mut has, words).map_err(|w| w.at(*line))?;
+                step.url = url.clone();
                 if let Some(counter) = counters.last_mut() {
                     counter.number += 1;
                     (counter.has_counted, counter.has_steps) = (true, true);
@@ -119,7 +123,7 @@ fn read(work: &Work, view: &View, content: &mut Content, has: &mut [bool], words
             content.elements.push(e);
         }
     }
-    Ok(Step { relation, order: order.into(), description: word(least).into(), is_response })
+    Ok(Step { relation, order: order.into(), description: word(least).into(), url: None, is_response })
 }
 
 fn may_add(work: &Work, view: &View, content: &Content, element: usize) -> bool {

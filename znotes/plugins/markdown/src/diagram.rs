@@ -486,6 +486,8 @@ fn text_of(says: Says) -> &'static Text {
         Says::IsTheSubject => &strings::DSL_IS_THE_SUBJECT,
         Says::NoExpression => &strings::DSL_NO_EXPRESSION,
         Says::NoSuchView => &strings::DSL_NO_SUCH_VIEW,
+        Says::NoSuchKey => &strings::DSL_NO_SUCH_KEY,
+        Says::NoKeys => &strings::DSL_NO_KEYS,
         Says::EmptyView => &strings::DSL_EMPTY_VIEW,
         Says::Nothing => &strings::DSL_NOTHING,
         Says::TooDeep => &strings::DSL_TOO_DEEP,
@@ -542,7 +544,7 @@ mod tests {
     }
 
     fn source(text: &str) -> Source {
-        Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None, view: None }
+        Source { language: Language::Mermaid, dark: false, text: text.into(), includes: None, view: None, key: None }
     }
 
     fn place(tab: u64, holder: u32, turn: u32) -> Place {

@@ -215,6 +215,30 @@ final class MarkdownDslE2ETests: MarkdownTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }
 
+    // AC-4, FR-5: two images of one file show different views, without a list; one that the file does not have names all keys.
+    func testAnImageOfOneView() throws {
+        _ = try file("x.dsl", shop.replacingOccurrences(of: "container shop inside", with: "filtered around include Person people\n    container shop inside"))
+        let text = "top\n\n![a](x.dsl#ar%6Fund)\n\n![b](x.dsl#inside)\n\n![c](x.dsl#none)\n", url = try file("a.md", text)
+        let labels = "[...document.querySelectorAll('.diagram .sheet')].map(d => d.getAttribute('aria-label')).join('|')"
+        let lists = "[...document.querySelectorAll('.diagram select')].filter(s => s.offsetParent).length"
+        let reason = "Нет вида с ключом none. В файле есть: around, people, inside"
+        try launch([["op": "window-grow", "size": 500], open(url), command("mode-split"), until("(l => l.includes('Контекст системы') && l.includes('Контейнеры'))(\(labels))", "true", timeout: 40), until(error, "Нет вида"),
+                    eval(error, "error"), eval(lists, "lists"),
+                    command("mode-wysiwyg"), state("\"x.dsl#inside\":\"image", timeout: 40), state("\"x.dsl#ar%6Fund\":\"image", timeout: 40),
+                    state("Нет вида с ключом none", timeout: 40), md("formatted"),
+                    select(at("![b]", in: text) + 1), command("diagram-open"), large("Контейнеры"),
+                    select(at("![a]", in: text) + 1), command("diagram-open"), large("Контекст системы"),
+                    command("test-save-to", path("saved.svg")), command("diagram-svg"), uiUntil("toolbar", has: "Картинка сохранена")])
+        let said = try value("error")
+        XCTAssertTrue(said.contains(reason), said)
+        XCTAssertEqual(try value("lists"), "0")
+        XCTAssertEqual(try json("formatted.md")["choices"] as? [String: String] ?? [:], [:])
+        let images = try XCTUnwrap(json("formatted.md")["images"] as? [String: String])
+        XCTAssertTrue(try XCTUnwrap(images["x.dsl#none"]).contains(reason), images.description)
+        let svg = try String(contentsOfFile: path("saved.svg"), encoding: .utf8)
+        XCTAssertTrue(svg.contains("Shop") && !svg.contains(">Web<"), svg)
+    }
+
     private func large(_ want: String) -> [String: Any] {
         ["op": "pluginUntil", "name": "\(id)/test-large", "path": path("until-\(UUID().uuidString)"), "pattern": want, "timeout": 30]
     }

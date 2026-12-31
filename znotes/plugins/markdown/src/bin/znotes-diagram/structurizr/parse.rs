@@ -35,6 +35,7 @@ pub enum Step {
     Is {
         line: u32,
         words: Vec<String>,
+        url: Option<Rc<str>>,
     },
 }
 
@@ -151,7 +152,8 @@ enum Place {
     View(usize),
     /// Steps in a dynamic view that are parallel to others.
     Parallel(usize),
-    Step,
+    /// The last step of the view.
+    Step(usize),
     Styles,
     /// Of relationships? The tag.
     Style(bool, Rc<str>),
@@ -479,8 +481,8 @@ impl Parser {
                 return wrong(Says::Unexpected, &[&words[0]]);
             }
             (_, "properties") => return self.may_open(Place::Properties(place == Place::Model)),
-            (Place::Relation(_) | Place::Element(_), "perspectives" | "url")
-            | (Place::Step, "url")
+            (Place::Relation(_) | Place::Element(_) | Place::Step(_), "url") => return self.url(&place, words),
+            (Place::Relation(_) | Place::Element(_), "perspectives")
             | (Place::Views, "branding")
             | (Place::Workspace, "configuration")
             | (Place::View(_), "animation") => return self.may_open(Place::Skipped),
@@ -515,7 +517,7 @@ impl Parser {
             }
             Place::Views => self.in_views(&first, words),
             Place::View(v) | Place::Parallel(v) => self.in_view(v, &first, words),
-            Place::Step => wrong(Says::Unexpected, &[&words[0]]),
+            Place::Step(_) => wrong(Says::Unexpected, &[&words[0]]),
             Place::Styles => match first.as_str() {
                 "element" | "relationship" => {
                     let grammar = format!("{} <tag> {{", words[0]);
@@ -529,6 +531,25 @@ impl Parser {
             Place::Style(of_relations, tag) => self.in_style(of_relations, tag, &first, words),
             _ => Ok(()),
         }
+    }
+
+    /// Any address: whether it is a link is up to the plugin.
+    fn url(&mut self, place: &Place, words: &[String]) -> Result<()> {
+        check(words, 1, 1, "url <url>")?;
+        let url = Some(short(&words[1])?).filter(|u| !u.is_empty());
+        let model = &mut self.work.model;
+        match (place, url) {
+            (Place::Element(e), url) => model.elements[*e].url = url,
+            (Place::Relation(t), Some(url)) => _ = model.urls.insert(*t, url),
+            (Place::Relation(t), None) => _ = model.urls.remove(t),
+            (Place::Step(v), new) => {
+                if let Some(Step::Is { url, .. }) = self.work.views[*v].steps.last_mut() {
+                    *url = new;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// `false`: it is not one of those that may stand anywhere.
@@ -750,6 +771,7 @@ impl Parser {
             tags,
             parent,
             group,
+            url: None,
             line: self.line,
             id: None,
             deployed,
@@ -793,6 +815,7 @@ impl Parser {
             tags,
             parent: Some(node),
             group,
+            url: None,
             line: self.line,
             id: None,
             deployed: None,
@@ -1037,8 +1060,8 @@ impl Parser {
                 }
                 self.steps += 1;
                 self.steps_here += 1;
-                view.steps.push(Step::Is { line, words: words.to_vec() });
-                return self.may_open(Place::Step);
+                view.steps.push(Step::Is { line, words: words.to_vec(), url: None });
+                return self.may_open(Place::Step(v));
             }
             "include" | "exclude" => {
                 check(words, 1, usize::MAX - 1, &format!("{first} <identifier|expression>"))?;

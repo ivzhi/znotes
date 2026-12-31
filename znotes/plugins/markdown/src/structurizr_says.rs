@@ -79,6 +79,10 @@ says! {
     NoSuchView,
     EmptyView,
     Nothing,
+    /// [the key, all keys]
+    NoSuchKey,
+    /// [the key]
+    NoKeys,
 
     // ---- Too much of it: the most there may be is in brackets, if it says something to people.
     /// [levels]

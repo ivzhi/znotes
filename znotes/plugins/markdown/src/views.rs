@@ -5,10 +5,12 @@ use crate::app::App;
 use crate::diagram::{Answer, Place};
 use crate::diagram_load::Trouble;
 use crate::diagram_wire::{View, Views};
+use crate::picture::key;
 use crate::strings;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
+use std::sync::Arc;
 
 /// Blocks that are not in the text now.
 const MOST_KEPT: usize = 1000;
@@ -38,6 +40,8 @@ struct Block {
 struct Image {
     id: u64,
     view: Option<u64>,
+    /// Its address names the view: there is nothing to choose.
+    key: Option<Arc<str>>,
 }
 
 #[derive(Default)]
@@ -208,8 +212,17 @@ impl Choices {
             return image.id;
         }
         self.last += 1;
-        self.images.insert(url.trim().to_string(), Image { id: self.last, view: None });
+        self.images.insert(url.trim().to_string(), Image { id: self.last, view: None, key: key(url).map(Arc::from) });
         self.last
+    }
+
+    /// The key of the view that the address of this image names. `None` for a block.
+    pub fn key(&self, block: u64) -> Option<Arc<str>> {
+        self.images.values().find(|i| i.id == block)?.key.clone()
+    }
+
+    pub fn key_at(&self, holder: Holder) -> Option<Arc<str>> {
+        self.key(block_of(&self.blocks, self.places.get(&holder)?)?)
     }
 
     /// This place shows an image.

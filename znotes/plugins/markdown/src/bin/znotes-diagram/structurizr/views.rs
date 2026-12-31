@@ -166,8 +166,14 @@ pub fn list(work: &Work) -> (Views, Vec<usize>) {
     (all, places)
 }
 
+/// By its key, also one that others are taken from. `Err`: the keys there are.
+pub fn by_key(work: &Work, key: &str) -> std::result::Result<usize, Vec<String>> {
+    let found = work.views.iter().position(|v| !v.key.is_empty() && v.key == key);
+    found.ok_or_else(|| work.views.iter().map(|v| v.key.clone()).filter(|k| !k.is_empty()).collect())
+}
+
 /// The title, or what the view is about.
-fn name(work: &Work, view: &View) -> String {
+pub fn name(work: &Work, view: &View) -> String {
     let model = &work.model;
     if !view.title.is_empty() {
         return view.title.clone();

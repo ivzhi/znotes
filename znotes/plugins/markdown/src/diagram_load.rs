@@ -58,6 +58,8 @@ pub struct Source {
     pub includes: Option<Arc<Access>>,
     /// `View::id`, if it is not the default one.
     pub view: Option<u64>,
+    /// The key of the only view that is wanted: an image may name it.
+    pub key: Option<Arc<str>>,
 }
 
 /// Why there is no picture.
@@ -306,7 +308,7 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
-    let Source { language, dark, text, includes, view } = source;
+    let Source { language, dark, text, includes, view, key } = source;
     let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
     // Paths of the others are not known.
     let mut most = ALL;
@@ -328,7 +330,8 @@ fn draw(
     loop {
         let (files, links) = included.as_ref().map(|i| (i.files(), i.links())).unwrap_or_default();
         let bounds = Bounds { until: work.until(TO_DRAW), most };
-        let request = Request::Draw { dark, font: String::new(), text: text.to_string(), files, links, bounds, view };
+        let (text_of_all, key) = (text.to_string(), key.as_deref().map(str::to_string));
+        let request = Request::Draw { dark, font: String::new(), text: text_of_all, files, links, bounds, view, key };
         // The list of the last try, if the first one crashed.
         let views = RefCell::new(None);
         let answer = work.ask(&request.bytes(), |talk| match language {

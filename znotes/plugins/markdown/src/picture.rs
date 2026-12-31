@@ -57,6 +57,14 @@ pub fn kind(url: &str) -> Option<Kind> {
     }
 }
 
+/// The key of a view of Structurizr after `#`: `x.dsl#key`.
+pub fn key(url: &str) -> Option<String> {
+    let (path, key) = url.trim().split_once('#')?;
+    // Otherwise the sign is in the name of the file, as in `a#b.dsl`.
+    let is_file = kind(path) == Some(Kind::File(Language::Structurizr));
+    Some(files::decode(key)).filter(|k| is_file && !k.is_empty())
+}
+
 /// Host in lower case and path of an address, as they would be asked for.
 fn host_and_path(url: &str) -> Option<(String, String)> {
     let url = NSURL::URLWithString(&NSString::from_str(url.trim()))?;
@@ -272,8 +280,9 @@ impl App {
             Err(trouble) => return self.picture_failed(key, task, trouble),
         };
         let includes = self.access_from(key, language, &text, base);
-        let view = self.view_of_picture(key, task).filter(|_| language == Language::Structurizr);
-        let source = Source { language, dark: is_app_dark(), text, includes, view };
+        let chosen = self.view_of_picture(key, task).filter(|_| language == Language::Structurizr);
+        let (view, only) = chosen.unwrap_or_default();
+        let source = Source { language, dark: is_app_dark(), text, includes, view, key: only };
         self.pictures.last = self.pictures.last.wrapping_add(1);
         let holder = self.pictures.last;
         self.pictures.waiting.insert(holder, (key, task, source.clone()));
@@ -384,11 +393,11 @@ impl App {
         Some(tab.views.image(tab.look.as_ref()?.url_of(id)?))
     }
 
-    /// The view that is chosen for the image of this task.
-    fn view_of_picture(&mut self, key: u64, task: u64) -> Option<u64> {
+    /// The view that is chosen for the image of this task, and the key of the one that its address names.
+    fn view_of_picture(&mut self, key: u64, task: u64) -> Option<(Option<u64>, Option<Arc<str>>)> {
         let tab = self.tabs.get_mut(&key)?;
         let block = tab.views.image(tab.look.as_ref()?.url_of_task(task)?);
-        tab.views.view(block)
+        Some((tab.views.view(block), tab.views.key(block)))
     }
 
     /// A view from the menu of an image.
@@ -536,6 +545,22 @@ mod tests {
         assert_eq!(sends_text("http://MERMAID.ink/svg/x?theme=dark"), Some("mermaid.ink"));
         for url in ["https://mermaid.ink/", "https://mermaid.ink.evil.example/img/x", "img/x.png"] {
             assert_eq!(sends_text(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn the_key_of_a_view() {
+        for (url, want) in [
+            ("x.dsl#around", Some("around")),
+            (" c4/%D1%85.DSL?raw=1#a%5Fb ", Some("a_b")),
+            ("x.dsl#a#b", Some("a#b")),
+            ("a#b.dsl", None),
+            ("x.dsl", None),
+            ("x.dsl#", None),
+            ("x.puml#a", None),
+            ("https://a.b/x.dsl#a", None),
+        ] {
+            assert_eq!(key(url).as_deref(), want, "{url}");
         }
     }
 

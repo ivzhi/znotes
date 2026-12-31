@@ -680,6 +680,12 @@
     "This view is about {}: it cannot be excluded": [
       "name of the element"
     ],
+    "There is no view with the key {}. The file has: {}": [
+      "first the key of a view that the document asks for, then the list of all keys in the file"
+    ],
+    "There is no view with the key {}: views in the file have no keys": [
+      "key of a view that the document asks for"
+    ],
     "This view is not supported: {}": [
       "kind of the view, a word of the Structurizr language"
     ],

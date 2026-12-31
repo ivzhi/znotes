@@ -8,11 +8,13 @@ use super::styles::{Color, Dash, Look, Shape};
 use super::*;
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::rc::Rc;
 
 /// A frame around elements: a system, a container, a deployment node or a group.
 struct Frame {
     outer: Option<usize>,
     line: u32,
+    url: Option<Rc<str>>,
     name: String,
     about: String,
     look: Look,
@@ -55,8 +57,8 @@ impl Frames<'_> {
                 name = format!("{name} x{count}");
             }
         }
-        let (line, about) = (its.line, about(its.kind, technology));
-        let frame = self.add(Frame { outer, line, name, about, look, depth: self.depth(outer) })?;
+        let (line, url, about) = (its.line, its.url.clone(), about(its.kind, technology));
+        let frame = self.add(Frame { outer, line, url, name, about, look, depth: self.depth(outer) })?;
         self.of_elements.insert(element, frame);
         Ok(frame)
     }
@@ -80,7 +82,7 @@ impl Frames<'_> {
                     None => {
                         let (line, name, depth) = (group.line, name.to_string(), self.depth(around));
                         let (outer, about, look) = (around, String::new(), Look::default());
-                        let frame = self.add(Frame { outer, line, name, about, look, depth })?;
+                        let frame = self.add(Frame { outer, line, url: None, name, about, look, depth })?;
                         self.of_groups.insert(key, frame);
                         frame
                     }
@@ -121,6 +123,12 @@ fn quote(text: &str, out: &mut String) {
 fn field(name: &str, text: &str, out: &mut String) {
     let _ = write!(out, ",\"{name}\":");
     quote(text, out);
+}
+
+fn address(url: Option<&Rc<str>>, out: &mut String) {
+    if let Some(url) = url {
+        field("url", url, out);
+    }
 }
 
 fn color(name: &str, color: Option<Color>, out: &mut String) {
@@ -184,6 +192,7 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         field("name", &its.name, &mut out);
         field("about", &about(whole.kind, &whole.technology), &mut out);
         field("text", text, &mut out);
+        address(model.url_of_element(e), &mut out);
         colors(&look, &mut out);
         out.push('}');
         n += 1;
@@ -200,6 +209,7 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         );
         field("name", &frame.name, &mut out);
         field("about", &frame.about, &mut out);
+        address(frame.url.as_ref(), &mut out);
         colors(&frame.look, &mut out);
         out.push('}');
     }
@@ -241,6 +251,7 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         field("text", &text, &mut out);
         let technology = if its.technology.is_empty() { String::new() } else { format!("[{}]", its.technology) };
         field("about", &technology, &mut out);
+        address(step.and_then(|s| s.url.as_ref()).or_else(|| model.url_of_relation(r)), &mut out);
         color("fore", look.color, &mut out);
         out.push('}');
     }
