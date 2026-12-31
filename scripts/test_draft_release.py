@@ -1,12 +1,16 @@
 """Tests of scripts/draft_release.py and of .github/workflows/release.yml that uses it."""
+import contextlib
 import hashlib
+import io
 import json
 import pathlib
 import plistlib
 import re
+import subprocess
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 import draft_release
 from draft_release import Failed
@@ -111,7 +115,75 @@ class DraftReleaseTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
 
+class CommitInMainTests(unittest.TestCase):
+    """A temporary origin and its clone with the commit of the tag checked out, as in the workflow."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.origin = pathlib.Path(temporary.name, "origin")
+        self.clone = pathlib.Path(temporary.name, "clone")
+        self.origin.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.commit("first")
+        self.commit("second")
+
+    def git(self, *arguments, repository=None):
+        subprocess.run(["git", "-c", "user.name=Bot", "-c", "user.email=bot@example.com", "-c", "commit.gpgsign=false",
+                        "-c", "tag.gpgsign=false", *arguments],
+                       cwd=repository or self.origin, check=True, capture_output=True)
+
+    def commit(self, message):
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def check(self, commit, *tag_options):
+        self.git("tag", *tag_options, TAG, commit)
+        self.git("clone", "-q", str(self.origin), str(self.clone))
+        self.git("checkout", "-q", TAG, repository=self.clone)
+        draft_release.check_in_main(TAG, self.clone)
+
+    def test_last_commit_of_main(self):
+        self.check("main")
+
+    def test_older_commit_of_main(self):
+        self.check("main~1")
+
+    def test_annotated_tag(self):
+        self.check("main~1", "-a", "-m", "release")
+
+    def test_commit_of_another_branch(self):
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("side")
+        with self.assertRaisesRegex(Failed, f"{re.escape(TAG)} is not in main"):
+            self.check("side")
+
+    def test_commit_without_a_branch(self):
+        self.git("checkout", "-q", "--detach")
+        self.commit("detached")
+        with self.assertRaisesRegex(Failed, f"{re.escape(TAG)} is not in main"):
+            self.check("HEAD")
+
+    def test_no_main(self):
+        with self.assertRaisesRegex(Failed, "cannot check"):
+            draft_release.check_in_main(TAG, self.origin)
+
+    def test_check_runs_both_checks(self):
+        for tag, in_main, code in ((TAG, None, 0), (TAG, Failed("not in main"), 1), ("v99.0.0", None, 1)):
+            with (self.subTest(tag=tag, in_main=in_main), mock.patch.dict("os.environ", GITHUB_REF_NAME=tag),
+                  mock.patch.object(draft_release, "check_in_main", side_effect=in_main),
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                self.assertEqual(draft_release.main(["check"]), code)
+                self.assertEqual(output.getvalue().startswith("::error::"), code == 1)
+
+
 class WorkflowTests(unittest.TestCase):
+    def test_nothing_is_built_before_the_check(self):
+        text = WORKFLOW.read_text()
+        check, build = text.index("\n  check:"), text.index("\n  build:")
+        self.assertIn("draft_release.py check", text[check:build])
+        self.assertIn("fetch-depth: 0", text[check:build])  # without it there is no main to compare with
+        self.assertIn("\n    needs: check\n", text[build:text.index("\n  draft:")])
+
     def test_only_the_draft_can_write(self):
         text = WORKFLOW.read_text()
         self.assertEqual(len(re.findall(r"\bwrite\b", re.sub(r"#.*", "", text))), 1)

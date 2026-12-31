@@ -80,6 +80,8 @@ enum PageLook {
 }
 
 extension NSAttributedString.Key {
+    /// Every second piece of a chain in a cell: TextKit lays out runs of different attributes apart. Nothing is drawn for it.
+    static let pieceInCell = NSAttributedString.Key("znotes.piece")
     /// Code in the text of a cell: `CodeInCell`.
     static let codeInCell = NSAttributedString.Key("znotes.code")
     /// Another background in a cell: its token. The color is taken when it is drawn, as it depends on the background of the editor.

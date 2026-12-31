@@ -786,7 +786,7 @@ final class EditorDecorations {
             let composed = cellEditor.flatMap { $0.isComposing ? NSAttributedString(attributedString: $0.attributedString()) : nil }
             return .init(cell: cell.index, shown: cell.shown, composed: composed)
         }
-        grid.update(table.grid, start: table.range.location, active: active, changed: changed, isRestyled: stylesAreStale, text: textView.text, style: cellStyle) { range in
+        grid.update(table.grid, start: table.range.location, active: active, changed: changed, isRestyled: stylesAreStale, text: textView.text, style: cellStyle, cuts: { [textView] in (textView.textStorage as? ZSoftTextStorage)?.boundaries(inside: $0).map(\.intValue) ?? [] }) { range in
             store.decorations(in: range).map(\.decoration).filter { $0.kind == .style || $0.kind == .hide || $0.text != nil }
         }
     }
