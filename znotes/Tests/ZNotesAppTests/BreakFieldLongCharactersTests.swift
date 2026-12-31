@@ -185,6 +185,59 @@ final class BreakFieldLongCharactersTests: XCTestCase {
         }
     }
 
+    /// ⌘Z takes back the change of the field, not of the document, also after the field was left and entered again.
+    func testUndoAfterComingBackToTheField() throws {
+        for text in ["word", "\n" + String(repeating: "word ", count: 600)] {
+            for find in [true, false] {
+                make("some text")
+                let field = find ? bar.findField : bar.replaceField, name = "find \(find), \(text.utf16.count)"
+                tv.setSelectedRange(NSRange(location: 0, length: 0))
+                window.makeFirstResponder(tv)
+                type("typed ", into: tv)
+                settle()
+                var e = try focus(field)
+                type("b", into: e)
+                settle()
+                e.breakUndoCoalescing()
+                paste(text, into: e)
+                settle()
+                window.makeFirstResponder(find ? bar.replaceField : bar.findField)
+                settle()
+                e = try focus(field)
+                settle()
+                e.undo(nil)
+                assertSame(field.value, "b", name)
+                assertSame(tv.string, "typed some text", name)
+                e.redo(nil)
+                assertSame(field.value, "b" + text, name)
+                assertSame(tv.string, "typed some text", name)
+            }
+        }
+    }
+
+    /// A value set while the field is edited is selected whatever its length: typing replaces it.
+    func testValueSetWhileEditingIsSelected() throws {
+        for length in [3, 3_000] {
+            let text = String(repeating: "w", count: length)
+            make(text)
+            let e = try focus(bar.findField)
+            tv.setSelectedRange(NSRange(location: 0, length: length))
+            bar.useSelectionForFind()
+            XCTAssertEqual(e.selectedRange(), NSRange(location: 0, length: length))
+            type("x", into: e)
+            assertSame(bar.findField.value, "x", "typed over \(length)")
+            bar.load(pattern: text, replacement: "", caseSensitive: true)
+            let loaded = try XCTUnwrap(window.firstResponder as? BreakFieldEditor)
+            if loaded === e { XCTAssertEqual(e.selectedRange(), NSRange(location: 0, length: length)) }
+
+            let field = PieceField(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
+            window.contentView?.addSubview(field)
+            window.makeFirstResponder(field)
+            field.stringValue = text
+            XCTAssertEqual(field.currentEditor()?.selectedRange, NSRange(location: 0, length: length))
+        }
+    }
+
     /// An invalid expression is red whatever its length.
     func testLongInvalidExpressionIsRed() throws {
         make("some text")

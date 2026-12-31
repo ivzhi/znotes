@@ -54,6 +54,7 @@ class PieceField: NSTextField {
             }
             if isTooLongForCell(newValue as NSString) {
                 editor.string = newValue
+                editor.selectAll(nil) // as AppKit does with a short one
             } else {
                 super.stringValue = newValue
             }
@@ -69,6 +70,7 @@ class PieceField: NSTextField {
         set {
             if isTooLongForCell(newValue.string as NSString) {
                 editor.textStorage?.setAttributedString(newValue)
+                editor.selectAll(nil) // as AppKit does with a short one
             } else {
                 super.attributedStringValue = newValue
             }
@@ -173,12 +175,12 @@ class PieceFieldEditor: PlainTextView {
 
     override var undoManager: UndoManager? { history }
 
-    /// To be called once, on a view with `PlainTextView.containerInPieces()`.
+    /// To be called once, on a view with `PlainTextView.containerInPieces()`. `allowsUndo` is left to AppKit, which turns
+    /// it on for the editing: set here, it would make AppKit drop the history every time the field is entered.
     func becomeFieldEditor(richText: Bool) {
         isFieldEditor = true
         isRichText = richText
         importsGraphics = false
-        allowsUndo = true
     }
 
     /// Spelling and data detection go through a long value for tenths of a second when the field is left.
