@@ -362,7 +362,7 @@ final class CSVE2ETests: XCTestCase {
         let csv = try file("a.csv", "a,b\n1,2\n3,4\nx|y\nz|w\nc,d\n")
         try launch([
             install(), open(csv), checked(2, "comma"), ["op": "select", "range": [12, 8]], command("table-part"), state("\"ready\":true,\"part\":true"),
-            command("delimiter-4"), table(2, 2), ["op": "select", "range": [0, 0]], pause(100),
+            command("delimiter-4"), table(2, 2, ofPart: true), ["op": "select", "range": [0, 0]], pause(100),
             command("convert"), window("Сменить разделитель CSV", "ask"), command("test-done"), state("\"table\":null"),
             has("status", "Разделитель изменён"), ui("changed"),
         ])
@@ -631,10 +631,10 @@ final class CSVE2ETests: XCTestCase {
     func testEditingInATableOfAPart() throws {
         let csv = try file("a.csv", "a;b\n1;2\n3;4\n5;6\n7;8\n")
         try launch([
-            install(), open(csv), checked(0, "semicolon"), ["op": "select", "range": [4, 12]], command("table-part"), table(3, 2),
-            press("return"), opened("1"), typeHere(";long"), press("return"), table(3, 2, "first"), checked(0, "semicolon"),
-            press("cmd+down"), press("cmd+right"), press("return"), opened("6"), typeHere("0"), press("return"), table(3, 2, "second"), checked(0, "semicolon"), ui("changed"),
-            system("cmd+z"), checked(0, "semicolon"), table(3, 2, "undone"), ui("text"),
+            install(), open(csv), checked(0, "semicolon"), ["op": "select", "range": [4, 12]], command("table-part"), table(3, 2, ofPart: true),
+            press("return"), opened("1"), typeHere(";long"), press("return"), table(3, 2, "first", ofPart: true), checked(0, "semicolon"),
+            press("cmd+down"), press("cmd+right"), press("return"), opened("6"), typeHere("0"), press("return"), table(3, 2, "second", ofPart: true), checked(0, "semicolon"), ui("changed"),
+            system("cmd+z"), checked(0, "semicolon"), table(3, 2, "undone", ofPart: true), ui("text"),
         ])
         XCTAssertEqual(try json("changed")["text"] as? String, "a;b\n\"1;long\";2\n3;4\n5;60\n7;8\n")
         XCTAssertEqual(try json("text")["text"] as? String, "a;b\n\"1;long\";2\n3;4\n5;6\n7;8\n")
@@ -717,9 +717,9 @@ final class CSVE2ETests: XCTestCase {
         let csv = try file("a.csv", "a;b\n1;2\n3;4\n5;6\n7;8\n")
         try launch([
             install(), open(csv), checked(0, "semicolon"), ["op": "select", "range": [3, 0]], type("x"), checked(0, "semicolon"),
-            ["op": "select", "range": [5, 12]], command("table-part"), table(3, 2, "part"), ui("shown"),
+            ["op": "select", "range": [5, 12]], command("table-part"), table(3, 2, "part", ofPart: true), ui("shown"),
             ["op": "system-key", "name": "cmd+z"], state("\"table\":null"), pause(100), ui("undone"),
-            ["op": "select", "range": [4, 12]], command("table-part"), table(3, 2), sessionWritten,
+            ["op": "select", "range": [4, 12]], command("table-part"), table(3, 2, ofPart: true), sessionWritten,
         ])
         try launch([open(csv), checked(0, "semicolon"), state("", "restarted"), ui("text")])
         XCTAssertEqual(try part("part")["titles"] as? [String], ["1", "2"])
@@ -781,10 +781,10 @@ final class CSVE2ETests: XCTestCase {
         let before = "Письмо\n\n", csv = "a,b;c\n1,2;3\n", txt = try file("a.txt", before + csv + "Конец\n")
         try launch([
             install(), open(txt), pause(300), ["op": "select", "range": [before.utf16.count, csv.utf16.count]],
-            command("table"), table(1, 2, "part"), ui("shown"), ["op": "toolbarClick", "name": "delimiter", "index": 1],
+            command("table"), table(1, 2, "part", ofPart: true), ui("shown"), ["op": "toolbarClick", "name": "delimiter", "index": 1],
             // Not by the size: the table by the other delimiter is as large.
             state(#""titles":["a","b;c"]"#, "comma"),
-            click("header"), table(2, 2, "header"), command("table"), state("\"table\":null"), pause(100), ui("text"),
+            click("header"), table(2, 2, "header", ofPart: true), command("table"), state("\"table\":null"), pause(100), ui("text"),
             ["op": "select", "range": [0, 0]], command("table"), table(5, 2, "whole"), ui("whole.ui"), command("table"),
         ])
         XCTAssertEqual(try part("part")["part"] as? Bool, true)
@@ -920,9 +920,10 @@ final class CSVE2ETests: XCTestCase {
     private func click(_ item: String) -> [String: Any] { ["op": "toolbarClick", "name": item] }
     private func press(_ key: String) -> [String: Any] { ["op": "press", "name": key] }
 
-    /// The table has the text as it is now, with so many records and columns.
-    private func table(_ rows: Int, _ columns: Int, _ name: String = "until-\(UUID().uuidString)") -> [String: Any] {
-        ["op": "pluginUntil", "name": "\(id)/test-state", "path": path(name), "pattern": "\"rows\":\(rows),\"columns\":\(columns),", "timeout": 20]
+    /// The table has the text as it is now, with so many records and columns. The size alone is not enough: the table that
+    /// is not read again yet may be as large. `ofPart`: it shows a selection.
+    private func table(_ rows: Int, _ columns: Int, _ name: String = "until-\(UUID().uuidString)", ofPart: Bool = false) -> [String: Any] {
+        state("\"ready\":true,\"part\":\(ofPart),\"rows\":\(rows),\"columns\":\(columns),", name)
     }
     private func part(_ name: String) throws -> [String: Any] { try XCTUnwrap(json(name)["table"] as? [String: Any], name) }
 
