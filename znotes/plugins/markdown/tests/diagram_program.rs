@@ -1868,6 +1868,149 @@ fn a_program_that_makes_up_icons() {
     }
 }
 
+/// A workspace with one system. Another one goes on with it and has one more.
+const BASE: &str = "workspace {\nmodel {\na = softwareSystem A \"\" Own\n}\nviews {\nsystemLandscape base {\ninclude *\n}\nLOOKS\n}\n}";
+const LOOKS: &str = "theme t.json\nstyles {\nelement Own {\nicon i.svg\n}\n}";
+const BLUE: &str = r##"{"elements": [{"tag": "Element", "background": "#123456"}]}"##;
+
+fn base(looks: &str) -> String {
+    BASE.replace("LOOKS", looks)
+}
+
+/// It goes on with a base. `above` stands before it.
+fn goes_on(above: &str, path: &str, looks: &str) -> String {
+    let model = "model {\nb = softwareSystem B \"\" Own\n}";
+    format!("{above}\nworkspace extends {path} {{\n{model}\nviews {{\nsystemLandscape next {{\ninclude *\n}}\n{looks}\n}}\n}}")
+}
+
+impl Tab {
+    fn view(&mut self, drawer: &(Drawer, Answers), text: &str, key: &str) -> Drawing {
+        self.access.epoch += 1;
+        let includes = Some(Arc::new(self.access.clone()));
+        drawer.0.draw(1, Source { includes, key: Some(key.into()), ..structurizr(text) });
+        drawer.1.recv_timeout(LONG).unwrap().1.unwrap_or_else(|e| panic!("{key}: {e:?}\n{text}"))
+    }
+}
+
+/// How many elements have the color of the theme and an icon.
+fn dressed(drawing: &Drawing) -> (usize, usize) {
+    (drawing.svg.matches("fill=\"#123456\"").count(), drawing.svg.matches("<image ").count())
+}
+
+/// They are for the views of both, and their paths start at the file of the base.
+#[test]
+fn looks_of_a_workspace_that_is_extended() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("extended-looks");
+    std::fs::create_dir_all(tab.root.join("doc/sub")).unwrap();
+    tab.write("sub/base.dsl", &base(LOOKS));
+    tab.write("sub/t.json", BLUE);
+    tab.write("sub/i.svg", SVG);
+    // These would be taken if a path started at the document.
+    tab.write("t.json", r##"{"elements": [{"tag": "Element", "background": "#ff0000"}]}"##);
+    tab.write("i.svg", "not a picture");
+    let text = goes_on("", "sub/base.dsl", "");
+    for (key, elements) in [("base", 1), ("next", 2)] {
+        let drawn = tab.view(&d, &text, key);
+        assert_eq!((dressed(&drawn), drawn.lacks), ((elements, elements), Lacks::default()), "{key}");
+        assert!(drawn.warnings.is_empty(), "{key}: {:?}", drawn.warnings);
+    }
+
+    // Another folder: each file is asked about, by its own place.
+    let far = tab.root.join("far");
+    std::fs::create_dir_all(&far).unwrap();
+    let files = ["base.dsl", "t.json", "i.svg"].map(|name| far.join(name));
+    for (file, text) in files.iter().zip([&base(LOOKS), BLUE, SVG]) {
+        std::fs::write(file, text).unwrap();
+    }
+    tab.access.files.insert(files[0].clone());
+    let text = goes_on("", "../far/base.dsl", "");
+    let asked = Needs { files: files[1..].iter().cloned().collect(), ..Needs::default() };
+    let drawn = tab.view(&d, &text, "next");
+    assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks { needs: asked, problems: vec![] }));
+    tab.access.files.extend(files);
+    assert_eq!(dressed(&tab.view(&d, &text, "next")), (2, 2));
+}
+
+/// A theme that both name is one, and its icons are asked for once. The text is stronger than its base.
+#[test]
+fn a_theme_of_both_workspaces() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("both-looks");
+    let theme = "https://a.b/t.json";
+    let own = |color: &str| format!("theme {theme}\nstyles {{\nelement Own {{\ncolor {color}\n}}\n}}");
+    tab.write("base.dsl", &base(&own("#aa0000")));
+    let text = goes_on("", "base.dsl", &own("#00aa00"));
+    let lacks = |addresses: &[&str], of_themes: &[&str]| {
+        let needs = Needs { addresses: web(addresses), of_themes: web(of_themes), ..Needs::default() };
+        Lacks { needs, problems: vec![] }
+    };
+    assert_eq!(tab.view(&d, &text, "next").lacks, lacks(&[theme], &[]));
+    tab.page(theme, r##"{"elements": [{"tag": "Element", "background": "#123456", "icon": "i.svg"}]}"##);
+    assert_eq!(tab.view(&d, &text, "next").lacks, lacks(&[], &["https://a.b/i.svg"]));
+    tab.icon("https://a.b/i.svg", SVG.as_bytes());
+    for (key, elements) in [("base", 1), ("next", 2)] {
+        let drawn = tab.view(&d, &text, key);
+        assert_eq!((dressed(&drawn), &drawn.lacks), ((elements, elements), &Lacks::default()), "{key}");
+        assert!(drawn.svg.contains("#00aa00") && !drawn.svg.contains("#aa0000"), "{key}");
+    }
+}
+
+/// What it names waits for the user, and nothing of the disk is there for it.
+#[test]
+fn looks_of_a_base_from_the_web() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("web-looks");
+    tab.write("t.json", BLUE);
+    tab.write("i.svg", SVG);
+    let (path, theme, icon) = ("https://a.b/x/base.dsl", "https://a.b/x/t.json", "https://a.b/x/i.svg");
+    tab.page(path, &base(LOOKS));
+    let text = goes_on("", path, "");
+    let drawn = tab.view(&d, &text, "next");
+    let needs = Needs { addresses: web(&[theme]), icons: web(&[icon]), ..Needs::default() };
+    assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks { needs, problems: vec![] }));
+    tab.page(theme, BLUE);
+    tab.icon(icon, SVG.as_bytes());
+    assert_eq!(dressed(&tab.view(&d, &text, "next")), (2, 2));
+
+    for far in [tab.access.folder.clone().unwrap().to_string_lossy().into_owned(), "~".into()] {
+        let (theme, icon) = (format!("{far}/t.json"), format!("{far}/i.svg"));
+        tab.page(path, &base(&LOOKS.replace("t.json", &theme).replace("i.svg", &icon)));
+        let drawn = tab.view(&d, &text, "next");
+        let problems = vec![Problem::DiskFromWeb(theme), Problem::DiskFromWeb(icon)];
+        assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks { problems, ..Lacks::default() }));
+    }
+}
+
+/// The program knows the values of both, but an address has only those of its own text, and only while they count.
+#[test]
+fn values_in_looks_of_an_extended_workspace() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("extended-values");
+    let looks = |key: &str| {
+        format!("theme https://a.b/${{{key}}}.json\nstyles {{\nelement Own {{\nicon https://a.b/${{{key}}}.svg\n}}\n}}")
+    };
+    tab.write("base.dsl", &format!("!const KEY secret\n{}", base("")));
+    tab.write("uses.dsl", &base(&looks("KEY")));
+    // A value of the base, also if the text has given it another one above; one of the text in the base.
+    for (above, path, own) in [
+        ("", "base.dsl", looks("KEY")),
+        ("!const KEY mine", "base.dsl", looks("KEY")),
+        ("!var KEY mine", "base.dsl", looks("KEY")),
+        ("!const KEY mine", "uses.dsl", String::new()),
+        ("!const MINE mine", "base.dsl", looks("MINE")),
+    ] {
+        let drawn = tab.view(&d, &goes_on(above, path, &own), "next");
+        assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks::default()), "{above} {path}");
+        assert_eq!(drawn.warnings.iter().map(|w| &*w.code).collect::<Vec<_>>(), ["Foreign"], "{above} {path}");
+    }
+    // Below that line its own value is its own.
+    let text = goes_on("", "base.dsl", &looks("MINE")).replacen("model {", "!const MINE mine\nmodel {", 1);
+    let needs =
+        Needs { addresses: web(&["https://a.b/mine.json"]), icons: web(&["https://a.b/mine.svg"]), ..Needs::default() };
+    assert_eq!(tab.view(&d, &text, "next").lacks, Lacks { needs, problems: vec![] });
+}
+
 /// Whatever happens after the first picture, it stays, and it is said that icons are missing.
 #[test]
 fn icons_never_take_the_picture_away() {

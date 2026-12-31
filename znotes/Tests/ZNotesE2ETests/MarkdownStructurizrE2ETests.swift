@@ -664,6 +664,26 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }
 
+    // The theme is named only in the file that the workspace extends: "Refresh" reads it again too.
+    func testRefreshReadsTheThemeOfABase() throws {
+        try folder("doc/sub")
+        let color = { (color: String) in ##"{"elements": [{"tag": "Element", "background": "\##(color)"}]}"## }
+        _ = try file("doc/sub/t.json", color("#123456"))
+        _ = try file("doc/sub/base.dsl", "workspace {\nmodel {\nsoftwareSystem Alpha\n}\nviews {\nsystemLandscape {\ninclude *\n}\ntheme t.json\n}\n}")
+        let picture = "decodeURIComponent(document.querySelector('.diagram .sheet img')?.src ?? '')"
+        let save = { (name: String) -> [[String: Any]] in
+            [self.command("test-save-to", self.path(name)), self.eval("(document.getElementById('note').textContent = '', 1)", "x"),
+             self.command("diagram-svg"), self.until("document.getElementById('note').textContent", "сохранена")]
+        }
+        var ops: [[String: Any]] = [open(try file("doc/a.md", block("workspace extends sub/base.dsl {\n}"))), command("mode-split")]
+        ops += [until(label, "Ландшафт систем", timeout: 40), eval("(globalThis.old = \(picture), 1)", "x")] + save("old.svg")
+        ops += [["op": "write-file", "path": path("doc/sub/t.json"), "text": color("#654321")], command("refresh")]
+        ops += [until("String(old !== \(picture))", "true", timeout: 40)] + save("new.svg")
+        try launch(ops)
+        XCTAssertTrue(try String(contentsOfFile: path("old.svg"), encoding: .utf8).contains("#123456"))
+        XCTAssertTrue(try String(contentsOfFile: path("new.svg"), encoding: .utf8).contains("#654321"))
+    }
+
     // Nothing of this is asked for or read, and each picture stays.
     func testStylesThatAreRefused() throws {
         let server = try CountingServer()

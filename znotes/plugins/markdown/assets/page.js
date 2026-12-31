@@ -540,7 +540,7 @@
   }
 
   /** Also of Structurizr: its themes and icons are files too. */
-  const INCLUDES = /^\s*(!include|!theme|themes?\s|icon\s)/im;
+  const INCLUDES = /^\s*(!include|!theme|themes?\s|icon\s|workspace\s+"?extends\b)/im;
   function askAgain(which) {
     for (const holder of document.getElementsByClassName('diagram')) if (which(holder)) holder.asked = null;
     askNear();

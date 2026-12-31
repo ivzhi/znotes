@@ -392,6 +392,14 @@ mod tests {
         check("theme https://a.b/${KEY}\nicon ${KEY}\ntheme x", &["x"], &[]);
         check("!var A x\ntheme ${A}\n!include f\ntheme https://a.b/${A}\nicon ${A}", &["x"], &[]);
         check("!const A \"${KEY}\"\ntheme https://a.b/${A}", &[], &[]);
+        // What stands above `workspace extends` is not known after it, and the file may have given it another value.
+        for above in ["!const A x", "!var A x", "!const A x\n!const W extends"] {
+            let word = if above.ends_with("extends") { "${W}" } else { "extends" };
+            let text = format!("{above}\nworkspace {word} a {{\nviews {{\ntheme https://a.b/${{A}}\ntheme b\nelement C {{\nicon ${{A}}");
+            check(&text, &["b"], &[]);
+        }
+        check("!const A x\nworkspace ${W} a {\nviews {\ntheme ${A}\ntheme b", &["b"], &[]);
+        check("workspace extends a {\n!const A x\nviews {\ntheme https://a.b/${A}", &["https://a.b/x"], &[]);
         let long = "x".repeat(LONGEST_PATH + 1);
         check(&format!("theme {long}\nicon {long}"), &[], &[]);
         let data = format!("data:image/png;base64,{long}");
