@@ -88,6 +88,16 @@ final class ConsoleE2ETests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
     }
 
+    /// Why the app gave up on a step of the script, and what the console showed then: the files are gone after the test.
+    private func scriptFailure() -> String {
+        let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.lastPathComponent.contains(".fail.") }.map { url in
+            if url.pathExtension == "txt" { return (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+            guard let dump = try? readDump(url.path), let console = try? consoleOf(dump) else { return "" }
+            return "console: \(console)"
+        }.joined(separator: "\n")
+    }
+
     private func consoleOf(_ dump: [String: Any]) throws -> [String: Any] { try XCTUnwrap(dump["console"] as? [String: Any]) }
     private func tabsOf(_ console: [String: Any]) -> [[String: Any]] { console["tabs"] as? [[String: Any]] ?? [] }
     private func pid(_ tab: [String: Any]) -> Int32 { Int32(tab["shellPid"] as? Int ?? 0) }
@@ -124,13 +134,19 @@ final class ConsoleE2ETests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let file = dir.appendingPathComponent("a.txt")
         try Data("x".utf8).write(to: file)
+        // A prompt of our own says that the login shell has read its profiles and takes commands: its start, silent and
+        // long on a busy machine, is waited for apart from the answer to the command.
+        let ready = "__ZN_READY__"
+        for f in [".zshrc", ".bash_profile"] { try Data("PS1='\(ready) '\n".utf8).write(to: home.appendingPathComponent(f)) }
         let d = path("d.json")
         let app = try launch(script: [
             ["op": "open", "path": file.path], ["op": "console-toggle"],
+            // 20 s, as `console-wait-shell` gives a shell to start.
+            ["op": "console-wait-for", "text": ready, "timeout": 20],
             ["op": "console-send", "text": "pwd; echo $0; echo $TERM; echo $SHELL; echo $COLORTERM; \(ok(1))\n"],
             ["op": "console-wait-for", "text": marker(1)], ["op": "dump", "path": d], ["op": "quit"]])
         XCTAssertTrue(waitExit(app))
-        XCTAssertEqual(app.terminationStatus, 0)
+        XCTAssertEqual(app.terminationStatus, 0, scriptFailure())
         let c = try consoleOf(readDump(d))
         XCTAssertEqual(c["panelHidden"] as? Bool, false, "toggling a collapsed panel makes it visible")
         XCTAssertEqual(try XCTUnwrap(c["panelHeight"] as? Double), try XCTUnwrap(c["size"] as? Double), accuracy: 1, "real frame matches the stored size")
