@@ -21,6 +21,7 @@ use crate::picture::{self, IN_PICTURE};
 use crate::strings;
 use crate::text_diagrams::{TextDiagram, IN_TEXT};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -47,6 +48,8 @@ const KEPT_FILES: usize = 100 << 20;
 const SCRIPT: f32 = 0.7;
 /// Numbers of emoji. They are counted apart: an emoji can be inside a table, and objects of `Identity` do not overlap.
 const EMOJI: u64 = 1 << 63;
+/// Frames in lists and quotes, which have many widths, are measured for one that is a multiple of this.
+const STEP: u32 = 32;
 
 /// State of an image, common for all its places in the document.
 enum Load {
@@ -77,8 +80,30 @@ struct Loaded {
     seen: u64,
     /// What the pixels of a diagram have been made of last.
     diagram: Option<Source>,
-    /// The text and the title of the button of a frame that asks for something.
-    question: Option<(String, String)>,
+    /// What its frame asks for.
+    question: Option<Rc<Asked>>,
+}
+
+/// The question of a frame, common for all images that ask the same.
+struct Asked {
+    /// The text and the title of the button.
+    says: (String, String),
+    /// Heights of its frames, by the width in points: measured once for all of them.
+    heights: RefCell<HashMap<u32, f32>>,
+}
+
+impl Asked {
+    fn height(&self, width: f64, in_block: bool) -> Option<f32> {
+        // Not wider than it is: all of the text is seen then.
+        let step = if in_block { STEP } else { 1 };
+        let width = (width as u32 / step * step).max(1);
+        let known = self.heights.borrow().get(&width).copied();
+        known.or_else(|| {
+            let height = height_of_frame(&self.says.0, &self.says.1, width.into())?;
+            self.heights.borrow_mut().insert(width, height);
+            Some(height)
+        })
+    }
 }
 
 impl Loaded {
@@ -472,7 +497,7 @@ impl Look {
             // All that is asked for is seen.
             Some(Load::Undrawn(DiagramTrouble::Include(Problem::Needs(n)))) => {
                 let question = self.images.get(url).and_then(|i| i.question.as_ref());
-                let height = question.and_then(|(note, title)| height_of_frame(note, title, area.width));
+                let height = question.and_then(|q| q.height(area.width, around > 0.0));
                 let guess = || {
                     let in_line = (area.width / 8.0).max(20.0) as usize;
                     let lines = |l: usize| l.div_ceil(in_line);
@@ -492,14 +517,16 @@ impl Look {
 
     /// Notes what the frames ask: `size` measures that.
     fn note_questions(&mut self, host: Host) {
+        let mut asked: HashMap<(String, String), Rc<Asked>> = HashMap::new();
+        for old in self.images.values_mut().filter_map(|i| i.question.take()) {
+            asked.insert(old.says.clone(), old);
+        }
         for image in self.images.values_mut() {
-            image.question = match &image.load {
-                Load::Undrawn(trouble @ DiagramTrouble::Include(Problem::Needs(_))) => {
-                    let (note, button) = picture::explain(host, trouble);
-                    button.map(|b| (note, b.title))
-                }
-                _ => None,
-            };
+            let Load::Undrawn(trouble @ DiagramTrouble::Include(Problem::Needs(_))) = &image.load else { continue };
+            let (note, Some(button)) = picture::explain(host, trouble) else { continue };
+            let says = (note, button.title);
+            let new = || Rc::new(Asked { says: says.clone(), heights: RefCell::default() });
+            image.question = Some(asked.entry(says.clone()).or_insert_with(new).clone());
         }
     }
 
@@ -599,7 +626,14 @@ impl Look {
     pub fn measure(&mut self) -> bool {
         let mut views = self.views.values().map(ImageView::view).chain(self.diagrams.values().map(|d| d.view.view()));
         let area = views.find_map(|v| Area::around(&v)).unwrap_or(self.area);
-        let changed = std::mem::replace(&mut self.area, area) != area;
+        let old = std::mem::replace(&mut self.area, area);
+        let changed = old != area;
+        if (old.width, old.column) != (area.width, area.column) {
+            // Heights for the old widths are of no use: they would pile up while a window is resized.
+            for asked in self.images.values().filter_map(|i| i.question.as_ref()) {
+                asked.heights.borrow_mut().clear();
+            }
+        }
         if changed {
             self.fit_diagrams();
         }

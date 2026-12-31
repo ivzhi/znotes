@@ -305,4 +305,68 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
             XCTAssertFalse(frame.hasSuffix(" cut"), "\(name): \(frame.suffix(40))")
         }
     }
+    private func measured(_ name: String) throws -> Int { try XCTUnwrap(json(name + ".md")["measured"] as? Int, name) }
+
+    // IVZH-389: frames that ask the same are measured once, however many there are and whatever is typed.
+    func testHeightsOfFramesAreRemembered() throws {
+        _ = try file("a.puml", "!include https://example.com/t.puml\nA -> B")
+        let url = try file("a.md", "x\n\n" + String(repeating: "![](a.puml)\n", count: 5000))
+        try launch([["op": "window-width", "size": 800], open(url), command("mode-wysiwyg"), state("\"a.puml\":\"frame+", timeout: 60),
+                    pause(1000), md("opened"), ["op": "select", "range": [1, 0]],
+                    ["op": "type", "text": "twenty more letters.", "intervalMs": 30], pause(1000), md("typed"),
+                    ["op": "window-width", "size": 700], pause(1000), md("narrow"),
+                    ["op": "window-width", "size": 800], pause(1000), md("back"), ["op": "save"], pause(500)])
+        XCTAssertTrue(try String(contentsOf: url, encoding: .utf8).hasPrefix("xtwenty more letters.\n"))
+        XCTAssertTrue(try XCTUnwrap(images("typed")["a.puml"]).hasPrefix("frame+ \(web)\n"))
+        let opened = try measured("opened")
+        XCTAssertGreaterThan(opened, 0)
+        XCTAssertLessThanOrEqual(opened, 3)
+        XCTAssertEqual(try measured("typed"), opened)
+        // The heights for the old width are not kept.
+        XCTAssertGreaterThan(try measured("narrow"), opened)
+        XCTAssertGreaterThan(try measured("back"), try measured("narrow"))
+        XCTAssertLessThanOrEqual(try measured("back"), opened + 6)
+    }
+
+    // IVZH-389: quotes and lists make many widths, and few of them are measured.
+    func testFramesInListsAndQuotesAreMeasuredForFewWidths() throws {
+        _ = try file("a.puml", "!include https://example.com/t.puml\nA -> B")
+        var text = "x\n\n![](a.puml)\n\n"
+        for quotes in 0...8 {
+            let quote = String(repeating: "> ", count: quotes)
+            // One list with an image in every item, each item inside the one before it.
+            for item in 0..<16 {
+                let indent = quote + String(repeating: "  ", count: item)
+                text += "\(indent)- item\n\(quote)\n\(indent)  ![](a.puml)\n\(quote)\n"
+            }
+            text += "\n<!-- -->\n\n"
+        }
+        try launch([["op": "window-width", "size": 1000], open(try file("a.md", text)), command("mode-wysiwyg"),
+                    state("\"a.puml\":\"frame+", timeout: 60), pause(1000), md("shown")])
+        XCTAssertGreaterThan(try measured("shown"), 5)
+        XCTAssertLessThanOrEqual(try measured("shown"), 25)
+        XCTAssertFalse(try XCTUnwrap(images("shown")["a.puml"]).hasSuffix(" cut"))
+    }
+
+    // IVZH-389: the height of one question is not taken for the next one, nor that of one width for another.
+    func testTheNextQuestionOfAFrameIsSeenWhole() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)
+        let addresses = (0..<10).map { "https://example.com/\($0)" + String(repeating: "W", count: 179) }
+        _ = try file("doc/a.puml", "!include ../common.puml\n" + addresses.map { "!include \($0)\n" }.joined() + "A -> B")
+        _ = try file("common.puml", "class Common")
+        for (name, place) in [("plain", "![](a.puml)"), ("nested", "> - item\n>\n>   ![](a.puml)")] {
+            let url = try file("doc/\(name).md", "x\n\n\(place)\n")
+            try launch([["op": "window-grow", "size": 300], ["op": "window-width", "size": 1000], open(url), command("mode-wysiwyg"),
+                        state("\"a.puml\":\"frame+", timeout: 40), pause(500), md("files"),
+                        press("a.puml"), state(addresses[9], timeout: 40), pause(500), md("web"),
+                        ["op": "window-width", "size": 420], pause(500), md("narrow"),
+                        ["op": "window-width", "size": 1000], pause(500), md("wide")])
+            XCTAssertTrue(try XCTUnwrap(images("files")["a.puml"]).hasPrefix("frame+ \(files)\n"), name)
+            for step in ["web", "narrow", "wide"] {
+                let frame = try XCTUnwrap(images(step)["a.puml"], step)
+                XCTAssertTrue(frame.hasPrefix("frame+ \(web)\n\(addresses.joined(separator: "\n")) ("), "\(name), \(step): \(frame)")
+                XCTAssertFalse(frame.hasSuffix(" cut"), "\(name), \(step): \(frame.suffix(40))")
+            }
+        }
+    }
 }

@@ -42,10 +42,16 @@ const SIDE: f64 = 10.0;
 const EDGE: f64 = 2.0;
 const GAP: f64 = 8.0;
 
+thread_local! {
+    /// Tests: how many frames have been measured.
+    pub static MEASURED: Cell<u32> = const { Cell::new(0) };
+}
+
 /// How high a frame of this width has to be to show all of the note next to its button.
 /// `None`: not on the main thread, nothing can be measured.
 pub fn height_of_frame(note: &str, title: &str, width: f64) -> Option<f32> {
     let mtm = MainThreadMarker::new()?;
+    MEASURED.with(|m| m.set(m.get() + 1));
     let label = label_of_frame(mtm);
     set_lines(&label, true);
     label.setStringValue(&NSString::from_str(note));
@@ -224,7 +230,8 @@ impl ImageView {
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
         set_lines(&label, false);
         let across = NSLayoutConstraintOrientation::Horizontal;
-        label.setContentCompressionResistancePriority_forOrientation(200.0, across);
+        // Below that of the row: with the same one a long note may go on past the edge, and the button with it.
+        label.setContentCompressionResistancePriority_forOrientation(100.0, across);
 
         let target: &AnyObject = &root;
         let button = unsafe {
