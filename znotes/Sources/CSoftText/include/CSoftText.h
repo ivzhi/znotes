@@ -35,6 +35,9 @@ static const NSInteger ZSoftMaxPiece = 4000;
 /// Whether the line with this range (without its break) has boundaries inside: always when it is long.
 - (BOOL)dividesLine:(NSRange)line;
 
+/// Those of them strictly inside of `range`, ascending; none when there is no chain in it.
+- (NSArray<NSNumber *> *)boundariesInside:(NSRange)range;
+
 /// Boundaries inside lines, ascending (tests).
 @property (readonly) NSArray<NSNumber *> *boundaries;
 

@@ -107,6 +107,7 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     NSTextStorage *text;
     Offsets soft;
 }
+- (BOOL)isChainAt:(NSUInteger)p;
 @end
 
 @implementation ZSoftString
@@ -499,6 +500,16 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
 - (NSArray<NSNumber *> *)boundaries {
     NSMutableArray *out = [NSMutableArray arrayWithCapacity:_string->soft.count];
     for (NSUInteger i = 0; i < _string->soft.count; i++) [out addObject:@(_string->soft.items[i])];
+    return out;
+}
+
+- (NSArray<NSNumber *> *)boundariesInside:(NSRange)range {
+    NSMutableArray *out = [NSMutableArray array];
+    // A long line has boundaries in ordinary text, too: without a chain they are not asked for.
+    NSUInteger p = range.location + kChain;
+    while (p < NSMaxRange(range) && ![_string isChainAt:p]) p += kChain;
+    if (p >= NSMaxRange(range)) return out;
+    for (NSUInteger i = firstAfter(&_string->soft, range.location); i < _string->soft.count && _string->soft.items[i] < NSMaxRange(range); i++) [out addObject:@(_string->soft.items[i])];
     return out;
 }
 

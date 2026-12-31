@@ -90,9 +90,10 @@ final class TableGridView: NSView {
     // MARK: Content
 
     /// Takes the table as it is in the text now. `changed`: only cells in these ranges can look different; nil: all.
-    /// `isRestyled`: the font or the colors are others. `marks` returns the decorations in a range of the document.
+    /// `isRestyled`: the font or the colors are others. `cuts` returns where the chains in a range of the document are
+    /// divided, `marks` its decorations.
     func update(_ new: TableGrid, start: Int, active: Active?, changed: [NSRange]?, isRestyled: Bool = false, text: NSString, style: Style,
-                marks: (NSRange) -> [Decoration]) {
+                cuts: (NSRange) -> [Int], marks: (NSRange) -> [Decoration]) {
         let sameShape = new.cells.count == looks.count && new.alignments == grid.alignments
         let oldActive = self.active
         if new.columns != grid.columns || new.rows != grid.rows { cells = nil }
@@ -132,7 +133,7 @@ final class TableGridView: NSView {
             let old = looks[i]
             if old.isMade, !isRestyled, old.source == source, old.marks == own, old.isActive == isActive, old.alignment == alignment,
                !isActive || active?.composed == nil && oldActive?.composed == nil { continue }
-            looks[i] = make(source, own, isActive: isActive, isHeader: i < grid.columns, alignment, style)
+            looks[i] = make(source, own, cuts: cuts(range).map { $0 - range.location }, isActive: isActive, isHeader: i < grid.columns, alignment, style)
             if isActive, let composed = active?.composed { looks[i] = measured(looks[i], composed) }
             cellsMade += 1
             isMeasured = false
@@ -158,7 +159,7 @@ final class TableGridView: NSView {
         return out
     }
 
-    private func make(_ source: String, _ marks: [Decoration], isActive: Bool, isHeader: Bool, _ alignment: TableGrid.Alignment, _ style: Style) -> Look {
+    private func make(_ source: String, _ marks: [Decoration], cuts: [Int], isActive: Bool, isHeader: Bool, _ alignment: TableGrid.Alignment, _ style: Style) -> Look {
         var look = Look(source: source, marks: marks, isMade: true, isActive: isActive, alignment: alignment)
         let paragraph = NSMutableParagraphStyle()
         switch alignment {
@@ -167,6 +168,9 @@ final class TableGridView: NSView {
         default: paragraph.alignment = .left
         }
         let s = NSMutableAttributedString(string: source, attributes: [.font: style.font, .foregroundColor: style.color, .paragraphStyle: paragraph])
+        for k in stride(from: 0, to: cuts.count, by: 2) {
+            s.addAttribute(.pieceInCell, value: true, range: NSRange(location: cuts[k], length: (k + 1 < cuts.count ? cuts[k + 1] : s.length) - cuts[k]))
+        }
         style.styler.applyToCell(marks, isHeader: isHeader, showsSource: isActive, to: s)
         look = measured(look, s)
         return look
