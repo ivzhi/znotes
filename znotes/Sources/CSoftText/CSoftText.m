@@ -692,3 +692,19 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
 }
 
 @end
+
+#pragma mark - Content storage
+
+@implementation ZSoftContentStorage
+
+- (void)processEditingForTextStorage:(NSTextStorage *)storage edited:(NSTextStorageEditActions)mask range:(NSRange)range
+                      changeInLength:(NSInteger)delta invalidatedRange:(NSRange)invalidated {
+    NSRange exact = range;
+    if ((mask & NSTextStorageEditedCharacters) && [storage isKindOfClass:ZSoftTextStorage.class]) {
+        exact = ((ZSoftTextStorage *)storage).editedCharacterRange;
+    }
+    [super processEditingForTextStorage:storage edited:mask range:exact changeInLength:delta
+                       invalidatedRange:NSUnionRange(range, invalidated)];
+}
+
+@end

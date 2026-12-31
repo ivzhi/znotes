@@ -3,18 +3,6 @@ import CSoftText
 import ZNotesCore
 import ZNotesPlugins
 
-/// Tells TextKit exactly which characters an edit replaced. The storage's edited range also covers the moved boundaries
-/// of a very long line, and TextKit puts the caret at the end of the edited range: thousands of characters away.
-final class SoftContentStorage: NSTextContentStorage {
-    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions, range newCharRange: NSRange,
-                                 changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange) {
-        var exact = newCharRange
-        if editMask.contains(.editedCharacters), let soft = textStorage as? ZSoftTextStorage { exact = soft.editedCharacterRange }
-        super.processEditing(for: textStorage, edited: editMask, range: exact, changeInLength: delta,
-                             invalidatedRange: NSUnionRange(newCharRange, invalidatedCharRange))
-    }
-}
-
 /// One tab's editor: TextKit 2 text view, line-number gutter, invisibles, syntax/bracket/match highlighting.
 final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerDelegate, NSTextStorageDelegate {
     unowned let document: Document
@@ -68,7 +56,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         scrollView.drawsBackground = true
 
         // TextKit 2 stack.
-        let contentStorage = SoftContentStorage()
+        let contentStorage = ZSoftContentStorage()
         let storage = ZSoftTextStorage()
         contentStorage.textStorage = storage // divides very long lines for TextKit
         let layoutManager = NSTextLayoutManager()

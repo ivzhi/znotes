@@ -13,8 +13,9 @@ static const NSInteger ZSoftMaxPiece = 4000;
 ///
 /// TextKit lays out a paragraph as a whole, so a 50 MB file made of one line used to freeze the window. `string` has
 /// exactly the characters of the text, but inside long lines it reports paragraph boundaries every couple of thousand
-/// characters. A composed character of more than 500 characters (or a row of flags) gets boundaries inside, in a line of
-/// any length. The boundaries live in a table next to the text: the clipboard, search, undo and files never see them.
+/// characters. A composed character of more than about 1000 characters (or a row of flags) gets boundaries inside, in a
+/// line of any length; one of 500 to 1000 may stay whole in a line that is not long. The boundaries live in a table next
+/// to the text: the clipboard, search, undo and files never see them.
 /// A paragraph ends at LF, CR or CRLF (as in `LineIndex`); U+2028, U+2029 and U+0085 do not end it.
 ///
 /// It is Objective-C because `string` of a Swift subclass would copy the text into a Swift `String` on every call.
@@ -37,6 +38,11 @@ static const NSInteger ZSoftMaxPiece = 4000;
 /// Boundaries inside lines, ascending (tests).
 @property (readonly) NSArray<NSNumber *> *boundaries;
 
+@end
+
+/// Tells TextKit exactly which characters an edit replaced. The edited range of `ZSoftTextStorage` also covers the moved
+/// boundaries of a very long line, and TextKit puts the caret at the end of the edited range: thousands of characters away.
+@interface ZSoftContentStorage : NSTextContentStorage
 @end
 
 /// NSTextView implements this method of NSTextCheckingClient, but its header does not say so. Declared here to be
