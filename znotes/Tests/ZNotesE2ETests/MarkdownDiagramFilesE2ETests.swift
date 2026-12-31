@@ -348,6 +348,42 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertFalse(try XCTUnwrap(images("shown")["a.puml"]).hasSuffix(" cut"))
     }
 
+    // IVZH-389: a narrow frame has a place for all of its text too, and nothing changes while nothing is done.
+    func testNarrowFramesInListsAndQuotes() throws {
+        _ = try file("a.puml", "!include https://example.com/t.puml\nA -> B")
+        let list = { (levels: Int) in
+            (0..<levels).map { String(repeating: "  ", count: $0) + "- a\n" }.joined() + "\n" + String(repeating: "  ", count: levels) + "![](a.puml)\n"
+        }
+        let texts = [("quotes", String(repeating: "> ", count: 8) + "![](a.puml)\n"), ("list10", list(10)), ("list11", list(11))]
+        let widths = [420, 428, 436, 444, 452, 460]
+        var steps: [[String: Any]] = []
+        for (name, text) in texts {
+            steps.append(open(try file("\(name).md", "x\n\n" + text)))
+            if steps.count == 1 { steps.append(command("mode-wysiwyg")) }
+            steps.append(state("\"a.puml\":\"frame+", timeout: 40))
+            for width in widths {
+                steps += [["op": "window-width", "size": width], pause(400), md("\(name)\(width)"), pause(400), md("\(name)\(width)later")]
+            }
+        }
+        try launch(steps)
+        for (name, _) in texts {
+            var last = Double.infinity
+            for width in widths {
+                let step = "\(name)\(width)"
+                let frame = try XCTUnwrap(images(step)["a.puml"], step)
+                XCTAssertTrue(frame.hasPrefix("frame+ \(web)\n"), "\(step): \(frame)")
+                XCTAssertFalse(frame.hasSuffix(" cut"), "\(step): \(frame)")
+                XCTAssertEqual(try images(step + "later")["a.puml"], frame, step)
+                XCTAssertEqual(try measured(step + "later"), try measured(step), step)
+                let size = try XCTUnwrap(frame.range(of: #"\([0-9.]+, [0-9.]+\)"#, options: .regularExpression), frame)
+                let height = try XCTUnwrap(Double(frame[size].dropFirst().dropLast().components(separatedBy: ", ")[1]), frame)
+                XCTAssertGreaterThan(height, 44, step)
+                XCTAssertLessThanOrEqual(height, last, "\(step): a wider window makes a higher frame")
+                last = height
+            }
+        }
+    }
+
     // IVZH-389: the height of one question is not taken for the next one, nor that of one width for another.
     func testTheNextQuestionOfAFrameIsSeenWhole() throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)

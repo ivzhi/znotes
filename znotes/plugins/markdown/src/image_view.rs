@@ -47,20 +47,27 @@ thread_local! {
     pub static MEASURED: Cell<u32> = const { Cell::new(0) };
 }
 
-/// How high a frame of this width has to be to show all of the note next to its button.
-/// `None`: not on the main thread, nothing can be measured.
-pub fn height_of_frame(note: &str, title: &str, width: f64) -> Option<f32> {
+/// The narrowest column with a letter in every line. For a narrower one AppKit tells the height of a text that has no
+/// place at all, which is less.
+pub const LETTER: u32 = 5;
+
+/// What a frame takes from its width for all but its note. `None`: not on the main thread, nothing can be measured.
+pub fn beside_note(title: &str) -> Option<f64> {
+    let button = NSButton::new(MainThreadMarker::new()?);
+    button.setTitle(&NSString::from_str(title));
+    small(&button);
+    // One point more than that: the layout may round.
+    Some(2.0 * SIDE + GAP + button.fittingSize().width.ceil() + 1.0)
+}
+
+/// How high a frame has to be to show all of the note in a column of this width. `None`: as above.
+pub fn height_of_frame(note: &str, column: u32) -> Option<f32> {
     let mtm = MainThreadMarker::new()?;
     MEASURED.with(|m| m.set(m.get() + 1));
     let label = label_of_frame(mtm);
     set_lines(&label, true);
     label.setStringValue(&NSString::from_str(note));
-    let button = NSButton::new(mtm);
-    button.setTitle(&NSString::from_str(title));
-    small(&button);
-    // One point more than that: the layout may round.
-    let room = width - 2.0 * SIDE - GAP - button.fittingSize().width.ceil() - 1.0;
-    Some((height_of(&label, room) + 2.0 * EDGE).max(FRAME.into()) as f32)
+    Some((height_of(&label, column.max(LETTER).into()) + 2.0 * EDGE).max(FRAME.into()) as f32)
 }
 
 fn label_of_frame(mtm: MainThreadMarker) -> Retained<NSTextField> {

@@ -13,7 +13,7 @@ use crate::figures::Act;
 use crate::html::view_blocks;
 use crate::identity::{Identity, Kind};
 use crate::image_load::{address, Address, Picture, Trouble};
-use crate::image_view::{height_of_frame, Allows, Area, Button, ImageView, Shown, CAPTION, FRAME};
+use crate::image_view::{beside_note, height_of_frame, Allows, Area, Button, ImageView, Shown, CAPTION, FRAME, LETTER};
 use crate::includes::{Needs, Problem};
 use crate::look;
 use crate::modes::Mode;
@@ -21,7 +21,7 @@ use crate::picture::{self, IN_PICTURE};
 use crate::strings;
 use crate::text_diagrams::{TextDiagram, IN_TEXT};
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -48,8 +48,6 @@ const KEPT_FILES: usize = 100 << 20;
 const SCRIPT: f32 = 0.7;
 /// Numbers of emoji. They are counted apart: an emoji can be inside a table, and objects of `Identity` do not overlap.
 const EMOJI: u64 = 1 << 63;
-/// Frames in lists and quotes, which have many widths, are measured for one that is a multiple of this.
-const STEP: u32 = 32;
 
 /// State of an image, common for all its places in the document.
 enum Load {
@@ -88,22 +86,37 @@ struct Loaded {
 struct Asked {
     /// The text and the title of the button.
     says: (String, String),
-    /// Heights of its frames, by the width in points: measured once for all of them.
+    /// What a frame takes from its width for all but the text, once it is known.
+    beside: Cell<Option<f64>>,
+    /// Heights of its frames, by the width of the text in points: measured once for all of them.
     heights: RefCell<HashMap<u32, f32>>,
 }
 
 impl Asked {
+    fn new(says: (String, String)) -> Asked {
+        Asked { says, beside: Cell::default(), heights: RefCell::default() }
+    }
+
     fn height(&self, width: f64, in_block: bool) -> Option<f32> {
-        // Not wider than it is: all of the text is seen then.
-        let step = if in_block { STEP } else { 1 };
-        let width = (width as u32 / step * step).max(1);
-        let known = self.heights.borrow().get(&width).copied();
+        let beside = self.beside.get().or_else(|| beside_note(&self.says.1))?;
+        self.beside.set(Some(beside));
+        let column = column_of(width - beside, in_block);
+        let known = self.heights.borrow().get(&column).copied();
         known.or_else(|| {
-            let height = height_of_frame(&self.says.0, &self.says.1, width.into())?;
-            self.heights.borrow_mut().insert(width, height);
+            let height = height_of_frame(&self.says.0, column)?;
+            self.heights.borrow_mut().insert(column, height);
             Some(height)
         })
     }
+}
+
+/// The width the text of a frame is measured for. Not more than it has: all of it is seen then. In lists and quotes,
+/// which have many widths, up to an eighth less, so that there are few of them. A wider frame never gets less.
+fn column_of(room: f64, in_block: bool) -> u32 {
+    // A frame without a place for its text is as high as one with the narrowest.
+    let room = (room as u32).max(LETTER);
+    let step = if in_block { (1 << room.ilog2() >> 3).clamp(1, 32) } else { 1 };
+    room / step * step
 }
 
 impl Loaded {
@@ -525,8 +538,7 @@ impl Look {
             let Load::Undrawn(trouble @ DiagramTrouble::Include(Problem::Needs(_))) = &image.load else { continue };
             let (note, Some(button)) = picture::explain(host, trouble) else { continue };
             let says = (note, button.title);
-            let new = || Rc::new(Asked { says: says.clone(), heights: RefCell::default() });
-            image.question = Some(asked.entry(says.clone()).or_insert_with(new).clone());
+            image.question = Some(asked.entry(says.clone()).or_insert_with(|| Rc::new(Asked::new(says))).clone());
         }
     }
 
@@ -1660,6 +1672,25 @@ mod tests {
         assert_eq!(l.size("b", true, 0.0), (600.0, 150.0));
         assert!(l.images["b"].is_wanted(l.area) && !l.images["a"].is_wanted(l.area));
         assert_eq!(l.hidden(3).count(), 1);
+    }
+
+    #[test]
+    fn frames_in_blocks_are_measured_for_few_columns() {
+        let mut columns = HashSet::new();
+        let mut last = 0;
+        for room in -200..2000 {
+            let column = column_of(room.into(), true);
+            let has = room.max(LETTER as i32) as u32;
+            assert!(column <= has && column >= has - has / 8, "{room}: {column}");
+            assert!(column >= last, "{room}: a wider one gets less");
+            assert_eq!(column_of(room.into(), false), has);
+            last = column;
+            // What nested frames can have in a window as wide as a small screen.
+            if room < 1000 {
+                columns.insert(column);
+            }
+        }
+        assert!(columns.len() <= 70, "{}", columns.len());
     }
 
     #[test]
