@@ -52,6 +52,14 @@ pub enum Dash {
     Dotted,
 }
 
+/// Where in an element its icon is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Bottom,
+    Left,
+}
+
 macro_rules! look {
     ($($(#[$about:meta])* $name:ident: $type:ty,)*) => {
         /// What is not said has no value. Numbers are those of the text: what they mean in a picture is decided there.
@@ -85,6 +93,9 @@ look! {
     position: u16,
     metadata: bool,
     description: bool,
+    /// Its number in `Work::icons`.
+    icon: u32,
+    side: Side,
 }
 
 /// In which theme a style is meant to be used: in any, or only in a light or a dark one.
@@ -98,12 +109,19 @@ pub enum Scheme {
 
 /// By tags: of elements and of relationships, how they look in the light theme and in the dark one.
 #[derive(Default)]
-pub struct Styles {
+pub struct Sheet {
     elements: HashMap<Rc<str>, [Look; 2]>,
     relations: HashMap<Rc<str>, [Look; 2]>,
 }
 
-impl Styles {
+/// Those of the text, and those of its themes, which are weaker for the same tag.
+#[derive(Default)]
+pub struct Styles {
+    pub own: Sheet,
+    pub themes: Vec<Sheet>,
+}
+
+impl Sheet {
     /// Of the styles of one tag the later ones are stronger, whether they are for one theme or for any: as in
     /// Structurizr.
     pub fn add(&mut self, of_relations: bool, scheme: Scheme, tag: Rc<str>, look: Look) {
@@ -117,10 +135,59 @@ impl Styles {
         }
     }
 
-    /// Later tags are stronger.
-    pub fn look<'a>(&self, of_relations: bool, dark: bool, tags: impl Iterator<Item = &'a Rc<str>>) -> Look {
+    fn of(&self, of_relations: bool, dark: bool, tag: &Rc<str>) -> Option<Look> {
         let all = if of_relations { &self.relations } else { &self.elements };
-        tags.filter_map(|t| all.get(t)).fold(Look::default(), |under, its| its[usize::from(dark)].over(under))
+        all.get(tag).map(|its| its[usize::from(dark)])
+    }
+}
+
+impl Styles {
+    /// Later tags are stronger, whoever says how they look: as in Structurizr.
+    pub fn look<'a>(&self, of_relations: bool, dark: bool, tags: impl Iterator<Item = &'a Rc<str>>) -> Look {
+        let of_tag = |tag| self.themes.iter().chain([&self.own]).filter_map(move |s| s.of(of_relations, dark, tag));
+        tags.flat_map(of_tag).fold(Look::default(), |under, its| its.over(under))
+    }
+}
+
+/// A field that is a number, by its name in small letters, and what it may be.
+pub fn numbered<'a>(look: &'a mut Look, of_relations: bool, name: &str) -> Option<(&'a mut Option<u16>, u16, u16)> {
+    match (of_relations, name) {
+        (false, "width") => Some((&mut look.width, 50, 2000)),
+        (false, "height") => Some((&mut look.height, 50, 2000)),
+        (false, "strokewidth") => Some((&mut look.stroke_width, 1, 10)),
+        (true, "width") => Some((&mut look.width, 50, 1000)),
+        (true, "thickness") => Some((&mut look.thickness, 1, 10)),
+        (true, "position") => Some((&mut look.position, 0, 100)),
+        (_, "fontsize") => Some((&mut look.font_size, 8, 72)),
+        (_, "opacity") => Some((&mut look.opacity, 0, 100)),
+        _ => None,
+    }
+}
+
+pub fn dash(name: &str) -> Option<Dash> {
+    match name.to_ascii_lowercase().as_str() {
+        "solid" => Some(Dash::Solid),
+        "dashed" => Some(Dash::Dashed),
+        "dotted" => Some(Dash::Dotted),
+        _ => None,
+    }
+}
+
+/// `dashed`: an old way to say it.
+pub fn dashed(is_dashed: bool) -> Dash {
+    if is_dashed {
+        Dash::Dashed
+    } else {
+        Dash::Solid
+    }
+}
+
+pub fn side(name: &str) -> Option<Side> {
+    match name.to_ascii_lowercase().as_str() {
+        "top" => Some(Side::Top),
+        "bottom" => Some(Side::Bottom),
+        "left" => Some(Side::Left),
+        _ => None,
     }
 }
 

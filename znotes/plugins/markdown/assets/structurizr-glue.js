@@ -193,12 +193,34 @@
   const SIZE = 0.5, FONT_SIZE = 24, THICKNESS = 0.7, LABEL = 0.8;
   const scaled = (size) => (size === undefined ? 1 : Number(size) / FONT_SIZE);
 
+  /** An icon is so large on its longer side, and so far from the texts. */
+  const ICON = 40, FRAME_ICON = 24, BESIDE = 8;
+
+  /** What is in an element or in the corner of a frame: its texts, and the icon above, below or to the left of them. */
+  function content(texts, icon, side, most) {
+    if (!icon) return { w: texts.w, h: texts.h, texts, dx: 0, dy: 0 };
+    const scale = most / Math.max(icon.w, icon.h), [iw, ih] = [icon.w * scale, icon.h * scale];
+    const gap = texts.lines.length ? BESIDE : 0;
+    const beside = side === 'left';
+    const w = beside ? iw + gap + texts.w : Math.max(iw, texts.w), h = beside ? Math.max(ih, texts.h) : ih + gap + texts.h;
+    const at = beside ? [0, (h - ih) / 2] : [(w - iw) / 2, side === 'top' ? 0 : texts.h + gap];
+    return {
+      w, h, texts, dx: beside ? iw + gap : 0, dy: beside ? (h - texts.h) / 2 : side === 'top' ? ih + gap : 0,
+      icon: { address: icon.address, x: at[0], y: at[1], w: iw, h: ih },
+    };
+  }
+
+  const pictured = ({ icon }, x, y) => (icon
+    ? `<image href="${escape(icon.address)}" x="${n1(x + icon.x)}" y="${n1(y + icon.y)}" width="${n1(icon.w)}" height="${n1(icon.h)}"/>` : '');
+
   /** The size of an element and the lines of its texts. What the author asks for is never less than the texts need. */
-  function sized(n) {
+  function sized(n, icon) {
     const [side, above, below] = MORE[n.shape], grown = GROWN[n.shape] ?? 1;
     const [wide, high] = [n.wide, n.high].map((size) => (size === undefined ? 0 : Number(size) * SIZE));
-    const most = wide ? Math.max(40, wide / grown - 2 * (PADDING + side)) : (grown > 1 ? 150 : 200);
-    n.block = block([[n.name, 14, true, 0], [n.about, 10, false, 2], [n.text, 11, false, 8]], most, scaled(n.size));
+    const beside = icon && n.side === 'left' ? ICON + BESIDE : 0;
+    const most = wide ? Math.max(40, wide / grown - 2 * (PADDING + side) - beside) : (grown > 1 ? 150 : 200);
+    const texts = block([[n.name, 14, true, 0], [n.about, 10, false, 2], [n.text, 11, false, 8]], most, scaled(n.size));
+    n.block = content(texts, icon, n.side, ICON);
     const w = n.block.w + 2 * (PADDING + side), h = n.block.h + 2 * PADDING - 4;
     if (n.shape === 'circle') {
       n.w = n.h = Math.max(Math.hypot(w, h), wide || high ? Math.max(wide, high) : 100);
@@ -292,9 +314,12 @@
     const colors = dark ? DARK : LIGHT;
     for (const n of scene.nodes) {
       n.shape = Object.hasOwn(MORE, n.shape) ? n.shape : 'box';
-      sized(n);
+      sized(n, scene.icons[n.icon]);
     }
-    for (const f of scene.frames) f.block = block([[f.name, 13, true, 0], [f.about, 10, false, 2]], 260, scaled(f.size));
+    for (const f of scene.frames) {
+      const texts = block([[f.name, 13, true, 0], [f.about, 10, false, 2]], 260, scaled(f.size));
+      f.block = content(texts, scene.icons[f.icon], 'left', FRAME_ICON);
+    }
     for (const r of scene.relations) {
       const most = r.wide === undefined ? 160 : Number(r.wide) * LABEL;
       r.block = block([[r.text, 11, false, 0], [r.about, 9, false, 2]], most, scaled(r.size));
@@ -317,7 +342,8 @@
       const fore = isSeen ? f.fore : f.back ? readable(f.back) : colors.dim;
       frames.push(from(f, `<rect x="${n1(x0)}" y="${n1(H - y1)}" width="${n1(x1 - x0)}" height="${n1(y1 - y0)}" rx="4" fill="${f.back ?? 'none'}" stroke="${edge}"${dash}/>`, seen(f)));
       const [x, y] = [x0 + 10, H - y0 - f.block.h - 8];
-      labels.push(from(f, under(f.block, x, y, behind) + words(f.block, x, y, fore, 'start'), seen(f)));
+      const { texts, dx, dy } = f.block;
+      labels.push(from(f, under(f.block, x, y, behind) + pictured(f.block, x, y) + words(texts, x + dx, y + dy, fore, 'start'), seen(f)));
     });
     for (const e of result.edges ?? []) {
       const r = scene.relations[Number(e.id)];
@@ -357,8 +383,9 @@
       const edge = n.edge ?? (n.back ? darker(n.back) : colors.edge);
       const fore = n.fore ?? (n.back ? readable(n.back) : colors.fore);
       const middle = top + above + (n.h - above - below - n.block.h) / 2;
-      const look = `fill="${back}" stroke="${edge}"${outline(n)}`;
-      nodes.push(from(n, shape(n.shape, left, top, n.w, n.h, look) + words(n.block, x, middle, fore, 'middle'), seen(n)));
+      const look = `fill="${back}" stroke="${edge}"${outline(n)}`, { texts, dx, dy, w } = n.block;
+      nodes.push(from(n, shape(n.shape, left, top, n.w, n.h, look) + pictured(n.block, x - w / 2, middle)
+        + words(texts, x - w / 2 + (dx ? dx + texts.w / 2 : w / 2), middle + dy, fore, 'middle'), seen(n)));
     });
 
     // What the author says about the whole view.

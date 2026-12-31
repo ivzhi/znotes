@@ -1,7 +1,8 @@
 use super::model::Kind;
 use super::parse::{self, Work};
 use super::*;
-use crate::diagram_wire::ViewKind;
+use crate::clock::linear;
+use crate::diagram_wire::{Icon, IconLink, ViewKind};
 use std::path::Path;
 
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/structurizr");
@@ -63,7 +64,7 @@ fn parse_file(path: &Path) -> std::result::Result<Work, Failure> {
     let text = std::fs::read_to_string(path).unwrap();
     let (mut paths, mut texts, mut links) = (vec![path.to_path_buf()], Vec::<Arc<str>>::new(), Vec::new());
     loop {
-        let failure = match parse::parse(&text, &Files::new(&texts, &links)) {
+        let failure = match parse::parse(&text, &Files::new(&texts, &links, &Styling::default())) {
             Err(failure) if failure.fault == Fault::Asked => failure,
             done => return done,
         };
@@ -374,7 +375,7 @@ fn looks_that_are_not_there_are_said() {
     let text = in_views(&format!("systemLandscape {{\ninclude *\n}}\n{styles}"));
     let warnings = read(&text, None).unwrap().warnings;
     let warnings: Vec<_> = warnings.iter().map(|w| (&*w.code, &*w.text)).collect();
-    assert_eq!(warnings, [("NoStyle", "15, 21, 22, 25, 27"), ("NoColor", "17, 18")]);
+    assert_eq!(warnings, [("NoStyle", "21, 22, 27"), ("NoColor", "17, 18"), ("Foreign", "15, 25")]);
 }
 
 #[test]
@@ -424,6 +425,143 @@ fn styles_of_a_theme_and_words_for_kinds() {
     says(&in_views("terminology {\nenterprise x\n}"), "11 Unexpected|enterprise");
     says(&in_views("styles {\nelement A {\nborder wavy\n}\n}"), "12 WrongValue|wavy");
     says(&in_views("styles {\nelement A {\nmetadata no\n}\n}"), "12 WrongValue|no");
+}
+
+/// A scene of one picture with these themes, which are called `1`, `2`…, and icons.
+fn themed(text: &str, themes: &[&str], shown: &[(By, &str, u32)]) -> Drawn {
+    let icon = Icon { width: 2, height: 1, pixels: vec![255; 8].into() };
+    let styling = Styling {
+        themes: themes.iter().map(|t| (*t).into()).collect(),
+        named: (0..=themes.len() as u32).map(|n| Link { from: 0, path: n.to_string(), to: n }).collect(),
+        icons: vec![icon],
+        shown: shown.iter().map(|(by, name, to)| IconLink { by: *by, name: (*name).into(), to: *to }).collect(),
+    };
+    super::read(text, &Files::new(&[], &[], &styling), false, Which::default(), |_| ()).unwrap()
+}
+
+fn with_theme(names: &str, styles: &str) -> String {
+    in_views(&format!("systemLandscape {{\ninclude *\n}}\n{names}\nstyles {{\n{styles}\n}}"))
+}
+
+#[test]
+fn themes_are_under_the_styles_of_the_text() {
+    let one = r##"{"name": "x", "logo": {"a": [[1, {}]]}, "elements": [
+        {"tag": "Element", "background": "#000001", "color": "#000002", "stroke": "#000003", "shape": "Hexagon",
+         "width": 450, "fontSize": "30", "opacity": 5000, "border": "Dotted", "metadata": false, "strokeWidth": -1,
+         "properties": {"background": "#ffffff"}, "colour": 5, "description": null},
+        {"tag": "Software System", "background": "#000004"}, {"background": "#000009"},
+        {"tag": "Element", "background": "#000005", "colorScheme": "Dark"}],
+        "relationships": [{"tag": "Relationship", "color": "#000006", "dashed": false, "thickness": 4}]}"##;
+    let two = r##"{"elements": [{"tag": "Element", "color": "#000007"}]}"##;
+    let scene = themed(&with_theme("themes 1 2 1", "element Element {\nstroke #000008\n}"), &[one, two], &[]).scene;
+    for part in [
+        // The later tag, the later theme, the text.
+        "\"back\":\"#000004\"",
+        "\"fore\":\"#000007\"",
+        "\"edge\":\"#000008\"",
+        "\"shape\":\"hexagon\"",
+        "\"wide\":450",
+        "\"size\":30",
+        "\"alpha\":100",
+        "\"border\":\"dotted\"",
+        "\"about\":\"\"",
+        "\"dash\":\"solid\"",
+        "\"fore\":\"#000006\"",
+        "\"thick\":4",
+    ] {
+        assert!(scene.contains(part), "{part}: {scene}");
+    }
+    for part in ["#ffffff", "#000009", "#000005", "\"stroke\""] {
+        assert!(!scene.contains(part), "{part}: {scene}");
+    }
+    // A theme that is not there, the plugin explains; a name that it has not seen is said here.
+    let drawn = themed(&with_theme("themes 0 https://a.b/x", ""), &[], &[]);
+    assert_eq!(drawn.warnings, [Warning { code: "Foreign".into(), text: "13".into() }]);
+    says(&in_views("theme"), "10 Expected|theme <default|url|file>");
+    says(&in_views("theme a b"), "10 TooManyWords|theme <default|url|file>");
+}
+
+#[test]
+fn what_is_no_theme_is_said_and_the_picture_stays() {
+    let deep = format!("{{\"a\": {}", "[".repeat(100_000));
+    let bad = [
+        "",
+        "<html>",
+        "[]",
+        "5",
+        "{",
+        "{}x",
+        "{\"a\"}",
+        "{\"a\": 1,}",
+        "{,}",
+        "{\"a\": [1,]}",
+        "{\"a\": tru}",
+        "{\"a\": 1 2}",
+        "{\"a\": \"\\x\"}",
+        "{\"a\": \"\\u12\"}",
+        "{\"a\": \"\n\"}",
+        "{\"a\": \"",
+        "{\"a\": 1]",
+        "{a: 1}",
+        "{\"a\": NaN}",
+        &deep,
+    ];
+    for theme in bad {
+        assert_eq!(theme::read(theme), None, "{theme:.40}");
+        let drawn = themed(&with_theme("theme 1", ""), &[theme], &[]);
+        assert_eq!(drawn.warnings, [Warning { code: "BadTheme".into(), text: "1".into() }]);
+        assert!(drawn.scene.contains("\"name\":\"A\""));
+        assert!(icons(theme).is_empty());
+    }
+    for good in ["{}", "\u{feff} { } ", "{\"elements\": {}}", "{\"elements\": [1, [{\"tag\": \"a\"}]], \"b\": -1.5e3}"]
+    {
+        assert_eq!(theme::read(good), Some(vec![]), "{good}");
+    }
+}
+
+#[test]
+fn icons_of_a_theme_are_only_named() {
+    // Lines have no icons.
+    let theme = r#"{"elements": [{"tag": "Element", "icon": "a\/\u0062.png", "iconPosition": "Top"}, {"tag": "x", "icon": "c \ud83d\ude00\ud83d"},
+        {"tag": "Nobody", "icon": "a/b.png"}, {"tag": "y", "icon": ""}, {"icon": "d"}], "relationships": [{"tag": "Relationship", "icon": "e"}]}"#;
+    let names: Vec<Arc<str>> = ["a/b.png", "c 😀\u{fffd}", "d"].map(Into::into).into();
+    assert_eq!(icons(theme), names);
+    // Only those of the elements in the picture, each one once.
+    let text = with_theme("theme 1", "");
+    let drawn = themed(&text, &[theme], &[]);
+    assert_eq!(drawn.wanted, [(1, "a/b.png".into())]);
+    assert!(drawn.warnings.is_empty() && !drawn.scene.contains("\"icon\""));
+    // It is there, or the plugin says why not.
+    let drawn = themed(&text, &[theme], &[(By::Theme(1), "a/b.png", 1)]);
+    assert!(drawn.wanted.is_empty());
+    assert_eq!(drawn.scene.matches("\"icon\":0,\"side\":\"top\"").count(), 2);
+    assert_eq!(drawn.scene.matches("data:image/png;base64,").count(), 1);
+    let drawn = themed(&text, &[theme], &[(By::Theme(1), "a/b.png", 0)]);
+    assert!(drawn.wanted.is_empty() && !drawn.scene.contains("\"icon\""));
+    // The icon of the text is stronger, also when it is not there. Its names are not those of a theme.
+    let own = with_theme("theme 1", "element Element {\nicon a/b.png\niconPosition left\n}");
+    let drawn = themed(&own, &[theme], &[(By::Text(0), "a/b.png", 0), (By::Theme(1), "a/b.png", 1)]);
+    assert!(drawn.wanted.is_empty() && !drawn.scene.contains("\"icon\""));
+    let drawn = themed(&own, &[theme], &[(By::Theme(1), "a/b.png", 1)]);
+    assert_eq!(drawn.warnings, [Warning { code: "Foreign".into(), text: "16".into() }]);
+    says(&with_theme("", "element A {\niconPosition right\n}"), "16 WrongValue|right");
+}
+
+#[test]
+fn the_time_of_a_theme() {
+    linear(
+        "styles",
+        3000,
+        |n| {
+            let one = |i| format!("{{\"tag\": \"{i}\", \"icon\": \"{i}\\n\"}},");
+            format!("{{\"elements\": [{}{{}}]}}", (0..n).map(one).collect::<String>())
+        },
+        |t: &String| assert!(icons(std::hint::black_box(t)).len() >= 3000),
+    );
+    for part in ["[", "\\u0041", "\"a\",", " "] {
+        let text = |n| format!("{{\"a\": [\"{}", part.repeat(n));
+        linear(part, 20_000, text, |t: &String| assert!(icons(std::hint::black_box(t)).is_empty()));
+    }
 }
 
 #[test]
@@ -824,9 +962,9 @@ fn the_plugin_knows_the_same_texts() {
         "!identifiers flat\n!impliedRelationships true\n",
     ] {
         let text = format!("{start}Workspace {{\n}}\n");
-        assert!(parse::parse(&text, &Files::new(&[], &[])).is_ok() && is_structurizr(&text), "{text}");
+        assert!(parse::parse(&text, &Files::default()).is_ok() && is_structurizr(&text), "{text}");
         let text = format!("{start}model {{\n}}\n");
-        assert!(parse::parse(&text, &Files::new(&[], &[])).is_err() && !is_structurizr(&text), "{text}");
+        assert!(parse::parse(&text, &Files::default()).is_err() && !is_structurizr(&text), "{text}");
     }
 }
 
@@ -835,7 +973,7 @@ fn with_files(text: &str, all: &[(u32, &str, &str)]) -> std::result::Result<Work
     let texts: Vec<Arc<str>> = all.iter().map(|f| f.2.into()).collect();
     let link = |(i, f): (usize, &(u32, &str, &str))| Link { from: f.0, path: f.1.into(), to: i as u32 + 1 };
     let links: Vec<Link> = all.iter().enumerate().map(link).collect();
-    parse::parse(text, &Files::new(&texts, &links))
+    parse::parse(text, &Files::new(&texts, &links, &Styling::default()))
 }
 
 /// The line in the file, the file, and the line of the text that includes it.
@@ -872,7 +1010,8 @@ fn elements_of_a_file_have_the_line_that_includes_it() {
     let texts = ["b = person B\n!script x {\n}\na -> b".into()];
     let links = [Link { from: 0, path: "a".into(), to: 1 }];
     let text = in_model("a = person A\n!include a");
-    let drawn = super::read(&text, &Files::new(&texts, &links), false, Which::default(), |_| ()).unwrap();
+    let drawn =
+        super::read(&text, &Files::new(&texts, &links, &Styling::default()), false, Which::default(), |_| ()).unwrap();
     assert_eq!(drawn.warnings[0].text, "4");
     assert_eq!(drawn.scene.matches("\"line\":4").count(), 2, "{}", drawn.scene);
 }
@@ -882,9 +1021,15 @@ fn elements_of_a_file_have_the_line_that_includes_it() {
 fn a_view_of_a_file() {
     let texts = ["\nsystemLandscape {\ninclude nobody\n}".into()];
     let links = [Link { from: 0, path: "a".into(), to: 1 }];
-    let failure = super::read(&in_views("!include a"), &Files::new(&texts, &links), false, Which::default(), |_| ())
-        .err()
-        .unwrap();
+    let failure = super::read(
+        &in_views("!include a"),
+        &Files::new(&texts, &links, &Styling::default()),
+        false,
+        Which::default(),
+        |_| (),
+    )
+    .err()
+    .unwrap();
     assert_eq!((failure.line, failure.file, failure.top, failure.views.len()), (3, 1, 10, 1));
 }
 
@@ -893,7 +1038,9 @@ fn files_in_files_have_a_limit() {
     let own = [(0, "a", "!include b"), (1, "b", "\n!include a"), (2, "a", "")];
     let links = [(0, "a", 1), (1, "b", 2), (2, "a", 1)].map(|(from, path, to)| Link { from, path: path.into(), to });
     let texts: Vec<Arc<str>> = own.iter().map(|f| f.2.into()).collect();
-    let Err(f) = parse::parse(&in_model("!include a"), &Files::new(&texts, &links)) else { panic!() };
+    let Err(f) = parse::parse(&in_model("!include a"), &Files::new(&texts, &links, &Styling::default())) else {
+        panic!()
+    };
     assert_eq!((f.fault, &*f.message, f.line, f.file, f.top), (Fault::Circle, "a", 2, 2, 3));
 
     let names: Vec<String> = (0..20).map(|i| i.to_string()).collect();

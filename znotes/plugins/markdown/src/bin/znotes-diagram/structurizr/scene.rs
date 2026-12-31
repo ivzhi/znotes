@@ -4,7 +4,7 @@
 use super::model::Kind;
 use super::parse::{Direction, View, Work};
 use super::select::Content;
-use super::styles::{Color, Dash, Look, Shape};
+use super::styles::{Color, Dash, Look, Shape, Side};
 use super::*;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -148,6 +148,68 @@ fn number(name: &str, number: Option<u16>, out: &mut String) {
     }
 }
 
+/// How much icons may take in one picture, in bytes of their addresses, and how many times they may be there:
+/// svg_clean.rs counts their pixels.
+const LARGEST_ICONS: usize = 2 << 20;
+const MOST_SHOWN: usize = 1500;
+
+/// Icons of a scene: each one is there once, with numbers from 0.
+struct Icons<'a> {
+    work: &'a Work,
+    files: &'a Files<'a>,
+    /// By their numbers in `Styling::icons`. `None`: there is no place for it.
+    numbers: HashMap<u32, Option<usize>>,
+    all: Vec<(String, u32, u32)>,
+    size: usize,
+    shown: usize,
+    wanted: Vec<u32>,
+    is_without: bool,
+}
+
+impl Icons<'_> {
+    fn put(&mut self, look: &Look, out: &mut String) {
+        let Some(icon) = look.icon else { return };
+        let (by, name) = &self.work.icons[icon as usize];
+        let (styling, to) = (self.files.styling, self.files.icons.get(&(*by, &**name)));
+        match (to, by) {
+            // Why it is not there, the plugin says.
+            (Some(0), _) => {}
+            (Some(to), _) => {
+                let all = &mut self.all;
+                let number = *self.numbers.entry(*to).or_insert_with(|| {
+                    let icon = &styling.icons[*to as usize - 1];
+                    all.push((crate::render::png_of(icon)?, icon.width, icon.height));
+                    Some(all.len() - 1)
+                });
+                let size = number.map_or(0, |n| self.all[n].0.len());
+                match number {
+                    Some(n) if self.size + size <= LARGEST_ICONS && self.shown < MOST_SHOWN => {
+                        (self.size, self.shown) = (self.size + size, self.shown + 1);
+                        let side = match look.side {
+                            Some(Side::Top) => "top",
+                            Some(Side::Left) => "left",
+                            Some(Side::Bottom) | None => "bottom",
+                        };
+                        let _ = write!(out, ",\"icon\":{n},\"side\":\"{side}\"");
+                    }
+                    _ => self.is_without = true,
+                }
+            }
+            (None, By::Theme(_)) if self.wanted.contains(&icon) => {}
+            (None, By::Theme(_)) if self.wanted.len() < MOST_ICONS => self.wanted.push(icon),
+            _ => self.is_without = true,
+        }
+    }
+
+    fn wanted(&self) -> Vec<(u32, Arc<str>)> {
+        let of = |i: &u32| match &self.work.icons[*i as usize] {
+            (By::Theme(theme), name) => Some((*theme, name.to_string().into())),
+            _ => None,
+        };
+        self.wanted.iter().filter_map(of).collect()
+    }
+}
+
 /// Of an element or a frame.
 fn looks(look: &Look, out: &mut String) {
     color("back", look.background, out);
@@ -184,7 +246,22 @@ enum End {
 /// Such a relationship may have a look of its own.
 const RESPONSE: &str = "Relationship/Response";
 
-pub fn scene(work: &Work, view: &View, content: &Content, dark: bool) -> std::result::Result<String, Failure> {
+pub struct Scene {
+    /// JSON.
+    pub text: String,
+    /// See `Drawing::wanted`.
+    pub wanted: Vec<(u32, Arc<str>)>,
+    /// Some icons are not in it: there are too many of them.
+    pub is_without: bool,
+}
+
+pub fn scene(
+    work: &Work,
+    view: &View,
+    content: &Content,
+    dark: bool,
+    files: &Files,
+) -> std::result::Result<Scene, Failure> {
     let model = &work.model;
     // In the order of the text: a new relationship does not move everything else.
     let mut elements = content.elements.clone();
@@ -194,6 +271,16 @@ pub fn scene(work: &Work, view: &View, content: &Content, dark: bool) -> std::re
 
     let mut frames = Frames { work, dark, all: Vec::new(), of_elements: HashMap::new(), of_groups: HashMap::new() };
     let mut out = String::from("{\"nodes\":[");
+    let mut icons = Icons {
+        work,
+        files,
+        numbers: HashMap::new(),
+        all: Vec::new(),
+        size: 0,
+        shown: 0,
+        wanted: Vec::new(),
+        is_without: false,
+    };
     let mut ends = HashMap::new();
     let mut n = 0;
     for e in elements {
@@ -226,6 +313,7 @@ pub fn scene(work: &Work, view: &View, content: &Content, dark: bool) -> std::re
         field("text", if look.description == Some(false) { "" } else { text }, &mut out);
         address(model.url_of_element(e), &mut out);
         looks(&look, &mut out);
+        icons.put(&look, &mut out);
         out.push('}');
         n += 1;
     }
@@ -243,6 +331,7 @@ pub fn scene(work: &Work, view: &View, content: &Content, dark: bool) -> std::re
         field("about", if frame.look.metadata == Some(false) { "" } else { &frame.about }, &mut out);
         address(frame.url.as_ref(), &mut out);
         looks(&frame.look, &mut out);
+        icons.put(&frame.look, &mut out);
         out.push('}');
     }
     out.push_str("],\"relations\":[");
@@ -302,6 +391,13 @@ pub fn scene(work: &Work, view: &View, content: &Content, dark: bool) -> std::re
     number("gaps", view.gaps, &mut out);
     field("title", &view.title, &mut out);
     field("text", &view.description, &mut out);
-    out.push('}');
-    Ok(out)
+    out.push_str(",\"icons\":[");
+    for (n, (address, width, height)) in icons.all.iter().enumerate() {
+        let comma = if n > 0 { "," } else { "" };
+        let _ = write!(out, "{comma}{{\"w\":{width},\"h\":{height}");
+        field("address", address, &mut out);
+        out.push('}');
+    }
+    out.push_str("]}");
+    Ok(Scene { text: out, wanted: icons.wanted(), is_without: icons.is_without })
 }

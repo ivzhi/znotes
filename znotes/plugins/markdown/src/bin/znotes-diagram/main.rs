@@ -12,6 +12,10 @@ mod clock;
 mod diagram_wire;
 mod engine;
 mod fonts;
+/// Of the plugin: the program knows nothing about it.
+mod includes {
+    pub type Lacks = ();
+}
 #[path = "../../jail.rs"]
 mod jail;
 #[path = "../../raster.rs"]
@@ -86,18 +90,26 @@ fn main() -> ExitCode {
             }
         };
         let sent = objc2::rc::autoreleasepool(|_| match request {
-            Request::Draw { dark, font, text, files, links, bounds, view, key } => {
+            Request::Draw { dark, font, text, files, links, bounds, view, key, styling } => {
                 let drawn = match language {
                     Language::Structurizr => {
                         // When nobody reads it, the answer fails too.
                         let tell = |views: &Views| _ = send(&mut to, &views_bytes(views));
                         let which = structurizr::Which { view, key: key.as_deref() };
-                        engine.draw_view(&text, &structurizr::Files::new(&files, &links), dark, &font, which, tell)
+                        engine.draw_view(
+                            &text,
+                            &structurizr::Files::new(&files, &links, &styling),
+                            dark,
+                            &font,
+                            which,
+                            tell,
+                        )
                     }
                     _ => engine.include(&files, &links).and_then(|()| engine.draw(&text, dark, &font, bounds)),
                 };
                 send(&mut to, &drawn.map_or_else(|f| f.bytes(), |d| d.bytes()))
             }
+            Request::Icons { theme } => send(&mut to, &names_bytes(&structurizr::icons(&theme))),
             Request::Collect { text, until } => match engine.collect(&text, until) {
                 Ok(paths) => send(&mut to, &paths.bytes()),
                 Err(e) => Err(std::io::Error::other(e)),
