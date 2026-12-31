@@ -1074,8 +1074,8 @@ impl Parser {
             "component" => Kind::Component,
             "deploymentnode" => Kind::Node,
             "infrastructurenode" => Kind::Infrastructure,
-            // No picture says what kind of thing a line is.
-            "relationship" => return self.no_style(words),
+            // No picture says what kind of thing a line is, and the brackets around kinds stay square.
+            "relationship" | "metadata" => return self.no_style(words),
             _ => return wrong(Says::Unexpected, &[&words[0]]),
         };
         check(words, 1, 1, &format!("{} <term>", words[0]))?;

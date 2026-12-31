@@ -370,7 +370,7 @@ fn numbers_that_are_not_taken_as_written_are_said() {
 fn styles_of_a_theme_and_words_for_kinds() {
     let model = "a = person A\nb = softwareSystem B {\nc = container C \"\" Rust\n}\na -> c";
     let views = "systemLandscape {\ninclude *\n}\ncontainer b {\ninclude *\n}\nterminology {\nperson Actor\nsoftwareSystem Product\ncontainer \"\"\n}\n\
-        styles {\ndark {\nelement Person {\nbackground #000001\n}\n}\nelement Person {\nbackground #000002\nstroke #000003\n}\nlight {\nelement Person {\ncolor #000004\n}\n}\n}";
+        styles {\nelement Person {\nbackground #000002\nstroke #000003\n}\ndark {\nelement Person {\nbackground #000001\n}\n}\nlight {\nelement Person {\ncolor #000004\n}\n}\n}";
     let text = format!("workspace {{\nmodel {{\n{model}\n}}\nviews {{\n{views}\n}}\n}}");
     let scene = |dark| super::read(&text, &Files::default(), dark, None, |_| ()).unwrap();
     let (light, dark) = (scene(false), scene(true));
@@ -384,6 +384,16 @@ fn styles_of_a_theme_and_words_for_kinds() {
     assert!(light.scene.contains("[Actor]") && light.scene.contains("[Product]"), "{}", light.scene);
     let containers = read(&text, Some(light.views[1].id)).unwrap().scene;
     assert!(containers.contains("[Container: Rust]") && containers.contains("\"[Product]\""), "{containers}");
+    // Of one tag the later style is stronger, also when an earlier one is for the theme.
+    let later = in_views(
+        "styles {\ndark {\nelement Element {\nbackground #000001\n}\n}\nelement Element {\nbackground #000002\n}\n}",
+    );
+    let later = later.replace("views {", "views {\nsystemLandscape {\ninclude *\n}");
+    let drawn = super::read(&later, &Files::default(), true, None, |_| ()).unwrap();
+    assert!(drawn.scene.contains("#000002") && !drawn.scene.contains("#000001"), "{}", drawn.scene);
+    // The brackets are not changed, and the picture is there.
+    let brackets = read(&in_views("terminology {\nmetadata round\n}"), None).unwrap();
+    assert_eq!(brackets.warnings.iter().map(|w| &*w.code).collect::<Vec<_>>(), ["NoStyle"]);
     says(&in_views("styles {\nlight {\ndark {\n}\n}\n}"), "12 Unexpected|dark");
     says(&in_views("terminology {\nenterprise x\n}"), "11 Unexpected|enterprise");
     says(&in_views("styles {\nelement A {\nborder wavy\n}\n}"), "12 WrongValue|wavy");

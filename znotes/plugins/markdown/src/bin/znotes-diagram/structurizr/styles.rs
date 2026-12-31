@@ -96,26 +96,31 @@ pub enum Scheme {
     Dark,
 }
 
-/// By tags: of elements and of relationships, for each `Scheme`.
+/// By tags: of elements and of relationships, how they look in the light theme and in the dark one.
 #[derive(Default)]
 pub struct Styles {
-    elements: HashMap<Rc<str>, [Look; 3]>,
-    relations: HashMap<Rc<str>, [Look; 3]>,
+    elements: HashMap<Rc<str>, [Look; 2]>,
+    relations: HashMap<Rc<str>, [Look; 2]>,
 }
 
 impl Styles {
-    /// Of the styles of one tag the later ones are stronger.
+    /// Of the styles of one tag the later ones are stronger, whether they are for one theme or for any: as in
+    /// Structurizr.
     pub fn add(&mut self, of_relations: bool, scheme: Scheme, tag: Rc<str>, look: Look) {
         let all = if of_relations { &mut self.relations } else { &mut self.elements };
-        let known = &mut all.entry(tag).or_default()[scheme as usize];
-        *known = look.over(*known);
+        let [light, dark] = all.entry(tag).or_default();
+        if scheme != Scheme::Dark {
+            *light = look.over(*light);
+        }
+        if scheme != Scheme::Light {
+            *dark = look.over(*dark);
+        }
     }
 
-    /// Later tags are stronger. Of one tag, what is said for the theme is stronger than what is said for any.
+    /// Later tags are stronger.
     pub fn look<'a>(&self, of_relations: bool, dark: bool, tags: impl Iterator<Item = &'a Rc<str>>) -> Look {
         let all = if of_relations { &self.relations } else { &self.elements };
-        let scheme = if dark { Scheme::Dark } else { Scheme::Light } as usize;
-        tags.filter_map(|t| all.get(t)).fold(Look::default(), |under, its| its[scheme].over(its[0]).over(under))
+        tags.filter_map(|t| all.get(t)).fold(Look::default(), |under, its| its[usize::from(dark)].over(under))
     }
 }
 

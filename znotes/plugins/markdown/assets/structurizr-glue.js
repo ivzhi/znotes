@@ -238,7 +238,7 @@
     if (['webbrowser', 'window', 'terminal', 'shell'].includes(kind)) {
       const bar = rect(x, y, w, h, 6) + path(`M${l} ${n1(y + 20)}H${r}`);
       if (kind === 'terminal' || kind === 'shell') return bar + path(`M${n1(x + 8)} ${n1(y + 6)}l6 4l-6 4M${n1(x + 18)} ${n1(y + 15)}h8`);
-      const address = kind === 'webbrowser' ? rect(x + 40, y + 5, w - 48, 10, 3) : '';
+      const address = kind === 'webbrowser' && w > 48 ? rect(x + 40, y + 5, w - 48, 10, 3) : '';
       return bar + [10, 20, 30].map((dx) => round(x + dx, y + 10, 3)).join('') + address;
     }
     if (kind === 'mobiledeviceportrait') {
@@ -301,6 +301,8 @@
     const [, , W, H] = numbers(result.bb);
     const known = new Map((result.objects ?? []).map((o) => [o.name, o]));
     const [frames, lines, nodes, labels] = [[], [], [], []];
+    // What is drawn: Graphviz has not kept room for words of a line that the author puts elsewhere on it.
+    let [west, north, east, south] = [0, 0, W, H];
 
     scene.frames.forEach((f, i) => {
       const [x0, y0, x1, y1] = numbers(known.get(`cluster_${i}`).bb);
@@ -339,6 +341,8 @@
         if (more) pieces.push([curve.at(-1), touch], [touch, last]);
         pieces.push([last, end]);
         const [x, y] = r.at === undefined ? numbers(e.lp) : along(pieces, Number(r.at)), { w, h } = r.block;
+        [west, north] = [Math.min(west, x - w / 2 - 3), Math.min(north, H - y - h / 2 - 1)];
+        [east, south] = [Math.max(east, x + w / 2 + 3), Math.max(south, H - y + h / 2 + 1)];
         labels.push(from(r.line, under(r.block, x - w / 2, H - y - h / 2, colors) + words(r.block, x, H - y - h / 2, r.fore ?? colors.dim, 'middle'), seen(r)));
       }
     }
@@ -356,9 +360,9 @@
     // What the author says about the whole view.
     const about = block([[scene.title, 14, true, 0], [scene.text, 11, false, 4]], Math.max(W, 400));
     const more = about.lines.length ? about.h + MARGIN : 0;
-    const [w, h] = [Math.max(W, about.w) + 2 * MARGIN, H + more + 2 * MARGIN];
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${n1(w)}" height="${n1(h)}" viewBox="${-MARGIN} ${-MARGIN} ${n1(w)} ${n1(h)}" font-family="${escape(font)}">`
-      + [...frames, ...lines, ...nodes, ...labels].join('') + words(about, 0, H + MARGIN, colors.fore, 'start') + '</svg>';
+    const [w, h] = [Math.max(east, about.w) - west + 2 * MARGIN, south - north + more + 2 * MARGIN];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${n1(w)}" height="${n1(h)}" viewBox="${n1(west - MARGIN)} ${n1(north - MARGIN)} ${n1(w)} ${n1(h)}" font-family="${escape(font)}">`
+      + [...frames, ...lines, ...nodes, ...labels].join('') + words(about, 0, south + MARGIN, colors.fore, 'start') + '</svg>';
     return ['drawn', w, h, 0, 1, 1, '', '', svg];
   }
 
