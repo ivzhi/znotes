@@ -4,17 +4,18 @@
 use super::model::Kind;
 use super::parse::{Direction, View, Work};
 use super::select::Content;
-use super::styles::{Color, Dash, Shape};
+use super::styles::{Color, Dash, Look, Shape};
 use super::*;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-/// A frame around elements: a system, a container or a group.
+/// A frame around elements: a system, a container, a deployment node or a group.
 struct Frame {
     outer: Option<usize>,
     line: u32,
     name: String,
     about: String,
+    look: Look,
     depth: usize,
 }
 
@@ -46,13 +47,22 @@ impl Frames<'_> {
         }
         let outer = self.around(element)?;
         let its = &self.work.model.elements[element];
-        let (line, name, about) = (its.line, its.name.to_string(), about(its.kind, ""));
-        let frame = self.add(Frame { outer, line, name, about, depth: self.depth(outer) })?;
+        let (mut name, mut technology, mut look) = (its.name.to_string(), "", Look::default());
+        if its.kind == Kind::Node {
+            technology = &its.technology;
+            look = self.work.styles.look(false, its.tags.iter());
+            if let Some(count) = its.deployed.as_ref().map(|d| &*d.count).filter(|c| *c != "1") {
+                name = format!("{name} x{count}");
+            }
+        }
+        let (line, about) = (its.line, about(its.kind, technology));
+        let frame = self.add(Frame { outer, line, name, about, look, depth: self.depth(outer) })?;
         self.of_elements.insert(element, frame);
         Ok(frame)
     }
 
-    /// What an element stands in: groups in the one it is a part of. The model is three levels deep, and so is this.
+    /// What an element stands in: groups in the one it is a part of. This is as deep
+    /// as the model: at most `DEEPEST` levels.
     fn around(&mut self, element: usize) -> std::result::Result<Option<usize>, Failure> {
         let its = &self.work.model.elements[element];
         let mut around = its.parent.map(|p| self.of(p)).transpose()?;
@@ -69,7 +79,8 @@ impl Frames<'_> {
                     Some(known) => known,
                     None => {
                         let (line, name, depth) = (group.line, name.to_string(), self.depth(around));
-                        let frame = self.add(Frame { outer: around, line, name, about: String::new(), depth })?;
+                        let (outer, about, look) = (around, String::new(), Look::default());
+                        let frame = self.add(Frame { outer, line, name, about, look, depth })?;
                         self.of_groups.insert(key, frame);
                         frame
                     }
@@ -118,6 +129,22 @@ fn color(name: &str, color: Option<Color>, out: &mut String) {
     }
 }
 
+fn colors(look: &Look, out: &mut String) {
+    color("back", look.background, out);
+    color("fore", look.color, out);
+    color("edge", look.stroke, out);
+}
+
+/// What stands at the end of a line.
+#[derive(Clone, Copy)]
+enum End {
+    Element(usize),
+    Frame(usize),
+}
+
+/// Such a relationship may have a look of its own.
+const RESPONSE: &str = "Relationship/Response";
+
 pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result<String, Failure> {
     let model = &work.model;
     // In the order of the text: a new relationship does not move everything else.
@@ -128,26 +155,33 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
 
     let mut frames = Frames { work, all: Vec::new(), of_elements: HashMap::new(), of_groups: HashMap::new() };
     let mut out = String::from("{\"nodes\":[");
-    let mut numbers = HashMap::new();
-    for (n, e) in elements.iter().enumerate() {
-        numbers.insert(*e, n);
-        let its = &model.elements[*e];
-        let around = frames.around(*e)?.map_or(-1, |f| f as i64);
-        let look = work.styles.look(false, its.tags.iter());
+    let mut ends = HashMap::new();
+    let mut n = 0;
+    for e in elements {
+        let its = &model.elements[e];
+        if its.kind == Kind::Node {
+            ends.insert(e, End::Frame(frames.of(e)?));
+            continue;
+        }
+        ends.insert(e, End::Element(n));
+        let around = frames.around(e)?.map_or(-1, |f| f as i64);
+        let look = work.styles.look(false, model.tags_of_element(e));
         let shape = match look.shape {
             None if its.kind == Kind::Person => Shape::Person,
             None => Shape::Box,
             Some(shape) => shape,
         };
+        // An instance looks like what it is one of.
+        let whole = model.of(e).map_or(its, |of| &model.elements[of]);
+        let text = if its.description.is_empty() { &whole.description } else { &its.description };
         let comma = if n > 0 { "," } else { "" };
         let _ = write!(out, "{comma}{{\"in\":{around},\"line\":{},\"shape\":\"{}\"", its.line, shape_name(shape));
         field("name", &its.name, &mut out);
-        field("about", &about(its.kind, &its.technology), &mut out);
-        field("text", &its.description, &mut out);
-        color("back", look.background, &mut out);
-        color("fore", look.color, &mut out);
-        color("edge", look.stroke, &mut out);
+        field("about", &about(whole.kind, &whole.technology), &mut out);
+        field("text", text, &mut out);
+        colors(&look, &mut out);
         out.push('}');
+        n += 1;
     }
     out.push_str("],\"frames\":[");
     for (n, frame) in frames.all.iter().enumerate() {
@@ -156,13 +190,16 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
         let _ = write!(out, "{comma}{{\"in\":{outer},\"line\":{},\"group\":{}", frame.line, frame.about.is_empty());
         field("name", &frame.name, &mut out);
         field("about", &frame.about, &mut out);
+        colors(&frame.look, &mut out);
         out.push('}');
     }
     out.push_str("],\"relations\":[");
-    for (n, r) in relations.iter().enumerate() {
-        let its = &model.relations[*r];
-        let of_other = its.implied_by.into_iter().flat_map(|r| &model.relations[r].tags);
-        let look = work.styles.look(true, of_other.chain(&its.tags));
+    let steps = content.steps.iter().map(|s| (s.relation, Some(s)));
+    for (n, (r, step)) in relations.into_iter().map(|r| (r, None)).chain(steps).enumerate() {
+        let its = &model.relations[r];
+        let is_response = step.is_some_and(|s| s.is_response);
+        let response = is_response.then(|| RESPONSE.into());
+        let look = work.styles.look(true, model.tags_of_relation(r).chain(&response));
         let dash = match look.dash {
             Some(Dash::Solid) => "solid",
             Some(Dash::Dotted) => "dotted",
@@ -170,9 +207,27 @@ pub fn scene(work: &Work, view: &View, content: &Content) -> std::result::Result
             Some(Dash::Dashed) | None => "dashed",
         };
         let comma = if n > 0 { "," } else { "" };
-        let (from, to) = (numbers[&its.from], numbers[&its.to]);
-        let _ = write!(out, "{comma}{{\"from\":{from},\"to\":{to},\"line\":{},\"dash\":\"{dash}\"", its.line);
-        field("text", &its.description, &mut out);
+        let _ = write!(out, "{comma}{{\"line\":{},\"dash\":\"{dash}\",\"back\":{is_response}", its.line);
+        // The other one of the two is -1.
+        for (name, frame, end) in [("from", "tail", its.from), ("to", "head", its.to)] {
+            let (element, number) = match ends[&end] {
+                End::Element(n) => (n as i64, -1),
+                End::Frame(n) => (-1, n as i64),
+            };
+            let _ = write!(out, ",\"{name}\":{element},\"{frame}\":{number}");
+        }
+        let text = match step {
+            None => its.description.to_string(),
+            Some(step) => {
+                let text = if step.description.is_empty() { &its.description } else { &*step.description };
+                if text.is_empty() {
+                    step.order.clone()
+                } else {
+                    format!("{}: {text}", step.order)
+                }
+            }
+        };
+        field("text", &text, &mut out);
         let technology = if its.technology.is_empty() { String::new() } else { format!("[{}]", its.technology) };
         field("about", &technology, &mut out);
         color("fore", look.color, &mut out);

@@ -3104,6 +3104,10 @@
         "ru": "Динамика",
         "text": "Dinámica"
       },
+      "Elements of these kinds cannot have a relationship: {} -> {}": {
+        "ru": "Элементы таких типов связать нельзя: {} -> {}",
+        "text": "Los elementos de estos tipos no pueden tener una relación: {} -> {}"
+      },
       "Entity relationship diagram": {
         "ru": "Диаграмма «сущность — связь»",
         "text": "Diagrama entidad-relación"
@@ -3251,6 +3255,10 @@
       "More than {} relationships, with the implied ones": {
         "ru": "Связей больше {}, считая подразумеваемые",
         "text": "Más de {} relaciones, incluidas las implícitas"
+      },
+      "More than {} steps in dynamic views": {
+        "ru": "Шагов в динамических видах больше {}",
+        "text": "Más de {} pasos en las vistas dinámicas"
       },
       "More than {} views": {
         "ru": "Видов больше {}",
@@ -3680,9 +3688,17 @@
         "ru": "Такой раскладки нет, взята обычная",
         "text": "No existe esa disposición: se usa la habitual"
       },
+      "There is no view above with the key {} that filtered can be applied to": {
+        "ru": "Выше нет вида с ключом {}, к которому можно применить filtered",
+        "text": "Más arriba no hay ninguna vista con la clave {} a la que se pueda aplicar filtered"
+      },
       "There is nothing to show: the text has no elements": {
         "ru": "Нечего показывать: в тексте нет ни одного элемента",
         "text": "No hay nada que mostrar: el texto no tiene elementos"
+      },
+      "These elements have no such relationship: {} and {}": {
+        "ru": "Между этими элементами нет такой связи: {} и {}",
+        "text": "Estos elementos no tienen esa relación: {} y {}"
       },
       "This cannot be here: {}": {
         "ru": "Здесь не может быть: {}",
@@ -3699,6 +3715,10 @@
       "This is given twice: {}": {
         "ru": "Указано второй раз: {}",
         "text": "Se indica dos veces: {}"
+      },
+      "This must be a softwareSystem or a container, and this is something else: {}": {
+        "ru": "Здесь нужен softwareSystem или container, а это другой элемент: {}",
+        "text": "Debe ser un softwareSystem o un container, y esto es otra cosa: {}"
       },
       "This name is already taken: {}": {
         "ru": "Такое имя уже есть: {}",
@@ -3719,10 +3739,6 @@
       "This view is about {}: it cannot be excluded": {
         "ru": "Этот вид посвящён {}: исключить этот элемент нельзя",
         "text": "Esta vista trata de {}: no se puede excluir"
-      },
-      "This view is not supported yet: {}": {
-        "ru": "Вид пока не поддерживается: {}",
-        "text": "Esta vista aún no se admite: {}"
       },
       "This view is not supported: {}": {
         "ru": "Вид не поддерживается: {}",
