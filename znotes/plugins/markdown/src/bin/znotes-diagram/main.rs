@@ -19,6 +19,9 @@ mod jail;
 mod raster;
 mod render;
 mod structurizr;
+#[path = "../../structurizr_lines.rs"]
+#[allow(dead_code)] // the plugin has to know less
+mod structurizr_lines;
 #[path = "../../structurizr_says.rs"]
 mod structurizr_says;
 #[cfg(test)]
@@ -82,11 +85,10 @@ fn main() -> ExitCode {
         let sent = objc2::rc::autoreleasepool(|_| match request {
             Request::Draw { dark, font, text, files, links, bounds, view } => {
                 let drawn = match language {
-                    // It includes nothing.
                     Language::Structurizr => {
                         // When nobody reads it, the answer fails too.
                         let tell = |views: &Views| _ = send(&mut to, &views_bytes(views));
-                        engine.draw_view(&text, dark, &font, view, tell)
+                        engine.draw_view(&text, &structurizr::Files::new(&files, &links), dark, &font, view, tell)
                     }
                     _ => engine.include(&files, &links).and_then(|()| engine.draw(&text, dark, &font, bounds)),
                 };

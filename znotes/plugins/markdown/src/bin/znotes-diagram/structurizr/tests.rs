@@ -1,5 +1,5 @@
 use super::model::Kind;
-use super::parse::{parse, Work};
+use super::parse::{self, Work};
 use super::*;
 use crate::diagram_wire::ViewKind;
 use std::path::Path;
@@ -7,7 +7,11 @@ use std::path::Path;
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/structurizr");
 
 fn read(text: &str, view: Option<u64>) -> std::result::Result<Drawn, Failure> {
-    super::read(text, view, |_| ())
+    super::read(text, &Files::default(), view, |_| ())
+}
+
+fn parse(text: &str) -> std::result::Result<Work, Failure> {
+    parse::parse(text, &Files::default())
 }
 
 fn word(text: &str) -> String {
@@ -54,9 +58,34 @@ fn element(work: &Work, e: usize) -> String {
     format!("  E {class}\t{}\t{}{}\n", path(work, e), words.map(word).join("\t"), count.unwrap_or_default())
 }
 
+/// The text of a file of the examples with all that it includes, as the plugin finds it.
+fn parse_file(path: &Path) -> std::result::Result<Work, Failure> {
+    let text = std::fs::read_to_string(path).unwrap();
+    let (mut paths, mut texts, mut links) = (vec![path.to_path_buf()], Vec::<Arc<str>>::new(), Vec::new());
+    loop {
+        let failure = match parse::parse(&text, &Files::new(&texts, &links)) {
+            Err(failure) if failure.fault == Fault::Asked => failure,
+            done => return done,
+        };
+        let mut next = vec![paths[failure.file as usize].parent().unwrap().join(&failure.message)];
+        while let Some(path) = next.pop() {
+            if path.is_dir() {
+                let mut all: Vec<_> = std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()).collect();
+                all.retain(|p| !p.file_name().unwrap().to_str().unwrap().starts_with('.'));
+                all.sort();
+                next.extend(all.into_iter().rev());
+            } else {
+                texts.push(std::fs::read_to_string(&path).unwrap().into());
+                paths.push(path);
+                links.push(Link { from: failure.file, path: failure.message.clone(), to: texts.len() as u32 });
+            }
+        }
+    }
+}
+
 /// What scripts/structurizr-reference/Dump.java prints for a file.
-fn dump(text: &str) -> std::result::Result<String, Failure> {
-    let work = parse(text)?;
+fn dump(file: &Path) -> std::result::Result<String, Failure> {
+    let work = parse_file(file)?;
     let mut out = String::new();
     let (views, places) = views::list(&work);
     for (view, its) in views.iter().zip(places.iter().map(|p| &work.views[*p])) {
@@ -122,8 +151,7 @@ fn views_are_those_of_structurizr() {
     let (mut views, mut wrong) = (0, String::new());
     for file in expected.split("FILE ").skip(1) {
         let (name, wanted) = file.split_once('\n').unwrap();
-        let text = std::fs::read_to_string(Path::new(EXAMPLES).join(name)).unwrap();
-        let got = dump(&text).unwrap_or_else(|f| format!("ERROR {}\n", f.line));
+        let got = dump(&Path::new(EXAMPLES).join(name)).unwrap_or_else(|f| format!("ERROR {}\n", f.line));
         let (got, wanted) = (comparable(&got), comparable(wanted));
         views += wanted.matches("VIEW ").count();
         if got != wanted {
@@ -168,7 +196,9 @@ fn mistakes_have_a_reason_and_a_line() {
         ("workspace {\nmodel {\n", "2 NotClosed"),
         ("workspace {\n}\n}", "3 Unexpected|}"),
         ("workspace \"\"\"\nname", "1 TextNotClosed"),
-        ("workspace {\n!include x\n}", "2 NotSupported|!include"),
+        ("workspace {\n!include\n}", "2 Expected|!include <file|directory|url>"),
+        ("workspace {\n!include x y\n}", "2 TooManyWords|!include <file|directory|url>"),
+        ("workspace {\n!include x {\n}", "2 Unexpected|{"),
         ("workspace {\n!constant A B\n}", "2 Removed|!constant|!const"),
         ("workspace {\n!identifiers deep\n}", "2 WrongValue|deep"),
         ("workspace {\n!const A B\n!const A C\n}", "3 Exists|A"),
@@ -534,4 +564,89 @@ fn long_expressions() {
         let text = in_views(&format!("systemLandscape {{\ninclude \"{}{end}\"\n}}", start.repeat(20_000)));
         assert!(read(&text, None).is_err());
     }
+}
+
+/// `all`: what each file has in it, and what includes it, as in `Link`.
+fn with_files(text: &str, all: &[(u32, &str, &str)]) -> std::result::Result<Work, Failure> {
+    let texts: Vec<Arc<str>> = all.iter().map(|f| f.2.into()).collect();
+    let link = |(i, f): (usize, &(u32, &str, &str))| Link { from: f.0, path: f.1.into(), to: i as u32 + 1 };
+    let links: Vec<Link> = all.iter().enumerate().map(link).collect();
+    parse::parse(text, &Files::new(&texts, &links))
+}
+
+/// The line in the file, the file, and the line of the text that includes it.
+#[track_caller]
+fn fails(text: &str, all: &[(u32, &str, &str)], says: &str, at: (u32, u32, u32)) {
+    let Err(f) = with_files(text, all) else { panic!("it is right: {text}") };
+    let said = if f.code.is_empty() { format!("{:?}|{}", f.fault, f.message) } else { f.code.clone() };
+    assert_eq!((&*said, (f.line, f.file, f.top)), (says, at), "{text}");
+}
+
+#[test]
+fn a_mistake_in_a_file_has_its_line_there() {
+    let text = in_model("\n!include a\nperson C");
+    fails(&text, &[], "Asked|a", (4, 0, 0));
+    fails(&text, &[(0, "a", "person A\n!include b")], "Asked|b", (2, 1, 4));
+    fails(&text, &[(0, "a", "person A\n!include b"), (1, "b", "\n\nwhat")], "Unexpected", (3, 2, 4));
+    // After a file the lines are those of the text again.
+    fails(&in_model("!include a\nwhat"), &[(0, "a", "person A\n\n\nperson B")], "Unexpected", (4, 0, 0));
+    fails(&text, &[(0, "a", "person A\n!include b\nwhat"), (1, "b", "\n\n\n")], "Unexpected", (3, 1, 4));
+    fails("workspace {\n!include a", &[(0, "a", "\nmodel {")], "NotClosed", (2, 1, 2));
+    fails(&text, &[(0, "a", "\nperson \"\"\"\nA")], "TextNotClosed", (2, 1, 4));
+    // A line that goes on ends with its file.
+    fails(&text, &[(0, "a", "person \\")], "Expected", (1, 1, 4));
+    // The second file of a folder.
+    fails(&text, &[(0, "a", "person A\n\nperson B"), (0, "a", ""), (0, "a", "\nwhat")], "Unexpected", (2, 3, 4));
+}
+
+#[test]
+fn elements_of_a_file_have_the_line_that_includes_it() {
+    let files = [(0, "a", "b = person B\n!include c"), (1, "c", "\n\n\na -> b Knows")];
+    let work = with_files(&in_model("a = person A\n!include a\nc = person C"), &files).unwrap();
+    let lines: Vec<u32> = work.model.elements.iter().map(|e| work.places.top(e.line)).collect();
+    assert_eq!((lines, work.places.top(work.model.relations[0].line)), (vec![3, 4, 5], 4));
+    let texts = ["b = person B\n!script x {\n}\na -> b".into()];
+    let links = [Link { from: 0, path: "a".into(), to: 1 }];
+    let text = in_model("a = person A\n!include a");
+    let drawn = super::read(&text, &Files::new(&texts, &links), None, |_| ()).unwrap();
+    assert_eq!(drawn.warnings[0].text, "4");
+    assert_eq!(drawn.scene.matches("\"line\":4").count(), 2, "{}", drawn.scene);
+}
+
+/// A view that cannot be drawn says where, in its file too.
+#[test]
+fn a_view_of_a_file() {
+    let texts = ["\nsystemLandscape {\ninclude nobody\n}".into()];
+    let links = [Link { from: 0, path: "a".into(), to: 1 }];
+    let failure = super::read(&in_views("!include a"), &Files::new(&texts, &links), None, |_| ()).err().unwrap();
+    assert_eq!((failure.line, failure.file, failure.top, failure.views.len()), (3, 1, 10, 1));
+}
+
+#[test]
+fn files_in_files_have_a_limit() {
+    let own = [(0, "a", "!include b"), (1, "b", "\n!include a"), (2, "a", "")];
+    let links = [(0, "a", 1), (1, "b", 2), (2, "a", 1)].map(|(from, path, to)| Link { from, path: path.into(), to });
+    let texts: Vec<Arc<str>> = own.iter().map(|f| f.2.into()).collect();
+    let Err(f) = parse::parse(&in_model("!include a"), &Files::new(&texts, &links)) else { panic!() };
+    assert_eq!((f.fault, &*f.message, f.line, f.file, f.top), (Fault::Circle, "a", 2, 2, 3));
+
+    let names: Vec<String> = (0..20).map(|i| i.to_string()).collect();
+    let texts: Vec<String> = (1..20).map(|i| format!("!include {i}")).collect();
+    let deep = |count: usize| -> Vec<(u32, &str, &str)> {
+        (0..count).map(|i| (i as u32, &*names[i], if i + 1 < count { &*texts[i] } else { "" })).collect()
+    };
+    assert!(with_files(&in_model("!include 0"), &deep(16)).is_ok());
+    fails(&in_model("!include 0"), &deep(17), "TooDeep", (1, 16, 3));
+
+    // Each one has the next one many times.
+    let many: Vec<(u32, String)> = (0..8).map(|i| (i, format!("!include {}\n", i + 1).repeat(10))).collect();
+    let mut all: Vec<_> = many.iter().map(|(i, text)| (*i, &*names[*i as usize], &**text)).collect();
+    all.push((8, "8", ""));
+    let Err(f) = with_files(&in_model("!include 0"), &all) else { panic!() };
+    assert_eq!((&*f.code, f.fault), ("TooManyIncludes", Fault::Limit));
+    let large = "\n".repeat(1 << 20);
+    let all = [(0, "a", &*large)];
+    assert!(with_files(&in_model(&"!include a\n".repeat(10)), &all).is_ok());
+    fails(&in_model(&"!include a\n".repeat(11)), &all, "TooManyIncludes", (13, 0, 0));
+    fails(&in_model(&format!("!include {}", "x".repeat(1025))), &[], "TooLongText", (3, 0, 0));
 }

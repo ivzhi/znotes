@@ -588,7 +588,9 @@ fn pixels() {
 // ---- Structurizr -----------------------------------------------------------------------------------------------
 
 fn view(engine: &engine::Engine, text: &str, dark: bool) -> Drawing {
-    engine.draw_view(text, dark, "", None, |_| ()).unwrap_or_else(|e| panic!("{e:?}: {text}"))
+    engine
+        .draw_view(text, &structurizr::Files::default(), dark, "", None, |_| ())
+        .unwrap_or_else(|e| panic!("{e:?}: {text}"))
 }
 
 fn structurizr() -> engine::Engine {
@@ -773,7 +775,7 @@ fn nodes_and_answers() {
     assert!(!drawn.svg.contains("fill=\"#ffffff\">N<") && drawn.svg.contains(">N<"));
 
     let two = drawn.views[1].id;
-    let drawn = engine.draw_view(&its, false, "", Some(two), |_| ()).unwrap();
+    let drawn = engine.draw_view(&its, &structurizr::Files::default(), false, "", Some(two), |_| ()).unwrap();
     assert!(engine.dot().contains(",dir=back];") && drawn.svg.contains(">2: Asks<"));
     assert_eq!(drawn.svg.matches("fill=\"#00ff00\"/>").count(), 1);
     // The end of the arrow is at the first element, which is above the other one.

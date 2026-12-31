@@ -1,0 +1,242 @@
+//! What a text of Structurizr includes, read without the program that draws.
+//!
+//! As in include_scan.rs, an address is offered to the user only if it is written in one text. So a value counts only if
+//! it is given in the same text above the address, and is made of such values. `!var` does not count after `!include`:
+//! that file may have given it another value. The environment of znotes is never looked at.
+
+use crate::include_scan::Scan;
+use crate::structurizr_lines::{is_remark, lines, words, Result, Values, LONGEST_PATH};
+use std::collections::HashSet;
+
+/// Is there anything to look for?
+pub fn includes(text: &str) -> bool {
+    const WORD: &str = "!include";
+    text.match_indices('!').any(|(at, _)| text.get(at..at + WORD.len()).is_some_and(|w| w.eq_ignore_ascii_case(WORD)))
+}
+
+/// What does not matter up to its end.
+enum Inside {
+    Remark,
+    /// Code in another language.
+    Code,
+}
+
+#[derive(Default)]
+struct Reader {
+    values: Values,
+    seen: HashSet<String>,
+    out: Scan,
+}
+
+/// Of one text, up to the first line that cannot be right: the program does not go further either.
+pub fn scan(text: &str) -> Scan {
+    let mut reader = Reader::default();
+    let mut inside = None;
+    for line in lines(text).unwrap_or_default() {
+        let text = line.text.trim();
+        if text.is_empty() && line.block.is_none() || is_remark(text) {
+            continue;
+        }
+        match inside {
+            Some(Inside::Code) if text == "}" => inside = None,
+            Some(Inside::Remark) if text.ends_with("*/") => inside = None,
+            Some(_) => {}
+            None if text.starts_with("/*") => inside = (!text.ends_with("*/")).then_some(Inside::Remark),
+            None => {
+                let mut words = words(text);
+                words.extend(line.block);
+                let opens = words.last().is_some_and(|w| w == "{");
+                if words.len() >= 3 && words[1] == "=" {
+                    words.drain(..2);
+                }
+                let first = words[0].to_ascii_lowercase();
+                if opens && (first == "!script" || first == "!plugin") {
+                    inside = Some(Inside::Code);
+                } else if reader.statement(&first, &words).is_err() {
+                    reader.out.uncertain = true;
+                    break;
+                }
+            }
+        }
+    }
+    reader.out
+}
+
+impl Reader {
+    fn statement(&mut self, first: &str, words: &[String]) -> Result<()> {
+        match (first, words) {
+            ("!const" | "!var", [_, name, value]) => match (self.known(name)?, self.known(value)?) {
+                (Some(name), Some(value)) => self.values.set(&name, value, first == "!var")?,
+                (Some(name), None) => self.values.forget(&name),
+                // It may be any of them.
+                (None, _) => self.values = Values::default(),
+            },
+            ("!include", [_, path]) => {
+                match self.known(path)?.filter(|p| p.len() <= LONGEST_PATH) {
+                    Some(path) if self.seen.insert(path.clone()) => self.out.paths.push(path),
+                    Some(_) => {}
+                    None => self.out.uncertain = true,
+                }
+                self.values.forget_vars();
+            }
+            (_, [_, word, ..]) if word == "extends" => self.values.forget_vars(),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// With values in the places of names. `None`: one of them is not known here.
+    fn known(&mut self, word: &str) -> Result<Option<String>> {
+        if self.values.has_all(word) {
+            self.values.put(word.into()).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::{linear, thread_time};
+
+    #[track_caller]
+    fn check(text: &str, paths: &[&str], uncertain: bool) {
+        let got = scan(text);
+        assert_eq!((got.paths, got.uncertain), (paths.iter().map(|p| p.to_string()).collect(), uncertain), "{text}");
+    }
+
+    #[test]
+    fn what_is_written() {
+        check(
+            "\u{feff}!include a.dsl\r\n  !INCLUDE \"b c.dsl\"\n!include https://a.b/x.dsl?raw=true\nx = !include d\n!inc\\\nlude e",
+            &["a.dsl", "b c.dsl", "https://a.b/x.dsl?raw=true", "d", "e"],
+            false,
+        );
+        check("!include a\n!include a", &["a"], false);
+        // In any block, but not in remarks and in code.
+        check("model {\nproperties {\n!include a\n}\n}", &["a"], false);
+        check("// !include a\n# !include a\n/* !include a */\n/*\n!include a\n*/\n!include b", &["b"], false);
+        check("!script groovy {\n!include a\n}\n!include b", &["b"], false);
+        check("a -> b \"!include c\"\n!include\n!include a b\nperson \"\"\"\n!include d\n\"\"\"", &[], false);
+        assert!(includes("x\n !Include a") && !includes("!inclu") && !includes("include a !я!includ"));
+    }
+
+    #[test]
+    fn values_of_the_same_text() {
+        check("!const H https://a.b\n!var P x\n!include ${H}/${P}.dsl", &["https://a.b/x.dsl"], false);
+        check("!const H a.b\n!const U \"https://${H}\"\n!include ${U}/x", &["https://a.b/x"], false);
+        check("!var P x\n!var P y\n!include ${P}", &["y"], false);
+        check("!include a\n!var P y\n!include ${P}", &["a", "y"], false);
+        check("!const H x\n!include a\n!include ${H}", &["a", "x"], false);
+        // Not a name.
+        check("!include ${}\n!include ${a b}/${", &["${}"], false);
+    }
+
+    /// Each of these might bring the text of another file into an address.
+    #[test]
+    fn what_is_not_certain() {
+        for text in [
+            "!include https://a.b/${KEY}",
+            "!include https://a.b/${HOME}",
+            "!const A \"${KEY}\"\n!include https://a.b/${A}",
+            "!const A \"${KEY}\"\n!const B \"x${A}\"\n!include https://a.b/${B}",
+            "!const A x\n!var B \"${KEY}\"\n!include ${A}/${B}",
+            "!var A x\n!var A \"${KEY}\"\n!include https://a.b/${A}",
+            "!include https://a.b/${A}\n!const A x",
+            "workspace extends ${KEY} {\n!include https://a.b/${A}",
+            "!var A x\nworkspace extends base.dsl {\n!include https://a.b/${A}",
+            "!var A x\n!var ${KEY} y\n!include https://a.b/${A}",
+        ] {
+            check(text, &[], true);
+        }
+        check("!var A x\n!include a\n!include https://a.b/${A}", &["a"], true);
+        check("!var A x\n!include ${KEY}\n!const B ${A}\n!include https://a.b/${B}", &[], true);
+        // The program stops there.
+        check("!include a\n!const A x\n!const A y\n!include b", &["a"], true);
+    }
+
+    #[test]
+    fn there_is_a_limit() {
+        let start = thread_time();
+        let double: String = (1..40).map(|i| format!("!const A{i} \"${{A{}}}${{A{}}}\"\n", i - 1, i - 1)).collect();
+        check(&format!("!const A0 xxxx\n{double}!include ${{A39}}"), &[], true);
+        let long = "x".repeat(60_000);
+        check(&format!("!const A {long}\n{}", "!include ${A}\n".repeat(10_000)), &[], true);
+        let longest = "/".repeat(LONGEST_PATH);
+        check(&format!("!include {longest}"), &[&longest], false);
+        check(&format!("!include {longest}x"), &[], true);
+        let took = thread_time() - start;
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    }
+
+    #[test]
+    fn the_time_grows_with_the_text() {
+        let work = |text: &String| _ = std::hint::black_box((includes(text), scan(text)));
+        linear("different paths", 5000, |n| (0..n).map(|i| format!("!include {i}\n")).collect(), work);
+        linear("values and paths", 5000, |n| (0..n).map(|i| format!("!var V{i} a\n!include a\n")).collect(), work);
+        let first = |n| (0..n).map(|i| format!("!var V{i} a\n")).collect::<String>() + &"!include a\n".repeat(n);
+        linear("values, then paths", 5000, first, work);
+        linear("a value again and again", 5000, |n| "!var V a\n!var V ${X}\n".repeat(n), work);
+        for (about, part) in [
+            ("signs", "${"),
+            ("names", "${a"),
+            ("quotes", "\"!"),
+            ("lines that go on", "!include \\\n"),
+            ("blocks", "a \"\"\"\n"),
+            ("remarks", "/*\n"),
+            ("words", "{ "),
+        ] {
+            linear(about, 20_000, |n| format!("!include {}", part.repeat(n)), work);
+        }
+    }
+
+    /// It works in znotes itself: no bytes may stop it.
+    #[test]
+    fn any_bytes() {
+        let parts = [
+            "!include ",
+            "!const ",
+            "!var ",
+            "A ",
+            "${A}",
+            "${",
+            "}",
+            "{",
+            "\"",
+            "\"\"\"",
+            "\\",
+            "\n",
+            "\r",
+            " = ",
+            "/*",
+            "*/",
+            "//",
+            "#",
+            "!script x {",
+            "extends ",
+            "я",
+            "\u{feff}",
+            "\0",
+            "\u{2028}",
+            "https://a.b/",
+        ];
+        let mut seed = 1u64;
+        let mut next = |most: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % most
+        };
+        for n in 0..20_000 {
+            let mut bytes = Vec::new();
+            for _ in 0..next(40) {
+                match next(4) {
+                    0 => bytes.push(next(256) as u8),
+                    _ => bytes.extend(parts[next(parts.len())].bytes()),
+                }
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            let got = scan(&text);
+            assert!(got.paths.iter().all(|p| p.len() <= LONGEST_PATH), "{n}: {text}");
+        }
+    }
+}

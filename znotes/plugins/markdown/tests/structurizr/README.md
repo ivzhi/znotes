@@ -4,6 +4,7 @@
   release v5.0.3, commit `155da59dca85b2cd6d791c2e6355abaa0349f7f3`. Apache License 2.0, see `LICENSE`. The files are not
   changed. Those that need other files, scripts or parts of the language that znotes does not have are not here.
 - `own/` is written for znotes: what the examples above do not touch.
+- `include/` is written for znotes too: `workspace.dsl` includes the files and folders next to it.
 - `expected.txt` is what Structurizr itself makes of all of them: the views that its page shows, and what is
   in them. Filtering and nodes with nothing in them are the work of that page, so `Dump.java` does it. It is written by
   `scripts/structurizr-reference.sh`, which needs Java 17 and the network. The tests and the build need neither.
