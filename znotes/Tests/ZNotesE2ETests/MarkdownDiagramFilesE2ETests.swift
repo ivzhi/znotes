@@ -348,7 +348,7 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertFalse(try XCTUnwrap(images("shown")["a.puml"]).hasSuffix(" cut"))
     }
 
-    // IVZH-389: a narrow frame has a place for all of its text too, and nothing changes while nothing is done.
+    // IVZH-389: a narrow frame has a place for all of its text too, or no button, and nothing changes while nothing is done.
     func testNarrowFramesInListsAndQuotes() throws {
         _ = try file("a.puml", "!include https://example.com/t.puml\nA -> B")
         let list = { (levels: Int) in
@@ -356,6 +356,8 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         }
         let texts = [("quotes", String(repeating: "> ", count: 8) + "![](a.puml)\n"), ("list10", list(10)), ("list11", list(11))]
         let widths = [420, 428, 436, 444, 452, 460]
+        // IVZH-391: in a narrower window there is no place for a letter next to the button.
+        let narrowest = ["list10": 436, "list11": 460]
         var steps: [[String: Any]] = []
         for (name, text) in texts {
             steps.append(open(try file("\(name).md", "x\n\n" + text)))
@@ -371,7 +373,8 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
             for width in widths {
                 let step = "\(name)\(width)"
                 let frame = try XCTUnwrap(images(step)["a.puml"], step)
-                XCTAssertTrue(frame.hasPrefix("frame+ \(web)\n"), "\(step): \(frame)")
+                let hasPlace = width >= (narrowest[name] ?? 0)
+                XCTAssertTrue(frame.hasPrefix(hasPlace ? "frame+ \(web)\n" : "frame \(tooLong)\n\(web)\n"), "\(step): \(frame)")
                 XCTAssertFalse(frame.hasSuffix(" cut"), "\(step): \(frame)")
                 XCTAssertEqual(try images(step + "later")["a.puml"], frame, step)
                 XCTAssertEqual(try measured(step + "later"), try measured(step), step)
@@ -403,6 +406,36 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
                 XCTAssertTrue(frame.hasPrefix("frame+ \(web)\n\(addresses.joined(separator: "\n")) ("), "\(name), \(step): \(frame)")
                 XCTAssertFalse(frame.hasSuffix(" cut"), "\(name), \(step): \(frame.suffix(40))")
             }
+        }
+    }
+
+    private let tooLong = "Список слишком длинный и не виден здесь целиком, поэтому разрешить его нельзя. Попробуйте расширить окно."
+
+    // IVZH-391: a frame has a button only when all of its question is seen.
+    func testAFrameWithoutAPlaceForItsQuestionHasNoButton() throws {
+        let many = (100..<200).map { "https://example.com/\($0)" + String(repeating: "W", count: 177) }, one = ["https://example.com/t.puml"]
+        _ = try file("many.puml", many.map { "!include \($0)\n" }.joined() + "A -> B")
+        _ = try file("one.puml", "!include \(one[0])\nA -> B")
+        let list = (0..<11).map { String(repeating: "  ", count: $0) + "- a\n" }.joined() + "\n" + String(repeating: "  ", count: 11)
+        for (picture, before, addresses) in [("many", "", many), ("one", list, one)] {
+            let url = try file("\(picture).md", "x\n\n\(before)![](\(picture).puml)\n"), puml = picture + ".puml"
+            try launch([["op": "window-grow", "size": 300], ["op": "window-width", "size": 420], open(url), command("mode-wysiwyg"),
+                        state("\"\(puml)\":\"frame", timeout: 40), state(tooLong), pause(500), md("narrow"), ["op": "snapshot", "path": path(picture + "-narrow.png")],
+                        press(puml), pause(500), md("pressed"),
+                        ["op": "window-width", "size": 1000], pause(500), md("wide"), ["op": "snapshot", "path": path(picture + "-wide.png")],
+                        ["op": "window-width", "size": 420], pause(500), press(puml), pause(500), md("again"),
+                        ["op": "window-width", "size": 1000], pause(500), press(puml), pause(500), md("allowed")])
+            let question = "\(web)\n\(addresses.joined(separator: "\n")) ("
+            for step in ["narrow", "pressed", "again"] {
+                let frame = try XCTUnwrap(images(step)[puml], step)
+                XCTAssertTrue(frame.hasPrefix("frame \(tooLong)\n\(question)"), "\(picture), \(step): \(frame.prefix(300))")
+                XCTAssertFalse(frame.hasSuffix(" cut"), "\(picture), \(step): the reason is not seen")
+                XCTAssertEqual(try requests(step), [], "\(picture), \(step)")
+            }
+            let frame = try XCTUnwrap(images("wide")[puml])
+            XCTAssertTrue(frame.hasPrefix("frame+ \(question)"), "\(picture): \(frame.prefix(300))")
+            XCTAssertFalse(frame.hasSuffix(" cut"), picture)
+            XCTAssertEqual(try requests("allowed").sorted(), addresses, picture)
         }
     }
 }

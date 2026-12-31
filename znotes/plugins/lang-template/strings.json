@@ -5080,6 +5080,12 @@
         "note": "next to a diagram whose new text has an error",
         "text": ""
       },
+      "The list is too long to be seen here as a whole, so it cannot be allowed. Try a wider window.": {
+        "ru": "Список слишком длинный и не виден здесь целиком, поэтому разрешить его нельзя. Попробуйте расширить окно.",
+        "en": "The list is too long to be seen here as a whole, so it cannot be allowed. Try a wider window.",
+        "note": "above such a list, when there is no place for all of it; there is no button \"Allow\" or \"Load\" then",
+        "text": ""
+      },
       "The markup is too complex: nothing was changed": {
         "ru": "Слишком сложная разметка: команда не выполнена",
         "en": "The markup is too complex: nothing was changed",
