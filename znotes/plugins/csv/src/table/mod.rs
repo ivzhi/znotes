@@ -4,6 +4,7 @@ mod block;
 mod cell;
 pub mod data;
 mod editor;
+mod soft;
 mod view;
 
 use crate::app::{later, now, App};

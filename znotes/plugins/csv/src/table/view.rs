@@ -9,6 +9,7 @@ use super::block::{Block, Move};
 use super::cell::Target;
 use super::data::{whole, Cell, Data, Shown, Sign};
 use super::editor::Editing;
+use super::soft;
 use crate::strings;
 use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
@@ -644,8 +645,10 @@ impl Grid {
         }
         let text = with_signs(&shown, &NSFont::systemFontOfSize(13.0));
         let room = NSSize::new(440.0, 1_000_000.0);
-        // A long text is not measured: it takes all the room there is.
-        let size = if shown.text.len() > 20_000 {
+        let storage = soft::storage();
+        storage.setAttributedString(&text);
+        // A long text is not measured, and one in pieces neither: it takes all the room there is.
+        let size = if shown.text.len() > 20_000 || soft::is_divided(&storage) {
             NSSize::new(440.0, 300.0)
         } else {
             text.boundingRectWithSize_options(room, NSStringDrawingOptions::UsesLineFragmentOrigin).size
@@ -660,10 +663,9 @@ impl Grid {
         view.setSelectable(false);
         view.setDrawsBackground(false);
         view.setTextContainerInset(NSSize::new(6.0, 8.0));
-        // SAFETY: the storage belongs to this text view.
-        if let Some(storage) = unsafe { view.textStorage() } {
-            storage.setAttributedString(&text);
-        }
+        let content = view.textLayoutManager().and_then(|l| l.textContentManager());
+        let Some(content) = content.and_then(|c| c.downcast::<NSTextContentStorage>().ok()) else { return };
+        content.setTextStorage(Some(&storage));
         let controller = NSViewController::new(mtm);
         controller.setView(&scroll);
         let popover = NSPopover::new(mtm);

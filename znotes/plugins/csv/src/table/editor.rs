@@ -6,12 +6,13 @@
 
 use super::block::{Block, Move};
 use super::cell::{with_breaks, Target};
+use super::soft;
 use super::view::{ns_string, text_width, Grid, Msg, Shared};
 use crate::parse::Break;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
-use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::ptr::NonNull;
@@ -19,7 +20,7 @@ use std::rc::Rc;
 
 /// UTF-16 units of a value that can be changed in its cell.
 pub const LONGEST: usize = 1_000_000;
-/// A longer text is not measured: it takes all the room there is.
+/// A longer text is not measured, and one in pieces neither: it takes all the room there is.
 const MEASURED: usize = 20_000;
 /// The field is not wider than this, if its column is not.
 const WIDEST: f64 = 480.0;
@@ -42,6 +43,8 @@ pub struct Ivars {
     /// ⌘Z in the field is about the field only.
     undo: Retained<NSUndoManager>,
     name: Retained<NSString>,
+    /// Nobody else keeps it. See `CellText::content`.
+    _content: Retained<NSTextContentStorage>,
 }
 
 define_class!(
@@ -191,18 +194,18 @@ impl CellText {
     fn new(mtm: MainThreadMarker, shared: Rc<Shared>, line_break: Break, value: &str, name: &str) -> Retained<Self> {
         let font = shared.font.clone();
         let (undo, name) = (NSUndoManager::new(mtm), ns_string(name));
-        let this = Self::alloc(mtm).set_ivars(Ivars { shared, line_break, undo, name });
-        // SAFETY: an initializer of a text view. It makes the storage and the layout of TextKit 1, and keeps them.
-        let this: Retained<Self> = unsafe { msg_send![super(this), initUsingTextLayoutManager: false] };
-        this.setFrame(NSRect::new(NSPoint::ZERO, NSSize::new(100.0, 18.0)));
-        // SAFETY: the objects of this very text view.
-        if let Some(manager) = unsafe { this.layoutManager() } {
-            manager.setAllowsNonContiguousLayout(true);
-        }
-        if let Some(container) = unsafe { this.textContainer() } {
-            container.setWidthTracksTextView(true);
-            container.setLineFragmentPadding(2.0);
-        }
+        // TextKit 2: only it takes a long line in pieces. Asked for its `layoutManager`, the view would go over to TextKit 1.
+        let content = soft::content();
+        let layout = NSTextLayoutManager::new();
+        content.addTextLayoutManager(&layout);
+        let container = NSTextContainer::initWithSize(NSTextContainer::alloc(), NSSize::new(100.0, 10_000_000.0));
+        container.setWidthTracksTextView(true);
+        container.setLineFragmentPadding(2.0);
+        layout.setTextContainer(Some(&container));
+        let this = Self::alloc(mtm).set_ivars(Ivars { shared, line_break, undo, name, _content: content });
+        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(100.0, 18.0));
+        // SAFETY: an initializer of a text view.
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame, textContainer: &*container] };
         this.setRichText(false);
         this.setImportsGraphics(false);
         this.setUsesFindBar(false);
@@ -238,8 +241,25 @@ impl CellText {
     }
 
     fn length(&self) -> usize {
-        // SAFETY: the storage is only asked for its length.
-        unsafe { self.textStorage() }.map_or(0, |s| s.length())
+        self.storage().map_or(0, |s| s.length())
+    }
+
+    /// Asked of the text view and not of `ivars`. When the same version of the plugin was installed once more, the class and
+    /// its methods are those of the library before, and only they know where `ivars` are. This is called from outside of them.
+    fn content(&self) -> Option<Retained<NSTextContentStorage>> {
+        self.textLayoutManager()?.textContentManager()?.downcast().ok()
+    }
+
+    fn storage(&self) -> Option<Retained<NSTextStorage>> {
+        self.content()?.textStorage()
+    }
+
+    /// Of the whole text at its width now.
+    fn height(&self) -> Option<f64> {
+        let layout = self.textLayoutManager()?;
+        layout.ensureLayoutForRange(&self.content()?.documentRange());
+        let used = layout.usageBoundsForTextContainer();
+        Some(used.origin.y + used.size.height)
     }
 
     /// In the place of the selection, as if it was typed.
@@ -413,7 +433,7 @@ impl Grid {
         let seen = self.visibleRect();
         let (right, bottom) = (seen.origin.x + seen.size.width, seen.origin.y + seen.size.height);
         let least = NSSize::new(cell.size.width + 2.0, cell.size.height + 2.0 * BORDER);
-        let is_long = text.length() > MEASURED;
+        let is_long = text.length() > MEASURED || text.storage().is_some_and(|s| soft::is_divided(&s));
         let most = (right - cell.origin.x).min(WIDEST).max(least.width);
         let width = match is_long {
             true => most,
@@ -427,11 +447,10 @@ impl Grid {
             NSSize::new(width, if is_long { highest } else { frame.frame().size.height.max(least.height) }),
         );
         frame.setFrame(place);
+        // The box gives its content the right width only now. Later, the whole text would be laid out once more.
+        frame.layoutSubtreeIfNeeded();
         if !is_long {
-            // SAFETY: the objects of this very text view.
-            if let Some((manager, container)) = unsafe { text.layoutManager().zip(text.textContainer()) } {
-                manager.ensureLayoutForTextContainer(&container);
-                let used = manager.usedRectForTextContainer(&container).size.height;
+            if let Some(used) = text.height() {
                 place.size.height = (used + 2.0 * BORDER).ceil().clamp(least.height, highest);
             }
         }
@@ -444,6 +463,7 @@ impl Grid {
             place.origin.y = (bottom - place.size.height).max(seen.origin.y);
         }
         frame.setFrame(place);
+        frame.layoutSubtreeIfNeeded();
         text.scrollRangeToVisible(NSText::selectedRange(&text));
     }
 
