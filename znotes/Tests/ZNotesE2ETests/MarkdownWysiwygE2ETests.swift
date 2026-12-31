@@ -651,10 +651,11 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         func isEnough(_ s: [Sample]) -> Bool { s.count > 20 && s[s.count - 1].time - s[0].time > 3 }
         var samples: [Sample] = [], after: [Sample] = [], closed: Double?
         let last = try file("b.md", "last"), enough = "counted enough"
-        // The pause: the processes are counted while the images are decoded. After the tab is closed znotes runs until they are
-        // counted often enough, however slow the machine is: then the test changes the file of the other tab,
-        // and znotes reloads it.
-        try launch([open(last), open(try file("a.md", text)), command("mode-wysiwyg"), state("\"waiting"), pause(6000), md("s"),
+        // The pause: the processes and the work of znotes are measured while the images are decoded. Then the test waits until an
+        // image is given up, which takes longer on a slow machine, and closes the tab while others are still decoded. After that
+        // znotes runs until the processes are counted often enough, however slow the machine is: then the test changes the file of
+        // the other tab, and znotes reloads it.
+        try launch([open(last), open(try file("a.md", text)), command("mode-wysiwyg"), state("\"waiting"), pause(6000), state("\"frame ", timeout: 60), md("s"),
                     action("closeTab"), ["op": "mark", "path": path("closed")],
                     ["op": "text-wait", "text": enough, "timeout": 60], ui("s")], env: ["ZNOTES_TEST_ALERT_ANSWER": "changedOnDisk=second"], during: { pid in
             let sample = Sample(time: Date().timeIntervalSince1970, processes: ProcessInspector.children(of: pid, named: self.program).count,
