@@ -14,10 +14,10 @@ pub fn find_subjects(work: &mut Work) {
         let environment = environment(work, &work.views[v]);
         // It looks like the one it is taken from, and has its words if it has none of its own.
         let base = work.views[v].filter.as_ref().map(|f| &work.views[f.base]);
-        let taken = base.map(|b| (b.direction, b.title.clone(), b.description.clone()));
+        let taken = base.map(|b| ((b.direction, b.ranks, b.gaps), b.title.clone(), b.description.clone()));
         let view = &mut work.views[v];
-        if let Some((direction, title, description)) = taken {
-            view.direction = direction;
+        if let Some((layout, title, description)) = taken {
+            (view.direction, view.ranks, view.gaps) = layout;
             for (own, taken) in [(&mut view.title, title), (&mut view.description, description)] {
                 if own.is_empty() {
                     *own = taken;
@@ -126,6 +126,8 @@ fn made(kind: ViewKind, subject: Option<usize>) -> View {
         environment: None,
         words: Vec::new(),
         direction: Direction::Down,
+        ranks: None,
+        gaps: None,
         is_first: false,
         is_made: true,
         picks: vec![parse::Pick { line: 0, is_in: true, what: vec!["*".into()] }],

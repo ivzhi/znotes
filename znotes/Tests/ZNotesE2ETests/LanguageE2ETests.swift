@@ -7,6 +7,7 @@ class LanguageE2ECase: XCTestCase {
     var launched: [Process] = []
     /// Some launch had a script for the run after a restart, so there may be a copy of znotes that is not in `launched`.
     private var restarts = false
+    private var home = ""
     var settings: URL { root.appendingPathComponent("support/settings.json") }
 
     override func setUpWithError() throws {
@@ -15,12 +16,31 @@ class LanguageE2ECase: XCTestCase {
         // as `treeTestFolder` of ZNotesAppTests does.
         root = FileManager.default.temporaryDirectory.appendingPathComponent("!!znotes-tests/zn-l-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: root.appendingPathComponent("support"), withIntermediateDirectories: true)
+        home = try makeTestHome(in: root)
     }
 
     override func tearDownWithError() throws {
+        if let run = testRun, run.totalFailureCount > 0 { FileHandle.standardOutput.write(Data(launchReport().utf8)) }
         for p in launched where p.isRunning { killAndWait(p) }
         if restarts { endRestartedCopies() }
         try? FileManager.default.removeItem(at: root)
+    }
+
+    /// How each launch ended, what it wrote, and the state that a step of a script left when it gave up waiting,
+    /// also of the script for the run after a restart.
+    func launchReport() -> String {
+        launched.enumerated().map { i, p in
+            let output = (try? String(contentsOfFile: path("output-\(i).txt"), encoding: .utf8)) ?? ""
+            let end = p.isRunning ? "still running" : "ended with \(p.terminationStatus)"
+            let states = [("ZNOTES_TEST_SCRIPT", "the script"), ("ZNOTES_TEST_RESTART_SCRIPT", "the script after the restart")].compactMap { key, name in
+                p.environment?[key].flatMap { script -> String? in
+                    let part = { try? String(contentsOfFile: script + $0, encoding: .utf8) }
+                    guard let state = part(".fail.json") else { return nil }
+                    return "--- the state when \(name) failed: \(part(".fail.txt") ?? "")\n\(state)\n"
+                }
+            }
+            return "=== launch \(i): \(end)\n\(output)\n" + states.joined()
+        }.joined() + "=== end of the launches\n"
     }
 
     /// The copy that znotes starts when it restarts itself writes its session when it quits, which can be after the test
@@ -93,6 +113,7 @@ class LanguageE2ECase: XCTestCase {
         p.executableURL = try binary()
         p.arguments = ["-AppleLanguages", "(\(system))"] + (region.map { ["-AppleLocale", $0] } ?? [])
         var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ZNOTES_") }
+        env["HOME"] = home
         env["ZNOTES_SUPPORT_DIR"] = path("support")
         env["ZNOTES_TEST_SCRIPT"] = try write(steps)
         if let restart {
@@ -101,8 +122,13 @@ class LanguageE2ECase: XCTestCase {
         }
         extra.forEach { env[$0.key] = $0.value }
         p.environment = env
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
+        // Shown when the test fails, see `launchReport`.
+        let output = path("output-\(launched.count).txt")
+        try Data().write(to: URL(fileURLWithPath: output))
+        let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: output))
+        defer { try? handle.close() }
+        p.standardOutput = handle
+        p.standardError = handle
         try p.run()
         launched.append(p)
         return p
@@ -120,6 +146,7 @@ class LanguageE2ECase: XCTestCase {
             json = FileManager.default.contents(atPath: path(name)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             return json != nil
         }
+        if !found { launched.last.map(reportStuck) }
         XCTAssertTrue(found, "no \(name)", file: file, line: line)
         return try XCTUnwrap(json, file: file, line: line)
     }
@@ -207,13 +234,28 @@ final class LanguageE2ETests: LanguageE2ECase {
         XCTAssertEqual(try consoleLang(first), try consoleLang(second))
     }
 
+    /// The copy after the restart has no output: the report on a failed test takes the reason from the files of its script.
+    func testReportShowsWhyTheScriptAfterTheRestartFailed() throws {
+        let app = try launch(system: "en", [["op": "language", "name": "ru"], ["op": "wait", "ms": 60000] /* cut short by the restart */],
+                             restart: [["op": "thread-wait", "name": "no-such-thread", "text": "runs", "timeout": 0.5]],
+                             env: ["ZNOTES_TEST_ALERT_ANSWER": "first"])
+        XCTAssertTrue(exits(app))
+        let reported = wait { launchReport().contains("\"language\"") }
+        let report = launchReport()
+        XCTAssertTrue(reported, report)
+        XCTAssertNotNil(report.range(of: "the script after the restart failed: .*no-such-thread", options: .regularExpression), report)
+        XCTAssertFalse(report.contains("the state when the script failed"), report)
+    }
+
     /// AC-24: the questions of quitting; "Cancel" is the same as "Later".
     func testCancelledRestart() throws {
         try save(#"{"settingsVersion":1,"askToSaveOnQuit":true}"#)
         try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
         let cases: [(steps: [[String: Any]], question: String)] = [
             ([["op": "open", "path": path("a.txt")], ["op": "type", "text": "x"]], "quitWithUnsavedDocuments"),
-            ([["op": "console-toggle"], ["op": "console-send", "text": "sleep 1000\n"], ["op": "console-wait-busy"]], "quitWithRunningProcesses"),
+            // `sleep` only when the shell has run a command: while it starts, another program may have the terminal for a moment.
+            ([["op": "console-toggle"], ["op": "console-send", "text": "echo __ZN_OK''_1__\n"], ["op": "console-wait-for", "text": "__ZN_OK_1__"],
+              ["op": "console-send", "text": "sleep 1000\n"], ["op": "console-wait-busy"]], "quitWithRunningProcesses"),
         ]
         for (i, c) in cases.enumerated() {
             try? FileManager.default.removeItem(at: root.appendingPathComponent("support/session"))

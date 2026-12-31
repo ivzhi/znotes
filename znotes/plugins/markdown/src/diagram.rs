@@ -502,6 +502,7 @@ fn text_of(says: Says) -> &'static Text {
         Says::Incomplete => &strings::DSL_INCOMPLETE,
         Says::NoStyle => &strings::DSL_NO_STYLE,
         Says::NoColor => &strings::DSL_NO_COLOR,
+        Says::NoNumber => &strings::DSL_NO_NUMBER,
     }
 }
 

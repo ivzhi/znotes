@@ -137,7 +137,7 @@ final class MojibakePanel: NSObject {
     private let actualPopup = NSPopUpButton()
     private let hint = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
-    private let previewView = NSTextView()
+    private let previewView: NSTextView = PlainTextView.inPieces()
     private let applyButton = NSButton()
 
     static func present(_ session: MojibakeSession, in window: NSWindow) {
@@ -180,9 +180,6 @@ final class MojibakePanel: NSObject {
         previewView.isEditable = false
         previewView.isRichText = false
         previewView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        previewView.isVerticallyResizable = true
-        previewView.autoresizingMask = [.width]
-        previewView.textContainer?.widthTracksTextView = true
         let scroll = NSScrollView()
         scroll.documentView = previewView
         scroll.hasVerticalScroller = true

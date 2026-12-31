@@ -3632,6 +3632,10 @@
         "ru": "Модель может быть неполной: команды в строках {} не выполнены",
         "text": "O modelo pode estar incompleto: os comandos nas linhas {} não foram executados"
       },
+      "The numbers in lines {} were not applied as written: they must be whole numbers within the limits": {
+        "ru": "Числа из строк {} не применены как есть: нужно целое число в допустимых пределах",
+        "text": "Os números das linhas {} não foram aplicados como estão: têm de ser inteiros dentro dos limites"
+      },
       "The picture could not be copied": {
         "ru": "Не удалось скопировать картинку",
         "text": "Não foi possível copiar a imagem"

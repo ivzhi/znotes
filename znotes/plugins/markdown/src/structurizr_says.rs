@@ -106,4 +106,5 @@ says! {
     Incomplete,
     NoStyle,
     NoColor,
+    NoNumber,
 }

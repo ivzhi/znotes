@@ -715,6 +715,255 @@ fn colors_and_shapes_of_a_view() {
     assert!(dark.svg != drawn.svg && dark.svg.contains("#112233") && dark.size == drawn.size);
 }
 
+/// An outline, or a part of the decoration of a shape.
+enum Outline {
+    Polygon(Vec<(f64, f64)>),
+    Ellipse((f64, f64), (f64, f64)),
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Outline {
+    Outline::Polygon(vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+}
+
+/// Where a path goes after its `M`, and not how it bends on the way. Small letters are only in the sign of a terminal.
+fn stroke(d: &str) -> Outline {
+    let numbers = |s: &str| -> Vec<f64> {
+        s.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter_map(|n| n.parse().ok()).collect()
+    };
+    let is_command = |c: char| "LHVAZlh".contains(c);
+    let start = numbers(&d[..d.find(is_command).unwrap_or(d.len())]);
+    let mut at = (start[0], start[1]);
+    let mut points = vec![at];
+    for (i, command) in d.match_indices(is_command) {
+        let rest = &d[i + 1..];
+        let all = numbers(&rest[..rest.find(is_command).unwrap_or(rest.len())]);
+        match command {
+            "L" => at = (all[0], all[1]),
+            "H" => at.0 = all[0],
+            "V" => at.1 = all[0],
+            "A" => at = (all[5], all[6]),
+            "l" => at = (at.0 + all[0], at.1 + all[1]),
+            "h" => at.0 += all[0],
+            _ => continue,
+        }
+        points.push(at);
+    }
+    // A rim of a cylinder that is not closed bends 8 points away.
+    if d.contains('A') && !d.ends_with('Z') {
+        let [left, top, right, bottom] = bounds(&points);
+        return rect(left - 8.0, top - 8.0, right - left + 16.0, bottom - top + 16.0);
+    }
+    Outline::Polygon(points)
+}
+
+impl Outline {
+    /// What an element of the picture draws: a path may have several strokes that are apart.
+    fn all_of(node: &roxmltree::Node) -> Vec<Outline> {
+        let number = |a: &str| node.attribute(a).map(|v| v.parse::<f64>().unwrap());
+        let one = match node.tag_name().name() {
+            "rect" => {
+                number("x").map(|x| rect(x, number("y").unwrap(), number("width").unwrap(), number("height").unwrap()))
+            }
+            "ellipse" => Some(Outline::Ellipse(
+                (number("cx").unwrap(), number("cy").unwrap()),
+                (number("rx").unwrap(), number("ry").unwrap()),
+            )),
+            "circle" => Some(Outline::Ellipse(
+                (number("cx").unwrap(), number("cy").unwrap()),
+                (number("r").unwrap(), number("r").unwrap()),
+            )),
+            "path" => return node.attribute("d").unwrap().split('M').filter(|d| !d.is_empty()).map(stroke).collect(),
+            _ => None,
+        };
+        one.into_iter().collect()
+    }
+
+    fn bounds(&self) -> [f64; 4] {
+        match self {
+            Outline::Polygon(points) => bounds(points),
+            Outline::Ellipse((x, y), (rx, ry)) => [x - rx, y - ry, x + rx, y + ry],
+        }
+    }
+
+    fn contains(&self, (x, y): (f64, f64)) -> bool {
+        match self {
+            Outline::Ellipse((cx, cy), (rx, ry)) => ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) <= 1.001,
+            // Outlines are convex: the point is on one side of all edges.
+            Outline::Polygon(points) => {
+                let edges = points.iter().zip(points.iter().cycle().skip(1));
+                let side = |(a, b): (&(f64, f64), &(f64, f64))| {
+                    let length = (b.0 - a.0).hypot(b.1 - a.1);
+                    ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0)) / length.max(1.0)
+                };
+                let sides: Vec<f64> = edges.map(side).collect();
+                sides.iter().all(|s| *s >= -0.5) || sides.iter().all(|s| *s <= 0.5)
+            }
+        }
+    }
+}
+
+/// Left, top, right, bottom.
+fn bounds(points: &[(f64, f64)]) -> [f64; 4] {
+    points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+        [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]
+    })
+}
+
+/// Left, top, right, bottom of a line of text in the middle of its `x`: its letters, without what is left around them.
+fn line_box(fonts: &mut fonts::Fonts, text: &roxmltree::Node) -> [f64; 4] {
+    let number = |a: &str| text.attribute(a).unwrap().parse::<f64>().unwrap();
+    let (x, y, size) = (number("x"), number("y"), number("font-size"));
+    let weight = if text.attribute("font-weight").is_some() { 700.0 } else { 400.0 };
+    let width = fonts.width(text.text().unwrap_or_default(), "Helvetica, sans-serif", size, weight, 0);
+    [x - width / 2.0, y - size * 0.7, x + width / 2.0, y + size * 0.2]
+}
+
+/// Every line of an element is inside of the largest part of its shape, and no other part is under it.
+/// How many elements there are.
+#[track_caller]
+fn texts_inside_of_their_shapes(document: &roxmltree::Document) -> usize {
+    let mut fonts = fonts::Fonts::default();
+    let mut elements = 0;
+    for group in document.descendants().filter(|n| n.tag_name().name() == "g") {
+        // Words of a line stand on a box of their own.
+        if group.children().any(|n| n.attribute("fill-opacity").is_some()) {
+            continue;
+        }
+        let texts: Vec<_> = group.children().filter(|n| n.tag_name().name() == "text").collect();
+        let mut parts: Vec<Outline> = group.children().flat_map(|n| Outline::all_of(&n)).collect();
+        if texts.is_empty() || parts.is_empty() {
+            continue;
+        }
+        let area = |p: &Outline| (p.bounds()[2] - p.bounds()[0]) * (p.bounds()[3] - p.bounds()[1]);
+        parts.sort_by(|a, b| area(b).total_cmp(&area(a)));
+        for text in texts {
+            let [left, top, right, bottom] = line_box(&mut fonts, &text);
+            let said = text.text().unwrap_or_default();
+            let corners = [(left, top), (right, top), (right, bottom), (left, bottom)];
+            assert!(corners.iter().all(|c| parts[0].contains(*c)), "out of its shape: {said}");
+            for part in &parts[1..] {
+                let [l, t, r, b] = part.bounds();
+                assert!(r <= left || l >= right || b <= top || t >= bottom, "over a part of its shape: {said}");
+            }
+        }
+        elements += 1;
+    }
+    elements
+}
+
+/// The author puts the words of a line where Graphviz has kept no room for them.
+#[test]
+fn words_of_a_line_stay_in_the_picture() {
+    let engine = structurizr();
+    let mut fonts = fonts::Fonts::default();
+    let narrow = "element Element {\nwidth 100\nmetadata false\n}\n";
+    for (elements, relation) in [
+        ("", "position 70\nwidth 400"),
+        ("", "position 0\nfontSize 72"),
+        ("", "position 100\nfontSize 72"),
+        (narrow, "position 50"),
+    ] {
+        for direction in ["tb", "lr"] {
+            let text = format!(
+                "workspace {{\nmodel {{\na = softwareSystem A\nb = softwareSystem B\na -> b \"Sends all of the orders of the day to the warehouse\"\n}}\n\
+                 views {{\nsystemLandscape {{\ninclude *\nautoLayout {direction}\n}}\nstyles {{\n{elements}relationship Relationship {{\n{relation}\n}}\n}}\n}}\n}}"
+            );
+            let drawn = view(&engine, &text, false);
+            let document = roxmltree::Document::parse(&drawn.svg).unwrap();
+            let of_picture: Vec<f64> =
+                document.root_element().attribute("viewBox").unwrap().split(' ').map(|n| n.parse().unwrap()).collect();
+            let [x, y, w, h] = of_picture[..] else { panic!("{of_picture:?}") };
+            assert_eq!((w, h), ((drawn.size.0 * 10.0).round() / 10.0, (drawn.size.1 * 10.0).round() / 10.0));
+            let inside = |[l, t, r, b]: [f64; 4]| l >= x && t >= y && r <= x + w && b <= y + h;
+            for node in document.descendants() {
+                if node.attribute("fill-opacity").is_some() {
+                    assert!(inside(Outline::all_of(&node)[0].bounds()), "{direction} {relation}: {}", drawn.svg);
+                } else if node.tag_name().name() == "text" {
+                    assert!(inside(line_box(&mut fonts, &node)), "{direction} {relation}: {}", drawn.svg);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn all_shapes_and_their_texts() {
+    let engine = structurizr();
+    let shapes = [
+        "Box",
+        "RoundedBox",
+        "Circle",
+        "Ellipse",
+        "Hexagon",
+        "Diamond",
+        "Cylinder",
+        "Bucket",
+        "Pipe",
+        "Person",
+        "Robot",
+        "Folder",
+        "WebBrowser",
+        "Window",
+        "Terminal",
+        "Shell",
+        "MobileDevicePortrait",
+        "MobileDeviceLandscape",
+        "Component",
+    ];
+    // The smallest size and the largest font, with a word that has nowhere to break.
+    for asked in ["", "width 50\nheight 50\nfontSize 72\n", "width 2000\nheight 2000\n"] {
+        let elements: String = shapes
+            .iter()
+            .map(|s| format!("{s} = softwareSystem \"{s} {}\" \"text {s}\" {s}\n", "w".repeat(40)))
+            .collect();
+        let relations: String = shapes.windows(2).map(|w| format!("{} -> {} \"uses\"\n", w[0], w[1])).collect();
+        let styles: String = shapes.iter().map(|s| format!("element {s} {{\nshape {s}\n{asked}}}\n")).collect();
+        let text = format!("workspace {{\nmodel {{\n{elements}{relations}}}\nviews {{\nsystemLandscape {{\ninclude *\n}}\nstyles {{\n{styles}}}\n}}\n}}");
+        let drawn = view(&engine, &text, false);
+        assert!(drawn.warnings.is_empty(), "{:?}", drawn.warnings);
+        check_dot(&engine.dot().replace(",shape=ellipse]", "]").replace(",shape=diamond]", "]"));
+        let document = roxmltree::Document::parse(&drawn.svg).unwrap();
+        assert_eq!(texts_inside_of_their_shapes(&document), shapes.len(), "{asked}");
+        svg_clean::clean_and(&drawn.svg, drawn.size, |_| ()).unwrap();
+    }
+}
+
+#[test]
+fn outlines_lines_distances_and_themes() {
+    let engine = structurizr();
+    let text = |auto: &str, styles: &str| {
+        format!(
+            "workspace {{\nmodel {{\na = softwareSystem A \"About\" Own\nb = softwareSystem B\na -> b \"uses\" HTTP Thick\n}}\n\
+             views {{\nsystemLandscape {{\ninclude *\n{auto}\n}}\nstyles {{\n{styles}\n}}\n}}\n}}"
+        )
+    };
+    let plain = view(&engine, &text("autoLayout lr", ""), false);
+    let styles = "element Own {\nstrokeWidth 6\nborder dotted\nopacity 40\ndescription false\nmetadata false\n}\n\
+                  relationship Thick {\nthickness 8\nstyle solid\nopacity 50\nfontSize 48\nposition 10\nwidth 60\n}";
+    let drawn = view(&engine, &text("autoLayout lr", styles), false);
+    for part in [
+        "stroke-width=\"3\"",
+        "stroke-dasharray=\"2 4\"",
+        "opacity=\"0.4\"",
+        "stroke-width=\"5.6\"",
+        "opacity=\"0.5\"",
+        "font-size=\"22\"",
+    ] {
+        assert!(drawn.svg.contains(part), "{part}: {}", drawn.svg);
+    }
+    assert!(plain.svg.contains(">About<") && !drawn.svg.contains(">About<"));
+    assert_eq!(plain.svg.matches("[Software System]").count() - 1, drawn.svg.matches("[Software System]").count());
+    let far = view(&engine, &text("autoLayout lr 900 300", ""), false);
+    assert!(engine.dot().contains("nodesep=0.7;ranksep=2.4;"), "{}", engine.dot());
+    assert!(far.size.0 > plain.size.0 + 50.0);
+    // The theme of the app chooses between `light` and `dark`.
+    let themed =
+        text("", "light {\nelement Own {\nbackground #111111\n}\n}\ndark {\nelement Own {\nbackground #222222\n}\n}");
+    let (light, dark) = (view(&engine, &themed, false), view(&engine, &themed, true));
+    assert!(light.svg.contains("#111111") && !light.svg.contains("#222222"));
+    assert!(dark.svg.contains("#222222") && !dark.svg.contains("#111111"));
+}
+
 /// The same in names of nodes and in steps.
 #[test]
 fn texts_of_deployment_and_of_steps_are_only_drawn() {

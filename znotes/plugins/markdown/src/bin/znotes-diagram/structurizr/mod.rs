@@ -37,6 +37,8 @@ const LONGEST_DESCRIPTION: usize = 4 << 10;
 const MOST_CHANGES: usize = 1_000_000;
 /// So many lines are named in a warning.
 const MOST_LINES: usize = 10;
+/// Of `autoLayout`.
+const MOST_DISTANCE: u16 = 1000;
 
 /// What the text includes, with numbers from 1 as in `Link`.
 #[derive(Default)]
@@ -93,10 +95,11 @@ pub struct Drawn {
     pub views: Views,
 }
 
-/// `view`: see `Request::Draw`. `tell` gets the list of views before anything that may take long.
+/// `dark`: the theme of the app. `view`: see `Request::Draw`. `tell` gets the list of views before anything that may take long.
 pub fn read(
     text: &str,
     files: &Files,
+    dark: bool,
     view: Option<u64>,
     tell: impl FnOnce(&Views),
 ) -> std::result::Result<Drawn, Failure> {
@@ -114,9 +117,13 @@ pub fn read(
     };
     let its = &work.views[places[at]];
     let content = select::content(&work, its).map_err(failed)?;
-    let scene = scene::scene(&work, its, &content).map_err(failed)?;
-    let warnings =
-        [(Says::Incomplete, &work.not_run), (Says::NoStyle, &work.no_style), (Says::NoColor, &work.no_color)];
+    let scene = scene::scene(&work, its, &content, dark).map_err(failed)?;
+    let warnings = [
+        (Says::Incomplete, &work.not_run),
+        (Says::NoStyle, &work.no_style),
+        (Says::NoColor, &work.no_color),
+        (Says::NoNumber, &work.no_number),
+    ];
     let warnings = warnings.into_iter().filter(|w| !w.1.is_empty()).map(|(says, lines)| {
         let mut lines: Vec<u32> = lines.iter().map(|l| work.places.top(l.0)).collect();
         lines.dedup();
