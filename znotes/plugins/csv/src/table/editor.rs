@@ -6,7 +6,7 @@
 
 use super::block::{Block, Move};
 use super::cell::{with_breaks, Target};
-use super::view::{text_width, Grid, Msg, Shared};
+use super::view::{ns_string, text_width, Grid, Msg, Shared};
 use crate::parse::Break;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -127,7 +127,7 @@ define_class!(
             let changed = self.ivars().shared.guarded(|| {
                 let plain = text.downcast_ref::<NSAttributedString>().map(|t| t.string());
                 let plain = plain.or_else(|| text.downcast_ref::<NSString>().map(|t| t.copy()))?.to_string();
-                plain.contains(['\r', '\n']).then(|| NSString::from_str(&with_breaks(&plain, self.ivars().line_break)))
+                plain.contains(['\r', '\n']).then(|| ns_string(&with_breaks(&plain, self.ivars().line_break)))
             });
             let text: &AnyObject = changed.as_deref().map_or(text, |t| t);
             let _: () = unsafe { msg_send![super(self), insertText: text, replacementRange: range] };
@@ -190,7 +190,7 @@ define_class!(
 impl CellText {
     fn new(mtm: MainThreadMarker, shared: Rc<Shared>, line_break: Break, value: &str, name: &str) -> Retained<Self> {
         let font = shared.font.clone();
-        let (undo, name) = (NSUndoManager::new(mtm), NSString::from_str(name));
+        let (undo, name) = (NSUndoManager::new(mtm), ns_string(name));
         let this = Self::alloc(mtm).set_ivars(Ivars { shared, line_break, undo, name });
         // SAFETY: an initializer of a text view. It makes the storage and the layout of TextKit 1, and keeps them.
         let this: Retained<Self> = unsafe { msg_send![super(this), initUsingTextLayoutManager: false] };
@@ -227,7 +227,7 @@ impl CellText {
         this.setVerticallyResizable(true);
         this.setHorizontallyResizable(false);
         this.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-        this.setString(&NSString::from_str(value));
+        this.setString(&ns_string(value));
         this.setSelectedRange(NSRange::new(this.length(), 0));
         this
     }
@@ -245,7 +245,7 @@ impl CellText {
     /// In the place of the selection, as if it was typed.
     fn put(&self, text: &str) {
         let anywhere = NSRange::new(NSNotFound as usize, 0);
-        let _: () = unsafe { msg_send![self, insertText: &*NSString::from_str(text), replacementRange: anywhere] };
+        let _: () = unsafe { msg_send![self, insertText: &*ns_string(text), replacementRange: anywhere] };
     }
 
     /// All of it goes into this cell, with its tabs and lines.
