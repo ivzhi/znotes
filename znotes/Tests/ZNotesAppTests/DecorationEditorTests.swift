@@ -359,6 +359,36 @@ final class DecorationEditorTests: DecorationTestCase {
         XCTAssertEqual(shownText, "onXYe two\nthree *-*four\n[x] five")
     }
 
+    /// IVZH-406: a letter typed right after a new layer, before anything is drawn. TextKit had not finished with the changed
+    /// look, took both for one edit and put the caret after all of it: on the next line.
+    func testCaretStaysWhenALetterComesRightAfterALayer() throws {
+        make("one two\nthree\nfour", caret: 3)
+        for (i, letter) in "abcd".enumerated() {
+            var style = Decoration(.style, NSRange(location: 0, length: editor.lineIndex.contentRange(ofLine: 0).length))
+            style.styleFlags = (i % 2 == 0 ? Decoration.Styles.bold : .italic).rawValue
+            try doc.pluginSetDecorations([style], layer: .init(plugin: "test", layer: 0), revision: doc.revision)
+            grouped { tv.insertText(String(letter), replacementRange: tv.selectedRange()) }
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: 4 + i, length: 0), "after \(letter)")
+        }
+        settle()
+        XCTAssertEqual(tv.string, "oneabcd two\nthree\nfour")
+        XCTAssertTrue(attribute(.font, at: 5, as: NSFont.self)?.fontDescriptor.symbolicTraits.contains(.italic) == true)
+    }
+
+    /// The same when the letter itself changes the look: it takes a marker apart.
+    func testCaretStaysWhenALetterBreaksAMarker() {
+        make("one **two** three\nfour\nfive")
+        set([Decoration(.hide, range("**"), reveal: .never), Decoration(.hide, range("**", 1), reveal: .never)])
+        select(range("**").location + 1)
+        for (i, letter) in "abcd".enumerated() {
+            grouped { tv.insertText(String(letter), replacementRange: tv.selectedRange()) }
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: 6 + i, length: 0), "after \(letter)")
+        }
+        settle()
+        XCTAssertEqual(tv.string, "one *abcd*two** three\nfour\nfive")
+        XCTAssertEqual(shownText, "one *abcd*two three\nfour\nfive")
+    }
+
     // MARK: 8. Nothing jumps
 
     func testNothingIsRevealedWhileTheMouseButtonIsDown() {
