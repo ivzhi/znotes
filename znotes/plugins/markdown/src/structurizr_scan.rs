@@ -5,7 +5,8 @@
 //! that file may have given it another value. The environment of znotes is never looked at.
 
 use crate::include_scan::Scan;
-use crate::structurizr_lines::{is_remark, lines, words, Result, Values, LONGEST_PATH};
+use crate::structurizr_lines::{lines, words, Result, Values, LONGEST_PATH};
+use crate::structurizr_text::is_remark;
 use std::collections::HashSet;
 
 /// Is there anything to look for?

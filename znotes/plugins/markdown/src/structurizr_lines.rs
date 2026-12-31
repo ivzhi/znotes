@@ -2,6 +2,7 @@
 //! program that draws and of the plugin, which looks for addresses in the text (structurizr_scan.rs): both read it alike.
 
 use crate::structurizr_says::Says;
+use crate::structurizr_text::is_remark;
 use std::collections::HashMap;
 
 /// What is wrong, without its line.
@@ -35,11 +36,6 @@ pub struct Line {
     pub text: String,
     /// What stands between `"""` and `"""` after it.
     pub block: Option<String>,
-}
-
-pub fn is_remark(line: &str) -> bool {
-    let line = line.trim_start();
-    line.starts_with("//") || line.starts_with('#')
 }
 
 /// The number is that of a block of text without an end.

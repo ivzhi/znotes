@@ -2,6 +2,7 @@
 //! images from the web. An image that is a diagram has its menu, and a line about it under the picture if there is one.
 
 use crate::diagram_block::height_of;
+use crate::diagram_sheet::List;
 use crate::figures::Act;
 use crate::includes::Needs;
 use crate::question::Question;
@@ -186,6 +187,9 @@ struct Ivars {
     question: RefCell<Question<String>>,
     moved: Rc<dyn Fn()>,
     act: Rc<dyn Fn(Act)>,
+    view: Rc<dyn Fn(u64)>,
+    /// `View::id` of the items of the list of views.
+    views: RefCell<Vec<u64>>,
     framed: Cell<bool>,
     parts: OnceCell<Parts>,
     /// The question of the frame.
@@ -228,6 +232,14 @@ define_class!(
         fn picture(&self, sender: &NSMenuItem) {
             if let Some(act) = Act::ALL.get(sender.tag().unsigned_abs()) {
                 guarded(self.ivars().host, || (self.ivars().act)(*act));
+            }
+        }
+
+        #[unsafe(method(view:))]
+        fn view(&self, sender: &NSMenuItem) {
+            let id = self.ivars().views.borrow().get(sender.tag().unsigned_abs()).copied();
+            if let Some(id) = id {
+                guarded(self.ivars().host, || (self.ivars().view)(id));
             }
         }
 
@@ -354,13 +366,19 @@ pub struct ImageView {
     shown: Option<(String, Shown)>,
     caption: Retained<NSTextField>,
     /// What is under the picture now, and in the menu.
-    about: (String, Vec<(Act, String)>),
+    about: (String, Vec<(Act, String)>, List),
 }
 
 impl ImageView {
-    /// `load`: the button was pressed. `act`: an item of the menu of a diagram. `moved`: the view may have come to the
-    /// screen or left it; it is called in the middle of a layout, and nothing may be changed then.
-    pub fn new(host: Host, load: Rc<dyn Fn(Allows)>, act: Rc<dyn Fn(Act)>, moved: Rc<dyn Fn()>) -> Option<ImageView> {
+    /// `load`: the button was pressed. `act`: an item of the menu of a diagram; `view`: one of its views. `moved`: the view
+    /// may have come to the screen or left it; it is called in the middle of a layout, and nothing may be changed then.
+    pub fn new(
+        host: Host,
+        load: Rc<dyn Fn(Allows)>,
+        act: Rc<dyn Fn(Act)>,
+        view: Rc<dyn Fn(u64)>,
+        moved: Rc<dyn Fn()>,
+    ) -> Option<ImageView> {
         let mtm = MainThreadMarker::new()?;
         let ivars = Ivars {
             host,
@@ -369,6 +387,8 @@ impl ImageView {
             question: RefCell::default(),
             moved,
             act,
+            view,
+            views: RefCell::default(),
             framed: Cell::new(false),
             parts: OnceCell::new(),
             asks: RefCell::default(),
@@ -415,9 +435,9 @@ impl ImageView {
         Some(ImageView { root, image, row, label, button, shown: None, caption, about: Default::default() })
     }
 
-    /// The line under the picture, empty for none, and the menu of a diagram.
-    pub fn about(&mut self, caption: &str, menu: Vec<(Act, String)>) {
-        if self.about.0 == caption && self.about.1 == menu {
+    /// The line under the picture, empty for none, and the menu of a diagram. `views`: those to choose from.
+    pub fn about(&mut self, caption: &str, menu: Vec<(Act, String)>, views: List) {
+        if self.about.0 == caption && self.about.1 == menu && self.about.2 == views {
             return;
         }
         let mtm = self.root.mtm();
@@ -440,11 +460,33 @@ impl ImageView {
                 items.addItem(&item);
             }
         }
+        if let Some(items) = items.as_ref().filter(|_| !views.ids.is_empty()) {
+            let list = NSMenu::new(mtm);
+            for (i, label) in views.labels.iter().enumerate() {
+                let item = NSMenuItem::new(mtm);
+                item.setTitle(&NSString::from_str(label));
+                // SAFETY: as above.
+                unsafe {
+                    item.setAction(Some(sel!(view:)));
+                    item.setTarget(Some(target));
+                }
+                item.setTag(i as isize);
+                item.setState(if i == views.shown { NSControlStateValueOn } else { NSControlStateValueOff });
+                list.addItem(&item);
+            }
+            let title = NSString::from_str(&strings::CHOOSE_VIEW.get(self.root.ivars().host));
+            let item = NSMenuItem::new(mtm);
+            item.setTitle(&title);
+            item.setSubmenu(Some(&list));
+            items.insertItem_atIndex(&item, 0);
+            items.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 1);
+        }
+        *self.root.ivars().views.borrow_mut() = views.ids.clone();
         unsafe { self.root.setMenu(items.as_deref()) };
         let text = NSString::from_str(caption);
         self.caption.setStringValue(&text);
         self.caption.setToolTip(Some(&text));
-        self.about = (caption.to_string(), menu);
+        self.about = (caption.to_string(), menu, views);
         self.place_picture();
     }
 
@@ -555,6 +597,20 @@ impl ImageView {
     /// Tests: the line under the picture and the titles of the menu.
     pub fn texts(&self) -> (&str, Vec<&str>) {
         (&self.about.0, self.about.1.iter().map(|m| m.1.as_str()).collect())
+    }
+
+    /// Tests: the views in the menu, the shown one marked.
+    pub fn views(&self) -> Vec<String> {
+        let list = &self.about.2;
+        list.labels.iter().enumerate().map(|(i, l)| if i == list.shown { format!("*{l}") } else { l.clone() }).collect()
+    }
+
+    /// Tests: takes an item of the list of views in the menu.
+    pub fn take_view(&self, number: usize) {
+        let list = self.root.menu().and_then(|m| m.itemAtIndex(0)).and_then(|i| i.submenu());
+        if let Some(list) = list {
+            list.performActionForItemAtIndex(number as isize);
+        }
     }
 
     /// Tests: what a frame says, and whether it has a button.

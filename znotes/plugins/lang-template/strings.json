@@ -5336,6 +5336,12 @@
         },
         "text": ""
       },
+      "This is not Structurizr DSL": {
+        "ru": "Это не Structurizr DSL",
+        "en": "This is not Structurizr DSL",
+        "note": "in place of an image whose file is called .dsl but is in another language; \"Structurizr DSL\" is a name",
+        "text": ""
+      },
       "This must be a softwareSystem or a container, and this is something else: {}": {
         "ru": "Здесь нужен softwareSystem или container, а это другой элемент: {}",
         "en": "This must be a softwareSystem or a container, and this is something else: {}",

@@ -7,6 +7,7 @@
 use crate::alert::Alert;
 use crate::diagram_wire::Language;
 use crate::directives;
+use crate::dsl_blocks::Fences;
 use crate::html::{code_language, diagram_language, diagram_text};
 use crate::look::{self, Hang, Lines};
 use crate::parse::{
@@ -149,10 +150,16 @@ fn grid(table: Table) -> znotes_plugin::Table {
     znotes_plugin::Table { aligns, cells: table.rows.into_iter().flatten().map(cell).collect() }
 }
 
-/// Decorations in the order of the text, outer ones first.
+#[cfg(test)]
 pub fn decorations(text: &str) -> Vec<Decoration> {
+    decorations_with(text, &mut Fences::new())
+}
+
+/// Decorations in the order of the text, outer ones first. `fences`: which of the blocks `dsl` are diagrams.
+pub fn decorations_with(text: &str, fences: &mut Fences) -> Vec<Decoration> {
     let arena = Arena::new();
     let root = parse(&arena, text);
+    fences.settle(root, text);
     let mut page = Page::new(text);
     page.containers(root);
     page.rows(root);
