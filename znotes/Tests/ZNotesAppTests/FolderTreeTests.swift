@@ -216,6 +216,8 @@ final class FolderTreeTests: XCTestCase {
 
     /// As on a switch of a git branch: the file goes and comes back.
     func testEditingGoesToAFileThatCameBack() throws {
+        // The file comes back under a tab with changes: the question about it is answered without a window.
+        setenv("ZNOTES_TEST_ALERT_ANSWER", "changedOnDisk=first", 1)
         try folder("d")
         let a = try file("d/a.txt")
         open(a)
