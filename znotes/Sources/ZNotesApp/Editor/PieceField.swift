@@ -13,16 +13,38 @@ final class PieceField: NSTextField {
     /// The field keeps it, not the cell: AppKit copies cells.
     fileprivate let editor = PieceFieldEditor.make()
 
+    /// The editing is ending: the cell takes the value whatever its length.
+    private var isEnding = false
+
+    /// Whether the editor has a long value that the cell must not get. While it is edited, the cell draws the field in
+    /// whatever way it had before, and newer systems would measure the whole value in it at every layout.
+    private var isLongInEditor: Bool {
+        !isEnding && currentEditor() === editor && (editor.textStorage?.length ?? 0) > PieceFieldCell.shown
+    }
+
     override var stringValue: String {
-        get { super.stringValue }
+        get { isLongInEditor ? editor.string : super.stringValue }
         set {
             super.stringValue = newValue
             chooseCell()
         }
     }
 
+    /// AppKit moves the text of the editor into the cell here.
+    override func validateEditing() {
+        if !isLongInEditor { super.validateEditing() }
+    }
+
+    /// Editing starts here, also again after ↩, with no end of editing in between.
+    override func selectText(_ sender: Any?) {
+        chooseCell()
+        super.selectText(sender)
+    }
+
     override func textDidEndEditing(_ notification: Notification) {
+        isEnding = true
         super.textDidEndEditing(notification)
+        isEnding = false
         chooseCell()
         // As with the shared editor of the window, the history does not outlive the editing.
         if currentEditor() !== editor { editor.history.removeAllActions() }
@@ -44,7 +66,7 @@ final class PieceField: NSTextField {
 
 class PieceFieldCell: NSTextFieldCell {
     /// More than any field can show.
-    private static let shown = 1000
+    fileprivate static let shown = 1000
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? { (controlView as? PieceField)?.editor }
 

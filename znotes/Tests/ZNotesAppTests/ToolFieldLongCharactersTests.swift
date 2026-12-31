@@ -210,6 +210,49 @@ final class ToolFieldLongCharactersTests: XCTestCase {
         }
     }
 
+    /// The field stays edited while the window reads its value, lays it out again and gets wider. The limit is well under
+    /// what one measuring of the whole value takes (1.5 s).
+    func testLongTextStaysQuickWhileTheFieldIsEdited() throws {
+        for (n, text) in longTexts.enumerated() {
+            let wc = makeWindow()
+            wc.apply(RegexEditorState())
+            let window = try XCTUnwrap(wc.window)
+            for field in [wc.patternField, wc.replacementField] {
+                let name = "text \(n) in \(field.accessibilityLabel() ?? "")"
+                var view = try editor(of: field)
+                func step(_ what: String, _ work: () -> Void) {
+                    let start = Date()
+                    work()
+                    _ = wc.evaluateNow()
+                    show(window)
+                    XCTAssertLessThan(Date().timeIntervalSince(start), 0.7, "\(what) \(name)")
+                }
+                func type() { edit(view) { view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0)) } }
+                func widen(by width: CGFloat) {
+                    var frame = window.frame
+                    frame.size.width += width
+                    window.setFrame(frame, display: true)
+                }
+                step("paste") { paste(text, into: view) }
+                step("type") { type() }
+                step("wider") { widen(by: 40) }
+                XCTAssertTrue(field.currentEditor() === view, name)
+                XCTAssertEqual(Array(field.stringValue.utf16), Array((text + "x").utf16), name)
+                // ↩ ends the editing and starts it again.
+                step("Return") { view.insertNewline(nil) }
+                view = try XCTUnwrap(field.currentEditor() as? NSTextView, name)
+                view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+                step("type after Return") { type() }
+                step("narrower") { widen(by: -40) }
+                XCTAssertEqual(Array(field.stringValue.utf16), Array((text + "xx").utf16), name)
+                window.makeFirstResponder(nil)
+                XCTAssertEqual(Array(field.stringValue.utf16), Array((text + "xx").utf16), name)
+                field.stringValue = ""
+            }
+            window.close()
+        }
+    }
+
     func testSavedLongTextDoesNotDelayTheWindow() throws {
         for (n, text) in longTexts.enumerated() {
             var state = RegexEditorState()
