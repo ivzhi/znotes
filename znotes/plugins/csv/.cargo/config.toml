@@ -1,0 +1,3 @@
+# The oldest macOS znotes runs on. Without it the Objective-C part would be built for the version of the SDK.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

@@ -632,6 +632,115 @@ final class CSVTableTests: XCTestCase {
         }
     }
 
+    // MARK: Long characters and lines
+
+    /// Characters of many units, and a usual text next to them.
+    private static let longCharacters = ["\u{0915}\u{094D}", "\u{1F1E6}", "\u{0301}", "\u{1100}", "\u{1F468}\u{200D}", "字"]
+
+    private func long(_ unit: String, _ count: Int) -> String { "a" + String(repeating: unit, count: count / unit.utf16.count) }
+
+    /// The text view lays its text out in pieces: only TextKit 2 does.
+    private func assertTextKit2(_ message: String, line: UInt = #line) throws {
+        XCTAssertNotNil(try XCTUnwrap(field, line: line).textLayoutManager, message, line: line)
+    }
+
+    /// Opened and closed, a cell changes nothing; what is typed at any place of it is in the file, and nothing else is.
+    func testLongCharactersInAnOpenCell() throws {
+        for unit in Self.longCharacters {
+            let value = long(unit, 20_000), before = "a,b\n\(value),2\n3,4\n", name = String(unit.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " "))
+            try open(before)
+            try choose(0, 0)
+            try begin()
+            XCTAssertTrue(try opened() == value, name)
+            try assertTextKit2(name)
+            press("\r")
+            XCTAssertTrue(doc.text == before, name)
+            XCTAssertFalse(doc.isDirty, name)
+            try choose(0, 0)
+            try begin()
+            // Between two characters of the text, also when they are parts of one letter.
+            let middle = 1 + 5_000 / unit.utf16.count * unit.utf16.count, all = value as NSString
+            field?.setSelectedRange(NSRange(location: 0, length: 0))
+            type("x")
+            field?.setSelectedRange(NSRange(location: all.length + 1, length: 0))
+            type("z")
+            field?.moveLeft(nil)
+            field?.moveRight(nil)
+            // As the selection it may only be between letters.
+            field?.insertText("y", replacementRange: NSRange(location: middle + 1, length: 0))
+            let want = "x" + all.substring(to: middle) + "y" + all.substring(from: middle) + "z"
+            XCTAssertTrue(try opened()?.utf16.elementsEqual(want.utf16) == true, name)
+            try assertTextKit2(name)
+            press("\r")
+            XCTAssertTrue(doc.text.utf16.elementsEqual("a,b\n\(want),2\n3,4\n".utf16), name)
+        }
+    }
+
+    func testLongCharactersInTheWindowWithTheValue() throws {
+        for unit in Self.longCharacters {
+            let value = long(unit, 9_000)
+            try open("a,b\n\(value),2\n")
+            try choose(0, 0)
+            press(" ")
+            XCTAssertTrue((try info("whole") as? [String])?.first == value)
+            // The window that is shown may take the keys from the table.
+            window.makeFirstResponder(table)
+            press(" ")
+            XCTAssertEqual((try info("whole") as? [String])?.count, 0)
+        }
+    }
+
+    /// The caret stays behind each letter that is typed into a row of flags, and Undo gives back the text and the caret.
+    func testTheCaretInARowOfFlags() throws {
+        let value = long("\u{1F1E6}", 60_000)
+        try open("a,b\n\(value),2\n")
+        try choose(0, 0)
+        try begin()
+        let field = try XCTUnwrap(field), start = 30_001
+        field.setSelectedRange(NSRange(location: start, length: 0))
+        let at = field.selectedRange().location
+        var wrong = 0
+        for i in 1...700 {
+            type("b")
+            if field.selectedRange() != NSRange(location: at + i, length: 0) { wrong += 1 }
+        }
+        XCTAssertEqual(wrong, 0)
+        let typed = try opened()
+        XCTAssertTrue(NSApp.sendAction(Selector(("undo:")), to: field, from: nil))
+        XCTAssertTrue(try opened() == value)
+        XCTAssertEqual(field.selectedRange(), NSRange(location: at, length: 0))
+        XCTAssertTrue(NSApp.sendAction(Selector(("redo:")), to: field, from: nil))
+        XCTAssertTrue(try opened() == typed)
+        XCTAssertEqual(field.selectedRange().location + field.selectedRange().length, at + 700)
+        try assertTextKit2("after undo and redo")
+        press("\u{1b}")
+        XCTAssertFalse(doc.isDirty)
+    }
+
+    /// Nothing that is asked of the field takes it over to TextKit 1.
+    func testTheFieldStaysOnTextKit2() throws {
+        try open("a,b\nsome text,2\n")
+        try choose(0, 0)
+        try begin()
+        try assertTextKit2("opened")
+        let field = try XCTUnwrap(field), all = NSRange(location: 0, length: 9)
+        type("x")
+        XCTAssertTrue(NSApp.sendAction(Selector(("undo:")), to: field, from: nil))
+        try assertTextKit2("undone")
+        _ = field.accessibilityValue()
+        _ = field.accessibilityString(for: all)
+        _ = field.accessibilityFrame(for: all)
+        _ = field.accessibilityLine(for: 3)
+        _ = field.accessibilityRange(forLine: 0)
+        _ = field.accessibilityVisibleCharacterRange()
+        try assertTextKit2("VoiceOver")
+        field.setMarkedText("ご", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        _ = field.firstRect(forCharacterRange: all, actualRange: nil)
+        field.unmarkText()
+        try assertTextKit2("an input method")
+        press("\u{1b}")
+    }
+
     // MARK: Helpers
 
     /// The text view of the open cell.
