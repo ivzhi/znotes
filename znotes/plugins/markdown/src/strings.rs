@@ -328,6 +328,8 @@ texts! {
     DSL_TOO_LONG_TEXT: "Слишком длинный текст: у названия, технологии, тега и ключа — до 1 КБ, у описания — до 4 КБ", "The text is too long: a name, a technology, a tag and a key take up to 1 KB, a description up to 4 KB";
     // note: an error in the text of a diagram; "!const" and "!var" are words of its language; KB and MB are kilobytes and megabytes
     DSL_TOO_LONG_VALUES: "Слишком длинные значения !const и !var: одно — до 64 КБ, все подстановки — до 4 МБ", "The values of !const and !var are too long: one takes up to 64 KB, all substitutions up to 4 MB";
+    // note: {} is a number; a file may be included several times, and each time counts
+    DSL_TOO_MANY_INCLUDES: "Подключений !include больше {} или 10 МБ, считая повторные", "More than {} files or 10 MB by !include, counting each time a file is included";
     // note: under a diagram; {} are numbers of lines with commands such as !script
     DSL_INCOMPLETE: "Модель может быть неполной: команды в строках {} не выполнены", "The model may be incomplete: commands in lines {} were not run";
     // note: under a diagram; {} are numbers of lines
@@ -385,6 +387,14 @@ texts! {
     NO_ANSWER_FROM: "Не удалось загрузить {}. Чтобы попробовать снова, обновите рендер.", "Could not load {}. To try again, refresh the preview.";
     // note: a file that includes itself, directly or through other files
     CIRCLE: "Файл подключает сам себя: {}", "The file includes itself: {}";
+    // note: a diagram or a file of it includes a whole folder; {} is the path of the folder
+    OWN_FOLDER: "В этой папке лежит файл, который её подключает: {}. Подключите отдельные файлы или другую папку.", "The folder has the file that includes it: {}. Include separate files or another folder.";
+    // note: a diagram includes a whole folder; "link" is a symbolic link; {} is its path
+    LINK_IN_FOLDER: "В подключаемой папке есть ссылка на папку или на файл вне её: {}", "The included folder has a link to a folder or to a file outside it: {}";
+    // note: a diagram includes a whole folder; {} is its path
+    LARGE_FOLDER: "В подключаемой папке больше 16 уровней или больше 1000 файлов и папок: {}", "The included folder has more than 16 levels or more than 1000 files and folders: {}";
+    // note: {} is the path of the file on the disk
+    DISK_FROM_WEB: "Файл из интернета не может подключить файл с диска: {}", "A file from the internet cannot include a file on the disk: {}";
     NO_DIAGRAM_PROGRAM: "Программа для рисования диаграмм не запустилась", "The program that draws diagrams did not start";
     NO_DIAGRAM_ANSWER: "Программа для рисования диаграмм не дала верного ответа", "The program that draws diagrams gave no valid answer";
     // note: a button on a diagram and in its menu

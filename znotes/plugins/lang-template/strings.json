@@ -4045,6 +4045,15 @@
         "note": "a short message: the command did nothing, because the block has no end and takes all the rest of the document",
         "text": ""
       },
+      "A file from the internet cannot include a file on the disk: {}": {
+        "ru": "Файл из интернета не может подключить файл с диска: {}",
+        "en": "A file from the internet cannot include a file on the disk: {}",
+        "note": "{} is the path of the file on the disk",
+        "values": {
+          "{}": "path of the file"
+        },
+        "text": ""
+      },
       "A name can have only Latin letters, digits, _ and -: {}": {
         "ru": "В имени могут быть только латинские буквы, цифры, _ и -: {}",
         "en": "A name can have only Latin letters, digits, _ and -: {}",
@@ -4530,6 +4539,15 @@
         "note": "{} is a number",
         "values": {
           "{}": "the most elements there may be"
+        },
+        "text": ""
+      },
+      "More than {} files or 10 MB by !include, counting each time a file is included": {
+        "ru": "Подключений !include больше {} или 10 МБ, считая повторные",
+        "en": "More than {} files or 10 MB by !include, counting each time a file is included",
+        "note": "{} is a number; a file may be included several times, and each time counts",
+        "values": {
+          "{}": "number"
         },
         "text": ""
       },
@@ -5063,6 +5081,33 @@
         "ru": "Файл схемы лежит не в папке документа:",
         "en": "The file of the diagram is outside the folder of the document:",
         "note": "before the path of the file of a picture that is a diagram; under it is the button \"Allow\"",
+        "text": ""
+      },
+      "The folder has the file that includes it: {}. Include separate files or another folder.": {
+        "ru": "В этой папке лежит файл, который её подключает: {}. Подключите отдельные файлы или другую папку.",
+        "en": "The folder has the file that includes it: {}. Include separate files or another folder.",
+        "note": "a diagram or a file of it includes a whole folder; {} is the path of the folder",
+        "values": {
+          "{}": "path of the folder"
+        },
+        "text": ""
+      },
+      "The included folder has a link to a folder or to a file outside it: {}": {
+        "ru": "В подключаемой папке есть ссылка на папку или на файл вне её: {}",
+        "en": "The included folder has a link to a folder or to a file outside it: {}",
+        "note": "a diagram includes a whole folder; \"link\" is a symbolic link; {} is its path",
+        "values": {
+          "{}": "path of the link"
+        },
+        "text": ""
+      },
+      "The included folder has more than 16 levels or more than 1000 files and folders: {}": {
+        "ru": "В подключаемой папке больше 16 уровней или больше 1000 файлов и папок: {}",
+        "en": "The included folder has more than 16 levels or more than 1000 files and folders: {}",
+        "note": "a diagram includes a whole folder; {} is its path",
+        "values": {
+          "{}": "path of the folder"
+        },
         "text": ""
       },
       "The key of a view can have only Latin letters, digits, _ and -: {}": {

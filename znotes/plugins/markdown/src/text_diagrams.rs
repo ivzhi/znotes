@@ -513,7 +513,7 @@ impl App {
 
     /// What a diagram with this text is drawn from now.
     fn source_of(&mut self, key: u64, language: Language, text: Arc<str>) -> Source {
-        let includes = if language == Language::PlantUml { self.access(key, &text) } else { None };
+        let includes = self.access(key, language, &text);
         let look = self.tabs.get(&key).and_then(|t| t.look.as_ref());
         let view = look.and_then(|l| l.diagrams.values().next()).map(|d| &d.view);
         let dark = view.map_or_else(sheet::is_app_dark, BlockView::is_dark);

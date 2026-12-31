@@ -390,4 +390,143 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         XCTAssertEqual(try diagram("chosen")["view"] as? Int, 0)
         XCTAssertEqual(try value("page"), "\"0\"")
     }
+
+    // MARK: !include (IVZH-369)
+
+    private let shown = "[...document.querySelectorAll('.diagram')].map(d => d.querySelector('img') ? 'image' : d.querySelector('.bad') ? 'error' : '')"
+    private let words = "document.querySelector('main').innerText"
+    /// What waits for the user, and the names on its buttons.
+    private let asked = """
+        [...document.querySelectorAll('.diagram .bad')].map(d => [...d.querySelectorAll('code')].map(c => c.innerText).join(' ') + ' | '
+          + [...d.querySelectorAll('button')].map(b => b.innerText).join(' ')).join('; ')
+        """
+    private var press: [String: Any] { eval("(document.querySelector('.diagram .bad button').click(), 1)", "x") }
+    private func web(_ address: String, _ kind: String, _ text: String) -> [String: Any] { command("test-web", "\(address)\n\(kind)\n\(text)") }
+    private func requests(_ name: String) throws -> [String] { try XCTUnwrap(json(name + ".md")["requests"] as? [String]) }
+    private func texts(_ name: String) throws -> [String] { try XCTUnwrap(diagram(name)["texts"] as? [String]) }
+    private func folder(_ name: String) throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+    }
+    private func model(_ lines: String) -> String { "workspace {\nmodel {\n\(lines)\n}\nviews {\nsystemLandscape all {\ninclude *\n}\n}\n}" }
+    private let far = "https://example.com/x/far.dsl", moved = "https://example.org/moved.dsl"
+
+    /// A folder of the document, a folder next to it, and an address.
+    private func parts() throws -> String {
+        try folder("doc/parts/later")
+        try folder("shared")
+        _ = try file("doc/parts/ann.dsl", "ann = person \"Ann\"")
+        _ = try file("doc/parts/later/bob.dsl", "bob = person \"Bob\"\n!include ../../knows.dsl")
+        _ = try file("doc/parts/.hidden.dsl", "wrong")
+        _ = try file("doc/knows.dsl", "ann -> bob \"Knows\"")
+        _ = try file("shared/shop.dsl", "shop = softwareSystem \"Shop\"")
+        return "top\n\n" + block(model("!const PARTS parts\n!include ${PARTS}\n!include ../shared\n!include \(far)")) + "\nend\n"
+    }
+
+    // AC-12, FR-16, FR-17: the folder of the document at once, another one and an address after an answer about each.
+    // The page and the large window.
+    func testIncludesInTheSplit() throws {
+        let text = try parts(), url = try file("doc/a.md", text)
+        var ops: [[String: Any]] = [open(url), web(far, "moved", moved), web(moved, "text", "farther = softwareSystem \"Far\"")]
+        ops += [command("mode-split"), until(asked, "Разрешить", timeout: 40), eval(asked, "folder"), pause(500), md("folder")]
+        ops += [press, until(asked, "\(far) | Загрузить"), pause(1200), md("address")]
+        // The server names another address: this is a new question.
+        ops += [press, until(asked, "\(moved) | Загрузить"), pause(1200), md("moved")]
+        ops += [press, until(label, "Ландшафт систем"), md("drawn")]
+        ops += [command("test-save-to", path("page.svg")), command("diagram-svg"), until("document.getElementById('note').textContent", "сохранена")]
+        ops += [command("diagram-open"), large("Ландшафт систем"), large(saved: "open"), command("test-large-key", "escape")]
+        // Another tab has to be asked again.
+        ops += [open(try file("doc/b.md", text)), command("mode-split"), until(asked, "Разрешить"), eval(asked, "other")]
+        try launch(ops)
+        let question = try value("folder")
+        XCTAssertTrue(question.contains("/shared/ \(far) | Разрешить Загрузить") && !question.contains("parts"), question)
+        XCTAssertEqual(try requests("folder"), [])
+        XCTAssertEqual(try requests("address"), [])
+        XCTAssertEqual(try requests("moved"), [far])
+        XCTAssertEqual(try requests("drawn"), [far, moved])
+        let svg = try String(contentsOfFile: path("page.svg"), encoding: .utf8)
+        for name in [">Ann<", ">Bob<", ">Knows<", ">Shop<", ">Far<"] { XCTAssertTrue(svg.contains(name), name) }
+        let size = try XCTUnwrap(json("open.large.json")["size"] as? [Double])
+        XCTAssertGreaterThan(size.min() ?? 0, 0, "the large window has the picture")
+        XCTAssertTrue(try value("other").contains("/shared/ \(far) | Разрешить Загрузить"))
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
+    // The same in the formatted text, with the large window opened from there.
+    func testIncludesInTheText() throws {
+        let text = try parts(), url = try file("doc/a.md", text)
+        let button = command("test-press-diagram", "0")
+        var ops: [[String: Any]] = [open(url), web(far, "text", "farther = softwareSystem \"Far\""), command("mode-wysiwyg"), formatted]
+        ops += [state("[Разрешить]", timeout: 40), pause(500), md("folder"), button, state("[Загрузить]", timeout: 40), pause(1200), md("address")]
+        ops += [button, drawn("Ландшафт систем"), sharp, md("drawn")]
+        ops += [command("diagram-open"), large("Ландшафт систем"), large(saved: "open"), command("test-large-key", "escape")]
+        ops += [command("test-save-to", path("text.svg")), command("diagram-svg"), uiUntil("toolbar", has: "Картинка сохранена")]
+        try launch(ops)
+        XCTAssertTrue(try texts("folder").contains { $0.hasSuffix("/shared/") })
+        XCTAssertTrue(try texts("address").contains(far))
+        XCTAssertEqual(try requests("address"), [])
+        XCTAssertEqual(try requests("drawn"), [far])
+        let svg = try String(contentsOfFile: path("text.svg"), encoding: .utf8)
+        for name in [">Ann<", ">Bob<", ">Shop<", ">Far<"] { XCTAssertTrue(svg.contains(name), name) }
+        XCTAssertGreaterThan(try XCTUnwrap(json("open.large.json")["size"] as? [Double]).min() ?? 0, 0)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
+    }
+
+    // FR-21, AC-13: a file sends nothing anywhere, and what is wrong is said with its place. Nothing is drawn in part.
+    func testIncludesThatAreRefused() throws {
+        let server = try CountingServer()
+        let trap = "http://127.0.0.1:\(server.port)", evil = "https://evil.example"
+        try folder("doc/links")
+        _ = try file("secret.dsl", "person \"Secret\"")
+        _ = try file("doc/key.dsl", "!const KEY secret\n!var NAME secret")
+        _ = try file("doc/uses.dsl", "\n!include \(evil)/${OWN}")
+        _ = try file("doc/one.dsl", "!include two.dsl")
+        _ = try file("doc/two.dsl", "\n!include one.dsl")
+        _ = try file("doc/links/a.dsl", "person \"Partial\"")
+        try FileManager.default.createSymbolicLink(atPath: path("doc/links/b.dsl"), withDestinationPath: path("secret.dsl"))
+        let built = "Адрес собран из подключённого файла, znotes его не загружает: \(evil)/secret"
+        let cases: [(String, String)] = [
+            ("!include \(trap)/a.dsl", "Строка 3 диаграммы: znotes загружает только адреса https с именем сервера: \(trap)/a.dsl"),
+            ("!include key.dsl\n!include \(evil)/${KEY}", "Строка 4 диаграммы: \(built)"),
+            ("!include key.dsl\n!const A \"${KEY}\"\n!include \(evil)/${A}", "Строка 5 диаграммы: \(built)"),
+            ("!var NAME own\n!include key.dsl\n!include \(evil)/${NAME}", "Строка 5 диаграммы: \(built)"),
+            ("!const OWN secret\n!include uses.dsl", "Строка 4 диаграммы: uses.dsl:2: \(built)"),
+            ("!include \(evil)/${HOME}", "\(evil)/${HOME}"),
+            ("!include ${HOME}/x.dsl", "Строка 3 диаграммы: Файл не найден: ${HOME}/x.dsl"),
+            ("!include one.dsl", "Строка 3 диаграммы: two.dsl:2: Файл подключает сам себя: one.dsl"),
+            ("!include .", "Строка 3 диаграммы: В этой папке лежит файл, который её подключает: ."),
+            ("!include ..", "Строка 3 диаграммы: В этой папке лежит файл, который её подключает: .."),
+            ("!include links", "Строка 3 диаграммы: В подключаемой папке есть ссылка на папку или на файл вне её: links/b.dsl"),
+        ]
+        let text = cases.map { block(model($0.0)) }.joined(separator: "\n")
+        let done = """
+            [...document.querySelectorAll('.diagram')].filter(d => d.querySelector('img, .bad')).length === \(cases.count)
+              || (scrollTo(0, (globalThis.y = ((globalThis.y ?? 0) + 400) % document.body.scrollHeight)), false)
+            """
+        let bad = "[...document.querySelectorAll('.diagram .bad')].map(d => d.innerText).join('\\n')"
+        try launch([open(try file("doc/a.md", text)), command("mode-split"), until(done, "true", timeout: 60), pause(500), eval(bad, "bad"),
+                    eval("document.querySelectorAll('.diagram img, .diagram .bad button:not(.line)').length", "count"), md("all")])
+        XCTAssertEqual(server.stop(), 0, "\(server.paths)")
+        XCTAssertEqual(try requests("all"), [])
+        XCTAssertEqual(try value("count"), "0", "no picture and nothing to allow")
+        let said = try JSONDecoder().decode(String.self, from: Data(try value("bad").utf8))
+        for (source, reason) in cases { XCTAssertTrue(said.contains(reason), "\(source): \(said)") }
+    }
+
+    // What is in a file has no line in the document: a click leads to the line that includes it.
+    func testAClickOnWhatIsIncluded() throws {
+        try folder("parts")
+        _ = try file("parts/ann.dsl", "\n\nperson \"Ann\"")
+        let text = "top\n\n" + block(model("!const A 1\n!include parts"))
+        let click = """
+            (i => { const r = i.getBoundingClientRect(), [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+              i.dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true })); return 1 })(document.querySelector('.diagram img'))
+            """
+        try launch([open(try file("a.md", text)), command("mode-split"), until(label, "Ландшафт систем", timeout: 40), pause(300),
+                    eval(click, "x"), pause(500), ["op": "dump", "path": path("clicked")]])
+        let dump = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("clicked"))) as? [String: Any])
+        let tabs = (dump["windows"] as? [[String: Any]])?.first?["tabs"] as? [[String: Any]]
+        let caret = try XCTUnwrap((tabs?.first?["selection"] as? [Int])?.first)
+        let line = (text as NSString).substring(with: (text as NSString).lineRange(for: NSRange(location: caret, length: 0)))
+        XCTAssertEqual(line, "!include parts\n")
+    }
 }

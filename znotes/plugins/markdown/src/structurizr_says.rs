@@ -93,6 +93,8 @@ says! {
     TooManySteps,
     TooLongText,
     TooLongValues,
+    /// [times]
+    TooManyIncludes,
 
     // ---- Under the picture: [lines]
     Incomplete,

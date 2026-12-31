@@ -3,9 +3,8 @@
 //! tests/structurizr.
 //!
 //! The text may be written by anybody. So it is read without recursion, everything that grows is counted before it is
-//! made, and nothing is taken from outside: no files, no variables of the environment.
+//! made, and nothing is taken from outside: no files but those that the plugin gives, no variables of the environment.
 
-mod lines;
 mod model;
 mod parse;
 mod scene;
@@ -16,8 +15,11 @@ mod styles;
 mod tests;
 mod views;
 
-use crate::diagram_wire::{Failure, Fault, Views, Warning};
+use crate::diagram_wire::{Failure, Fault, Link, Views, Warning};
+use crate::structurizr_lines::{wrong, Result, Wrong};
 use crate::structurizr_says::{Says, NEXT};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Levels of `{ }`, of groups and of boxes in a picture.
 const DEEPEST: usize = 64;
@@ -33,17 +35,20 @@ const LONGEST_DESCRIPTION: usize = 4 << 10;
 /// So many lines are named in a warning.
 const MOST_LINES: usize = 10;
 
-/// What is wrong, without its line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Wrong {
-    says: Says,
-    values: Vec<String>,
+/// What the text includes, with numbers from 1 as in `Link`.
+#[derive(Default)]
+pub struct Files<'a> {
+    texts: &'a [Arc<str>],
+    /// By the file and the path in it. A folder has several.
+    links: HashMap<(u32, &'a str), Vec<u32>>,
 }
 
-type Result<T> = std::result::Result<T, Wrong>;
-
-fn wrong<T>(says: Says, values: &[&str]) -> Result<T> {
-    Err(Wrong { says, values: values.iter().map(|v| v.to_string()).collect() })
+impl<'a> Files<'a> {
+    pub fn new(texts: &'a [Arc<str>], all: &'a [Link]) -> Files<'a> {
+        let mut links: HashMap<_, Vec<u32>> = HashMap::new();
+        all.iter().for_each(|l| links.entry((l.from, &*l.path)).or_default().push(l.to));
+        Files { texts, links }
+    }
 }
 
 fn too_many<T>(says: Says, most: usize) -> Result<T> {
@@ -59,6 +64,7 @@ impl Wrong {
             | Says::TooManyViews
             | Says::TooManySteps
             | Says::TooLongText
+            | Says::TooManyIncludes
             | Says::TooLongValues => Fault::Limit,
             Says::NoSuchView => Fault::Kind,
             _ => Fault::Text,
@@ -84,12 +90,17 @@ pub struct Drawn {
 }
 
 /// `view`: see `Request::Draw`. `tell` gets the list of views before anything that may take long.
-pub fn read(text: &str, view: Option<u64>, tell: impl FnOnce(&Views)) -> std::result::Result<Drawn, Failure> {
-    let work = parse::parse(text)?;
+pub fn read(
+    text: &str,
+    files: &Files,
+    view: Option<u64>,
+    tell: impl FnOnce(&Views),
+) -> std::result::Result<Drawn, Failure> {
+    let work = parse::parse(text, files)?;
     // Not all views of the text are in the list.
     let (views, places) = views::list(&work);
     tell(&views);
-    let failed = |failure: Failure| Failure { views: views.clone(), ..failure };
+    let failed = |failure: Failure| Failure { views: views.clone(), ..work.places.put(failure) };
     if work.model.elements.is_empty() {
         return Err(failed(Wrong { says: Says::Nothing, values: Vec::new() }.at(0)));
     }
@@ -103,7 +114,7 @@ pub fn read(text: &str, view: Option<u64>, tell: impl FnOnce(&Views)) -> std::re
     let warnings =
         [(Says::Incomplete, &work.not_run), (Says::NoStyle, &work.no_style), (Says::NoColor, &work.no_color)];
     let warnings = warnings.into_iter().filter(|w| !w.1.is_empty()).map(|(says, lines)| {
-        let mut lines: Vec<u32> = lines.iter().map(|l| l.0).collect();
+        let mut lines: Vec<u32> = lines.iter().map(|l| work.places.top(l.0)).collect();
         lines.dedup();
         let more = if lines.len() > MOST_LINES { ", …" } else { "" };
         let named: Vec<String> = lines.iter().take(MOST_LINES).map(u32::to_string).collect();

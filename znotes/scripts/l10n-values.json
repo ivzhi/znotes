@@ -527,6 +527,9 @@
     ]
   },
   "dev.znotes.markdown": {
+    "A file from the internet cannot include a file on the disk: {}": [
+      "path of the file"
+    ],
     "A name can have only Latin letters, digits, _ and -: {}": [
       "a name from the diagram"
     ],
@@ -556,6 +559,9 @@
     ],
     "More than {} elements": [
       "the most elements there may be"
+    ],
+    "More than {} files or 10 MB by !include, counting each time a file is included": [
+      "number"
     ],
     "More than {} levels of nesting": [
       "the most levels there may be"
@@ -613,6 +619,15 @@
     ],
     "The file is larger than 1 MB: {}": [
       "path or address of the file"
+    ],
+    "The folder has the file that includes it: {}. Include separate files or another folder.": [
+      "path of the folder"
+    ],
+    "The included folder has a link to a folder or to a file outside it: {}": [
+      "path of the link"
+    ],
+    "The included folder has more than 16 levels or more than 1000 files and folders: {}": [
+      "path of the folder"
     ],
     "The key of a view can have only Latin letters, digits, _ and -: {}": [
       "the key of a view"

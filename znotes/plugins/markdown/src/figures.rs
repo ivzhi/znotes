@@ -159,7 +159,7 @@ impl App {
         // A copy of a diagram without colors of its own is light.
         let base = head.next().map(|b| PathBuf::from(crate::files::decode(b)));
         let from = if base.is_some() { Origin::Image } else { Origin::Page };
-        let includes = if language == Language::PlantUml { self.access_from(tab, text, base) } else { None };
+        let includes = self.access_from(tab, language, text, base);
         let views = self.tabs.get_mut(&tab).filter(|_| language == Language::Structurizr).map(|t| &mut t.views);
         let block = views.and_then(|v| v.block(Holder::Page(holder)));
         let view = block.and_then(|b| self.tabs.get(&tab)?.views.view(b));

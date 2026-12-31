@@ -2920,6 +2920,10 @@
         "ru": "Блок кода или HTML не закрыт: схема не вставлена",
         "text": "Hay un bloque de código o HTML sin cerrar: no se insertó el diagrama"
       },
+      "A file from the internet cannot include a file on the disk: {}": {
+        "ru": "Файл из интернета не может подключить файл с диска: {}",
+        "text": "Un archivo de internet no puede incluir un archivo del disco: {}"
+      },
       "A name can have only Latin letters, digits, _ and -: {}": {
         "ru": "В имени могут быть только латинские буквы, цифры, _ и -: {}",
         "text": "Un nombre solo puede tener letras latinas, cifras, _ y -: {}"
@@ -3247,6 +3251,10 @@
       "More than {} elements": {
         "ru": "Элементов больше {}",
         "text": "Más de {} elementos"
+      },
+      "More than {} files or 10 MB by !include, counting each time a file is included": {
+        "ru": "Подключений !include больше {} или 10 МБ, считая повторные",
+        "text": "!include incorpora más de {} archivos o 10 MB, contando cada repetición"
       },
       "More than {} levels of nesting": {
         "ru": "Вложенность больше {} уровней",
@@ -3583,6 +3591,18 @@
       "The file of the diagram is outside the folder of the document:": {
         "ru": "Файл схемы лежит не в папке документа:",
         "text": "El archivo del diagrama está fuera de la carpeta del documento:"
+      },
+      "The folder has the file that includes it: {}. Include separate files or another folder.": {
+        "ru": "В этой папке лежит файл, который её подключает: {}. Подключите отдельные файлы или другую папку.",
+        "text": "En esta carpeta está el archivo que la incluye: {}. Incluya archivos sueltos u otra carpeta."
+      },
+      "The included folder has a link to a folder or to a file outside it: {}": {
+        "ru": "В подключаемой папке есть ссылка на папку или на файл вне её: {}",
+        "text": "La carpeta incluida tiene un enlace a una carpeta o a un archivo fuera de ella: {}"
+      },
+      "The included folder has more than 16 levels or more than 1000 files and folders: {}": {
+        "ru": "В подключаемой папке больше 16 уровней или больше 1000 файлов и папок: {}",
+        "text": "La carpeta incluida tiene más de 16 niveles o más de 1000 archivos y carpetas: {}"
       },
       "The key of a view can have only Latin letters, digits, _ and -: {}": {
         "ru": "В ключе вида могут быть только латинские буквы, цифры, _ и -: {}",
