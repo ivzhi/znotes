@@ -81,15 +81,20 @@ fn height_of_frame(note: &str, column: u32) -> Option<f32> {
 pub struct Asked {
     /// The text and the title of the button.
     pub says: (String, String),
+    /// What a frame says instead when it has no button: why, and the text.
+    without_button: String,
     /// What a frame takes from its width for all but the text, once it is known.
     beside: Cell<Option<f64>>,
-    /// Heights of its frames, by the width of the text in points: measured once for all of them.
-    heights: RefCell<HashMap<u32, f32>>,
+    /// Heights of its frames, by the width of the text in points and whether there is a button next to it: measured once
+    /// for all of them.
+    heights: RefCell<HashMap<(u32, bool), f32>>,
 }
 
 impl Asked {
-    pub fn new(says: (String, String)) -> Asked {
-        Asked { says, beside: Cell::default(), heights: RefCell::default() }
+    /// `reason`: why a frame has no button, when it has none.
+    pub fn new(says: (String, String), reason: &str) -> Asked {
+        let without_button = format!("{reason}\n{}", says.0);
+        Asked { says, without_button, beside: Cell::default(), heights: RefCell::default() }
     }
 
     /// Lets the heights go: the widths are others now.
@@ -99,20 +104,33 @@ impl Asked {
 
     /// Whether a frame of this size shows all of the text, next to the button.
     fn is_seen(&self, size: NSSize, in_block: bool) -> bool {
-        // `height` notes what is beside the text.
-        let height = self.height(size.width, in_block);
-        let room = self.beside.get().map_or(0.0, |beside| size.width - beside);
-        room >= READABLE && height.is_some_and(|h| f64::from(h) <= size.height)
+        let Some(room) = self.beside().map(|beside| size.width - beside) else { return false };
+        room >= READABLE && self.height_in(column_of(room, in_block), true).is_some_and(|h| f64::from(h) <= size.height)
     }
 
-    pub fn height(&self, width: f64, in_block: bool) -> Option<f32> {
+    /// How high a frame has to be in this place: for the text next to the button, or without one if there is no place for
+    /// a text there. The scroller counts as shown: a frame without a button is lower, and with the place of a scroller
+    /// that is not needed any more it would have a button again, and the scroller, and so on without end.
+    pub fn height(&self, area: &Area, in_block: bool) -> Option<f32> {
+        let beside = self.beside()?;
+        let has_button = area.width - area.scroller - beside >= READABLE;
+        // One point more, as in `beside_note`.
+        let around = if has_button { beside } else { 2.0 * SIDE + 1.0 };
+        self.height_in(column_of(area.width - around, in_block), has_button)
+    }
+
+    fn beside(&self) -> Option<f64> {
         let beside = self.beside.get().or_else(|| beside_note(&self.says.1))?;
         self.beside.set(Some(beside));
-        let column = column_of(width - beside, in_block);
-        let known = self.heights.borrow().get(&column).copied();
+        Some(beside)
+    }
+
+    fn height_in(&self, column: u32, has_button: bool) -> Option<f32> {
+        let known = self.heights.borrow().get(&(column, has_button)).copied();
         known.or_else(|| {
-            let height = height_of_frame(&self.says.0, column)?;
-            self.heights.borrow_mut().insert(column, height);
+            let note = if has_button { &self.says.0 } else { &self.without_button };
+            let height = height_of_frame(note, column)?;
+            self.heights.borrow_mut().insert((column, has_button), height);
             Some(height)
         })
     }
@@ -340,8 +358,7 @@ impl Root {
         let Some(Asks { asked, .. }) = self.ivars().asks.borrow().clone() else { return };
         let Some(Parts { row, label, button }) = self.ivars().parts.get() else { return };
         self.ivars().is_short.set(is_short);
-        let note = &asked.says.0;
-        let text = if is_short { &format!("{}\n{note}", strings::LONG_LIST.get(self.ivars().host)) } else { note };
+        let text = if is_short { &asked.without_button } else { &asked.says.0 };
         let text = NSString::from_str(text);
         label.setStringValue(&text);
         label.setToolTip(Some(&text));
@@ -686,6 +703,8 @@ pub struct Area {
     pub column: f64,
     pub height: f64,
     pub scale: f64,
+    /// What the scroller will take from the width when there is one: 0 if it is there or lies above the text.
+    pub scroller: f64,
 }
 
 impl Area {
@@ -693,7 +712,8 @@ impl Area {
     pub fn around(widget: &NSView) -> Option<Area> {
         // SAFETY: called on the main thread, the view is retained at once.
         let text = unsafe { widget.superview() }?.downcast::<NSTextView>().ok()?;
-        let clip = text.enclosingScrollView()?.contentView();
+        let scroll = text.enclosingScrollView()?;
+        let clip = scroll.contentView();
         let (size, insets) = (clip.bounds().size, clip.contentInsets());
         let padding = unsafe { text.textContainer() }.map_or(0.0, |c| c.lineFragmentPadding());
         let around = 2.0 * (text.textContainerInset().width + padding);
@@ -704,7 +724,13 @@ impl Area {
         let indent = text.defaultParagraphStyle().map_or(0.0, |s| s.headIndent());
         let container = unsafe { text.textContainer() }.map_or(0.0, |c| c.size().width);
         let column = if indent > 0.0 { (container - 2.0 * indent).clamp(1.0, width.max(1.0)) } else { width };
-        (width >= 1.0 && height >= 1.0).then_some(Area { width, column, height, scale })
+        let style = scroll.scrollerStyle();
+        let is_hidden = scroll.verticalScroller().is_some_and(|s| s.isHidden());
+        let scroller = match style == NSScrollerStyle::Legacy && is_hidden {
+            true => NSScroller::scrollerWidthForControlSize_scrollerStyle(NSControlSize::Regular, style, widget.mtm()),
+            false => 0.0,
+        };
+        (width >= 1.0 && height >= 1.0).then_some(Area { width, column, height, scale, scroller })
     }
 
     /// For what has to stay in the column, less what is around the text there.
@@ -757,7 +783,7 @@ mod tests {
 
     #[test]
     fn images_fit_the_text() {
-        let area = Area { width: 400.0, column: 200.0, height: 300.0, scale: 2.0 };
+        let area = Area { width: 400.0, column: 200.0, height: 300.0, scale: 2.0, scroller: 0.0 };
         for (size, want) in [
             ((40.0, 30.0), (40.0, 30.0)),
             ((800.0, 100.0), (400.0, 50.0)),

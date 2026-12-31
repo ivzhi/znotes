@@ -36,7 +36,7 @@ const LAYER: u32 = 0;
 const SHORT: u32 = 300_000;
 const QUICK: Duration = Duration::from_millis(4);
 /// Before a view is in the text its width is not known.
-const SOME_AREA: Area = Area { width: 600.0, column: 600.0, height: 400.0, scale: 2.0 };
+const SOME_AREA: Area = Area { width: 600.0, column: 600.0, height: 400.0, scale: 2.0, scroller: 0.0 };
 /// Images that are read, downloaded or decoded at once, in all tabs together: from the disk and from the web.
 const LOCAL_AT_ONCE: usize = 2;
 const WEB_AT_ONCE: usize = 4;
@@ -489,7 +489,7 @@ impl Look {
             // All that is asked for is seen.
             Some(Load::Undrawn(DiagramTrouble::Include(Problem::Needs(n)))) => {
                 let question = self.images.get(url).and_then(|i| i.question.as_ref());
-                let height = question.and_then(|q| q.height(area.width, around > 0.0));
+                let height = question.and_then(|q| q.height(&area, around > 0.0));
                 let guess = || {
                     let in_line = (area.width / 8.0).max(20.0) as usize;
                     let lines = |l: usize| l.div_ceil(in_line);
@@ -515,11 +515,13 @@ impl Look {
         for old in self.images.values_mut().filter_map(|i| i.question.take()) {
             asked.insert(old.says.clone(), old);
         }
+        let reason = strings::LONG_LIST.get(host);
         for image in self.images.values_mut() {
             let Load::Undrawn(trouble @ DiagramTrouble::Include(Problem::Needs(_))) = &image.load else { continue };
             let (note, Some(button)) = picture::explain(host, trouble) else { continue };
             let says = (note, button.title);
-            image.question = Some(asked.entry(says.clone()).or_insert_with(|| Rc::new(Asked::new(says))).clone());
+            image.question =
+                Some(asked.entry(says.clone()).or_insert_with(|| Rc::new(Asked::new(says, &reason))).clone());
         }
     }
 
@@ -1508,7 +1510,7 @@ mod tests {
     /// Diagrams in lists and quotes have less place, and not the wide one. A block that gets into a quote has it, too.
     #[test]
     fn diagrams_have_the_place_of_their_text() {
-        let area = Area { width: 900.0, column: 500.0, height: 300.0, scale: 2.0 };
+        let area = Area { width: 900.0, column: 500.0, height: 300.0, scale: 2.0, scroller: 0.0 };
         let block = "```mermaid\na\n```\n";
         let quoted = block.lines().map(|l| format!("> {l}\n")).collect::<String>();
         let inside = block.lines().map(|l| format!("> > {l}\n")).collect::<String>();

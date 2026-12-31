@@ -348,6 +348,14 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         XCTAssertFalse(try XCTUnwrap(images("shown")["a.puml"]).hasSuffix(" cut"))
     }
 
+    private func heightOfText(_ text: String, width: Double) -> Double {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.lineBreakMode = .byCharWrapping
+        label.maximumNumberOfLines = 0
+        return (label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 1e6)).height.rounded(.up)).map(Double.init) ?? 0
+    }
+
     // IVZH-389: a narrow frame has a place for all of its text too, or no button, and nothing changes while nothing is done.
     func testNarrowFramesInListsAndQuotes() throws {
         _ = try file("a.puml", "!include https://example.com/t.puml\nA -> B")
@@ -357,7 +365,8 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         let texts = [("quotes", String(repeating: "> ", count: 8) + "![](a.puml)\n"), ("list10", list(10)), ("list11", list(11))]
         let widths = [420, 428, 436, 444, 452, 460]
         // IVZH-391: in a narrower window there is no place for a letter next to the button.
-        let narrowest = ["list10": 436, "list11": 460]
+        // IVZH-399: the scroller counts there even when it is hidden, or it would come and go with the button without end.
+        let narrowest = ["quotes": 436, "list10": 436, "list11": 460]
         var steps: [[String: Any]] = []
         for (name, text) in texts {
             steps.append(open(try file("\(name).md", "x\n\n" + text)))
@@ -372,7 +381,8 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
         }
         try launch(steps)
         for (name, _) in texts {
-            var last = Double.infinity
+            // Among frames with a button, and among those without one: next to the button the same text has less place.
+            var last = [true: Double.infinity, false: Double.infinity]
             for width in widths {
                 let step = "\(name)\(width)"
                 let frame = try XCTUnwrap(images(step)["a.puml"], step)
@@ -382,10 +392,16 @@ final class MarkdownDiagramFilesE2ETests: MarkdownTestCase {
                 XCTAssertEqual(try images(step + "later")["a.puml"], frame, step)
                 XCTAssertEqual(try measured(step + "later"), try measured(step), step)
                 let size = try XCTUnwrap(frame.range(of: #"\([0-9.]+, [0-9.]+\)"#, options: .regularExpression), frame)
-                let height = try XCTUnwrap(Double(frame[size].dropFirst().dropLast().components(separatedBy: ", ")[1]), frame)
+                let sides = frame[size].dropFirst().dropLast().components(separatedBy: ", ").compactMap(Double.init)
+                let height = try XCTUnwrap(sides.last, frame)
                 XCTAssertGreaterThan(height, 44, step)
-                XCTAssertLessThanOrEqual(height, last, "\(step): a wider window makes a higher frame")
-                last = height
+                XCTAssertLessThanOrEqual(height, try XCTUnwrap(last[hasPlace]), "\(step): a wider window makes a higher frame")
+                last[hasPlace] = height
+                if !hasPlace {
+                    // IVZH-399: without a button there is no empty place under the text. It is measured for up to an eighth less.
+                    let room = (try XCTUnwrap(sides.first) - 21) * 7 / 8 - 1
+                    XCTAssertLessThanOrEqual(height, heightOfText("\(tooLong)\n\(web)\nhttps://example.com/t.puml", width: room) + 4, step)
+                }
             }
         }
     }

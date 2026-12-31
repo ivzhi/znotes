@@ -635,7 +635,7 @@ mod tests {
 
     #[test]
     fn a_diagram_fits_the_window() {
-        let area = Area { width: 400.0, column: 200.0, height: 300.0, scale: 2.0 };
+        let area = Area { width: 400.0, column: 200.0, height: 300.0, scale: 2.0, scroller: 0.0 };
         for (size, zoom, want) in [
             ((40.0, 30.0), None, (40.0, 30.0)),
             ((800.0, 100.0), None, (400.0, 50.0)),
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn code_takes_as_much_as_its_lines() {
-        let area = Area { width: 400.0, column: 200.0, height: 300.0, scale: 2.0 };
+        let area = Area { width: 400.0, column: 200.0, height: 300.0, scale: 2.0, scroller: 0.0 };
         assert_eq!(code_size("a\nb\n", area, 13.0), (200.0, 32.0));
         assert_eq!(code_size("a", area, 10.0), (200.0, 12.0));
     }
