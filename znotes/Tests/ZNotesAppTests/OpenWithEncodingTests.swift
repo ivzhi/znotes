@@ -24,7 +24,10 @@ final class OpenWithEncodingTests: XCTestCase {
 
     override func tearDown() {
         for doc in app.allDocuments { doc.isDirty = false }
-        app.windowControllers.forEach { $0.window?.close() }
+        for w in app.windowControllers {
+            if let sheet = w.window?.attachedSheet { w.window?.endSheet(sheet) } // a failed test may leave the question
+            w.window?.close()
+        }
         unsetenv("ZNOTES_SUPPORT_DIR")
         unsetenv("ZNOTES_TEST_ALERT_ANSWER")
         try? FileManager.default.removeItem(at: support)
@@ -120,6 +123,26 @@ final class OpenWithEncodingTests: XCTestCase {
         answer(0)
         waitUntil("opened") { paths == ["a.txt"] }
         XCTAssertEqual(wc.activeDocument?.encoding, .windows1251)
+    }
+
+    /// A test that ends with a question on the screen closes its window, and the next one has to answer its own question.
+    func testQuestionOfAClosedWindowIsNotAnswered() throws {
+        let old = try file("old.txt", cut), new = try file("new.txt", cut)
+        app.open([old], in: wc)
+        _ = try popUp()
+        let closed = try XCTUnwrap(wc.window)
+        closed.close()
+        XCTAssertNotNil(closed.attachedSheet, "AppKit leaves the sheet")
+        defer { closed.attachedSheet.map { closed.endSheet($0) } }
+        XCTAssertFalse(Alerts.click(0), "nothing is asked on the screen")
+        wc = app.makeWindow(frame: NSRect(x: 100, y: 100, width: 800, height: 500))
+        wc.showWindow(nil)
+        EditorToolbarTests.keepAlive.append(wc!)
+        app.open([new], in: wc)
+        _ = try popUp()
+        answer(0)
+        waitUntil("opened") { paths == ["new.txt"] }
+        XCTAssertFalse(app.allDocuments.contains { $0.fileURL == old })
     }
 
     func testWithoutAWindow() throws {
