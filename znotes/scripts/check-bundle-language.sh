@@ -11,6 +11,10 @@ APP=$(pwd)/build/znotes.app
 TMP=$(mktemp -d)
 # After a failure some apps may still run, and one that hangs would stay for good.
 trap '{ kill -KILL $(jobs -pr) && wait; } 2>/dev/null || true; rm -rf "$TMP"' EXIT
+# The shell of a console gets a home of its own: the profiles of the user can delay it, and the commands would get into the history of the user.
+export HOME="$TMP/home"
+mkdir -p "$HOME"
+for file in .zshenv .zprofile .zshrc .bash_profile; do : > "$HOME/$file"; done
 fail() { echo "check-bundle-language: $*" >&2; exit 1; }
 
 # run <name> <languages of macOS> <setting> <steps>
