@@ -766,7 +766,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         let count = 60, noise = try png("x.png", 1600, 900, noise: true)
         let server = try CountingServer(answer: noise)
         let urls = ["local": "x.png", "web": "http://127.0.0.1:\(server.port)/x.png"]
-        var peak: [String: Double] = [:]
+        var memory: [String: Double] = [:]
         for name in ["none", "local", "web"] {
             let url = urls[name]
             let text = "x\n\n" + (1...count).map { i in url.map { "![](\($0)?\(i))" } ?? "text" }.joined(separator: "\n\n") + "\n\nend"
@@ -776,8 +776,9 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
                 for i in 1...count { steps += see("\(url)?\(i)", in: text) }
                 steps += [pause(300), md("end"), ui("end")] + see("\(url)?1", in: text) + [md("start")]
             }
-            try launch(steps + [["op": "memory", "path": path("memory")]])
-            peak[name] = try XCTUnwrap(Double(String(contentsOfFile: path("memory"), encoding: .utf8)))
+            // Not the peak: at it some MB are on their way in or out, how many depends on the machine.
+            try launch(steps + [pause(1000), ["op": "dump", "path": path(name + "-memory")]])
+            memory[name] = try XCTUnwrap(json(name + "-memory")["footprintMB"] as? Double)
             guard let url else { continue }
             let end = try images("end"), start = try images("start"), pixels = try XCTUnwrap(json("end.md")["pixels"] as? [String: [Int]])
             let size = try XCTUnwrap(end["\(url)?\(count)"]).dropFirst("image ".count)
@@ -794,7 +795,7 @@ final class MarkdownWysiwygE2ETests: MarkdownTestCase {
         }
         _ = server.stop()
         for name in ["local", "web"] {
-            XCTAssertLessThan(try XCTUnwrap(peak[name]) - XCTUnwrap(peak["none"]), name == "web" ? 400 : 250, "MB, \(name): \(peak)")
+            XCTAssertLessThan(try XCTUnwrap(memory[name]) - XCTUnwrap(memory["none"]), name == "web" ? 400 : 250, "MB, \(name): \(memory)")
         }
     }
 
