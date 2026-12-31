@@ -161,7 +161,7 @@ final class MarkdownDiagramClickE2ETests: MarkdownTestCase {
                     click(top), pause(300), ui("ann"), md("before"), select(0), click((0.5, 0.88)), state(opened), eval("window.title_", "title"), pause(200), ui("shop")])
         XCTAssertEqual(try selection("ann"), at("ann = person", text))
         XCTAssertEqual(try json("before.md")["opened"] as? [String], [])
-        XCTAssertEqual(try value("title"), link)
+        XCTAssertEqual(try value("title"), "\"\(link)\"")
         XCTAssertEqual(try selection("shop"), 0)
     }
 
