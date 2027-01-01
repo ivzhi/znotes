@@ -692,6 +692,68 @@ fn texts_of_a_view_are_only_drawn() {
 }
 
 #[test]
+fn a_line_beside_a_very_high_element_is_drawn() {
+    let engine = structurizr();
+    // A narrow element with a long name in a large font is a column of letters, and Graphviz loses a line of it.
+    let text = format!(
+        "workspace {{\nmodel {{\np = person P\nx = softwareSystem X\ns = softwareSystem S {{\n\
+         a = container \"{}\" \"\" \"\" Big\nb = container \"{}\"\n}}\np -> x\na -> x\na -> p uses\nx -> b uses\n}}\n\
+         views {{\ncontainer s {{\ninclude *\n}}\nstyles {{\nelement Big {{\nfontSize 72\nwidth 50\n}}\n}}\n}}\n}}",
+        "x".repeat(300),
+        "x".repeat(12),
+    );
+    let drawn = view(&engine, &text, false);
+    // A line and its head, for each of the four.
+    assert_eq!(drawn.svg.matches("<path").count(), 8);
+    assert_eq!(drawn.svg.matches(">uses<").count(), 2);
+}
+
+#[test]
+fn a_line_drawn_straight_ends_at_its_elements() {
+    let engine = structurizr();
+    // The layout with straight lines of this one stands 139 points aside of the first one.
+    let text = include_str!("../../../tests/structurizr/shifted-layout.dsl");
+    let drawn = view(&engine, text, false);
+    let document = roxmltree::Document::parse(&drawn.svg).unwrap();
+    // By the line of the text that a part of the picture is made of.
+    let parts = |line: usize| {
+        let line = line.to_string();
+        document.descendants().filter(move |n| n.attribute("data-line") == Some(&*line))
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let declared = |name: &str| {
+        let start = format!("{name} = ");
+        1 + lines.iter().position(|l| l.starts_with(&start)).unwrap()
+    };
+    let mut relations = 0;
+    for (number, relation) in (1..).zip(&lines) {
+        let Some((from, to)) = relation.split_once(" -> ") else { continue };
+        let paths: Vec<_> = parts(number)
+            .flat_map(|g| g.children().filter(|n| n.tag_name().name() == "path"))
+            .map(|p| p.attribute("d").unwrap())
+            .collect();
+        // The line starts at the one, and the tip of its head is at the other.
+        let [line, head] = paths[..] else { panic!("{relation}: {paths:?}") };
+        for (d, name) in [(line, from), (head, to.split_once(' ').unwrap().0)] {
+            let mut point = d[1..].split([' ', 'C', 'L']).map(|n| n.parse::<f64>().unwrap());
+            let (x, y) = (point.next().unwrap(), point.next().unwrap());
+            let all: Vec<_> = parts(declared(name))
+                .flat_map(|g| g.children().flat_map(|n| Outline::all_of(&n)))
+                .flat_map(|o| {
+                    let [l, t, r, b] = o.bounds();
+                    [(l, t), (r, b)]
+                })
+                .collect();
+            let [left, top, right, bottom] = bounds(&all);
+            let near = x >= left - 6.0 && x <= right + 6.0 && y >= top - 6.0 && y <= bottom + 6.0;
+            assert!(near, "{relation}: ({x}, {y}) is not at {name}: {left} {top} {right} {bottom}");
+        }
+        relations += 1;
+    }
+    assert_eq!(relations, 10);
+}
+
+#[test]
 fn colors_and_shapes_of_a_view() {
     let engine = structurizr();
     let text = "workspace {\nmodel {\na = person A\nb = softwareSystem B \"\" Store\nc = softwareSystem C \"\" Queue\na -> b\nb -> c \"\" \"\" Solid\n}\n\

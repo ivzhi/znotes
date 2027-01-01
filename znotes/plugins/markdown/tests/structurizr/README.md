@@ -12,3 +12,4 @@
   version takes `{` for the description of a step; `Dump.java` leaves it out. The file is written by
   `scripts/structurizr-reference.sh`, which needs Java 17 and the network. The tests and the build need neither.
 - `slow-first-view.dsl` has two views: the first one takes longer to draw than znotes waits, the second one is small.
+- `shifted-layout.dsl`: a line of it is lost, and the layout with straight lines stands aside of the first one.
