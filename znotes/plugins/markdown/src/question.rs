@@ -1,10 +1,23 @@
 //! A question to the user that takes the place of another one. The second click of a double click comes when the next
 //! question is already there: it is not an answer to that one.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// How long a new question has to be there before it can be answered. As `READ` of page.js.
 const READ: Duration = Duration::from_secs(1);
+
+thread_local! {
+    static AT_ONCE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Tests: this click comes at the moment when the question does. A busy Mac may run it a second later, and then it would
+/// be an answer.
+pub fn at_once(click: impl FnOnce()) {
+    AT_ONCE.set(true);
+    click();
+    AT_ONCE.set(false);
+}
 
 /// The question of one place. `T`: what it says.
 pub struct Question<T> {
@@ -31,7 +44,8 @@ impl<T: PartialEq> Question<T> {
 
     /// The user has had the time to read it.
     pub fn takes_answers(&self, now: Instant) -> bool {
-        self.since.is_none_or(|s| now.saturating_duration_since(s) >= READ)
+        let passed = |since| if AT_ONCE.get() { Duration::ZERO } else { now.saturating_duration_since(since) };
+        self.since.is_none_or(|s| passed(s) >= READ)
     }
 }
 
@@ -54,5 +68,17 @@ mod tests {
         assert!(q.takes_answers(after(1200)), "it was there before");
         q.show("a", after(1300));
         assert!(!q.takes_answers(after(1300)));
+    }
+
+    #[test]
+    fn a_click_at_once_is_not_late() {
+        let start = Instant::now();
+        let late = start + READ * 5;
+        let mut q = Question::default();
+        q.show("a", start);
+        at_once(|| assert!(q.takes_answers(late), "the first question"));
+        q.show("b", start);
+        at_once(|| assert!(!q.takes_answers(late)));
+        assert!(q.takes_answers(late), "only that click");
     }
 }
