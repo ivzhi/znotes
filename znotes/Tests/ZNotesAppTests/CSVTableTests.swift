@@ -635,7 +635,7 @@ final class CSVTableTests: XCTestCase {
     // MARK: Long characters and lines
 
     /// Characters of many units, and a usual text next to them.
-    private static let longCharacters = ["\u{0915}\u{094D}", "\u{1F1E6}", "\u{0301}", "\u{1100}", "\u{1F468}\u{200D}", "字"]
+    private static let longCharacters = ["\u{0915}\u{094D}", "\u{1F1E6}", "\u{0301}", "\u{1100}", "\u{1F468}\u{200D}", "\u{094D}\u{200C}", "字"]
 
     private func long(_ unit: String, _ count: Int) -> String { "a" + String(repeating: unit, count: count / unit.utf16.count) }
 

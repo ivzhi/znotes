@@ -23,8 +23,36 @@ final class SoftTextStorageTests: XCTestCase {
         return (n == 1 ? "a" : "") + String(repeating: unit, count: (length - (n == 1 ? 1 : 0)) / n)
     }
 
-    /// UTF-16 units of the characters above.
-    private static let chainUnits = Set(chains.values.joined().utf16)
+    /// Rows of marks that have no letter of their own, and what else is divided like them.
+    private static let marks = ["devanagari": "\u{94d}\u{200c}", "bengali": "\u{9cd}\u{200c}", "tamil": "\u{bcd}\u{200c}",
+                                "malayalam": "\u{d4d}\u{200c}", "nukta": "\u{93c}\u{200c}", "two": "\u{94d}\u{94d}\u{200c}",
+                                "spaces": "\u{94d}\u{200c} ", "tibetan": "\u{f3e}\u{200c}", "tibetan vowel": "\u{f71}\u{200c}",
+                                "lines": "\u{2028}\u{94d}", "nine": "\u{915}" + String(repeating: "\u{94d}", count: 9) + "\u{200c}",
+                                "vowels": "\u{995}\u{9bf}\u{200d}", "hyphens": "\u{ad}\u{640}\u{200c}",
+                                "letters": "\u{93c}\u{916}", "selectors": "\u{94d}\u{fe0f}", "pairs": "\u{110c2}\u{200c}"]
+
+    private static func row(_ unit: String, _ length: Int) -> String { String(repeating: unit, count: length / unit.utf16.count) }
+
+    private static let markUnits = Set(marks.values.joined().utf16).subtracting(" \u{2028}\u{915}\u{916}\u{995}\u{640}".utf16)
+    private static let separators = Set("\u{2028}\u{2029}\u{85}".utf16)
+
+    /// Whether 500 units of the line have many of such marks or separate lines, counted with a margin.
+    private func hasRow(_ text: NSString, _ line: NSRange) -> Bool {
+        var units = [unichar](repeating: 0, count: line.length)
+        text.getCharacters(&units, range: line)
+        let weights = units.indices.map { i in
+            Self.separators.contains(units[i]) ? 4 : !Self.markUnits.contains(units[i]) ? 0 : i > 0 && Self.separators.contains(units[i - 1]) ? 16 : 4
+        }
+        var sum = 0
+        for i in weights.indices {
+            sum += weights[i] - (i >= 500 ? weights[i - 500] : 0)
+            if sum >= 62 { return true }
+        }
+        return false
+    }
+
+    /// UTF-16 units of the long characters.
+    private static let chainUnits = Set(chains.values.joined().utf16).union(markUnits)
 
     /// Whether what is before `i` is a very long character: nearly all of 495 units are of those above. Nearly, because the
     /// system joins a letter to the virama before it.
@@ -59,7 +87,7 @@ final class SoftTextStorageTests: XCTestCase {
     }
 
     /// Boundaries ascend and leave no piece over 4 000 characters. They start a composed character or divide a very long one,
-    /// and only lines that are long or have such a character have them.
+    /// and only lines that are long or have such a character or a row of marks have them.
     private func check(_ s: ZSoftTextStorage, _ note: String, lines: LineIndex? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let text = raw(s).copy() as! NSString
         let bounds = s.boundaries.map(\.intValue)
@@ -71,7 +99,7 @@ final class SoftTextStorageTests: XCTestCase {
         for l in 0..<index.lineCount {
             let r = index.contentRange(ofLine: l)
             var from = r.location
-            let mayHaveBoundaries = i < bounds.count && bounds[i] <= NSMaxRange(r) && (r.length > ZSoftLongLine || hasChain(text, r))
+            let mayHaveBoundaries = i < bounds.count && bounds[i] <= NSMaxRange(r) && (r.length > ZSoftLongLine || hasChain(text, r) || hasRow(text, r))
             while i < bounds.count, bounds[i] <= NSMaxRange(r) {
                 let b = bounds[i]
                 guard mayHaveBoundaries else {
@@ -155,7 +183,7 @@ final class SoftTextStorageTests: XCTestCase {
                 if step % 3 == 0, let b = storage.boundaries.randomElement(using: &rng) { at = near(b.intValue) }
                 var count = 0
                 var insert = ""
-                switch Int.random(in: 0..<16, using: &rng) {
+                switch Int.random(in: 0..<18, using: &rng) {
                 case 0...4: insert = Self.text(1, newlines: 30, &rng)
                 case 5, 6: count = min(1, length - at)
                 case 7: insert = "\n" // splits a line
@@ -169,6 +197,8 @@ final class SoftTextStorageTests: XCTestCase {
                     count = min(length - at, Int.random(in: 0...300, using: &rng))
                     insert = Self.text(300, newlines: 200, &rng)
                 case 13: insert = Self.chain(Self.chains.sorted { $0.key < $1.key }.randomElement(using: &rng)!.value, Int.random(in: 300...3_000, using: &rng))
+                case 14: insert = Self.row(Self.marks.sorted { $0.key < $1.key }.randomElement(using: &rng)!.value, Int.random(in: 30...3_000, using: &rng))
+                case 15: insert = Self.row("नमस्ते", Int.random(in: 300...3_000, using: &rng)) + (Bool.random(using: &rng) ? " \u{94d}" : "")
                 default:
                     if !history.isEmpty {
                         doc.undoManager.undo()
@@ -266,6 +296,110 @@ final class SoftTextStorageTests: XCTestCase {
         }
         let flags = String(repeating: "🇷🇺", count: 100)
         XCTAssertEqual(storage(String(repeating: flags + " ", count: 20)).boundaries, [], "100 flags in a row")
+    }
+
+    /// Shows the first screen of the text as the editor does and types in it; the best of three times.
+    private func secondsToShow(_ text: String) -> Double {
+        (0..<3).map { _ in
+            autoreleasepool {
+                let content = ZSoftContentStorage(), storage = ZSoftTextStorage(), layout = NSTextLayoutManager()
+                content.textStorage = storage
+                content.addTextLayoutManager(layout)
+                layout.textContainer = NSTextContainer(size: NSSize(width: 780, height: 1e7))
+                let screen = CGRect(x: 0, y: 0, width: 800, height: 600), start = ProcessInfo.processInfo.systemUptime
+                storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: text)
+                storage.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), range: NSRange(location: 0, length: storage.length))
+                layout.ensureLayout(for: screen)
+                storage.replaceCharacters(in: NSRange(location: 50, length: 0), with: "x")
+                layout.ensureLayout(for: screen)
+                return ProcessInfo.processInfo.systemUptime - start
+            }
+        }.min()!
+    }
+
+    /// Rows of marks are in small pieces in a line of any length.
+    func testRowsOfMarksAreInManyPieces() {
+        for (name, unit) in Self.marks {
+            let line = Self.row(unit, 9_999)
+            for text in [line, Array(repeating: line, count: 30).joined(separator: "\n"), Self.row(unit, 100_000)] {
+                let s = storage(text), string = raw(s), note = "\(name), \(string.length)"
+                check(s, note)
+                let edges = [0] + s.boundaries.map(\.intValue) + [string.length]
+                if name != "letters" { // those join the letters before them, except the first one
+                    XCTAssertLessThanOrEqual(zip(edges, edges.dropFirst()).map { $1 - $0 }.max()!, 1_000, note)
+                }
+                XCTAssertLessThan(secondsToShow(text), 1, note)
+            }
+        }
+    }
+
+    /// Lines of less than 500 characters too, when nearly all of them are such marks; the lines around them stay whole.
+    func testARowOfMarksInAShortLine() {
+        let words = String(repeating: "नमस्ते दुनिया ", count: 30)
+        let s = storage(words + "\n" + Self.row("\u{94d}\u{200c}", 480) + "\n" + words)
+        check(s, "short")
+        XCTAssertGreaterThan(s.boundaries.count, 0)
+        let start = words.utf16.count + 1
+        XCTAssertEqual(s.boundaries.map(\.intValue).filter { $0 <= start || $0 > start + 480 }, [])
+    }
+
+    /// One mark without a letter next to a long row without spaces: the line is divided near it, and only there.
+    func testAMarkNextToALongRow() {
+        let unit = "\u{916}\u{93c}"
+        for before in [0, 500, 1_000, 3_000, 5_000, 8_000, 9_500] {
+            let text = Self.row(unit, before) + " \u{93c}" + Self.row(unit, 9_900 - before), s = storage("a\n" + text + "\nb")
+            check(s, "after \(before)")
+            let all = s.boundaries.map(\.intValue), small = zip(all, all.dropFirst()).filter { $1 - $0 < 1_700 }
+            XCTAssertGreaterThan(small.count, 0, "after \(before)")
+            XCTAssertEqual(small.filter { min(abs($0.0 - before - 4), abs($0.1 - before - 4)) > 1_000 }.map(\.0), [], "after \(before)")
+            XCTAssertLessThan(secondsToShow(text), 1, "after \(before)")
+        }
+    }
+
+    /// Ordinary sentences, with joiners and marks as they are written.
+    private static let sentences = [
+        "hindi": "यह हिन्दी का एक लम्बा वाक्य है जिसमें क्‍षमा और श्री‌राम शब्द हैं। ", "bengali": "এটি বাংলা ভাষার বাক্য, র‌্যাব এবং উদ্‌যাপন হয়। ",
+        "tamil": "இது தமிழ் மொழியில் ஒரு வாக்கியம். ", "malayalam": "മലയാളം ഭാഷയിൽ അവന്‍ എന്‍റെ വാക്യം. ", "kannada": "ಕನ್ನಡ ಭಾಷೆಯ ರ‍್ಯಾಂಕ್ ವಾಕ್ಯ. ",
+        "sinhala": "සිංහල ශ්‍රී ලංකා ප්‍රකාශ වාක්‍යය. ", "persian": "این کتاب‌ها را می‌خواهم و نمی‌دانم. ", "arabic": "هَذَا نَصٌّ عَرَبِيٌّ مُشَكَّلٌ. ",
+        "hebrew": "בְּרֵאשִׁ֖ית בָּרָ֣א אֱלֹהִ֑ים אֵ֥ת הַשָּׁמַ֖יִם׃ ", "tibetan": "བོད་སྐད་ཀྱི་ཚིག་གྲུབ་འདི་ཡིན། ཨོཾ་མ་ཎི་པདྨེ་ཧཱུྃ། ",
+        "thai": "ภาษาไทยเป็นภาษาที่ไม่มีช่องว่างระหว่างคำ น้ำ ผู้ใหญ่ ", "khmer": "ភាសាខ្មែរ​មាន​ស្រៈ​ច្រើន និង​ព្យញ្ជនៈ ", "burmese": "မြန်မာဘာသာ စကားသည် ကျွန်တော် ဖြစ်သည်။ ",
+        "burmese, divided words": "မြန်မာ\u{200b}နိုင်ငံ\u{200b}၏\u{200b}မြို့\u{200b}များ\u{200b}တွင်\u{200b}လူ\u{200b}များ\u{200b}သည်\u{200b}သူ\u{200b}တို့\u{200b}၏\u{200b}ရိုးရာ\u{200b}ပွဲတော်\u{200b}များ\u{200b}ကို\u{200b}နှစ်စဉ်\u{200b}ကျင်းပ\u{200b}ကြ\u{200b}သည်။ ",
+        "russian": "Это обычный текст, слово. ", "code": "let value = [1, 2].map { $0 + 1 }; ", "cjk": "漢字と仮名。한국어 문장. ",
+        "emoji": "😀 👨‍👩‍👧 🇷🇺 👍🏽 ❤️ 1️⃣ 🏳️‍🌈 ", "mathematics": "x̄ + ∑⃗ = ℝ ", "stacked": "h̷̢̛̗e̶̪̿l̷̰̾o̸̫͐ ",
+    ]
+
+    func testOrdinaryTextsAreDividedOnlyWhenLong() {
+        for (name, sentence) in Self.sentences {
+            let line = Self.row(sentence, 9_990)
+            let s = storage(line + "\n" + line)
+            XCTAssertEqual(s.boundaries, [], name)
+            s.replaceCharacters(in: NSRange(location: line.utf16.count, length: 1), with: "") // one long line
+            check(s, name)
+            let edges = [0] + s.boundaries.map(\.intValue)
+            XCTAssertGreaterThan(edges.count, 8, name)
+            for (a, b) in zip(edges, edges.dropFirst()) { XCTAssertTrue((1_790...2_000).contains(b - a), "\(name): \(b - a) at \(a)") }
+        }
+        // Without spaces as well.
+        for unit in ["नमस्ते", "क्‍ष", "สวัสดี", "בְּרֵ", "خ‌و"] { XCTAssertEqual(storage(Self.row(unit, 9_990)).boundaries, [], unit) }
+    }
+
+    /// The boundaries of a row of marks come and go with it.
+    func testARowOfMarksIsTypedAndDeleted() {
+        let words = Self.row(Self.sentences["hindi"]!, 3_000), row = Self.row("\u{94d}\u{200c}", 2_000)
+        let s = storage(words + "\n" + words), at = 1_500
+        for _ in 0..<3 {
+            s.replaceCharacters(in: NSRange(location: at, length: 0), with: row)
+            check(s, "typed")
+            XCTAssertGreaterThan(s.boundaries.count, 10)
+            s.replaceCharacters(in: NSRange(location: at, length: row.utf16.count), with: "")
+            XCTAssertEqual(s.boundaries, [])
+        }
+        // A mark at the start of a row without spaces, then a letter for it.
+        let t = storage("\u{93c}" + Self.row("\u{916}\u{93c}", 9_000))
+        XCTAssertGreaterThan(t.boundaries.count, 0)
+        t.replaceCharacters(in: NSRange(location: 0, length: 0), with: "\u{916}")
+        check(t, "a letter")
+        XCTAssertEqual(t.boundaries, [])
     }
 
     /// Both ways: a line gets boundaries when a character in it becomes very long and loses them again.

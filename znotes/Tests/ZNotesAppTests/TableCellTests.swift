@@ -1599,6 +1599,7 @@ final class TableCellLongCharactersTests: TableTestCase {
         ("accents", "a" + String(repeating: "\u{301}", count: 9_800)),
         ("jamo", String(repeating: "\u{1100}", count: 9_800)),
         ("joined emoji", String(repeating: "\u{1F468}\u{200D}", count: 3_200)),
+        ("marks", String(repeating: "\u{94D}\u{200C}", count: 4_900)),
     ]
 
     private func table(_ value: String) -> String { "one\n\n| a | b |\n|---|---|\n| \(value) | d |\n\nend\n" }

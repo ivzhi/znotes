@@ -3,8 +3,12 @@
 /// How far back from its usual place a boundary may move so that it does not cut a word.
 enum { kSnapBack = 200 };
 /// A chain: this many characters before a place and the one at it are a single composed character, or a row of flags.
-/// Paragraphs have boundaries inside chains, too, this often.
+/// Paragraphs have boundaries inside chains, too. Where many of this many characters are detached marks (`look`), they have
+/// them between the characters.
 enum { kChain = 500 };
+/// Distance of boundaries in a chain (flags of 4 units and letters with a virama stay whole), and of the places of a short
+/// line where one is looked for.
+enum { kChainPiece = 124, kProbe = 250 };
 static const NSUInteger kLong = ZSoftLongLine, kPiece = ZSoftPiece, kMaxPiece = ZSoftMaxPiece;
 
 #pragma mark - Characters
@@ -63,6 +67,133 @@ static NSUInteger findNewline(NSString *s, NSUInteger a, NSUInteger b, BOOL back
     return NSNotFound;
 }
 
+/// What a character means to the marks after it.
+enum {
+    kBase,   // a mark joins it
+    kMark,
+    kBreak,  // space, punctuation, digit: a mark after it is detached
+    kJoiner, // ZWNJ and other invisible characters: the same, but the row of letters goes on
+    kLine,   // separates lines and does not end a paragraph
+    kNothing // changes nothing: marks that cost the system no time, parts of emoji
+};
+
+/// Marks of Latin, Greek, Cyrillic, Hebrew, Arabic, Syriac, N'Ko, Thai and mathematics are laid out fast wherever they are.
+static BOOL isSimpleMark(UTF32Char c) { return c < 0x816 || (c >= 0xE00 && c < 0xE80) || (c >= 0x20D0 && c < 0x20DE); }
+
+static int kindOfLongCharacter(UTF32Char c) {
+    if ((c >= 0x1F3FB && c <= 0x1F3FF) || c >= 0xE0000) return kNothing; // skin tones, tags, variation selectors
+    if (CFCharacterSetIsLongCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetNonBase), c)) return kMark;
+    return CFCharacterSetIsLongCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetControl), c) ? kJoiner : kBase;
+}
+
+/// Kinds of the characters up to U+FFFF.
+static const uint8_t *kinds(void) {
+    static uint8_t *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        table = calloc(0x10000, 1);
+        if (!table) abort();
+        CFCharacterSetRef marks = CFCharacterSetGetPredefined(kCFCharacterSetNonBase);
+        CFCharacterSetRef letters = CFCharacterSetGetPredefined(kCFCharacterSetLetter);
+        CFCharacterSetRef controls = CFCharacterSetGetPredefined(kCFCharacterSetControl);
+        for (UTF32Char c = 0; c < 0x10000; c++) {
+            if (c == 0x0C || c == 0x85 || c == 0x2028 || c == 0x2029) table[c] = kLine;
+            else if (c >= 0xD800 && c < 0xE000) table[c] = kBase;
+            else if (c == 0x34F) table[c] = kJoiner; // invisible, though it is called a mark
+            else if ((c >= 0xFE00 && c <= 0xFE0F) || c == 0x20E3) table[c] = kNothing;
+            else if (CFCharacterSetIsCharacterMember(marks, (UniChar)c)) table[c] = isSimpleMark(c) ? kNothing : kMark;
+            else if (CFCharacterSetIsCharacterMember(letters, (UniChar)c) || c == 0x25CC) table[c] = kBase; // U+25CC: for a mark alone
+            else table[c] = c >= 0xAD && CFCharacterSetIsCharacterMember(controls, (UniChar)c) ? kJoiner : kBreak;
+        }
+    });
+    return table;
+}
+
+/// Scripts of India have blocks of 128 characters, and their marks do not join letters of another block.
+static BOOL isIndic(unichar c) { return c >= 0x900 && c < 0xE00; }
+
+/// The mark that joins two letters; in real texts a ZWNJ or ZWJ is often after it, and that is laid out fast.
+static BOOL isVirama(unichar c) { return isIndic(c) && ((c & 0x7F) == 0x4D || c == 0xDCA); }
+
+typedef struct {
+    /// Among the kChain characters before the place, in its line, are many detached marks or separate lines.
+    BOOL isCrowded;
+    /// Around the place, in the same line, is a detached mark, or a ZWNJ, ZWJ or variation selector after another mark
+    /// than a virama: the layout of a long row of letters next to it is slow.
+    BOOL slowsRow;
+} Look;
+
+/// Looks at `n` characters, `before` of which are before the place; `startsLine`: a line starts with them. A mark is
+/// detached when it has no letter to join: the system shows it with a dotted circle and lays out the whole paragraph again.
+static Look look(const unichar *c, NSUInteger n, NSUInteger before, BOOL startsLine) {
+    enum { most = 4, line = 4, joined = 4, afterLineBreak = 16 }; // marks that a letter has in real texts; weights
+    Look result = {NO, NO};
+    BOOL isSimple = YES;
+    for (NSUInteger i = 0; i < n; i++) isSimple &= (c[i] < 0x816) & (c[i] != 0x0C) & (c[i] != 0x85);
+    if (isSimple) return result; // most texts
+    const uint8_t *table = kinds();
+    NSUInteger weight = 0, marks = 0; // marks in a row
+    BOOL isLoose = startsLine, isAfterLine = NO, isAfterJoiner = NO;
+    unichar base = 0, mark = 0; // the last ones; 0: not known yet
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar u = c[i];
+        if (u == '\n' || u == '\r') {
+            if (i >= before) break;
+            weight = 0;
+            result.slowsRow = NO;
+        }
+        NSUInteger at = i;
+        int kind = table[u];
+        if (CFStringIsSurrogateHighCharacter(u) && i + 1 < n && CFStringIsSurrogateLowCharacter(c[i + 1])) {
+            kind = kindOfLongCharacter(CFStringGetLongCharacterForSurrogatePair(u, c[++i]));
+        }
+        BOOL isSelector = u >= 0xFE00 && u <= 0xFE0F;
+        if (isSelector && marks) kind = kJoiner; // after a mark it has nothing to select
+        NSUInteger adds = 0;
+        switch (kind) {
+            case kNothing: continue;
+            case kMark:
+                if (isAfterLine) adds = afterLineBreak;
+                else if (isLoose || marks >= most || (isIndic(u) && base && base != 0x25CC && u >> 7 != base >> 7)) adds = 1;
+                if (adds) result.slowsRow = YES;
+                isAfterLine = isAfterJoiner = NO;
+                marks++;
+                mark = u;
+                break;
+            case kJoiner:
+                // U+200B divides words where no spaces are written, and a word of Burmese often ends in two or three marks.
+                if (marks > (u == 0x200B ? most : 1) && !isLoose) adds = MIN(marks, (NSUInteger)most);
+                else if (isAfterJoiner && (u == 0xAD || u == 0x34F)) adds = joined; // these two are slow after another one
+                if (marks && !isVirama(mark) && (u == 0x200C || u == 0x200D || isSelector)) result.slowsRow = YES;
+                marks = 0;
+                isLoose = isAfterJoiner = YES;
+                break;
+            default:
+                if (kind == kLine) adds = line;
+                marks = 0;
+                isLoose = kind != kBase;
+                isAfterJoiner = NO;
+                isAfterLine = kind == kLine;
+                base = u;
+        }
+        if (at < before) weight += adds;
+    }
+    result.isCrowded = weight * 8 >= kChain;
+    return result;
+}
+
+/// Whether these are letters with many marks and nothing between them where the system could divide the layout.
+static BOOL isUnbroken(const unichar *c, NSUInteger n) {
+    const uint8_t *table = kinds();
+    NSUInteger marks = 0;
+    for (NSUInteger i = 0; i < n; i++) {
+        int kind = table[c[i]];
+        if ((c[i] < 0x300 && c[i] != 0xAD) || kind == kBreak || kind == kLine) return NO;
+        marks += kind == kMark || kind == kJoiner;
+    }
+    return marks * 8 >= n;
+}
+
 #pragma mark - Boundary list
 
 typedef struct { NSUInteger *items; NSUInteger count, capacity; } Offsets;
@@ -107,7 +238,7 @@ static void replaceItems(Offsets *o, NSUInteger from, NSUInteger to, const Offse
     NSTextStorage *text;
     Offsets soft;
 }
-- (BOOL)isChainAt:(NSUInteger)p;
+- (BOOL)needsBoundaryAt:(NSUInteger)p;
 @end
 
 @implementation ZSoftString
@@ -219,6 +350,30 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
     return CFStringIsSurrogateLowCharacter([raw characterAtIndex:i]) && CFStringIsSurrogateHighCharacter([raw characterAtIndex:i - 1]);
 }
 
+- (Look)lookAt:(NSUInteger)p {
+    unichar c[kChain + kProbe];
+    NSUInteger from = p > kChain ? p - kChain : 0, n = MIN(p + kProbe, raw.length) - from;
+    [raw getCharacters:c range:NSMakeRange(from, n)];
+    unichar previous = from ? [raw characterAtIndex:from - 1] : '\n';
+    return look(c, n, p - from, previous == '\n' || previous == '\r');
+}
+
+/// Whether a paragraph needs a boundary at `p` or near it: in a chain, among detached marks (`isCrowded`), and in a long row
+/// of letters without spaces next to what slows its layout (`slowsRow`): one detached mark is enough.
+- (BOOL)needsBoundaryAt:(NSUInteger)p {
+    if (p == 0 || p >= raw.length) return NO;
+    Look found = [self lookAt:p];
+    if (found.isCrowded || [self isChainAt:p]) return YES;
+    if (!found.slowsRow) return NO;
+    unichar c[2 * kChain];
+    for (int after = 0; after < 2; after++) {
+        if (after ? raw.length - p < 2 * kChain : p < 2 * kChain) continue;
+        [raw getCharacters:c range:NSMakeRange(after ? p : p - 2 * kChain, 2 * kChain)];
+        if (isUnbroken(c, 2 * kChain)) return YES;
+    }
+    return NO;
+}
+
 /// Whether there is a chain before `p` that goes on at `p`.
 - (BOOL)isChainAt:(NSUInteger)p {
     if (p < kChain || p >= raw.length) return NO;
@@ -253,7 +408,7 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
     return [self startOfCharacterAt:i] == i || [self isChainAt:i];
 }
 
-/// Where a boundary goes when it is due at `p` and there is no chain: after the nearest space or punctuation not more
+/// Where a boundary goes when it is due at `p`, not inside a long character: after the nearest space or punctuation not more
 /// than 200 characters back, otherwise between characters. Always greater than `floor`.
 - (NSUInteger)placeNear:(NSUInteger)p after:(NSUInteger)floor {
     NSUInteger lowest = MAX(floor + 1, p > kSnapBack ? p - kSnapBack : 1);
@@ -284,8 +439,13 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
 /// The first boundary that is needed between `x`, where a line or a piece starts, and `y`; `y` when none is.
 - (NSUInteger)nextAfter:(NSUInteger)x before:(NSUInteger)y {
     BOOL isLong = y - x > kMaxPiece;
-    for (NSUInteger p = x + kChain; isLong ? p <= x + kPiece : p < y; p += kChain) {
-        if (![self isChainAt:p]) continue;
+    for (NSUInteger p = x + kChainPiece; isLong ? p <= x + kPiece : p < y; p += kChainPiece) {
+        if (![self needsBoundaryAt:p]) continue;
+        if (![self isChainAt:p]) {
+            NSUInteger place = [self placeNear:p after:x];
+            if ([self mayStayAt:place]) return place;
+            continue; // inside a character that is not that long
+        }
         if ([self tearsAt:p]) p--;
         // Flags stay whole: they are pairs of pairs from the start of the row or of the piece.
         NSUInteger row = p;
@@ -320,8 +480,8 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
 
 /// Divides those of the short lines [from, to) that have a chain.
 - (void)divideShortLinesFrom:(NSUInteger)from to:(NSUInteger)to keeping:(const Offsets *)kept into:(Offsets *)out {
-    for (NSUInteger p = from + kChain; p < to; p += kChain) {
-        if (![self isChainAt:p]) continue;
+    for (NSUInteger p = from + kProbe; p < to; p += kProbe) {
+        if (![self needsBoundaryAt:p]) continue;
         NSUInteger before = findNewline(raw, from, p, YES), after = findNewline(raw, p, to, NO);
         NSUInteger end = after == NSNotFound ? to : after + 1;
         [self divideFrom:before == NSNotFound ? from : before + 1 to:end keeping:kept into:out];
@@ -360,7 +520,7 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
     for (NSUInteger i = far; i < soft.count; i++) {
         NSUInteger b = soft.items[i] + delta;
         if (![self mayStayAt:b]) checked = i + 1;
-        else if (b > newEnd + kChain) break;
+        else if (b > newEnd + 2 * kChain) break;
     }
     for (; far < checked; far++) {
         NSUInteger b = soft.items[far] + delta;
@@ -407,7 +567,7 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
     }
 
     // Divide the long lines of that part. The last line break among the next kLong characters skips all short lines before it
-    // at once, with one look for a chain every kChain characters: looking at every line would slow down opening an
+    // at once, with one look for a chain every kProbe characters: looking at every line would slow down opening an
     // ordinary file.
     NSUInteger from = start;
     if (!startsLine) {
@@ -506,8 +666,8 @@ static BOOL isFlagHalf(unichar high, unichar low) { return high == 0xD83C && low
 - (NSArray<NSNumber *> *)boundariesInside:(NSRange)range {
     NSMutableArray *out = [NSMutableArray array];
     // A long line has boundaries in ordinary text, too: without a chain they are not asked for.
-    NSUInteger p = range.location + kChain;
-    while (p < NSMaxRange(range) && ![_string isChainAt:p]) p += kChain;
+    NSUInteger p = range.location + kProbe;
+    while (p < NSMaxRange(range) && ![_string needsBoundaryAt:p]) p += kProbe;
     if (p >= NSMaxRange(range)) return out;
     for (NSUInteger i = firstAfter(&_string->soft, range.location); i < _string->soft.count && _string->soft.items[i] < NSMaxRange(range); i++) [out addObject:@(_string->soft.items[i])];
     return out;
