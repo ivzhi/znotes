@@ -328,7 +328,6 @@ final class SoftTextStorageTests: XCTestCase {
                 if name != "letters" { // those join the letters before them, except the first one
                     XCTAssertLessThanOrEqual(zip(edges, edges.dropFirst()).map { $1 - $0 }.max()!, 1_000, note)
                 }
-                // Measured on an M4: up to 0.1 s, with the lines whole 2 s and more.
                 XCTAssertLessThan(secondsToShow(text), 1, note)
             }
         }
@@ -364,6 +363,7 @@ final class SoftTextStorageTests: XCTestCase {
         "sinhala": "සිංහල ශ්‍රී ලංකා ප්‍රකාශ වාක්‍යය. ", "persian": "این کتاب‌ها را می‌خواهم و نمی‌دانم. ", "arabic": "هَذَا نَصٌّ عَرَبِيٌّ مُشَكَّلٌ. ",
         "hebrew": "בְּרֵאשִׁ֖ית בָּרָ֣א אֱלֹהִ֑ים אֵ֥ת הַשָּׁמַ֖יִם׃ ", "tibetan": "བོད་སྐད་ཀྱི་ཚིག་གྲུབ་འདི་ཡིན། ཨོཾ་མ་ཎི་པདྨེ་ཧཱུྃ། ",
         "thai": "ภาษาไทยเป็นภาษาที่ไม่มีช่องว่างระหว่างคำ น้ำ ผู้ใหญ่ ", "khmer": "ភាសាខ្មែរ​មាន​ស្រៈ​ច្រើន និង​ព្យញ្ជនៈ ", "burmese": "မြန်မာဘာသာ စကားသည် ကျွန်တော် ဖြစ်သည်။ ",
+        "burmese, divided words": "မြန်မာ\u{200b}နိုင်ငံ\u{200b}၏\u{200b}မြို့\u{200b}များ\u{200b}တွင်\u{200b}လူ\u{200b}များ\u{200b}သည်\u{200b}သူ\u{200b}တို့\u{200b}၏\u{200b}ရိုးရာ\u{200b}ပွဲတော်\u{200b}များ\u{200b}ကို\u{200b}နှစ်စဉ်\u{200b}ကျင်းပ\u{200b}ကြ\u{200b}သည်။ ",
         "russian": "Это обычный текст, слово. ", "code": "let value = [1, 2].map { $0 + 1 }; ", "cjk": "漢字と仮名。한국어 문장. ",
         "emoji": "😀 👨‍👩‍👧 🇷🇺 👍🏽 ❤️ 1️⃣ 🏳️‍🌈 ", "mathematics": "x̄ + ∑⃗ = ℝ ", "stacked": "h̷̢̛̗e̶̪̿l̷̰̾o̸̫͐ ",
     ]

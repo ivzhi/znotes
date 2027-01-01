@@ -161,7 +161,8 @@ static Look look(const unichar *c, NSUInteger n, NSUInteger before, BOOL startsL
                 mark = u;
                 break;
             case kJoiner:
-                if (marks > 1 && !isLoose) adds = MIN(marks, (NSUInteger)most);
+                // U+200B divides words where no spaces are written, and a word of Burmese often ends in two or three marks.
+                if (marks > (u == 0x200B ? most : 1) && !isLoose) adds = MIN(marks, (NSUInteger)most);
                 else if (isAfterJoiner && (u == 0xAD || u == 0x34F)) adds = joined; // these two are slow after another one
                 if (marks && !isVirama(mark) && (u == 0x200C || u == 0x200D || isSelector)) result.slowsRow = YES;
                 marks = 0;
