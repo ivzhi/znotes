@@ -682,6 +682,68 @@ final class TableCellTests: TableTestCase {
         }
     }
 
+    // A space alone leaves the missing cells where the caret is, and the selection is the same after the redo.
+    func testRedoOfASpaceInAMissingCell() throws {
+        for row in ["| d |", "| d"] {
+            let text = "| a | b | c\n|---|---|---\n\(row)\n\nend"
+            for cell in [4, 5] {
+                for waits in [false, true] {
+                    func check(_ step: String, line: UInt = #line) throws {
+                        if waits { try until { $0["formatted"] as? Bool == true } }
+                        let what = "\(step), \(row.debugDescription), cell \(cell), waits: \(waits)"
+                        XCTAssertEqual(grid?.active?.cell, cell, what, line: line)
+                        XCTAssertEqual(tv.tableCell?.index, cell, what, line: line)
+                    }
+                    try open(text)
+                    enter(after: "| d")
+                    while let now = grid?.active?.cell, now < cell { try key(#selector(NSResponder.insertTab(_:))) }
+                    try write(" ")
+                    try check("typed")
+                    let typed = marked
+                    undo()
+                    XCTAssertEqual(tv.string, text)
+                    redo()
+                    XCTAssertEqual(marked, typed)
+                    try check("redone")
+                    // Where the space goes depends on the layer that has come, also without an undo; the letter is in the cell.
+                    try write("y")
+                    try until { $0["formatted"] as? Bool == true }
+                    try check("the next letter")
+                    XCTAssertEqual(cellEditor?.string.trimmingCharacters(in: .whitespaces), "y")
+                }
+            }
+        }
+    }
+
+    // What is typed in two missing cells is two steps of Undo, with the last `|` in the row and without it.
+    func testStepsOfTwoMissingCells() throws {
+        for (row, one, two) in [("| d |", "| d | x |", "| d | x | y |"), ("| d", "| d | x", "| d | x | y")] {
+            func text(_ row: String) -> String { "| a | b | c\n|---|---|---\n\(row)\n\nend" }
+            try open(text(row))
+            doc.undoManager.groupsByEvent = true
+            enter(after: "| d")
+            for s in ["x", "y"] {
+                // Not `key`: its group would be one more step.
+                try XCTUnwrap(cellEditor).doCommand(by: #selector(NSResponder.insertTab(_:)))
+                settle()
+                try XCTUnwrap(cellEditor).insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+                settle()
+            }
+            var steps = [tv.string]
+            while doc.undoManager.canUndo {
+                undo()
+                steps.append(tv.string)
+            }
+            XCTAssertEqual(steps, [text(two), text(one), text(row)])
+            redo()
+            XCTAssertEqual(tv.string, text(one))
+            XCTAssertEqual(grid?.active?.cell, 4, row)
+            redo()
+            XCTAssertEqual(tv.string, text(two))
+            XCTAssertEqual(grid?.active?.cell, 5, row)
+        }
+    }
+
     // The caret kept for a redo adds no step of Undo, and a word comes back as it was typed.
     func testStepsOfAWordInAMissingCell() throws {
         let text = "| a | b | c\n|---|---|---\n| d |\n\nend"

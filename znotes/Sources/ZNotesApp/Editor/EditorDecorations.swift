@@ -693,6 +693,7 @@ final class EditorDecorations {
 
     /// The next caret goes to this cell of the table.
     func choose(_ index: Int, of grid: TableGrid) { nextCell = Place(index, of: grid) }
+    func choose(row: Int, column: Int) { nextCell = Place(row: row, column: column) }
     private var nextCell: Place?
 
     /// The same for a plugin that has just put the caret there; its new layer may not have come yet. False: there is no one

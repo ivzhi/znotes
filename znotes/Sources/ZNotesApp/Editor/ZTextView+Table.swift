@@ -19,8 +19,7 @@ struct TableCell {
 
 /// The cell a redo brings the first text back to.
 struct HistoryCell {
-    var index: Int
-    var grid: TableGrid
+    var row: Int, column: Int
     /// So much of the edit follows the caret.
     var tail: Int
 }
@@ -58,7 +57,7 @@ extension ZTextView {
         if actionName == nil, change.edits.count == 1 {
             if cell.grid.cells[cell.index].missing != nil {
                 let tail = edit.range.location + edit.replacement.utf16.count - change.caret
-                keepForRedo(HistoryCell(index: change.cell, grid: change.grid, tail: tail))
+                keepForRedo(HistoryCell(row: cell.row, column: cell.column, tail: tail))
             }
             let isOneCharacter = edit.replacement.isEmpty && old.length == 0 && NSMaxRange(edit.range) == old.location
                 && text.rangeOfComposedCharacterSequence(at: edit.range.location) == edit.range
@@ -286,12 +285,14 @@ extension ZTextView {
     /// The first text of a missing cell brings the `|` around it, and there is no grid until the next layer: `cell` is known.
     func returnToCell(changed range: NSRange, known cell: HistoryCell?) {
         if let cell {
-            decorations?.choose(cell.index, of: cell.grid)
+            decorations?.choose(row: cell.row, column: cell.column)
         } else {
             guard let table = decorations?.shownTable(at: range), table.range.location <= range.location, NSMaxRange(range) <= NSMaxRange(table.range),
                   table.grid.cell(at: NSRange(location: range.location - table.range.location, length: range.length), in: text, at: table.range.location) != nil else { return }
         }
         setSelectedRange(NSRange(location: NSMaxRange(range) - (cell?.tail ?? 0), length: 0))
+        // Missing cells are all at one place of the text: another one, and the same selection.
+        if cell != nil { decorations?.selectionChanged() }
         scrollRangeToVisible(selectedRange())
     }
 }
