@@ -17,6 +17,13 @@ struct TableCell {
     var isInHeader: Bool { row == 0 }
 }
 
+/// The cell a redo brings the first text back to.
+struct HistoryCell {
+    var row: Int, column: Int
+    /// So much of the edit follows the caret.
+    var tail: Int
+}
+
 /// Typing and commands with the cursor in a cell. The cursor and the text are those of the document; `TableCellEditor` only
 /// shows them. So the same rules act for the keys, the menus, plugins, and wherever the focus is.
 extension ZTextView {
@@ -48,6 +55,10 @@ extension ZTextView {
         decorations?.expect(change, in: cell.table)
         defer { decorations?.expect(nil, in: cell.table) }
         if actionName == nil, change.edits.count == 1 {
+            if cell.grid.cells[cell.index].missing != nil {
+                let tail = edit.range.location + edit.replacement.utf16.count - change.caret
+                keepForRedo(HistoryCell(row: cell.row, column: cell.column, tail: tail))
+            }
             let isOneCharacter = edit.replacement.isEmpty && old.length == 0 && NSMaxRange(edit.range) == old.location
                 && text.rangeOfComposedCharacterSequence(at: edit.range.location) == edit.range
             if isOneCharacter { typeBackspace() } else { typePlain(edit.replacement, at: edit.range == old ? NSRange(location: NSNotFound, length: 0) : edit.range) }
@@ -261,11 +272,27 @@ extension ZTextView {
 
     // MARK: Undo
 
+    /// Registered ahead of the first text of a missing cell, so on redo it runs before the text is back. After the text it
+    /// would end the step of Undo, and the next letters would be another one.
+    private func keepForRedo(_ cell: HistoryCell) {
+        undoManager?.registerUndo(withTarget: self) { view in
+            if view.undoManager?.isRedoing == true { view.decorations?.redoneCell = cell }
+            view.keepForRedo(cell)
+        }
+    }
+
     /// Typing brings no selection back when it is undone. The caret goes to the cell where the text changed (FR-W20).
-    func returnToCell(changed range: NSRange) {
-        guard let table = decorations?.shownTable(at: range), table.range.location <= range.location, NSMaxRange(range) <= NSMaxRange(table.range),
-              table.grid.cell(at: NSRange(location: range.location - table.range.location, length: range.length), in: text, at: table.range.location) != nil else { return }
-        setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
+    /// The first text of a missing cell brings the `|` around it, and there is no grid until the next layer: `cell` is known.
+    func returnToCell(changed range: NSRange, known cell: HistoryCell?) {
+        if let cell {
+            decorations?.choose(row: cell.row, column: cell.column)
+        } else {
+            guard let table = decorations?.shownTable(at: range), table.range.location <= range.location, NSMaxRange(range) <= NSMaxRange(table.range),
+                  table.grid.cell(at: NSRange(location: range.location - table.range.location, length: range.length), in: text, at: table.range.location) != nil else { return }
+        }
+        setSelectedRange(NSRange(location: NSMaxRange(range) - (cell?.tail ?? 0), length: 0))
+        // Missing cells are all at one place of the text: another one, and the same selection.
+        if cell != nil { decorations?.selectionChanged() }
         scrollRangeToVisible(selectedRange())
     }
 }

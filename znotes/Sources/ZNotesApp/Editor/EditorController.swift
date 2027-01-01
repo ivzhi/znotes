@@ -558,7 +558,7 @@ final class EditorController: NSObject, NSTextViewDelegate, NSTextLayoutManagerD
         if unreportedHistoryChange { textView.didChangeText() }
         if let edited = decorations.historyEdit {
             decorations.historyEdit = nil
-            textView.returnToCell(changed: edited)
+            textView.returnToCell(changed: edited.range, known: edited.cell)
         }
     }
 

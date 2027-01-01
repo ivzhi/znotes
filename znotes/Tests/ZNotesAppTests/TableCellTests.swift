@@ -640,6 +640,156 @@ final class TableCellTests: TableTestCase {
         }
     }
 
+    // The first text of a missing cell comes with the `|` around it. After a redo the caret is after the text, not after them.
+    func testRedoOfTheFirstTextInAMissingCell() throws {
+        // The row, what is before the first text of the missing cells, what is after it, the first missing cell.
+        let rows = [("| d |", "| d |", " |", 5), ("| d | ", "| d |", " | ", 5), ("| d", "| d |", "", 5), ("d", "d |", "", 5),
+                    ("| d | e |", "| d | e |", " |", 6), ("| d | e", "| d | e |", "", 6)]
+        for (row, before, after, first) in rows {
+            let text = "| a | b | c | x\n|---|---|---|---\n\(row)\n| f | g | h | i\n\nend"
+            for cell in first...7 {
+                for waits in [false, true] {
+                    func check(_ typed: String, _ step: String, line: UInt = #line) throws {
+                        if waits { try until { $0["formatted"] as? Bool == true } }
+                        let what = "\(step), \(row.debugDescription), cell \(cell), waits: \(waits)"
+                        let new = before + String(repeating: "  |", count: cell - first) + " " + typed + after
+                        XCTAssertEqual(marked, text.replacingOccurrences(of: "\n\(row)\n", with: "\n\(new)\n"), what, line: line)
+                        XCTAssertEqual(grid?.active?.cell, cell, what, line: line)
+                    }
+                    try open(text)
+                    enter(after: first == 5 ? "\n" + before.prefix { $0 != "d" } + "d" : "| d | e")
+                    while let now = grid?.active?.cell, now < cell { try key(#selector(NSResponder.insertTab(_:))) }
+                    try write("z")
+                    try check("z¦", "typed")
+                    for _ in 0..<2 {
+                        undo()
+                        if waits { try until { $0["formatted"] as? Bool == true } }
+                        XCTAssertEqual(tv.string, text, "undone")
+                        XCTAssertEqual(grid?.active?.cell, cell, "undone, \(row.debugDescription)")
+                        redo()
+                        try check("z¦", "redone")
+                    }
+                    try write("y")
+                    try check("zy¦", "the next letter")
+                    // Also from another place of the text.
+                    undo()
+                    undo()
+                    select(0)
+                    redo()
+                    try check("z¦", "redone from another cell")
+                }
+            }
+        }
+    }
+
+    // A space alone leaves the missing cells where the caret is, and the selection is the same after the redo.
+    func testRedoOfASpaceInAMissingCell() throws {
+        for row in ["| d |", "| d"] {
+            let text = "| a | b | c\n|---|---|---\n\(row)\n\nend"
+            for cell in [4, 5] {
+                for waits in [false, true] {
+                    func check(_ step: String, line: UInt = #line) throws {
+                        if waits { try until { $0["formatted"] as? Bool == true } }
+                        let what = "\(step), \(row.debugDescription), cell \(cell), waits: \(waits)"
+                        XCTAssertEqual(grid?.active?.cell, cell, what, line: line)
+                        XCTAssertEqual(tv.tableCell?.index, cell, what, line: line)
+                    }
+                    try open(text)
+                    enter(after: "| d")
+                    while let now = grid?.active?.cell, now < cell { try key(#selector(NSResponder.insertTab(_:))) }
+                    try write(" ")
+                    try check("typed")
+                    let typed = marked
+                    undo()
+                    XCTAssertEqual(tv.string, text)
+                    redo()
+                    XCTAssertEqual(marked, typed)
+                    try check("redone")
+                    // Where the space goes depends on the layer that has come, also without an undo; the letter is in the cell.
+                    try write("y")
+                    try until { $0["formatted"] as? Bool == true }
+                    try check("the next letter")
+                    XCTAssertEqual(cellEditor?.string.trimmingCharacters(in: .whitespaces), "y")
+                }
+            }
+        }
+    }
+
+    // What is typed in two missing cells is two steps of Undo, with the last `|` in the row and without it.
+    func testStepsOfTwoMissingCells() throws {
+        for (row, one, two) in [("| d |", "| d | x |", "| d | x | y |"), ("| d", "| d | x", "| d | x | y")] {
+            func text(_ row: String) -> String { "| a | b | c\n|---|---|---\n\(row)\n\nend" }
+            try open(text(row))
+            doc.undoManager.groupsByEvent = true
+            enter(after: "| d")
+            for s in ["x", "y"] {
+                // Not `key`: its group would be one more step.
+                try XCTUnwrap(cellEditor).doCommand(by: #selector(NSResponder.insertTab(_:)))
+                settle()
+                try XCTUnwrap(cellEditor).insertText(s, replacementRange: NSRange(location: NSNotFound, length: 0))
+                settle()
+            }
+            var steps = [tv.string]
+            while doc.undoManager.canUndo {
+                undo()
+                steps.append(tv.string)
+            }
+            XCTAssertEqual(steps, [text(two), text(one), text(row)])
+            redo()
+            XCTAssertEqual(tv.string, text(one))
+            XCTAssertEqual(grid?.active?.cell, 4, row)
+            redo()
+            XCTAssertEqual(tv.string, text(two))
+            XCTAssertEqual(grid?.active?.cell, 5, row)
+        }
+    }
+
+    // The caret kept for a redo adds no step of Undo, and a word comes back as it was typed.
+    func testStepsOfAWordInAMissingCell() throws {
+        let text = "| a | b | c\n|---|---|---\n| d |\n\nend"
+        try open(text)
+        doc.undoManager.groupsByEvent = true
+        enter(after: "| d")
+        try key(#selector(NSResponder.insertTab(_:)))
+        func type(_ s: String) throws {
+            for c in s {
+                try XCTUnwrap(cellEditor).insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0))
+                settle()
+            }
+        }
+        func check(_ row: String, line: UInt = #line) {
+            XCTAssertEqual(marked, text.replacingOccurrences(of: "| d |", with: row), line: line)
+            XCTAssertEqual(grid?.active?.cell, 4, line: line)
+        }
+        try type("zyx")
+        check("| d | zyx¦ |")
+        undo()
+        check("| d | z¦ |")
+        undo()
+        XCTAssertEqual(tv.string, text)
+        redo()
+        check("| d | z¦ |")
+        redo()
+        check("| d | zyx¦ |")
+        XCTAssertFalse(doc.undoManager.canRedo)
+        try type("w")
+        check("| d | zyxw¦ |")
+
+        // Nothing follows the text in an open row, and the word is one step.
+        let openRow = "| a | b | c\n|---|---|---\n| d\n\nend", word = openRow.replacingOccurrences(of: "| d", with: "| d | zyx¦")
+        try open(openRow)
+        doc.undoManager.groupsByEvent = true
+        enter(after: "| d")
+        try key(#selector(NSResponder.insertTab(_:)))
+        try type("zyx")
+        XCTAssertEqual(marked, word)
+        undo()
+        XCTAssertEqual(tv.string, openRow)
+        redo()
+        XCTAssertEqual(marked, word)
+        XCTAssertFalse(doc.undoManager.canRedo)
+    }
+
     // A pasted text is one line of the cell, whatever breaks it has.
     func testPaste() throws {
         for lineBreak in ["\n", "\r", "\r\n"] {
