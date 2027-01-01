@@ -57,7 +57,7 @@ final class BreakFieldLongCharactersTests: XCTestCase {
 
     private static let units: [(name: String, unit: String)] = [
         ("virama", "\u{915}\u{94D}"), ("flags", "\u{1F1E6}"), ("accents", "\u{301}"), ("jamo", "\u{1100}"),
-        ("joined emoji", "\u{1F468}\u{200D}"),
+        ("joined emoji", "\u{1F468}\u{200D}"), ("marks", "\u{94D}\u{200C}"),
     ]
 
     private func chain(_ unit: String, _ length: Int) -> String { "a" + String(repeating: unit, count: length / unit.utf16.count) }
