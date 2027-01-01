@@ -511,6 +511,53 @@ final class TableCellTests: TableTestCase {
         }
     }
 
+    // The spaces typed at the end of an open row belong to no cell, and the missing cells are before them. The caret that went
+    // there before the next layer stays in its cell, and a deletion in it changes nothing.
+    func testDeletingInAMissingCellAfterTypedSpaces() throws {
+        let text = "| a | b | c\n|---|---|---\n| e\n\nend"
+        for cell in [4, 5] {
+            for typed in ["- ", "-  ", " "] {
+                for selector in [#selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)),
+                                 #selector(NSResponder.deleteWordBackward(_:)), #selector(NSResponder.deleteWordForward(_:))] {
+                    let what = "\(selector) in the cell \(cell) after \(typed.debugDescription)"
+                    try open(text)
+                    run("test-slow:200")
+                    enter(after: "| e")
+                    try write(typed)
+                    let expected = text.replacingOccurrences(of: "| e", with: "| e" + typed)
+                    XCTAssertEqual(tv.string, expected, what)
+                    try decorations.enter(cell, of: XCTUnwrap(grid, what))
+                    try until { $0["formatted"] as? Bool == true }
+                    settle()
+                    let view = try XCTUnwrap(cellEditor, what)
+                    XCTAssertEqual(view.string, "", what)
+                    // As a click does.
+                    view.setSelectedRange(NSRange(location: 0, length: 0))
+                    XCTAssertEqual(view.string, "", what)
+                    grouped { view.doCommand(by: selector) }
+                    settle()
+                    XCTAssertEqual(tv.string, expected, what)
+                    XCTAssertEqual(grid?.active?.cell, cell, what)
+                    run("test-slow:0")
+                }
+            }
+        }
+    }
+
+    // Words typed in the last cell of an open row stay in it, also when a new layer comes after a space.
+    func testWordsInTheLastCellOfAnOpenRow() throws {
+        for waits in [false, true] {
+            try open("| a | b | c\n|---|---|---\n| e\n\nend")
+            enter(after: "| e")
+            for c in " x  y" {
+                try write(String(c))
+                if waits { try until { $0["formatted"] as? Bool == true } }
+                XCTAssertEqual(grid?.active?.cell, 3, "after \(c), waits: \(waits)")
+            }
+            XCTAssertEqual(tv.string, "| a | b | c\n|---|---|---\n| e x  y\n\nend", "waits: \(waits)")
+        }
+    }
+
     // A pasted text is one line of the cell, whatever breaks it has.
     func testPaste() throws {
         for lineBreak in ["\n", "\r", "\r\n"] {

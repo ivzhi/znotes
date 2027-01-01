@@ -49,7 +49,7 @@ final class TableGridTests: XCTestCase {
     /// The text after an input in the cell with the cursor, or in the cell `cell`. Checks what the table is after it.
     private func type(_ new: String, _ marked: String, columns: Int = 2, cell: Int? = nil, line: UInt = #line) -> String? {
         let (text, selection) = read(marked)
-        guard let grid = Self.grid(text, columns: columns), let i = grid.cell(at: selection, known: cell) else { XCTFail("no cell", line: line); return nil }
+        guard let grid = Self.grid(text, columns: columns), let i = grid.cell(at: selection, known: cell, in: text) else { XCTFail("no cell", line: line); return nil }
         let shown = grid.shown(i, selection: selection, in: text, at: 0)
         guard let change = grid.change(i, shown: shown, replacing: selection, with: new, in: text, at: 0) else { return nil }
         let after = NSMutableString(string: text)
@@ -99,6 +99,22 @@ final class TableGridTests: XCTestCase {
     }
 
     // 38: the table of the plan.
+    /// Spaces at the end of an open row are after its missing cells, whatever put them there.
+    func testSpacesAtTheEndOfAnOpenRowAreAfterItsMissingCells() {
+        let head = "| a | b | c\n|---|---|---\n"
+        XCTAssertEqual(type(" ", head + "| e-¦\n| f", columns: 3), head + "| e- ¦\n| f")
+        XCTAssertEqual(type(" ", head + "| e- ¦\n| f", columns: 3, cell: 3), head + "| e-  ¦\n| f")
+        XCTAssertEqual(type("x", head + "| e- ¦\n| f", columns: 3, cell: 3), head + "| e- x¦\n| f")
+        XCTAssertEqual(type("- ", head + "| e¦\n| f", columns: 3, cell: 4), head + "| e | - ¦\n| f")
+        for (marked, new) in [("| e‹-›\n| f", "- "), ("| e‹- ›\n| f", "-")] {
+            let (old, range) = read(head + marked), text = NSMutableString(string: old)
+            text.replaceCharacters(in: range, with: new)
+            let after = Self.grid(old, columns: 3)?.edited([range], lengths: [new.utf16.count], in: text, at: 0)
+            // The spaces after the last cell are in no cell: an edit of them may be left to the plugin.
+            if let after { XCTAssertEqual(after.cells.map(\.range), Self.grid(text, columns: 3)?.cells.map(\.range), marked) }
+        }
+    }
+
     func testMissingCells() {
         XCTAssertEqual(type("x", "| a | b | c |\n|-|-|-|\n| 1 |¦", columns: 3, cell: 5), "| a | b | c |\n|-|-|-|\n| 1 |  | x¦ |")
         XCTAssertEqual(type("x", "| a | b | c |\n|-|-|-|\n1 | 2¦", columns: 3, cell: 5), "| a | b | c |\n|-|-|-|\n1 | 2 | x¦")

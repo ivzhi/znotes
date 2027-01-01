@@ -78,13 +78,20 @@ public struct TableGrid: Equatable, Sendable {
     // MARK: Which cell
 
     /// The cell of a selection: the one all of it is in, and for a cursor between the cells the one before it. Missing cells
-    /// of a row are all in one place, so `known`, the cell the cursor went to, counts while the cursor is there.
-    public func cell(at selection: NSRange, known: Int? = nil) -> Int? {
+    /// of a row are all in one place, so `known`, the cell the cursor went to, counts while the cursor is there. With the
+    /// `text` of the document and the table at `base` it also counts while the cursor is after the spaces that follow it: at the
+    /// end of a line they belong to no cell, and the next word goes after them.
+    public func cell(at selection: NSRange, known: Int? = nil, in text: NSString? = nil, at base: Int = 0) -> Int? {
         func has(_ c: Cell) -> Bool { c.place.location <= selection.location && NSMaxRange(selection) <= NSMaxRange(c.place) }
-        if let known, cells.indices.contains(known), has(cells[known]) { return known }
+        if let known, cells.indices.contains(known), has(cells[known]) || text.map({ isAfterSpaces(selection, of: known, in: $0, at: base) }) == true { return known }
         if let i = cells.firstIndex(where: { $0.missing == nil && has($0) }) ?? cells.firstIndex(where: has) { return i }
         guard selection.length == 0 else { return nil }
         return cells.lastIndex { $0.place.location <= selection.location } ?? 0
+    }
+
+    private func isAfterSpaces(_ selection: NSRange, of i: Int, in text: NSString, at base: Int) -> Bool {
+        let end = base + NSMaxRange(cells[i].place), caret = base + selection.location
+        return selection.length == 0 && end < caret && caret <= text.length && (end..<caret).allSatisfy { isSpace(text.character(at: $0)) }
     }
 
     /// What is shown and edited of a cell: its text, and the spaces after it up to the end of `selection`. They have just been
@@ -152,11 +159,19 @@ public struct TableGrid: Equatable, Sendable {
             // The row has a `|` at its end now, and what is typed after it gets one, too.
             if addsRight, k / columns == row { grid.cells[k].missing = .init(start: "", empty: k - i - 1, after: " |") }
         }
+        if isLast, !hasRight, !cell.isEmpty { grid.putMissing(after: i) }
         return Change(edits: edits, caret: shown.location + (addsLeft ? 2 : 0) + result.caret, grid: grid, cell: i)
     }
 
     /// No cell of the row is after it in the text.
     private func isLastInItsRow(_ i: Int) -> Bool { i % columns == columns - 1 || cells[i + 1].missing != nil }
+
+    /// The missing cells of an open row are right after the text of its last cell `i`: the spaces at the end of a line belong to
+    /// no cell. A caret after those spaces would be in the cell `i` with the next layer.
+    private mutating func putMissing(after i: Int) {
+        let place = NSRange(location: NSMaxRange(cells[i].place), length: 0)
+        for k in i + 1..<(i / columns + 1) * columns { (cells[k].place, cells[k].range) = (place, place) }
+    }
 
     /// The first text of a missing cell. The empty ones before it get into the row, too.
     private func addMissing(_ i: Int, _ new: String, at base: Int) -> Change? {
@@ -179,6 +194,10 @@ public struct TableGrid: Equatable, Sendable {
             } else {
                 grid.cells[k] = cells[k].moved(by: whole.utf16.count)
             }
+        }
+        if missing.after.isEmpty, !CellText.trimmed(result.text).isEmpty {
+            grid.cells[i] = Cell(place: CellText.withoutTail(" " + result.text) as NSString, at: grid.cells[i].place.location)
+            grid.putMissing(after: i)
         }
         return Change(edits: [TextEdit(NSRange(location: base + at, length: 0), whole)],
                       caret: base + at + before.utf16.count + result.caret, grid: grid, cell: i)
@@ -218,6 +237,7 @@ public struct TableGrid: Equatable, Sendable {
         var grid = self
         grid.cells[i] = Cell(place: (hasRight ? new : CellText.withoutTail(new)) as NSString, at: cells[i].place.location)
         for k in cells.indices where k > i { grid.cells[k] = cells[k].moved(by: delta) }
+        if isLastInItsRow(i), !hasRight { grid.putMissing(after: i) }
         return grid
     }
 }
