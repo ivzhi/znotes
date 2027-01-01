@@ -123,7 +123,7 @@ final class EditorDecorations {
     func set(_ decorations: [Decoration], layer: DecorationStore.LayerID, revision: UInt64) throws {
         // The grid with the unfinished text goes: the text stays in the document, and this layer is for the text before it.
         if let cell = composedCell, cell.table.layer == layer, !decorations.contains(where: { $0.isTable && $0.id == cell.table.id }) { cellEditor?.finishComposition() }
-        let hadCode = store.hasCode, change = try store.replace(layer, with: decorations, revision: revision, lines: lines)
+        let hadCode = store.hasCode, change = try store.replace(layer, with: decorations, revision: revision, lines: lines, text: textView.text)
         apply(change)
         // The language of a block or what is code in it may be another one: the lines that look different are found later.
         if hadCode || store.hasCode { editor?.colorsChanged() }
@@ -272,7 +272,7 @@ final class EditorDecorations {
             let selection = selection, first = selection.ranges.first ?? NSRange(location: 0, length: 0)
             if let open = openTable, store.table(at: first)?.id != open { openTable = nil }
             if first != matchRange { matchRange = nil }
-            outdated += store.select(selection, isMatch: matchRange != nil, openTable: openTable, lines: lines)
+            outdated += store.select(selection, isMatch: matchRange != nil, openTable: openTable, lines: lines, text: textView.text)
             tablesAreStale = tablesAreStale || store.hasTables || cell != nil
         }
         if holds == 0, tablesAreStale { updateTables() }
@@ -916,7 +916,7 @@ final class EditorDecorations {
         if let cell, cell.table == table.id, let editor = cellEditor, editor.superview === grid, cell.shown.location <= location, location <= NSMaxRange(cell.shown) {
             return textView.convert(editor.caretRect(at: location), from: editor)
         }
-        guard let i = table.grid.cell(at: NSRange(location: location - table.range.location, length: 0)) else { return nil }
+        guard let i = table.grid.cell(at: NSRange(location: location - table.range.location, length: 0), in: textView.text, at: table.range.location) else { return nil }
         var r = textView.convert(grid.textRect(of: i), from: grid)
         r.size.width = 0
         return r

@@ -261,12 +261,14 @@ public final class DecorationStore {
         /// A block or several cursors.
         var isMultiple = false
         var tables = TableFocus()
+        /// Of the document: the spaces at the end of a row are in the place of no cell.
+        var text: NSString?
 
         func reveals(_ d: Decoration, in layer: LayerID) -> Bool {
             guard d.replacesSource else { return false }
             if isMultiple, DecorationStore.overlaps(lines, d.range) { return true }
             if d.isBelow, d.reveal == .never { return true }
-            if d.isTable, !isMultiple { return tables.reveals(d, id: WidgetID(layer: layer, id: d.id)) }
+            if d.isTable, !isMultiple { return tables.reveals(d, id: WidgetID(layer: layer, id: d.id), in: text) }
             switch d.reveal {
             case .never: return false
             case .onItsLines: return DecorationStore.overlaps(lines, d.range)
@@ -290,7 +292,7 @@ public final class DecorationStore {
             self.open = open
         }
 
-        fileprivate func reveals(_ d: Decoration, id: WidgetID) -> Bool {
+        fileprivate func reveals(_ d: Decoration, id: WidgetID, in text: NSString?) -> Bool {
             let touches = selection.location <= NSMaxRange(d.range) && d.range.location <= NSMaxRange(selection)
             guard touches else { return false }
             if open == id { return true }
@@ -299,7 +301,7 @@ public final class DecorationStore {
             if isMatch { return true }
             // Taken whole, or a part of one cell. Anything else would not be seen.
             if selection.location <= d.range.location, NSMaxRange(selection) >= NSMaxRange(d.range) { return false }
-            return d.table?.cell(at: NSRange(location: selection.location - d.range.location, length: selection.length)) == nil
+            return d.table?.cell(at: NSRange(location: selection.location - d.range.location, length: selection.length), in: text, at: d.range.location) == nil
         }
     }
 
@@ -326,9 +328,9 @@ public final class DecorationStore {
 
     /// Puts `decorations` in place of everything the layer had. Those with the same start keep their order.
     /// Ranges are checked against the length of the text only: whether one splits a surrogate pair is up to the caller.
-    public func replace(_ id: LayerID, with decorations: [Decoration], revision: UInt64, lines: LineIndex) throws -> Change {
+    public func replace(_ id: LayerID, with decorations: [Decoration], revision: UInt64, lines: LineIndex, text: NSString? = nil) throws -> Change {
         guard revision == self.revision else { throw Refusal.stale }
-        let focus = focus(in: lines)
+        let focus = focus(in: lines, text)
         var change = Change(), items: [Item] = [], widgets: [UInt64: Decoration.WidgetKind] = [:]
         items.reserveCapacity(decorations.count)
         for d in decorations {
@@ -560,14 +562,15 @@ public final class DecorationStore {
 
     /// The selection changed: returns the lines where a source is shown or hidden now. The selection is taken as it is,
     /// also inside something hidden. While the mouse button is down the editor does not call it.
-    public func select(_ selection: PluginSelection, isMatch: Bool = false, openTable: WidgetID? = nil, lines: LineIndex) -> [NSRange] {
+    /// With the `text` a selection of spaces at the end of a row of a table is in its last cell, as for the editor.
+    public func select(_ selection: PluginSelection, isMatch: Bool = false, openTable: WidgetID? = nil, lines: LineIndex, text: NSString? = nil) -> [NSRange] {
         isMultiple = selection.kind != .linear
         tableFocus = TableFocus(selection: selection.ranges.first ?? NSRange(location: 0, length: 0), isMatch: isMatch, open: openTable)
         places = isMultiple ? selection.ranges : selection.ranges.flatMap { r in
             // Only the ends of an ordinary selection count.
             [NSRange(location: r.location, length: 0), NSRange(location: NSMaxRange(r), length: 0)]
         }
-        let focus = focus(in: lines)
+        let focus = focus(in: lines, text)
         var changed: [NSRange] = []
         for l in layers.indices {
             for c in layers[l].chunks.indices {
@@ -687,9 +690,9 @@ public final class DecorationStore {
     /// Some style has code to color.
     public var hasCode: Bool { layers.contains { $0.hasCode } }
 
-    private func focus(in lines: LineIndex) -> Focus {
+    private func focus(in lines: LineIndex, _ text: NSString?) -> Focus {
         Focus(places: Self.joined(places),
-              lines: Self.joined(places.map { Self.lines(from: $0.location, to: NSMaxRange($0), lines) }), isMultiple: isMultiple, tables: tableFocus)
+              lines: Self.joined(places.map { Self.lines(from: $0.location, to: NSMaxRange($0), lines) }), isMultiple: isMultiple, tables: tableFocus, text: text)
     }
 
     // MARK: Drawing

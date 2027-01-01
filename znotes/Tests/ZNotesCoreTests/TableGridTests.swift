@@ -114,6 +114,26 @@ final class TableGridTests: XCTestCase {
         }
     }
 
+    /// The spaces at the end of an open row are of its last cell for a selection and for a caret nobody has put in another one.
+    func testSelectionWithTheSpacesAtTheEndOfAnOpenRow() {
+        let short = "| a | b | c\n|---|---|---\n", full = "| a | b\n|---|---\n| d "
+        for (head, columns, cell) in [(short, 3, 3), (full, 2, 3)] {
+            XCTAssertEqual(type("|", head + "| ‹e  ›\n| f", columns: columns), head + "| \\|¦\n| f")
+            XCTAssertEqual(type("x", head + "| e‹ › \n| f", columns: columns), head + "| ex¦ \n| f")
+            XCTAssertEqual(type("x", head + "| e ¦ \n| f", columns: columns), head + "| e x¦ \n| f")
+            for marked in ["| ‹e ›", "| e‹ › ", "| e ‹ ›", "| e ¦ ", "| e  ¦"] {
+                let (text, selection) = read(head + marked + "\n| f")
+                XCTAssertEqual(Self.grid(text, columns: columns)?.cell(at: selection, in: text), cell, marked)
+            }
+        }
+        XCTAssertEqual(type("", short + "| ‹e ›\n| f", columns: 3), short + "| ¦ |\n| f")
+        // Not past the line, and not past a `|`.
+        for marked in ["| ‹e \n›| f", "| ‹e | ›\n| f"] {
+            let (text, selection) = read(short + marked)
+            XCTAssertNil(Self.grid(text, columns: 3)?.cell(at: selection, in: text), marked)
+        }
+    }
+
     // 38: the table of the plan.
     func testMissingCells() {
         XCTAssertEqual(type("x", "| a | b | c |\n|-|-|-|\n| 1 |¦", columns: 3, cell: 5), "| a | b | c |\n|-|-|-|\n| 1 |  | x¦ |")

@@ -558,6 +558,88 @@ final class TableCellTests: TableTestCase {
         }
     }
 
+    /// Open rows: a short one, the last line of its table or not, and a full one. The number is that of the cell after `e`.
+    private static let openRows = [("| a | b\n|---|---\n| c | d\n| e\n| f | g\n\nend", 4), ("| a | b\n|---|---\n| c | d\n| e\n\nend", 4),
+                                   ("| a | b | c\n|---|---|---\n| c | d | e\n| f\n\nend", 5)]
+
+    // A selection with the spaces typed at the end of an open row is in its cell: what replaces it follows the rules of the table.
+    func testSelectionWithTypedSpacesInAnOpenRow() throws {
+        for (text, cell) in Self.openRows {
+            for waits in [false, true] {
+                for typed in ["x ", "x  "] {
+                    for new in ["", "|", "y"] {
+                        let what = "\(text.debugDescription), \(typed.debugDescription), \(new.debugDescription), waits: \(waits)"
+                        try open(text)
+                        let rows = try XCTUnwrap(grid, what).grid.rows
+                        enter(after: "| e")
+                        try write(" " + typed)
+                        if waits { try until { $0["formatted"] as? Bool == true } }
+                        try key(#selector(NSResponder.moveWordLeftAndModifySelection(_:)))
+                        XCTAssertEqual(marked, text.replacingOccurrences(of: "| e", with: "| e ‹\(typed)›"), what)
+                        XCTAssertEqual(grid?.active?.cell, cell, what)
+                        if new.isEmpty { try key(#selector(NSResponder.deleteBackward(_:))) } else { try write(new) }
+                        try until { $0["formatted"] as? Bool == true }
+                        XCTAssertEqual(tv.string, text.replacingOccurrences(of: "| e", with: "| e " + (new == "|" ? "\\|" : new)), what)
+                        XCTAssertEqual(grid?.active?.cell, cell, what)
+                        XCTAssertEqual(grid?.grid.rows, rows, what)
+                    }
+                }
+            }
+        }
+    }
+
+    // Without any text left the short row gets its `|`, and the rows under it stay in the table.
+    func testDeletingAllOfAnOpenRowWithATypedSpace() throws {
+        for (text, cell) in Self.openRows {
+            try open(text)
+            let rows = try XCTUnwrap(grid).grid.rows
+            enter(after: "| e")
+            try write("x ")
+            try key(#selector(NSResponder.moveWordLeftAndModifySelection(_:)))
+            try key(#selector(NSResponder.deleteBackward(_:)))
+            try until { $0["formatted"] as? Bool == true }
+            XCTAssertEqual(tv.string, text.replacingOccurrences(of: "| e", with: cell == 4 ? "|  |" : "| "), text)
+            XCTAssertEqual(grid?.active?.cell, cell, text)
+            XCTAssertEqual(grid?.grid.rows, rows, text)
+        }
+    }
+
+    // The caret among the typed spaces stays in the cell, whatever brought it there.
+    func testCaretAmongTypedSpacesInAnOpenRow() throws {
+        for (text, cell) in Self.openRows {
+            for waits in [false, true] {
+                func check(_ row: String, _ step: String, line: UInt = #line) throws {
+                    if waits { try until { $0["formatted"] as? Bool == true } }
+                    XCTAssertEqual(marked, text.replacingOccurrences(of: "| e", with: row), "\(step), waits: \(waits)", line: line)
+                    XCTAssertEqual(grid?.active?.cell, cell, "\(step), \(text.debugDescription), waits: \(waits)", line: line)
+                }
+                try open(text)
+                enter(after: "| e")
+                try write("  ")
+                try check("| e  ¦", "typed")
+                try key(#selector(NSResponder.moveLeft(_:)))
+                try check("| e ¦ ", "left")
+                try write("x")
+                try check("| e x¦ ", "a letter")
+
+                try open(text)
+                enter(after: "| e")
+                try write(" ")
+                undo()
+                try check("| e¦", "undone")
+                redo()
+                try check("| e ¦", "redone")
+                try write(" ")
+                undo()
+                try check("| e ¦", "the second undone")
+                redo()
+                try check("| e  ¦", "the second redone")
+                try write("x")
+                try check("| e  x¦", "a letter after it")
+            }
+        }
+    }
+
     // A pasted text is one line of the cell, whatever breaks it has.
     func testPaste() throws {
         for lineBreak in ["\n", "\r", "\r\n"] {
