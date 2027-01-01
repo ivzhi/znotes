@@ -169,7 +169,10 @@ final class EditorDecorations {
             blocks[i].range = old.shifted(byEdit: edited, changeInLength: delta)
             if blocks[i].range.touches(edited) { blocks[i].wanted = nil }
         }
-        if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing { historyEdit = edited }
+        if let undo = textView.undoManager, undo.isUndoing || undo.isRedoing {
+            historyEdit = (edited, redoneCell)
+            redoneCell = nil
+        }
         // TextKit asks for the edited paragraph again anyway.
         let gone = store.edit(edits ?? [.init(NSRange(location: edited.location, length: edited.length - delta), length: edited.length)],
                               revision: revision, lines: lines, text: textView.text, table: expected.map { ($0.id, $0.change.grid) })
@@ -655,7 +658,9 @@ final class EditorDecorations {
     /// The edit of a cell being made.
     private var expected: (id: DecorationStore.WidgetID, change: TableGrid.Change)?
     /// What Undo or Redo changed last.
-    var historyEdit: NSRange?
+    var historyEdit: (range: NSRange, cell: HistoryCell?)?
+    /// The cell of the edit that Redo makes next.
+    var redoneCell: HistoryCell?
     /// Where the text of the composition will go, or a finished one has just gone.
     private var composedCell: TableCell? { cellEditor?.isComposing == true ? cell : nil }
 
