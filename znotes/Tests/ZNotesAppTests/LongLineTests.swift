@@ -389,6 +389,22 @@ final class LongLineTests: XCTestCase {
         XCTAssertEqual(tv.text.length, 400_001)
     }
 
+    /// Lines of marks without letters: the first screen, a key, the next pages.
+    func testLinesOfMarksAreShown() {
+        let line = "x" + String(repeating: "\u{94d}\u{200c}", count: 4_998), start = ProcessInfo.processInfo.systemUptime
+        make(Array(repeating: line, count: 30).joined(separator: "\n"))
+        window.display()
+        show(1)
+        tv.insertText("y", replacementRange: NSRange(location: NSNotFound, length: 0))
+        window.display()
+        for _ in 0..<3 {
+            tv.scrollPageDown(nil)
+            window.display()
+        }
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 5)
+        XCTAssertTrue(paragraphsMatchTheText("lines of marks"))
+    }
+
     /// ⌃Y brings back what ⌃K deleted last, not something older.
     func testYankAfterKillingALongLine() {
         let text = "first\n" + Self.words + "\nthird", length = (Self.words as NSString).length

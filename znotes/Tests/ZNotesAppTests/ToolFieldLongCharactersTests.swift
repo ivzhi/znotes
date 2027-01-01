@@ -31,6 +31,7 @@ final class ToolFieldLongCharactersTests: XCTestCase {
         ("accents", "a" + String(repeating: "\u{301}", count: 9_800)),
         ("jamo", String(repeating: "\u{1100}", count: 9_800)),
         ("joined emoji", String(repeating: "\u{1F468}\u{200D}", count: 3_200)),
+        ("marks", String(repeating: "\u{94D}\u{200C}", count: 4_900)),
     ]
 
     private func makeWindow() -> RegexWindowController {
@@ -165,6 +166,7 @@ final class ToolFieldLongCharactersTests: XCTestCase {
         "a" + String(repeating: "\u{301}", count: 60_000),
         String(repeating: "\u{1100}", count: 60_000),
         String(repeating: "\u{1F468}\u{200D}", count: 20_000),
+        String(repeating: "\u{94D}\u{200C}", count: 30_000),
     ]
 
     private func assertQuick(_ what: String, file: StaticString = #filePath, line: UInt = #line, _ work: () -> Void) {
