@@ -315,6 +315,25 @@
       if (to) to.appendChild(node); else out.push(node);
       return node;
     };
+    /** What can be allowed, each with its list and a button. */
+    const asks = (needs, turn, box) => {
+      for (const need of needs) {
+        add('p', '', need.text, box);
+        const list = add('ul', '', '', box);
+        for (const name of need.list) add('code', '', name, add('li', '', '', list));
+        const button = add('button', '', need.button, box);
+        button.type = 'button';
+        button.tabIndex = 0;
+        button.disabled = Boolean(need.sent);
+        // It says which list the reader has seen: another one may be on its way.
+        button.press = () => {
+          // The second click of a double click may come when the next question is already there.
+          if (performance.now() - question.since < READ) return;
+          need.sent = button.disabled = true;
+          post(`include ${number} ${turn} ${need.what}`);
+        };
+      }
+    };
     // A text with an error may have no list: then it is the one of the old picture, and there is nothing to choose.
     const list = bad?.views.length ? bad : good;
     if (list?.views.length) {
@@ -343,22 +362,7 @@
           said.append(bad.error.slice(bad.at.length));
         } else said.append(bad.error);
       }
-      for (const need of bad.needs) {
-        add('p', '', need.text, box);
-        const list = add('ul', '', '', box);
-        for (const name of need.list) add('code', '', name, add('li', '', '', list));
-        const button = add('button', '', need.button, box);
-        button.type = 'button';
-        button.tabIndex = 0;
-        button.disabled = Boolean(need.sent);
-        // It says which list the reader has seen: another one may be on its way.
-        button.press = () => {
-          // The second click of a double click may come when the next question is already there.
-          if (performance.now() - question.since < READ) return;
-          need.sent = button.disabled = true;
-          post(`include ${number} ${bad.turn} ${need.what}`);
-        };
-      }
+      asks(bad.needs, bad.turn, box);
       add('p', 'engine', bad.engine, box);
     }
     if (good) {
@@ -381,6 +385,8 @@
       }
       for (const text of good.captions) add('figcaption', '', text, figure);
       if (note) add('figcaption', '', note, figure);
+      // The picture is there without its theme or icons.
+      if (good.offers.length && !bad) asks(good.offers, good.turn, add('div', 'offers', '', figure));
     } else if (source.text) {
       add('code', '', source.text, add('pre', ''));
     }
@@ -533,7 +539,8 @@
     }
   }
 
-  const INCLUDES = /^\s*!(include|theme)/m;
+  /** Also of Structurizr: its themes and icons are files too. */
+  const INCLUDES = /^\s*(!include|!theme|themes?\s|icon\s|workspace\s+"?extends\b)/im;
   function askAgain(which) {
     for (const holder of document.getElementsByClassName('diagram')) if (which(holder)) holder.asked = null;
     askNear();
@@ -571,6 +578,14 @@
     ask(holder);
   }
 
+  /** Notes when a question has come to the place of another one. */
+  function questioned(holder, needs) {
+    const said = needs.length ? JSON.stringify(needs) : holder.question.said;
+    if (said !== holder.question.said) {
+      holder.question = { said, since: holder.question.said ? performance.now() : -Infinity };
+    }
+  }
+
   /** The answer of diagram.rs. One to an older text is better than nothing if it is a picture. */
   function drawn(number, turn, answer) {
     const holder = holders.get(number)?.deref();
@@ -586,10 +601,7 @@
       // The picture of another view is not an old one of this.
       if (switched) Object.assign(holder, { good: null, zoom: null });
       holder.bad = { ...answer, turn, source: asked };
-      const said = answer.needs.length ? JSON.stringify(answer.needs) : holder.question.said;
-      if (said !== holder.question.said) {
-        holder.question = { said, since: holder.question.said ? performance.now() : -Infinity };
-      }
+      questioned(holder, answer.needs);
       redraw(holder);
       return;
     }
@@ -602,6 +614,7 @@
       holder.good = { ...answer, turn, image, source: asked };
       holder.bad = null;
       holder.tries = 0;
+      questioned(holder, answer.offers);
       redraw(holder);
     });
     // The plugin does not keep pictures for ever.
@@ -807,7 +820,7 @@
       askAgain((holder) => holder.bad || INCLUDES.test(holder.source.text));
     },
     /** Something that diagrams waited for is there. */
-    again() { askAgain((holder) => holder.bad); },
+    again() { askAgain((holder) => holder.bad || holder.good?.offers.length); },
     act,
     /** A command of the menu; `at`: where the cursor is, or null; `keyboard`: the page has it. */
     command: (name, at, keyboard) => act(name, chosen(at, keyboard)),

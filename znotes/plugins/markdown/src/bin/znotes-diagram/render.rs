@@ -1,8 +1,8 @@
 //! Pixels of a clean SVG, for the places that show no SVG themselves.
 
-use crate::diagram_wire::Part;
+use crate::diagram_wire::{Icon, Part};
 use crate::raster::Raster;
-use resvg::tiny_skia::{Color, ColorU8, Pixmap, Transform};
+use resvg::tiny_skia::{Color, ColorU8, IntSize, Pixmap, Transform};
 use resvg::usvg::{self, fontdb::Database, FontdbResolver, ImageHrefResolver, ImageKind, Options, Resolvers, Tree};
 use std::sync::Arc;
 
@@ -54,11 +54,21 @@ impl Render {
 
 /// A picture as an address with the picture in it. `pixels`: red, green, blue and alpha, not multiplied.
 pub fn png(width: u32, height: u32, pixels: &[u8]) -> Option<String> {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut picture = Pixmap::new(width, height)?;
     for (to, from) in picture.pixels_mut().iter_mut().zip(pixels.chunks_exact(4)) {
         *to = ColorU8::from_rgba(from[0], from[1], from[2], from[3]).premultiply();
     }
+    address(&picture)
+}
+
+/// The same for pixels whose colors are multiplied by alpha.
+pub fn png_of(icon: &Icon) -> Option<String> {
+    let size = IntSize::from_wh(icon.width, icon.height)?;
+    address(&Pixmap::from_vec(icon.pixels.to_vec(), size)?)
+}
+
+fn address(picture: &Pixmap) -> Option<String> {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::from("data:image/png;base64,");
     for three in picture.encode_png().ok()?.chunks(3) {
         let n = (0..3).fold(0u32, |n, i| n << 8 | u32::from(*three.get(i).unwrap_or(&0)));

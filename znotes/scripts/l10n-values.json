@@ -614,6 +614,9 @@
     "The colors in lines {} were not applied: they must be #rrggbb or a known color name": [
       "numbers of lines, such as “4, 7”"
     ],
+    "The icon cannot be read: {}": [
+      "address or path of an icon"
+    ],
     "The numbers in lines {} were not applied as written: they must be whole numbers within the limits": [
       "numbers of lines, such as “4, 7”"
     ],
@@ -648,6 +651,12 @@
       "why, a message of macOS"
     ],
     "The styling in lines {} is not supported and was skipped": [
+      "numbers of lines, such as “4, 7”"
+    ],
+    "The theme cannot be read, it is not JSON: {}": [
+      "address or path of a theme, a file with colors and shapes"
+    ],
+    "The themes and icons in lines {} are not loaded: their addresses are put together from another file": [
       "numbers of lines, such as “4, 7”"
     ],
     "There is no element, relationship or view named {}": [

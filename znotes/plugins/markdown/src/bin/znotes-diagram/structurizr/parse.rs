@@ -2,7 +2,8 @@
 
 use super::expression::{Finder, For};
 use super::model::{check_name, At, Deployed, Element, Group, Implied, Kind, Model, Named, Properties, Relation, Said};
-use super::styles::{self, Dash, Look, Scheme, Styles};
+use super::styles::{self, Look, Scheme, Sheet, Styles};
+use super::theme::{self, Style};
 use super::*;
 use crate::diagram_wire::{ViewKind, ASKS_FOR_BASE, LARGEST_FILES, MOST_LINKS, MOST_VIEWS};
 use crate::structurizr_lines::{is_json_name, lines, words, Line, Values, DEEPEST_INCLUDE, EXTENDS_WORD, LONGEST_PATH};
@@ -133,6 +134,12 @@ pub struct Work {
     pub no_style: Vec<(u32, String)>,
     pub no_color: Vec<(u32, String)>,
     pub no_number: Vec<(u32, String)>,
+    /// Themes and icons whose names the plugin has not found in the text: they are put together from another file.
+    pub foreign: Vec<(u32, String)>,
+    /// Names of themes that are no themes.
+    pub bad_themes: Vec<String>,
+    /// All icons that styles name.
+    pub icons: Vec<(By, Rc<str>)>,
     /// What the author calls kinds of elements, by the names that Structurizr has for them.
     pub terms: HashMap<&'static str, Rc<str>>,
 }
@@ -286,6 +293,11 @@ struct Parser {
     line: u32,
     /// The line ends with `{`, and nothing has taken it yet.
     opens: bool,
+    /// The text it is in, as in `Link`.
+    file: u32,
+    /// Themes that have been read.
+    themes: HashSet<u32>,
+    of_icons: HashMap<(By, Rc<str>), u32>,
     /// What the last line includes or extends.
     asks: Option<Asks>,
     /// The workspace goes on with that of another file, and there is something in it: its elements may be declared again.
@@ -390,7 +402,8 @@ impl Parser {
                 texts.open(file, text, base.take(), places)?;
             } else if let Some(line) = reading.lines.next() {
                 self.line = reading.start + line.number;
-                self.read(line).map_err(|w| w.at(self.line))?;
+                self.file = reading.file;
+                self.read(line, files).map_err(|w| w.at(self.line))?;
                 if let Some(asks) = self.asks.take() {
                     let is_base = asks.is_base;
                     texts.include(asks, self.line)?;
@@ -507,7 +520,7 @@ fn word(words: &[String], i: usize) -> &str {
 }
 
 impl Parser {
-    fn read(&mut self, line: Line) -> Result<()> {
+    fn read(&mut self, line: Line, files: &Files) -> Result<()> {
         let text = line.text.trim();
         let place = self.blocks.last().map(|b| b.place.clone());
         if text.is_empty() && line.block.is_none() || is_remark(text) {
@@ -568,7 +581,7 @@ impl Parser {
         if words.len() >= 3 && words[1] == "=" {
             id = words.drain(..2).next();
         }
-        self.statement(place, id, &words)?;
+        self.statement(place, id, &words, files)?;
         if std::mem::take(&mut self.opens) {
             return wrong(Says::Unexpected, &["{"]);
         }
@@ -631,7 +644,7 @@ impl Parser {
         }
     }
 
-    fn statement(&mut self, place: Option<Place>, id: Option<String>, words: &[String]) -> Result<()> {
+    fn statement(&mut self, place: Option<Place>, id: Option<String>, words: &[String], files: &Files) -> Result<()> {
         if let Some(Place::Properties(owner)) = place {
             self.property(&owner, words)?;
             return self.may_open(Place::Skipped);
@@ -700,6 +713,9 @@ impl Parser {
                 }
                 Ok(())
             }
+            Place::Views | Place::Styles(_) if first == "theme" || first == "themes" => {
+                self.theme(&first, words, files)
+            }
             Place::Views => self.in_views(&first, words),
             Place::View(v) | Place::Parallel(v) => self.in_view(v, &first, words),
             Place::Step(_) => wrong(Says::Unexpected, &[&words[0]]),
@@ -711,9 +727,9 @@ impl Parser {
                 }
                 "light" if scheme == Scheme::Any => self.must_open(Place::Styles(Scheme::Light), "light {"),
                 "dark" if scheme == Scheme::Any => self.must_open(Place::Styles(Scheme::Dark), "dark {"),
-                "theme" | "themes" => self.no_style(words),
                 _ => wrong(Says::Unexpected, &[&words[0]]),
             },
+            Place::Style(false, scheme, tag) if first == "icon" => self.icon(scheme, tag, words, files),
             Place::Style(of_relations, scheme, tag) => self.in_style(of_relations, scheme, tag, &first, words),
             Place::Terminology => self.term(&first, words),
             _ => Ok(()),
@@ -1394,12 +1410,65 @@ impl Parser {
         self.may_open(Place::Skipped)
     }
 
+    fn theme(&mut self, first: &str, words: &[String], files: &Files) -> Result<()> {
+        match first {
+            "theme" => check(words, 1, 1, "theme <default|url|file>")?,
+            _ => check(words, 1, usize::MAX - 1, "themes <default|url|file> [default|url|file]")?,
+        }
+        for name in &words[1..] {
+            let number = match files.themes.get(&(self.file, &**name)) {
+                // Why it is not there, the plugin says.
+                Some(0) => continue,
+                Some(number) if !self.themes.insert(*number) => continue,
+                Some(number) => *number,
+                None => {
+                    self.work.foreign.push((self.line, name.clone()));
+                    continue;
+                }
+            };
+            let Some(styles) = theme::read(&files.styling.themes[number as usize - 1]) else {
+                self.work.bad_themes.push(name.clone());
+                continue;
+            };
+            let mut sheet = Sheet::default();
+            for Style { of_relations, tag, scheme, mut look, icon } in styles {
+                if tag.is_empty() || tag.len() > LONGEST_NAME {
+                    continue;
+                }
+                look.icon = icon.map(|name| self.icon_number(By::Theme(number), &name));
+                sheet.add(of_relations, scheme, tag.into(), look);
+            }
+            self.work.styles.themes.push(sheet);
+        }
+        Ok(())
+    }
+
+    fn icon(&mut self, scheme: Scheme, tag: Rc<str>, words: &[String], files: &Files) -> Result<()> {
+        check(words, 1, 1, "icon <file|url>")?;
+        let (by, name) = (By::Text(self.file), &*words[1]);
+        if !files.icons.contains_key(&(by, name)) {
+            self.work.foreign.push((self.line, name.into()));
+            return Ok(());
+        }
+        let icon = Some(self.icon_number(by, name));
+        self.work.styles.own.add(false, scheme, tag, Look { icon, ..Look::default() });
+        Ok(())
+    }
+
+    fn icon_number(&mut self, by: By, name: &str) -> u32 {
+        let name: Rc<str> = name.into();
+        let icons = &mut self.work.icons;
+        *self.of_icons.entry((by, name.clone())).or_insert_with(|| {
+            icons.push((by, name));
+            icons.len() as u32 - 1
+        })
+    }
+
     fn in_views(&mut self, first: &str, words: &[String]) -> Result<()> {
         // Where the key is, and how many words come before it.
         let (kind, key, grammar) = match first {
             "styles" => return self.must_open(Place::Styles(Scheme::Any), "styles {"),
             "terminology" => return self.must_open(Place::Terminology, "terminology {"),
-            "theme" | "themes" => return self.no_style(words),
             "systemlandscape" => (ViewKind::Landscape, 1, "systemLandscape [key] [description] {"),
             "systemcontext" => {
                 (ViewKind::Context, 2, "systemContext <software system identifier> [key] [description] {")
@@ -1555,23 +1624,11 @@ impl Parser {
         first: &str,
         words: &[String],
     ) -> Result<()> {
-        // There are no icons yet, and the layout chooses the way of a line itself.
-        const OF_ELEMENTS: [&str; 2] = ["icon", "iconposition"];
+        // The layout chooses the way of a line itself.
         const OF_RELATIONS: [&str; 2] = ["routing", "jump"];
         let value = word(words, 1);
         let mut look = Look::default();
-        let numbered = match (of_relations, first) {
-            (false, "width") => Some((&mut look.width, 50, 2000)),
-            (false, "height") => Some((&mut look.height, 50, 2000)),
-            (false, "strokewidth") => Some((&mut look.stroke_width, 1, 10)),
-            (true, "width") => Some((&mut look.width, 50, 1000)),
-            (true, "thickness") => Some((&mut look.thickness, 1, 10)),
-            (true, "position") => Some((&mut look.position, 0, 100)),
-            (_, "fontsize") => Some((&mut look.font_size, 8, 72)),
-            (_, "opacity") => Some((&mut look.opacity, 0, 100)),
-            _ => None,
-        };
-        if let Some((field, least, most)) = numbered {
+        if let Some((field, least, most)) = styles::numbered(&mut look, of_relations, first) {
             check(words, 1, 1, &format!("{} <number>", words[0]))?;
             let (number, is_bad) = styles::number(value, least, most);
             *field = number;
@@ -1590,21 +1647,24 @@ impl Parser {
                 }
                 "style" | "dashed" if of_relations => {
                     check(words, 1, 1, "style <solid|dashed|dotted>")?;
-                    look.dash = Some(match (first, value.to_ascii_lowercase().as_str()) {
-                        ("style", "solid") | ("dashed", "false") => Dash::Solid,
-                        ("style", "dashed") | ("dashed", "true") => Dash::Dashed,
-                        ("style", "dotted") => Dash::Dotted,
-                        _ => return wrong(Says::WrongValue, &[value]),
-                    });
+                    let dash = match (first, value.to_ascii_lowercase().as_str()) {
+                        ("dashed", "true") => Some(styles::dashed(true)),
+                        ("dashed", "false") => Some(styles::dashed(false)),
+                        ("style", _) => styles::dash(value),
+                        _ => None,
+                    };
+                    let Some(dash) = dash else { return wrong(Says::WrongValue, &[value]) };
+                    look.dash = Some(dash);
                 }
                 "border" if !of_relations => {
                     check(words, 1, 1, "border <solid|dashed|dotted>")?;
-                    look.dash = Some(match value.to_ascii_lowercase().as_str() {
-                        "solid" => Dash::Solid,
-                        "dashed" => Dash::Dashed,
-                        "dotted" => Dash::Dotted,
-                        _ => return wrong(Says::WrongValue, &[value]),
-                    });
+                    let Some(dash) = styles::dash(value) else { return wrong(Says::WrongValue, &[value]) };
+                    look.dash = Some(dash);
+                }
+                "iconposition" if !of_relations => {
+                    check(words, 1, 1, "iconPosition <Top|Bottom|Left>")?;
+                    let Some(side) = styles::side(value) else { return wrong(Says::WrongValue, &[value]) };
+                    look.side = Some(side);
                 }
                 "metadata" | "description" if !of_relations => {
                     check(words, 1, 1, &format!("{} <true|false>", words[0]))?;
@@ -1615,9 +1675,7 @@ impl Parser {
                     };
                     *if first == "metadata" { &mut look.metadata } else { &mut look.description } = Some(is_shown);
                 }
-                f if (if of_relations { OF_RELATIONS } else { OF_ELEMENTS }).contains(&f) => {
-                    return self.no_style(words);
-                }
+                f if of_relations && OF_RELATIONS.contains(&f) => return self.no_style(words),
                 _ => return wrong(Says::Unexpected, &[&words[0]]),
             }
             if look == Look::default() {
@@ -1629,7 +1687,7 @@ impl Parser {
         if !of_relations && (&*tag == "Group" || tag.starts_with("Group:")) {
             self.no_style(words)?;
         }
-        self.work.styles.add(of_relations, scheme, tag, look);
+        self.work.styles.own.add(of_relations, scheme, tag, look);
         Ok(())
     }
 }

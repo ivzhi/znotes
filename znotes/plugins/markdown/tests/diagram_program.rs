@@ -20,6 +20,8 @@ mod diagram_wire;
 #[path = "../src/files.rs"]
 #[allow(dead_code)]
 mod files;
+#[path = "../src/image_ask.rs"]
+mod image_ask;
 #[path = "../src/include_scan.rs"]
 #[allow(dead_code)]
 mod include_scan;
@@ -59,6 +61,9 @@ mod structurizr_scan;
 #[path = "../src/structurizr_text.rs"]
 #[allow(dead_code)]
 mod structurizr_text;
+#[path = "../src/styling.rs"]
+#[allow(dead_code)]
+mod styling;
 #[path = "../src/svg_clean.rs"]
 mod svg_clean;
 #[path = "../src/templates.rs"]
@@ -68,7 +73,7 @@ mod templates;
 use address::Address;
 use diagram_load::{Drawer, Source, Trouble, LONGEST};
 use diagram_wire::*;
-use includes::{Access, Needs, Page, Problem};
+use includes::{Access, Lacks, Needs, Page, Problem};
 use launch::Launched;
 use raster::Raster;
 use std::collections::BTreeMap;
@@ -105,6 +110,16 @@ const LONG: Duration = Duration::from_secs(120);
 const NEVER_IDLE: Duration = Duration::from_secs(10 * LONG.as_secs());
 /// The time of a drawing where the time is not what is tested: on a busy machine 10 seconds may be too few.
 const PATIENT: Duration = Duration::from_secs(60);
+
+/// The program that decodes icons is next to it, as in the app.
+static WITH_ICONS: LazyLock<PathBuf> = LazyLock::new(|| {
+    let from = Path::new(env!("CARGO_BIN_EXE_znotes-markdown-image"));
+    let program = Path::new(&*PROGRAM);
+    let new = program.with_file_name(format!("image-{}", std::process::id()));
+    std::fs::copy(from, &new).unwrap();
+    std::fs::rename(&new, program.with_file_name(raster::PROGRAM)).unwrap();
+    program.into()
+});
 
 type Answers = Receiver<(u64, Result<Drawing, Trouble>)>;
 
@@ -178,6 +193,7 @@ impl Raw {
             bounds: Bounds::NONE,
             view,
             key: None,
+            styling: Styling::default(),
         };
         send(self.0.stdin.as_mut().unwrap(), &request.bytes()).unwrap();
         read_view(&mut self.0.stdout, |_| ()).unwrap()
@@ -982,7 +998,7 @@ fn files_of_a_diagram() {
 
     let secret = tab.root.join("secret.puml");
     std::fs::write(&secret, "class Secret").unwrap();
-    let ask = || include(Problem::Needs(Needs { files: [secret.clone()].into(), ..Needs::default() }));
+    let ask = || include(Problem::Needs(Box::new(Needs { files: [secret.clone()].into(), ..Needs::default() })));
     std::os::unix::fs::symlink(&secret, tab.root.join("doc/link.puml")).unwrap();
     for path in ["../secret.puml", "link.puml", secret.to_str().unwrap()] {
         assert_eq!(tab.draw(&d, &format!("!include {path}")), ask(), "{path}");
@@ -1234,7 +1250,7 @@ fn files_and_folders_of_structurizr() {
     let out = tab.root.join("out");
     let ask = |file: bool| {
         let files = file.then(|| tab_file(&out)).into_iter().collect();
-        include(Problem::Needs(Needs { folders: [out.clone()].into(), files, ..Needs::default() }))
+        include(Problem::Needs(Box::new(Needs { folders: [out.clone()].into(), files, ..Needs::default() })))
     };
     assert_eq!(tab.draw_model(&d, "!include people\n!include ../out"), ask(false));
     assert_eq!(tab.draw_model(&d, "!include ../d.dsl\n!include ../out"), ask(true));
@@ -1311,7 +1327,7 @@ fn addresses_of_structurizr() {
     let good = "!const HOST a.b\n!include https://${HOST}/x/a.dsl\n!include key.dsl\nperson \"${KEY}\"";
     let needs = |address: &str| {
         let addresses = [Address::written(address).unwrap()].into();
-        include(Problem::Needs(Needs { addresses, ..Needs::default() }))
+        include(Problem::Needs(Box::new(Needs { addresses, ..Needs::default() })))
     };
     assert_eq!(tab.draw_model(&d, good), needs("https://a.b/x/a.dsl"));
     tab.page("https://a.b/x/a.dsl", "person Far\n!include b.dsl");
@@ -1507,7 +1523,8 @@ fn wrong_lists_of_views() {
         out
     };
     let picture = |views: &[u8]| {
-        let (bytes, svg) = (good().bytes(), good().svg.len() + 4);
+        // After the views: how many icons it wants, and the picture.
+        let (bytes, svg) = (good().bytes(), good().svg.len() + 8);
         let at = bytes.len() - svg;
         read_drawing(&mut &*[&bytes[..at - 4], views, &bytes[at..]].concat())
     };
@@ -1639,6 +1656,486 @@ fn a_view_of_a_bad_program_is_cleaned() {
     assert!(drawing.spots.iter().all(|s| s.link.is_none() && s.line == 0), "{:?}", drawing.spots);
 }
 
+// ---- Themes and icons ------------------------------------------------------------------------------------------
+
+/// A PNG of one red pixel.
+const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
+/// With a script, a picture from the web and one of the disk.
+const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="20" height="10"
+    onload="alert(1)"><script>alert(2)</script><image xlink:href="https://spy.example/x.png" width="9" height="9"/>
+    <image href="file:///etc/hosts" width="9" height="9"/><rect width="20" height="10" fill="#00ff00"/></svg>"##;
+
+fn unpack(base64: &str) -> Vec<u8> {
+    const DIGITS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digits = base64.trim_end_matches('=').chars().map(|c| DIGITS.find(c).unwrap() as u32);
+    let bits: String = digits.map(|d| format!("{d:06b}")).collect();
+    (0..bits.len() / 8).map(|i| u8::from_str_radix(&bits[i * 8..i * 8 + 8], 2).unwrap()).collect()
+}
+
+impl Tab {
+    fn icon(&mut self, address: &str, data: &[u8]) {
+        self.access.icons.insert(Address::written(address).unwrap(), Page::Icon(data.into()));
+    }
+
+    /// Two systems, with this in `views`.
+    fn styled(&mut self, drawer: &(Drawer, Answers), views: &str) -> Result<Drawing, Trouble> {
+        self.styled_model(drawer, "a = softwareSystem A \"\" Own\nb = softwareSystem B", views)
+    }
+
+    fn styled_model(&mut self, drawer: &(Drawer, Answers), model: &str, views: &str) -> Result<Drawing, Trouble> {
+        let text = format!(
+            "workspace {{\nmodel {{\n{model}\n}}\nviews {{\nsystemLandscape {{\ninclude *\n}}\n{views}\n}}\n}}"
+        );
+        self.access.epoch += 1;
+        drawer.0.draw(1, Source { includes: Some(Arc::new(self.access.clone())), ..structurizr(&text) });
+        drawer.1.recv_timeout(LONG).unwrap().1
+    }
+}
+
+fn web(addresses: &[&str]) -> std::collections::BTreeSet<Address> {
+    addresses.iter().map(|a| Address::written(a).unwrap()).collect()
+}
+
+/// AC-10: the picture is there before anything is asked for, and each step names all that it will ask for.
+#[test]
+fn a_theme_comes_in_steps() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("theme");
+    let views = "theme https://a.b/t/theme.json\nstyles {\nelement Own {\nicon https://a.b/own.png?raw=true\n}\n}";
+    let plain = tab.styled(&d, "").unwrap();
+    let drawn = tab.styled(&d, views).unwrap();
+    assert_eq!(drawn.svg, plain.svg);
+    assert!(plain.lacks == Lacks::default() && drawn.warnings.is_empty());
+    let first = Needs {
+        addresses: web(&["https://a.b/t/theme.json"]),
+        icons: web(&["https://a.b/own.png?raw=true"]),
+        ..Needs::default()
+    };
+    assert_eq!(drawn.lacks, Lacks { needs: first, problems: vec![] });
+
+    // The theme names icons: a new question. An icon that no element has is not asked about.
+    let theme = r##"{"elements": [{"tag": "Element", "background": "#123456", "icon": "i/dot.svg"},
+        {"tag": "Own", "icon": "own.png"}, {"tag": "Nobody", "icon": "https://a.b/nobody.png"}]}"##;
+    tab.page("https://a.b/t/theme.json", theme);
+    tab.icon("https://a.b/own.png?raw=true", &unpack(RED));
+    let drawn = tab.styled(&d, views).unwrap();
+    assert!(drawn.svg.contains("#123456") && drawn.svg.matches("<image ").count() == 1, "{}", drawn.svg);
+    let second = Needs { of_themes: web(&["https://a.b/t/i/dot.svg"]), ..Needs::default() };
+    assert_eq!(drawn.lacks, Lacks { needs: second, problems: vec![] });
+
+    // AC-13: what does not come takes nothing away.
+    let dot = Address::written("https://a.b/t/i/dot.svg").unwrap();
+    tab.access.icons.insert(dot.clone(), Page::Failed);
+    let failed = tab.styled(&d, views).unwrap();
+    assert_eq!(failed.svg, drawn.svg);
+    assert_eq!(failed.lacks, Lacks { needs: Needs::default(), problems: vec![Problem::NotLoaded(dot.to_string())] });
+    // A server sends to another address: that one is asked about too.
+    let moved = "https://c.d/dot.svg";
+    tab.access.icons.insert(dot.clone(), Page::Moved(Address::built(moved).unwrap()));
+    assert_eq!(tab.styled(&d, views).unwrap().lacks.needs.of_themes, web(&[moved]));
+
+    // The bytes of the server are nowhere in the picture.
+    tab.icon(moved, SVG.as_bytes());
+    let whole = tab.styled(&d, views).unwrap();
+    assert_eq!((whole.svg.matches("<image ").count(), &whole.lacks), (2, &Lacks::default()));
+    assert_eq!(whole.svg.matches("href=\"").count(), whole.svg.matches("href=\"data:image/png;base64,").count());
+    for bad in ["script", "alert", "onload", "spy", "file:", "svg+xml", RED] {
+        assert!(!whole.svg.contains(bad), "{bad}: {}", whole.svg);
+    }
+    assert!(whole.svg.contains(">A<") && whole.svg.contains(">B<"));
+}
+
+/// Themes and icons of the disk, and of the text itself.
+#[test]
+fn styling_from_the_disk() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("styling");
+    tab.write("t.json", r##"{"elements": [{"tag": "Element", "background": "#123456", "icon": "a.svg"}]}"##);
+    tab.write("a.svg", SVG);
+    let drawn = tab.styled(&d, "theme t.json").unwrap();
+    assert!(drawn.svg.contains("#123456") && drawn.svg.matches("<image ").count() == 2, "{:?}", drawn.lacks);
+    assert_eq!(drawn.lacks, Lacks::default());
+    let own = format!("styles {{\nelement Own {{\nicon data:image/png;base64,{RED}\n}}\n}}");
+    let drawn = tab.styled(&d, &own).unwrap();
+    assert_eq!((drawn.svg.matches("<image ").count(), drawn.lacks), (1, Lacks::default()));
+
+    // Another folder: the user is asked.
+    let (outer, icon) = (tab.root.join("o.json"), tab.root.join("o.png"));
+    std::fs::write(&outer, r#"{"elements": [{"tag": "Element", "icon": "o.png"}]}"#).unwrap();
+    std::fs::write(&icon, unpack(RED)).unwrap();
+    let files = |f: &Path| Lacks { needs: Needs { files: [f.into()].into(), ..Needs::default() }, problems: vec![] };
+    assert_eq!(tab.styled(&d, "theme ../o.json").unwrap().lacks, files(&outer));
+    tab.access.files.insert(outer);
+    assert_eq!(tab.styled(&d, "theme ../o.json").unwrap().lacks, files(&icon));
+    tab.access.files.insert(icon);
+    assert_eq!(tab.styled(&d, "theme ../o.json").unwrap().svg.matches("<image ").count(), 2);
+}
+
+/// Whatever is wrong with a theme or an icon, the picture stays, and what is not asked about is not in the needs.
+#[test]
+fn bad_styling_leaves_the_picture() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("bad-styling");
+    tab.write("large.json", &" ".repeat(LARGEST_FILE + 1));
+    tab.write("page.json", "<html>");
+    tab.write("bad.png", "not a picture");
+    tab.write("const.dsl", "!const KEY secret");
+    let lack = |problem: Problem| Lacks { problems: vec![problem], ..Lacks::default() };
+    let plain = tab.styled(&d, "").unwrap().svg;
+    let icon = |name: &str| format!("styles {{\nelement Own {{\nicon {name}\n}}\n}}");
+    for (views, problem) in [
+        ("theme large.json".into(), Problem::TooLarge("large.json".into())),
+        ("theme none.json".into(), Problem::NoFile("none.json".into())),
+        ("theme http://a.b/t.json".into(), Problem::BadAddress("http://a.b/t.json".into())),
+        ("theme file:///etc/hosts".into(), Problem::BadAddress("file:///etc/hosts".into())),
+        (icon("bad.png"), Problem::BadIcon("bad.png".into())),
+        (icon("data:image/png;base64,!"), Problem::BadIcon("data:image/png;base64,!".into())),
+        (icon("data:image/png;base64,AAAA"), Problem::BadIcon("data:image/png;base64,AAAA".into())),
+    ] {
+        let drawn = tab.styled(&d, &views).unwrap();
+        assert_eq!((drawn.lacks, drawn.svg == plain), (lack(problem), true), "{views}");
+    }
+    let drawn = tab.styled(&d, "theme page.json").unwrap();
+    assert_eq!((&*drawn.warnings[0].code, &*drawn.warnings[0].text), ("BadTheme", "page.json"));
+    assert_eq!((drawn.svg, drawn.lacks), (plain.clone(), Lacks::default()));
+
+    // A value of another file is not put into an address: it is only said that nothing is loaded.
+    let model = "a = softwareSystem A \"\" Own\nb = softwareSystem B\n!include const.dsl";
+    let views = "theme https://a.b/${KEY}.json\nstyles {\nelement Own {\nicon https://a.b/${KEY}.png\n}\n}";
+    let drawn = tab.styled_model(&d, model, views).unwrap();
+    assert_eq!((drawn.svg, drawn.lacks), (plain.clone(), Lacks::default()));
+    assert_eq!((&*drawn.warnings[0].code, &*drawn.warnings[0].text), ("Foreign", "11, 14"));
+
+    // Of a theme from the web nothing is read on the disk, and nothing can be put into an address.
+    let names = [
+        "/etc/hosts",
+        "~/a.png",
+        "file:///etc/hosts",
+        "file:a.png",
+        "https://a.b/x.png?key=1",
+        "https://a.b:81/x.png",
+        "x.png?key=1",
+    ];
+    for name in names {
+        tab.page("https://a.b/t/theme.json", &format!(r#"{{"elements": [{{"tag": "Element", "icon": "{name}"}}]}}"#));
+        let drawn = tab.styled(&d, "theme https://a.b/t/theme.json").unwrap();
+        assert_eq!((drawn.lacks.needs, drawn.svg == plain), (Needs::default(), true), "{name}");
+        let problem = match name {
+            "/etc/hosts" | "~/a.png" => Problem::DiskFromWeb(name.into()),
+            _ => Problem::BadAddress(name.into()),
+        };
+        assert_eq!(drawn.lacks.problems, [problem], "{name}");
+    }
+}
+
+/// The process that draws has seen the text and all its files. An icon that it makes up is a mistake, not a question,
+/// and the names of a theme are asked of a process that has seen nothing.
+#[test]
+fn a_program_that_makes_up_icons() {
+    let script =
+        "while :; do sign=$(head -c 4); echo $$ $sign >>signs; case $sign in ZNT1) cat names;; *) cat answer;; esac; \
+                  while [ ! -e next ]; do sleep 0.05; done; done";
+    for (name, wanted, is_right) in [
+        ("listed", (1, "a.png"), true),
+        ("made-up", (1, "secret.png"), false),
+        ("address", (1, "https://spy.example/secret"), false),
+        ("of-nobody", (2, "a.png"), false),
+        ("of-none", (0, "a.png"), false),
+    ] {
+        let fake = Fake::new(&format!("icons-{name}"), script);
+        let answer = Drawing { wanted: vec![(wanted.0, wanted.1.into())], ..good() };
+        std::fs::write(fake.folder.join("answer"), answer.bytes()).unwrap();
+        std::fs::write(fake.folder.join("names"), names_bytes(&["a.png".into(), "b.png".into()])).unwrap();
+        let d = drawer(&fake.path);
+        let mut tab = Tab::new(name);
+        tab.page("https://a.b/t/theme.json", "{}");
+        let drawn = tab.styled(&d, "theme https://a.b/t/theme.json");
+        if is_right {
+            assert_eq!(drawn.unwrap().lacks.needs.of_themes, web(&["https://a.b/t/a.png"]));
+        } else {
+            assert_eq!(drawn.unwrap_err(), Trouble::NoAnswer, "{name}");
+        }
+        let signs = std::fs::read_to_string(fake.folder.join("signs")).unwrap();
+        let signs: Vec<_> = signs.lines().map(|l| l.split_once(' ').unwrap()).collect();
+        assert_eq!(signs[0].1, "ZND7");
+        // Another process, and that is its first request.
+        if wanted.0 == 1 {
+            assert_eq!(signs[1].1, "ZNT1", "{name}");
+            assert_ne!(signs[0].0, signs[1].0, "{name}");
+        } else {
+            assert_eq!(signs.len(), 1, "{name}");
+        }
+    }
+}
+
+/// A workspace with one system. Another one goes on with it and has one more.
+const BASE: &str = "workspace {\nmodel {\na = softwareSystem A \"\" Own\n}\nviews {\nsystemLandscape base {\ninclude *\n}\nLOOKS\n}\n}";
+const LOOKS: &str = "theme t.json\nstyles {\nelement Own {\nicon i.svg\n}\n}";
+const BLUE: &str = r##"{"elements": [{"tag": "Element", "background": "#123456"}]}"##;
+
+fn base(looks: &str) -> String {
+    BASE.replace("LOOKS", looks)
+}
+
+/// It goes on with a base. `above` stands before it.
+fn goes_on(above: &str, path: &str, looks: &str) -> String {
+    let model = "model {\nb = softwareSystem B \"\" Own\n}";
+    format!("{above}\nworkspace extends {path} {{\n{model}\nviews {{\nsystemLandscape next {{\ninclude *\n}}\n{looks}\n}}\n}}")
+}
+
+impl Tab {
+    fn view(&mut self, drawer: &(Drawer, Answers), text: &str, key: &str) -> Drawing {
+        self.access.epoch += 1;
+        let includes = Some(Arc::new(self.access.clone()));
+        drawer.0.draw(1, Source { includes, key: Some(key.into()), ..structurizr(text) });
+        drawer.1.recv_timeout(LONG).unwrap().1.unwrap_or_else(|e| panic!("{key}: {e:?}\n{text}"))
+    }
+}
+
+/// How many elements have the color of the theme and an icon.
+fn dressed(drawing: &Drawing) -> (usize, usize) {
+    (drawing.svg.matches("fill=\"#123456\"").count(), drawing.svg.matches("<image ").count())
+}
+
+/// They are for the views of both, and their paths start at the file of the base.
+#[test]
+fn looks_of_a_workspace_that_is_extended() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("extended-looks");
+    std::fs::create_dir_all(tab.root.join("doc/sub")).unwrap();
+    tab.write("sub/base.dsl", &base(LOOKS));
+    tab.write("sub/t.json", BLUE);
+    tab.write("sub/i.svg", SVG);
+    // These would be taken if a path started at the document.
+    tab.write("t.json", r##"{"elements": [{"tag": "Element", "background": "#ff0000"}]}"##);
+    tab.write("i.svg", "not a picture");
+    let text = goes_on("", "sub/base.dsl", "");
+    for (key, elements) in [("base", 1), ("next", 2)] {
+        let drawn = tab.view(&d, &text, key);
+        assert_eq!((dressed(&drawn), drawn.lacks), ((elements, elements), Lacks::default()), "{key}");
+        assert!(drawn.warnings.is_empty(), "{key}: {:?}", drawn.warnings);
+    }
+
+    // Another folder: each file is asked about, by its own place.
+    let far = tab.root.join("far");
+    std::fs::create_dir_all(&far).unwrap();
+    let files = ["base.dsl", "t.json", "i.svg"].map(|name| far.join(name));
+    for (file, text) in files.iter().zip([&base(LOOKS), BLUE, SVG]) {
+        std::fs::write(file, text).unwrap();
+    }
+    tab.access.files.insert(files[0].clone());
+    let text = goes_on("", "../far/base.dsl", "");
+    let asked = Needs { files: files[1..].iter().cloned().collect(), ..Needs::default() };
+    let drawn = tab.view(&d, &text, "next");
+    assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks { needs: asked, problems: vec![] }));
+    tab.access.files.extend(files);
+    assert_eq!(dressed(&tab.view(&d, &text, "next")), (2, 2));
+}
+
+/// A theme that both name is one, and its icons are asked for once. The text is stronger than its base.
+#[test]
+fn a_theme_of_both_workspaces() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("both-looks");
+    let theme = "https://a.b/t.json";
+    let own = |color: &str| format!("theme {theme}\nstyles {{\nelement Own {{\ncolor {color}\n}}\n}}");
+    tab.write("base.dsl", &base(&own("#aa0000")));
+    let text = goes_on("", "base.dsl", &own("#00aa00"));
+    let lacks = |addresses: &[&str], of_themes: &[&str]| {
+        let needs = Needs { addresses: web(addresses), of_themes: web(of_themes), ..Needs::default() };
+        Lacks { needs, problems: vec![] }
+    };
+    assert_eq!(tab.view(&d, &text, "next").lacks, lacks(&[theme], &[]));
+    tab.page(theme, r##"{"elements": [{"tag": "Element", "background": "#123456", "icon": "i.svg"}]}"##);
+    assert_eq!(tab.view(&d, &text, "next").lacks, lacks(&[], &["https://a.b/i.svg"]));
+    tab.icon("https://a.b/i.svg", SVG.as_bytes());
+    for (key, elements) in [("base", 1), ("next", 2)] {
+        let drawn = tab.view(&d, &text, key);
+        assert_eq!((dressed(&drawn), &drawn.lacks), ((elements, elements), &Lacks::default()), "{key}");
+        assert!(drawn.svg.contains("#00aa00") && !drawn.svg.contains("#aa0000"), "{key}");
+    }
+}
+
+/// What it names waits for the user, and nothing of the disk is there for it.
+#[test]
+fn looks_of_a_base_from_the_web() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("web-looks");
+    tab.write("t.json", BLUE);
+    tab.write("i.svg", SVG);
+    let (path, theme, icon) = ("https://a.b/x/base.dsl", "https://a.b/x/t.json", "https://a.b/x/i.svg");
+    tab.page(path, &base(LOOKS));
+    let text = goes_on("", path, "");
+    let drawn = tab.view(&d, &text, "next");
+    let needs = Needs { addresses: web(&[theme]), icons: web(&[icon]), ..Needs::default() };
+    assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks { needs, problems: vec![] }));
+    tab.page(theme, BLUE);
+    tab.icon(icon, SVG.as_bytes());
+    assert_eq!(dressed(&tab.view(&d, &text, "next")), (2, 2));
+
+    for far in [tab.access.folder.clone().unwrap().to_string_lossy().into_owned(), "~".into()] {
+        let (theme, icon) = (format!("{far}/t.json"), format!("{far}/i.svg"));
+        tab.page(path, &base(&LOOKS.replace("t.json", &theme).replace("i.svg", &icon)));
+        let drawn = tab.view(&d, &text, "next");
+        let problems = vec![Problem::DiskFromWeb(theme), Problem::DiskFromWeb(icon)];
+        assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks { problems, ..Lacks::default() }));
+    }
+}
+
+/// The program knows the values of both, but an address has only those of its own text, and only while they count.
+#[test]
+fn values_in_looks_of_an_extended_workspace() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("extended-values");
+    let looks = |key: &str| {
+        format!("theme https://a.b/${{{key}}}.json\nstyles {{\nelement Own {{\nicon https://a.b/${{{key}}}.svg\n}}\n}}")
+    };
+    tab.write("base.dsl", &format!("!const KEY secret\n{}", base("")));
+    tab.write("uses.dsl", &base(&looks("KEY")));
+    // A value of the base, also if the text has given it another one above; one of the text in the base.
+    for (above, path, own) in [
+        ("", "base.dsl", looks("KEY")),
+        ("!const KEY mine", "base.dsl", looks("KEY")),
+        ("!var KEY mine", "base.dsl", looks("KEY")),
+        ("!const KEY mine", "uses.dsl", String::new()),
+        ("!const MINE mine", "base.dsl", looks("MINE")),
+    ] {
+        let drawn = tab.view(&d, &goes_on(above, path, &own), "next");
+        assert_eq!((dressed(&drawn), drawn.lacks), ((0, 0), Lacks::default()), "{above} {path}");
+        assert_eq!(drawn.warnings.iter().map(|w| &*w.code).collect::<Vec<_>>(), ["Foreign"], "{above} {path}");
+    }
+    // Below that line its own value is its own.
+    let text = goes_on("", "base.dsl", &looks("MINE")).replacen("model {", "!const MINE mine\nmodel {", 1);
+    let needs =
+        Needs { addresses: web(&["https://a.b/mine.json"]), icons: web(&["https://a.b/mine.svg"]), ..Needs::default() };
+    assert_eq!(tab.view(&d, &text, "next").lacks, Lacks { needs, problems: vec![] });
+}
+
+/// Whatever happens after the first picture, it stays, and it is said that icons are missing.
+#[test]
+fn icons_never_take_the_picture_away() {
+    // The process that has read the theme `{}` to its end draws the second picture.
+    let script = "while :; do sign=$(dd bs=1 count=4 2>/dev/null); \
+                  case $sign in ZNT1) dd bs=1 count=6 >/dev/null 2>&1; if [ -e names ]; then cat names; continue; fi; while :; do sleep 0.2; done;; esac; \
+                  if [ -e drawn ]; then touch again; cat second; else touch drawn; cat answer; fi; \
+                  while [ ! -e next ]; do sleep 0.05; done; done";
+    let names = names_bytes(&["a.svg".into(), "b.svg".into()]);
+    let failed = Failure::new(Fault::Limit, 0, "").bytes();
+    let bad_svg = Drawing { svg: "<svg".into(), ..good() }.bytes();
+    let more = Drawing { wanted: vec![(1, "b.svg".into())], ..good() }.bytes();
+    let cases = [
+        ("no-names", None, None, false),
+        ("bad-names", Some(&b"ZNA1\xff\xff\xff\xff"[..]), None, false),
+        ("hangs", Some(&names[..]), None, true),
+        ("fails", Some(&names), Some(&failed), true),
+        ("bad-answer", Some(&names), Some(&b"nothing"[..].to_vec()), true),
+        ("bad-svg", Some(&names), Some(&bad_svg), true),
+        ("wants-more", Some(&names), Some(&more), true),
+    ];
+    let check = |(name, names, second, draws_again): (&str, Option<&[u8]>, Option<&Vec<u8>>, bool)| {
+        let fake = Fake::new(&format!("keeps-{name}"), script);
+        std::fs::copy(env!("CARGO_BIN_EXE_znotes-markdown-image"), fake.folder.join(raster::PROGRAM)).unwrap();
+        let first = Drawing { wanted: vec![(1, "a.svg".into())], ..good() };
+        std::fs::write(fake.folder.join("answer"), first.bytes()).unwrap();
+        for (file, bytes) in [("names", names), ("second", second.map(|s| &s[..]))] {
+            if let Some(bytes) = bytes {
+                std::fs::write(fake.folder.join(file), bytes).unwrap();
+            }
+        }
+        // Those that hang take all of it.
+        let longest = if names.is_none() || name == "hangs" { Duration::from_secs(12) } else { PATIENT };
+        let d = drawer_with(&fake.path, longest, NEVER_IDLE);
+        let mut tab = Tab::new(&format!("keeps-{name}"));
+        tab.write("t.json", "{}");
+        tab.write("a.svg", SVG);
+        // Another question stays under the picture.
+        let icon = "https://a.b/own.png";
+        let views = format!("theme t.json\nstyles {{\nelement Own {{\nicon {icon}\n}}\n}}");
+        let drawn = tab.styled(&d, &views).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(drawn.size, good().size, "{name}");
+        assert_eq!(drawn.warnings.iter().filter(|w| w.code == "NoIcons").count(), 1, "{name}");
+        assert_eq!(drawn.lacks.needs.icons, web(&[icon]), "{name}");
+        assert_eq!(fake.folder.join("again").exists(), draws_again, "{name}");
+    };
+    let check = &check;
+    std::thread::scope(|s| cases.into_iter().for_each(|case| _ = s.spawn(move || check(case))));
+}
+
+/// A theme with more names than the list of them takes, and more icons than one picture has.
+#[test]
+fn themes_with_very_many_icons() {
+    let d = drawer(&WITH_ICONS);
+    let mut tab = Tab::new("many-icons");
+    let codes = |d: &Drawing| d.warnings.iter().map(|w| w.code.to_string()).collect::<Vec<_>>();
+    let of = |tag: &str, icon: &str| format!(r#"{{"tag": "{tag}", "icon": "{icon}"}}"#);
+    let names: Vec<_> =
+        (0..12_000).map(|i| of("Nobody", &format!("{i}.png"))).chain([of("Element", "last.png")]).collect();
+    tab.write("large.json", &format!(r#"{{"elements": [{}]}}"#, names.join(",")));
+    let plain = tab.styled(&d, "").unwrap();
+    let drawn = tab.styled(&d, "theme large.json").unwrap();
+    assert_eq!((&drawn.svg, codes(&drawn), drawn.lacks), (&plain.svg, vec!["NoIcons".to_string()], Lacks::default()));
+
+    // Before they are there and after that.
+    let theme: Vec<_> = (0..MOST_ICONS + 5).map(|i| of(&format!("T{i}"), &format!("{i}.svg"))).collect();
+    tab.page("https://a.b/t.json", &format!(r#"{{"elements": [{}]}}"#, theme.join(",")));
+    let model: Vec<_> = (0..MOST_ICONS + 5).map(|i| format!("s{i} = softwareSystem S{i} \"\" T{i}")).collect();
+    let (model, views) = (model.join("\n"), "theme https://a.b/t.json");
+    let before = tab.styled_model(&d, &model, views).unwrap();
+    assert_eq!((before.lacks.needs.of_themes.len(), codes(&before)), (MOST_ICONS, vec!["NoIcons".to_string()]));
+    for address in &before.lacks.needs.of_themes {
+        tab.access.icons.insert(address.clone(), Page::Icon(SVG.as_bytes().into()));
+    }
+    let after = tab.styled_model(&d, &model, views).unwrap();
+    assert_eq!((after.svg.matches("<image ").count(), codes(&after)), (MOST_ICONS, vec!["NoIcons".to_string()]));
+    assert_eq!(after.lacks, Lacks::default());
+}
+
+#[test]
+fn requests_with_styling() {
+    let icon = Icon { width: 1, height: 2, pixels: vec![7; 8].into() };
+    let link = |from, to| Link { from, path: "t".into(), to };
+    let shown = |by, to| IconLink { by, name: "i".into(), to };
+    let good = Styling {
+        themes: vec!["{}".into()],
+        named: vec![link(0, 1), link(0, 0)],
+        icons: vec![icon.clone()],
+        shown: vec![shown(By::Text(0), 1), shown(By::Theme(1), 0)],
+    };
+    let read = |styling: Styling| {
+        let request = Request::Draw {
+            dark: false,
+            font: String::new(),
+            text: "x".into(),
+            files: vec![],
+            links: vec![],
+            bounds: Bounds::NONE,
+            view: None,
+            key: None,
+            styling,
+        };
+        (Request::read(&mut &*request.bytes()), request)
+    };
+    let (answer, request) = read(good.clone());
+    assert_eq!(answer.unwrap(), Some(request));
+    let theme = Request::Icons { theme: "{}".into() };
+    assert_eq!(Request::read(&mut &*theme.bytes()).unwrap(), Some(theme));
+    for (about, bad) in [
+        ("a theme that is not there", Styling { named: vec![link(0, 2)], ..good.clone() }),
+        ("a text that is not there", Styling { named: vec![link(1, 1)], ..good.clone() }),
+        ("an icon that is not there", Styling { shown: vec![shown(By::Text(0), 2)], ..good.clone() }),
+        ("an icon of nobody", Styling { shown: vec![shown(By::Theme(0), 1)], ..good.clone() }),
+        ("an icon of no theme", Styling { shown: vec![shown(By::Theme(2), 1)], ..good.clone() }),
+        ("a large icon", Styling { icons: vec![Icon { width: ICON_SIDE + 1, ..icon.clone() }], ..good.clone() }),
+        ("an empty icon", Styling { icons: vec![Icon { width: 0, ..icon }], ..good.clone() }),
+        ("too many themes", Styling { themes: vec!["{}".into(); MOST_THEMES + 1], ..good.clone() }),
+    ] {
+        assert!(read(bad).0.is_err(), "{about}");
+    }
+    let names: Vec<Arc<str>> = vec!["a".into(), "".into(), "я".into()];
+    assert_eq!(read_names(&mut &*names_bytes(&names)).unwrap(), names);
+    assert!(read_names(&mut &*[b"ZNA1", &u32::MAX.to_le_bytes()[..]].concat()).is_err());
+}
+
 // ---- Programs that only say they are it ------------------------------------------------------------------------
 
 /// A script in a folder of its own. It is called `<name>-program`, and writes the numbers of its processes to `pids`.
@@ -1694,6 +2191,8 @@ fn good() -> Drawing {
         warnings: vec![Warning { code: "c".into(), text: "<i>w</i>".into() }],
         views: Views::default(),
         spots: vec![],
+        wanted: vec![],
+        lacks: Lacks::default(),
     }
 }
 
@@ -1887,7 +2386,7 @@ fn a_program_that_asks_for_too_much() {
     let (got, count) = ask("many", 0, "NUMBER");
     assert_eq!((got, count), (include(Problem::TooMuch("000101".into())), 101));
     let passwd = Needs { files: ["/private/etc/passwd".into()].into(), ..Needs::default() };
-    assert_eq!(ask("passwd", 0, "/etc/passwd"), (include(Problem::Needs(passwd)), 1), "the user is asked");
+    assert_eq!(ask("passwd", 0, "/etc/passwd"), (include(Problem::Needs(Box::new(passwd))), 1), "the user is asked");
     let address = "https://evil.example/secret";
     assert_eq!(ask("address", 0, address), (include(Problem::BuiltAddress(address.into())), 1));
     // The same from a program that reads Structurizr, about a line that says something else.

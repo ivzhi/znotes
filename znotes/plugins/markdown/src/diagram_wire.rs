@@ -5,6 +5,7 @@
 
 #![allow(dead_code)] // each side writes what the other one reads
 
+use crate::includes::Lacks;
 use std::io::{self, Error, ErrorKind, Read, Write};
 use std::sync::Arc;
 
@@ -26,6 +27,12 @@ pub const LARGEST_FILES: usize = 10 << 20;
 pub const MOST_FILES: usize = 100;
 /// How many times they may be named.
 pub const MOST_LINKS: usize = 1000;
+/// Themes of a text of Structurizr, icons in one picture of it, and how many of them a theme may name.
+pub const MOST_THEMES: usize = 20;
+pub const MOST_ICONS: usize = 100;
+pub const MOST_ICON_NAMES: usize = 10_000;
+/// Of an icon, in pixels: there is no more of it than a sharp screen can show.
+pub const ICON_SIDE: u32 = 128;
 /// Of a diagram, in points.
 pub const LARGEST_SIDE: f64 = 100_000.0;
 
@@ -36,12 +43,14 @@ pub const LARGEST_VIEWS: usize = 128 << 10;
 pub const LARGEST_VIEW_NAME: usize = 160;
 pub const LARGEST_VIEW_KEY: usize = 80;
 
-const DRAW: &[u8; 4] = b"ZND6";
+const DRAW: &[u8; 4] = b"ZND7";
 const COLLECT: &[u8; 4] = b"ZNC2";
 const RASTER: &[u8; 4] = b"ZNP1";
-const DRAWN: &[u8; 4] = b"ZNS2";
+const ICONS: &[u8; 4] = b"ZNT1";
+const DRAWN: &[u8; 4] = b"ZNS3";
 const VIEWS: &[u8; 4] = b"ZNV1";
 const PATHS: &[u8; 4] = b"ZNI2";
+const NAMES: &[u8; 4] = b"ZNA1";
 /// An error, whatever was asked for.
 pub const FAILED: &[u8; 4] = b"ZNE4";
 
@@ -96,6 +105,12 @@ pub enum Request {
         view: Option<u64>,
         /// The key of the only view that is wanted, also of one that is not in the list. The answer has no list then.
         key: Option<String>,
+        styling: Styling,
+    },
+    /// Which icons does this theme of Structurizr name? The answer is a list of names, each of them once. The program has
+    /// seen nothing else before it (diagram_load.rs).
+    Icons {
+        theme: Arc<str>,
     },
     /// What does the text include, if there is nothing in any file? The answer is `Paths`.
     Collect {
@@ -104,6 +119,44 @@ pub enum Request {
         until: f64,
     },
     Raster(Part),
+}
+
+/// Themes and icons of a text of Structurizr, as far as they are there. The picture is drawn without the rest.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Styling {
+    /// JSON.
+    pub themes: Vec<Arc<str>>,
+    /// `to` is a theme, from 1. 0: it is not there, and the plugin says why.
+    pub named: Vec<Link>,
+    pub icons: Vec<Icon>,
+    pub shown: Vec<IconLink>,
+}
+
+/// Pixels as in `Raster`: red, green, blue and alpha, colors multiplied by alpha. Neither side is longer than
+/// `ICON_SIDE`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Icon {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Arc<[u8]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IconLink {
+    pub by: By,
+    /// As it is written there. It may be `data:` with all of the icon.
+    pub name: Arc<str>,
+    /// An icon, from 1. 0: as in `Styling::named`.
+    pub to: u32,
+}
+
+/// Who names an icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum By {
+    /// A text, as in `Link`.
+    Text(u32),
+    /// A theme, from 1.
+    Theme(u32),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -176,6 +229,10 @@ pub struct Drawing {
     pub views: Views,
     /// The program does not say it: the plugin finds it in the SVG (diagram_map.rs).
     pub spots: Vec<Spot>,
+    /// Icons of themes that elements of this picture have and the request does not: the theme, from 1, and the name.
+    pub wanted: Vec<(u32, Arc<str>)>,
+    /// The program does not say it either: what the picture is drawn without (styling.rs).
+    pub lacks: Lacks,
 }
 
 /// One of the pictures that a text of Structurizr describes.
@@ -382,8 +439,10 @@ impl Request {
                     [1] => Some(text(from, LARGEST_NOTE)?),
                     _ => return Err(wrong("unknown key")),
                 };
-                Request::Draw { dark: dark == 1, font, text: its, files, links, bounds, view, key }
+                let styling = read_styling(from, files.len())?;
+                Request::Draw { dark: dark == 1, font, text: its, files, links, bounds, view, key, styling }
             }
+            ICONS => Request::Icons { theme: text(from, LARGEST_FILE)?.into() },
             COLLECT => Request::Collect { text: text(from, LARGEST_TEXT)?, until: decimal(from)? },
             RASTER => {
                 let scale = decimal(from)?;
@@ -395,6 +454,81 @@ impl Request {
             _ => return Err(wrong("unknown request")),
         }))
     }
+}
+
+/// `texts`: how many files the request has.
+fn read_styling(from: &mut impl Read, texts: usize) -> io::Result<Styling> {
+    let (mut out, mut left) = (Styling::default(), LARGEST_FILES);
+    for _ in 0..count(from, MOST_THEMES)? {
+        let theme = text(from, LARGEST_FILE.min(left))?;
+        left -= theme.len();
+        out.themes.push(theme.into());
+    }
+    let (is_text, is_theme) = (|n: u32| n as usize <= texts, |n: u32, all: usize| n as usize <= all);
+    for _ in 0..count(from, MOST_LINKS)? {
+        let link = Link { from: number(from)?, path: text(from, LARGEST_NOTE)?, to: number(from)? };
+        if !is_text(link.from) || !is_theme(link.to, out.themes.len()) {
+            return Err(wrong("a link to nowhere"));
+        }
+        out.named.push(link);
+    }
+    for _ in 0..count(from, 2 * MOST_ICONS)? {
+        let (width, height) = (number(from)?, number(from)?);
+        if ![width, height].iter().all(|n| (1..=ICON_SIDE).contains(n)) {
+            return Err(wrong("an icon of a wrong size"));
+        }
+        let mut pixels = vec![0; (width * height * 4) as usize];
+        from.read_exact(&mut pixels)?;
+        out.icons.push(Icon { width, height, pixels: pixels.into() });
+    }
+    let mut left = LARGEST_FILES;
+    for _ in 0..count(from, MOST_LINKS)? {
+        let [kind] = array(from)?;
+        let who = number(from)?;
+        let by = match kind {
+            0 if is_text(who) => By::Text(who),
+            1 if who > 0 && is_theme(who, out.themes.len()) => By::Theme(who),
+            _ => return Err(wrong("an icon of nobody")),
+        };
+        let name = text(from, LARGEST_FILE.min(left))?;
+        left -= name.len();
+        let to = number(from)?;
+        if to as usize > out.icons.len() {
+            return Err(wrong("a link to nowhere"));
+        }
+        out.shown.push(IconLink { by, name: name.into(), to });
+    }
+    Ok(out)
+}
+
+/// The answer to `Request::Icons`.
+pub fn read_names(from: &mut impl Read) -> io::Result<Vec<Arc<str>>> {
+    if &array(from)? != NAMES {
+        return Err(wrong("unknown answer"));
+    }
+    let mut left = LARGEST_FILE;
+    let names = (0..count(from, MOST_ICON_NAMES)?).map(|_| {
+        let name = text(from, left)?;
+        left -= name.len();
+        Ok(name.into())
+    });
+    names.collect()
+}
+
+/// As much as `read_names` takes. The one who reads the theme keeps to the same limits, or else names that the picture
+/// needs would not be in the list.
+pub fn names_bytes(names: &[Arc<str>]) -> Vec<u8> {
+    let mut left = LARGEST_FILE;
+    let fits = |n: &&Arc<str>| {
+        let rest = left.checked_sub(n.len());
+        left = rest.unwrap_or(0);
+        rest.is_some()
+    };
+    let names: Vec<&Arc<str>> = names.iter().take(MOST_ICON_NAMES).take_while(fits).collect();
+    let mut out = NAMES.to_vec();
+    out.extend((names.len() as u32).to_le_bytes());
+    names.iter().for_each(|n| put(&mut out, n));
+    out
 }
 
 /// The answer to `Request::Draw` in a language where a text has several views. Their list comes before the drawing, which
@@ -440,8 +574,17 @@ fn read_after(sign: [u8; 4], from: &mut impl Read) -> io::Result<Result<Drawing,
         warnings.push(Warning { code: text(from, LARGEST_NOTE)?, text: text(from, LARGEST_NOTE)? });
     }
     let views = read_views(from)?;
+    let mut left = LARGEST_FILES;
+    let wanted = (0..self::count(from, MOST_ICONS)?).map(|_| {
+        let theme = number(from)?;
+        let name = text(from, LARGEST_FILE.min(left))?;
+        left -= name.len();
+        Ok((theme, name.into()))
+    });
+    let wanted = wanted.collect::<io::Result<_>>()?;
     let svg = text(from, LARGEST_SVG)?;
-    Ok(Ok(Drawing { svg, size, backing, shown, kind, title, warnings, views, spots: Vec::new() }))
+    let (spots, lacks) = (Vec::new(), Lacks::default());
+    Ok(Ok(Drawing { svg, size, backing, shown, kind, title, warnings, views, spots, wanted, lacks }))
 }
 
 fn read_views(from: &mut impl Read) -> io::Result<Views> {
@@ -547,19 +690,14 @@ impl Request {
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         match self {
-            Request::Draw { dark, font, text, files, links, bounds, view, key } => {
+            Request::Draw { dark, font, text, files, links, bounds, view, key, styling } => {
                 out.extend(DRAW);
                 out.push(u8::from(*dark));
                 put_note(&mut out, font);
                 put(&mut out, text);
                 out.extend((files.len() as u32).to_le_bytes());
                 files.iter().for_each(|f| put(&mut out, f));
-                out.extend((links.len() as u32).to_le_bytes());
-                for link in links {
-                    out.extend(link.from.to_le_bytes());
-                    put_note(&mut out, &link.path);
-                    out.extend(link.to.to_le_bytes());
-                }
+                put_links(&mut out, links);
                 out.extend(bounds.until.to_le_bytes());
                 out.extend(bounds.most.to_le_bytes());
                 out.push(u8::from(view.is_some()));
@@ -567,6 +705,11 @@ impl Request {
                 out.push(u8::from(key.is_some()));
                 // The keys of views are shorter: one that is cut is none of them.
                 key.iter().for_each(|k| put_note(&mut out, k));
+                styling.put(&mut out);
+            }
+            Request::Icons { theme } => {
+                out.extend(ICONS);
+                put(&mut out, theme);
             }
             Request::Collect { text, until } => {
                 out.extend(COLLECT);
@@ -581,6 +724,40 @@ impl Request {
             }
         }
         out
+    }
+}
+
+fn put_links(out: &mut Vec<u8>, links: &[Link]) {
+    out.extend((links.len() as u32).to_le_bytes());
+    for link in links {
+        out.extend(link.from.to_le_bytes());
+        put_note(out, &link.path);
+        out.extend(link.to.to_le_bytes());
+    }
+}
+
+impl Styling {
+    fn put(&self, out: &mut Vec<u8>) {
+        out.extend((self.themes.len() as u32).to_le_bytes());
+        self.themes.iter().for_each(|t| put(out, t));
+        put_links(out, &self.named);
+        out.extend((self.icons.len() as u32).to_le_bytes());
+        for icon in &self.icons {
+            out.extend(icon.width.to_le_bytes());
+            out.extend(icon.height.to_le_bytes());
+            out.extend(&*icon.pixels);
+        }
+        out.extend((self.shown.len() as u32).to_le_bytes());
+        for link in &self.shown {
+            let (kind, who) = match link.by {
+                By::Text(n) => (0, n),
+                By::Theme(n) => (1, n),
+            };
+            out.push(kind);
+            out.extend(who.to_le_bytes());
+            put(out, &link.name);
+            out.extend(link.to.to_le_bytes());
+        }
     }
 }
 
@@ -617,6 +794,12 @@ impl Drawing {
             put_note(&mut out, &w.text);
         }
         put_views(&mut out, &self.views);
+        let wanted = &self.wanted[..self.wanted.len().min(MOST_ICONS)];
+        out.extend((wanted.len() as u32).to_le_bytes());
+        for (theme, name) in wanted {
+            out.extend(theme.to_le_bytes());
+            put(&mut out, name);
+        }
         put(&mut out, &self.svg);
         out
     }

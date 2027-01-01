@@ -111,4 +111,9 @@ says! {
     NoStyle,
     NoColor,
     NoNumber,
+    Foreign,
+    /// No values.
+    NoIcons,
+    /// [the name] It is not JSON of a theme.
+    BadTheme,
 }

@@ -815,7 +815,8 @@ fn line_box(fonts: &mut fonts::Fonts, text: &roxmltree::Node) -> [f64; 4] {
     let (x, y, size) = (number("x"), number("y"), number("font-size"));
     let weight = if text.attribute("font-weight").is_some() { 700.0 } else { 400.0 };
     let width = fonts.width(text.text().unwrap_or_default(), "Helvetica, sans-serif", size, weight, 0);
-    [x - width / 2.0, y - size * 0.7, x + width / 2.0, y + size * 0.2]
+    let left = if text.attribute("text-anchor") == Some("start") { x } else { x - width / 2.0 };
+    [left, y - size * 0.7, left + width, y + size * 0.2]
 }
 
 /// Every line of an element is inside of the largest part of its shape, and no other part is under it.
@@ -962,6 +963,52 @@ fn outlines_lines_distances_and_themes() {
     let (light, dark) = (view(&engine, &themed, false), view(&engine, &themed, true));
     assert!(light.svg.contains("#111111") && !light.svg.contains("#222222"));
     assert!(dark.svg.contains("#222222") && !dark.svg.contains("#111111"));
+}
+
+/// Above, below and to the left of the texts, in elements and in frames: nothing is over them or out of its shape.
+#[test]
+fn icons_have_a_place_of_their_own() {
+    let engine = structurizr();
+    let pixels: Vec<u8> = [0, 128, 0, 128].repeat(128 * 64);
+    let icons = vec![Icon { width: 128, height: 64, pixels: pixels.into() }];
+    let link = |name: &str, to| IconLink { by: By::Text(0), name: name.into(), to };
+    let styling = Styling { icons, shown: vec![link("i.png", 1), link("none.png", 0)], ..Styling::default() };
+    let files = structurizr::Files::new(&[], &[], &styling);
+    let draw = |shape: &str, side: &str, icon: &str| {
+        let text = format!(
+            "workspace {{\nmodel {{\na = softwareSystem \"Orders of the whole company\" \"Takes and keeps orders\"\n\
+             deploymentEnvironment E {{\ndeploymentNode Server {{\ninfrastructureNode Net\nsoftwareSystemInstance a\n}}\n}}\n}}\n\
+             views {{\ndeployment * E {{\ninclude *\n}}\nstyles {{\nelement Element {{\nshape {shape}\n{side}\n{icon}\n}}\n}}\n}}\n}}"
+        );
+        engine.draw_view(&text, &files, false, "", structurizr::Which::default(), |_| ()).unwrap()
+    };
+    for shape in ["Box", "Circle", "Hexagon", "Cylinder", "Person", "WebBrowser", "Component", "Diamond"] {
+        let plain = draw(shape, "", "");
+        for side in ["", "iconPosition Top", "iconPosition bottom", "iconPosition Left"] {
+            let drawn = draw(shape, side, "icon i.png");
+            let clean = svg_clean::clean_and(&drawn.svg, drawn.size, |_| ()).unwrap().0;
+            assert_eq!(clean.matches("href=\"data:image/png;base64,").count(), 3, "{shape} {side}");
+            check_dot(&engine.dot().replace(",shape=ellipse]", "]").replace(",shape=diamond]", "]"));
+            let document = roxmltree::Document::parse(&drawn.svg).unwrap();
+            assert_eq!(texts_inside_of_their_shapes(&document), 2, "{shape} {side}");
+            let mut fonts = fonts::Fonts::default();
+            for image in document.descendants().filter(|n| n.has_tag_name("image")) {
+                let n = |name: &str| image.attribute(name).unwrap().parse::<f64>().unwrap();
+                let (l, t, r, b) = (n("x"), n("y"), n("x") + n("width"), n("y") + n("height"));
+                let group = image.parent().unwrap();
+                for text in group.children().filter(|n| n.has_tag_name("text")) {
+                    let [left, top, right, bottom] = line_box(&mut fonts, &text);
+                    assert!(right <= l || left >= r || bottom <= t || top >= b, "{shape} {side}: {:?}", text.text());
+                }
+                let parts: Vec<Outline> = group.children().flat_map(|n| Outline::all_of(&n)).collect();
+                let inside = |c: (f64, f64)| parts.iter().any(|p| p.contains(c));
+                assert!([(l, t), (r, t), (r, b), (l, b)].into_iter().all(inside), "{shape} {side}: out of its shape");
+                assert!((n("width") - 2.0 * n("height")).abs() < 0.2);
+            }
+        }
+        // One that is not there takes no place.
+        assert_eq!(draw(shape, "", "icon none.png").svg, plain.svg, "{shape}");
+    }
 }
 
 /// The same in names of nodes and in steps.

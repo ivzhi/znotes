@@ -12,13 +12,23 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// What the user can allow where this answer stands: a picture may be there already, without its theme or icons.
+pub fn needs_of(answer: &Answer) -> Option<&Needs> {
+    let needs = match answer {
+        Err(Trouble::Include(Problem::Needs(needs))) => needs,
+        Err(_) => return None,
+        Ok((_, drawing)) => &drawing.lacks.needs,
+    };
+    (!needs.is_empty()).then_some(needs)
+}
+
 #[derive(Default)]
 pub struct Includes {
     access: Arc<Access>,
     /// By the number of a holder: which of its requests has been answered so, and what the user has seen there.
     offered: HashMap<u32, (u32, Needs)>,
-    /// On their way from the web, by the number of the task.
-    loading: HashMap<u64, Address>,
+    /// On their way from the web, by the number of the task. The second: is it an icon?
+    loading: HashMap<u64, (Address, bool)>,
 }
 
 impl Includes {
@@ -57,7 +67,11 @@ impl App {
     /// The user wants to try again: files are read anew, and what has not come is asked for once more.
     pub fn refresh_includes(&mut self, key: u64) {
         if self.tabs.get(&key).is_some_and(|t| t.includes.access.epoch > 0) {
-            self.change_access(key, |a| a.pages.retain(|_, p| matches!(p, Page::Text(_) | Page::Moved(_))));
+            let is_there = |p: &mut Page| matches!(p, Page::Text(_) | Page::Icon(_) | Page::Moved(_));
+            self.change_access(key, |a| {
+                a.pages.retain(|_, p| is_there(p));
+                a.icons.retain(|_, p| is_there(p));
+            });
         }
     }
 
@@ -68,15 +82,13 @@ impl App {
         if offered.get(&place.holder).is_some_and(|o| o.0 > place.turn) {
             return;
         }
-        match answer {
-            Err(Trouble::Include(Problem::Needs(needs))) => {
-                offered.insert(place.holder, (place.turn, needs.clone()));
-            }
-            _ => _ = offered.remove(&place.holder),
+        match needs_of(answer) {
+            Some(needs) => _ = offered.insert(place.holder, (place.turn, needs.clone())),
+            None => _ = offered.remove(&place.holder),
         }
     }
 
-    /// A button under a diagram: `<holder> <turn> files|web`. It is about what stood there, and nothing else.
+    /// A button under a diagram: `<holder> <turn> files|web|icons`. It is about what stood there, and nothing else.
     pub fn allow(&mut self, key: u64, message: &str) -> Option<()> {
         let mut words = message.split(' ');
         let holder: u32 = words.next()?.parse().ok()?;
@@ -87,7 +99,7 @@ impl App {
         Some(())
     }
 
-    /// The user allows it: `files` or `web`.
+    /// The user allows it: `files`, `web`, or `icons` that a theme names.
     pub fn grant(&mut self, key: u64, needs: Needs, what: &str) {
         match what {
             "files" => {
@@ -98,22 +110,25 @@ impl App {
                 self.draw_again(key);
             }
             "web" => {
-                for address in needs.addresses {
-                    self.load_include(key, address);
-                }
+                needs.addresses.into_iter().for_each(|a| self.load_include(key, a, false));
+                needs.icons.into_iter().for_each(|a| self.load_include(key, a, true));
             }
+            "icons" => needs.of_themes.into_iter().for_each(|a| self.load_include(key, a, true)),
             _ => {}
         }
     }
 
-    fn load_include(&mut self, key: u64, address: Address) {
+    fn load_include(&mut self, key: u64, address: Address, is_icon: bool) {
         let task = self.id();
         let Some(tab) = self.tabs.get_mut(&key) else { return };
-        if tab.includes.loading.values().any(|a| *a == address) || tab.includes.access.pages.contains_key(&address) {
+        let Access { pages, icons, .. } = &*tab.includes.access;
+        let is_there = if is_icon { icons } else { pages }.contains_key(&address);
+        let url = address.to_string();
+        let one = (address, is_icon);
+        if is_there || tab.includes.loading.values().any(|l| *l == one) {
             return;
         }
-        let url = address.to_string();
-        tab.includes.loading.insert(task, address);
+        tab.includes.loading.insert(task, one);
         if self.testing {
             // Tests never reach the network.
             let loaded = self.web.get(&url).map_or(Loaded::Nothing, |answer| answer());
@@ -132,16 +147,18 @@ impl App {
 
     fn include_came(&mut self, key: u64, task: u64, loaded: Loaded) {
         let Some(tab) = self.tabs.get_mut(&key) else { return };
-        let Some(address) = tab.includes.loading.remove(&task) else { return };
+        let Some((address, is_icon)) = tab.includes.loading.remove(&task) else { return };
         let last = tab.includes.loading.is_empty();
         let page = match loaded {
+            Loaded::Data(data) if is_icon => Page::Icon(data[..].into()),
+            Loaded::Empty if is_icon => Page::Failed,
             Loaded::Data(data) => includes::text(&data).map_or(Page::TooLarge, Page::Text),
             Loaded::Empty => Page::Text("".into()),
             Loaded::TooLarge => Page::TooLarge,
             Loaded::Moved(to) => Address::built(&to).map_or(Page::Failed, Page::Moved),
             Loaded::Nothing => Page::Failed,
         };
-        self.change_access(key, |a| _ = a.pages.insert(address, page));
+        self.change_access(key, |a| _ = if is_icon { &mut a.icons } else { &mut a.pages }.insert(address, page));
         // Together: a diagram that needs several files is drawn once.
         if last {
             self.draw_again(key);

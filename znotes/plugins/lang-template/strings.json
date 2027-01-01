@@ -5110,6 +5110,15 @@
         },
         "text": ""
       },
+      "The icon cannot be read: {}": {
+        "ru": "Не удалось прочитать значок: {}",
+        "en": "The icon cannot be read: {}",
+        "note": "under a diagram; {} is the address or the path of an icon",
+        "values": {
+          "{}": "address or path of an icon"
+        },
+        "text": ""
+      },
       "The included folder has a link to a folder or to a file outside it: {}": {
         "ru": "В подключаемой папке есть ссылка на папку или на файл вне её: {}",
         "en": "The included folder has a link to a folder or to a file outside it: {}",
@@ -5245,6 +5254,42 @@
         "ru": "Текст должен начинаться с workspace { … }",
         "en": "The text must start with workspace { … }",
         "note": "\"workspace\" is a word of the Structurizr language: do not translate it",
+        "text": ""
+      },
+      "The theme cannot be read, it is not JSON: {}": {
+        "ru": "Тема не прочитана, это не JSON: {}",
+        "en": "The theme cannot be read, it is not JSON: {}",
+        "note": "under a diagram; {} is the address or the path of a theme, a file with colors and shapes for diagrams",
+        "values": {
+          "{}": "address or path of a theme, a file with colors and shapes"
+        },
+        "text": ""
+      },
+      "The theme takes icons from the internet:": {
+        "ru": "Тема берёт значки из интернета:",
+        "en": "The theme takes icons from the internet:",
+        "note": "under a diagram, before a list of addresses that the author of the theme has chosen; under it is the button \"Load\"",
+        "text": ""
+      },
+      "The themes and icons in lines {} are not loaded: their addresses are put together from another file": {
+        "ru": "Темы и значки из строк {} не загружаются: их адрес собран из другого файла",
+        "en": "The themes and icons in lines {} are not loaded: their addresses are put together from another file",
+        "note": "under a diagram; {} are numbers of lines; a theme is a file with colors and shapes for diagrams",
+        "values": {
+          "{}": "numbers of lines, such as “4, 7”"
+        },
+        "text": ""
+      },
+      "The themes and icons of the diagram are on the internet:": {
+        "ru": "Темы и значки схемы лежат в интернете:",
+        "en": "The themes and icons of the diagram are on the internet:",
+        "note": "under a diagram, before a list of addresses; under it is the button \"Load\"",
+        "text": ""
+      },
+      "The themes and icons of the diagram are outside the folder of the document:": {
+        "ru": "Темы и значки схемы лежат не в папке документа:",
+        "en": "The themes and icons of the diagram are outside the folder of the document:",
+        "note": "under a diagram, before a list of files; under it is the button \"Allow\"",
         "text": ""
       },
       "The values of !const and !var are too long: one takes up to 64 KB, all substitutions up to 4 MB": {

@@ -14,11 +14,15 @@ mod steps;
 mod styles;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod views;
 
-use crate::diagram_wire::{Failure, Fault, Link, Views, Warning, LARGEST_VIEW_NAME};
+use crate::diagram_wire::{
+    By, Failure, Fault, Link, Styling, Views, Warning, LARGEST_VIEW_NAME, MOST_ICONS, MOST_WARNINGS,
+};
 use crate::structurizr_lines::{wrong, Result, Wrong};
 use crate::structurizr_says::{Says, NEXT};
+use scene::Scene;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -40,19 +44,31 @@ const MOST_LINES: usize = 10;
 /// Of `autoLayout`.
 const MOST_DISTANCE: u16 = 1000;
 
-/// What the text includes, with numbers from 1 as in `Link`.
-#[derive(Default)]
+/// What the text includes, and its themes and icons, with numbers from 1 as in `Link`.
 pub struct Files<'a> {
     texts: &'a [Arc<str>],
     /// By the file and the path in it. A folder has several.
     links: HashMap<(u32, &'a str), Vec<u32>>,
+    styling: &'a Styling,
+    themes: HashMap<(u32, &'a str), u32>,
+    icons: HashMap<(By, &'a str), u32>,
 }
 
 impl<'a> Files<'a> {
-    pub fn new(texts: &'a [Arc<str>], all: &'a [Link]) -> Files<'a> {
+    pub fn new(texts: &'a [Arc<str>], all: &'a [Link], styling: &'a Styling) -> Files<'a> {
         let mut links: HashMap<_, Vec<u32>> = HashMap::new();
         all.iter().for_each(|l| links.entry((l.from, &*l.path)).or_default().push(l.to));
-        Files { texts, links }
+        let themes = styling.named.iter().map(|l| ((l.from, &*l.path), l.to)).collect();
+        let icons = styling.shown.iter().map(|l| ((l.by, &*l.name), l.to)).collect();
+        Files { texts, links, styling, themes, icons }
+    }
+}
+
+#[cfg(test)]
+impl Default for Files<'_> {
+    fn default() -> Self {
+        static NONE: Styling = Styling { themes: vec![], named: vec![], icons: vec![], shown: vec![] };
+        Files::new(&[], &[], &NONE)
     }
 }
 
@@ -93,6 +109,15 @@ pub struct Drawn {
     pub title: String,
     pub warnings: Vec<Warning>,
     pub views: Views,
+    /// See `Drawing::wanted`.
+    pub wanted: Vec<(u32, Arc<str>)>,
+}
+
+/// Every icon that a theme names, each one once. What is no theme has none.
+pub fn icons(theme: &str) -> Vec<Arc<str>> {
+    let mut seen = std::collections::HashSet::new();
+    let all = theme::read(theme).unwrap_or_default().into_iter().filter_map(|s| s.icon);
+    all.filter(|i| i != theme::ONE_TOO_MANY && seen.insert(i.clone())).map(Into::into).collect()
 }
 
 /// See `Request::Draw`.
@@ -153,12 +178,13 @@ pub fn read(
     };
     let its = &work.views[its];
     let content = select::content(&work, its).map_err(failed)?;
-    let scene = scene::scene(&work, its, &content, dark).map_err(failed)?;
+    let Scene { text: scene, wanted, is_without } = scene::scene(&work, its, &content, dark, files).map_err(failed)?;
     let warnings = [
         (Says::Incomplete, &work.not_run),
         (Says::NoStyle, &work.no_style),
         (Says::NoColor, &work.no_color),
         (Says::NoNumber, &work.no_number),
+        (Says::Foreign, &work.foreign),
     ];
     let warnings = warnings.into_iter().filter(|w| !w.1.is_empty()).map(|(says, lines)| {
         let mut lines: Vec<u32> = lines.iter().map(|l| work.places.top(l.0)).collect();
@@ -167,7 +193,12 @@ pub fn read(
         let named: Vec<String> = lines.iter().take(MOST_LINES).map(u32::to_string).collect();
         Warning { code: says.code().into(), text: named.join(", ") + more }
     });
-    let warnings = warnings.collect();
+    let of_themes = work
+        .bad_themes
+        .iter()
+        .map(|name| Warning { code: Says::BadTheme.code().into(), text: values(std::slice::from_ref(name)) });
+    let of_icons = is_without.then(|| Warning { code: Says::NoIcons.code().into(), text: String::new() });
+    let warnings = warnings.chain(of_icons).chain(of_themes).take(MOST_WARNINGS).collect();
     let title = crate::diagram_wire::cut(&views::name(&work, its), LARGEST_VIEW_NAME).into();
-    Ok(Drawn { scene, kind: its.kind.name(), title, warnings, views })
+    Ok(Drawn { scene, kind: its.kind.name(), title, warnings, views, wanted })
 }

@@ -6,18 +6,20 @@
 
 use crate::bytes::Bytes;
 use crate::diagram_wire::{
-    read_drawing, read_failure, read_paths, read_view, Bounds, Drawing, Failure, Fault, Language, Part, Paths, Request,
-    Views, ALL, ASKS_FOR_BASE, FAILED,
+    read_drawing, read_failure, read_names, read_paths, read_view, Bounds, Drawing, Failure, Fault, Language, Part,
+    Paths, Request, Views, Warning, ALL, ASKS_FOR_BASE, FAILED,
 };
 use crate::include_scan::scan_all;
 use crate::includes::{Access, Included, Problem};
-use crate::raster::Raster;
+use crate::raster::{self, Raster};
+use crate::structurizr_says::Says;
+use crate::styling::{self, Decoded, Found};
 use crate::{diagram_map, spawn, svg_clean};
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKWebpagePreferences;
 use roxmltree::Node;
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::{c_int, c_short, CString};
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Write};
@@ -41,7 +43,9 @@ const MOST_MEMORY: u64 = 256 << 20;
 /// include and when it draws them. The rest is for one that is slower than those before it, and for what comes after.
 const TO_COLLECT: f64 = 0.3;
 const TO_DRAW: f64 = 0.6;
-/// Texts whose addresses the engine has put together: the last ones are remembered.
+/// How much of it icons may take. Those that do not come in time are not in the picture.
+const TO_DECODE: f64 = 0.4;
+/// Texts whose addresses the engine has put together, and themes whose icons it has named: the last ones are remembered.
 const COLLECTED: usize = 16;
 /// How long a program may take to end after it has closed its pipes.
 const TO_END: Duration = Duration::from_secs(1);
@@ -126,6 +130,9 @@ pub struct Drawer {
     lockdown: fn() -> bool,
 }
 
+/// Addresses of icons, as a theme has them.
+type Names = HashSet<Arc<str>>;
+
 struct Shared {
     program: PathBuf,
     language: Language,
@@ -136,6 +143,9 @@ struct Shared {
     change: Condvar,
     /// What texts include, by the engine.
     collected: Mutex<VecDeque<Collected>>,
+    /// Themes and all the icons they name.
+    named: Mutex<VecDeque<(Arc<str>, Arc<Names>)>>,
+    decoded: Mutex<Decoded>,
 }
 
 /// A text and its paths.
@@ -168,8 +178,9 @@ impl Drawer {
     pub fn with(program: PathBuf, done: Drawn, longest: Duration, idle: Duration, lockdown: fn() -> bool) -> Drawer {
         let queue = |language| {
             let (program, done) = (program.clone(), done.clone());
-            let (state, change, collected) = (Mutex::default(), Condvar::new(), Mutex::default());
-            Arc::new(Shared { program, language, done, longest, idle, state, change, collected })
+            let (state, change) = (Mutex::default(), Condvar::new());
+            let (collected, named, decoded) = (Mutex::default(), Mutex::default(), Mutex::default());
+            Arc::new(Shared { program, language, done, longest, idle, state, change, collected, named, decoded })
         };
         Drawer { queues: Language::ALL.map(queue), lockdown }
     }
@@ -308,6 +319,44 @@ fn draw(
     source: Source,
     lockdown: bool,
 ) -> Result<Drawing, Trouble> {
+    let (language, text) = (source.language, source.text.clone());
+    let mut first = None;
+    let drawn = draw_with_icons(shared, process, source, lockdown, &mut first);
+    // Icons of a theme never take the picture away that was there without them.
+    match (drawn, first) {
+        (Err(_), Some(first)) => finished(process, first, language, &text, true),
+        (drawn, _) => drawn,
+    }
+}
+
+/// `is_without`: it lacks icons for a reason that is not in `lacks`.
+fn finished(
+    process: &mut Option<Process>,
+    mut drawing: Drawing,
+    language: Language,
+    text: &str,
+    is_without: bool,
+) -> Result<Drawing, Trouble> {
+    let map = |root: Node| diagram_map::spots(root, drawing.size, language, text);
+    let Some((svg, spots)) = svg_clean::clean_and(&drawing.svg, drawing.size, map) else {
+        *process = None;
+        return Err(Trouble::NoAnswer);
+    };
+    let code = Says::NoIcons.code();
+    if is_without && drawing.warnings.iter().all(|w| w.code != code) {
+        drawing.warnings.push(Warning { code: code.into(), text: String::new() });
+    }
+    Ok(Drawing { svg, spots, wanted: Vec::new(), ..drawing })
+}
+
+/// `first`: the picture without the icons of its themes, while they are looked for and drawn.
+fn draw_with_icons(
+    shared: &Arc<Shared>,
+    process: &mut Option<Process>,
+    source: Source,
+    lockdown: bool,
+    first: &mut Option<Drawing>,
+) -> Result<Drawing, Trouble> {
     let Source { language, dark, text, includes, view, key } = source;
     let mut work = Asking { shared, process, lockdown, deadline: Instant::now() + shared.longest, collected: None };
     // Paths of the others are not known.
@@ -327,11 +376,32 @@ fn draw(
         }
         None => None,
     };
+    // What the last picture was drawn without, once its icons have been looked for.
+    let mut found: Option<Found> = None;
     loop {
+        let is_last = found.is_some();
+        let mut its = match (found.take(), included.take()) {
+            (Some(found), it) => {
+                included = it;
+                found
+            }
+            (None, Some(it)) if language == Language::Structurizr => {
+                let text = text.clone();
+                let (mut its, it) = work.within(move || (Found::find(&text, &it), it))?;
+                included = Some(it);
+                work.decode(&mut its);
+                its
+            }
+            (None, it) => {
+                included = it;
+                Found::default()
+            }
+        };
         let (files, links) = included.as_ref().map(|i| (i.files(), i.links())).unwrap_or_default();
         let bounds = Bounds { until: work.until(TO_DRAW), most };
         let (text_of_all, key) = (text.to_string(), key.as_deref().map(str::to_string));
-        let request = Request::Draw { dark, font: String::new(), text: text_of_all, files, links, bounds, view, key };
+        let (font, styling) = (String::new(), its.styling());
+        let request = Request::Draw { dark, font, text: text_of_all, files, links, bounds, view, key, styling };
         // The list of the last try, if the first one crashed.
         let views = RefCell::new(None);
         let answer = work.ask(&request.bytes(), |talk| match language {
@@ -343,13 +413,36 @@ fn draw(
             (it, _) => it,
         });
         let failure = match answer? {
-            Ok(drawing) => {
-                let map = |root: Node| diagram_map::spots(root, drawing.size, language, &text);
-                let Some((svg, spots)) = svg_clean::clean_and(&drawing.svg, drawing.size, map) else {
-                    *work.process = None;
-                    return Err(Trouble::NoAnswer);
-                };
-                return Ok(Drawing { svg, spots, ..drawing });
+            Ok(mut drawing) => {
+                // The process that draws knows all of the texts. What it asks for is only a choice from the names that a
+                // process without them has read in the theme.
+                if !is_last && !drawing.wanted.is_empty() {
+                    let kept = first.insert(Drawing { lacks: its.lacks.clone(), ..drawing.clone() });
+                    if !work.are_named(&its, &drawing.wanted)? {
+                        // Nothing of such a process is shown.
+                        *first = None;
+                        *work.process = None;
+                        return Err(Trouble::NoAnswer);
+                    }
+                    if let Some(it) = included.take() {
+                        let wanted = drawing.wanted.clone();
+                        let (back, it) = work.within(move || {
+                            its.want(it.access(), &wanted);
+                            (its, it)
+                        })?;
+                        (its, included) = (back, Some(it));
+                        let is_new = work.decode(&mut its);
+                        kept.lacks = its.lacks.clone();
+                        if is_new {
+                            found = Some(its);
+                            continue;
+                        }
+                    }
+                }
+                drawing.lacks = its.lacks;
+                // There were more of them than are asked for at once.
+                let is_without = is_last && !drawing.wanted.is_empty();
+                return finished(work.process, drawing, language, &text, is_without);
             }
             Err(failure) => failure,
         };
@@ -465,6 +558,50 @@ impl Asking<'_> {
             known.pop_front();
         }
         Ok(paths)
+    }
+
+    /// Does each theme name these icons, by a process that has seen no other text?
+    fn are_named(&mut self, found: &Found, wanted: &[(u32, Arc<str>)]) -> Result<bool, Trouble> {
+        let mut themes: Vec<u32> = wanted.iter().map(|w| w.0).collect();
+        themes.sort_unstable();
+        themes.dedup();
+        for theme in themes {
+            let Some(text) = found.theme_text(theme) else { return Ok(false) };
+            let names = self.names(&text)?;
+            if !wanted.iter().filter(|w| w.0 == theme).all(|w| names.contains(&w.1)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// All icons that a theme names.
+    fn names(&mut self, theme: &Arc<str>) -> Result<Arc<Names>, Trouble> {
+        let shared = self.shared;
+        let known = || shared.named.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, names)) = known().iter().find(|k| k.0 == *theme) {
+            return Ok(names.clone());
+        }
+        // The one that has drawn knows the diagram, and the one before knows another theme.
+        *self.process = None;
+        let request = Request::Icons { theme: theme.clone() };
+        let names = self.ask(&request.bytes(), |talk| read_names(talk))?;
+        let names: Arc<HashSet<_>> = Arc::new(names.into_iter().collect());
+        let mut known = known();
+        known.push_back((theme.clone(), names.clone()));
+        if known.len() > COLLECTED {
+            known.pop_front();
+        }
+        Ok(names)
+    }
+
+    /// `false`: there are no new icons.
+    fn decode(&self, found: &mut Found) -> bool {
+        let program = self.shared.program.with_file_name(raster::PROGRAM);
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        let deadline = Instant::now() + left.mul_f64(TO_DECODE);
+        let stopped = || self.shared.state().stopped;
+        found.decode(|all| styling::decode(&program, &self.shared.decoded, all, deadline, stopped))
     }
 
     /// The disk may be slow, or not there any more: then the thread that waits for it is left alone.

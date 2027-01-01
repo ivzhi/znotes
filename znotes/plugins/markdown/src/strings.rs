@@ -348,6 +348,18 @@ texts! {
     DSL_NO_COLOR: "Цвета из строк {} не применены: нужен #rrggbb или известное имя цвета", "The colors in lines {} were not applied: they must be #rrggbb or a known color name";
     // note: under a diagram; {} are numbers of lines
     DSL_NO_NUMBER: "Числа из строк {} не применены как есть: нужно целое число в допустимых пределах", "The numbers in lines {} were not applied as written: they must be whole numbers within the limits";
+    // note: under a diagram; {} are numbers of lines; a theme is a file with colors and shapes for diagrams
+    DSL_FOREIGN: "Темы и значки из строк {} не загружаются: их адрес собран из другого файла", "The themes and icons in lines {} are not loaded: their addresses are put together from another file";
+    // note: under a diagram; {} is the address or the path of a theme, a file with colors and shapes for diagrams
+    DSL_BAD_THEME: "Тема не прочитана, это не JSON: {}", "The theme cannot be read, it is not JSON: {}";
+    // note: under a diagram; {} is the address or the path of an icon
+    BAD_ICON: "Не удалось прочитать значок: {}", "The icon cannot be read: {}";
+    // note: under a diagram, before a list of files; under it is the button "Allow"
+    STYLE_FILES: "Темы и значки схемы лежат не в папке документа:", "The themes and icons of the diagram are outside the folder of the document:";
+    // note: under a diagram, before a list of addresses; under it is the button "Load"
+    WEB_STYLES: "Темы и значки схемы лежат в интернете:", "The themes and icons of the diagram are on the internet:";
+    // note: under a diagram, before a list of addresses that the author of the theme has chosen; under it is the button "Load"
+    THEME_ICONS: "Тема берёт значки из интернета:", "The theme takes icons from the internet:";
     // note: under a diagram, when a block has several of them: "Showing 1 of 3"
     SHOWN_OF: "Показано {} из {}", "Showing {} of {}";
     // note: under a diagram; ELK is a way to lay it out

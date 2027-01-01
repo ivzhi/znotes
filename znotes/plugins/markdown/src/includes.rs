@@ -44,6 +44,8 @@ const LIBRARY: &str =
 #[derive(Debug, Clone, PartialEq)]
 pub enum Page {
     Text(Arc<str>),
+    /// An icon as it has come: only the program that decodes images reads it.
+    Icon(Arc<[u8]>),
     /// The server names another address. The user is asked about it too.
     Moved(Address),
     TooLarge,
@@ -66,11 +68,13 @@ pub struct Access {
     /// The same for folders.
     pub folders: BTreeSet<PathBuf>,
     pub pages: BTreeMap<Address, Page>,
+    /// The same for icons: nothing that has been loaded as one is ever read as a text.
+    pub icons: BTreeMap<Address, Page>,
 }
 
 impl Access {
     /// May this file or folder be read, by its real path?
-    fn allows(&self, real: &Path) -> bool {
+    pub fn allows(&self, real: &Path) -> bool {
         // What is hidden in a folder is not included with it.
         let is_seen = |rest: &Path| !rest.components().any(|c| is_hidden(c.as_os_str()));
         self.folder.as_deref().and_then(real_path).is_some_and(|f| real.starts_with(f))
@@ -99,14 +103,39 @@ pub struct Needs {
     pub files: BTreeSet<PathBuf>,
     pub folders: BTreeSet<PathBuf>,
     pub addresses: BTreeSet<Address>,
+    /// Icons that the diagram names itself.
+    pub icons: BTreeSet<Address>,
+    /// Icons that a theme names: its author has chosen the addresses. So they are asked about apart.
+    pub of_themes: BTreeSet<Address>,
     /// The file is the picture itself, not one that a diagram includes.
     pub picture: bool,
+}
+
+impl Needs {
+    pub fn is_empty(&self) -> bool {
+        *self == Needs { picture: self.picture, ..Needs::default() }
+    }
+
+    pub fn add(&mut self, more: Needs) {
+        self.files.extend(more.files);
+        self.folders.extend(more.folders);
+        self.addresses.extend(more.addresses);
+        self.icons.extend(more.icons);
+        self.of_themes.extend(more.of_themes);
+    }
+}
+
+/// What a picture is drawn without: themes and icons (styling.rs).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Lacks {
+    pub needs: Needs,
+    pub problems: Vec<Problem>,
 }
 
 /// Why something is not included, with its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
-    Needs(Needs),
+    Needs(Box<Needs>),
     /// A relative path in a tab without a file.
     NotSaved,
     NoFile(String),
@@ -134,6 +163,8 @@ pub enum Problem {
     LargeFolder(String),
     /// A file from the web names one of the disk.
     DiskFromWeb(String),
+    /// It is no picture, or not one that znotes reads.
+    BadIcon(String),
     /// The program asks for what it has.
     Nonsense,
 }
@@ -161,7 +192,7 @@ impl Problem {
 
 /// Where paths of a text start.
 #[derive(Debug, Clone)]
-enum Base {
+pub enum Base {
     Folder(PathBuf),
     Web(Address),
     Nowhere,
@@ -214,7 +245,7 @@ pub struct Included {
     written: HashSet<(u32, String)>,
 }
 
-enum Target {
+pub enum Target {
     /// znotes has it.
     Own,
     File(PathBuf),
@@ -248,7 +279,7 @@ impl Included {
         for path in built.iter().filter(|b| !b.contains('$') && !is_written(b)) {
             let address = library(path).or_else(|| Address::built(path)).filter(|a| !is_c4(a.as_str()));
             if let Some(Err(Problem::Needs(n))) = address.map(|a| it.page(a, 0)) {
-                waiting.push((0, path.clone(), n));
+                waiting.push((0, path.clone(), *n));
             }
         }
         let mut names = vec![its.names];
@@ -278,7 +309,7 @@ impl Included {
                 continue;
             }
             match target.and_then(|t| it.include(from, &path, t)) {
-                Err(Problem::Needs(n)) => waiting.push((from, path, n)),
+                Err(Problem::Needs(n)) => waiting.push((from, path, *n)),
                 // Addresses are looked for further: what is offered must not tell how many files there are.
                 Err(e @ Problem::TooMuch(_)) if is_file => too_much = Some(e),
                 Err(e @ Problem::TooMuch(_)) => return Err(e),
@@ -306,7 +337,7 @@ impl Included {
             return Err(Problem::TooMuch(needs.addresses.last().map(Address::to_string).unwrap_or_default()));
         }
         if !needs.addresses.is_empty() {
-            return Err(Problem::Needs(needs));
+            return Err(Problem::Needs(Box::new(needs)));
         }
         if let Some(problem) = too_much {
             return Err(problem);
@@ -318,7 +349,7 @@ impl Included {
         if needs.files.is_empty() && needs.folders.is_empty() {
             Ok(it)
         } else {
-            Err(Problem::Needs(needs))
+            Err(Problem::Needs(Box::new(needs)))
         }
     }
 
@@ -432,7 +463,7 @@ impl Included {
         Ok(true)
     }
 
-    fn target(&self, from: u32, path: &str) -> Result<Target, Problem> {
+    pub fn target(&self, from: u32, path: &str) -> Result<Target, Problem> {
         let is_ours = self.language == Language::Structurizr;
         if path.starts_with('<') && !is_ours {
             if path.to_ascii_lowercase().starts_with("<c4/") {
@@ -462,25 +493,23 @@ impl Included {
         }
     }
 
-    fn page(&mut self, mut address: Address, depth: usize) -> Result<u32, Problem> {
-        for _ in 0..=REDIRECTS {
-            match self.access.pages.get(&address) {
-                None => return Err(Problem::Needs(Needs { addresses: [address].into(), ..Needs::default() })),
-                Some(Page::Moved(to)) => address = to.clone(),
-                Some(Page::TooLarge) => return Err(Problem::TooLarge(address.to_string())),
-                Some(Page::Failed) => return Err(Problem::NotLoaded(address.to_string())),
-                Some(Page::Text(text)) => {
-                    if let Some(number) = self.pages.get(&address) {
-                        return Ok(*number);
-                    }
-                    let text = text.clone();
-                    let number = self.add(address.to_string(), text, Base::Web(address.clone()), None, depth)?;
-                    self.pages.insert(address, number);
-                    return Ok(number);
-                }
-            }
+    fn page(&mut self, address: Address, depth: usize) -> Result<u32, Problem> {
+        let (address, text) = page(&self.access, address)?;
+        if let Some(number) = self.pages.get(&address) {
+            return Ok(*number);
         }
-        Err(Problem::NotLoaded(address.to_string()))
+        let number = self.add(address.to_string(), text, Base::Web(address.clone()), None, depth)?;
+        self.pages.insert(address, number);
+        Ok(number)
+    }
+
+    /// The text of a file, by its number; 0 is not one of them.
+    pub fn text(&self, number: u32) -> Option<Arc<str>> {
+        self.items.get((number as usize).checked_sub(1)?).map(|i| i.text.clone())
+    }
+
+    pub fn access(&self) -> &Access {
+        &self.access
     }
 
     /// All files of a folder and of those in it, by name. All of them or none.
@@ -500,7 +529,7 @@ impl Included {
             return Err(Problem::OwnFolder(written.into()));
         }
         if !self.access.allows(&real) {
-            return Err(Problem::Needs(Needs { folders: [real].into(), ..Needs::default() }));
+            return Err(Problem::Needs(Box::new(Needs { folders: [real].into(), ..Needs::default() })));
         }
         if let Some(known) = self.read.get(&real) {
             return known.clone().map_err(|e| e.in_folder(written));
@@ -535,11 +564,7 @@ impl Included {
     }
 
     fn file(&mut self, path: &Path, written: &str, depth: usize) -> Result<u32, Problem> {
-        let (file, real) = open(path, written)?;
-        // Every time: another file may be there by now.
-        if !self.access.allows(&real) {
-            return Err(Problem::Needs(Needs { files: [real].into(), ..Needs::default() }));
-        }
+        let (file, real) = allowed(&self.access, path, written)?;
         if let Some(number) = self.files.get(&real) {
             return Ok(*number);
         }
@@ -566,6 +591,37 @@ impl Included {
         *count = more;
         self.items.push(Item { name, text, base, real, depth });
         Ok(self.items.len() as u32)
+    }
+}
+
+/// Where an address leads by what has been loaded, and what is there. The last address may be one to ask about.
+fn follow(pages: &BTreeMap<Address, Page>, mut address: Address) -> (Address, Option<&Page>) {
+    for _ in 0..=REDIRECTS {
+        match pages.get(&address) {
+            Some(Page::Moved(to)) => address = to.clone(),
+            other => return (address, other),
+        }
+    }
+    (address, Some(&Page::Failed))
+}
+
+/// A text from the web, with the address it has come from at last.
+pub fn page(access: &Access, address: Address) -> Result<(Address, Arc<str>), Problem> {
+    match follow(&access.pages, address) {
+        (address, None) => Err(Problem::Needs(Box::new(Needs { addresses: [address].into(), ..Needs::default() }))),
+        (address, Some(Page::Text(text))) => Ok((address, text.clone())),
+        (address, Some(Page::TooLarge)) => Err(Problem::TooLarge(address.to_string())),
+        (address, Some(_)) => Err(Problem::NotLoaded(address.to_string())),
+    }
+}
+
+/// The same for an icon. The first one is an address to ask about.
+pub fn icon_page(access: &Access, address: Address) -> Result<Arc<[u8]>, Result<Address, Problem>> {
+    match follow(&access.icons, address) {
+        (address, None) => Err(Ok(address)),
+        (_, Some(Page::Icon(data))) => Ok(data.clone()),
+        (address, Some(Page::TooLarge)) => Err(Err(Problem::TooLarge(address.to_string()))),
+        (address, Some(_)) => Err(Err(Problem::NotLoaded(address.to_string()))),
     }
 }
 
@@ -602,15 +658,29 @@ pub fn picture(path: &str, access: &Access) -> Result<(Arc<str>, PathBuf), Probl
     let (file, real) = open(&found, path)?;
     let inside = access.folder.as_deref().and_then(real_path).is_some_and(|f| real.starts_with(f));
     if !inside && !access.files.contains(&real) {
-        return Err(Problem::Needs(Needs { files: [real].into(), picture: true, ..Needs::default() }));
+        return Err(Problem::Needs(Box::new(Needs { files: [real].into(), picture: true, ..Needs::default() })));
     }
     Ok((whole(file, path)?, found.parent().unwrap_or(Path::new("/")).to_path_buf()))
 }
 
-fn whole(file: File, written: &str) -> Result<Arc<str>, Problem> {
+/// A file that may be read, open, and where it really is. It is asked every time: another file may be there by now.
+pub fn allowed(access: &Access, path: &Path, written: &str) -> Result<(File, PathBuf), Problem> {
+    let (file, real) = open(path, written)?;
+    if !access.allows(&real) {
+        return Err(Problem::Needs(Box::new(Needs { files: [real].into(), ..Needs::default() })));
+    }
+    Ok((file, real))
+}
+
+pub fn whole(file: File, written: &str) -> Result<Arc<str>, Problem> {
+    text(&bytes(file, written)?).ok_or_else(|| Problem::TooLarge(written.into()))
+}
+
+/// Of a file, and not one more than `LARGEST_FILE` and one.
+pub fn bytes(file: File, written: &str) -> Result<Vec<u8>, Problem> {
     let mut bytes = Vec::new();
     file.take(LARGEST_FILE as u64 + 1).read_to_end(&mut bytes).map_err(|_| Problem::Closed(written.into()))?;
-    text(&bytes).ok_or_else(|| Problem::TooLarge(written.into()))
+    Ok(bytes)
 }
 
 /// `None`: it is too long.
@@ -830,7 +900,7 @@ mod tests {
         {
             assert_eq!(
                 find(&format!("!include {path}"), &access).err(),
-                Some(Problem::Needs(Needs { files: [secret.clone()].into(), ..Needs::default() })),
+                Some(Problem::Needs(Box::new(Needs { files: [secret.clone()].into(), ..Needs::default() }))),
                 "{path}"
             );
         }
@@ -985,7 +1055,7 @@ mod tests {
         let got = it.supply(0, "/etc/passwd", &[]);
         assert_eq!(
             got,
-            Err(Problem::Needs(Needs { files: ["/private/etc/passwd".into()].into(), ..Needs::default() }))
+            Err(Problem::Needs(Box::new(Needs { files: ["/private/etc/passwd".into()].into(), ..Needs::default() })))
         );
     }
 
@@ -1274,7 +1344,7 @@ mod tests {
         symlink("../out", root.0.join("doc/link")).unwrap();
         let out = folder(&root, "out");
         let mut access = access(&root);
-        let want = Problem::Needs(Needs { folders: [out.clone()].into(), ..Needs::default() });
+        let want = Problem::Needs(Box::new(Needs { folders: [out.clone()].into(), ..Needs::default() }));
         for path in ["../out", "link", out.to_str().unwrap()] {
             assert_eq!(dsl(&format!("!include {path}"), &access).err(), Some(want.clone()), "{path}");
         }
@@ -1285,7 +1355,7 @@ mod tests {
         // Its files may name each other, but not those that are hidden there.
         let hidden = out.join(".key");
         let files = Needs { files: [hidden].into(), ..Needs::default() };
-        assert_eq!(dsl("!include ../out", &access).err(), Some(Problem::Needs(files)));
+        assert_eq!(dsl("!include ../out", &access).err(), Some(Problem::Needs(Box::new(files))));
         write(&root, "out/a.dsl", "!include b.dsl\n!include sub/c.dsl");
         assert_eq!(asked("!include ../out", &access).unwrap().len(), 3);
         // A folder with a like name.
@@ -1460,7 +1530,7 @@ mod tests {
         assert_eq!(all(&extends("base.dsl"), &access), Ok(1));
         assert_eq!(all(&extends("data.json"), &access), Ok(0), "it is not read");
         let want = Needs { files: [far.clone()].into(), ..Needs::default() };
-        assert_eq!(all(&extends("../far/base.dsl"), &access), Err(Problem::Needs(want)));
+        assert_eq!(all(&extends("../far/base.dsl"), &access), Err(Problem::Needs(Box::new(want))));
         // Neither folder is asked about or looked into, whether its name stands in the text or the program says it.
         for path in ["sub", "../out", ".", ".."] {
             let mut it = dsl(&extends(path), &access).unwrap();

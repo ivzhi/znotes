@@ -197,6 +197,8 @@ impl Engine {
                     warnings: warnings.map(|i| Warning { code: part(i), text: part(i + 1) }).collect(),
                     views: Views::default(),
                     spots: Vec::new(),
+                    wanted: Vec::new(),
+                    lacks: (),
                 })
             }
             "failed" if length >= 4 => Err(Failure {
@@ -231,9 +233,9 @@ impl Engine {
         which: structurizr::Which,
         tell: impl FnOnce(&Views),
     ) -> Result<Drawing, Failure> {
-        let Drawn { scene, kind, title, warnings, views } = structurizr::read(text, files, dark, which, tell)?;
+        let Drawn { scene, kind, title, warnings, views, wanted } = structurizr::read(text, files, dark, which, tell)?;
         match self.draw(&scene, dark, font, Bounds::NONE) {
-            Ok(drawing) => Ok(Drawing { kind: kind.into(), title, warnings, views, ..drawing }),
+            Ok(drawing) => Ok(Drawing { kind: kind.into(), title, warnings, views, wanted, ..drawing }),
             Err(failure) => Err(Failure { views, ..failure }),
         }
     }

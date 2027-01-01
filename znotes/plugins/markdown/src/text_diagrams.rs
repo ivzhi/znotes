@@ -66,6 +66,8 @@ pub struct TextDiagram {
     turns: Vec<(u32, Source)>,
     /// What the picture is of, and its number.
     good: Option<(Source, u64)>,
+    /// The request that it answers.
+    good_turn: u32,
     /// With the number of the request; 0: there are no pixels.
     bad: Option<(u32, Trouble)>,
     /// The view that `bad` is about: `Source::view` of its request.
@@ -98,12 +100,14 @@ impl TextDiagram {
     fn tell(&mut self, host: Host) {
         let views = self.list(host);
         let captions = self.view.sheet.drawing().map(|d| diagram::captions(host, d)).unwrap_or_default();
+        let offers = self.view.sheet.drawing().filter(|_| self.bad.is_none()).map(|d| diagram::offers(host, d));
         self.view.tell(Parts {
             trouble: self.bad.as_ref().map(|b| diagram::explain(host, &b.1)),
-            turn: self.bad.as_ref().map_or(0, |b| b.0),
+            turn: self.bad.as_ref().map_or(self.good_turn, |b| b.0),
             engine: diagram::engine(self.language),
             code: (!self.open).then_some(&*self.text),
             captions,
+            offers: offers.unwrap_or_default(),
             views,
         });
     }
@@ -133,7 +137,7 @@ impl TextDiagram {
                 if self.good.as_ref().is_none_or(|g| g.1 != *number) || self.view.sheet.drawing().is_none() {
                     self.view.draw(drawing.clone(), &diagram::label(host, drawing));
                 }
-                (self.good, self.bad) = (Some((source, *number)), None);
+                (self.good, self.good_turn, self.bad) = (Some((source, *number)), turn, None);
             }
             (Err(trouble), source) => {
                 let view = source.and_then(|s| s.view);
@@ -257,9 +261,16 @@ impl Look {
         self.diagrams.values().filter(is_drawn).count()
     }
 
-    /// Tests: what the first diagram with an error says, if it has a button.
+    /// Tests: the first diagram with an error, or with something to allow under its picture.
+    fn asks(&self) -> Option<u64> {
+        let asks =
+            |d: &TextDiagram| d.bad.is_some() || d.view.sheet.drawing().is_some_and(|d| !d.lacks.needs.is_empty());
+        self.drawn().map(|d| d.0).find(|id| self.diagrams.get(id).is_some_and(asks))
+    }
+
+    /// Tests: what that one says, if it has a button.
     pub fn question_of_diagram(&self) -> Option<String> {
-        let d = self.drawn().filter_map(|d| self.diagrams.get(&d.0)).find(|d| d.bad.is_some())?;
+        let d = self.diagrams.get(&self.asks()?)?;
         let texts = d.view.texts();
         texts.iter().any(|t| t.starts_with('[')).then(|| texts.join("\n"))
     }
@@ -318,6 +329,7 @@ impl App {
             asked: None,
             turns: Vec::new(),
             good: None,
+            good_turn: 0,
             bad: None,
             wanted: None,
             stuck: false,
@@ -369,11 +381,18 @@ impl App {
             Event::Line(line) => self.open_code(key, id, line),
             // It is about what stood there, and nothing else: another answer may have come after the click.
             Event::Allow { turn, number } => {
-                let bad = self.text_diagram(key, id).and_then(|d| d.bad.clone());
-                let trouble = bad.filter(|b| b.0 == turn).map(|b| b.1);
-                if let Some(Trouble::Include(Problem::Needs(needs))) = trouble {
-                    let explained = diagram::explain(self.host, &Trouble::Include(Problem::Needs(needs.clone())));
-                    if let Some(need) = explained.needs.get(number) {
+                let host = self.host;
+                let allowed = self.text_diagram(key, id).and_then(|d| match &d.bad {
+                    Some((of, trouble @ Trouble::Include(Problem::Needs(needs)))) if *of == turn => {
+                        Some(((**needs).clone(), diagram::explain(host, trouble).needs))
+                    }
+                    None if d.good_turn == turn => {
+                        d.view.sheet.drawing().map(|d| (d.lacks.needs.clone(), diagram::offers(host, d)))
+                    }
+                    _ => None,
+                });
+                if let Some((needs, asked)) = allowed {
+                    if let Some(need) = asked.get(number) {
                         self.grant(key, needs, need.what);
                     }
                 }
@@ -653,18 +672,18 @@ impl App {
         self.next_images();
     }
 
-    /// Tests: a button of the first diagram with an error. `before`: an answer that asks for this address is on its way
+    /// Tests: a button of the diagram that `asks`. `before`: an answer that asks for this address is on its way
     /// when the button is pressed.
     pub fn press_diagram(&mut self, key: u64, number: usize, before: Option<&str>) -> Option<()> {
         let (host, turn) = (self.host, self.id() as u32);
         let look = self.tabs.get_mut(&key)?.look.as_mut()?;
-        let id = look.drawn().map(|d| d.0).find(|id| look.diagrams.get(id).is_some_and(|d| d.bad.is_some()))?;
+        let id = look.asks()?;
         let d = look.diagrams.get_mut(&id)?;
         if let Some(address) = before {
             let needs = Needs { addresses: [Address::written(address)?].into(), ..Needs::default() };
             d.turns.push((turn, d.asked.clone()?));
             let place = Place { tab: key, generation: IN_TEXT, holder: d.holder, turn, language: d.language };
-            let answer = Err(Trouble::Include(Problem::Needs(needs)));
+            let answer = Err(Trouble::Include(Problem::Needs(Box::new(needs))));
             later(host, move |a| a.text_diagram_drawn(place, &answer));
         }
         d.view.press(number);
