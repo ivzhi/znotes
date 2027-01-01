@@ -402,6 +402,19 @@ final class MarkdownDiagramE2ETests: MarkdownTestCase {
         XCTAssertEqual(try value("images"), "1", "images are another permission")
     }
 
+    // IVZH-417: the same question is asked again, and the page does not show it yet. A click on the button that is there counts.
+    func testAClickBeforeTheSameQuestionIsShownAgain() throws {
+        let address = "https://example.com/a.puml"
+        let hold = "(() => { globalThis.drawn = zn.drawn; globalThis.held = []; zn.drawn = (...a) => held.push(a); return 1; })()"
+        let click = "(() => { document.querySelector('.diagram .bad button').click(); zn.drawn = drawn; held.forEach((a) => drawn(...a)); return 1; })()"
+        try launch([open(try file("a.md", block("!include \(address)", "plantuml"))), web(address, "text", "class A"),
+                    command("mode-split"), until(asked, "\(address) | Загрузить", timeout: 40),
+                    eval(hold, "x"), command("refresh"), until("held.length > 0", "true"), md("asked"),
+                    eval(click, "x"), until(shown, #"["image"]"#), md("drawn")])
+        XCTAssertEqual(try requests("asked"), [])
+        XCTAssertEqual(try requests("drawn"), [address])
+    }
+
     // IVZH-347: the second click of a double click does not answer the question that has just come. One after a pause does.
     func testTheSecondClick() throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("doc"), withIntermediateDirectories: true)

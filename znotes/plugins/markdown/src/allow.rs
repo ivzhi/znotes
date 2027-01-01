@@ -22,11 +22,38 @@ pub fn needs_of(answer: &Answer) -> Option<&Needs> {
     (!needs.is_empty()).then_some(needs)
 }
 
+/// What a holder has been told may be allowed, the same list in each of the answers `since..=last`.
+struct Offered {
+    since: u32,
+    last: u32,
+    needs: Needs,
+}
+
+/// The answer to request `turn` of a holder says that these can be allowed.
+fn note(offered: &mut HashMap<u32, Offered>, holder: u32, turn: u32, needs: Option<&Needs>) {
+    let was = offered.get(&holder);
+    if was.is_some_and(|o| o.last > turn) {
+        return;
+    }
+    let Some(needs) = needs else {
+        offered.remove(&holder);
+        return;
+    };
+    let since = was.filter(|o| o.needs == *needs).map_or(turn, |o| o.since);
+    offered.insert(holder, Offered { since, last: turn, needs: needs.clone() });
+}
+
+/// What the button stood for that the page showed with the answer `turn`, if it is still what can be allowed. The page
+/// may not have the last answer yet: the same list asked for again is the same question.
+fn seen(offered: &HashMap<u32, Offered>, holder: u32, turn: u32) -> Option<&Needs> {
+    offered.get(&holder).filter(|o| (o.since..=o.last).contains(&turn)).map(|o| &o.needs)
+}
+
 #[derive(Default)]
 pub struct Includes {
     access: Arc<Access>,
-    /// By the number of a holder: which of its requests has been answered so, and what the user has seen there.
-    offered: HashMap<u32, (u32, Needs)>,
+    /// By the number of a holder.
+    offered: HashMap<u32, Offered>,
     /// On their way from the web, by the number of the task. The second: is it an icon?
     loading: HashMap<u64, (Address, bool)>,
 }
@@ -78,14 +105,7 @@ impl App {
     /// What the page shows in this place from now on.
     pub fn offer(&mut self, place: Place, answer: &Answer) {
         let Some(tab) = self.tabs.get_mut(&place.tab).filter(|t| t.generation == place.generation) else { return };
-        let offered = &mut tab.includes.offered;
-        if offered.get(&place.holder).is_some_and(|o| o.0 > place.turn) {
-            return;
-        }
-        match needs_of(answer) {
-            Some(needs) => _ = offered.insert(place.holder, (place.turn, needs.clone())),
-            None => _ = offered.remove(&place.holder),
-        }
+        note(&mut tab.includes.offered, place.holder, place.turn, needs_of(answer));
     }
 
     /// A button under a diagram: `<holder> <turn> files|web|icons`. It is about what stood there, and nothing else.
@@ -94,7 +114,7 @@ impl App {
         let holder: u32 = words.next()?.parse().ok()?;
         let turn: u32 = words.next()?.parse().ok()?;
         let tab = self.tabs.get_mut(&key)?;
-        let needs = tab.includes.offered.get(&holder).filter(|o| o.0 == turn).map(|o| o.1.clone())?;
+        let needs = seen(&tab.includes.offered, holder, turn)?.clone();
         self.grant(key, needs, words.next()?);
         Some(())
     }
@@ -207,5 +227,46 @@ impl App {
         if let Some(tab) = self.tabs.get(&key) {
             tab.includes.loading.keys().for_each(|task| self.texts.forget(*task));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(name: &str) -> Needs {
+        Needs { files: [name.into()].into(), ..Needs::default() }
+    }
+
+    #[test]
+    fn the_same_list_asked_again_is_the_same_question() {
+        let (mut offered, a) = (HashMap::new(), files("a"));
+        note(&mut offered, 1, 2, Some(&a));
+        note(&mut offered, 1, 4, Some(&a));
+        for turn in 2..=4 {
+            assert_eq!(seen(&offered, 1, turn), Some(&a));
+        }
+        assert_eq!(seen(&offered, 1, 1), None);
+        assert_eq!(seen(&offered, 1, 5), None);
+        assert_eq!(seen(&offered, 2, 2), None);
+    }
+
+    #[test]
+    fn a_button_of_another_list_means_nothing() {
+        let (mut offered, a, b) = (HashMap::new(), files("a"), files("b"));
+        note(&mut offered, 1, 1, Some(&a));
+        note(&mut offered, 1, 2, Some(&b));
+        assert_eq!(seen(&offered, 1, 1), None);
+        // The first list again: a button of before the second one stays dead.
+        note(&mut offered, 1, 3, Some(&a));
+        assert_eq!(seen(&offered, 1, 1), None);
+        // An older answer that comes late changes nothing.
+        note(&mut offered, 1, 2, Some(&b));
+        assert_eq!(seen(&offered, 1, 3), Some(&a));
+        // Nothing to allow, and then the same again.
+        note(&mut offered, 1, 4, None);
+        assert_eq!(seen(&offered, 1, 3), None);
+        note(&mut offered, 1, 5, Some(&a));
+        assert_eq!(seen(&offered, 1, 3), None);
     }
 }
