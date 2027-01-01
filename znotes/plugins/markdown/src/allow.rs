@@ -8,7 +8,7 @@ use crate::diagram_wire::Language;
 use crate::image_load::Loaded;
 use crate::includes::{self, Access, Needs, Page, Problem};
 use crate::{include_scan, structurizr_scan};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,31 +22,36 @@ pub fn needs_of(answer: &Answer) -> Option<&Needs> {
     (!needs.is_empty()).then_some(needs)
 }
 
-/// What a holder has been told may be allowed, the same list in each of the answers `since..=last`.
+/// What a holder has been told may be allowed, and the requests that have been answered with exactly this list.
 struct Offered {
-    since: u32,
+    turns: BTreeSet<u32>,
+    /// The newest request whose answer had something to allow.
     last: u32,
     needs: Needs,
 }
 
-/// The answer to request `turn` of a holder says that these can be allowed.
+/// The answer to request `turn` of a holder says that these can be allowed. Answers may come late.
 fn note(offered: &mut HashMap<u32, Offered>, holder: u32, turn: u32, needs: Option<&Needs>) {
-    let was = offered.get(&holder);
-    if was.is_some_and(|o| o.last > turn) {
-        return;
+    if let Some(was) = offered.get_mut(&holder) {
+        if needs == Some(&was.needs) {
+            was.turns.insert(turn);
+            was.last = was.last.max(turn);
+            return;
+        }
+        if was.last > turn {
+            return;
+        }
     }
-    let Some(needs) = needs else {
-        offered.remove(&holder);
-        return;
-    };
-    let since = was.filter(|o| o.needs == *needs).map_or(turn, |o| o.since);
-    offered.insert(holder, Offered { since, last: turn, needs: needs.clone() });
+    match needs {
+        Some(needs) => _ = offered.insert(holder, Offered { turns: [turn].into(), last: turn, needs: needs.clone() }),
+        None => _ = offered.remove(&holder),
+    }
 }
 
 /// What the button stood for that the page showed with the answer `turn`, if it is still what can be allowed. The page
 /// may not have the last answer yet: the same list asked for again is the same question.
 fn seen(offered: &HashMap<u32, Offered>, holder: u32, turn: u32) -> Option<&Needs> {
-    offered.get(&holder).filter(|o| (o.since..=o.last).contains(&turn)).map(|o| &o.needs)
+    offered.get(&holder).filter(|o| o.turns.contains(&turn)).map(|o| &o.needs)
 }
 
 #[derive(Default)]
@@ -243,12 +248,33 @@ mod tests {
         let (mut offered, a) = (HashMap::new(), files("a"));
         note(&mut offered, 1, 2, Some(&a));
         note(&mut offered, 1, 4, Some(&a));
-        for turn in 2..=4 {
-            assert_eq!(seen(&offered, 1, turn), Some(&a));
-        }
-        assert_eq!(seen(&offered, 1, 1), None);
+        assert_eq!(seen(&offered, 1, 2), Some(&a));
+        assert_eq!(seen(&offered, 1, 4), Some(&a));
+        // Nothing has been shown with these.
+        assert_eq!(seen(&offered, 1, 3), None);
         assert_eq!(seen(&offered, 1, 5), None);
         assert_eq!(seen(&offered, 2, 2), None);
+    }
+
+    // The page may show a late answer: its number must not stand for the list of the newer one.
+    #[test]
+    fn a_late_answer_with_another_list_is_not_the_same_question() {
+        let (mut offered, a, b) = (HashMap::new(), files("a"), files("b"));
+        note(&mut offered, 1, 1, Some(&a));
+        note(&mut offered, 1, 3, Some(&a));
+        note(&mut offered, 1, 2, Some(&b));
+        assert_eq!(seen(&offered, 1, 2), None);
+        assert_eq!(seen(&offered, 1, 1), Some(&a));
+        assert_eq!(seen(&offered, 1, 3), Some(&a));
+    }
+
+    #[test]
+    fn a_late_answer_with_the_same_list_counts() {
+        let (mut offered, a) = (HashMap::new(), files("a"));
+        note(&mut offered, 1, 3, Some(&a));
+        note(&mut offered, 1, 2, Some(&a));
+        assert_eq!(seen(&offered, 1, 2), Some(&a));
+        assert_eq!(seen(&offered, 1, 3), Some(&a));
     }
 
     #[test]
