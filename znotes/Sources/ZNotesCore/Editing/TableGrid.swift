@@ -78,20 +78,26 @@ public struct TableGrid: Equatable, Sendable {
     // MARK: Which cell
 
     /// The cell of a selection: the one all of it is in, and for a cursor between the cells the one before it. Missing cells
-    /// of a row are all in one place, so `known`, the cell the cursor went to, counts while the cursor is there. With the
-    /// `text` of the document and the table at `base` it also counts while the cursor is after the spaces that follow it: at the
-    /// end of a line they belong to no cell, and the next word goes after them.
+    /// of a row are all in one place, so `known`, the cell the cursor went to, counts while the cursor is there.
+    /// The spaces at the end of a line are in the place of no cell. With the `text` of the document and the table at `base` a
+    /// selection that ends among them is in the cell they follow, and the next word goes after them.
     public func cell(at selection: NSRange, known: Int? = nil, in text: NSString? = nil, at base: Int = 0) -> Int? {
         func has(_ c: Cell) -> Bool { c.place.location <= selection.location && NSMaxRange(selection) <= NSMaxRange(c.place) }
-        if let known, cells.indices.contains(known), has(cells[known]) || text.map({ isAfterSpaces(selection, of: known, in: $0, at: base) }) == true { return known }
-        if let i = cells.firstIndex(where: { $0.missing == nil && has($0) }) ?? cells.firstIndex(where: has) { return i }
+        func endsInSpaces(after i: Int) -> Bool { text.map { self.endsInSpaces(selection, after: i, in: $0, at: base) } ?? false }
+        if let known, cells.indices.contains(known), has(cells[known]) || endsInSpaces(after: known) { return known }
+        if let i = cells.firstIndex(where: { $0.missing == nil && has($0) }) { return i }
+        if let i = cells.lastIndex(where: { $0.missing == nil && $0.place.location <= selection.location }), endsInSpaces(after: i) { return i }
+        if let i = cells.firstIndex(where: has) { return i }
         guard selection.length == 0 else { return nil }
         return cells.lastIndex { $0.place.location <= selection.location } ?? 0
     }
 
-    private func isAfterSpaces(_ selection: NSRange, of i: Int, in text: NSString, at base: Int) -> Bool {
-        let end = base + NSMaxRange(cells[i].place), caret = base + selection.location
-        return selection.length == 0 && end < caret && caret <= text.length && (end..<caret).allSatisfy { isSpace(text.character(at: $0)) }
+    /// From the cell `i` on, with nothing but spaces between its place and the end of the selection. In a missing cell there is
+    /// nothing to select.
+    private func endsInSpaces(_ selection: NSRange, after i: Int, in text: NSString, at base: Int) -> Bool {
+        guard cells[i].place.location <= selection.location, cells[i].missing == nil || selection.length == 0 else { return false }
+        let end = base + NSMaxRange(cells[i].place), last = base + NSMaxRange(selection)
+        return end < last && last <= text.length && (end..<last).allSatisfy { isSpace(text.character(at: $0)) }
     }
 
     /// What is shown and edited of a cell: its text, and the spaces after it up to the end of `selection`. They have just been
@@ -157,7 +163,10 @@ public struct TableGrid: Equatable, Sendable {
         for k in cells.indices where k != i && cells[k].place.location >= NSMaxRange(cells[i].place) && k > i {
             grid.cells[k] = cells[k].moved(by: delta)
             // The row has a `|` at its end now, and what is typed after it gets one, too.
-            if addsRight, k / columns == row { grid.cells[k].missing = .init(start: "", empty: k - i - 1, after: " |") }
+            if addsRight, k / columns == row {
+                let next = NSRange(location: NSMaxRange(grid.cells[i].place) + 1, length: 0)
+                grid.cells[k] = Cell(place: next, range: next, missing: .init(start: "", empty: k - i - 1, after: " |"))
+            }
         }
         if isLast, !hasRight, !cell.isEmpty { grid.putMissing(after: i) }
         return Change(edits: edits, caret: shown.location + (addsLeft ? 2 : 0) + result.caret, grid: grid, cell: i)

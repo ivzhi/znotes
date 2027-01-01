@@ -264,7 +264,7 @@ extension ZTextView {
     /// Typing brings no selection back when it is undone. The caret goes to the cell where the text changed (FR-W20).
     func returnToCell(changed range: NSRange) {
         guard let table = decorations?.shownTable(at: range), table.range.location <= range.location, NSMaxRange(range) <= NSMaxRange(table.range),
-              table.grid.cell(at: NSRange(location: range.location - table.range.location, length: range.length)) != nil else { return }
+              table.grid.cell(at: NSRange(location: range.location - table.range.location, length: range.length), in: text, at: table.range.location) != nil else { return }
         setSelectedRange(NSRange(location: NSMaxRange(range), length: 0))
         scrollRangeToVisible(selectedRange())
     }

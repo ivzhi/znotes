@@ -857,6 +857,29 @@ final class DecorationStoreTests: XCTestCase {
         XCTAssertEqual(table.grid.cells[0].range, NSRange(location: 2, length: 7))
     }
 
+    /// The spaces typed at the end of an open row are selected together with its last cell.
+    func testSelectionWithSpacesAtTheEndOfARowKeepsTheGrid() throws {
+        let page = Page("| a | b\n|--|--\n| 1 | 2  \n| 3 | 4\n")
+        var d = Decoration(id: 5, .widget, NSRange(location: 0, length: 32))
+        d.widgetKind = .table
+        d.table = TableGrid(alignments: [.none, .none], cells: [(2, 3), (6, 2), (17, 3), (21, 2), (27, 3), (31, 2)].map { at, length in
+            TableGrid.Cell(place: NSRange(location: at - 1, length: length), range: NSRange(location: at, length: 1))
+        })
+        XCTAssertEqual(try page.put([d]).skipped, 0)
+        let id = DecorationStore.WidgetID(layer: main, id: 5), s = page.text as NSString
+        func isRevealed(_ part: String, _ text: NSString?) throws -> Bool {
+            _ = page.store.select(PluginSelection(kind: .linear, ranges: [s.range(of: part)]), lines: page.lines, text: text)
+            return try XCTUnwrap(page.store.table(id)).isRevealed
+        }
+        XCTAssertFalse(try isRevealed("2  ", s))
+        XCTAssertTrue(try isRevealed("2  ", nil), "nobody knows that they are spaces")
+        XCTAssertTrue(try isRevealed("2  \n|", s), "two rows")
+        XCTAssertFalse(try isRevealed("2  ", s))
+        // A new layer with the same selection.
+        _ = try page.store.replace(main, with: [d], revision: page.store.revision, lines: page.lines, text: s)
+        XCTAssertEqual(page.store.table(id)?.isRevealed, false)
+    }
+
     func testEditOfTheTableTakesItOff() throws {
         for (r, new) in [(NSRange(location: 5, length: 0), "|"), (NSRange(location: 5, length: 2), ""), (NSRange(location: 14, length: 1), "")] {
             let (page, _) = try tablePage()
