@@ -98,7 +98,6 @@ final class TableGridTests: XCTestCase {
         XCTAssertEqual(type("b", "|a ¦|d|\n|-|-|"), "|a b¦|d|\n|-|-|")
     }
 
-    // 38: the table of the plan.
     /// Spaces at the end of an open row are after its missing cells, whatever put them there.
     func testSpacesAtTheEndOfAnOpenRowAreAfterItsMissingCells() {
         let head = "| a | b | c\n|---|---|---\n"
@@ -115,6 +114,7 @@ final class TableGridTests: XCTestCase {
         }
     }
 
+    // 38: the table of the plan.
     func testMissingCells() {
         XCTAssertEqual(type("x", "| a | b | c |\n|-|-|-|\n| 1 |¦", columns: 3, cell: 5), "| a | b | c |\n|-|-|-|\n| 1 |  | x¦ |")
         XCTAssertEqual(type("x", "| a | b | c |\n|-|-|-|\n1 | 2¦", columns: 3, cell: 5), "| a | b | c |\n|-|-|-|\n1 | 2 | x¦")
