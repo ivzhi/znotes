@@ -94,6 +94,9 @@ public class Dump {
                 StructurizrDslParser parser = new StructurizrDslParser();
                 // Otherwise the result depends on the computer.
                 parser.getFeatures().disable(Features.ENVIRONMENT);
+                // The examples do not use these.
+                for (String unused : List.of(Features.PLUGINS, Features.SCRIPTS, Features.HTTP, Features.HTTPS, Features.DOCUMENTATION,
+                    Features.DECISIONS, Features.COMPONENT_FINDER)) parser.getFeatures().disable(unused);
                 parser.parse(file);
                 workspace = parser.getWorkspace();
                 boolean made = workspace.getViews().isEmpty();
