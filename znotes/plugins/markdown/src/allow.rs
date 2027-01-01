@@ -8,7 +8,7 @@ use crate::diagram_wire::Language;
 use crate::image_load::Loaded;
 use crate::includes::{self, Access, Needs, Page, Problem};
 use crate::{include_scan, structurizr_scan};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,11 +22,43 @@ pub fn needs_of(answer: &Answer) -> Option<&Needs> {
     (!needs.is_empty()).then_some(needs)
 }
 
+/// What a holder has been told may be allowed, and the requests that have been answered with exactly this list.
+struct Offered {
+    turns: BTreeSet<u32>,
+    /// The newest request whose answer had something to allow.
+    last: u32,
+    needs: Needs,
+}
+
+/// The answer to request `turn` of a holder says that these can be allowed. Answers may come late.
+fn note(offered: &mut HashMap<u32, Offered>, holder: u32, turn: u32, needs: Option<&Needs>) {
+    if let Some(was) = offered.get_mut(&holder) {
+        if needs == Some(&was.needs) {
+            was.turns.insert(turn);
+            was.last = was.last.max(turn);
+            return;
+        }
+        if was.last > turn {
+            return;
+        }
+    }
+    match needs {
+        Some(needs) => _ = offered.insert(holder, Offered { turns: [turn].into(), last: turn, needs: needs.clone() }),
+        None => _ = offered.remove(&holder),
+    }
+}
+
+/// What the button stood for that the page showed with the answer `turn`, if it is still what can be allowed. The page
+/// may not have the last answer yet: the same list asked for again is the same question.
+fn seen(offered: &HashMap<u32, Offered>, holder: u32, turn: u32) -> Option<&Needs> {
+    offered.get(&holder).filter(|o| o.turns.contains(&turn)).map(|o| &o.needs)
+}
+
 #[derive(Default)]
 pub struct Includes {
     access: Arc<Access>,
-    /// By the number of a holder: which of its requests has been answered so, and what the user has seen there.
-    offered: HashMap<u32, (u32, Needs)>,
+    /// By the number of a holder.
+    offered: HashMap<u32, Offered>,
     /// On their way from the web, by the number of the task. The second: is it an icon?
     loading: HashMap<u64, (Address, bool)>,
 }
@@ -78,14 +110,7 @@ impl App {
     /// What the page shows in this place from now on.
     pub fn offer(&mut self, place: Place, answer: &Answer) {
         let Some(tab) = self.tabs.get_mut(&place.tab).filter(|t| t.generation == place.generation) else { return };
-        let offered = &mut tab.includes.offered;
-        if offered.get(&place.holder).is_some_and(|o| o.0 > place.turn) {
-            return;
-        }
-        match needs_of(answer) {
-            Some(needs) => _ = offered.insert(place.holder, (place.turn, needs.clone())),
-            None => _ = offered.remove(&place.holder),
-        }
+        note(&mut tab.includes.offered, place.holder, place.turn, needs_of(answer));
     }
 
     /// A button under a diagram: `<holder> <turn> files|web|icons`. It is about what stood there, and nothing else.
@@ -94,7 +119,7 @@ impl App {
         let holder: u32 = words.next()?.parse().ok()?;
         let turn: u32 = words.next()?.parse().ok()?;
         let tab = self.tabs.get_mut(&key)?;
-        let needs = tab.includes.offered.get(&holder).filter(|o| o.0 == turn).map(|o| o.1.clone())?;
+        let needs = seen(&tab.includes.offered, holder, turn)?.clone();
         self.grant(key, needs, words.next()?);
         Some(())
     }
@@ -207,5 +232,67 @@ impl App {
         if let Some(tab) = self.tabs.get(&key) {
             tab.includes.loading.keys().for_each(|task| self.texts.forget(*task));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(name: &str) -> Needs {
+        Needs { files: [name.into()].into(), ..Needs::default() }
+    }
+
+    #[test]
+    fn the_same_list_asked_again_is_the_same_question() {
+        let (mut offered, a) = (HashMap::new(), files("a"));
+        note(&mut offered, 1, 2, Some(&a));
+        note(&mut offered, 1, 4, Some(&a));
+        assert_eq!(seen(&offered, 1, 2), Some(&a));
+        assert_eq!(seen(&offered, 1, 4), Some(&a));
+        // Nothing has been shown with these.
+        assert_eq!(seen(&offered, 1, 3), None);
+        assert_eq!(seen(&offered, 1, 5), None);
+        assert_eq!(seen(&offered, 2, 2), None);
+    }
+
+    // The page may show a late answer: its number must not stand for the list of the newer one.
+    #[test]
+    fn a_late_answer_with_another_list_is_not_the_same_question() {
+        let (mut offered, a, b) = (HashMap::new(), files("a"), files("b"));
+        note(&mut offered, 1, 1, Some(&a));
+        note(&mut offered, 1, 3, Some(&a));
+        note(&mut offered, 1, 2, Some(&b));
+        assert_eq!(seen(&offered, 1, 2), None);
+        assert_eq!(seen(&offered, 1, 1), Some(&a));
+        assert_eq!(seen(&offered, 1, 3), Some(&a));
+    }
+
+    #[test]
+    fn a_late_answer_with_the_same_list_counts() {
+        let (mut offered, a) = (HashMap::new(), files("a"));
+        note(&mut offered, 1, 3, Some(&a));
+        note(&mut offered, 1, 2, Some(&a));
+        assert_eq!(seen(&offered, 1, 2), Some(&a));
+        assert_eq!(seen(&offered, 1, 3), Some(&a));
+    }
+
+    #[test]
+    fn a_button_of_another_list_means_nothing() {
+        let (mut offered, a, b) = (HashMap::new(), files("a"), files("b"));
+        note(&mut offered, 1, 1, Some(&a));
+        note(&mut offered, 1, 2, Some(&b));
+        assert_eq!(seen(&offered, 1, 1), None);
+        // The first list again: a button of before the second one stays dead.
+        note(&mut offered, 1, 3, Some(&a));
+        assert_eq!(seen(&offered, 1, 1), None);
+        // An older answer that comes late changes nothing.
+        note(&mut offered, 1, 2, Some(&b));
+        assert_eq!(seen(&offered, 1, 3), Some(&a));
+        // Nothing to allow, and then the same again.
+        note(&mut offered, 1, 4, None);
+        assert_eq!(seen(&offered, 1, 3), None);
+        note(&mut offered, 1, 5, Some(&a));
+        assert_eq!(seen(&offered, 1, 3), None);
     }
 }
