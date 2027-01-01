@@ -163,7 +163,18 @@
     out.push('}');
     dot = out.join('\n');
     if (!DOT.test(dot)) throw new Error('a wrong layout');
-    return viz.renderJSON(dot);
+    const result = viz.renderJSON(dot);
+    // Beside a very high element Graphviz may find no way for a line, and gives it no coordinates. A straight one needs
+    // no way to be found, and everything else stays where it was: only such lines are taken from the second answer.
+    const lost = (result.edges ?? []).filter((e) => !e.pos);
+    if (lost.length) {
+      const straight = viz.renderJSON(dot.replace('splines=polyline', 'splines=line')).edges;
+      for (const e of lost) {
+        const { pos, lp } = straight.find((other) => other.id === e.id);
+        Object.assign(e, { pos, lp });
+      }
+    }
+    return result;
   }
 
   // ---- The picture -------------------------------------------------------------------------------------------

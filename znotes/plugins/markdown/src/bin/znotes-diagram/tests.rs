@@ -692,6 +692,23 @@ fn texts_of_a_view_are_only_drawn() {
 }
 
 #[test]
+fn a_line_beside_a_very_high_element_is_drawn() {
+    let engine = structurizr();
+    // A narrow element with a long name in a large font is a column of letters, and Graphviz loses a line of it.
+    let text = format!(
+        "workspace {{\nmodel {{\np = person P\nx = softwareSystem X\ns = softwareSystem S {{\n\
+         a = container \"{}\" \"\" \"\" Big\nb = container \"{}\"\n}}\np -> x\na -> x\na -> p uses\nx -> b uses\n}}\n\
+         views {{\ncontainer s {{\ninclude *\n}}\nstyles {{\nelement Big {{\nfontSize 72\nwidth 50\n}}\n}}\n}}\n}}",
+        "x".repeat(300),
+        "x".repeat(12),
+    );
+    let drawn = view(&engine, &text, false);
+    // A line and its head, for each of the four.
+    assert_eq!(drawn.svg.matches("<path").count(), 8);
+    assert_eq!(drawn.svg.matches(">uses<").count(), 2);
+}
+
+#[test]
 fn colors_and_shapes_of_a_view() {
     let engine = structurizr();
     let text = "workspace {\nmodel {\na = person A\nb = softwareSystem B \"\" Store\nc = softwareSystem C \"\" Queue\na -> b\nb -> c \"\" \"\" Solid\n}\n\
