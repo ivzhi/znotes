@@ -681,7 +681,7 @@ final class EditorDecorations {
               table.range.location <= selection.location, NSMaxRange(selection) <= NSMaxRange(table.range) else { return nil }
         let base = table.range.location
         let known = expected?.id == table.id ? expected?.change.cell : chosen.flatMap { $0.caret == selection.location ? $0.cell.index(in: table.grid) : nil }
-        guard let index = table.grid.cell(at: NSRange(location: selection.location - base, length: selection.length), known: known) else { return nil }
+        guard let index = table.grid.cell(at: NSRange(location: selection.location - base, length: selection.length), known: known, in: textView.text, at: base) else { return nil }
         return TableCell(table: table.id, range: table.range, grid: table.grid, index: index,
                          shown: table.grid.shown(index, selection: selection, in: textView.text, at: base))
     }
