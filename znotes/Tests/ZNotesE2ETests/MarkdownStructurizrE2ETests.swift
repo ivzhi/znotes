@@ -245,6 +245,18 @@ final class MarkdownStructurizrE2ETests: MarkdownTestCase {
         XCTAssertEqual(try json("one.large.json")["views"] as? [String], [])
     }
 
+    // IVZH-424: the same text is asked again, and the page does not show it yet. A choice from the list that is there counts.
+    func testAChoiceBeforeTheSameListIsShownAgain() throws {
+        let hold = "(() => { globalThis.drawn = zn.drawn; globalThis.held = []; zn.drawn = (...a) => held.push(a); return 1; })()"
+        let select = "(() => { const s = document.querySelector('.diagram select'); s.value = 0; s.dispatchEvent(new Event('change', { bubbles: true })); zn.drawn = drawn; held.forEach((a) => drawn(...a)); return 1; })()"
+        // The other theme asks for every picture anew.
+        try launch([["op": "theme", "index": 1], open(try file("a.md", block(shop))), command("mode-split"),
+                    until("matchMedia('(prefers-color-scheme: dark)').matches", "false"), until(label, "Контейнеры"), pause(500),
+                    eval(hold, "x"), ["op": "theme", "index": 2], until("held.length > 0", "true"),
+                    eval(select, "x"), until(label, "Контекст системы"), eval(chosen, "chosen")])
+        XCTAssertEqual(try value("chosen"), #""0""#)
+    }
+
     // FR-6: a view that takes too long is stopped alone. The list stays, whether the view was chosen or is the first one.
     func testASlowViewLeavesTheList() throws {
         let dsl = try String(contentsOf: packageRoot.appendingPathComponent("plugins/markdown/tests/structurizr/slow-first-view.dsl"), encoding: .utf8)

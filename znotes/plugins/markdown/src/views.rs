@@ -8,7 +8,7 @@ use crate::diagram_wire::{View, Views};
 use crate::picture::key;
 use crate::strings;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
@@ -55,10 +55,12 @@ struct Shows {
     image: bool,
     /// The view this place has been told to draw last.
     given: Option<u64>,
-    /// Which request was answered so, and the views in the order of the list. Only their numbers: the names of all lists
-    /// would take much memory.
-    turn: u32,
+    /// The views in the order of the list, and the requests that have been answered with exactly this list. Only numbers of
+    /// views: the names of all lists would take much memory.
     offered: Box<[u64]>,
+    turns: BTreeSet<u32>,
+    /// The newest request whose list this is.
+    last_turn: u32,
 }
 
 /// The page says only which one of a list it is, and the list is what this very place was told.
@@ -241,16 +243,25 @@ impl Choices {
         }
     }
 
-    /// The place shows this list from now on.
+    /// The answer to request `turn` of this place has this list. Answers may come late.
     pub fn offer(&mut self, holder: Holder, turn: u32, views: &[View]) {
-        let Some(place) = self.places.get_mut(&holder).filter(|p| p.turn <= turn) else { return };
-        place.turn = turn;
-        place.offered = views.iter().map(|v| v.id).collect();
+        let Some(place) = self.places.get_mut(&holder) else { return };
+        let list: Box<[u64]> = views.iter().map(|v| v.id).collect();
+        if list != place.offered {
+            if turn < place.last_turn {
+                return;
+            }
+            place.offered = list;
+            place.turns.clear();
+        }
+        place.turns.insert(turn);
+        place.last_turn = place.last_turn.max(turn);
     }
 
-    /// One from the list that this place was told with `turn`; one of another list means nothing. Returns the block.
+    /// One from the list that the page showed with the answer `turn`, if the place still has this list: the page may not
+    /// have the last answer yet. One of another list means nothing. Returns the block.
     pub fn choose(&mut self, holder: Holder, turn: u32, number: usize) -> Option<u64> {
-        let view = *self.places.get(&holder).filter(|p| p.turn == turn)?.offered.get(number)?;
+        let view = *self.places.get(&holder).filter(|p| p.turns.contains(&turn))?.offered.get(number)?;
         let block = self.block(holder)?;
         self.set(block, view);
         Some(block)
@@ -429,6 +440,31 @@ mod tests {
         // The text has an error now: there is no list, and the choice is not lost.
         c.offer(ONE, 4, &[]);
         assert_eq!((c.choose(ONE, 4, 0), c.of(ONE, "b", None)), (None, Some(10)));
+    }
+
+    #[test]
+    fn the_same_list_asked_again_is_the_same_list() {
+        let mut c = Choices::default();
+        c.of(ONE, "a", Some(0));
+        let (a, b) = (views(&[10, 20]), views(&[20, 10]));
+        c.offer(ONE, 1, &a);
+        c.offer(ONE, 3, &a);
+        // The page may not have the last answer yet.
+        assert!(c.choose(ONE, 1, 0).is_some() && c.choose(ONE, 3, 0).is_some());
+        // Nothing has been shown with this one.
+        assert_eq!(c.choose(ONE, 2, 0), None);
+        // A late answer with another list: its number must not stand for the newer one.
+        c.offer(ONE, 2, &b);
+        assert_eq!(c.choose(ONE, 2, 0), None);
+        // A late one with the same list counts.
+        c.offer(ONE, 2, &a);
+        assert!(c.choose(ONE, 2, 1).is_some());
+        // Another list, and then the first one again: a list of before the other one stays dead.
+        c.offer(ONE, 4, &b);
+        assert_eq!(c.choose(ONE, 3, 0), None);
+        c.offer(ONE, 5, &a);
+        assert_eq!((c.choose(ONE, 3, 0), c.choose(ONE, 4, 0)), (None, None));
+        assert!(c.choose(ONE, 5, 0).is_some());
     }
 
     fn texts(all: &[&str]) -> Vec<String> {
